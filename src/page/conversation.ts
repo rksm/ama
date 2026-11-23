@@ -1590,7 +1590,11 @@ async function loadOlder(): Promise<void> {
     loadingOlder = false;
     settleLocal();
     render();
-    root.scrollTop = root.scrollHeight - fromBottom;
+    // A page that follows the bottom stays there. A scroll would cut the
+    // glide to the bottom after a send short.
+    root.scrollTop = pinned
+      ? root.scrollHeight
+      : root.scrollHeight - fromBottom;
     watchTop();
   } catch (err) {
     if (started !== epoch) return;
@@ -1851,22 +1855,29 @@ let glide = false;
 let lastTop = 0;
 /** The marker of new entries below, which goes once the page follows the bottom again. */
 const newBelow = byId("new-below");
+const atBottom = () =>
+  root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
 addEventListener(
   "scroll",
   () => {
     const top = root.scrollTop;
-    const bottom = top + root.clientHeight >= root.scrollHeight - 40;
     if (keyScrolled) keyScrolled = false;
-    else pinned = bottom || (pinned && top >= lastTop);
+    else pinned = atBottom() || (pinned && top >= lastTop);
     lastTop = top;
     if (pinned) newBelow.hidden = true;
   },
   { passive: true },
 );
 
-/** Follows the bottom again and goes there: at once, or smoothly after a send. */
+/**
+ * Follows the bottom again and goes there: at once, or smoothly after a
+ * send. A browser sends one scroll event per frame, so the event of a
+ * scroll up just before can come after this. It counts from here, so that
+ * it does not stop the following.
+ */
 function followBottom(smooth: boolean): void {
   pinned = true;
+  lastTop = root.scrollTop;
   newBelow.hidden = true;
   root.scrollTo({
     top: root.scrollHeight,
@@ -2475,7 +2486,7 @@ saveOnReload("conversation", (): Saved => {
   const first = [...document.querySelectorAll<HTMLElement>(BLOCKS)].find(
     (node) => node.getBoundingClientRect().bottom > area.top,
   );
-  const bottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+  const bottom = atBottom();
   return {
     session,
     before,
