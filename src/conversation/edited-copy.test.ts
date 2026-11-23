@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { EditRefused, replaceText, writeEditedCopy } from "./edited-copy.ts";
 import { type Agent, parseLines } from "./read.ts";
 
-// The fixtures hold lines of the live tests in docs/edit-block.org.
+// The fixtures hold lines of the live tests of 2026-11-17, one per harness.
 const fixture = (format: string) =>
   readFile(join(import.meta.dir, "fixtures", format, "edit.jsonl"), "utf8");
 

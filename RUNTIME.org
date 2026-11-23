@@ -377,7 +377,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
 - Found by the adapter's live runs on 2026-11-18: a JSON-RPC error as the answer to an approval works as a decline. The app-server exits about 10 ms after its input closes. An interrupt before that makes Codex write the turn's end into the rollout.
 - ~@openai/codex-sdk~ wraps ~codex exec~: one process per turn, without steering and without approvals. It does not fit.
 - Codex's managed daemon (~codex app-server daemon~) copies the CLI into =$CODEX_HOME/packages/= and runs an updater loop. That would put a second owner next to Nix.
-- The edit tests of 2026-11-17 (=docs/edit-block.org=) resumed copied rollouts without registering them. Codex rebuilt its index.
+- The edit tests of 2026-11-17 resumed copied rollouts without registering them. Codex rebuilt its index.
 
 ** Pi
 
