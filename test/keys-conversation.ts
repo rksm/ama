@@ -1209,10 +1209,49 @@ test("C-M-i and M-/ list the words and the symbols of the conversation", async (
   expect(await prompt()).toBe("  about words `test-changes`");
 });
 
+test("config.yaml's keys reach an open conversation page without a reload, with the names of the keys", async () => {
+  const file = join(session.dir, "config.yaml");
+  const before = await Bun.file(file).text();
+  const copyKey = () => text(`kbd[data-key="copy-block"]`);
+  await js("window.old = true");
+  // The server checks the file each second.
+  await Bun.write(
+    file,
+    `${before}keys:\n  conversation:\n    copy-block: [w c]\n`,
+  );
+  try {
+    await waitFor(
+      async () => (await copyKey()) === "w c",
+      "the new key of copy-block",
+      5_000,
+    );
+    expect(await js<boolean>("window.old === true")).toBe(true);
+  } finally {
+    await Bun.write(file, before);
+  }
+  await waitFor(
+    async () => (await copyKey()) === "w w",
+    "the key of copy-block again",
+    5_000,
+  );
+});
+
 test("Copilot's suggestion shows at the cursor after a pause, the accept commands and on a touch screen the accept button put it in, and ESC, C-g, and a move of the cursor drop it", async () => {
-  // The conversation page takes the completion settings that the overview saved.
-  await js(
-    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ completion: { copilot: true, copilotIdleDelay: 50 }, emacsSelection: true }))`,
+  // The open page takes config.yaml's completion settings and its
+  // emacs-selection.
+  const file = join(session.dir, "config.yaml");
+  const before = await Bun.file(file).text();
+  await Bun.write(
+    file,
+    `emacs-selection: true\n${before.replace("  copilot: true\n", "  copilot: true\n  copilot-idle-delay: 50\n")}`,
+  );
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.documentElement.hasAttribute("data-emacs-selection")`,
+      ),
+    "the page with emacs-selection",
+    5_000,
   );
   // The reload starts after the command returns, so a mark tells the old
   // page from the new one.
@@ -1398,6 +1437,15 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
   await type("q");
   await Bun.sleep(300);
   expect(await text("#dock .copilot")).toBeNull();
+  await Bun.write(file, before);
+  await waitFor(
+    () =>
+      js<boolean>(
+        `!document.documentElement.hasAttribute("data-emacs-selection")`,
+      ),
+    "the page without emacs-selection",
+    5_000,
+  );
 });
 
 test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirror follows its field, a field lists its values, and insert-snippet lists the snippets", async () => {

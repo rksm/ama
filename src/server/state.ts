@@ -659,7 +659,7 @@ export class Store {
     return this.config;
   }
 
-  configChange(): Change {
+  configChange(): Extract<Change, { type: "config" }> {
     // A profile's environment can hold a key, so the pages get only the
     // names of its variables.
     const profiles = Object.fromEntries(

@@ -98,9 +98,9 @@ import {
   restoreDialog,
   select,
   selectedItem,
-  showCommandKeys,
   shownItems,
   showTitle,
+  startCommandButtons,
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
@@ -138,10 +138,10 @@ showSavedTheme();
 // Narrower than the frame of the gutter, the column, and the right margin,
 // the column takes the room: each entry's head goes above it, and the right
 // margin goes (conversation.css).
-const narrow = matchMedia(`(width < ${showSavedColumn()}px)`);
+let frame = showSavedColumn();
 const showNarrow = () =>
-  document.documentElement.classList.toggle("narrow", narrow.matches);
-narrow.addEventListener("change", showNarrow);
+  document.documentElement.classList.toggle("narrow", innerWidth < frame);
+addEventListener("resize", showNarrow);
 showNarrow();
 showEmacsSelection(savedEmacsSelection());
 
@@ -1626,7 +1626,7 @@ function watchTop(): void {
 let sent: Prompt[] = [];
 
 /** config.yaml's completion section, as the overview saw it last. */
-const completionSettings = savedCompletion();
+let completionSettings = savedCompletion();
 /** Whether RET in the prompt box sends now (immediate-send), as the panel says. */
 let retSends = true;
 /**
@@ -3120,11 +3120,23 @@ startKeys({
   },
   helpNote: "In the Rewind and Close dialogs, y confirms and n cancels.",
 });
-// The page does not follow config.yaml live: it takes the keys that the
-// overview saw last.
 bindKeys(savedKeys("conversation"), savedKeys("palette"));
-showCommandKeys();
+startCommandButtons();
 showSendHints();
+
+/**
+ * Shows config.yaml's settings again from the saved view, as the page took
+ * them at load, after its stream brought a change of them (saveConfig).
+ */
+function showConfig(): void {
+  frame = showSavedColumn();
+  showNarrow();
+  showEmacsSelection(savedEmacsSelection());
+  completionSettings = savedCompletion();
+  agentPanel.setHeight(savedPromptHeight());
+  bindKeys(savedKeys("conversation"), savedKeys("palette"));
+  showSendHints();
+}
 
 renderTop();
 
@@ -3158,6 +3170,7 @@ const live = readOnly
         renderHeader();
       },
       live: liveObject,
+      config: showConfig,
     });
 if (live) {
   renderHeader();
@@ -3166,12 +3179,13 @@ if (live) {
   void openReadOnly();
 }
 
-/** Opens the stream that names new code, for a page without a live stream. */
+/** Opens the stream that names new code and config.yaml, for a page without a live stream. */
 function hearNewCode(): void {
   openStream("/api/code?page=conversation", {
     message: () => {},
     state: () => {},
     live: liveObject,
+    config: showConfig,
   });
 }
 // A subagent's page needs the agent's list for its header. A live agent's

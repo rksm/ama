@@ -81,6 +81,21 @@ test("a stream names the retry time, then the code of its page, and lists the pa
   expect(pages.list().open).toEqual([]);
 });
 
+test("every stream gets config.yaml at its start and at each change", () => {
+  const pages = new PageStreams();
+  const written: string[] = [];
+  const req = new Request("http://127.0.0.1/api/code?page=closed");
+  const before = pages.start("closed", req, (text) => written.push(text));
+  pages.setConfig({ emacsSelection: true });
+  const event = `event: config\ndata: {"emacsSelection":true}\n\n`;
+  expect(written).toEqual(["retry: 300\n\n", event]);
+  written.length = 0;
+  const after = pages.start("conversation", req, (text) => written.push(text));
+  expect(written).toEqual(["retry: 300\n\n", event]);
+  before.end();
+  after.end();
+});
+
 test("without its pages' files, the server names no code", async () => {
   const pages = new PageStreams();
   const written: string[] = [];

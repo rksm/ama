@@ -195,6 +195,10 @@ export async function startDashboard(options: DashboardOptions) {
   const cleaner = new Cleaner(store, options.cleanup, machines, save);
   cleaner.restore(saved.cleanups ?? [], targets);
   const pages = new PageStreams();
+  pages.setConfig(store.configChange().config);
+  const stopPageConfig = store.listen((change) => {
+    if (change.type === "config") pages.setConfig(change.config);
+  });
   await machinesKnown(store, READY_MS);
   const server = serve({
     port,
@@ -253,6 +257,7 @@ export async function startDashboard(options: DashboardOptions) {
       cleaner.stop();
       stopTracking();
       stopConfig();
+      stopPageConfig();
       stopSnippets();
       server.stop(true);
       await Promise.all([flushed(), closedSaver.flushed()]);

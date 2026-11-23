@@ -3,8 +3,12 @@
 // max-width, the conversation page its column, the overview and the
 // conversation page their prompt
 // height, its completion settings, and its emacs-selection, and every page
-// its keys, its open-files, and its open-links.
+// its keys, its open-files, and its open-links. The saved view holds them:
+// the overview saves them from its stream, and the other pages from theirs
+// (saveConfig). A page takes them at load, and the other pages again at
+// each change.
 
+import type { Config } from "../server/config.ts";
 import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
 
@@ -55,7 +59,7 @@ export function showMaxWidth(width: unknown): void {
     document.documentElement.style.setProperty("--max-width", "100%");
 }
 
-/** The closed page and the conversation page do not follow config.yaml live. They take the width that the overview saw last. */
+/** Sets the page's max-width as the saved view holds it. */
 export function showSavedMaxWidth(page: keyof MaxWidth): void {
   const saved = savedView().maxWidth;
   if (typeof saved === "object" && saved !== null)
@@ -169,6 +173,47 @@ export function savedCompletion(): CompletionSettings {
   return typeof saved === "object"
     ? { ...DEFAULT_COMPLETION, ...saved }
     : DEFAULT_COMPLETION;
+}
+
+/** config.yaml's settings that the saved view holds for every page, by their names in both. */
+const SHARED = [
+  "maxWidth",
+  "column",
+  "promptHeight",
+  "keys",
+  "openFiles",
+  "openLinks",
+  "completion",
+  "emacsSelection",
+] as const;
+
+const sharedJson = (settings: Partial<Record<string, unknown>>) =>
+  JSON.stringify(SHARED.map((key) => settings[key]));
+
+/** The shared settings that the page shows: those it loaded, or else those that saveConfig saved last. */
+let shown = sharedJson(savedView());
+
+/**
+ * Saves config.yaml's settings that the page's stream brought into the
+ * saved view, as the overview saves those of its own stream. Returns whether
+ * they differ from the ones that the page shows, which it then shows again
+ * from the saved view.
+ */
+export function saveConfig(
+  config: Pick<Config, (typeof SHARED)[number]>,
+): boolean {
+  const settings = Object.fromEntries(SHARED.map((key) => [key, config[key]]));
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
+    localStorage.setItem(SAVED_VIEW, JSON.stringify({ ...saved, ...settings }));
+  } catch {
+    // Storage is unavailable: the page keeps the settings that it has.
+    return false;
+  }
+  const next = sharedJson(settings);
+  if (next === shown) return false;
+  shown = next;
+  return true;
 }
 
 function savedView(): {

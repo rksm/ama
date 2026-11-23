@@ -29,7 +29,7 @@ import {
   type Run,
   restoreDialog,
   selectedItem,
-  showCommandKeys,
+  startCommandButtons,
   startKeys,
   updateSelection,
 } from "./keyboard.ts";
@@ -568,10 +568,10 @@ startKeys({
   helpNote:
     "A move down from the last loaded entry loads older entries, as Load older does.",
 });
-// The page does not follow config.yaml live: it takes the keys that the
-// overview saw last.
+// The page takes config.yaml's keys from the saved view at load, and again
+// at each change that its stream brings.
 bindKeys(savedKeys("closed"), savedKeys("palette"));
-showCommandKeys();
+startCommandButtons();
 
 searchBox.value = filters.search;
 void restore().finally(restored);
@@ -593,9 +593,14 @@ async function restore(): Promise<void> {
   scrollTo(0, saved.scrollY);
   await restoreDialog();
 }
-// The page has no stream of its own, so it hears of new code on this one.
+// The page has no stream of its own, so it hears of new code and of
+// config.yaml's changes on this one.
 openStream("/api/code?page=closed", {
   message: () => {},
   state: () => {},
   live: () => ({ entries, machines }),
+  config: () => {
+    showSavedMaxWidth("overview");
+    bindKeys(savedKeys("closed"), savedKeys("palette"));
+  },
 });

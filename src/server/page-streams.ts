@@ -1,5 +1,6 @@
 // What every page's event stream shares: a short retry time, the event
-// "code" that names the code of the page, and the list of the open pages.
+// "code" that names the code of the page, the event "config" with the pages'
+// copy of config.yaml, and the list of the open pages.
 //
 // A restart of the server is how new code arrives (LIVE.org, "The pages").
 // So each stream starts with a retry time of 300 ms, and a page connects
@@ -77,6 +78,8 @@ export class PageStreams {
   /** What `code` resolved to, or null before. */
   private served: Record<PageName, PageCode> | null = null;
   private readonly open = new Set<OpenEntry>();
+  /** The event "config" that every stream gets at its start, or "" before setConfig. */
+  private config = "";
   /** The evaluations that wait for a page's answer, by token. */
   private readonly evals = new Map<
     string,
@@ -102,8 +105,18 @@ export class PageStreams {
   }
 
   /**
-   * Starts a page's stream with `write`: the retry time, and the page's code
-   * once the server read it. Lists the page until `end` runs.
+   * Sends the pages' copy of config.yaml to every open page, and to each
+   * page whose stream starts later, so that every page follows it.
+   */
+  setConfig(config: unknown): void {
+    this.config = `event: config\ndata: ${JSON.stringify(config)}\n\n`;
+    for (const entry of this.open) entry.write(this.config);
+  }
+
+  /**
+   * Starts a page's stream with `write`: the retry time, config.yaml, and
+   * the page's code once the server read it. Lists the page until `end`
+   * runs.
    */
   start(
     page: PageName,
@@ -120,6 +133,7 @@ export class PageStreams {
     };
     this.open.add(entry);
     write(RETRY);
+    if (this.config) write(this.config);
     void this.code.promise.then((code) => {
       if (code && this.open.has(entry))
         write(`event: code\ndata: ${JSON.stringify(code[page])}\n\n`);

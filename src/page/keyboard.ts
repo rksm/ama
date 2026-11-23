@@ -1893,14 +1893,16 @@ let defaults: Table = [];
 let table: Table = [];
 
 /**
- * Binds the page's commands and the palette's to config.yaml's keys. A
- * command that the keys leave out keeps the table's keys. The keys, the
- * help, and the palette read the bound tables when they need them, so a
- * change takes effect at once.
+ * Binds the page's commands and the palette's to config.yaml's keys, and
+ * names them in each kbd[data-key]. A command that the keys leave out keeps
+ * the table's keys. The keys, the help, and the palette read the bound
+ * tables when they need them, so a change takes effect at once.
  */
 export function bindKeys(keys: KeyConfig, paletteKeys: KeyConfig): void {
   table = withKeys(defaults, keys);
   bindPaletteKeys(paletteKeys);
+  for (const kbd of document.querySelectorAll<HTMLElement>("kbd[data-key]"))
+    kbd.textContent = keyOf(kbd.dataset.key ?? "") ?? "";
 }
 
 /** Runs the page's command `name`, as its key does, such as for a button of the chip line. */
@@ -1908,14 +1910,8 @@ export function runCommand(name: string): void {
   commands[name]?.(false);
 }
 
-/**
- * Names the keys of the page's commands in each kbd[data-key], as they bind
- * now, and lets each button with data-command run its command as its key
- * does. Call it once, after bindKeys.
- */
-export function showCommandKeys(): void {
-  for (const kbd of document.querySelectorAll<HTMLElement>("kbd[data-key]"))
-    kbd.textContent = keyOf(kbd.dataset.key ?? "") ?? "";
+/** Lets each button with data-command run its command, as its key does. Call it once. */
+export function startCommandButtons(): void {
   for (const button of document.querySelectorAll<HTMLElement>("[data-command]"))
     button.addEventListener("click", () =>
       runCommand(button.dataset.command ?? ""),
