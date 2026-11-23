@@ -1,5 +1,5 @@
 // Resume and Restart of an agent through the machine client (machine.ts).
-// RUNTIME.org, "Closed agents, Resume, Restart, and a reboot", is the design.
+// BRIEF.org, "Closed agents, Resume, Restart, and a reboot", is the design.
 //
 // An agent comes back under its ID, so its labels, its summary, its silence,
 // and its workspace hang on it as before. Its runner counts no change for its

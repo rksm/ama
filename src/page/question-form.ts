@@ -21,7 +21,7 @@
 // Claude's questions get a "Chat about this" button too, as Claude's dialog
 // has, which hands the question back to the agent without an answer.
 //
-// A runner's agent asks through its record (RUNTIME.org, "The harness
+// A runner's agent asks through its record (BRIEF.org, "The harness
 // adapters"): a choice question, a permission whose options are the
 // harness's decisions, or a plan approval with the plan as Markdown. Its
 // free text is the reason of a deny, or what a plan should change. A request

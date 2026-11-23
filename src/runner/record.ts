@@ -2,7 +2,7 @@
 // the machine knows about the agent. Only the agent's runner writes it, so it
 // needs no lock. Readers of another version may read it: they ignore the
 // fields that they do not know, and report a record that they cannot use.
-// RUNTIME.org, "The record", is the spec.
+// BRIEF.org, "The record", is the spec.
 //
 // This file imports types only, so that the runner holds no Herdr client code.
 

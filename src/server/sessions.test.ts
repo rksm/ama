@@ -70,7 +70,8 @@ test("A Claude session takes its custom title over its AI title, and its first p
 });
 
 test("A conversation that a runner started through the Agent SDK is a session too", () => {
-  // Claude's own /resume list hides it (RUNTIME.org, Facts, E3).
+  // Claude's own /resume list hides it (BRIEF.org, "Claude Code and the Agent
+  // SDK", E3).
   const text = readFileSync(
     join(import.meta.dir, "../runner/fixtures/claude/rewind-transcript.jsonl"),
     "utf8",

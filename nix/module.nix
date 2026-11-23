@@ -115,7 +115,8 @@ in
       # The launcher runs the live commit from source, whose pages Bun serves
       # to the tailnet only in production mode (docs/live/deployment.org,
       # F3). After a failed run, the rollback script turns the live commit
-      # back to the last good one before the restart (LIVE.org, "The server").
+      # back to the last good one before the restart (BRIEF.org, "The server
+      # across an apply").
       Service = {
         ExecStart = lib.escapeShellArgs command;
         Environment = [ "NODE_ENV=production" ];

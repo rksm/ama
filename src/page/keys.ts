@@ -194,7 +194,7 @@ export const EVERYWHERE = {
  */
 /**
  * Sends the prompt into the running turn of a runner's agent, where send
- * queues it for the turn's end (RUNTIME.org, "Decisions": mid-turn send).
+ * queues it for the turn's end (BRIEF.org, "Decisions": mid-turn send).
  * The panel of the overview and of the conversation page bind it.
  */
 export const STEER = {

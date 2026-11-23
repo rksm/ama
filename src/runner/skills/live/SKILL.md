@@ -7,7 +7,7 @@ description: Change the app that all-my-agents runs right now, as a meta agent. 
 
 This text is for a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree of the app's repo, `<repo>.meta-<id>`, on the branch `meta-<id>`, to change the app that Robert uses right now, while it runs. An agent that a meta agent spawned is no meta agent, also in that worktree. Any other agent reads this text only to learn what an apply does, and keeps the ground rules of `AGENTS.md`.
 
-A meta agent's rules, such as when it merges and deploys, are in the section "Changing the running app" of the repo's `AGENTS.md`. This text says how the live development works, as the code that runs live has it. `LIVE.org` is the spec: read its "Design" before your first apply.
+A meta agent's rules, such as when it merges and deploys, are in the section "Changing the running app" of the repo's `AGENTS.md`. This text says how the live development works, as the code that runs live has it. `BRIEF.org` is the spec: read its "Design of the live changes" before your first apply.
 
 ## What an apply does
 
@@ -40,8 +40,8 @@ Speed matters in live development. Robert changes the app while he uses it, and 
 
 ## What an apply cannot carry
 
-`LIVE.org`, "What needs more than an apply", is the spec.
+`BRIEF.org`, "What needs more than an apply", is the spec.
 
 - A new Bun, the launcher (`nix/launcher.sh`), the service's unit (`nix/module.nix`), or the holder needs a NixOS switch on storm, which restarts the server. The holder also needs each agent's Restart. The switch builds the package from the pushed `main`. So it needs `ama live merge` first, and then `just deploy` on storm. `just deploy` commits `flake.lock` in `/etc/nixos` and does not push it, which is as Robert wants it.
 - A new version of `claude`, `codex`, `pi`, or an SDK that the running harness cannot take, and a change to a harness's command line, need each agent's Restart. Tell Robert which agents and why.
-- A record field only gets added. A renamed or removed field needs a new `proto`, as `RUNTIME.org` says.
+- A record field only gets added. A renamed or removed field needs a new `proto`, as `BRIEF.org`'s "The record" says.

@@ -64,7 +64,7 @@ const workspace = (id: string, order: number): Workspace => ({
 const byId = <T extends { id: string }>(list: T[]) =>
   new Map(list.map((item) => [item.id, item]));
 
-test("a record's status follows RUNTIME.org's Status and unread", () => {
+test("a record's status follows BRIEF.org's Status and unread", () => {
   const status = (fields: Partial<AgentRecord>) =>
     agentOf(record("a1", fields)).status;
   expect(status({ activity: "working", requests: [request] })).toBe("blocked");

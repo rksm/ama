@@ -1,5 +1,5 @@
 // The agent routes. Each sends one request to the agent's runner through
-// its machine's client (machine.ts). RUNTIME.org, "The dashboard server"
+// its machine's client (machine.ts). BRIEF.org, "The dashboard server"
 // and "The runner's requests", is the design.
 //
 // GET close answers what the Close dialog names. A runner's agent has no
@@ -30,7 +30,7 @@
 // Restart stops the runner, also one that hangs, and resumes the agent with
 // the current code (resume.ts). The row offers it once the runner refused a
 // request as unknown, since it is older than the dashboard, or did not
-// answer (RUNTIME.org, "Versions").
+// answer (BRIEF.org, "Versions").
 //
 // A request that changes something carries an ID and the time it was made,
 // and the runner runs it once per ID. The page makes them for a prompt and

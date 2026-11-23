@@ -1,5 +1,5 @@
 // Resumes the agents that a machine's reboot closed, through
-// `ama agent resume-after-boot` (RUNTIME.org, "Closed agents, Resume,
+// `ama agent resume-after-boot` (BRIEF.org, "Closed agents, Resume,
 // Restart, and a reboot"). With config.yaml's resume-after-restart on, the
 // dashboard runs it at each connect to a machine, and the machine's marker
 // lets only the first run of a boot resume anything, also of two

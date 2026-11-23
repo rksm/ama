@@ -1,4 +1,4 @@
-// The action "Start meta agent" (LIVE.org, "Meta agents"): POST
+// The action "Start meta agent" (BRIEF.org, "Meta agents"): POST
 // /api/meta-agents {id, workspaceId}. A meta agent changes this app while
 // it runs. It gets a git worktree of config.yaml's meta-repo at the head of
 // the branch live, the profile meta, and its instructions: the section
@@ -11,7 +11,7 @@
 // "ama meta", named "meta <n>" with the next number. The first one makes the
 // workspace, at the end, with the repo as its folder. The action works for
 // this machine only, since the repo and its branch live are here. Nothing
-// removes a worktree yet (LIVE.org, "Open points").
+// removes a worktree yet (docs/live/steps.org, "Open points").
 //
 // direnv has not allowed a new worktree's .envrc, and a start refuses such a
 // folder (src/runner/environment.ts). The .envrc is the one of the code that

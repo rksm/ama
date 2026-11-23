@@ -1,5 +1,5 @@
 # ama: the launcher, which runs the live commit's snapshot with this Bun
-# (LIVE.org), and the package's own build, which it runs without one. The
+# (BRIEF.org), and the package's own build, which it runs without one. The
 # build is one executable, built like `just build`: the runner, the machine
 # commands, the dashboard server, and its CLI. The service's ExecStopPost
 # script comes along too.

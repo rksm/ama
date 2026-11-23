@@ -1,4 +1,4 @@
-// The gate (LIVE.org, "Decisions"): the checks that a commit passes before an
+// The gate (BRIEF.org, "Decisions"): the checks that a commit passes before an
 // apply makes it live. It runs in the worktree that holds the commit, with the
 // dev shell's tools: bun, just, tsc, and biome.
 

@@ -5,9 +5,9 @@
 // harness's protocol through the harness's adapter, is the only writer of
 // the agent's record, and answers requests about the agent on its socket,
 // one at a time. A new logic attaches to the harness that runs, so that a
-// change of the code reaches a running agent (LIVE.org, "The runner: holder
+// change of the code reaches a running agent (BRIEF.org, "The runner: holder
 // and logic"). When the agent closes, the logic and the holder exit, so that
-// systemd ends what the harness left in the unit. RUNTIME.org, "The runner"
+// systemd ends what the harness left in the unit. BRIEF.org, "The runner"
 // and "The runner's requests", is the spec.
 
 import { appendFileSync } from "node:fs";
@@ -878,7 +878,7 @@ export async function startRunner(
     return null;
   }
 
-  // One handler per request. RUNTIME.org, "The runner's requests".
+  // One handler per request. BRIEF.org, "The runner's requests".
   const REQUESTS: Record<string, Handler> = {
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
     // The connection stays, with a ReplyLine for each change (follow).
@@ -1105,7 +1105,7 @@ export async function startRunner(
         if (typeof r.file !== "string" || !isAbsolute(r.file)) {
           return refuse("bad_request", "eval needs a file's absolute path");
         }
-        // The logic's live object (LIVE.org, "Evaluation"), with the record
+        // The logic's live object (BRIEF.org, "Evaluation"), with the record
         // as it may leave the machine: a profile's values can hold a key,
         // and the answer lands in a transcript and in the log.
         const live = () => ({

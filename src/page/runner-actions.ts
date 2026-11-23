@@ -3,7 +3,7 @@
 // mode. The overview
 // also renames and moves a workspace, and resumes the agents that a reboot
 // closed. Each asks in the palette and sends one request; the live state
-// then shows the change. RUNTIME.org, "Closed agents, Resume, Restart, and a
+// then shows the change. BRIEF.org, "Closed agents, Resume, Restart, and a
 // reboot" and "The machine commands", is the design.
 
 import type { AgentView, WorkspaceView } from "../server/state.ts";

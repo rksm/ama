@@ -1,4 +1,4 @@
-// ama live eval (LIVE.org, "Evaluation"): runs a module file against a
+// ama live eval (BRIEF.org, "Evaluation"): runs a module file against a
 // component's live object, and prints the result as JSON. The component
 // imports the file, calls its default export with its live object, answers
 // the result, and writes the evaluation into code/log.jsonl. The server's

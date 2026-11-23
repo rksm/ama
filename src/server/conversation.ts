@@ -84,7 +84,7 @@ export type LiveMessage =
    * The reply that the agent's harness writes now, from its runner, while a
    * turn runs: a part, or null when none runs or the runner's stream ended.
    * It has no SSE ID: a reconnect starts a new stream, whose first part says
-   * how the reply is. See RUNTIME.org, "The streamed reply".
+   * how the reply is. See BRIEF.org, "The streamed reply".
    */
   | { type: "reply"; reply: ReplyPart | null }
   /** Reading the transcript failed. The page shows it; the stream then ends. */

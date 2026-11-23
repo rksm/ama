@@ -1,7 +1,7 @@
 // The adapter of Codex: one `codex app-server` per agent over stdio, with one
 // thread. It speaks the app-server's JSON-RPC, which has no "jsonrpc" field,
-// and turns the thread's events into the adapter's events. RUNTIME.org, "The
-// harness adapters", part "Codex", is the spec, and docs/runtime/E6.org holds
+// and turns the thread's events into the adapter's events. BRIEF.org, "The
+// Codex adapter", is the spec, and docs/runtime/E6.org holds
 // the protocol as Codex 0.169.1 speaks it.
 
 import { join, resolve } from "node:path";

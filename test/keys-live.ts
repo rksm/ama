@@ -1,5 +1,5 @@
 // Key check of the pages across a restart of the server and across new code
-// (LIVE.org, phases L2 and L3). Run it with `just keys`.
+// (docs/live/steps.org, phases L2 and L3). Run it with `just keys`.
 //
 // The dashboard runs as a process of its own (test/live-server.ts), from a
 // copy of src/ and test/ in the session's temp dir, in production mode as

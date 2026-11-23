@@ -232,7 +232,7 @@ export async function startDashboard(options: DashboardOptions) {
   // then reload each page again at each pause.
   if (process.env.NODE_ENV === "production") await pages.read(server.url);
 
-  // The server's live object (LIVE.org, "Evaluation"): ama live eval hands
+  // The server's live object (BRIEF.org, "Evaluation"): ama live eval hands
   // it to the module that it evaluates (src/live/eval.ts).
   return {
     url: server.url,

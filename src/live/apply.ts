@@ -1,4 +1,4 @@
-// ama live apply and undo (LIVE.org, "The live commit, the snapshots, and the
+// ama live apply and undo (BRIEF.org, "The live commit, the snapshots, and the
 // apply"). An apply takes the caller's worktree's HEAD, rebases it onto the
 // branch live, runs the gate, makes the snapshot, moves current, restarts
 // the server, and checks its health. A pass moves the branch live and

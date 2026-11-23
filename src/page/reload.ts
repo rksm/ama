@@ -1,4 +1,5 @@
-// A page whose code changed takes the new code (LIVE.org, "The pages").
+// A page whose code changed takes the new code (BRIEF.org, "The pages across
+// an apply").
 // Each page stream names the hashes of the page's script and stylesheet
 // (src/server/page-streams.ts), and the page compares them with the hashes
 // of the files that it runs:

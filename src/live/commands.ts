@@ -1,5 +1,6 @@
 // The commands `ama live …`, which change the code that this machine's app
-// runs. LIVE.org is the spec.
+// runs. BRIEF.org, "Design of the live
+// changes", is the spec.
 
 import { readdir } from "node:fs/promises";
 import { parseArgs } from "node:util";

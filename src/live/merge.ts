@@ -1,4 +1,4 @@
-// ama live merge (LIVE.org, "The branches"): merges the branch live into main
+// ama live merge (BRIEF.org, "The branches"): merges the branch live into main
 // with a merge commit and pushes main, on Robert's word. Nothing pushes live,
 // which stays on this machine.
 

@@ -1,7 +1,7 @@
 // Keeps the store in sync with one machine's records, through the machine
 // client's watch. It maps each record into the agent that the view knows
 // (RecordView), under the record's names, with `status` the status of
-// RUNTIME.org's "Status and unread". The record's other fields come as
+// BRIEF.org's "Status and unread". The record's other fields come as
 // `runner`.
 //
 // The store takes the whole machine as a snapshot after each change: a
@@ -71,7 +71,7 @@ export interface RunnerFields {
   /**
    * What the harness does. Unlike the status, it says whether a turn runs
    * also while a request waits, so the conversation page streams the reply
-   * of a working agent only (RUNTIME.org, "The streamed reply").
+   * of a working agent only (BRIEF.org, "The streamed reply").
    */
   activity: AgentRecord["activity"];
   /** The pending requests, oldest first. The form shows the oldest. */
@@ -309,7 +309,7 @@ export function agentOf(record: AgentRecord): RecordView {
   };
 }
 
-/** The status of RUNTIME.org's "Status and unread". */
+/** The status of BRIEF.org's "Status and unread". */
 function statusOf(record: AgentRecord): AgentStatus {
   if (record.requests.length > 0) return "blocked";
   if (record.activity === "starting" || record.activity === "working") {

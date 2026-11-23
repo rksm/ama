@@ -15,7 +15,7 @@
 // built-in ones, and Claude Code those that work only in its terminal UI. So
 // a table per program adds them. See BRIEF.org, "Agent actions". The tables
 // mark what needs the program's terminal UI, which a runner's agent does not
-// have, so its prompt box leaves those out (RUNTIME.org, "The harness
+// have, so its prompt box leaves those out (BRIEF.org, "The harness
 // adapters").
 
 import {

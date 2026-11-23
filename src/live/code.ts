@@ -1,4 +1,4 @@
-// The live code (LIVE.org, "The live commit, the snapshots, and the apply").
+// The live code (BRIEF.org, "The live commit, the snapshots, and the apply").
 // The folder code/ under the state folder holds a snapshot of each commit
 // that went live, and two links that name a commit by its snapshot's folder:
 // current, which the launcher ama runs (nix/launcher.sh), and last-good, the

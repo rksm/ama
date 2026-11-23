@@ -2,7 +2,8 @@
 // "code" that names the code of the page, the event "config" with the pages'
 // copy of config.yaml, and the list of the open pages.
 //
-// A restart of the server is how new code arrives (LIVE.org, "The pages").
+// A restart of the server is how new code arrives (BRIEF.org, "The
+// pages across an apply").
 // So each stream starts with a retry time of 300 ms, and a page connects
 // again right after a restart. Its first events name the hash of the page's
 // script and of its stylesheet, and a page whose own hashes differ takes the

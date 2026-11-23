@@ -1,5 +1,5 @@
-// The base of the live code (LIVE.org, phase L1) with real units: a test
-// service that runs nix/launcher.sh, with nix/rollback.sh as its
+// The base of the live code (docs/live/steps.org, phase L1) with real units:
+// a test service that runs nix/launcher.sh, with nix/rollback.sh as its
 // ExecStopPost as nix/module.nix has it, a session of fake agents, and
 // applies of commits in a scratch copy of this worktree. Run it with
 // `just live`, in the dev shell: the gate needs just, tsc, and biome. Its

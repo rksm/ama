@@ -14,7 +14,7 @@ test("the gate runs the tests next to the changed files that exist", () => {
         "src/a/two.test.ts",
         "src/b/four.ts",
         "src/page/style.css",
-        "LIVE.org",
+        "BRIEF.org",
       ],
       exists,
     ),

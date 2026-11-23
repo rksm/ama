@@ -1,5 +1,5 @@
 // The Start dialog's routes: they start an agent with `ama agent start`
-// through the machine's client (machine.ts). RUNTIME.org, "Profiles and the
+// through the machine's client (machine.ts). BRIEF.org, "Profiles and the
 // environment", is the design.
 //
 // - POST /api/workspaces/<machine>/<workspace>/agents {profile, id, folder,
@@ -331,8 +331,8 @@ export async function failedStart(
  * The reason of a failed start, with what it means for a refusal that
  * Codex words in its own terms. Codex refuses to continue a thread under
  * another model provider than the one that recorded it, as a profile with
- * a proxy has for Robert's threads from before Codex 0.150 (RUNTIME.org,
- * "Facts", Codex).
+ * a proxy has for Robert's threads from before Codex 0.150 (BRIEF.org,
+ * "Codex's app-server").
  */
 function explain(reason: string): string {
   return /Cannot change this thread's model provider/.test(reason)
