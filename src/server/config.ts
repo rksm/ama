@@ -125,12 +125,25 @@ export interface MachineConfig {
 }
 
 export interface Config {
-  /** The widest each page gets, in pixels. The closed page follows the overview's. */
+  /** The widest the overview gets, in pixels. The closed page follows it. */
   maxWidth: MaxWidth;
-  /** The conversation page's column of text and the margin at each side of it, in pixels. */
-  column: Column;
-  /** The height limits of the agent panel's prompt box: the lines of an empty box, and the tallest it grows, in percent of the window's height. */
-  promptHeight: PromptHeight;
+  /** The conversation section. */
+  conversation: {
+    /** The most that the conversation page's column and margins take, in pixels, or null for no limit. */
+    maxWidth: number | null;
+    /** The conversation page's column of text and the margin at each side of it, in pixels. */
+    column: Column;
+    /**
+     * The height limits of the agent panel's prompt box, also the
+     * overview's: the lines of an empty box, and the tallest it grows, in
+     * percent of the window's height.
+     */
+    promptHeight: PromptHeight;
+    /** What opens a conversation block's text for C-g, as fileOpener does (see files.ts). */
+    blockViewer: string;
+    /** Whether the prompt box takes the focus when a conversation opens. */
+    focusPrompt: boolean;
+  };
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
     provider: (typeof PROVIDERS)[number];
@@ -148,8 +161,6 @@ export interface Config {
    * command line that takes the file as its last word, as $EDITOR does.
    */
   fileOpener: string;
-  /** What opens a conversation block's text for C-g, as fileOpener does (see files.ts). */
-  blockViewer: string;
   /** Who opens a link to another site. The dashboard's own links stay in the browser. */
   openLinks: (typeof LINK_OPENERS)[number];
   /**
@@ -159,6 +170,8 @@ export interface Config {
   filtersPerTab: boolean;
   /** Whether the agent panel's text fields have Emacs's mark (see src/page/keyboard.ts). */
   emacsSelection: boolean;
+  /** Whether the pages show the keys of their buttons and the line of keys under the prompt box (see style.css). */
+  keyHints: boolean;
   /**
    * The automatic summaries: whether their switch is on when the server
    * starts, and their times in seconds. See src/server/auto.ts.
@@ -201,9 +214,14 @@ export interface Config {
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
 export const DEFAULT_CONFIG: Config = {
-  maxWidth: { overview: 1600, conversation: 1100 },
-  column: DEFAULT_COLUMN,
-  promptHeight: DEFAULT_PROMPT_HEIGHT,
+  maxWidth: { overview: 1600 },
+  conversation: {
+    maxWidth: 1100,
+    column: DEFAULT_COLUMN,
+    promptHeight: DEFAULT_PROMPT_HEIGHT,
+    blockViewer: "desktop",
+    focusPrompt: true,
+  },
   summaries: {
     provider: "codex",
     ...DEFAULT_CODEX,
@@ -212,10 +230,10 @@ export const DEFAULT_CONFIG: Config = {
   reply: DEFAULT_REPLY,
   openFiles: true,
   fileOpener: "desktop",
-  blockViewer: "desktop",
   openLinks: "browser",
   filtersPerTab: true,
   emacsSelection: false,
+  keyHints: true,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
@@ -238,39 +256,15 @@ export function parseConfig(text: string): Config {
   // An empty file, or one with only comments, sets nothing.
   if (data === null) return DEFAULT_CONFIG;
   if (typeof data !== "object" || Array.isArray(data)) {
-    throw new Error("the file must hold keys, such as prompt-min-height: 3");
+    throw new Error("the file must hold keys, such as open-files: false");
   }
   const config = { ...DEFAULT_CONFIG };
   const problems: string[] = [];
   for (const [key, value] of Object.entries(data)) {
     if (key === "max-width") {
       config.maxWidth = parseMaxWidth(value, problems);
-    } else if (key === "conversation-column") {
-      config.column = parseColumn(value, problems);
-    } else if (key === "prompt-min-height") {
-      if (
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        value >= 1 &&
-        value <= 100
-      )
-        config.promptHeight = { ...config.promptHeight, min: value };
-      else
-        problems.push(
-          `prompt-min-height must be a whole number of lines from 1 to 100, such as 3, not ${JSON.stringify(value)}`,
-        );
-    } else if (key === "prompt-max-height") {
-      if (
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        value >= 1 &&
-        value <= 100
-      )
-        config.promptHeight = { ...config.promptHeight, max: value };
-      else
-        problems.push(
-          `prompt-max-height must be a whole number of percent from 1 to 100, such as 50, not ${JSON.stringify(value)}`,
-        );
+    } else if (key === "conversation") {
+      config.conversation = parseConversation(value, problems);
     } else if (key === "summaries") {
       config.summaries = parseSummaries(value, problems);
     } else if (key === "reply") {
@@ -285,13 +279,6 @@ export function parseConfig(text: string): Config {
         problems.push(
           "file-opener must be desktop or a command line, such as emacsclient -n",
         );
-    } else if (key === "block-viewer") {
-      if (typeof value === "string" && value.trim())
-        config.blockViewer = value.trim();
-      else
-        problems.push(
-          "block-viewer must be desktop or a command line, such as emacsclient -n",
-        );
     } else if (key === "open-links") {
       if (LINK_OPENERS.includes(value)) config.openLinks = value;
       else
@@ -304,6 +291,9 @@ export function parseConfig(text: string): Config {
     } else if (key === "emacs-selection") {
       if (typeof value === "boolean") config.emacsSelection = value;
       else problems.push("emacs-selection must be true or false");
+    } else if (key === "key-hints") {
+      if (typeof value === "boolean") config.keyHints = value;
+      else problems.push("key-hints must be true or false");
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "completion") {
@@ -363,35 +353,95 @@ function parseMaxWidth(value: unknown, problems: string[]): MaxWidth {
     return maxWidth;
   }
   for (const [key, v] of Object.entries(value)) {
-    if (key !== "overview" && key !== "conversation")
-      problems.push(`unknown key "max-width.${key}"`);
-    else if (v === "none") maxWidth[key] = null;
-    else if (typeof v === "number" && Number.isInteger(v) && v > 0)
-      maxWidth[key] = v;
-    else
-      problems.push(
-        `max-width.${key} must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(v)}`,
-      );
+    if (key !== "overview") problems.push(`unknown key "max-width.${key}"`);
+    else {
+      const width = parseWidth(`max-width.${key}`, v, problems);
+      if (width !== undefined) maxWidth[key] = width;
+    }
   }
   return maxWidth;
 }
 
-/** The conversation-column section: whole numbers of pixels. A missing key keeps its default. */
+/** A max-width: a whole number of pixels, or none for null. Undefined for a bad one, which it names in problems. */
+function parseWidth(
+  name: string,
+  value: unknown,
+  problems: string[],
+): number | null | undefined {
+  if (value === "none") return null;
+  if (typeof value === "number" && Number.isInteger(value) && value > 0)
+    return value;
+  problems.push(
+    `${name} must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(value)}`,
+  );
+}
+
+/** The conversation section. A missing key keeps its default. */
+function parseConversation(
+  value: unknown,
+  problems: string[],
+): Config["conversation"] {
+  const conversation = { ...DEFAULT_CONFIG.conversation };
+  if (value === null) return conversation;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("conversation must hold keys, such as focus-prompt: false");
+    return conversation;
+  }
+  /** A whole number from 1 to 100, of lines or percent, or undefined for a bad one. */
+  const height = (key: string, v: unknown, example: string) => {
+    if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100)
+      return v;
+    problems.push(
+      `conversation.${key} must be a whole number of ${example}, not ${JSON.stringify(v)}`,
+    );
+  };
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "max-width") {
+      const width = parseWidth(`conversation.${key}`, v, problems);
+      if (width !== undefined) conversation.maxWidth = width;
+    } else if (key === "column") {
+      conversation.column = parseColumn(v, problems);
+    } else if (key === "prompt-min-height") {
+      const min = height(key, v, "lines from 1 to 100, such as 3");
+      if (min !== undefined)
+        conversation.promptHeight = { ...conversation.promptHeight, min };
+    } else if (key === "prompt-max-height") {
+      const max = height(key, v, "percent from 1 to 100, such as 50");
+      if (max !== undefined)
+        conversation.promptHeight = { ...conversation.promptHeight, max };
+    } else if (key === "block-viewer") {
+      if (typeof v === "string" && v.trim())
+        conversation.blockViewer = v.trim();
+      else
+        problems.push(
+          "conversation.block-viewer must be desktop or a command line, such as emacsclient -n",
+        );
+    } else if (key === "focus-prompt") {
+      if (typeof v === "boolean") conversation.focusPrompt = v;
+      else problems.push("conversation.focus-prompt must be true or false");
+    } else {
+      problems.push(`unknown key "conversation.${key}"`);
+    }
+  }
+  return conversation;
+}
+
+/** The conversation section's column: whole numbers of pixels. A missing key keeps its default. */
 function parseColumn(value: unknown, problems: string[]): Column {
-  const column = { ...DEFAULT_CONFIG.column };
+  const column = { ...DEFAULT_COLUMN };
   if (value === null) return column;
   if (typeof value !== "object" || Array.isArray(value)) {
-    problems.push("conversation-column must hold keys, such as width: 680");
+    problems.push("conversation.column must hold keys, such as width: 680");
     return column;
   }
   for (const [key, v] of Object.entries(value)) {
     if (key !== "width" && key !== "margin")
-      problems.push(`unknown key "conversation-column.${key}"`);
+      problems.push(`unknown key "conversation.column.${key}"`);
     else if (typeof v === "number" && Number.isInteger(v) && v > 0)
       column[key] = v;
     else
       problems.push(
-        `conversation-column.${key} must be a whole number of pixels, such as ${DEFAULT_COLUMN[key]}, not ${JSON.stringify(v)}`,
+        `conversation.column.${key} must be a whole number of pixels, such as ${DEFAULT_COLUMN[key]}, not ${JSON.stringify(v)}`,
       );
   }
   return column;

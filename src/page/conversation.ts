@@ -19,8 +19,14 @@
 // Transcripts hold text that an attacker can shape. Everything goes in as
 // text, except Markdown, which goes through markdown.ts.
 //
-// It is a page module as frame.ts says: mountConversation builds the buffer
-// in its root, and all of it ends with the signal.
+// It is a page module as frame.ts says. openConversation opens the buffer
+// of an address once per tab: the entries, the older pages, the live
+// stream, the agent, the folds, the notice, the sent marks, the streamed
+// reply, and the read mark. Each window that shows it builds a view of it
+// (mountView), with its own nodes, selection, scroll and follow of the
+// bottom, keys, prompt panel, block editor, and dialogs. The buffer's state
+// functions change its state and call update, which renders every view
+// (docs/windows/shared-buffers.org).
 
 import type { Link } from "../ai/summary.ts";
 import {
@@ -40,7 +46,12 @@ import type {
 } from "../server/conversation.ts";
 import type { ModelsAnswer } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
-import type { AgentView, ManualStatus, State } from "../server/state.ts";
+import type {
+  AgentView,
+  Change,
+  ManualStatus,
+  State,
+} from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
@@ -53,6 +64,7 @@ import {
   MANUAL_STATUSES,
   STATUS,
   shortFolder,
+  shortModel,
   stateLabel,
   statusOf,
   when,
@@ -80,7 +92,6 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
-import type { Place } from "./buffers.ts";
 import {
   askClose,
   type CloseMode,
@@ -94,6 +105,8 @@ import {
   inActiveWindow,
   killBufferOf,
   remount,
+  type ViewHandle,
+  type ViewStart,
 } from "./frame.ts";
 import {
   bindReferences,
@@ -117,7 +130,6 @@ import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
-import { restored } from "./reload.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -128,6 +140,7 @@ import {
 import { unrecorded } from "./sent.ts";
 import {
   savedCompletion,
+  savedFocusPrompt,
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
@@ -146,7 +159,7 @@ const MARKUP = `
 <header class="page-head">
   <nav class="mode-line" aria-label="Agent">
     <div class="zone where">
-      <a href="/" class="segment back" id="back" title="Back (q)">◀ <span class="roomy" id="back-label">All agents</span></a>
+      <a href="/" class="segment back" id="back" title="All agents (q)" aria-label="All agents">◀</a>
       <button type="button" class="segment name" id="name" aria-haspopup="menu" aria-expanded="false" title="Details: workspace, tab, ID, machine, folder, and labels">
         <span class="workspace wide clip" id="workspace"></span>
         <h1 class="title clip" id="title">Agent conversation</h1>
@@ -163,7 +176,7 @@ const MARKUP = `
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
-      <button type="button" class="segment folder" id="folder" title="Copy the folder (w d)" hidden><span class="path clip" id="folder-path"></span><span class="dim">copy</span></button>
+      <button type="button" class="segment folder" id="folder" hidden><span class="path clip" id="folder-path"></span><span class="path" id="folder-short"></span></button>
     </div>
   </nav>
   <!-- The header line: the summary, with its time in the gutter, which refreshes it. t s hides it. -->
@@ -229,32 +242,51 @@ const MARKUP = `
 /** How long after its first agent message a page looks for the focus, which Firefox can give without a focus event. */
 const OPEN_FOCUS_MS = 3_000;
 
-/** Mounts the conversation of the address into `root` (frame.ts, Mount). */
-export function mountConversation(
-  root: HTMLElement,
+/**
+ * The steps that shorten a conversation's mode line where it would take two
+ * lines, in their order (fitBar, conversation.css): the context's token
+ * counts, its word "context", and its gauge go; the folder shows its last
+ * part; the workspace goes; the model drops its effort, and then shows its
+ * name short; the labels go; the status drops the agent's state, as on a
+ * phone; and the agent's name ends in an ellipsis.
+ */
+const FIT_STEPS = [
+  "tokens",
+  "context",
+  "gauge",
+  "folder",
+  "workspace",
+  "effort",
+  "model",
+  "labels",
+  "status",
+  "name",
+] as const;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tagName: K,
+  className = "",
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tagName);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** A div with HTML from markdown.ts. */
+function html(className: string, content: string): HTMLElement {
+  const node = el("div", className);
+  node.innerHTML = content;
+  return node;
+}
+
+/** Opens the conversation buffer of the address (frame.ts, Open). */
+export function openConversation(
   address: URL,
   signal: AbortSignal,
   saved: unknown,
-  place: Place | undefined,
 ): BufferHandle {
-  root.classList.add("conversation");
-  root.innerHTML = MARKUP;
-  bindReferences(root);
-  /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
-  const view = root;
-  // In a window narrower than the frame of the gutter, the column, and the
-  // right margin, the column takes the room: each entry's head goes above it,
-  // and the right margin goes (conversation.css).
-  let frame = showSavedColumn(view);
-  const showNarrow = () =>
-    view.classList.toggle("narrow", view.offsetWidth < frame);
-  showNarrow();
-  const narrow = new ResizeObserver(showNarrow);
-  narrow.observe(view);
-  signal.addEventListener("abort", () => narrow.disconnect());
-  // The echo area while the buffer shows (see keyboard.ts's echo).
-  const echo = (text: string, stay = false) => showEcho(text, stay, signal);
-
   const [section, ...names] = address.pathname
     .split("/")
     .slice(1)
@@ -281,10 +313,6 @@ export function mountConversation(
   /** The agent's page, or with more parts a page below it, such as a subagent's. */
   const agentPage = (...parts: string[]) =>
     `/agents/${[machine, pane, ...parts].map(encodeURIComponent).join("/")}`;
-
-  const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
-    root.querySelector(`#${id}`) as T;
-  const container = byId("entries");
 
   // ---------------------------------------------------------------------------
   // State
@@ -339,8 +367,6 @@ export function mountConversation(
   let olderError: string | null = null;
 
   type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
-  /** Where the first page starts, as a split's copy or C-x ← (frame.ts), until it came. */
-  let startPlace = place;
   /** The last agent message that had an agent. When the agent goes, the header keeps it. */
   let agentMessage: AgentMessage | null = null;
   let gone = false;
@@ -358,6 +384,8 @@ export function mountConversation(
   let subagentList: SubagentList | null = null;
   /** The listed subagents by the ID of the call that started them. That call's block links to the subagent. */
   let subagentByCall = new Map<string, Subagent>();
+  /** Why the last load of the list failed, or null. */
+  let subagentError: string | null = null;
 
   // ---------------------------------------------------------------------------
   // The live stream
@@ -371,24 +399,15 @@ export function mountConversation(
         // The old session's reply would lose the entry that hides it.
         streamedReply = null;
         // The page starts over, and so do the prompts it sent and the list of
-        // subagents. Closing the list first gives the focus back.
+        // subagents.
         sent = [];
-        renderSent();
-        subagentsMenu.togglePopover(false);
         subagentList = null;
         subagentByCall = new Map();
-        // The editor's entry goes with the old session. On a reconnect, the
-        // render puts the editor back once its block shows (mountEditor).
-        blockEditor = null;
       }
       session = message.session;
       epoch++;
-      holdEditorFocus();
       entries.clear();
       opened.clear();
-      container.replaceChildren();
-      nodes = new Map();
-      runs = new Map();
       transcript = message.page !== null;
       before = message.page?.before ?? null;
       loadingOlder = false;
@@ -396,66 +415,25 @@ export function mountConversation(
       for (const entry of message.page?.entries ?? []) add(entry);
       settle(message.page?.entries ?? []);
       settleLocal();
-      render();
-      // The page opens at the bottom, on its last block, and follows it. So
-      // does a page whose place, as a split's copy or C-x ← has one,
-      // followed the bottom. Any other place starts with the block that was
-      // first in view where it was, also in a window of another width. It
-      // keeps the selection that render's updateSelection gave it, also one
-      // out of view, since a wheel's scroll moves no selection, or else
-      // selects the last block.
-      // lessismore: a place whose first block in view is older than the
-      // first page, as after older pages loaded, starts at the bottom, as a
-      // new page does, also when its selection is on the first page.
-      // Revisit when Robert comes back to the older part of a long
-      // conversation often.
-      const start = startPlace?.bottom ? undefined : startPlace;
-      startPlace = undefined;
-      const byKey = (key: string | undefined) =>
-        key
-          ? root.querySelector<HTMLElement>(
-              `${BLOCKS}[data-key="${CSS.escape(key)}"]`,
-            )
-          : null;
-      const anchor = byKey(start?.anchor?.key);
-      if (start && anchor) {
-        pinned = false;
-        if (!byKey(start.selected)) select(shownItems().at(-1)?.key);
-        // The page reaches its height only as it renders, so the place comes
-        // again two frames later, as the restore's does. The first scroll can
-        // land at the bottom of the short page, and its scroll event then
-        // follows the bottom again, so each scroll to the place stops that.
-        const place = () => {
-          if (signal.aborted || !anchor.isConnected) return;
-          pinned = false;
-          view.scrollTop +=
-            anchor.getBoundingClientRect().top -
-            view.getBoundingClientRect().top -
-            (start.anchor?.y ?? 0);
-        };
-        place();
-        requestAnimationFrame(() => requestAnimationFrame(place));
-      } else {
-        select(shownItems().at(-1)?.key);
-        followBottom(false);
-      }
-      watchTop();
+      if (!readOnly) subagentError = null;
+      update("page");
       // On a live agent's page, a page can hold calls that started subagents.
       // An empty page, as of an agent that has written no transcript yet,
       // comes again on each reconnect and has no subagents.
-      if (!readOnly) {
-        renderSubagents(null);
-        if (listsSubagents() && entries.size > 0) void loadSubagents();
+      if (!readOnly && listsSubagents() && entries.size > 0)
+        void loadSubagents();
+      if (!restoring) {
+        restoring = true;
+        void restore().finally(restoredState.resolve);
       }
-      void restoreOnce().finally(restored);
     } else if (message.type === "entries") {
-      if (message.entries.length) markNewBelow();
       for (const entry of message.entries) add(entry);
       settle(message.entries);
       settleLocal();
-      scheduleRender();
+      update("live");
       if (startsSubagent(message.entries)) void loadSubagents();
     } else if (message.type === "agent") {
+      const tasks = shownTasks();
       // An agent that the server does not list never had a view: keep the
       // message anyway, for the machine's label.
       if (message.agent || !agentMessage) agentMessage = message;
@@ -463,10 +441,6 @@ export function mountConversation(
         gone = true;
         hidden = message.hidden === true;
         live?.close();
-        renderTop();
-        // A page that opened on a gone agent stays, and says so, as does a
-        // page whose agent the store only hides.
-        if (agentMessage.agent && !hidden) leaveClosed();
       }
       // The streamed reply belongs to the turn: after it, and after the agent
       // went, as after a death, the transcript decides.
@@ -474,13 +448,12 @@ export function mountConversation(
       // last message hides that reply for the moment between. Revisit when the
       // gap shows in use.
       if (!working()) streamedReply = null;
-      renderStreamed();
-      renderHeader();
-      renderTasks();
-      renderPanel();
-      const shown = local;
+      settleTasks(tasks);
       settleLocal();
-      if (local !== shown) scheduleRender();
+      update();
+      // A page that opened on a gone agent stays, and says so, as does a page
+      // whose agent the store only hides.
+      if (!message.agent && agentMessage.agent && !hidden) leaveClosed();
       void markRead();
       if (!pageOpened) {
         const look = setInterval(() => void markRead(), 250);
@@ -491,8 +464,7 @@ export function mountConversation(
       pageOpened = true;
     } else if (message.type === "reply") {
       streamedReply = nextReply(streamedReply, message.reply);
-      if (message.reply) markNewBelow();
-      scheduleStreamed();
+      update("live");
     } else if (message.type === "error") {
       readFailed = true;
       notice(`Could not read the transcript: ${message.error}`, true);
@@ -526,7 +498,7 @@ export function mountConversation(
   async function markRead(): Promise<void> {
     const agent = gone ? null : agentMessage?.agent;
     if (readOnly || marking || !agent || !isUnread(agent)) return;
-    if (document.visibilityState !== "visible" || !inActiveWindow(root)) return;
+    if (document.visibilityState !== "visible" || !inActive()) return;
     if (!document.hasFocus()) return;
     marking = true;
     // A runner's agent takes the turns that the page shows, so the mark never
@@ -551,13 +523,16 @@ export function mountConversation(
     signal,
   });
 
+  /** The notice's text. A passing one goes when its timer ends. */
+  let noticeText = "";
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   function notice(text: string, persistent = false): void {
     clearTimeout(noticeTimer);
-    byId("notice").textContent = text;
+    noticeText = text;
     if (text && !persistent) {
       noticeTimer = setTimeout(() => notice(""), 6000);
     }
+    update();
   }
   signal.addEventListener("abort", () => clearTimeout(noticeTimer));
   /** The notice of the shared modules' errors (labels.ts, resume.ts, and the like), which stays. */
@@ -582,9 +557,6 @@ export function mountConversation(
     }
     return reply as T;
   }
-
-  // ---------------------------------------------------------------------------
-  // The header
 
   /**
    * What the mode line and the header line show of the page's agent. A
@@ -718,18 +690,6 @@ export function mountConversation(
       ...(next ? [html("next", markdown.inline(next))] : []),
     ];
   }
-
-  /** A time in the gutter: the clock today, and else the day and the clock. */
-  function clock(ms: number): string {
-    const date = new Date(ms);
-    const time = date.toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    if (date.toDateString() === new Date().toDateString()) return time;
-    return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
-  }
-
   /** The tab's title while the buffer shows: the agent and where it runs. */
   function headerTitle(): string {
     const shown = shownAgent();
@@ -738,150 +698,7 @@ export function mountConversation(
       .join(" · ");
     return title || "Agent conversation";
   }
-
-  function renderHeader(): void {
-    const shown = shownAgent();
-    const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
-    if (!signal.aborted && inActiveWindow(root)) showTitle(headerTitle());
-    // The mode line may shorten these (.clip), so their titles say them in full.
-    showFull(byId("workspace"), shown.workspace ? `${shown.workspace} /` : "");
-    showFull(byId("title"), shown.name);
-    showFull(
-      byId("labels"),
-      shown.labels.length ? `:${shown.labels.join(":")}:` : "",
-    );
-    // The replies' gutter names the harness (see head).
-    view.style.setProperty(
-      "--harness",
-      JSON.stringify(shown.harness ?? "agent"),
-    );
-
-    const status = byId<HTMLButtonElement>("status");
-    status.disabled = !agent;
-    status.title = shown.status.title;
-    status.replaceChildren(
-      el("span", `square ${shown.status.kind}`),
-      el("span", "word", shown.status.word),
-      ...(shown.status.detail
-        ? [el("span", "muted", shown.status.detail)]
-        : []),
-      ...(agent ? [el("span", "drop", "▾")] : []),
-    );
-
-    const model = byId<HTMLButtonElement>("model");
-    model.hidden = !agent;
-    const setting = agent?.model;
-    const modelText = el("span", "clip");
-    showFull(
-      modelText,
-      [setting?.model ?? "model", setting?.effort].filter((p) => p).join(" "),
-    );
-    model.replaceChildren(modelText, el("span", "drop", "▾"));
-
-    const context = byId("context");
-    const use = agent?.context;
-    context.hidden = !use;
-    if (use) {
-      context.title = contextTitle(use);
-      const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
-      // Narrower than the frame, the gauge says it alone, so the line fits.
-      const parts: (Node | string)[] = [el("span", "wide", "context")];
-      if (use.window) {
-        const percent = Math.round((100 * use.tokens) / use.window);
-        const gauge = el("span", "gauge");
-        gauge.append(el("span"));
-        (gauge.firstChild as HTMLElement).style.width =
-          `${Math.min(100, percent)}%`;
-        parts.push(
-          gauge,
-          `${percent}%`,
-          el("span", "muted wide", `${k(use.tokens)} of ${k(use.window)}`),
-        );
-      } else parts.push(`${k(use.tokens)} tokens`);
-      context.replaceChildren(...parts);
-    }
-
-    // The server ends the stream on purpose to read again, so a closed
-    // stream that the browser reopens is normal.
-    byId("connection").hidden = connected || gone || readOnly;
-    const cwd = agentCwd();
-    byId("folder").hidden = !cwd;
-    const path = byId("folder-path");
-    path.textContent = `${shown.machine}:${cwd ? shortFolder(cwd) : ""}`;
-    path.title = `${shown.machine}:${cwd ?? ""}`;
-
-    byId("summary").replaceChildren(...shown.summary);
-    renderSummaryTime(shown.summarized, agent);
-
-    const working = !gone && agentMessage?.agent?.record.status === "working";
-    const end = byId("end");
-    end.textContent = hidden
-      ? `The dashboard hides this agent while "Show sub-agents" is off. The page keeps what it loaded.`
-      : gone
-        ? "This agent is gone. The page keeps what it loaded."
-        : working
-          ? "Working…"
-          : "";
-    end.classList.toggle("working", working);
-    // An open menu shows the agent as it is now.
-    if (menuAnchor() === status) showStatusMenu();
-    else if (menuAnchor() === byId("name")) showDetails();
-  }
-
-  /**
-   * The summary's time in the gutter: a button that refreshes the summary, as
-   * g does, which shows the summary's progress as the overview does. A closed
-   * agent, a gone agent, and a subagent have no refresh.
-   */
-  function renderSummaryTime(
-    summarized: number | null,
-    agent: AgentView | null,
-  ): void {
-    const time = byId<HTMLButtonElement>("summary-time");
-    const ran = summarized === null ? "" : when(summarized);
-    const key = commandKey("refresh-summary");
-    const refresh = `Refresh the summary${key ? ` (${key})` : ""}`;
-    time.disabled = !agent;
-    if (agent?.progress) {
-      time.textContent =
-        agent.progress === "running" ? "summarizing…" : "waiting…";
-      time.title =
-        agent.progress === "running" ? "Summarizing…" : "Waiting to summarize";
-    } else if (agent?.error) {
-      time.textContent = "refresh failed";
-      time.title = `The last refresh failed: ${agent.error}. ${refresh}.`;
-    } else if (agent) {
-      time.textContent =
-        summarized === null ? "summarize" : `summary ${clock(summarized)}`;
-      time.title = ran ? `${refresh}. It ran ${ran}.` : refresh;
-    } else {
-      time.textContent =
-        summarized === null ? "" : `summary ${clock(summarized)}`;
-      time.title = ran;
-    }
-  }
-
-  /** Asks the server for a new summary of the agent, also without new activity. The gutter shows its progress. */
-  async function refreshSummary(): Promise<void> {
-    if (readOnly || gone || !agentMessage?.agent) {
-      echo("Only an open agent's page refreshes its summary");
-      return;
-    }
-    try {
-      await postJson("/api/refresh", {
-        scope: "agent",
-        machine,
-        agent_id: pane,
-        force: true,
-      });
-      echo("Asked for a new summary");
-    } catch (err) {
-      notice(`Refresh failed: ${errorMessage(err)}`);
-    }
-  }
-  byId("summary-time").addEventListener("click", () => void refreshSummary());
-
-  /** The localStorage key that holds "hidden" while t s hides the header line, on every conversation page. */
+  /** The localStorage key that holds "hidden" while C-u t s hid the header line of every conversation, and of those that open later. */
   const SUMMARY_HIDDEN = "herdr-dashboard-summary";
   function summaryHidden(): boolean {
     try {
@@ -890,255 +707,74 @@ export function mountConversation(
       return false;
     }
   }
-  /** Shows or hides the header line, and keeps the choice for every conversation page. */
-  function showSummary(show: boolean): void {
+  /** Whether the header line shows: as before the last reload, or else as C-u t s chose last. */
+  let summaryShown =
+    (saved as Saved | undefined)?.summaryShown ?? !summaryHidden();
+  /**
+   * The channel of C-u t s, whose messages say whether the header lines
+   * show. A message reaches every other conversation buffer, in this tab
+   * and in the browser's other tabs, but not the buffer that sent it.
+   */
+  const summaryChannel = new BroadcastChannel("ama-summary");
+  summaryChannel.onmessage = (e: MessageEvent<boolean>) => {
+    summaryShown = e.data;
+    update();
+  };
+  signal.addEventListener("abort", () => summaryChannel.close());
+  /**
+   * Shows or hides the header line of this buffer, in each of its windows,
+   * as t s does. With `everywhere`, as C-u t s does, it sets every open
+   * conversation's, and keeps the choice for the conversations that open
+   * later.
+   */
+  function showSummary(show: boolean, everywhere = false): void {
+    summaryShown = show;
+    update();
+    if (!everywhere) return;
     try {
       if (show) localStorage.removeItem(SUMMARY_HIDDEN);
       else localStorage.setItem(SUMMARY_HIDDEN, "hidden");
     } catch {
-      // Without storage, the choice lasts until the page loads again.
+      // Without storage, the conversations that open later start shown.
     }
-    byId("header-line").hidden = !show;
+    summaryChannel.postMessage(show);
   }
-  byId("header-line").hidden = summaryHidden();
-  const summaryShows = () => !byId("header-line").hidden;
-
   // ---------------------------------------------------------------------------
-  // The mode line's menus: the details under the name, and the status.
+  // Tasks: what the panel of tasks shows open, and the outputs of the
+  // background tasks (renderTasks).
 
-  byId("name").addEventListener("click", () => toggleMenu("name", showDetails));
-  byId("status").addEventListener("click", () =>
-    toggleMenu("status", showStatusMenu),
-  );
-  byId("model").addEventListener("click", () =>
-    toggleMenu("model", () => void pickModel("menu")),
-  );
-  byId("folder").addEventListener("click", copyFolder);
-
-  /** Opens a segment's menu, or closes it when it is open. */
-  function toggleMenu(id: string, open: () => void): void {
-    if (menuAnchor() === byId(id)) closeMenu();
-    else open();
-  }
-  // A menu hangs from the document, so it goes with the buffer.
-  signal.addEventListener("abort", () => {
-    if (root.contains(menuAnchor())) closeMenu(false);
-  });
-
-  /** The name's menu: where the agent runs, its labels, and its IDs to copy. */
-  function showDetails(): void {
-    const shown = shownAgent();
-    const session = closedEntry
-      ? closedEntry.session
-      : agentMessage?.agent?.record.conversation;
-    const facts: [string, string | null][] = [
-      ["workspace", shown.workspace],
-      ["ID", subagentId ?? shown.pane],
-      ["machine", shown.machine],
-      ["folder", agentCwd()],
-      ["labels", shown.labels.join(", ") || null],
-    ];
-    const note = facts
-      .filter(([, value]) => value)
-      .map(([fact, value]) => `${fact.padEnd(10)}${value}`)
-      .join("\n");
-    const command = (
-      name: keyof typeof RUN,
-      label: string,
-      disabled = false,
-    ) => ({
-      label,
-      key: commandKey(name),
-      disabled,
-      run: () => RUN[name](false),
-    });
-    const toggle = (name: keyof typeof RUN, label: string, on: boolean) => ({
-      ...command(name, label),
-      checked: on,
-    });
-    showMenu(
-      byId("name"),
-      [
-        command("edit-labels", "Labels…", readOnly || gone),
-        command("copy-pane", "Copy the agent's ID", closedId !== null),
-        command("copy-session", "Copy the session ID", !session),
-        command("copy-folder", "Copy the folder", !agentCwd()),
-        // A closed agent and a subagent have no refresh.
-        ...(readOnly
-          ? []
-          : [command("refresh-summary", "Refresh the summary", gone)]),
-        { label: "View", className: "part", disabled: true, run: () => {} },
-        toggle("show-summary", "Show summary", summaryShows()),
-        toggle("show-context", "Show context", showContext),
-        command(
-          "toggle-fold-all",
-          container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
-        ),
-      ],
-      { note },
-    );
-  }
-
-  /**
-   * The status menu, as on the overview: the statuses that Robert sets by
-   * hand, and Stop while the agent works. Mark unread is not here: the page
-   * marks its agent read at the next key or click.
-   */
-  function showStatusMenu(): void {
-    const agent = gone || readOnly ? null : agentMessage?.agent;
-    if (!agent) {
-      closeMenu(false);
-      return;
-    }
-    const items: MenuItem[] = MANUAL_STATUSES.map((status) => ({
-      label: status === "silenced" ? "Silence" : STATUS[status].label,
-      className: status === "silenced" ? undefined : `s-${status}`,
-      run: () => void setStatus(status),
-    }));
-    if (agent.record.status === "working")
-      items.push({
-        label: "Stop",
-        key: commandKey("stop"),
-        className: "s-blocked",
-        title: "Stop the agent's turn",
-        run: () => agentPanel.stop(),
-      });
-    showMenu(byId("status"), items, {
-      note: "A status set by hand lasts until the next summary, and ends a silence.",
-    });
-  }
-
-  async function setStatus(status: ManualStatus | "silenced"): Promise<void> {
-    try {
-      await postJson(api("status"), { status });
-      echo(`Status set to ${STATUS[status].label}`);
-    } catch (err) {
-      notice(`Setting the status failed: ${errorMessage(err)}`);
-    }
-  }
-
-  /** Whether a subagent finished, when its records say. */
-  const doneTag = (done: boolean) =>
-    tag(done ? "done" : "not done", "Whether the subagent finished");
-
-  function tag(text: string, title: string): HTMLElement {
-    const node = el("span", "tag", text);
-    node.title = title;
-    return node;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Tasks
-  //
-  // A Claude agent's task list and background tasks, from the agent's view
-  // (src/conversation/tasks.ts). An open background task shows the end of its
-  // output, read again every OUTPUT_POLL_MS while the task runs and the page
-  // shows. A render keeps what Robert opened and closed.
-
-  /** The tasks as last rendered, as JSON: other changes of the view render nothing. */
-  let renderedTasks = "null";
+  /** The lists of the tasks panel that show open, by their class: "task-list" and "background". */
+  const openTaskLists = new Set<string>();
   /** The background tasks whose output shows, by ID. */
   const openOutputs = new Set<string>();
   /** The output that each background task's last read gave, by ID. */
   const outputs = new Map<string, string | null>();
   const OUTPUT_POLL_MS = 3000;
-  /** The newest background tasks that the page lists. */
-  const BACKGROUND_SHOWN = 20;
 
   function shownTasks(): Tasks | null {
     return gone ? null : (agentMessage?.agent?.tasks ?? null);
   }
 
-  function renderTasks(): void {
+  /**
+   * The task list opens when it comes, while a task is not done, and the
+   * background tasks stay closed, since that list can grow long. Then
+   * Robert's toggles decide, until the list goes. `before` is the tasks
+   * that showed before the agent message.
+   */
+  function settleTasks(before: Tasks | null): void {
     const tasks = shownTasks();
-    const json = JSON.stringify(tasks);
-    if (json === renderedTasks) return;
-    renderedTasks = json;
-    const panel = byId("tasks");
-    const wasOpen = (selector: string) =>
-      panel.querySelector<HTMLDetailsElement>(selector)?.open;
-    const parts: HTMLElement[] = [];
     const list = tasks?.list ?? [];
-    if (list.length) {
-      const done = list.filter((t) => t.status === "completed").length;
-      const details = el("details", "task-list");
-      details.open = wasOpen(".task-list") ?? done < list.length;
-      const items = el("ol", "body");
-      for (const task of list) {
-        const running = task.status === "in_progress";
-        const item = el(
-          "li",
-          `task ${task.status}`,
-          running ? (task.active ?? task.subject) : task.subject,
-        );
-        item.title = task.subject;
-        items.append(item);
-      }
-      details.append(el("summary", "", `Tasks ${done}/${list.length}`), items);
-      parts.push(details);
-    }
-    const background = tasks?.background ?? [];
-    if (background.length) {
-      const running = background.filter((b) => b.status === "running").length;
-      const ended = background.length - running;
-      const details = el("details", "background");
-      // Closed at each page load: the list can grow long.
-      details.open = wasOpen(".background") ?? false;
-      const counts = [
-        running && `${running} running`,
-        ended && `${ended} ended`,
-      ];
-      const body = el("div", "body");
-      for (const task of background.toReversed().slice(0, BACKGROUND_SHOWN)) {
-        body.append(backgroundTask(task));
-      }
-      details.append(
-        el(
-          "summary",
-          "",
-          `Background tasks: ${counts.filter(Boolean).join(", ")}`,
-        ),
-        body,
-      );
-      parts.push(details);
-    }
-    panel.replaceChildren(...parts);
-  }
-
-  /** A background task as a block that opens to its output. */
-  function backgroundTask(task: BackgroundTask): HTMLElement {
-    const node = el("details", `bg-task ${task.status}`);
-    node.dataset.id = task.id;
-    const summary = el("summary");
-    summary.append(
-      el("span", "kind", task.kind),
-      el("span", "title", task.title),
-      el("span", "state", task.outcome ?? "running"),
-    );
-    if (task.started)
-      summary.title = `Started ${when(Date.parse(task.started))}`;
-    const output = el("pre", "output");
-    node.append(summary, output);
-    showOutput(task.id, output);
-    // The toggle also fires when a render opens the block again.
-    node.addEventListener("toggle", () => {
-      if (!node.open) openOutputs.delete(task.id);
-      else {
-        openOutputs.add(task.id);
+    if (!list.length) openTaskLists.delete("task-list");
+    else if (!before?.list.length && list.some((t) => t.status !== "completed"))
+      openTaskLists.add("task-list");
+    if (!tasks?.background.length) openTaskLists.delete("background");
+    // The poll reads the outputs of running tasks only, so an open output
+    // reads once more when its task ends.
+    for (const task of tasks?.background ?? []) {
+      const was = before?.background.find((b) => b.id === task.id);
+      if (openOutputs.has(task.id) && was && was.status !== task.status)
         void loadOutput(task.id);
-      }
-    });
-    node.open = openOutputs.has(task.id);
-    return node;
-  }
-
-  function showOutput(id: string, pre: HTMLElement): void {
-    const text = outputs.get(id);
-    if (text === undefined) pre.textContent = "Loading…";
-    else if (text === null) pre.textContent = "The output file is gone.";
-    else if (!text) pre.textContent = "No output yet.";
-    // The output comes with colors. renderAnsi puts in text, never HTML.
-    else renderAnsi(pre, text);
+    }
   }
 
   async function loadOutput(id: string): Promise<void> {
@@ -1151,11 +787,7 @@ export function mountConversation(
       // Such as a task that left the view meanwhile.
       outputs.set(id, `Could not read the output: ${errorMessage(err)}`);
     }
-    // Task IDs hold only letters and digits.
-    const pre = byId("tasks").querySelector<HTMLElement>(
-      `.bg-task[data-id="${id}"] > .output`,
-    );
-    if (pre) showOutput(id, pre);
+    update();
   }
 
   const outputPoll = setInterval(() => {
@@ -1169,546 +801,28 @@ export function mountConversation(
   signal.addEventListener("abort", () => clearInterval(outputPoll));
 
   // ---------------------------------------------------------------------------
-  // Rendering the entries
-
-  /** The node of each call or entry on the page, by block key, with the entries it shows and the subagent it links to. */
-  let nodes = new Map<
-    string,
-    { shows: Entry[]; link: string | undefined; node: HTMLElement }
-  >();
-  /** The header of each run of calls on the page, by the keys of its items. */
-  let runs = new Map<string, HTMLElement>();
-
-  function render(): void {
-    holdEditorFocus();
-    // A prompt shows the button for its image line, so that line's own
-    // large block would be a second one.
-    const imageLines = new Set(
-      [...entries.values()].flatMap((e) =>
-        e.kind === "prompt" && e.imageLine ? [e.imageLine.at] : [],
-      ),
-    );
-    const sorted = loaded()
-      .filter((e) => !(e.kind === "large" && imageLines.has(e.at)))
-      .sort((a, b) => a.at - b.at || a.n - b.n);
-    // The new order of the nodes. A Set keeps the order in which they are added.
-    const order = new Set<HTMLElement>();
-    const nextNodes: typeof nodes = new Map();
-    const nextRuns: typeof runs = new Map();
-    /** The open editor's block got a new node. */
-    let mountLater = false;
-    const place = (block: CallBlock | EntryBlock, run: HTMLElement | null) => {
-      const shows = entriesOf(block);
-      // A call's link comes when the list of subagents loads.
-      const link =
-        block.kind === "call" ? subagentByCall.get(block.id)?.id : undefined;
-      const old = nodes.get(block.key);
-      const node =
-        old && old.link === link && sameEntries(old.shows, shows)
-          ? old.node
-          : buildNode(block);
-      nextNodes.set(block.key, { shows, link, node });
-      if (node !== old?.node && block.key === blockEditor?.key)
-        mountLater = true;
-      node.classList.toggle("in-run", run !== null);
-      node.classList.toggle(
-        "rewound",
-        run?.classList.contains("rewound") ?? false,
-      );
-      // A run's items are in its group, so a folded run's header takes the
-      // selection from them (keepSelection in keys.ts).
-      if (run) node.dataset.group = run.dataset.group;
-      else delete node.dataset.group;
-      const context = block.kind === "entry" && block.entry.kind === "context";
-      node.hidden =
-        (run !== null && !isExpanded(run)) || (context && !showContext);
-      order.add(node);
-    };
-    for (const block of blocks(sorted)) {
-      if (block.kind !== "run" && block.kind !== "rewind") {
-        place(block, null);
-        continue;
-      }
-      // A run keeps its header while it grows at either end, so it stays open.
-      const header =
-        block.items
-          .map((item) => runs.get(item.key))
-          .find(
-            (found) =>
-              found &&
-              !order.has(found) &&
-              found.classList.contains("rewound") === (block.kind === "rewind"),
-          ) ?? runHeader();
-      header.classList.toggle("rewound", block.kind === "rewind");
-      const label =
-        block.kind !== "rewind"
-          ? runLabel(block)
-          : isLocal(block.items)
-            ? `${rewindLabel(block)}. The agent records the rewind with your next prompt.`
-            : rewindLabel(block);
-      const toggle = header.firstElementChild as HTMLElement;
-      if (toggle.textContent !== label) toggle.textContent = label;
-      order.add(header);
-      for (const item of block.items) {
-        nextRuns.set(item.key, header);
-        place(item, header);
-      }
-    }
-    const end = cutOffNode();
-    if (end) order.add(end);
-    // Remove the nodes that go, then insert the new ones. Nodes that stay do
-    // not move, so the browser's scroll anchoring keeps the view still.
-    for (const child of [...container.children]) {
-      if (!order.has(child as HTMLElement)) child.remove();
-    }
-    let cursor = container.firstElementChild;
-    for (const node of order) {
-      if (node === cursor) cursor = node.nextElementSibling;
-      else container.insertBefore(node, cursor);
-    }
-    nodes = nextNodes;
-    runs = nextRuns;
-    if (mountLater) mountEditor();
-    editorHadFocus = false;
-    // In the same frame as the entries, so the entry of a streamed reply or
-    // of a sent prompt takes its place without a moment of both or neither.
-    // A moment of neither shrinks the page, and the browser then moves it
-    // up from the bottom.
-    renderStreamed();
-    if (marksStale) renderSent();
-    renderTop();
-    updateSelection();
-  }
-
-  let cutOff: HTMLElement | null = null;
+  // Folds, whole lines, and older pages
 
   /**
-   * A closed agent's last divider, when its close cut off a turn, as an
-   * interrupt's divider ends one. Only the record names the call that ran:
-   * the transcript can miss it (cutOffText).
+   * The keys of the open folds: of each open <details>, and of each item of
+   * an open run, so a block that is built again opens again, and a run stays
+   * open while it grows at either end (runKey).
    */
-  function cutOffNode(): HTMLElement | null {
-    const turn = closedEntry?.cutOff;
-    if (!turn) return null;
-    const call = turn.call;
-    const shown =
-      call !== null &&
-      loaded().some((e) => e.kind === "call" && e.id === call.harnessId);
-    const text = cutOffText(closedEntry?.agent ?? null, call, shown);
-    if (cutOff?.dataset.text !== text) {
-      cutOff = el("div", "divider cut-off");
-      cutOff.dataset.text = text;
-      cutOff.append(
-        head("Cut off", closedEntry?.closedAt ?? null),
-        el("div", "text", text),
-      );
-    }
-    return cutOff;
-  }
-
-  /** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
-  function isLocal(items: (CallBlock | EntryBlock)[]): boolean {
-    const first = items[0] && entriesOf(items[0])[0];
-    if (!local || !first) return false;
-    const range = rewindRanges(loaded()).find((r) => r.at === local?.rewind.at);
-    return !!range && range.after < first.at && first.at < range.at;
-  }
-
-  const sameEntries = (a: Entry[], b: Entry[]) =>
-    a.length === b.length && a.every((entry, i) => entry === b[i]);
-
-  // Live entries can come in bursts. They render once per frame.
-  let renderQueued = false;
-  function scheduleRender(): void {
-    if (renderQueued) return;
-    renderQueued = true;
-    requestAnimationFrame(() => {
-      renderQueued = false;
-      render();
-    });
-  }
-
-  /** Counts the run headers, so that each has a key of its own. */
-  let runCount = 0;
-
-  function runHeader(): HTMLElement {
-    const node = el("div", "run");
-    // A run grows at either end, so no item names it for good. The header
-    // heads the run's group (see render).
-    const key = `run ${++runCount}`;
-    node.dataset.key = key;
-    node.dataset.group = key;
-    node.dataset.header = "";
-    const toggle = el("button", "run-toggle");
-    toggle.type = "button";
-    toggle.setAttribute("aria-expanded", "false");
-    node.append(toggle);
-    return node;
-  }
-
-  const isExpanded = (run: HTMLElement) =>
-    run.firstElementChild?.getAttribute("aria-expanded") === "true";
-
-  function buildNode(block: CallBlock | EntryBlock): HTMLElement {
-    const node =
-      block.kind === "call" ? callNode(block) : entryNode(block.entry);
-    node.classList.add("entry");
-    node.dataset.key = block.key;
-    return node;
-  }
-
-  function callNode({ id, call, result }: CallBlock): HTMLElement {
-    const line: HTMLElement[] = [el("span", "tool", call?.tool ?? "Result")];
-    // Some calls have no title, such as AskUserQuestion and some MCP tools.
-    const title = call ? call.title : "its call is further up";
-    if (title) line.push(el("span", "title", title));
-    if (result?.error) line.push(el("span", "failed", "failed"));
-    // A link in the summary opens its page and leaves the block as it is.
-    const subagent = subagentByCall.get(id);
-    if (subagent) {
-      const link = el("a", "open-subagent", "Open subagent");
-      link.href = agentPage("subagents", subagent.id);
-      line.push(link);
-    }
-    return details("call", [`call ${id}`], line, (body) => {
-      // Some inputs are empty, such as those of Codex's image scripts.
-      if (call?.input.trim()) body.append(el("pre", "input", call.input));
-      if (!result) {
-        // A closed agent's call never gets one.
-        const none = closedId === null ? "No result yet." : "No result.";
-        body.append(el("p", "muted", none));
-      } else {
-        if (result.diff) body.append(diffNode(result.diff));
-        if (result.output.trim()) {
-          body.append(
-            el("pre", result.error ? "output error" : "output", result.output),
-          );
-        } else if (!result.diff && !result.images.length) {
-          body.append(el("p", "muted", "No output."));
-        }
-        body.append(...images(result.images));
-      }
-      body.append(...showAll([call, result]));
-    });
-  }
-
-  function entryNode(entry: EntryBlock["entry"]): HTMLElement {
-    const key = keyOf(entry);
-    switch (entry.kind) {
-      case "prompt": {
-        const node = el("article", "prompt");
-        node.dataset.prompt = "";
-        const absorbed = entry.absorbed
-          ? [
-              tag(
-                "absorbed",
-                "Claude got this prompt during its turn, with a tool result, and kept working",
-              ),
-            ]
-          : [];
-        node.append(
-          head("you", entry.time, ...absorbed, rewindButton(entry.at)),
-          html("markdown", markdown.prompt(entry.text)),
-          ...images(entry.images),
-          ...imageLineButton(entry),
-          ...showAll([entry]),
-        );
-        return node;
-      }
-      case "reply": {
-        // A reply that is not final is a progress note, such as Codex's commentary.
-        const node = el("article", entry.final ? "reply" : "reply progress");
-        const top = head(null, entry.time);
-        if (!entry.final) top.title = "A progress note";
-        node.append(
-          top,
-          html("markdown", markdown.reply(entry.text)),
-          ...showAll([entry]),
-        );
-        return node;
-      }
-      case "thinking":
-      case "context":
-        return details(
-          entry.kind,
-          [key],
-          [
-            el(
-              "span",
-              "kind",
-              entry.kind === "thinking" ? "Thinking" : entry.label,
-            ),
-            el("span", "preview", firstLine(entry.text)),
-          ],
-          (body) =>
-            body.append(el("div", "text", entry.text), ...showAll([entry])),
-        );
-      case "divider": {
-        const node = el("div", "divider");
-        node.append(head(entry.label, entry.time));
-        if (entry.text) {
-          node.append(
-            details("divider-text", [key], ["Details"], (body) =>
-              body.append(el("div", "text", entry.text), ...showAll([entry])),
-            ),
-          );
-        }
-        return node;
-      }
-      case "large": {
-        const node = el("div", "large");
-        node.append(
-          head("Large transcript line", entry.time),
-          el("span", "label", entry.label),
-          " ",
-          lineButton(entry.at, `Load (${size(entry.bytes)})`),
-        );
-        return node;
-      }
-    }
-  }
-
-  /**
-   * An entry's first line: when, and who. A prompt's and a reply's stand in
-   * the gutter (conversation.css). Who is null for the agent: the gutter
-   * names its harness, which the page may learn only after the entries
-   * (renderHeader).
-   */
-  function head(
-    who: string | null,
-    time: string | null,
-    ...extra: Node[]
-  ): HTMLElement {
-    const node = el("div", "head");
-    const ms = time === null ? Number.NaN : Date.parse(time);
-    if (!Number.isNaN(ms)) {
-      const stamp = el("time", "", clock(ms));
-      stamp.dateTime = time ?? "";
-      stamp.title = when(ms);
-      node.append(stamp);
-    }
-    node.append(el("span", who === null ? "who harness" : "who", who ?? ""));
-    node.append(...extra);
-    return node;
-  }
-
-  const firstLine = (text: string) =>
-    text.trimStart().split("\n", 1)[0]?.slice(0, 200) ?? "";
-
-  /**
-   * Colors the lines of a unified diff. Codex, Grok, and Pi put "--- " and
-   * "+++ " file headers before each file's hunks.
-   */
-  function diffNode(diff: string): HTMLElement {
-    const node = el("pre", "diff");
-    for (const line of diff.split("\n")) {
-      const kind = /^(---|\+\+\+) /.test(line)
-        ? "file"
-        : line.startsWith("@@")
-          ? "hunk"
-          : line.startsWith("+")
-            ? "add"
-            : line.startsWith("-")
-              ? "del"
-              : "";
-      node.append(el("span", kind, `${line}\n`));
-    }
-    return node;
-  }
-
-  /** The server sends image data only for PNG, JPEG, GIF, and WebP. */
-  function images(list: Image[]): HTMLElement[] {
-    return list.map((image) => {
-      const about = `${image.mime}, ${size(image.bytes)}`;
-      if (!image.data)
-        return el(
-          "p",
-          "muted",
-          `An image (${about}) that the page does not show.`,
-        );
-      const img = el("img");
-      img.src = image.data;
-      img.alt = `An image (${about})`;
-      return img;
-    });
-  }
-
-  /** "Show all" buttons for clipped entries, one per transcript line. `clipped` counts characters. */
-  function showAll(list: (Entry | null)[]): HTMLElement[] {
-    const lines = new Map<number, number>();
-    for (const entry of list) {
-      if (entry?.clipped) {
-        lines.set(entry.at, Math.max(lines.get(entry.at) ?? 0, entry.clipped));
-      }
-    }
-    return [...lines].map(([at, length]) =>
-      lineButton(at, `Show all (${length.toLocaleString("en-US")} characters)`),
-    );
-  }
-
-  /** A prompt's Rewind button. It shows only where a rewind works (see canRewind and conversation.css). */
-  function rewindButton(at: number): HTMLElement {
-    const button = el("button", "button rewind", "↶ Rewind");
-    button.type = "button";
-    button.title = "Rewind the agent to this prompt";
-    button.dataset.rewind = String(at);
-    return button;
-  }
-
-  /** A button that loads the whole transcript line at `at`. */
-  function lineButton(
-    at: number,
-    label: string,
-    previous?: number,
-  ): HTMLElement {
-    const button = el("button", "button", label);
-    button.type = "button";
-    button.dataset.at = String(at);
-    if (previous !== undefined) button.dataset.previous = String(previous);
-    return button;
-  }
-
-  /**
-   * The button that loads a prompt's images from the line before it, when
-   * that line was too large to come with the page (see ImageLine).
-   */
-  function imageLineButton(entry: Entry): HTMLElement[] {
-    if (entry.kind !== "prompt" || !entry.imageLine) return [];
-    const { at, bytes, count } = entry.imageLine;
-    const what = count === 1 ? "the image" : `the ${count} images`;
-    return [lineButton(entry.at, `Load ${what} (${size(bytes)})`, at)];
-  }
-
-  function size(bytes: number): string {
-    if (bytes < 1000) return `${bytes} B`;
-    if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
-    return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
-  }
-
-  /** Sets a part's text, and its title to the same, which shows the text in full where the line shortens it. */
-  function showFull(part: HTMLElement, text: string): void {
-    part.textContent = text;
-    part.title = text;
-  }
-
-  function el<K extends keyof HTMLElementTagNameMap>(
-    tagName: K,
-    className = "",
-    text?: string,
-  ): HTMLElementTagNameMap[K] {
-    const node = document.createElement(tagName);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
-
-  /** A div with HTML from markdown.ts. */
-  function html(className: string, content: string): HTMLElement {
-    const node = el("div", className);
-    node.innerHTML = content;
-    return node;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Collapsed blocks. Their bodies render when they first open.
-
-  /** The keys of the open <details>, so a block that is built again opens again. */
   const opened = new Set<string>();
-  /** Each <details>' keys, and its body's builder until the body is built. */
-  const folds = new WeakMap<
-    HTMLDetailsElement,
-    { keys: string[]; build?: () => void }
-  >();
-
-  function details(
-    className: string,
-    keys: string[],
-    line: (Node | string)[],
-    build: (body: HTMLElement) => void,
-  ): HTMLDetailsElement {
-    const node = el("details", className);
-    const summary = el("summary");
-    summary.append(...line);
-    const body = el("div", "body");
-    node.append(summary, body);
-    folds.set(node, { keys, build: () => build(body) });
-    if (keys.some((key) => opened.has(key))) setOpen(node, true);
-    return node;
-  }
-
-  function setOpen(node: HTMLDetailsElement, open: boolean): void {
-    node.open = open;
-    const fold = folds.get(node);
-    if (!fold) return;
-    for (const key of fold.keys) {
-      if (open) opened.add(key);
-      else opened.delete(key);
-    }
-    if (open && fold.build) {
-      fold.build();
-      fold.build = undefined;
+  /** Opens or closes folds by their keys, in `opened` or in a set of the tasks panel. */
+  function setFolds(keys: string[], open: boolean, set = opened): void {
+    for (const key of keys) {
+      if (open) set.add(key);
+      else set.delete(key);
     }
   }
-
-  // A click on a summary opens its <details> without setOpen. The toggle
-  // event does not bubble, so the listener captures it.
-  container.addEventListener(
-    "toggle",
-    (e) => {
-      const node = e.target as HTMLDetailsElement;
-      setOpen(node, node.open);
-    },
-    true,
-  );
-
-  container.addEventListener("click", (e) => {
-    const target = e.target as Element;
-    const toggle = target.closest(".run-toggle");
-    if (toggle) {
-      toggle.setAttribute(
-        "aria-expanded",
-        String(!isExpanded(toggle.parentElement as HTMLElement)),
-      );
-      render();
-      return;
-    }
-    const code = target.closest<HTMLElement>("button[data-copy-code]");
-    if (code) return void copyCode(code);
-    const rewind = target.closest<HTMLElement>("button[data-rewind]");
-    if (rewind) return askRewind(Number(rewind.dataset.rewind));
-    const button = target.closest<HTMLButtonElement>("button[data-at]");
-    if (button) {
-      button.disabled = true;
-      // A loaded line renders without its button.
-      const { at, previous } = button.dataset;
-      const before = previous === undefined ? undefined : Number(previous);
-      void loadLine(Number(at), before).then((loaded) => {
-        if (!loaded) button.disabled = false;
-      });
-    }
-  });
-
-  // A double click on inline code selects all of it. The browser would select
-  // one word, and code such as `dorny/paths-filter` holds characters that end
-  // a word. In a code block, a double click still selects a word.
-  container.addEventListener("dblclick", (e) => {
-    const code = (e.target as Element).closest("code");
-    if (code && !code.closest("pre")) getSelection()?.selectAllChildren(code);
-  });
-
-  function setAll(open: boolean): void {
-    for (const toggle of container.querySelectorAll(".run-toggle")) {
-      toggle.setAttribute("aria-expanded", String(open));
-    }
-    for (const node of container.querySelectorAll("details"))
-      setOpen(node, open);
-    render();
-  }
-  /** What S-TAB matches: an open block. */
-  const OPEN_BLOCK = "details[open], .run-toggle[aria-expanded=true]";
 
   /** Whether context blocks show (see render): t c and the name's menu switch it, and each load starts without. */
   let showContext = false;
+  function toggleContext(): void {
+    showContext = !showContext;
+    update();
+  }
 
   /**
    * Loads one transcript line in full and puts its entries in place of the
@@ -1728,46 +842,11 @@ export function mountConversation(
         if (entry.at === at || entry.at === previous) entries.delete(key);
       }
       for (const entry of line.entries) add(entry);
-      render();
+      update();
       return true;
     } catch (err) {
       notice(`Could not load the whole entry: ${errorMessage(err)}`);
       return false;
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Older pages load when the top comes near the view.
-
-  function renderTop(): void {
-    const top = byId("top");
-    // Gone before the first page, such as an agent that the server does not
-    // list: the line at the end says so.
-    if (transcript === undefined) top.replaceChildren(gone ? "" : "Loading…");
-    else if (!transcript) {
-      top.replaceChildren("No transcript to show.");
-    } else if (before === null) {
-      top.replaceChildren("The start of the conversation.");
-    } else if (gone) {
-      // The server reads only the transcripts of agents it lists.
-      top.replaceChildren("The agent is gone, so older entries do not load.");
-    } else {
-      const button = el(
-        "button",
-        "button",
-        loadingOlder
-          ? "Loading…"
-          : olderError
-            ? "Try again"
-            : "Load older entries",
-      );
-      button.type = "button";
-      button.disabled = loadingOlder;
-      button.addEventListener("click", loadOlder);
-      top.replaceChildren(
-        olderError ? `Could not load older entries: ${olderError} ` : "",
-        button,
-      );
     }
   }
 
@@ -1776,56 +855,32 @@ export function mountConversation(
     const started = epoch;
     loadingOlder = true;
     olderError = null;
-    renderTop();
+    update();
     try {
       const page = await getJson<OlderPage>(
         api(`conversation?before=${before}`),
       );
       if (started !== epoch) return;
-      // The older entries go in above the view. The browser's scroll anchoring
-      // keeps the view still, but Chrome's does not at the very top of the
-      // page. So the page keeps its distance from the bottom itself, after the
-      // live entries that wait for the next frame went in below.
-      render();
-      const fromBottom = view.scrollHeight - view.scrollTop;
+      // The older entries go in above the view, and the render keeps the
+      // distance from the bottom ("older"), after the live entries that wait
+      // for the next frame went in below.
+      update();
       for (const entry of page.entries) add(entry);
       before = page.before;
       loadingOlder = false;
       settleLocal();
-      render();
-      // A page that follows the bottom stays there. A scroll would cut the
-      // glide to the bottom after a send short.
-      view.scrollTop = pinned
-        ? view.scrollHeight
-        : view.scrollHeight - fromBottom;
-      watchTop();
+      update("older");
     } catch (err) {
       if (started !== epoch) return;
       loadingOlder = false;
       olderError = errorMessage(err);
-      renderTop();
+      update();
     }
   }
 
-  // The top loads the next older page while it is within a screen of the view.
-  const topObserver = new IntersectionObserver(
-    (records) => {
-      if (records.some((r) => r.isIntersecting) && !olderError) loadOlder();
-    },
-    { root: view, rootMargin: "100% 0px 0px 0px" },
-  );
-  signal.addEventListener("abort", () => topObserver.disconnect());
-  /** Observes the top again. The observer then reports it once, even if it stayed in view after a load. */
-  function watchTop(): void {
-    topObserver.unobserve(byId("top"));
-    topObserver.observe(byId("top"));
-  }
-
   // ---------------------------------------------------------------------------
-  // The prompt and answer panel at the bottom (agent-panel.ts). A prompt sent
-  // from it shows below the entries, marked "sent", once it reached the agent,
-  // until the live stream brings an entry that records it (sent.ts). While it
-  // waits in the runner's queue, only the panel's queue shows it.
+  // The prompts that the buffer's panels sent, and the reply that the
+  // harness writes now (renderSent, renderStreamed).
 
   /**
    * The prompts this page sent that reached the agent and that the transcript
@@ -1833,59 +888,6 @@ export function mountConversation(
    * without a transcript, they stay until the page reloads.
    */
   let sent: Prompt[] = [];
-
-  /** Whether RET in the prompt box sends now (immediate-send), as the panel says. */
-  let retSends = true;
-  /**
-   * Whether the page has its keys (registerKeys below). The panel says
-   * whether RET sends once while it starts, before that.
-   */
-  let keysRegistered = false;
-  /**
-   * The hint line's keys to send and to start a new line: with immediate-send
-   * off, RET starts a new line, and send's other keys send.
-   */
-  function showSendHints(): void {
-    const send = keysOf("send");
-    byId("send-key").textContent =
-      (retSends ? send[0] : send.find((k) => k !== "RET")) ?? "";
-    byId("newline-key").textContent = retSends
-      ? (commandKey("newline") ?? "")
-      : "RET";
-  }
-
-  const agentPanel = createAgentPanel({
-    notice,
-    root,
-    onImmediateSend: (on) => {
-      retSends = on;
-      if (keysRegistered) showSendHints();
-    },
-    onPrompt: async (mark, reached) => {
-      sentFrom.set(mark, lastAt());
-      // Robert wants to see what he sent, and what follows: the page follows
-      // the bottom again, and glides there at once instead of jumping, also
-      // for a prompt that waits in the queue. Its mark glides into view too.
-      glide = true;
-      followBottom(true);
-      // A failed send shows its error in the panel, and no mark. The entry
-      // that records the prompt can come before the mark. Another panel of
-      // the agent can let a queued prompt go after this buffer went.
-      const shows = await reached;
-      if (signal.aborted || !shows) return;
-      if (!unrecorded([mark], entriesAfter(mark)).length) return;
-      sent = [...sent, mark];
-      renderSent();
-    },
-    height: savedPromptHeight(),
-    completion: savedCompletion,
-    entries: loaded,
-    recommendButton: true,
-    resume: (machine, pane, program) =>
-      openResume(lastingNotice, signal, machine, pane, program),
-    signal,
-  });
-  byId("dock-line").after(agentPanel.node);
 
   /** Where the transcript stood when the page sent each prompt: the offset of the last loaded entry. */
   const sentFrom = new WeakMap<Prompt, number>();
@@ -1898,58 +900,10 @@ export function mountConversation(
     return [...entries.values()].filter((e) => e.at > from);
   }
 
-  // A closed agent and a subagent take no prompts.
-  agentPanel.open(readOnly ? null : { machine, pane });
-
-  /**
-   * Whether the panel takes the focus when it first shows, so Robert can start
-   * typing at once. Not on a touch screen: there the keyboard would come up and
-   * cover half the conversation.
-   */
-  let focusPanel = !matchMedia("(pointer: coarse)").matches;
-
-  /**
-   * In a window as narrow as a phone, the model, the context, and the
-   * subagents sit in a line above the prompt box while it shows
-   * (BRIEF.org, "Agent conversation page"), and otherwise in the mode line.
-   */
-  function placeFacts(): void {
-    const facts = [byId("model"), byId("context"), byId("subagents-button")];
-    const line = byId("dock-line");
-    const below = view.offsetWidth <= 480 && !byId("dock").hidden;
-    // A move takes the focus from a segment, so they move only when their place changes.
-    if (below === line.contains(facts[0] ?? null)) return;
-    if (below) line.append(...facts);
-    else root.querySelector(".mode-line .facts .spacer")?.before(...facts);
-  }
-  const factsObserver = new ResizeObserver(placeFacts);
-  factsObserver.observe(view);
-  signal.addEventListener("abort", () => factsObserver.disconnect());
-
-  /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
-  function renderPanel(): void {
-    const status = agentState();
-    byId("dock").hidden = status === null;
-    placeFacts();
-    const agent = agentMessage?.agent;
-    agentPanel.update(
-      status,
-      agent?.question ?? null,
-      agent?.record.harness,
-      agent?.record.runner,
-    );
-    view.toggleAttribute("data-rewind", canRewind());
-    // Only the active window takes the focus, so a split's copy leaves it.
-    if (status !== null && focusPanel) {
-      focusPanel = false;
-      if (inActiveWindow(root)) agentPanel.focus();
-    }
-  }
-
   /**
    * Takes away the sent prompts that entries from the live stream record.
-   * It renders the marks only when one goes, so their images do not load
-   * again with each entry.
+   * The render shows the marks again only when one goes (renderSent), so
+   * their images do not load again with each entry.
    * lessismore: marks match by text alone, and a mark with images by its
    * text without image marks (sent.ts). A page sent again after a reconnect
    * holds older prompts too, and one with the same text takes a mark away
@@ -1963,220 +917,47 @@ export function mountConversation(
     const left = unrecorded(sent, arrived);
     if (left.length === sent.length) return;
     sent = left;
-    marksStale = true;
   }
 
-  /** A mark went, and the next render shows the marks again, with the entries that took their places. */
-  let marksStale = false;
-
-  function renderSent(): void {
-    marksStale = false;
-    const title =
-      "Sent from this page. It shows here until the transcript records it.";
-    byId("sent").replaceChildren(
-      ...sent.map((prompt) => {
-        const node = el("article", "prompt sent");
-        node.append(
-          head("you", null, tag("sent", title)),
-          html("markdown", markdown.prompt(prompt.text)),
-          ...images(prompt.images.flatMap((url) => imageFromUrl(url) ?? [])),
-          ...prompt.files.map((file) => el("p", "muted", `File: ${file.name}`)),
-        );
-        return node;
-      }),
-    );
+  /**
+   * Shows the "sent" mark of a prompt that a panel of the buffer sent, once
+   * it reached the agent. A failed send shows its error in the panel, and no
+   * mark. The entry that records the prompt can come before the mark.
+   * `reached` can settle after the panel's view went, while another view
+   * still shows the buffer.
+   */
+  async function markSent(mark: Prompt, reached: Promise<boolean>) {
+    sentFrom.set(mark, lastAt());
+    const shows = await reached;
+    if (signal.aborted || !shows) return;
+    if (!unrecorded([mark], entriesAfter(mark)).length) return;
+    sent = [...sent, mark];
+    update();
   }
 
-  // ---------------------------------------------------------------------------
-  // The reply that the agent's harness writes now, from its runner's stream
-  // (streamed.ts). It shows below the entries while a turn runs, until the
-  // transcript's entry of its message arrives.
+  /**
+   * The rewind to the prompt at `at` took: its fold shows until the
+   * transcript records the rewind, which it may have done before the answer
+   * came.
+   */
+  function markRewound(at: number): void {
+    local = { rewind: localRewind([...entries.values()], at), picked: at };
+    settleLocal();
+    update();
+  }
 
   /** The running reply as the stream brought it, or null. */
   let streamedReply: Streamed | null = null;
-  /** The text that the streamed reply's node shows, or null for none. */
-  let streamedText: string | null = null;
 
   /** Whether the agent's harness runs a turn, also while a request waits. */
   const working = () =>
     !gone && agentMessage?.agent?.record.runner.activity === "working";
 
-  function renderStreamed(): void {
-    const text =
-      shownReply(streamedReply, working(), entries.values())?.text ?? null;
-    if (text === streamedText) return;
-    streamedText = text;
-    if (text === null) {
-      byId("streamed").replaceChildren();
-      return;
-    }
-    // As a reply entry, so that the entry takes its place without a jump. It
-    // may turn out a progress note.
-    const node = el("article", "reply");
-    const top = head(null, null, el("span", "muted", "writing"));
-    top.title =
-      "The agent writes this now. Its entry takes its place once the transcript holds it.";
-    node.append(top, html("markdown", markdown.reply(text)));
-    byId("streamed").replaceChildren(node);
-  }
-
-  // The stream sends at most ten parts a second. They render once per frame.
-  let streamedQueued = false;
-  function scheduleStreamed(): void {
-    if (streamedQueued) return;
-    streamedQueued = true;
-    requestAnimationFrame(() => {
-      streamedQueued = false;
-      renderStreamed();
-    });
-  }
-
   // ---------------------------------------------------------------------------
-  // While the reader is at the bottom, the bottom stays in view. Otherwise new
-  // entries below show a marker above the panel.
+  // The list of subagents (renderSubagents).
 
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  /**
-   * Whether the page follows new entries: from the bottom on until Robert
-   * scrolls up, or a key move (see hold). A scroll event alone does not stop
-   * it, since the browser sends one also when it moves the page itself, as
-   * when the page shrank for a moment or after a send.
-   */
-  let pinned = true;
-  /** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
-  let keyScrolled = false;
-  /** The next follow of the bottom scrolls smoothly, as after a sent prompt. */
-  let glide = false;
-  /** The marker of new entries below, which goes once the page follows the bottom again. */
-  const newBelow = byId("new-below");
-  const atBottom = () =>
-    view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
-  view.addEventListener(
-    "scroll",
-    () => {
-      if (keyScrolled) keyScrolled = false;
-      else if (atBottom()) pinned = true;
-      if (pinned) newBelow.hidden = true;
-    },
-    { passive: true },
-  );
-  // Robert scrolls up with the wheel, a finger, or the scrollbar. The panel
-  // scrolls on its own, so a gesture there stops nothing.
-  // lessismore: a key that the page leaves to the browser, such as S-SPC,
-  // scrolls up and keeps the following. Revisit when Robert scrolls so.
-  const inPanel = (e: Event) => dock.contains(e.target as Node);
-  view.addEventListener(
-    "wheel",
-    (e) => {
-      if (e.deltaY < 0 && !inPanel(e)) pinned = false;
-    },
-    { passive: true },
-  );
-  let touchY = 0;
-  view.addEventListener(
-    "touchstart",
-    (e) => {
-      touchY = e.touches[0]?.clientY ?? 0;
-    },
-    { passive: true },
-  );
-  view.addEventListener(
-    "touchmove",
-    (e) => {
-      const y = e.touches[0]?.clientY ?? touchY;
-      // A finger that moves down scrolls the page up.
-      if (y > touchY && !inPanel(e)) pinned = false;
-      touchY = y;
-    },
-    { passive: true },
-  );
-  // A press on the scrollbar lands on the scrolling element itself, right
-  // of its content. A press beside the column, as the click that makes a
-  // window active, lands on it too, and stops nothing.
-  // lessismore: an overlay scrollbar, as on macOS with a trackpad, takes no
-  // width, so a drag of its thumb does not stop the following; the wheel
-  // and the trackpad still do. Revisit when Robert drags such a thumb and the
-  // page jumps back down.
-  view.addEventListener("pointerdown", (e) => {
-    if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
-  });
-
-  /** Follows the bottom again and goes there: at once, or smoothly after a send. */
-  function followBottom(smooth: boolean): void {
-    pinned = true;
-    newBelow.hidden = true;
-    view.scrollTo({
-      top: view.scrollHeight,
-      behavior: smooth && !reducedMotion.matches ? "smooth" : "instant",
-    });
-  }
-
-  /** Shows the marker when new entries come while the page does not follow the bottom. */
-  function markNewBelow(): void {
-    if (!pinned) newBelow.hidden = false;
-  }
-  // The page grows when entries arrive, render, or open, when images load,
-  // and when the panel grows.
-  const follow = new ResizeObserver(() => {
-    if (pinned) {
-      const smooth = glide && !reducedMotion.matches;
-      view.scrollTo({
-        top: view.scrollHeight,
-        behavior: smooth ? "smooth" : "instant",
-      });
-    }
-    glide = false;
-  });
-  follow.observe(root.querySelector("main") as HTMLElement);
-  follow.observe(byId("dock"));
-  signal.addEventListener("abort", () => follow.disconnect());
-
-  // The line above the prompt box hides while a phone's on-screen keyboard is
-  // open (conversation.css), which leaves the visual viewport shorter than the
-  // window. The scale keeps a pinch zoom from counting as the keyboard.
-  const viewport = window.visualViewport;
-  viewport?.addEventListener(
-    "resize",
-    () =>
-      view.classList.toggle(
-        "keyboard-open",
-        innerHeight - viewport.height * viewport.scale > 100,
-      ),
-    { signal },
-  );
-
-  // The bar and the panel stay in view over the entries. Their heights set the
-  // page's scroll padding (see conversation.css), so a key move scrolls the
-  // selected block clear of them.
-  const bar = root.querySelector("header") as HTMLElement;
-  const dock = byId("dock");
-  const measure = new ResizeObserver(() => {
-    view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
-    view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
-    // The echo area sits above the panel, so it covers no part of the prompt box.
-    setEchoBottom(root, dock.offsetHeight + 16);
-  });
-  measure.observe(bar);
-  measure.observe(dock);
-  signal.addEventListener("abort", () => {
-    measure.disconnect();
-    setEchoBottom(root, null);
-  });
-
-  // ---------------------------------------------------------------------------
-  // The Subagents control in the bar, on an agent's page and on each of its
-  // subagents' pages: a button that opens the list of the agent's subagents.
-  // The list loads with each page of the live stream, each time it opens, and
-  // when live entries start a subagent. On a subagent's page, it loads once
-  // with the page. It also gives the call blocks their links (see render) and
-  // a subagent's page its header.
-
-  const subagentsButton = byId<HTMLButtonElement>("subagents-button");
-  const subagentsMenu = byId("subagents");
   /** Counts the loads of the list. An answer to an older load comes too late and goes. */
   let subagentLoads = 0;
-  /** The s command asks for the focus on the first row of the rows that its load brings. */
-  let focusFirstRow = false;
 
   async function loadSubagents(): Promise<void> {
     const load = ++subagentLoads;
@@ -2190,14 +971,13 @@ export function mountConversation(
     if (load !== subagentLoads) return;
     // A failed load keeps the last list.
     if (list) subagentList = list;
+    subagentError = error;
     const listed = subagentList?.subagents ?? [];
     subagentByCall = new Map(
       listed.flatMap((s) => (s.call === null ? [] : [[s.call, s]])),
     );
-    renderSubagents(error);
-    render();
+    update();
     if (subagentId === null) return;
-    renderHeader();
     if (error) notice(`Could not load the subagents: ${error}`);
     else if (!listed.some((s) => s.id === subagentId)) {
       notice("The agent lists no such subagent.");
@@ -2210,61 +990,6 @@ export function mountConversation(
    * shows the agent's list, whatever its own transcript.
    */
   const listsSubagents = () => subagentId !== null || transcript === true;
-
-  /**
-   * Shows the button and the list's rows. Each row links to a subagent's page.
-   * The button shows even without subagents, so that opening it loads the list
-   * again. A focused row keeps the focus when the rows render anew.
-   */
-  function renderSubagents(error: string | null): void {
-    const listed = subagentList?.subagents ?? [];
-    subagentsButton.hidden = !listsSubagents();
-    const count = !subagentList
-      ? "subagents"
-      : listed.length === 0
-        ? "no subagents"
-        : listed.length === 1
-          ? "1 subagent"
-          : `${listed.length} subagents`;
-    subagentsButton.replaceChildren(count, " ", el("span", "drop", "▾"));
-    const rows = subagentRows(listed).map(({ subagent, level }) => {
-      const row = el("a", "subagent");
-      row.href = agentPage("subagents", subagent.id);
-      row.style.setProperty("--level", String(level));
-      if (subagent.id === subagentId) row.setAttribute("aria-current", "page");
-      const label = el("span", "label", subagent.label);
-      if (subagent.done !== null) label.append(doneTag(subagent.done));
-      row.append(label);
-      if (subagent.description) {
-        row.append(el("span", "description", subagent.description));
-      }
-      const facts = [
-        subagent.startedAt === null
-          ? ""
-          : `Started ${when(subagent.startedAt)}`,
-        subagent.lastWrite === null
-          ? ""
-          : `last write ${when(subagent.lastWrite)}`,
-        size(subagent.bytes),
-      ];
-      row.append(el("span", "facts", facts.filter((f) => f).join(" · ")));
-      return row;
-    });
-    const note = error
-      ? el("p", "error", `Could not load the subagents: ${error}`)
-      : listed.length
-        ? ""
-        : el("p", "muted", subagentList ? "No subagents yet." : "Loading…");
-    const focused = subagentsMenu.contains(document.activeElement)
-      ? document.activeElement?.getAttribute("href")
-      : undefined;
-    subagentsMenu.replaceChildren(...rows, note);
-    const row = focusFirstRow
-      ? rows[0]
-      : rows.find((r) => r.getAttribute("href") === focused);
-    row?.focus();
-    focusFirstRow = false;
-  }
 
   /** The tools that start a subagent, by the last part of their names: Claude's and Pi's Agent and Task, Codex's spawn_agent (also as collaboration.spawn_agent), and Grok's spawn_subagent. */
   const SPAWN_TOOLS = new Set([
@@ -2297,496 +1022,52 @@ export function mountConversation(
     }
     return false;
   }
-
-  // The browser opens and closes the list, as the segment's popovertarget. It
-  // opens under the segment, within the window (see conversation.css).
-  subagentsMenu.addEventListener("beforetoggle", (e) => {
-    const open = (e as ToggleEvent).newState === "open";
-    subagentsButton.setAttribute("aria-expanded", String(open));
-    if (!open) return;
-    const { bottom, left } = subagentsButton.getBoundingClientRect();
-    subagentsMenu.style.top = `${bottom}px`;
-    // As far right as the list's width (conversation.css) lets it stay in the window.
-    subagentsMenu.style.left = `min(${left}px, 100vw - min(560px, 100vw - 32px) - 16px)`;
-    void loadSubagents();
-  });
-
-  // The open list keeps all keys (see keyboard.ts), so it moves the focus over
-  // its rows itself, with the keys of the page's selection: ↓ and C-n to the
-  // next row, ↑ and C-p to the previous one. Otherwise the browser scrolls.
-  const ROW_STEPS: Record<string, number> = {
-    "↓": 1,
-    "C-n": 1,
-    "↑": -1,
-    "C-p": -1,
-  };
-  document.addEventListener(
-    "keydown",
-    (e) => {
-      const step = ROW_STEPS[keyName(e, false) ?? ""];
-      if (!step || !subagentsMenu.matches(":popover-open")) return;
-      e.preventDefault();
-      const rows = [
-        ...subagentsMenu.querySelectorAll<HTMLElement>(".subagent"),
-      ];
-      const at = rows.indexOf(document.activeElement as HTMLElement);
-      rows[Math.min(Math.max(at + step, 0), rows.length - 1)]?.focus();
-    },
-    { signal },
-  );
-
-  // ---------------------------------------------------------------------------
-  // Keys. keys.ts holds the binding table CONVERSATION, keyboard.ts runs the
-  // keys and the selection, and this part runs the page's commands. The
-  // selected item is a block: an entry, a call, or a run's header.
-
-  /** The blocks that show, which the selection moves over. */
-  const BLOCKS = "#entries > [data-key]:not([hidden])";
-
-  /** The selected block's node, if it shows. */
   /**
-   * The entries of the selected block: a call's or an entry's, or for a run's
-   * header, those of the run. Context counts only while it shows.
+   * When the agent that the buffer showed closes, here through k or K or
+   * anywhere else, the buffer dies: each window that shows it shows its
+   * previous buffer, or else the overview. A cleanup can take minutes, and the
+   * buffer shows it until then. The overview's hash names the agent's
+   * workspace, so the overview selects it, unless the workspace closed with
+   * its last agent (selectClosedIn in main.ts).
    */
-  function selectedEntries(): Entry[] | null {
-    const key = selectedItem()?.key;
-    if (key === undefined) return null;
-    const items = nodes.has(key)
-      ? [key]
-      : [...runs].filter(([, run]) => run.dataset.key === key).map(([i]) => i);
-    return items
-      .flatMap((item) => nodes.get(item)?.shows ?? [])
-      .filter((entry) => entry.kind !== "context" || showContext);
-  }
-
-  /**
-   * The selected block's text (see copyText), or null once the echo area said
-   * why there is none. The page holds long texts other than prompts and
-   * replies clipped, so it first loads their lines in full, as "Show all" does.
-   */
-  async function selectedText(): Promise<string | null> {
-    let shown = selectedEntries();
-    if (!shown) {
-      echo("No block selected");
-      return null;
-    }
-    const cut = shown.filter((e) => e.clipped || e.kind === "large");
-    if (cut.length) {
-      const lines = [...new Set(cut.map((e) => e.at))];
-      if (!(await Promise.all(lines.map((at) => loadLine(at)))).every(Boolean))
-        return null;
-      shown = selectedEntries() ?? [];
-    }
-    const text = copyText(shown);
-    if (!text) echo("The block has no text");
-    return text || null;
-  }
-
-  async function copyBlock(): Promise<void> {
-    const text = await selectedText();
-    if (text !== null) await copyLong(text, "block");
-  }
-
-  /**
-   * Lists the selected block's whole text, and then the code blocks, quotes,
-   * and tables of its prompts and replies, and copies the one Robert picks.
-   * The list starts on the whole text, so RET copies it.
-   */
-  async function copyBlockPart(): Promise<void> {
-    const text = await selectedText();
-    if (text === null) return;
-    const parts = (selectedEntries() ?? []).flatMap((entry) =>
-      entry.kind === "prompt" || entry.kind === "reply"
-        ? markdown.sections(entry.text)
-        : [],
-    );
-    const entries = [{ label: "Whole block", text }, ...parts].map((part) => ({
-      label: part.label,
-      detail: firstLine(part.text),
-      run: () => void copyLong(part.text, "text"),
-    }));
-    // Resumed, it lists the same block's parts, also after the selection moved.
-    const show = () =>
-      openPalette(entries, "Copy the block or a part of it", {
-        resume: show,
-        signal,
-      });
-    show();
-  }
-
-  /** Copies a text and says how long it was, or why the copy failed. */
-  async function copyLong(text: string, what: string): Promise<boolean> {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch (err) {
-      notice(`Could not copy the ${what}: ${errorMessage(err)}`);
-      return false;
-    }
-    echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
-    return true;
-  }
-
-  /** Opens the selected block's text read-only with config.yaml's block-viewer, on the server's machine. */
-  async function viewBlock(): Promise<void> {
-    const text = await selectedText();
-    if (text === null) return;
-    try {
-      const { file } = await postJson<{ file: string }>("/api/blocks/open", {
-        text,
-      });
-      echo(`Opened ${file}`);
-    } catch (err) {
-      notice(`Could not open the block: ${errorMessage(err)}`);
-    }
+  function leaveClosed(): void {
+    // A buffer of the same name may have opened since this one ended.
+    if (signal.aborted) return;
+    const workspace = `${machine}:${agentMessage?.agent?.record.workspaceId ?? ""}`;
+    killBufferOf(address.pathname, `/#${new URLSearchParams({ workspace })}`);
   }
 
   // ---------------------------------------------------------------------------
-  // The block editor
-  //
-  // e opens the selected prompt or reply in a text field in place of its
-  // text, with the panel's editing keys. save-edit asks the server for a copy
-  // of the conversation with the new text, and the agent goes on in that copy
-  // (POST edit, src/server/edit-block.ts). The transcript itself never changes.
-  // Where the page cannot edit, the field is read-only, to copy from.
-
-  /** The programs whose conversations the server edits, and the fake harness of the checks. */
-  const EDITS = ["claude", "codex", "pi", "fake"];
-
-  /**
-   * The open block editor: the entry that it edits, its element, its text
-   * editor, which is the prompt box's (createTextEditor), why the entry cannot
-   * change, and what the editor waits for, such as $EDITOR.
-   */
-  let blockEditor: {
-    key: string;
-    entry: Extract<Entry, { kind: "prompt" | "reply" }>;
-    box: HTMLElement;
-    text: TextEditor;
-    refusal: string | null;
-    busy: string | null;
-  } | null = null;
-
-  /** The room that the block editor leaves in the reading area, for its bar and its block's head, in pixels. */
-  const EDITOR_MARGIN = 80;
-
-  /** The echo area's text while the block editor's text is open in $EDITOR. */
-  const IN_EDITOR =
-    "The text is open in your editor. Close it there to bring it back.";
-
-  /** Why the page cannot edit the entry, or null when it can. */
-  function editRefusal(entry: { at: number; text: string }): string | null {
-    const { at } = entry;
-    if (readOnly) return "This conversation is read-only";
-    const program = agentMessage?.agent?.record.harness ?? "";
-    if (gone || agentState() === null)
-      return "Only a live agent's conversation can change";
-    if (!EDITS.includes(program))
-      return "Only Claude, Codex, and Pi conversations can change";
-    if (dropped(loaded(), at)) return "A rewind dropped this entry";
-    // The model sees only the compaction's summary of what came before it.
-    const compacted = loaded().some(
-      (e) => e.kind === "divider" && e.label === "Compacted" && e.at > at,
-    );
-    if (compacted)
-      return "A compaction after this entry hides it from the model";
-    if (!entry.text.trim()) return "This entry holds no text";
-    return null;
-  }
-
-  /** Opens the selected prompt or reply in the block editor, or focuses the open editor. */
-  function openEditor() {
-    // A reconnect shows only the newest page, which may not hold the editor's
-    // block: such an editor goes.
-    // lessismore: its text goes too. Revisit when Robert edits entries that
-    // far up and loses an edit.
-    if (blockEditor && !blockEditor.box.isConnected) {
-      notice(
-        "The page loaded again without the edited entry, so its edit closed.",
-      );
-      blockEditor = null;
-    }
-    if (blockEditor) {
-      blockEditor.text.box.focus();
-      return echo("The editor is open already");
-    }
-    const shown = selectedEntries();
-    const entry = shown?.length === 1 ? shown[0] : undefined;
-    if (entry?.kind !== "prompt" && entry?.kind !== "reply")
-      return echo("Select a prompt or a reply");
-    const refusal = editRefusal(entry);
-    const box = el("div", "block-editor");
-    // Static markup only: the entry's text goes into the editor as its value.
-    box.innerHTML = `
-      <div class="prompt-box"><div class="prompt-editor"></div></div>
-      <div class="editor-bar">
-        <span class="muted"></span>
-        <button type="button" class="icon accept" title="Accept the suggestion" aria-label="Accept the suggestion" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.accept}</svg></button>
-        ${refusal ? "" : `<button type="button" class="save">Save</button>`}
-        <button type="button" class="close">${refusal ? "Close" : "Cancel"}</button>
-      </div>`;
-    const part = <T extends HTMLElement>(selector: string) =>
-      box.querySelector(selector) as T;
-    part(".editor-bar .muted").textContent = refusal
-      ? `${refusal}. Copy from the text, or close the editor.`
-      : "Save: the agent goes on in a copy of its conversation with this text. The transcript stays as it is.";
-    part(".save")?.addEventListener("click", () => void saveEdit());
-    part(".close").addEventListener("click", closeEditor);
-    const key = keyOf(entry);
-    const text = createTextEditor({
-      parent: part(".prompt-editor"),
-      label: `Edit the ${entry.kind}`,
-      placeholder: "",
-      // A closed agent has no pane, and a subagent's commands are its agent's.
-      agent: () => (closedId === null ? { machine, pane } : null),
-      entries: loaded,
-      completion: savedCompletion,
-      // As tall as its text, up to the area between the bar and the panel,
-      // less room for the editor's bar and the block's head.
-      maxHeight: () => {
-        const { top, bottom } = readingArea();
-        return Math.max(100, bottom - top - EDITOR_MARGIN);
-      },
-      acceptButton: part<HTMLButtonElement>("button.accept"),
-      refusal: () =>
-        blockEditor?.key === key
-          ? (blockEditor.busy ?? blockEditor.refusal)
-          : "The block editor closed",
-      owner: () => (blockEditor?.key === key ? key : ""),
-    });
-    box.prepend(text.completion.node);
-    text.editor.setValue(entry.text);
-    text.box.readOnly = refusal !== null;
-    blockEditor = { key, entry, box, text, refusal, busy: null };
-    mountEditor();
-    // A restore in a window that is not active takes no focus (frame.ts).
-    if (inActiveWindow(root)) text.box.focus();
-    text.box.setSelectionRange(0, 0);
-  }
-
-  /** Puts the open editor into its block's node, also after a render built the node again. */
-  function mountEditor(): void {
-    const node = blockEditor && nodes.get(blockEditor.key)?.node;
-    if (!blockEditor || !node || node.contains(blockEditor.box)) return;
-    const text = node.querySelector<HTMLElement>(":scope > .markdown");
-    if (text) text.hidden = true;
-    (text ?? node.lastElementChild)?.after(blockEditor.box);
-    // The box can measure its text only on the page.
-    blockEditor.text.fit();
-    if (editorHadFocus) blockEditor.text.box.focus();
-    editorHadFocus = false;
-  }
-
-  /**
-   * Whether the editor's field had the focus before its block's node left
-   * the page, as on a reconnect: the old node takes the focus along, and the
-   * new one gives it back (mountEditor).
-   */
-  let editorHadFocus = false;
-  function holdEditorFocus(): void {
-    if (blockEditor && document.activeElement === blockEditor.text.box)
-      editorHadFocus = true;
-  }
-
-  /** Closes the block editor. Its block shows its text again and keeps the selection. */
-  function closeEditor(): void {
-    if (!blockEditor) return;
-    const { key, box, text } = blockEditor;
-    blockEditor = null;
-    const shown =
-      box.parentElement?.querySelector<HTMLElement>(":scope > .markdown");
-    if (shown) shown.hidden = false;
-    box.remove();
-    // Ends Copilot's pending request, and OverType's hold on the element.
-    text.reset();
-    text.destroy();
-    select(key);
-  }
-  signal.addEventListener("abort", () => {
-    blockEditor?.text.reset();
-    blockEditor?.text.destroy();
-  });
-
-  /** The block editor while its text has the focus, so the writing keys act on it and not on the prompt box. */
-  function focusedEditor(): NonNullable<typeof blockEditor> | null {
-    return blockEditor?.box.contains(document.activeElement)
-      ? blockEditor
-      : null;
-  }
-
-  /** Saves the edit: the server copies the conversation with the new text and resumes the copy. */
-  async function saveEdit() {
-    const editor = blockEditor;
-    if (!editor) return;
-    const { entry, text } = editor;
-    // The agent may have compacted or rewound since the editor opened.
-    const refusal = editRefusal(entry);
-    if (refusal) return echo(refusal);
-    if (editor.busy) return echo(editor.busy, true);
-    const value = text.box.value;
-    if (value === entry.text) {
-      closeEditor();
-      return echo("Nothing changed");
-    }
-    if (!value.trim()) return echo(`An empty ${entry.kind} cannot replace it`);
-    editor.busy = "The edit is on its way";
-    text.box.readOnly = true;
-    echo("Editing the conversation…", true);
-    try {
-      await postJson(api("edit"), {
-        session,
-        at: entry.at,
-        n: entry.n,
-        text: value,
-      });
-      if (blockEditor === editor) closeEditor();
-      echo("Edited. The agent goes on in a copy of its conversation.");
-    } catch (err) {
-      editor.busy = null;
-      text.box.readOnly = false;
-      echo("");
-      notice(`Edit failed: ${errorMessage(err)}`);
-    }
-  }
-
-  /**
-   * C-g in the block editor: opens its text in $EDITOR on the server's
-   * machine, as the prompt box's C-g does. The text stays read-only until the
-   * editor exits, and then takes the edited text.
-   */
-  async function editInEditor(editor: NonNullable<typeof blockEditor>) {
-    const refusal = editor.busy ?? editor.refusal;
-    if (refusal) return echo(refusal, true);
-    const { text } = editor;
-    editor.busy = IN_EDITOR;
-    text.box.readOnly = true;
-    echo(IN_EDITOR, true);
-    try {
-      const reply = await postJson<{ text?: string; error?: string }>(
-        "/api/edit",
-        { text: text.box.value },
-      );
-      if (reply.text !== undefined) text.editor.setValue(reply.text);
-      if (reply.error) notice(`Editing in $EDITOR failed: ${reply.error}`);
-    } catch (err) {
-      notice(`Editing in $EDITOR failed: ${errorMessage(err)}`);
-    }
-    editor.busy = null;
-    text.box.readOnly = false;
-    echo("");
-    if (blockEditor === editor) text.box.focus();
-  }
-
-  /** The agent's working directory: the closed entry's, or the live agent's. */
-  function agentCwd(): string | null {
-    return closedEntry
-      ? closedEntry.cwd
-      : (agentMessage?.agent?.record.cwd ?? null);
-  }
-
-  /** Copies a short value, such as the pane ID, and names it in the echo area. */
-  async function copyValue(value: string, what: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch (err) {
-      return notice(`Could not copy the ${what}: ${errorMessage(err)}`);
-    }
-    echo(`Copied ${value}`);
-  }
-
-  /** Copies the code of a code block from its button, and marks the button "Copied" for a second. */
-  async function copyCode(button: HTMLElement): Promise<void> {
-    // Without the line end that closes the block, so a pasted command does not run at once.
-    const code = (
-      button.parentElement?.querySelector("pre")?.textContent ?? ""
-    ).replace(/\n$/, "");
-    if (!(await copyLong(code, "code"))) return;
-    button.dataset.copied = "";
-    setTimeout(() => delete button.dataset.copied, 1000);
-  }
-
-  function copyFolder(): void {
-    const cwd = agentCwd();
-    if (cwd) void copyValue(cwd, "working directory");
-    else echo("This agent names no working directory");
-  }
-
-  function selectedBlock(): HTMLElement | null {
-    const key = selectedItem()?.key;
-    if (key === undefined) return null;
-    return container.querySelector(`:scope > [data-key="${CSS.escape(key)}"]`);
-  }
-
-  /**
-   * Runs a key's move or fold. The view then stays with the selection: the
-   * page stops following new entries until M->, End, or a scroll to the
-   * bottom.
-   */
-  function hold(action: () => void): void {
-    const top = view.scrollTop;
-    action();
-    pinned = false;
-    keyScrolled = view.scrollTop !== top;
-  }
-
-  // ---------------------------------------------------------------------------
-  // A reload for new code (reload.ts) keeps the older pages that the page
-  // loaded, the block at the top of the reading area, the open runs and
-  // folds, the selection, and the block editor with its text.
+  // A reload for new code (reload.ts) keeps the older pages that the buffer
+  // loaded and its open folds, and each view keeps its own part (mountView).
 
   interface Saved {
     session: string | null | undefined;
     before: number | null;
     opened: string[];
-    selected: string | undefined;
-    /** The first block in the reading area, and its distance from the window's top. Null while the page follows the bottom. */
-    top: { key: string; y: number } | null;
-    editor: { key: string; text: string } | null;
+    /** Whether the header line showed (t s). Older snapshots lack it. */
+    summaryShown?: boolean;
   }
 
-  /** The buffer's part of the reload snapshot. The mount after the reload gets it as `saved`. */
-  function snapshot(): Saved {
-    const area = readingArea();
-    const first = [...root.querySelectorAll<HTMLElement>(BLOCKS)].find(
-      (node) => node.getBoundingClientRect().bottom > area.top,
-    );
-    const bottom = atBottom();
-    return {
-      session,
-      before,
-      opened: [...opened],
-      selected: selectedItem()?.key,
-      top:
-        bottom || !first?.dataset.key
-          ? null
-          : { key: first.dataset.key, y: first.getBoundingClientRect().top },
-      editor: blockEditor && {
-        key: blockEditor.key,
-        text: blockEditor.text.box.value,
-      },
-    };
-  }
+  /** The buffer's part of the reload snapshot. Open gets it after the reload as `saved`. */
+  const snapshot = (): Saved => ({
+    session,
+    before,
+    opened: [...opened],
+    summaryShown,
+  });
 
-  let restoring: Promise<void> | undefined;
-  /**
-   * Shows what the last reload saved, once the first page of its session
-   * came. Later calls wait for the first.
-   */
-  function restoreOnce(): Promise<void> {
-    restoring ??= restore();
-    return restoring;
-  }
+  /** Settles once the first page came, and the buffer restored its part of the last reload, if it had one. */
+  const restoredState = Promise.withResolvers<void>();
+  let restoring = false;
   async function restore(): Promise<void> {
     const last = saved as Saved | undefined;
-    if (!last) return;
     // Another session holds other blocks under the same keys.
-    if (last.session !== session) return restoreDialog(root);
+    if (!last || last.session !== session) return;
     const started = epoch;
     // The first page built its folds closed. Older ones open as they build.
-    for (const key of last.opened) opened.add(key);
-    for (const fold of container.querySelectorAll("details")) {
-      if (folds.get(fold)?.keys.some((key) => opened.has(key)))
-        setOpen(fold, true);
-    }
+    setFolds(last.opened, true);
+    update();
     while (
       before !== null &&
       (last.before === null || before > last.before) &&
@@ -2798,697 +1079,36 @@ export function mountConversation(
       if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
       else await loadOlder();
     }
-    if (started !== epoch || signal.aborted) return;
-    render();
-    // The editor takes the focus, which scrolls to its block, so the scroll comes after.
-    if (last.editor) {
-      select(last.editor.key);
-      openEditor();
-      blockEditor?.text.editor.setValue(last.editor.text);
-    }
-    if (last.selected) select(last.selected);
-    await restoreDialog(root);
-    // Last, since the focus can scroll. A render in the next frame can still
-    // change what is above the block, so the block takes its place again then.
-    const { top } = last;
-    const place = () => {
-      const node = top && nodes.get(top.key)?.node;
-      if (!top || !node || started !== epoch) return;
-      pinned = false;
-      keyScrolled = true;
-      view.scrollTop += node.getBoundingClientRect().top - top.y;
-    };
-    place();
-    requestAnimationFrame(() => requestAnimationFrame(place));
-  }
-
-  /** The part of the window between the bar and the panel, as getBoundingClientRect measures. */
-  function readingArea(): { top: number; bottom: number } {
-    const { top } = view.getBoundingClientRect();
-    return {
-      top: Math.max(top, bar.getBoundingClientRect().bottom),
-      bottom: top + view.clientHeight - dock.offsetHeight,
-    };
-  }
-
-  /**
-   * PgDn and PgUp in the panel: scrolls one screen, as the wheel does. The
-   * focus and the selection stay, so Robert can read back while he types.
-   */
-  function scrollFromPanel(direction: 1 | -1): void {
-    const { top, bottom } = readingArea();
-    if (direction < 0) pinned = false;
-    view.scrollTop += direction * (bottom - top);
-  }
-
-  /**
-   * What S-↓ and S-↑ scroll, in pixels: about three lines, as an arrow key
-   * scrolls a page in Firefox. S-↑ stops the following of the bottom, and
-   * S-↓ to the bottom starts it again.
-   */
-  const LINES = 60;
-
-  /**
-   * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
-   * the first block whose top is then in view, or else the block that fills
-   * the view. So a reply taller than the screen keeps the selection while it
-   * fills the view. The selection never moves against the scroll, so at the
-   * end of the page it stays.
-   */
-  function scrollScreen(direction: 1 | -1): void {
-    const { top, bottom } = readingArea();
-    view.scrollTop += direction * (bottom - top);
-    const shown = [...root.querySelectorAll<HTMLElement>(BLOCKS)];
-    const at = shown.findIndex((el) => el.dataset.key === selectedItem()?.key);
-    const ahead =
-      at < 0 ? shown : direction > 0 ? shown.slice(at) : shown.slice(0, at + 1);
-    const rect = (el: HTMLElement) => el.getBoundingClientRect();
-    const block =
-      ahead.find((el) => rect(el).top >= top && rect(el).top < bottom) ??
-      ahead.find((el) => rect(el).bottom > top && rect(el).top < bottom);
-    if (block) select(block.dataset.key);
-    // As moveSelection does: the next RET acts on the selection.
-    (document.activeElement as HTMLElement | null)?.blur();
+    if (started === epoch && !signal.aborted) update();
   }
 
   // ---------------------------------------------------------------------------
-  // The labels: l opens the overview's picker for the page's agent. The picker
-  // lists the labels of all agents, which only the server's state holds.
-
-  async function pickLabels(): Promise<void> {
-    if (readOnly || agentState() === null)
-      return echo("Only a live agent's page edits labels");
-    let state: State;
-    try {
-      state = await getJson<State>("/api/state");
-    } catch (err) {
-      return notice(`Listing the labels failed: ${errorMessage(err)}`);
-    }
-    const { rows } = buildView(state, DEFAULT_FILTERS, Date.now());
-    const target = findMachine(state.targets, machine);
-    const row = rows.find(
-      (r) => r.target.id === target?.id && r.agent.record.id === pane,
-    );
-    if (!row) return echo("The agent is gone");
-    editLabels(
-      lastingNotice,
-      row,
-      null,
-      countLabels(rows).labels.map(([label]) => label),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // The model switch: m and the model's segment. The server asks the agent's
-  // program for its models (src/server/models.ts). m lists them in the palette,
-  // where typing filters them, and a click on the segment in its menu. Either
-  // picks a model, then one of its efforts, and the server types the program's
-  // own slash commands. Each list starts on what the transcript names now.
-
-  /** Where the model switch lists its choices: the palette (m) or the segment's menu (a click). */
-  type ListIn = "palette" | "menu";
-
-  /** Lists `items` in the palette or in the model segment's menu, the current one checked. */
-  function listModelChoices(
-    listIn: ListIn,
-    items: { label: string; current: boolean; run: () => void }[],
-    note: string,
-    start: number,
-  ): void {
-    if (listIn === "palette")
-      openPalette(
-        items.map(({ label, current, run }) => ({
-          label: current ? `${label} · current` : label,
-          run,
-        })),
-        note,
-        { start, signal },
-      );
-    else
-      showMenu(
-        byId("model"),
-        items.map(({ label, current, run }) => ({
-          label,
-          checked: current,
-          run,
-        })),
-        { note, start },
-      );
-  }
-
-  async function pickModel(listIn: ListIn): Promise<void> {
-    if (closedId !== null) return echo("A closed agent has no model to switch");
-    if (subagentId !== null)
-      return echo("Switch the model on the agent's page");
-    if (agentState() === null) return echo("The agent is gone");
-    echo("Asking the agent's program for its models…");
-    let answer: ModelsAnswer;
-    try {
-      answer = await getJson<ModelsAnswer>(api("models"));
-    } catch (err) {
-      return notice(`Listing the models failed: ${errorMessage(err)}`);
-    } finally {
-      echo("");
-    }
-    const { program, current, models } = answer;
-    if (!models.length) return echo(`${program} lists no models`);
-    // A runner's record names the ID that its switch took.
-    const now = models.findIndex(
-      (m) => m.model === current.model || m.id === current.model,
-    );
-    const items = models.map((m, i) => ({
-      label: m.id === m.model ? m.id : `${m.id} (${m.model})`,
-      current: i === now,
-      run: () => pickEffort(listIn, m, current.effort),
-    }));
-    listModelChoices(
-      listIn,
-      items,
-      `Switch ${program} to a model`,
-      Math.max(0, now),
-    );
-  }
-
-  /** Picks an effort of the model, starting on the agent's effort now, or else on the model's default. */
-  function pickEffort(
-    listIn: ListIn,
-    model: ModelChoice,
-    effort: string | null,
-  ): void {
-    const { efforts, defaultEffort } = model;
-    if (!efforts.length) return void switchModel(model, null);
-    const start =
-      [effort, defaultEffort]
-        .map((e) => efforts.indexOf(e ?? ""))
-        .find((i) => i >= 0) ?? 0;
-    const items = efforts.map((e) => ({
-      label: e === defaultEffort ? `${e} · default` : e,
-      current: e === effort,
-      run: () => void switchModel(model, e),
-    }));
-    listModelChoices(listIn, items, `Effort for ${model.id}`, start);
-  }
-
-  async function switchModel(
-    model: ModelChoice,
-    effort: string | null,
-  ): Promise<void> {
-    try {
-      // A runner's agent switches through its runner, without commands.
-      const { commands } = await postJson<{ commands?: string[] }>(
-        api("model"),
-        {
-          model: model.id,
-          effort,
-        },
-      );
-      echo(
-        commands
-          ? `Sent ${commands.join(" and ")}`
-          : `Switched to ${model.id}${effort ? ` with ${effort}` : ""}`,
-      );
-    } catch (err) {
-      notice(`Switching the model failed: ${errorMessage(err)}`);
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Rewind: each prompt's Rewind button and e. The dialog says what the agent
-  // forgets, and the server sends the runner's rewind. The prompt's text then
-  // comes into the prompt box.
-
-  /** The programs whose rewind the server drives, and the fake harness of the checks. */
-  const REWINDS = ["claude", "codex", "pi", "fake"];
-
-  /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
-  function canRewind(): boolean {
-    const program = agentMessage?.agent?.record.harness ?? "";
-    return !readOnly && agentState() !== null && REWINDS.includes(program);
-  }
-
-  const rewindDialog = byId<HTMLDialogElement>("rewind-dialog");
-  /** The prompt that the open Rewind dialog asks about, and whether its agent is Claude. */
-  let rewinding: { at: number; claude: boolean } | null = null;
-
-  function askRewind(at: number) {
-    if (!canRewind())
-      return echo(
-        readOnly || agentState() === null
-          ? "Only a live agent rewinds"
-          : "Only Claude, Codex, and Pi agents rewind",
-      );
-    const all = loaded();
-    const prompt = all.find((e) => e.kind === "prompt" && e.at === at);
-    if (prompt?.kind !== "prompt") return echo("Select a prompt to rewind to");
-    if (dropped(all, at)) return echo("A rewind dropped this prompt already");
-    // Such as a prompt on its way: Send, Stop, and a rewind wait for each other.
-    const wait = agentPanel.rewindWait();
-    if (wait) return echo(wait);
-    // The newest page loads first, so every entry after the prompt is here.
-    // The agent forgets only what an earlier rewind did not drop.
-    const drops = all.filter((e) => e.at >= at && !dropped(all, e.at));
-    const ms = prompt.time === null ? Number.NaN : Date.parse(prompt.time);
-    const time = Number.isNaN(ms) ? "" : ` · ${when(ms)}`;
-    byId("rewind-prompt").textContent = `"${firstLine(prompt.text)}"${time}`;
-    byId("rewind-drops").textContent =
-      `The agent forgets this prompt and everything after it: ${countLabel(drops)}. The prompt goes back into the prompt box, so you can change it and send it again.`;
-    const claude = agentMessage?.agent?.record.harness === "claude";
-    byId("rewind-files").hidden = !claude;
-    byId("rewind-files-note").hidden = claude;
-    // Back to keeping the files.
-    rewindDialog.querySelector("form")?.reset();
-    byId("rewind-stop").hidden = agentState() !== "working";
-    rewinding = { at, claude };
-    rewindDialog.returnValue = "";
-    rewindDialog.showModal();
-  }
+  // The views. Each window that shows the buffer builds one (mountView), and
+  // each change of the buffer's state renders all of them.
 
   /**
-   * The images of the prompt at `at`, as data URLs, for the prompt box. A
-   * Codex prompt's images can sit in a line too large to come with the page:
-   * the page loads it first, as the prompt's "Load the image" button does.
-   * `missing` counts the images that the page cannot give back, such as one
-   * of a type that it does not show.
+   * What a render cannot tell from the state: "live" renders at the next
+   * animation frame, once for a burst of live changes. "page" drops the
+   * nodes of the page before, and starts at the place or at the bottom.
+   * "older" keeps the distance from the bottom while older entries go in
+   * above.
    */
-  async function promptImages(
-    at: number,
-  ): Promise<{ urls: string[]; missing: number }> {
-    const find = () =>
-      [...entries.values()].find((e) => e.kind === "prompt" && e.at === at);
-    let prompt = find();
-    if (prompt?.kind === "prompt" && prompt.imageLine) {
-      echo("Loading the prompt's images…", true);
-      await loadLine(at, prompt.imageLine.at);
-      prompt = find();
-    }
-    if (prompt?.kind !== "prompt") return { urls: [], missing: 0 };
-    const urls = prompt.images.flatMap((image) => image.data ?? []);
-    const expected = prompt.imageLine?.count ?? prompt.images.length;
-    return { urls, missing: Math.max(0, expected - urls.length) };
+  type Hint = "live" | "page" | "older";
+
+  /** The views of the buffer, one per window that shows it. */
+  const views = new Set<{
+    root: HTMLElement;
+    render(hint?: Hint): void;
+    changed(change?: Change): void;
+  }>();
+
+  /** Renders every view from the buffer's state. Every change of the state ends here. */
+  function update(hint?: Hint): void {
+    for (const view of views) view.render(hint);
   }
 
-  // The form closes the dialog with the button's value. Escape and C-g leave "".
-  rewindDialog.addEventListener("close", async () => {
-    // The browser fires a close event in a task of its own. When the dialog
-    // opened again before it came, the event belongs to the earlier showing,
-    // and must not take the new showing's prompt.
-    if (rewindDialog.open) return;
-    const asked = rewinding;
-    rewinding = null;
-    if (!asked || rewindDialog.returnValue !== "rewind") return;
-    const restore = rewindDialog.querySelector<HTMLInputElement>(
-      "input[value=restore]",
-    );
-    const files = asked.claude && !!restore?.checked;
-    const images = await promptImages(asked.at);
-    echo("Rewinding…", true);
-    const { error, rewound } = await agentPanel.rewind(
-      asked.at,
-      files,
-      images.urls,
-    );
-    const missing = images.missing
-      ? ` ${images.missing} of its images did not load, so they are not in the box.`
-      : "";
-    echo(
-      rewound ? `Rewound. The prompt is in the box.${missing}` : "",
-      !!missing,
-    );
-    // Also after a rewind, such as when the server could not empty the box.
-    if (error) notice(`Rewind ${rewound ? "incomplete" : "failed"}: ${error}`);
-    if (rewound) {
-      // The fold shows until the transcript records the rewind, which it may
-      // have done before the answer came.
-      local = {
-        rewind: localRewind([...entries.values()], asked.at),
-        picked: asked.at,
-      };
-      settleLocal();
-      render();
-    }
-  });
-
-  /**
-   * k and K: the Close dialog for the page's agent, or on K the end of its
-   * pending close-and-cleanup. A closed or gone agent and a subagent have no
-   * pane of their own to close.
-   */
-  /** Runs a command of a runner's agent on the page's agent while it is open, or says why not. */
-  function withLiveAgent(
-    does: string,
-    action: (agent: AgentView) => void,
-  ): void {
-    const agent = gone ? null : agentMessage?.agent;
-    if (readOnly || !agent) echo(`Only an open agent's page ${does} its agent`);
-    else action(agent);
-  }
-
-  function closeAgent(mode: CloseMode): void {
-    const message = gone ? null : agentMessage;
-    if (readOnly || !message?.agent)
-      echo("Only a live agent's page closes its agent");
-    else if (mode === "cleanup" && message.agent.cleanup)
-      void cancelCleanup(lastingNotice, machine, pane);
-    // The buffer goes once the agent is gone (leaveClosed).
-    else
-      void askClose(
-        lastingNotice,
-        signal,
-        machine,
-        pane,
-        mode,
-        message.machine,
-      );
-  }
-
-  /**
-   * When the agent that the buffer showed closes, here through k or K or
-   * anywhere else, the buffer dies: each window that shows it shows its
-   * previous buffer, or else the overview. A cleanup can take minutes, and the
-   * buffer shows it until then. The overview's hash names the agent's
-   * workspace, so the overview selects it, unless the workspace closed with
-   * its last agent (selectClosedIn in main.ts).
-   */
-  function leaveClosed(): void {
-    const workspace = `${machine}:${agentMessage?.agent?.record.workspaceId ?? ""}`;
-    killBufferOf(root, `/#${new URLSearchParams({ workspace })}`);
-  }
-
-  /** The texts of the loaded prompts and replies, oldest first. */
-  function messageTexts(): string[] {
-    return [...entries.values()]
-      .filter((e) => e.kind === "prompt" || e.kind === "reply")
-      .sort((a, b) => a.at - b.at || a.n - b.n)
-      .map((e) => e.text);
-  }
-
-  /**
-   * The links that o offers: the summary's, then those of the loaded prompts
-   * and replies, newest first, each address once. A subagent has no summary.
-   */
-  function conversationLinks(): Link[] {
-    const summary =
-      closedEntry?.links ?? agentMessage?.agent?.summary?.summary.links ?? [];
-    const said = messageTexts()
-      .flatMap((text) => markdown.links(text))
-      .reverse();
-    const byUrl = new Map<string, Link>();
-    for (const link of [...summary, ...said]) {
-      if (!byUrl.has(link.url)) byUrl.set(link.url, link);
-    }
-    return [...byUrl.values()];
-  }
-
-  /** How long o waits for the file check: a browser opens a new tab only within about 5 s of the key press. */
-  const FILE_CHECK_MS = 3000;
-
-  /**
-   * The files that o offers, on the agent's machine: the summary's, then
-   * those that the loaded prompts and replies name, newest first, as the
-   * server finds them there. None while config.yaml's open-files is off. A
-   * subagent's page knows no working directory, so there a relative path
-   * names a file only next to a folder that the other paths name.
-   */
-  async function conversationFiles(): Promise<string[]> {
-    if (!savedOpenFiles()) return [];
-    const summary =
-      closedEntry?.files ?? agentMessage?.agent?.summary?.summary.files ?? [];
-    const said = messageTexts()
-      .flatMap((text) => markdown.paths(text))
-      .reverse();
-    const paths = [...new Set([...summary, ...said])];
-    if (!paths.length) return [];
-    // A saved machine's check runs over SSH.
-    echo("Checking the files…", true);
-    try {
-      const { files } = await postJson<{ files: string[] }>(
-        "/api/files",
-        {
-          machine: fileMachine(),
-          cwd: agentCwd(),
-          paths,
-        },
-        AbortSignal.timeout(FILE_CHECK_MS),
-      );
-      return files;
-    } finally {
-      echo("");
-    }
-  }
-
-  /** The machine of the agent's files: a closed agent's, or the one in the URL. */
-  const fileMachine = () => closedEntry?.machine ?? machine;
-
-  /** o: the links and the files of the summary and the loaded conversation. */
-  async function openConversationLinks(): Promise<void> {
-    let files: string[] = [];
-    let failed = "";
-    try {
-      files = await conversationFiles();
-    } catch (err) {
-      failed =
-        err instanceof Error && err.name === "TimeoutError"
-          ? `Checking the files took more than ${FILE_CHECK_MS / 1000} s`
-          : `Checking the files failed: ${errorMessage(err)}`;
-    }
-    if (signal.aborted) return;
-    openLinks(
-      conversationLinks(),
-      files,
-      savedOpenFiles() ? agentCwd() : null,
-      fileMachine(),
-      signal,
-      "The loaded conversation has no link or file",
-    );
-    // After openLinks, whose echo would hide it.
-    if (failed) echo(failed);
-  }
-
-  const RUN: Run<typeof CONVERSATION> = {
-    "next-block": () => hold(() => moveSelection("next-row")),
-    "previous-block": () => hold(() => moveSelection("previous-row")),
-    "next-prompt": () => hold(() => moveSelection("next-prompt")),
-    "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
-    "first-block": () => hold(() => moveSelection("first-row")),
-    "last-block": () => {
-      moveSelection("last-row");
-      followBottom(false);
-    },
-    "page-down": () => hold(() => scrollScreen(1)),
-    "page-up": () => hold(() => scrollScreen(-1)),
-    recenter: () => hold(recenter),
-    "scroll-down": () => scrollFromPanel(1),
-    "scroll-up": () => scrollFromPanel(-1),
-    // As the wheel does, wherever the focus is: it and the selection stay.
-    "scroll-line-down": () => {
-      view.scrollTop += LINES;
-    },
-    "scroll-line-up": () => {
-      pinned = false;
-      view.scrollTop -= LINES;
-    },
-
-    // TAB clicks what a click would: the block's summary, or its run's toggle.
-    "toggle-fold": () =>
-      hold(() => {
-        const block = selectedBlock();
-        const toggle = block?.querySelector<HTMLElement>(
-          ":scope > summary, :scope > .run-toggle, :scope > details > summary",
-        );
-        if (toggle) toggle.click();
-        else echo(block ? "This block does not fold" : "No block selected");
-      }),
-    // As the header line's button does: Collapse all, or Expand all when nothing is open.
-    "toggle-fold-all": () => setAll(!container.querySelector(OPEN_BLOCK)),
-
-    "copy-block": () => void copyBlock(),
-    "copy-block-part": () => void copyBlockPart(),
-    // A subagent's page copies its agent's ID.
-    "copy-pane": () => {
-      if (closedId !== null)
-        echo("A closed agent's page has no agent ID to copy");
-      else void copyValue(pane, "agent's ID");
-    },
-    "copy-session": () => {
-      const session = closedEntry
-        ? closedEntry.session
-        : agentMessage?.agent?.record.conversation;
-      if (session) void copyValue(session.value, "session ID");
-      else echo("This agent has no session");
-    },
-    "copy-folder": copyFolder,
-    "view-block": () => void viewBlock(),
-
-    "show-summary": () => showSummary(!summaryShows()),
-    "show-context": () => {
-      showContext = !showContext;
-      render();
-    },
-    "refresh-summary": () => void refreshSummary(),
-
-    // A closed or gone agent and a subagent have no panel, so RET does nothing there.
-    prompt: () => agentPanel.focus(),
-    back: () => go(root, byId<HTMLAnchorElement>("back").href),
-    "recently-closed": () => go(root, "/closed"),
-    // Opening the list loads it again. An open list keeps all keys, so this
-    // runs only while it is closed.
-    subagents: () => {
-      if (closedId !== null) {
-        echo("A closed agent's page lists no subagents");
-      } else if (!listsSubagents()) {
-        echo("Without a transcript, the page lists no subagents");
-      } else {
-        focusFirstRow = true;
-        subagentsMenu.showPopover();
-      }
-    },
-    "open-link": () => void openConversationLinks(),
-    model: () => void pickModel("palette"),
-    "edit-labels": () => void pickLabels(),
-    stop: () => {
-      if (readOnly) echo("Only a live agent's page stops its agent");
-      else agentPanel.stop();
-    },
-    "edit-block": openEditor,
-    "save-edit": () => void saveEdit(),
-    "cancel-edit": closeEditor,
-    rewind: () => {
-      const shown = selectedEntries();
-      const prompt = shown?.length === 1 ? shown[0] : undefined;
-      if (prompt?.kind === "prompt") askRewind(prompt.at);
-      else echo("Select a prompt to rewind to");
-    },
-    resume: () => {
-      const agent = gone ? null : agentMessage?.agent;
-      if (readOnly || !agent)
-        echo("Only a live agent's page resumes a conversation");
-      else
-        resumeCommand(
-          lastingNotice,
-          signal,
-          machine,
-          pane,
-          agent.record.harness,
-        );
-    },
-    fork: () => {
-      const message = gone ? null : agentMessage;
-      if (readOnly || !message?.agent)
-        echo("Only a live agent's page forks its agent");
-      else
-        askFork(
-          root,
-          lastingNotice,
-          signal,
-          machine,
-          message.agent.record,
-          message.name,
-          `In workspace "${message.workspace}" on ${message.machine}.`,
-        );
-    },
-    restart: () =>
-      withLiveAgent("restarts", (a) =>
-        restartAgent(lastingNotice, signal, machine, a),
-      ),
-    // A closed agent cannot be renamed or moved: its record waits for a resume.
-    "rename-agent": () =>
-      withLiveAgent("renames", (a) => renameAgent(lastingNotice, machine, a)),
-    "move-agent": () =>
-      withLiveAgent("moves", (a) =>
-        moveAgent(lastingNotice, signal, machine, a),
-      ),
-    "permission-mode": () =>
-      withLiveAgent("switches the permission mode of", (a) =>
-        switchMode(lastingNotice, signal, machine, a),
-      ),
-    close: () => closeAgent("close"),
-    "close-and-cleanup": () => closeAgent("cleanup"),
-    send: () => agentPanel.send(),
-    steer: () => agentPanel.steer(),
-    "answer-question": () => agentPanel.answerQuestion(),
-    // The writing keys act on the block editor while it has the focus, and
-    // else on the prompt box.
-    newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
-    ...agentPanel.immediateSend,
-    // C-g opens the prompt in the editor, or cancels as elsewhere.
-    edit: () => {
-      const editor = focusedEditor();
-      if (editor) void editInEditor(editor);
-      else if (!agentPanel.edit()) cancel();
-    },
-    "generate-recommended-reply": () => agentPanel.recommendReply(),
-    "search-prompts": () => agentPanel.searchPrompts(),
-    "stage-prompt": () => agentPanel.stagePrompt(),
-    "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
-    "take-out-queued": () => agentPanel.takeOutQueued(),
-    "complete-word": () => (focusedEditor()?.text ?? agentPanel).completeWord(),
-    ...(Object.fromEntries(
-      COPILOT.map(({ name }) => [
-        name,
-        () =>
-          (focusedEditor()?.text.copilotCommands ?? agentPanel.copilot)[name](),
-      ]),
-    ) as typeof agentPanel.copilot),
-    "insert-snippet": () =>
-      void (focusedEditor()?.text ?? agentPanel).insertSnippet(),
-    "new-snippet": () => (focusedEditor()?.text ?? agentPanel).newSnippet(),
-    "insert-date": () => (focusedEditor()?.text ?? agentPanel).insertDate(),
-    indent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("in"),
-    outdent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("out"),
-  };
-
-  const {
-    bindKeys,
-    keyOf: commandKey,
-    keysOf,
-    moveSelection,
-    recenter,
-    select,
-    selectedItem,
-    showCommandKeys,
-    shownItems,
-    updateSelection,
-  } = registerKeys(
-    view,
-    {
-      table: CONVERSATION,
-      place,
-      followsBottom: () => pinned,
-      run: RUN,
-      items: BLOCKS,
-      panel: byId("dock"),
-      focusPanel: () => {
-        if (byId("dock").hidden) return false;
-        agentPanel.focus();
-        return true;
-      },
-      editor: ".block-editor",
-      // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
-      // as ESC does. The Fork dialog: C-g cancels.
-      dialogKey: (name) => {
-        if (!rewindDialog.open)
-          return forkDialogKey(name) || closeDialogKey(name);
-        const answer =
-          name === "y"
-            ? "rewind"
-            : name === "n" || name === "C-g"
-              ? "cancel"
-              : "";
-        if (answer) rewindDialog.close(answer);
-        return answer !== "";
-      },
-      helpNote: "In the Rewind and Close dialogs, y confirms and n cancels.",
-    },
-    signal,
-  );
-  // The keys that the frame saw last. A change of config.yaml binds them
-  // again (changed).
-  bindKeys(savedKeys("conversation"), savedKeys("palette"));
-  keysRegistered = true;
-  showCommandKeys();
-  showSendHints();
-
-  renderTop();
+  /** Whether a view of the buffer is in the active window, which takes the keys. */
+  const inActive = () => [...views].some((view) => inActiveWindow(view.root));
 
   /** The page's live object, which ama live eval hands to a module. */
   const liveObject = () => ({
@@ -3517,12 +1137,11 @@ export function mountConversation(
             readFailed = false;
             notice("");
           }
-          renderHeader();
+          update();
         },
         live: liveObject,
       });
   if (live) {
-    renderHeader();
     signal.addEventListener("abort", () => live.close());
   } else {
     void openReadOnly();
@@ -3540,15 +1159,6 @@ export function mountConversation(
    * page shows no entries.
    */
   async function openReadOnly(): Promise<void> {
-    const back = byId<HTMLAnchorElement>("back");
-    if (closedId === null) {
-      back.href = agentPage();
-      byId("back-label").textContent = "Parent agent";
-      renderHeader();
-    } else {
-      back.href = "/closed";
-      byId("back-label").textContent = "Recently closed";
-    }
     let page: OlderPage | null = null;
     if (closedId === null || (await loadClosedEntry())) {
       try {
@@ -3576,7 +1186,7 @@ export function mountConversation(
       );
       return false;
     }
-    renderHeader();
+    update();
     if (closedEntry.transcriptDeleted) {
       notice("The transcript is deleted.", true);
       return false;
@@ -3589,24 +1199,2848 @@ export function mountConversation(
   }
 
   return {
-    get title() {
-      return headerTitle();
-    },
+    title: headerTitle,
+    view: mountView,
     activated: () => void markRead(),
     live: liveObject,
     snapshot,
-    // The frame saved config.yaml's settings in the saved view before, and
-    // showed its emacs-selection. The completion reads them at each use.
     changed: (change) => {
       // "Show sub-agents" went on, so the store lists a hidden agent again: a
-      // new mount opens its stream and its panel again, or says it is gone.
-      if (hidden && store.settings.showSubAgents) return remount(root);
+      // new buffer opens its stream and its panel again, or says it is gone.
+      if (hidden && store.settings.showSubAgents)
+        return remount(address.pathname);
+      for (const view of views) view.changed(change);
+    },
+  };
+
+  /**
+   * Builds a view of the buffer in a window's root, until `signal`, the
+   * view's own, aborts (frame.ts, BufferHandle.view). The view owns its DOM,
+   * its selection, its scroll and the follow of the bottom, its keys, its
+   * prompt panel, its block editor, and its dialogs. It renders from the
+   * buffer's state, and changes it only through the buffer's functions.
+   */
+  function mountView(
+    root: HTMLElement,
+    signal: AbortSignal,
+    start: ViewStart,
+  ): ViewHandle {
+    root.classList.add("conversation");
+    root.innerHTML = MARKUP;
+    bindReferences(root);
+    /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
+    const view = root;
+    // In a window narrower than the frame of the gutter, the column, and the
+    // right margin, the column takes the room: each entry's head goes above it,
+    // and the right margin goes (conversation.css).
+    let frame = showSavedColumn(view);
+    const showNarrow = () =>
+      view.classList.toggle("narrow", view.offsetWidth < frame);
+    showNarrow();
+    // The mode line takes one line where it can (fitBar): at each render,
+    // once the fonts loaded, and in the frame after each change of the
+    // window's size. A fit inside the observer would change sizes that the
+    // observers of this frame then miss.
+    /** The window's width and classes and the mode line's markup at the last fit, which a fit needs only after a change. */
+    let fitted = "";
+    const narrow = new ResizeObserver(() => {
+      showNarrow();
+      requestAnimationFrame(fitBar);
+    });
+    narrow.observe(view);
+    signal.addEventListener("abort", () => narrow.disconnect());
+    void document.fonts.ready.then(() => {
+      fitted = "";
+      if (!signal.aborted) fitBar();
+    });
+
+    /**
+     * Fits the mode line on one line where it can (BRIEF.org, "Agent
+     * conversation page"). It takes the steps of FIT_STEPS one after the
+     * other, each a class fit-<step> on the line (conversation.css), until
+     * the facts stay on the line of the name, and the name's zone holds its
+     * segments. Where all steps do not do it, the facts take a second line,
+     * and nothing shortens. On a phone, the facts sit above the prompt box
+     * (placeFacts), so nothing shortens either.
+     */
+    function fitBar(): void {
+      const line = root.querySelector<HTMLElement>(".page-head > .mode-line");
+      const where = line?.querySelector<HTMLElement>(":scope > .where");
+      const facts = line?.querySelector<HTMLElement>(":scope > .facts");
+      if (signal.aborted || !line || !where || !facts) return;
+      const now = `${view.offsetWidth} ${view.className} ${line.innerHTML}`;
+      if (now === fitted) return;
+      fitted = now;
+      const take = (count: number) => {
+        for (const [i, step] of FIT_STEPS.entries())
+          line.classList.toggle(`fit-${step}`, i < count);
+      };
+      const fits = () =>
+        view.offsetWidth <= 480 ||
+        (facts.offsetTop === where.offsetTop &&
+          where.scrollWidth <= where.clientWidth + 1);
+      line.classList.remove("two-lines");
+      for (let count = 0; count <= FIT_STEPS.length; count++) {
+        take(count);
+        if (fits()) return;
+      }
+      take(0);
+      line.classList.add("two-lines");
+    }
+    // The echo area while the buffer shows (see keyboard.ts's echo).
+    const echo = (text: string, stay = false) => showEcho(text, stay, signal);
+
+    /** Where the first page starts, as a split's copy or C-x ← (frame.ts), until it came. */
+    let startPlace = start.place;
+    const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
+      root.querySelector(`#${id}`) as T;
+    const container = byId("entries");
+    // A subagent's page goes back to its agent, and a closed agent's to the
+    // Recently closed page.
+    if (readOnly) {
+      const back = byId<HTMLAnchorElement>("back");
+      const label = closedId === null ? "Parent agent" : "Recently closed";
+      back.href = closedId === null ? agentPage() : "/closed";
+      back.title = `${label} (q)`;
+      back.ariaLabel = label;
+    }
+
+    // ---------------------------------------------------------------------------
+    // The header
+
+    /** A time in the gutter: the clock today, and else the day and the clock. */
+    function clock(ms: number): string {
+      const date = new Date(ms);
+      const time = date.toLocaleTimeString("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      if (date.toDateString() === new Date().toDateString()) return time;
+      return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
+    }
+
+    function renderHeader(): void {
+      // A closed agent's header waits for its entry.
+      if (closedId !== null && !closedEntry) return;
+      const shown = shownAgent();
+      const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+      if (!signal.aborted && inActiveWindow(root)) showTitle(headerTitle());
+      // The mode line may shorten these (.clip), so their titles say them in full.
+      const workspace = shown.workspace ? `${shown.workspace} /` : "";
+      const labels = shown.labels.length ? `:${shown.labels.join(":")}:` : "";
+      showFull(byId("workspace"), workspace);
+      showFull(byId("labels"), labels);
+      // A narrow line can hide the workspace and the labels (fitBar), so the
+      // name's title holds them too.
+      const title = byId("title");
+      title.textContent = shown.name;
+      title.title = [workspace, shown.name, labels].filter((p) => p).join(" ");
+      // The replies' gutter names the harness (see head).
+      view.style.setProperty(
+        "--harness",
+        JSON.stringify(shown.harness ?? "agent"),
+      );
+
+      const status = byId<HTMLButtonElement>("status");
+      status.disabled = !agent;
+      status.title = shown.status.title;
+      status.replaceChildren(
+        el("span", `square ${shown.status.kind}`),
+        el("span", "word", shown.status.word),
+        ...(shown.status.detail
+          ? [el("span", "muted agent-state", shown.status.detail)]
+          : []),
+        ...(agent ? [el("span", "drop", "▾")] : []),
+      );
+
+      const model = byId<HTMLButtonElement>("model");
+      model.hidden = !agent;
+      const setting = agent?.model;
+      // A narrow line drops the effort, and then shows the name short (fitBar).
+      const modelName = setting?.model ?? "model";
+      const modelText = el("span", "clip");
+      modelText.title = [modelName, setting?.effort].filter((p) => p).join(" ");
+      modelText.append(
+        el("span", "model-name", modelName),
+        el("span", "model-short", shortModel(modelName)),
+        ...(setting?.effort
+          ? [el("span", "effort", ` ${setting.effort}`)]
+          : []),
+      );
+      model.replaceChildren(modelText, el("span", "drop", "▾"));
+
+      const context = byId("context");
+      const use = agent?.context;
+      context.hidden = !use;
+      if (use) {
+        const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+        const counts = use.window
+          ? `${k(use.tokens)} of ${k(use.window)}`
+          : `${k(use.tokens)} tokens`;
+        // The title holds what a narrow line hides (fitBar).
+        context.title = `Context: ${counts}. ${contextTitle(use)}`;
+        // Narrower than the frame, the gauge says it alone, so the line fits.
+        const parts: (Node | string)[] = [
+          el("span", "context-label wide", "context"),
+        ];
+        if (use.window) {
+          const percent = Math.round((100 * use.tokens) / use.window);
+          const gauge = el("span", "gauge");
+          gauge.append(el("span"));
+          (gauge.firstChild as HTMLElement).style.width =
+            `${Math.min(100, percent)}%`;
+          parts.push(
+            gauge,
+            `${percent}%`,
+            el("span", "tokens muted wide", counts),
+          );
+        } else parts.push(counts);
+        context.replaceChildren(...parts);
+      }
+
+      // The server ends the stream on purpose to read again, so a closed
+      // stream that the browser reopens is normal.
+      byId("connection").hidden = connected || gone || readOnly;
+      const cwd = agentCwd();
+      const folder = byId("folder");
+      folder.hidden = !cwd;
+      const copyKey = commandKey("copy-folder");
+      folder.title = `${shown.machine}:${cwd ?? ""}. A click copies the folder${copyKey ? ` (${copyKey})` : ""}.`;
+      const path = cwd ? shortFolder(cwd) : "";
+      byId("folder-path").textContent = `${shown.machine}:${path}`;
+      // A narrow line shows the last folder of a longer path only (fitBar).
+      const parts = path.split("/");
+      byId("folder-short").textContent =
+        `${shown.machine}:${parts.length > 2 ? `…/${parts.at(-1)}` : path}`;
+
+      byId("summary").replaceChildren(...shown.summary);
+      renderSummaryTime(shown.summarized, agent);
+
+      const working = !gone && agentMessage?.agent?.record.status === "working";
+      const end = byId("end");
+      end.textContent = hidden
+        ? `The dashboard hides this agent while "Show sub-agents" is off. The page keeps what it loaded.`
+        : gone
+          ? "This agent is gone. The page keeps what it loaded."
+          : working
+            ? "Working…"
+            : "";
+      end.classList.toggle("working", working);
+      // An open menu shows the agent as it is now.
+      if (menuAnchor() === status) showStatusMenu();
+      else if (menuAnchor() === byId("name")) showDetails();
+    }
+
+    /**
+     * The summary's time in the gutter: a button that refreshes the summary, as
+     * g does, which shows the summary's progress as the overview does. A closed
+     * agent, a gone agent, and a subagent have no refresh.
+     */
+    function renderSummaryTime(
+      summarized: number | null,
+      agent: AgentView | null,
+    ): void {
+      const time = byId<HTMLButtonElement>("summary-time");
+      const ran = summarized === null ? "" : when(summarized);
+      const key = commandKey("refresh-summary");
+      const refresh = `Refresh the summary${key ? ` (${key})` : ""}`;
+      time.disabled = !agent;
+      if (agent?.progress) {
+        time.textContent =
+          agent.progress === "running" ? "summarizing…" : "waiting…";
+        time.title =
+          agent.progress === "running"
+            ? "Summarizing…"
+            : "Waiting to summarize";
+      } else if (agent?.error) {
+        time.textContent = "refresh failed";
+        time.title = `The last refresh failed: ${agent.error}. ${refresh}.`;
+      } else if (agent) {
+        time.textContent =
+          summarized === null ? "summarize" : `summary ${clock(summarized)}`;
+        time.title = ran ? `${refresh}. It ran ${ran}.` : refresh;
+      } else {
+        time.textContent =
+          summarized === null ? "" : `summary ${clock(summarized)}`;
+        time.title = ran;
+      }
+    }
+
+    /** Asks the server for a new summary of the agent, also without new activity. The gutter shows its progress. */
+    async function refreshSummary(): Promise<void> {
+      if (readOnly || gone || !agentMessage?.agent) {
+        echo("Only an open agent's page refreshes its summary");
+        return;
+      }
+      try {
+        await postJson("/api/refresh", {
+          scope: "agent",
+          machine,
+          agent_id: pane,
+          force: true,
+        });
+        echo("Asked for a new summary");
+      } catch (err) {
+        notice(`Refresh failed: ${errorMessage(err)}`);
+      }
+    }
+    byId("summary-time").addEventListener("click", () => void refreshSummary());
+
+    // ---------------------------------------------------------------------------
+    // The mode line's menus: the details under the name, and the status.
+
+    byId("name").addEventListener("click", () =>
+      toggleMenu("name", showDetails),
+    );
+    byId("status").addEventListener("click", () =>
+      toggleMenu("status", showStatusMenu),
+    );
+    byId("model").addEventListener("click", () =>
+      toggleMenu("model", () => void pickModel("menu")),
+    );
+    byId("folder").addEventListener("click", copyFolder);
+
+    /** Opens a segment's menu, or closes it when it is open. */
+    function toggleMenu(id: string, open: () => void): void {
+      if (menuAnchor() === byId(id)) closeMenu();
+      else open();
+    }
+    // A menu hangs from the document, so it goes with the buffer.
+    signal.addEventListener("abort", () => {
+      if (root.contains(menuAnchor())) closeMenu(false);
+    });
+
+    /** The name's menu: where the agent runs, its labels, and its IDs to copy. */
+    function showDetails(): void {
+      const shown = shownAgent();
+      const session = closedEntry
+        ? closedEntry.session
+        : agentMessage?.agent?.record.conversation;
+      const facts: [string, string | null][] = [
+        ["workspace", shown.workspace],
+        ["ID", subagentId ?? shown.pane],
+        ["machine", shown.machine],
+        ["folder", agentCwd()],
+        ["labels", shown.labels.join(", ") || null],
+      ];
+      const note = facts
+        .filter(([, value]) => value)
+        .map(([fact, value]) => `${fact.padEnd(10)}${value}`)
+        .join("\n");
+      const command = (
+        name: keyof typeof RUN,
+        label: string,
+        disabled = false,
+      ) => ({
+        label,
+        key: commandKey(name),
+        disabled,
+        run: () => RUN[name](false),
+      });
+      const toggle = (name: keyof typeof RUN, label: string, on: boolean) => ({
+        ...command(name, label),
+        checked: on,
+      });
+      showMenu(
+        byId("name"),
+        [
+          command("edit-labels", "Labels…", readOnly || gone),
+          command("copy-pane", "Copy the agent's ID", closedId !== null),
+          command("copy-session", "Copy the session ID", !session),
+          command("copy-folder", "Copy the folder", !agentCwd()),
+          // A closed agent and a subagent have no refresh.
+          ...(readOnly
+            ? []
+            : [command("refresh-summary", "Refresh the summary", gone)]),
+          { label: "View", className: "part", disabled: true, run: () => {} },
+          toggle("show-summary", "Show summary", summaryShown),
+          toggle("show-context", "Show context", showContext),
+          command(
+            "toggle-fold-all",
+            container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
+          ),
+        ],
+        { note },
+      );
+    }
+
+    /**
+     * The status menu, as on the overview: the statuses that Robert sets by
+     * hand, and Stop while the agent works. Mark unread is not here: the page
+     * marks its agent read at the next key or click.
+     */
+    function showStatusMenu(): void {
+      const agent = gone || readOnly ? null : agentMessage?.agent;
+      if (!agent) {
+        closeMenu(false);
+        return;
+      }
+      const items: MenuItem[] = MANUAL_STATUSES.map((status) => ({
+        label: status === "silenced" ? "Silence" : STATUS[status].label,
+        className: status === "silenced" ? undefined : `s-${status}`,
+        run: () => void setStatus(status),
+      }));
+      if (agent.record.status === "working")
+        items.push({
+          label: "Stop",
+          key: commandKey("stop"),
+          className: "s-blocked",
+          title: "Stop the agent's turn",
+          run: () => agentPanel.stop(),
+        });
+      showMenu(byId("status"), items, {
+        note: "A status set by hand lasts until the next summary, and ends a silence.",
+      });
+    }
+
+    async function setStatus(status: ManualStatus | "silenced"): Promise<void> {
+      try {
+        await postJson(api("status"), { status });
+        echo(`Status set to ${STATUS[status].label}`);
+      } catch (err) {
+        notice(`Setting the status failed: ${errorMessage(err)}`);
+      }
+    }
+
+    /** Whether a subagent finished, when its records say. */
+    const doneTag = (done: boolean) =>
+      tag(done ? "done" : "not done", "Whether the subagent finished");
+
+    function tag(text: string, title: string): HTMLElement {
+      const node = el("span", "tag", text);
+      node.title = title;
+      return node;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Tasks
+    //
+    // A Claude agent's task list and background tasks, from the agent's view
+    // (src/conversation/tasks.ts). An open background task shows the end of its
+    // output, read again every OUTPUT_POLL_MS while the task runs and the page
+    // shows. Which lists and tasks show open is state: a render keeps what
+    // Robert opened and closed.
+
+    /** The tasks as last rendered, as JSON: other changes of the view build nothing. */
+    let renderedTasks = "null";
+    /** The open folds as last rendered, as JSON. */
+    let renderedTaskFolds = "";
+    /** What each output element shows, so that a render writes only a new output. */
+    const shownOutputs = new WeakMap<HTMLElement, string | null | undefined>();
+    /** The newest background tasks that the page lists. */
+    const BACKGROUND_SHOWN = 20;
+
+    /** A fold of the tasks panel: the set that holds it while it is open, and its key there. */
+    function taskFold(node: HTMLDetailsElement): [Set<string>, string] {
+      const id = node.dataset.id;
+      return id === undefined
+        ? [openTaskLists, node.className]
+        : [openOutputs, id];
+    }
+
+    function renderTasks(): void {
+      const panel = byId("tasks");
+      const tasks = shownTasks();
+      const json = JSON.stringify(tasks);
+      if (json !== renderedTasks) {
+        renderedTasks = json;
+        buildTasks(panel, tasks);
+        renderedTaskFolds = "";
+      }
+      // The folds change in place, so a toggle keeps the focus on its summary.
+      const folds = JSON.stringify([...openTaskLists, ...openOutputs]);
+      if (folds !== renderedTaskFolds) {
+        renderedTaskFolds = folds;
+        for (const node of panel.querySelectorAll<HTMLDetailsElement>(
+          "details",
+        )) {
+          const [open, key] = taskFold(node);
+          node.open = open.has(key);
+        }
+      }
+      for (const pre of panel.querySelectorAll<HTMLElement>(
+        ".bg-task > .output",
+      )) {
+        showOutput(pre, outputs.get(pre.parentElement?.dataset.id ?? ""));
+      }
+    }
+
+    function buildTasks(panel: HTMLElement, tasks: Tasks | null): void {
+      const parts: HTMLElement[] = [];
+      const list = tasks?.list ?? [];
+      if (list.length) {
+        const done = list.filter((t) => t.status === "completed").length;
+        const details = el("details", "task-list");
+        const items = el("ol", "body");
+        for (const task of list) {
+          const running = task.status === "in_progress";
+          const item = el(
+            "li",
+            `task ${task.status}`,
+            running ? (task.active ?? task.subject) : task.subject,
+          );
+          item.title = task.subject;
+          items.append(item);
+        }
+        details.append(
+          el("summary", "", `Tasks ${done}/${list.length}`),
+          items,
+        );
+        parts.push(details);
+      }
+      const background = tasks?.background ?? [];
+      if (background.length) {
+        const running = background.filter((b) => b.status === "running").length;
+        const ended = background.length - running;
+        const details = el("details", "background");
+        const counts = [
+          running && `${running} running`,
+          ended && `${ended} ended`,
+        ];
+        const body = el("div", "body");
+        for (const task of background.toReversed().slice(0, BACKGROUND_SHOWN)) {
+          body.append(backgroundTask(task));
+        }
+        details.append(
+          el(
+            "summary",
+            "",
+            `Background tasks: ${counts.filter(Boolean).join(", ")}`,
+          ),
+          body,
+        );
+        parts.push(details);
+      }
+      panel.replaceChildren(...parts);
+    }
+
+    /** A background task as a block that opens to its output. */
+    function backgroundTask(task: BackgroundTask): HTMLElement {
+      const node = el("details", `bg-task ${task.status}`);
+      node.dataset.id = task.id;
+      const summary = el("summary");
+      summary.append(
+        el("span", "kind", task.kind),
+        el("span", "title", task.title),
+        el("span", "state", task.outcome ?? "running"),
+      );
+      if (task.started)
+        summary.title = `Started ${when(Date.parse(task.started))}`;
+      node.append(summary, el("pre", "output"));
+      return node;
+    }
+
+    // A click on a summary opens its <details>, and the state follows. The
+    // toggle event does not bubble, so the listener captures it. It also fires
+    // when a render opens a block, in each view, and the state holds the fold
+    // then already. A background task's output loads when the state opens it.
+    byId("tasks").addEventListener(
+      "toggle",
+      (e) => {
+        const node = e.target as HTMLDetailsElement;
+        const [open, key] = taskFold(node);
+        if (open.has(key) === node.open) return;
+        setFolds([key], node.open, open);
+        const id = node.dataset.id;
+        if (id !== undefined && node.open) void loadOutput(id);
+        update();
+      },
+      true,
+    );
+
+    function showOutput(
+      pre: HTMLElement,
+      text: string | null | undefined,
+    ): void {
+      if (shownOutputs.has(pre) && shownOutputs.get(pre) === text) return;
+      shownOutputs.set(pre, text);
+      if (text === undefined) pre.textContent = "Loading…";
+      else if (text === null) pre.textContent = "The output file is gone.";
+      else if (!text) pre.textContent = "No output yet.";
+      // The output comes with colors. renderAnsi puts in text, never HTML.
+      else renderAnsi(pre, text);
+    }
+
+    // ---------------------------------------------------------------------------
+    // Rendering. The buffer's state functions change the state and then call
+    // update, which renders all of its views. Each part of a view's render
+    // changes only what differs from what it showed last, so the nodes that
+    // stay keep their place, their focus, and an open menu.
+
+    let updateQueued = false;
+    /** The session of the page that the nodes show. A page of another one is a new session. */
+    let shownSession: string | null | undefined;
+    /** The offset of the newest entry that the last render showed. */
+    let shownLastAt = -1;
+    /** What the header and the panel last showed: they render again only after a change. */
+    let renderedAgent: unknown[] = [];
+    /** What the list of subagents last showed. */
+    let renderedSubagents: unknown[] = [];
+
+    /** Whether two lists of what a part shows differ in an item. */
+    const differs = (a: unknown[], b: unknown[]) =>
+      a.length !== b.length || a.some((item, i) => item !== b[i]);
+
+    /** Renders the view from the buffer's state (see Hint). */
+    function render(hint?: Hint): void {
+      if (signal.aborted) return;
+      if (hint === "live") {
+        if (updateQueued) return;
+        updateQueued = true;
+        requestAnimationFrame(() => {
+          updateQueued = false;
+          render();
+        });
+        return;
+      }
+      if (hint === "page") {
+        // A new session: closing the list of subagents first gives the focus
+        // back, and the block editor's entry goes with the old session. On a
+        // reconnect, the render puts the editor back once its block shows
+        // (mountEditor).
+        if (shownSession !== undefined && session !== shownSession) {
+          subagentsMenu.togglePopover(false);
+          blockEditor?.text.reset();
+          blockEditor?.text.destroy();
+          blockEditor = null;
+        }
+        shownSession = session;
+        holdEditorFocus();
+        container.replaceChildren();
+        nodes = new Map();
+        runs = new Map();
+      }
+      const fromBottom = view.scrollHeight - view.scrollTop;
+      const toast = byId("notice");
+      if (toast.textContent !== noticeText) toast.textContent = noticeText;
+      byId("header-line").hidden = !summaryShown;
+      const agent = [
+        agentMessage,
+        gone,
+        hidden,
+        connected,
+        closedEntry,
+        subagentList,
+      ];
+      if (differs(agent, renderedAgent)) {
+        renderedAgent = agent;
+        renderHeader();
+        renderPanel();
+      }
+      renderTasks();
+      const listed = [subagentList, subagentError, listsSubagents()];
+      if (differs(listed, renderedSubagents) || focusFirstRow) {
+        renderedSubagents = listed;
+        renderSubagents();
+      }
+      renderEntries();
+      // New entries below show the marker while the page does not follow the
+      // bottom (see markNewBelow). Older entries and whole lines come above.
+      const last = lastAt();
+      if (last > shownLastAt && hint !== "page") markNewBelow();
+      shownLastAt = last;
+      if (hint === "older") {
+        // Chrome's scroll anchoring does not keep the view still at the very
+        // top of the page, so the page keeps its distance from the bottom
+        // itself. A page that follows the bottom stays there: a scroll would
+        // cut the glide to the bottom after a send short.
+        view.scrollTop = pinned
+          ? view.scrollHeight
+          : view.scrollHeight - fromBottom;
+        watchTop();
+      }
+      if (hint === "page") startPage();
+      fitBar();
+    }
+
+    /**
+     * The page opens at the bottom, on its last block, and follows it. So
+     * does a page whose place, as a split's copy or C-x ← has one, followed the
+     * bottom. Any other place starts with the block that was first in view
+     * where it was, also in a window of another width. It keeps the selection
+     * that render's updateSelection gave it, also one out of view, since a
+     * wheel's scroll moves no selection, or else selects the last block.
+     * lessismore: a place whose first block in view is older than the first
+     * page, as after older pages loaded, starts at the bottom, as a new page
+     * does, also when its selection is on the first page. Revisit when Robert
+     * comes back to the older part of a long conversation often.
+     */
+    function startPage(): void {
+      const from = startPlace?.bottom ? undefined : startPlace;
+      startPlace = undefined;
+      const byKey = (key: string | undefined) =>
+        key
+          ? root.querySelector<HTMLElement>(
+              `${BLOCKS}[data-key="${CSS.escape(key)}"]`,
+            )
+          : null;
+      const anchor = byKey(from?.anchor?.key);
+      if (from && anchor) {
+        pinned = false;
+        if (!byKey(from.selected)) select(shownItems().at(-1)?.key);
+        // The page reaches its height only as it renders, so the place comes
+        // again two frames later, as the restore's does. The first scroll can
+        // land at the bottom of the short page, and its scroll event then
+        // follows the bottom again, so each scroll to the place stops that.
+        const place = () => {
+          if (signal.aborted || !anchor.isConnected) return;
+          pinned = false;
+          view.scrollTop +=
+            anchor.getBoundingClientRect().top -
+            view.getBoundingClientRect().top -
+            (from.anchor?.y ?? 0);
+        };
+        place();
+        requestAnimationFrame(() => requestAnimationFrame(place));
+      } else {
+        select(shownItems().at(-1)?.key);
+        followBottom(false);
+      }
+      watchTop();
+    }
+
+    /** The node of each call or entry on the page, by block key, with the entries it shows and the subagent it links to. */
+    let nodes = new Map<
+      string,
+      { shows: Entry[]; link: string | undefined; node: HTMLElement }
+    >();
+    /** The header of each run of calls on the page, by the keys of its items. */
+    let runs = new Map<string, HTMLElement>();
+
+    function renderEntries(): void {
+      holdEditorFocus();
+      // A prompt shows the button for its image line, so that line's own
+      // large block would be a second one.
+      const imageLines = new Set(
+        [...entries.values()].flatMap((e) =>
+          e.kind === "prompt" && e.imageLine ? [e.imageLine.at] : [],
+        ),
+      );
+      const sorted = loaded()
+        .filter((e) => !(e.kind === "large" && imageLines.has(e.at)))
+        .sort((a, b) => a.at - b.at || a.n - b.n);
+      // The new order of the nodes. A Set keeps the order in which they are added.
+      const order = new Set<HTMLElement>();
+      const nextNodes: typeof nodes = new Map();
+      const nextRuns: typeof runs = new Map();
+      /** The open editor's block got a new node. */
+      let mountLater = false;
+      const place = (
+        block: CallBlock | EntryBlock,
+        run: HTMLElement | null,
+        open = true,
+      ) => {
+        const shows = entriesOf(block);
+        // A call's link comes when the list of subagents loads.
+        const link =
+          block.kind === "call" ? subagentByCall.get(block.id)?.id : undefined;
+        const old = nodes.get(block.key);
+        const node =
+          old && old.link === link && sameEntries(old.shows, shows)
+            ? old.node
+            : buildNode(block);
+        nextNodes.set(block.key, { shows, link, node });
+        if (node !== old?.node && block.key === blockEditor?.key)
+          mountLater = true;
+        node.classList.toggle("in-run", run !== null);
+        node.classList.toggle(
+          "rewound",
+          run?.classList.contains("rewound") ?? false,
+        );
+        // A run's items are in its group, so a folded run's header takes the
+        // selection from them (keepSelection in keys.ts).
+        if (run) node.dataset.group = run.dataset.group;
+        else delete node.dataset.group;
+        const context =
+          block.kind === "entry" && block.entry.kind === "context";
+        node.hidden = !open || (context && !showContext);
+        order.add(node);
+      };
+      for (const block of blocks(sorted)) {
+        if (block.kind !== "run" && block.kind !== "rewind") {
+          place(block, null);
+          continue;
+        }
+        // A run keeps its header while it grows at either end, so that it
+        // keeps the selection.
+        const header =
+          block.items
+            .map((item) => runs.get(item.key))
+            .find(
+              (found) =>
+                found &&
+                !order.has(found) &&
+                found.classList.contains("rewound") ===
+                  (block.kind === "rewind"),
+            ) ?? runHeader();
+        header.classList.toggle("rewound", block.kind === "rewind");
+        const label =
+          block.kind !== "rewind"
+            ? runLabel(block)
+            : isLocal(block.items)
+              ? `${rewindLabel(block)}. The agent records the rewind with your next prompt.`
+              : rewindLabel(block);
+        const toggle = header.firstElementChild as HTMLElement;
+        if (toggle.textContent !== label) toggle.textContent = label;
+        const open = block.items.some((item) =>
+          opened.has(runKey(header, item.key)),
+        );
+        toggle.setAttribute("aria-expanded", String(open));
+        order.add(header);
+        for (const item of block.items) {
+          nextRuns.set(item.key, header);
+          place(item, header, open);
+        }
+      }
+      const end = cutOffNode();
+      if (end) order.add(end);
+      // Remove the nodes that go, then insert the new ones. Nodes that stay do
+      // not move, so the browser's scroll anchoring keeps the view still.
+      for (const child of [...container.children]) {
+        if (!order.has(child as HTMLElement)) child.remove();
+      }
+      let cursor = container.firstElementChild;
+      for (const node of order) {
+        if (node === cursor) cursor = node.nextElementSibling;
+        else container.insertBefore(node, cursor);
+      }
+      nodes = nextNodes;
+      runs = nextRuns;
+      // The folds that the state opened or closed since the last render, as
+      // S-TAB and the restore do. A node built now opened as it was built.
+      const open = [...opened].join("\n");
+      if (open !== renderedFolds) {
+        renderedFolds = open;
+        for (const fold of container.querySelectorAll("details"))
+          showFold(fold);
+      }
+      if (mountLater) mountEditor();
+      editorHadFocus = false;
+      // In the same frame as the entries, so the entry of a streamed reply or
+      // of a sent prompt takes its place without a moment of both or neither.
+      // A moment of neither shrinks the page, and the browser then moves it
+      // up from the bottom.
+      renderStreamed();
+      renderSent();
+      renderTop();
+      updateSelection();
+    }
+
+    let cutOff: HTMLElement | null = null;
+
+    /**
+     * A closed agent's last divider, when its close cut off a turn, as an
+     * interrupt's divider ends one. Only the record names the call that ran:
+     * the transcript can miss it (cutOffText).
+     */
+    function cutOffNode(): HTMLElement | null {
+      const turn = closedEntry?.cutOff;
+      if (!turn) return null;
+      const call = turn.call;
+      const shown =
+        call !== null &&
+        loaded().some((e) => e.kind === "call" && e.id === call.harnessId);
+      const text = cutOffText(closedEntry?.agent ?? null, call, shown);
+      if (cutOff?.dataset.text !== text) {
+        cutOff = el("div", "divider cut-off");
+        cutOff.dataset.text = text;
+        cutOff.append(
+          head("Cut off", closedEntry?.closedAt ?? null),
+          el("div", "text", text),
+        );
+      }
+      return cutOff;
+    }
+
+    /** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
+    function isLocal(items: (CallBlock | EntryBlock)[]): boolean {
+      const first = items[0] && entriesOf(items[0])[0];
+      if (!local || !first) return false;
+      const range = rewindRanges(loaded()).find(
+        (r) => r.at === local?.rewind.at,
+      );
+      return !!range && range.after < first.at && first.at < range.at;
+    }
+
+    const sameEntries = (a: Entry[], b: Entry[]) =>
+      a.length === b.length && a.every((entry, i) => entry === b[i]);
+
+    /** Counts the run headers, so that each has a key of its own. */
+    let runCount = 0;
+
+    function runHeader(): HTMLElement {
+      const node = el("div", "run");
+      // A run grows at either end, so no item names it for good. The header
+      // heads the run's group (see render).
+      const key = `run ${++runCount}`;
+      node.dataset.key = key;
+      node.dataset.group = key;
+      node.dataset.header = "";
+      const toggle = el("button", "run-toggle");
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", "false");
+      node.append(toggle);
+      return node;
+    }
+
+    function buildNode(block: CallBlock | EntryBlock): HTMLElement {
+      const node =
+        block.kind === "call" ? callNode(block) : entryNode(block.entry);
+      node.classList.add("entry");
+      node.dataset.key = block.key;
+      return node;
+    }
+
+    function callNode({ id, call, result }: CallBlock): HTMLElement {
+      const line: HTMLElement[] = [el("span", "tool", call?.tool ?? "Result")];
+      // Some calls have no title, such as AskUserQuestion and some MCP tools.
+      const title = call ? call.title : "its call is further up";
+      if (title) line.push(el("span", "title", title));
+      if (result?.error) line.push(el("span", "failed", "failed"));
+      // A link in the summary opens its page and leaves the block as it is.
+      const subagent = subagentByCall.get(id);
+      if (subagent) {
+        const link = el("a", "open-subagent", "Open subagent");
+        link.href = agentPage("subagents", subagent.id);
+        line.push(link);
+      }
+      return details("call", [`call ${id}`], line, (body) => {
+        // Some inputs are empty, such as those of Codex's image scripts.
+        if (call?.input.trim()) body.append(el("pre", "input", call.input));
+        if (!result) {
+          // A closed agent's call never gets one.
+          const none = closedId === null ? "No result yet." : "No result.";
+          body.append(el("p", "muted", none));
+        } else {
+          if (result.diff) body.append(diffNode(result.diff));
+          if (result.output.trim()) {
+            body.append(
+              el(
+                "pre",
+                result.error ? "output error" : "output",
+                result.output,
+              ),
+            );
+          } else if (!result.diff && !result.images.length) {
+            body.append(el("p", "muted", "No output."));
+          }
+          body.append(...images(result.images));
+        }
+        body.append(...showAll([call, result]));
+      });
+    }
+
+    function entryNode(entry: EntryBlock["entry"]): HTMLElement {
+      const key = keyOf(entry);
+      switch (entry.kind) {
+        case "prompt": {
+          const node = el("article", "prompt");
+          node.dataset.prompt = "";
+          const absorbed = entry.absorbed
+            ? [
+                tag(
+                  "absorbed",
+                  "Claude got this prompt during its turn, with a tool result, and kept working",
+                ),
+              ]
+            : [];
+          node.append(
+            head("you", entry.time, ...absorbed, rewindButton(entry.at)),
+            html("markdown", markdown.prompt(entry.text)),
+            ...images(entry.images),
+            ...imageLineButton(entry),
+            ...showAll([entry]),
+          );
+          return node;
+        }
+        case "reply": {
+          // A reply that is not final is a progress note, such as Codex's commentary.
+          const node = el("article", entry.final ? "reply" : "reply progress");
+          const top = head(null, entry.time);
+          if (!entry.final) top.title = "A progress note";
+          node.append(
+            top,
+            html("markdown", markdown.reply(entry.text)),
+            ...showAll([entry]),
+          );
+          return node;
+        }
+        case "thinking":
+        case "context":
+          return details(
+            entry.kind,
+            [key],
+            [
+              el(
+                "span",
+                "kind",
+                entry.kind === "thinking" ? "Thinking" : entry.label,
+              ),
+              el("span", "preview", firstLine(entry.text)),
+            ],
+            (body) =>
+              body.append(el("div", "text", entry.text), ...showAll([entry])),
+          );
+        case "divider": {
+          const node = el("div", "divider");
+          node.append(head(entry.label, entry.time));
+          if (entry.text) {
+            node.append(
+              details("divider-text", [key], ["Details"], (body) =>
+                body.append(el("div", "text", entry.text), ...showAll([entry])),
+              ),
+            );
+          }
+          return node;
+        }
+        case "large": {
+          const node = el("div", "large");
+          node.append(
+            head("Large transcript line", entry.time),
+            el("span", "label", entry.label),
+            " ",
+            lineButton(entry.at, `Load (${size(entry.bytes)})`),
+          );
+          return node;
+        }
+      }
+    }
+
+    /**
+     * An entry's first line: when, and who. A prompt's and a reply's stand in
+     * the gutter (conversation.css). Who is null for the agent: the gutter
+     * names its harness, which the page may learn only after the entries
+     * (renderHeader).
+     */
+    function head(
+      who: string | null,
+      time: string | null,
+      ...extra: Node[]
+    ): HTMLElement {
+      const node = el("div", "head");
+      const ms = time === null ? Number.NaN : Date.parse(time);
+      if (!Number.isNaN(ms)) {
+        const stamp = el("time", "", clock(ms));
+        stamp.dateTime = time ?? "";
+        stamp.title = when(ms);
+        node.append(stamp);
+      }
+      node.append(el("span", who === null ? "who harness" : "who", who ?? ""));
+      node.append(...extra);
+      return node;
+    }
+
+    const firstLine = (text: string) =>
+      text.trimStart().split("\n", 1)[0]?.slice(0, 200) ?? "";
+
+    /**
+     * Colors the lines of a unified diff. Codex, Grok, and Pi put "--- " and
+     * "+++ " file headers before each file's hunks.
+     */
+    function diffNode(diff: string): HTMLElement {
+      const node = el("pre", "diff");
+      for (const line of diff.split("\n")) {
+        const kind = /^(---|\+\+\+) /.test(line)
+          ? "file"
+          : line.startsWith("@@")
+            ? "hunk"
+            : line.startsWith("+")
+              ? "add"
+              : line.startsWith("-")
+                ? "del"
+                : "";
+        node.append(el("span", kind, `${line}\n`));
+      }
+      return node;
+    }
+
+    /** The server sends image data only for PNG, JPEG, GIF, and WebP. */
+    function images(list: Image[]): HTMLElement[] {
+      return list.map((image) => {
+        const about = `${image.mime}, ${size(image.bytes)}`;
+        if (!image.data)
+          return el(
+            "p",
+            "muted",
+            `An image (${about}) that the page does not show.`,
+          );
+        const img = el("img");
+        img.src = image.data;
+        img.alt = `An image (${about})`;
+        return img;
+      });
+    }
+
+    /** "Show all" buttons for clipped entries, one per transcript line. `clipped` counts characters. */
+    function showAll(list: (Entry | null)[]): HTMLElement[] {
+      const lines = new Map<number, number>();
+      for (const entry of list) {
+        if (entry?.clipped) {
+          lines.set(
+            entry.at,
+            Math.max(lines.get(entry.at) ?? 0, entry.clipped),
+          );
+        }
+      }
+      return [...lines].map(([at, length]) =>
+        lineButton(
+          at,
+          `Show all (${length.toLocaleString("en-US")} characters)`,
+        ),
+      );
+    }
+
+    /** A prompt's Rewind button. It shows only where a rewind works (see canRewind and conversation.css). */
+    function rewindButton(at: number): HTMLElement {
+      const button = el("button", "button rewind", "↶ Rewind");
+      button.type = "button";
+      button.title = "Rewind the agent to this prompt";
+      button.dataset.rewind = String(at);
+      return button;
+    }
+
+    /** A button that loads the whole transcript line at `at`. */
+    function lineButton(
+      at: number,
+      label: string,
+      previous?: number,
+    ): HTMLElement {
+      const button = el("button", "button", label);
+      button.type = "button";
+      button.dataset.at = String(at);
+      if (previous !== undefined) button.dataset.previous = String(previous);
+      return button;
+    }
+
+    /**
+     * The button that loads a prompt's images from the line before it, when
+     * that line was too large to come with the page (see ImageLine).
+     */
+    function imageLineButton(entry: Entry): HTMLElement[] {
+      if (entry.kind !== "prompt" || !entry.imageLine) return [];
+      const { at, bytes, count } = entry.imageLine;
+      const what = count === 1 ? "the image" : `the ${count} images`;
+      return [lineButton(entry.at, `Load ${what} (${size(bytes)})`, at)];
+    }
+
+    function size(bytes: number): string {
+      if (bytes < 1000) return `${bytes} B`;
+      if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
+      return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+    }
+
+    /** Sets a part's text, and its title to the same, which shows the text in full where the line shortens it. */
+    function showFull(part: HTMLElement, text: string): void {
+      part.textContent = text;
+      part.title = text;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Collapsed blocks. Their bodies render when they first open.
+
+    /** The open folds as last rendered, joined: a render opens and closes the <details> only after a change. */
+    let renderedFolds = "";
+    /** Each <details>' keys, and its body's builder until the body is built. */
+    const folds = new WeakMap<
+      HTMLDetailsElement,
+      { keys: string[]; build?: () => void }
+    >();
+
+    /** The key in `opened` of a run's item, apart from the item's own fold, and a rewind fold's apart from a run's. */
+    const runKey = (header: HTMLElement, item: string) =>
+      `${header.classList.contains("rewound") ? "rewind" : "run"} ${item}`;
+
+    function details(
+      className: string,
+      keys: string[],
+      line: (Node | string)[],
+      build: (body: HTMLElement) => void,
+    ): HTMLDetailsElement {
+      const node = el("details", className);
+      const summary = el("summary");
+      summary.append(...line);
+      const body = el("div", "body");
+      node.append(summary, body);
+      folds.set(node, { keys, build: () => build(body) });
+      showFold(node);
+      return node;
+    }
+
+    /** Shows a <details> open while one of its keys is, and builds its body when it first opens. */
+    function showFold(node: HTMLDetailsElement): void {
+      const fold = folds.get(node);
+      if (!fold) return;
+      node.open = fold.keys.some((key) => opened.has(key));
+      if (node.open && fold.build) {
+        fold.build();
+        fold.build = undefined;
+      }
+    }
+
+    // A click on a summary opens its <details>, and the state follows. The
+    // toggle event does not bubble, so the listener captures it. It also fires
+    // when a render opens or closes a <details>, which changes nothing then.
+    container.addEventListener(
+      "toggle",
+      (e) => {
+        const node = e.target as HTMLDetailsElement;
+        const keys = folds.get(node)?.keys ?? [];
+        if (keys.some((key) => opened.has(key)) === node.open) return;
+        setFolds(keys, node.open);
+        update();
+      },
+      true,
+    );
+
+    container.addEventListener("click", (e) => {
+      const target = e.target as Element;
+      const toggle = target.closest(".run-toggle");
+      if (toggle) {
+        const header = toggle.parentElement as HTMLElement;
+        const keys = [...runs]
+          .filter(([, run]) => run === header)
+          .map(([item]) => runKey(header, item));
+        setFolds(keys, !keys.some((key) => opened.has(key)));
+        update();
+        return;
+      }
+      const code = target.closest<HTMLElement>("button[data-copy-code]");
+      if (code) return void copyCode(code);
+      const rewind = target.closest<HTMLElement>("button[data-rewind]");
+      if (rewind) return askRewind(Number(rewind.dataset.rewind));
+      const button = target.closest<HTMLButtonElement>("button[data-at]");
+      if (button) {
+        button.disabled = true;
+        // A loaded line renders without its button.
+        const { at, previous } = button.dataset;
+        const before = previous === undefined ? undefined : Number(previous);
+        void loadLine(Number(at), before).then((loaded) => {
+          if (!loaded) button.disabled = false;
+        });
+      }
+    });
+
+    // A double click on inline code selects all of it. The browser would select
+    // one word, and code such as `dorny/paths-filter` holds characters that end
+    // a word. In a code block, a double click still selects a word.
+    container.addEventListener("dblclick", (e) => {
+      const code = (e.target as Element).closest("code");
+      if (code && !code.closest("pre")) getSelection()?.selectAllChildren(code);
+    });
+
+    function setAll(open: boolean): void {
+      for (const node of container.querySelectorAll("details"))
+        setFolds(folds.get(node)?.keys ?? [], open);
+      for (const [item, header] of runs) setFolds([runKey(header, item)], open);
+      update();
+    }
+    /** What S-TAB matches: an open block. */
+    const OPEN_BLOCK = "details[open], .run-toggle[aria-expanded=true]";
+
+    // ---------------------------------------------------------------------------
+    // Older pages load when the top comes near the view.
+
+    /** What the top showed last: it builds again only after a change, so its button keeps the focus. */
+    let renderedTop: unknown[] = [];
+
+    function renderTop(): void {
+      const shows = [
+        transcript,
+        before === null,
+        gone,
+        loadingOlder,
+        olderError,
+      ];
+      if (!differs(shows, renderedTop)) return;
+      renderedTop = shows;
+      const top = byId("top");
+      // Gone before the first page, such as an agent that the server does not
+      // list: the line at the end says so.
+      if (transcript === undefined) top.replaceChildren(gone ? "" : "Loading…");
+      else if (!transcript) {
+        top.replaceChildren("No transcript to show.");
+      } else if (before === null) {
+        top.replaceChildren("The start of the conversation.");
+      } else if (gone) {
+        // The server reads only the transcripts of agents it lists.
+        top.replaceChildren("The agent is gone, so older entries do not load.");
+      } else {
+        const button = el(
+          "button",
+          "button",
+          loadingOlder
+            ? "Loading…"
+            : olderError
+              ? "Try again"
+              : "Load older entries",
+        );
+        button.type = "button";
+        button.disabled = loadingOlder;
+        button.addEventListener("click", loadOlder);
+        top.replaceChildren(
+          olderError ? `Could not load older entries: ${olderError} ` : "",
+          button,
+        );
+      }
+    }
+
+    // The top loads the next older page while it is within a screen of the view.
+    const topObserver = new IntersectionObserver(
+      (records) => {
+        if (records.some((r) => r.isIntersecting) && !olderError) loadOlder();
+      },
+      { root: view, rootMargin: "100% 0px 0px 0px" },
+    );
+    signal.addEventListener("abort", () => topObserver.disconnect());
+    /** Observes the top again. The observer then reports it once, even if it stayed in view after a load. */
+    function watchTop(): void {
+      topObserver.unobserve(byId("top"));
+      topObserver.observe(byId("top"));
+    }
+
+    // ---------------------------------------------------------------------------
+    // The prompt and answer panel at the bottom (agent-panel.ts). A prompt sent
+    // from it shows below the entries, marked "sent", once it reached the agent,
+    // until the live stream brings an entry that records it (sent.ts). While it
+    // waits in the runner's queue, only the panel's queue shows it.
+
+    /** Whether RET in the prompt box sends now (immediate-send), as the panel says. */
+    let retSends = true;
+    /**
+     * Whether the page has its keys (registerKeys below). The panel says
+     * whether RET sends once while it starts, before that, and the first
+     * render comes after it, since it selects.
+     */
+    let keysRegistered = false;
+    /**
+     * The hint line's keys to send and to start a new line: with immediate-send
+     * off, RET starts a new line, and send's other keys send.
+     */
+    function showSendHints(): void {
+      const send = keysOf("send");
+      byId("send-key").textContent =
+        (retSends ? send[0] : send.find((k) => k !== "RET")) ?? "";
+      byId("newline-key").textContent = retSends
+        ? (commandKey("newline") ?? "")
+        : "RET";
+    }
+
+    const agentPanel = createAgentPanel({
+      notice,
+      root,
+      onImmediateSend: (on) => {
+        retSends = on;
+        if (keysRegistered) showSendHints();
+      },
+      onPrompt: (mark, reached) => {
+        void markSent(mark, reached);
+        // Robert wants to see what he sent, and what follows: the view follows
+        // the bottom again, and glides there at once instead of jumping, also
+        // for a prompt that waits in the queue. Its mark glides into view too.
+        glide = true;
+        followBottom(true);
+      },
+      height: savedPromptHeight(),
+      completion: savedCompletion,
+      entries: loaded,
+      recommendButton: true,
+      resume: (machine, pane, program) =>
+        openResume(lastingNotice, signal, machine, pane, program),
+      signal,
+    });
+    byId("dock-line").after(agentPanel.node);
+
+    // A closed agent and a subagent take no prompts.
+    agentPanel.open(readOnly ? null : { machine, pane });
+
+    /**
+     * Whether the panel takes the focus when it first shows, so Robert can start
+     * typing at once: config.yaml's conversation.focus-prompt. Not on a touch
+     * screen: there the keyboard would come up and cover half the conversation.
+     */
+    let focusPanel = !matchMedia("(pointer: coarse)").matches;
+
+    /**
+     * In a window as narrow as a phone, the model, the context, and the
+     * subagents sit in a line above the prompt box while it shows
+     * (BRIEF.org, "Agent conversation page"), and otherwise in the mode line.
+     */
+    function placeFacts(): void {
+      const facts = [byId("model"), byId("context"), byId("subagents-button")];
+      const line = byId("dock-line");
+      const below = view.offsetWidth <= 480 && !byId("dock").hidden;
+      // A move takes the focus from a segment, so they move only when their place changes.
+      if (below === line.contains(facts[0] ?? null)) return;
+      if (below) line.append(...facts);
+      else root.querySelector(".mode-line .facts .spacer")?.before(...facts);
+    }
+    const factsObserver = new ResizeObserver(placeFacts);
+    factsObserver.observe(view);
+    signal.addEventListener("abort", () => factsObserver.disconnect());
+
+    /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
+    function renderPanel(): void {
+      const status = agentState();
+      byId("dock").hidden = status === null;
+      placeFacts();
+      const agent = agentMessage?.agent;
+      agentPanel.update(
+        status,
+        agent?.question ?? null,
+        agent?.record.harness,
+        agent?.record.runner,
+      );
+      view.toggleAttribute("data-rewind", canRewind());
+      // Only the active window takes the focus, so a split's copy leaves it.
+      if (status !== null && focusPanel) {
+        focusPanel = false;
+        if (savedFocusPrompt() && inActiveWindow(root)) agentPanel.focus();
+      }
+    }
+
+    /** The marks that the last render showed: their images load again only when the marks change. */
+    let renderedSent: Prompt[] | undefined;
+
+    function renderSent(): void {
+      if (sent === renderedSent) return;
+      renderedSent = sent;
+      const title =
+        "Sent from this page. It shows here until the transcript records it.";
+      byId("sent").replaceChildren(
+        ...sent.map((prompt) => {
+          const node = el("article", "prompt sent");
+          node.append(
+            head("you", null, tag("sent", title)),
+            html("markdown", markdown.prompt(prompt.text)),
+            ...images(prompt.images.flatMap((url) => imageFromUrl(url) ?? [])),
+            ...prompt.files.map((file) =>
+              el("p", "muted", `File: ${file.name}`),
+            ),
+          );
+          return node;
+        }),
+      );
+    }
+
+    // ---------------------------------------------------------------------------
+    // The reply that the agent's harness writes now, from its runner's stream
+    // (streamed.ts). It shows below the entries while a turn runs, until the
+    // transcript's entry of its message arrives.
+
+    /** The text that the streamed reply's node shows, or null for none. */
+    let streamedText: string | null = null;
+
+    function renderStreamed(): void {
+      const text =
+        shownReply(streamedReply, working(), entries.values())?.text ?? null;
+      if (text === streamedText) return;
+      streamedText = text;
+      if (text === null) {
+        byId("streamed").replaceChildren();
+        return;
+      }
+      markNewBelow();
+      // As a reply entry, so that the entry takes its place without a jump. It
+      // may turn out a progress note.
+      const node = el("article", "reply");
+      const top = head(null, null, el("span", "muted", "writing"));
+      top.title =
+        "The agent writes this now. Its entry takes its place once the transcript holds it.";
+      node.append(top, html("markdown", markdown.reply(text)));
+      byId("streamed").replaceChildren(node);
+    }
+
+    // ---------------------------------------------------------------------------
+    // While the reader is at the bottom, the bottom stays in view. Otherwise new
+    // entries below show a marker above the panel.
+
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    /**
+     * Whether the page follows new entries: from the bottom on until Robert
+     * scrolls up, or a key move (see hold). A scroll event alone does not stop
+     * it, since the browser sends one also when it moves the page itself, as
+     * when the page shrank for a moment or after a send.
+     */
+    let pinned = true;
+    /** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
+    let keyScrolled = false;
+    /** The next follow of the bottom scrolls smoothly, as after a sent prompt. */
+    let glide = false;
+    /** The marker of new entries below, which goes once the page follows the bottom again. */
+    const newBelow = byId("new-below");
+    const atBottom = () =>
+      view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
+    view.addEventListener(
+      "scroll",
+      () => {
+        if (keyScrolled) keyScrolled = false;
+        else if (atBottom()) pinned = true;
+        if (pinned) newBelow.hidden = true;
+      },
+      { passive: true },
+    );
+    // Robert scrolls up with the wheel, a finger, or the scrollbar. The panel
+    // scrolls on its own, so a gesture there stops nothing.
+    // lessismore: a key that the page leaves to the browser, such as S-SPC,
+    // scrolls up and keeps the following. Revisit when Robert scrolls so.
+    const inPanel = (e: Event) => dock.contains(e.target as Node);
+    view.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.deltaY < 0 && !inPanel(e)) pinned = false;
+      },
+      { passive: true },
+    );
+    let touchY = 0;
+    view.addEventListener(
+      "touchstart",
+      (e) => {
+        touchY = e.touches[0]?.clientY ?? 0;
+      },
+      { passive: true },
+    );
+    view.addEventListener(
+      "touchmove",
+      (e) => {
+        const y = e.touches[0]?.clientY ?? touchY;
+        // A finger that moves down scrolls the page up.
+        if (y > touchY && !inPanel(e)) pinned = false;
+        touchY = y;
+      },
+      { passive: true },
+    );
+    // A press on the scrollbar lands on the scrolling element itself, right
+    // of its content. A press beside the column, as the click that makes a
+    // window active, lands on it too, and stops nothing.
+    // lessismore: an overlay scrollbar, as on macOS with a trackpad, takes no
+    // width, so a drag of its thumb does not stop the following; the wheel
+    // and the trackpad still do. Revisit when Robert drags such a thumb and the
+    // page jumps back down.
+    view.addEventListener("pointerdown", (e) => {
+      if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
+    });
+
+    /** Follows the bottom again and goes there: at once, or smoothly after a send. */
+    function followBottom(smooth: boolean): void {
+      pinned = true;
+      newBelow.hidden = true;
+      view.scrollTo({
+        top: view.scrollHeight,
+        behavior: smooth && !reducedMotion.matches ? "smooth" : "instant",
+      });
+    }
+
+    /** Shows the marker when new entries come while the page does not follow the bottom. */
+    function markNewBelow(): void {
+      if (!pinned) newBelow.hidden = false;
+    }
+    // The page grows when entries arrive, render, or open, when images load,
+    // and when the panel grows.
+    const follow = new ResizeObserver(() => {
+      if (pinned) {
+        const smooth = glide && !reducedMotion.matches;
+        view.scrollTo({
+          top: view.scrollHeight,
+          behavior: smooth ? "smooth" : "instant",
+        });
+      }
+      glide = false;
+    });
+    follow.observe(root.querySelector("main") as HTMLElement);
+    follow.observe(byId("dock"));
+    signal.addEventListener("abort", () => follow.disconnect());
+
+    // The line above the prompt box hides while a phone's on-screen keyboard is
+    // open (conversation.css), which leaves the visual viewport shorter than the
+    // window. The scale keeps a pinch zoom from counting as the keyboard.
+    const viewport = window.visualViewport;
+    viewport?.addEventListener(
+      "resize",
+      () =>
+        view.classList.toggle(
+          "keyboard-open",
+          innerHeight - viewport.height * viewport.scale > 100,
+        ),
+      { signal },
+    );
+
+    // The bar and the panel stay in view over the entries. Their heights set the
+    // page's scroll padding (see conversation.css), so a key move scrolls the
+    // selected block clear of them.
+    const bar = root.querySelector("header") as HTMLElement;
+    const dock = byId("dock");
+    const measure = new ResizeObserver(() => {
+      view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
+      view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
+      // The echo area sits above the panel, so it covers no part of the prompt box.
+      setEchoBottom(root, dock.offsetHeight + 16);
+    });
+    measure.observe(bar);
+    measure.observe(dock);
+    signal.addEventListener("abort", () => {
+      measure.disconnect();
+      setEchoBottom(root, null);
+    });
+
+    // ---------------------------------------------------------------------------
+    // The Subagents control in the bar, on an agent's page and on each of its
+    // subagents' pages: a button that opens the list of the agent's subagents.
+    // The list loads with each page of the live stream, each time it opens, and
+    // when live entries start a subagent. On a subagent's page, it loads once
+    // with the page. It also gives the call blocks their links (see render) and
+    // a subagent's page its header.
+
+    const subagentsButton = byId<HTMLButtonElement>("subagents-button");
+    const subagentsMenu = byId("subagents");
+    /** The s command asks for the focus on the first row of the rows that its load brings. */
+    let focusFirstRow = false;
+
+    /**
+     * Shows the button and the list's rows. Each row links to a subagent's page.
+     * The button shows even without subagents, so that opening it loads the list
+     * again. A focused row keeps the focus when the rows render anew.
+     */
+    function renderSubagents(): void {
+      const error = subagentError;
+      const listed = subagentList?.subagents ?? [];
+      subagentsButton.hidden = !listsSubagents();
+      const count = !subagentList
+        ? "subagents"
+        : listed.length === 0
+          ? "no subagents"
+          : listed.length === 1
+            ? "1 subagent"
+            : `${listed.length} subagents`;
+      subagentsButton.replaceChildren(count, " ", el("span", "drop", "▾"));
+      const rows = subagentRows(listed).map(({ subagent, level }) => {
+        const row = el("a", "subagent");
+        row.href = agentPage("subagents", subagent.id);
+        row.style.setProperty("--level", String(level));
+        if (subagent.id === subagentId)
+          row.setAttribute("aria-current", "page");
+        const label = el("span", "label", subagent.label);
+        if (subagent.done !== null) label.append(doneTag(subagent.done));
+        row.append(label);
+        if (subagent.description) {
+          row.append(el("span", "description", subagent.description));
+        }
+        const facts = [
+          subagent.startedAt === null
+            ? ""
+            : `Started ${when(subagent.startedAt)}`,
+          subagent.lastWrite === null
+            ? ""
+            : `last write ${when(subagent.lastWrite)}`,
+          size(subagent.bytes),
+        ];
+        row.append(el("span", "facts", facts.filter((f) => f).join(" · ")));
+        return row;
+      });
+      const note = error
+        ? el("p", "error", `Could not load the subagents: ${error}`)
+        : listed.length
+          ? ""
+          : el("p", "muted", subagentList ? "No subagents yet." : "Loading…");
+      const focused = subagentsMenu.contains(document.activeElement)
+        ? document.activeElement?.getAttribute("href")
+        : undefined;
+      subagentsMenu.replaceChildren(...rows, note);
+      const row = focusFirstRow
+        ? rows[0]
+        : rows.find((r) => r.getAttribute("href") === focused);
+      row?.focus();
+      focusFirstRow = false;
+    }
+
+    // The browser opens and closes the list, as the segment's popovertarget. It
+    // opens under the segment, within the window (see conversation.css).
+    subagentsMenu.addEventListener("beforetoggle", (e) => {
+      const open = (e as ToggleEvent).newState === "open";
+      subagentsButton.setAttribute("aria-expanded", String(open));
+      if (!open) return;
+      const { bottom, left } = subagentsButton.getBoundingClientRect();
+      subagentsMenu.style.top = `${bottom}px`;
+      // As far right as the list's width (conversation.css) lets it stay in the window.
+      subagentsMenu.style.left = `min(${left}px, 100vw - min(560px, 100vw - 32px) - 16px)`;
+      void loadSubagents();
+    });
+
+    // The open list keeps all keys (see keyboard.ts), so it moves the focus over
+    // its rows itself, with the keys of the page's selection: ↓ and C-n to the
+    // next row, ↑ and C-p to the previous one. Otherwise the browser scrolls.
+    const ROW_STEPS: Record<string, number> = {
+      "↓": 1,
+      "C-n": 1,
+      "↑": -1,
+      "C-p": -1,
+    };
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        const step = ROW_STEPS[keyName(e, false) ?? ""];
+        if (!step || !subagentsMenu.matches(":popover-open")) return;
+        e.preventDefault();
+        const rows = [
+          ...subagentsMenu.querySelectorAll<HTMLElement>(".subagent"),
+        ];
+        const at = rows.indexOf(document.activeElement as HTMLElement);
+        rows[Math.min(Math.max(at + step, 0), rows.length - 1)]?.focus();
+      },
+      { signal },
+    );
+
+    // ---------------------------------------------------------------------------
+    // Keys. keys.ts holds the binding table CONVERSATION, keyboard.ts runs the
+    // keys and the selection, and this part runs the page's commands. The
+    // selected item is a block: an entry, a call, or a run's header.
+
+    /** The blocks that show, which the selection moves over. */
+    const BLOCKS = "#entries > [data-key]:not([hidden])";
+
+    /** The selected block's node, if it shows. */
+    /**
+     * The entries of the selected block: a call's or an entry's, or for a run's
+     * header, those of the run. Context counts only while it shows.
+     */
+    function selectedEntries(): Entry[] | null {
+      const key = selectedItem()?.key;
+      if (key === undefined) return null;
+      const items = nodes.has(key)
+        ? [key]
+        : [...runs]
+            .filter(([, run]) => run.dataset.key === key)
+            .map(([i]) => i);
+      return items
+        .flatMap((item) => nodes.get(item)?.shows ?? [])
+        .filter((entry) => entry.kind !== "context" || showContext);
+    }
+
+    /**
+     * The selected block's text (see copyText), or null once the echo area said
+     * why there is none. The page holds long texts other than prompts and
+     * replies clipped, so it first loads their lines in full, as "Show all" does.
+     */
+    async function selectedText(): Promise<string | null> {
+      let shown = selectedEntries();
+      if (!shown) {
+        echo("No block selected");
+        return null;
+      }
+      const cut = shown.filter((e) => e.clipped || e.kind === "large");
+      if (cut.length) {
+        const lines = [...new Set(cut.map((e) => e.at))];
+        if (
+          !(await Promise.all(lines.map((at) => loadLine(at)))).every(Boolean)
+        )
+          return null;
+        shown = selectedEntries() ?? [];
+      }
+      const text = copyText(shown);
+      if (!text) echo("The block has no text");
+      return text || null;
+    }
+
+    async function copyBlock(): Promise<void> {
+      const text = await selectedText();
+      if (text !== null) await copyLong(text, "block");
+    }
+
+    /**
+     * Lists the selected block's whole text, and then the code blocks, quotes,
+     * and tables of its prompts and replies, and copies the one Robert picks.
+     * The list starts on the whole text, so RET copies it.
+     */
+    async function copyBlockPart(): Promise<void> {
+      const text = await selectedText();
+      if (text === null) return;
+      const parts = (selectedEntries() ?? []).flatMap((entry) =>
+        entry.kind === "prompt" || entry.kind === "reply"
+          ? markdown.sections(entry.text)
+          : [],
+      );
+      const entries = [{ label: "Whole block", text }, ...parts].map(
+        (part) => ({
+          label: part.label,
+          detail: firstLine(part.text),
+          run: () => void copyLong(part.text, "text"),
+        }),
+      );
+      // Resumed, it lists the same block's parts, also after the selection moved.
+      const show = () =>
+        openPalette(entries, "Copy the block or a part of it", {
+          resume: show,
+          signal,
+        });
+      show();
+    }
+
+    /** Copies a text and says how long it was, or why the copy failed. */
+    async function copyLong(text: string, what: string): Promise<boolean> {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (err) {
+        notice(`Could not copy the ${what}: ${errorMessage(err)}`);
+        return false;
+      }
+      echo(`Copied ${text.length.toLocaleString("en-US")} characters`);
+      return true;
+    }
+
+    /** Opens the selected block's text read-only with config.yaml's conversation.block-viewer, on the server's machine. */
+    async function viewBlock(): Promise<void> {
+      const text = await selectedText();
+      if (text === null) return;
+      try {
+        const { file } = await postJson<{ file: string }>("/api/blocks/open", {
+          text,
+        });
+        echo(`Opened ${file}`);
+      } catch (err) {
+        notice(`Could not open the block: ${errorMessage(err)}`);
+      }
+    }
+
+    // ---------------------------------------------------------------------------
+    // The block editor
+    //
+    // e opens the selected prompt or reply in a text field in place of its
+    // text, with the panel's editing keys. save-edit asks the server for a copy
+    // of the conversation with the new text, and the agent goes on in that copy
+    // (POST edit, src/server/edit-block.ts). The transcript itself never changes.
+    // Where the page cannot edit, the field is read-only, to copy from.
+
+    /** The programs whose conversations the server edits, and the fake harness of the checks. */
+    const EDITS = ["claude", "codex", "pi", "fake"];
+
+    /**
+     * The open block editor: the entry that it edits, its element, its text
+     * editor, which is the prompt box's (createTextEditor), why the entry cannot
+     * change, and what the editor waits for, such as $EDITOR.
+     */
+    let blockEditor: {
+      key: string;
+      entry: Extract<Entry, { kind: "prompt" | "reply" }>;
+      box: HTMLElement;
+      text: TextEditor;
+      refusal: string | null;
+      busy: string | null;
+    } | null = null;
+
+    /** The room that the block editor leaves in the reading area, for its bar and its block's head, in pixels. */
+    const EDITOR_MARGIN = 80;
+
+    /** The echo area's text while the block editor's text is open in $EDITOR. */
+    const IN_EDITOR =
+      "The text is open in your editor. Close it there to bring it back.";
+
+    /** Why the page cannot edit the entry, or null when it can. */
+    function editRefusal(entry: { at: number; text: string }): string | null {
+      const { at } = entry;
+      if (readOnly) return "This conversation is read-only";
+      const program = agentMessage?.agent?.record.harness ?? "";
+      if (gone || agentState() === null)
+        return "Only a live agent's conversation can change";
+      if (!EDITS.includes(program))
+        return "Only Claude, Codex, and Pi conversations can change";
+      if (dropped(loaded(), at)) return "A rewind dropped this entry";
+      // The model sees only the compaction's summary of what came before it.
+      const compacted = loaded().some(
+        (e) => e.kind === "divider" && e.label === "Compacted" && e.at > at,
+      );
+      if (compacted)
+        return "A compaction after this entry hides it from the model";
+      if (!entry.text.trim()) return "This entry holds no text";
+      return null;
+    }
+
+    /** Opens the selected prompt or reply in the block editor, or focuses the open editor. */
+    function openEditor() {
+      // A reconnect shows only the newest page, which may not hold the editor's
+      // block: such an editor goes.
+      // lessismore: its text goes too. Revisit when Robert edits entries that
+      // far up and loses an edit.
+      if (blockEditor && !blockEditor.box.isConnected) {
+        notice(
+          "The page loaded again without the edited entry, so its edit closed.",
+        );
+        blockEditor = null;
+      }
+      if (blockEditor) {
+        blockEditor.text.box.focus();
+        return echo("The editor is open already");
+      }
+      const shown = selectedEntries();
+      const entry = shown?.length === 1 ? shown[0] : undefined;
+      if (entry?.kind !== "prompt" && entry?.kind !== "reply")
+        return echo("Select a prompt or a reply");
+      const refusal = editRefusal(entry);
+      const box = el("div", "block-editor");
+      // Static markup only: the entry's text goes into the editor as its value.
+      box.innerHTML = `
+      <div class="prompt-box"><div class="prompt-editor"></div></div>
+      <div class="editor-bar">
+        <span class="muted"></span>
+        <button type="button" class="icon accept" title="Accept the suggestion" aria-label="Accept the suggestion" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.accept}</svg></button>
+        ${refusal ? "" : `<button type="button" class="save">Save</button>`}
+        <button type="button" class="close">${refusal ? "Close" : "Cancel"}</button>
+      </div>`;
+      const part = <T extends HTMLElement>(selector: string) =>
+        box.querySelector(selector) as T;
+      part(".editor-bar .muted").textContent = refusal
+        ? `${refusal}. Copy from the text, or close the editor.`
+        : "Save: the agent goes on in a copy of its conversation with this text. The transcript stays as it is.";
+      part(".save")?.addEventListener("click", () => void saveEdit());
+      part(".close").addEventListener("click", closeEditor);
+      const key = keyOf(entry);
+      const text = createTextEditor({
+        parent: part(".prompt-editor"),
+        label: `Edit the ${entry.kind}`,
+        placeholder: "",
+        // A closed agent has no pane, and a subagent's commands are its agent's.
+        agent: () => (closedId === null ? { machine, pane } : null),
+        entries: loaded,
+        completion: savedCompletion,
+        // As tall as its text, up to the area between the bar and the panel,
+        // less room for the editor's bar and the block's head.
+        maxHeight: () => {
+          const { top, bottom } = readingArea();
+          return Math.max(100, bottom - top - EDITOR_MARGIN);
+        },
+        acceptButton: part<HTMLButtonElement>("button.accept"),
+        refusal: () =>
+          blockEditor?.key === key
+            ? (blockEditor.busy ?? blockEditor.refusal)
+            : "The block editor closed",
+        owner: () => (blockEditor?.key === key ? key : ""),
+      });
+      box.prepend(text.completion.node);
+      text.editor.setValue(entry.text);
+      text.box.readOnly = refusal !== null;
+      blockEditor = { key, entry, box, text, refusal, busy: null };
+      mountEditor();
+      // A restore in a window that is not active takes no focus (frame.ts).
+      if (inActiveWindow(root)) text.box.focus();
+      text.box.setSelectionRange(0, 0);
+    }
+
+    /** Puts the open editor into its block's node, also after a render built the node again. */
+    function mountEditor(): void {
+      const node = blockEditor && nodes.get(blockEditor.key)?.node;
+      if (!blockEditor || !node || node.contains(blockEditor.box)) return;
+      const text = node.querySelector<HTMLElement>(":scope > .markdown");
+      if (text) text.hidden = true;
+      (text ?? node.lastElementChild)?.after(blockEditor.box);
+      // The box can measure its text only on the page.
+      blockEditor.text.fit();
+      if (editorHadFocus) blockEditor.text.box.focus();
+      editorHadFocus = false;
+    }
+
+    /**
+     * Whether the editor's field had the focus before its block's node left
+     * the page, as on a reconnect: the old node takes the focus along, and the
+     * new one gives it back (mountEditor).
+     */
+    let editorHadFocus = false;
+    function holdEditorFocus(): void {
+      if (blockEditor && document.activeElement === blockEditor.text.box)
+        editorHadFocus = true;
+    }
+
+    /** Closes the block editor. Its block shows its text again and keeps the selection. */
+    function closeEditor(): void {
+      if (!blockEditor) return;
+      const { key, box, text } = blockEditor;
+      blockEditor = null;
+      const shown =
+        box.parentElement?.querySelector<HTMLElement>(":scope > .markdown");
+      if (shown) shown.hidden = false;
+      box.remove();
+      // Ends Copilot's pending request, and OverType's hold on the element.
+      text.reset();
+      text.destroy();
+      select(key);
+    }
+    signal.addEventListener("abort", () => {
+      blockEditor?.text.reset();
+      blockEditor?.text.destroy();
+    });
+
+    /** The block editor while its text has the focus, so the writing keys act on it and not on the prompt box. */
+    function focusedEditor(): NonNullable<typeof blockEditor> | null {
+      return blockEditor?.box.contains(document.activeElement)
+        ? blockEditor
+        : null;
+    }
+
+    /** Saves the edit: the server copies the conversation with the new text and resumes the copy. */
+    async function saveEdit() {
+      const editor = blockEditor;
+      if (!editor) return;
+      const { entry, text } = editor;
+      // The agent may have compacted or rewound since the editor opened.
+      const refusal = editRefusal(entry);
+      if (refusal) return echo(refusal);
+      if (editor.busy) return echo(editor.busy, true);
+      const value = text.box.value;
+      if (value === entry.text) {
+        closeEditor();
+        return echo("Nothing changed");
+      }
+      if (!value.trim())
+        return echo(`An empty ${entry.kind} cannot replace it`);
+      editor.busy = "The edit is on its way";
+      text.box.readOnly = true;
+      echo("Editing the conversation…", true);
+      try {
+        await postJson(api("edit"), {
+          session,
+          at: entry.at,
+          n: entry.n,
+          text: value,
+        });
+        if (blockEditor === editor) closeEditor();
+        echo("Edited. The agent goes on in a copy of its conversation.");
+      } catch (err) {
+        editor.busy = null;
+        text.box.readOnly = false;
+        echo("");
+        notice(`Edit failed: ${errorMessage(err)}`);
+      }
+    }
+
+    /**
+     * C-g in the block editor: opens its text in $EDITOR on the server's
+     * machine, as the prompt box's C-g does. The text stays read-only until the
+     * editor exits, and then takes the edited text.
+     */
+    async function editInEditor(editor: NonNullable<typeof blockEditor>) {
+      const refusal = editor.busy ?? editor.refusal;
+      if (refusal) return echo(refusal, true);
+      const { text } = editor;
+      editor.busy = IN_EDITOR;
+      text.box.readOnly = true;
+      echo(IN_EDITOR, true);
+      try {
+        const reply = await postJson<{ text?: string; error?: string }>(
+          "/api/edit",
+          { text: text.box.value },
+        );
+        if (reply.text !== undefined) text.editor.setValue(reply.text);
+        if (reply.error) notice(`Editing in $EDITOR failed: ${reply.error}`);
+      } catch (err) {
+        notice(`Editing in $EDITOR failed: ${errorMessage(err)}`);
+      }
+      editor.busy = null;
+      text.box.readOnly = false;
+      echo("");
+      if (blockEditor === editor) text.box.focus();
+    }
+
+    /** The agent's working directory: the closed entry's, or the live agent's. */
+    function agentCwd(): string | null {
+      return closedEntry
+        ? closedEntry.cwd
+        : (agentMessage?.agent?.record.cwd ?? null);
+    }
+
+    /** Copies a short value, such as the pane ID, and names it in the echo area. */
+    async function copyValue(value: string, what: string): Promise<void> {
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch (err) {
+        return notice(`Could not copy the ${what}: ${errorMessage(err)}`);
+      }
+      echo(`Copied ${value}`);
+    }
+
+    /** Copies the code of a code block from its button, and marks the button "Copied" for a second. */
+    async function copyCode(button: HTMLElement): Promise<void> {
+      // Without the line end that closes the block, so a pasted command does not run at once.
+      const code = (
+        button.parentElement?.querySelector("pre")?.textContent ?? ""
+      ).replace(/\n$/, "");
+      if (!(await copyLong(code, "code"))) return;
+      button.dataset.copied = "";
+      setTimeout(() => delete button.dataset.copied, 1000);
+    }
+
+    function copyFolder(): void {
+      const cwd = agentCwd();
+      if (cwd) void copyValue(cwd, "working directory");
+      else echo("This agent names no working directory");
+    }
+
+    function selectedBlock(): HTMLElement | null {
+      const key = selectedItem()?.key;
+      if (key === undefined) return null;
+      return container.querySelector(
+        `:scope > [data-key="${CSS.escape(key)}"]`,
+      );
+    }
+
+    /**
+     * Runs a key's move or fold. The view then stays with the selection: the
+     * page stops following new entries until M->, End, or a scroll to the
+     * bottom.
+     */
+    function hold(action: () => void): void {
+      const top = view.scrollTop;
+      action();
+      pinned = false;
+      keyScrolled = view.scrollTop !== top;
+    }
+
+    // ---------------------------------------------------------------------------
+    // A reload for new code (reload.ts) keeps the view's part: the block at
+    // the top of the reading area, the selection, and the block editor with
+    // its text. The buffer keeps the older pages and the folds (restore).
+
+    interface ViewSaved {
+      /** The session whose blocks the keys name. */
+      session: string | null | undefined;
+      selected: string | undefined;
+      /** The first block in the reading area, and its distance from the window's top. Null while the page follows the bottom. */
+      top: { key: string; y: number } | null;
+      editor: { key: string; text: string } | null;
+    }
+
+    /** The view's part of the reload snapshot. The view after the reload gets it as `start.saved`. */
+    function snapshot(): ViewSaved {
+      const area = readingArea();
+      const first = [...root.querySelectorAll<HTMLElement>(BLOCKS)].find(
+        (node) => node.getBoundingClientRect().bottom > area.top,
+      );
+      const bottom = atBottom();
+      return {
+        session,
+        selected: selectedItem()?.key,
+        top:
+          bottom || !first?.dataset.key
+            ? null
+            : { key: first.dataset.key, y: first.getBoundingClientRect().top },
+        editor: blockEditor && {
+          key: blockEditor.key,
+          text: blockEditor.text.box.value,
+        },
+      };
+    }
+
+    /** The part of the window between the bar and the panel, as getBoundingClientRect measures. */
+    function readingArea(): { top: number; bottom: number } {
+      const { top } = view.getBoundingClientRect();
+      return {
+        top: Math.max(top, bar.getBoundingClientRect().bottom),
+        bottom: top + view.clientHeight - dock.offsetHeight,
+      };
+    }
+
+    /**
+     * PgDn and PgUp in the panel: scrolls one screen, as the wheel does. The
+     * focus and the selection stay, so Robert can read back while he types.
+     */
+    function scrollFromPanel(direction: 1 | -1): void {
+      const { top, bottom } = readingArea();
+      if (direction < 0) pinned = false;
+      view.scrollTop += direction * (bottom - top);
+    }
+
+    /**
+     * What S-↓ and S-↑ scroll, in pixels: about three lines, as an arrow key
+     * scrolls a page in Firefox. S-↑ stops the following of the bottom, and
+     * S-↓ to the bottom starts it again.
+     */
+    const LINES = 60;
+
+    /**
+     * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
+     * the first block whose top is then in view, or else the block that fills
+     * the view. So a reply taller than the screen keeps the selection while it
+     * fills the view. The selection never moves against the scroll, so at the
+     * end of the page it stays.
+     */
+    function scrollScreen(direction: 1 | -1): void {
+      const { top, bottom } = readingArea();
+      view.scrollTop += direction * (bottom - top);
+      const shown = [...root.querySelectorAll<HTMLElement>(BLOCKS)];
+      const at = shown.findIndex(
+        (el) => el.dataset.key === selectedItem()?.key,
+      );
+      const ahead =
+        at < 0
+          ? shown
+          : direction > 0
+            ? shown.slice(at)
+            : shown.slice(0, at + 1);
+      const rect = (el: HTMLElement) => el.getBoundingClientRect();
+      const block =
+        ahead.find((el) => rect(el).top >= top && rect(el).top < bottom) ??
+        ahead.find((el) => rect(el).bottom > top && rect(el).top < bottom);
+      if (block) select(block.dataset.key);
+      // As moveSelection does: the next RET acts on the selection.
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
+
+    // ---------------------------------------------------------------------------
+    // The labels: l opens the overview's picker for the page's agent. The picker
+    // lists the labels of all agents, which only the server's state holds.
+
+    async function pickLabels(): Promise<void> {
+      if (readOnly || agentState() === null)
+        return echo("Only a live agent's page edits labels");
+      let state: State;
+      try {
+        state = await getJson<State>("/api/state");
+      } catch (err) {
+        return notice(`Listing the labels failed: ${errorMessage(err)}`);
+      }
+      const { rows } = buildView(state, DEFAULT_FILTERS, Date.now());
+      const target = findMachine(state.targets, machine);
+      const row = rows.find(
+        (r) => r.target.id === target?.id && r.agent.record.id === pane,
+      );
+      if (!row) return echo("The agent is gone");
+      editLabels(
+        lastingNotice,
+        row,
+        null,
+        countLabels(rows).labels.map(([label]) => label),
+      );
+    }
+
+    // ---------------------------------------------------------------------------
+    // The model switch: m and the model's segment. The server asks the agent's
+    // program for its models (src/server/models.ts). m lists them in the palette,
+    // where typing filters them, and a click on the segment in its menu. Either
+    // picks a model, then one of its efforts, and the server types the program's
+    // own slash commands. Each list starts on what the transcript names now.
+
+    /** Where the model switch lists its choices: the palette (m) or the segment's menu (a click). */
+    type ListIn = "palette" | "menu";
+
+    /** Lists `items` in the palette or in the model segment's menu, the current one checked. */
+    function listModelChoices(
+      listIn: ListIn,
+      items: { label: string; current: boolean; run: () => void }[],
+      note: string,
+      start: number,
+    ): void {
+      if (listIn === "palette")
+        openPalette(
+          items.map(({ label, current, run }) => ({
+            label: current ? `${label} · current` : label,
+            run,
+          })),
+          note,
+          { start, signal },
+        );
+      else
+        showMenu(
+          byId("model"),
+          items.map(({ label, current, run }) => ({
+            label,
+            checked: current,
+            run,
+          })),
+          { note, start },
+        );
+    }
+
+    async function pickModel(listIn: ListIn): Promise<void> {
+      if (closedId !== null)
+        return echo("A closed agent has no model to switch");
+      if (subagentId !== null)
+        return echo("Switch the model on the agent's page");
+      if (agentState() === null) return echo("The agent is gone");
+      echo("Asking the agent's program for its models…");
+      let answer: ModelsAnswer;
+      try {
+        answer = await getJson<ModelsAnswer>(api("models"));
+      } catch (err) {
+        return notice(`Listing the models failed: ${errorMessage(err)}`);
+      } finally {
+        echo("");
+      }
+      const { program, current, models } = answer;
+      if (!models.length) return echo(`${program} lists no models`);
+      // A runner's record names the ID that its switch took.
+      const now = models.findIndex(
+        (m) => m.model === current.model || m.id === current.model,
+      );
+      const items = models.map((m, i) => ({
+        label: m.id === m.model ? m.id : `${m.id} (${m.model})`,
+        current: i === now,
+        run: () => pickEffort(listIn, m, current.effort),
+      }));
+      listModelChoices(
+        listIn,
+        items,
+        `Switch ${program} to a model`,
+        Math.max(0, now),
+      );
+    }
+
+    /** Picks an effort of the model, starting on the agent's effort now, or else on the model's default. */
+    function pickEffort(
+      listIn: ListIn,
+      model: ModelChoice,
+      effort: string | null,
+    ): void {
+      const { efforts, defaultEffort } = model;
+      if (!efforts.length) return void switchModel(model, null);
+      const start =
+        [effort, defaultEffort]
+          .map((e) => efforts.indexOf(e ?? ""))
+          .find((i) => i >= 0) ?? 0;
+      const items = efforts.map((e) => ({
+        label: e === defaultEffort ? `${e} · default` : e,
+        current: e === effort,
+        run: () => void switchModel(model, e),
+      }));
+      listModelChoices(listIn, items, `Effort for ${model.id}`, start);
+    }
+
+    async function switchModel(
+      model: ModelChoice,
+      effort: string | null,
+    ): Promise<void> {
+      try {
+        // A runner's agent switches through its runner, without commands.
+        const { commands } = await postJson<{ commands?: string[] }>(
+          api("model"),
+          {
+            model: model.id,
+            effort,
+          },
+        );
+        echo(
+          commands
+            ? `Sent ${commands.join(" and ")}`
+            : `Switched to ${model.id}${effort ? ` with ${effort}` : ""}`,
+        );
+      } catch (err) {
+        notice(`Switching the model failed: ${errorMessage(err)}`);
+      }
+    }
+
+    // ---------------------------------------------------------------------------
+    // Rewind: each prompt's Rewind button and e. The dialog says what the agent
+    // forgets, and the server sends the runner's rewind. The prompt's text then
+    // comes into the prompt box.
+
+    /** The programs whose rewind the server drives, and the fake harness of the checks. */
+    const REWINDS = ["claude", "codex", "pi", "fake"];
+
+    /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
+    function canRewind(): boolean {
+      const program = agentMessage?.agent?.record.harness ?? "";
+      return !readOnly && agentState() !== null && REWINDS.includes(program);
+    }
+
+    const rewindDialog = byId<HTMLDialogElement>("rewind-dialog");
+    /** The prompt that the open Rewind dialog asks about, and whether its agent is Claude. */
+    let rewinding: { at: number; claude: boolean } | null = null;
+
+    function askRewind(at: number) {
+      if (!canRewind())
+        return echo(
+          readOnly || agentState() === null
+            ? "Only a live agent rewinds"
+            : "Only Claude, Codex, and Pi agents rewind",
+        );
+      const all = loaded();
+      const prompt = all.find((e) => e.kind === "prompt" && e.at === at);
+      if (prompt?.kind !== "prompt")
+        return echo("Select a prompt to rewind to");
+      if (dropped(all, at)) return echo("A rewind dropped this prompt already");
+      // Such as a prompt on its way: Send, Stop, and a rewind wait for each other.
+      const wait = agentPanel.rewindWait();
+      if (wait) return echo(wait);
+      // The newest page loads first, so every entry after the prompt is here.
+      // The agent forgets only what an earlier rewind did not drop.
+      const drops = all.filter((e) => e.at >= at && !dropped(all, e.at));
+      const ms = prompt.time === null ? Number.NaN : Date.parse(prompt.time);
+      const time = Number.isNaN(ms) ? "" : ` · ${when(ms)}`;
+      byId("rewind-prompt").textContent = `"${firstLine(prompt.text)}"${time}`;
+      byId("rewind-drops").textContent =
+        `The agent forgets this prompt and everything after it: ${countLabel(drops)}. The prompt goes back into the prompt box, so you can change it and send it again.`;
+      const claude = agentMessage?.agent?.record.harness === "claude";
+      byId("rewind-files").hidden = !claude;
+      byId("rewind-files-note").hidden = claude;
+      // Back to keeping the files.
+      rewindDialog.querySelector("form")?.reset();
+      byId("rewind-stop").hidden = agentState() !== "working";
+      rewinding = { at, claude };
+      rewindDialog.returnValue = "";
+      rewindDialog.showModal();
+    }
+
+    /**
+     * The images of the prompt at `at`, as data URLs, for the prompt box. A
+     * Codex prompt's images can sit in a line too large to come with the page:
+     * the page loads it first, as the prompt's "Load the image" button does.
+     * `missing` counts the images that the page cannot give back, such as one
+     * of a type that it does not show.
+     */
+    async function promptImages(
+      at: number,
+    ): Promise<{ urls: string[]; missing: number }> {
+      const find = () =>
+        [...entries.values()].find((e) => e.kind === "prompt" && e.at === at);
+      let prompt = find();
+      if (prompt?.kind === "prompt" && prompt.imageLine) {
+        echo("Loading the prompt's images…", true);
+        await loadLine(at, prompt.imageLine.at);
+        prompt = find();
+      }
+      if (prompt?.kind !== "prompt") return { urls: [], missing: 0 };
+      const urls = prompt.images.flatMap((image) => image.data ?? []);
+      const expected = prompt.imageLine?.count ?? prompt.images.length;
+      return { urls, missing: Math.max(0, expected - urls.length) };
+    }
+
+    // The form closes the dialog with the button's value. Escape and C-g leave "".
+    rewindDialog.addEventListener("close", async () => {
+      // The browser fires a close event in a task of its own. When the dialog
+      // opened again before it came, the event belongs to the earlier showing,
+      // and must not take the new showing's prompt.
+      if (rewindDialog.open) return;
+      const asked = rewinding;
+      rewinding = null;
+      if (!asked || rewindDialog.returnValue !== "rewind") return;
+      const restore = rewindDialog.querySelector<HTMLInputElement>(
+        "input[value=restore]",
+      );
+      const files = asked.claude && !!restore?.checked;
+      const images = await promptImages(asked.at);
+      echo("Rewinding…", true);
+      const { error, rewound } = await agentPanel.rewind(
+        asked.at,
+        files,
+        images.urls,
+      );
+      const missing = images.missing
+        ? ` ${images.missing} of its images did not load, so they are not in the box.`
+        : "";
+      echo(
+        rewound ? `Rewound. The prompt is in the box.${missing}` : "",
+        !!missing,
+      );
+      // Also after a rewind, such as when the server could not empty the box.
+      if (error)
+        notice(`Rewind ${rewound ? "incomplete" : "failed"}: ${error}`);
+      if (rewound) markRewound(asked.at);
+    });
+
+    /**
+     * k and K: the Close dialog for the page's agent, or on K the end of its
+     * pending close-and-cleanup. A closed or gone agent and a subagent have no
+     * pane of their own to close.
+     */
+    /** Runs a command of a runner's agent on the page's agent while it is open, or says why not. */
+    function withLiveAgent(
+      does: string,
+      action: (agent: AgentView) => void,
+    ): void {
+      const agent = gone ? null : agentMessage?.agent;
+      if (readOnly || !agent)
+        echo(`Only an open agent's page ${does} its agent`);
+      else action(agent);
+    }
+
+    function closeAgent(mode: CloseMode): void {
+      const message = gone ? null : agentMessage;
+      if (readOnly || !message?.agent)
+        echo("Only a live agent's page closes its agent");
+      else if (mode === "cleanup" && message.agent.cleanup)
+        void cancelCleanup(lastingNotice, machine, pane);
+      // The buffer goes once the agent is gone (leaveClosed).
+      else
+        void askClose(
+          lastingNotice,
+          signal,
+          machine,
+          pane,
+          mode,
+          message.machine,
+        );
+    }
+
+    /** The texts of the loaded prompts and replies, oldest first. */
+    function messageTexts(): string[] {
+      return [...entries.values()]
+        .filter((e) => e.kind === "prompt" || e.kind === "reply")
+        .sort((a, b) => a.at - b.at || a.n - b.n)
+        .map((e) => e.text);
+    }
+
+    /**
+     * The links that o offers: the summary's, then those of the loaded prompts
+     * and replies, newest first, each address once. A subagent has no summary.
+     */
+    function conversationLinks(): Link[] {
+      const summary =
+        closedEntry?.links ?? agentMessage?.agent?.summary?.summary.links ?? [];
+      const said = messageTexts()
+        .flatMap((text) => markdown.links(text))
+        .reverse();
+      const byUrl = new Map<string, Link>();
+      for (const link of [...summary, ...said]) {
+        if (!byUrl.has(link.url)) byUrl.set(link.url, link);
+      }
+      return [...byUrl.values()];
+    }
+
+    /** How long o waits for the file check: a browser opens a new tab only within about 5 s of the key press. */
+    const FILE_CHECK_MS = 3000;
+
+    /**
+     * The files that o offers, on the agent's machine: the summary's, then
+     * those that the loaded prompts and replies name, newest first, as the
+     * server finds them there. None while config.yaml's open-files is off. A
+     * subagent's page knows no working directory, so there a relative path
+     * names a file only next to a folder that the other paths name.
+     */
+    async function conversationFiles(): Promise<string[]> {
+      if (!savedOpenFiles()) return [];
+      const summary =
+        closedEntry?.files ?? agentMessage?.agent?.summary?.summary.files ?? [];
+      const said = messageTexts()
+        .flatMap((text) => markdown.paths(text))
+        .reverse();
+      const paths = [...new Set([...summary, ...said])];
+      if (!paths.length) return [];
+      // A saved machine's check runs over SSH.
+      echo("Checking the files…", true);
+      try {
+        const { files } = await postJson<{ files: string[] }>(
+          "/api/files",
+          {
+            machine: fileMachine(),
+            cwd: agentCwd(),
+            paths,
+          },
+          AbortSignal.timeout(FILE_CHECK_MS),
+        );
+        return files;
+      } finally {
+        echo("");
+      }
+    }
+
+    /** The machine of the agent's files: a closed agent's, or the one in the URL. */
+    const fileMachine = () => closedEntry?.machine ?? machine;
+
+    /** o: the links and the files of the summary and the loaded conversation. */
+    async function openConversationLinks(): Promise<void> {
+      let files: string[] = [];
+      let failed = "";
+      try {
+        files = await conversationFiles();
+      } catch (err) {
+        failed =
+          err instanceof Error && err.name === "TimeoutError"
+            ? `Checking the files took more than ${FILE_CHECK_MS / 1000} s`
+            : `Checking the files failed: ${errorMessage(err)}`;
+      }
+      if (signal.aborted) return;
+      openLinks(
+        conversationLinks(),
+        files,
+        savedOpenFiles() ? agentCwd() : null,
+        fileMachine(),
+        signal,
+        "The loaded conversation has no link or file",
+      );
+      // After openLinks, whose echo would hide it.
+      if (failed) echo(failed);
+    }
+
+    const RUN: Run<typeof CONVERSATION> = {
+      "next-block": () => hold(() => moveSelection("next-row")),
+      "previous-block": () => hold(() => moveSelection("previous-row")),
+      "next-prompt": () => hold(() => moveSelection("next-prompt")),
+      "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
+      "first-block": () => hold(() => moveSelection("first-row")),
+      "last-block": () => {
+        moveSelection("last-row");
+        followBottom(false);
+      },
+      "page-down": () => hold(() => scrollScreen(1)),
+      "page-up": () => hold(() => scrollScreen(-1)),
+      recenter: () => hold(recenter),
+      "scroll-down": () => scrollFromPanel(1),
+      "scroll-up": () => scrollFromPanel(-1),
+      // As the wheel does, wherever the focus is: it and the selection stay.
+      "scroll-line-down": () => {
+        view.scrollTop += LINES;
+      },
+      "scroll-line-up": () => {
+        pinned = false;
+        view.scrollTop -= LINES;
+      },
+
+      // TAB clicks what a click would: the block's summary, or its run's toggle.
+      "toggle-fold": () =>
+        hold(() => {
+          const block = selectedBlock();
+          const toggle = block?.querySelector<HTMLElement>(
+            ":scope > summary, :scope > .run-toggle, :scope > details > summary",
+          );
+          if (toggle) toggle.click();
+          else echo(block ? "This block does not fold" : "No block selected");
+        }),
+      // As the header line's button does: Collapse all, or Expand all when nothing is open.
+      "toggle-fold-all": () => setAll(!container.querySelector(OPEN_BLOCK)),
+
+      "copy-block": () => void copyBlock(),
+      "copy-block-part": () => void copyBlockPart(),
+      // A subagent's page copies its agent's ID.
+      "copy-pane": () => {
+        if (closedId !== null)
+          echo("A closed agent's page has no agent ID to copy");
+        else void copyValue(pane, "agent's ID");
+      },
+      "copy-session": () => {
+        const session = closedEntry
+          ? closedEntry.session
+          : agentMessage?.agent?.record.conversation;
+        if (session) void copyValue(session.value, "session ID");
+        else echo("This agent has no session");
+      },
+      "copy-folder": copyFolder,
+      "view-block": () => void viewBlock(),
+
+      "show-summary": (arg) => {
+        showSummary(!summaryShown, arg);
+        if (arg)
+          echo(
+            summaryShown
+              ? "Every conversation shows its summary"
+              : "Every conversation hides its summary",
+          );
+      },
+      "show-context": toggleContext,
+      "refresh-summary": () => void refreshSummary(),
+
+      // A closed or gone agent and a subagent have no panel, so RET does nothing there.
+      prompt: () => agentPanel.focus(),
+      back: () => go(root, byId<HTMLAnchorElement>("back").href),
+      "recently-closed": () => go(root, "/closed"),
+      // Opening the list loads it again. An open list keeps all keys, so this
+      // runs only while it is closed.
+      subagents: () => {
+        if (closedId !== null) {
+          echo("A closed agent's page lists no subagents");
+        } else if (!listsSubagents()) {
+          echo("Without a transcript, the page lists no subagents");
+        } else {
+          focusFirstRow = true;
+          subagentsMenu.showPopover();
+        }
+      },
+      "open-link": () => void openConversationLinks(),
+      model: () => void pickModel("palette"),
+      "edit-labels": () => void pickLabels(),
+      stop: () => {
+        if (readOnly) echo("Only a live agent's page stops its agent");
+        else agentPanel.stop();
+      },
+      "edit-block": openEditor,
+      "save-edit": () => void saveEdit(),
+      "cancel-edit": closeEditor,
+      rewind: () => {
+        const shown = selectedEntries();
+        const prompt = shown?.length === 1 ? shown[0] : undefined;
+        if (prompt?.kind === "prompt") askRewind(prompt.at);
+        else echo("Select a prompt to rewind to");
+      },
+      resume: () => {
+        const agent = gone ? null : agentMessage?.agent;
+        if (readOnly || !agent)
+          echo("Only a live agent's page resumes a conversation");
+        else
+          resumeCommand(
+            lastingNotice,
+            signal,
+            machine,
+            pane,
+            agent.record.harness,
+          );
+      },
+      fork: () => {
+        const message = gone ? null : agentMessage;
+        if (readOnly || !message?.agent)
+          echo("Only a live agent's page forks its agent");
+        else
+          askFork(
+            root,
+            lastingNotice,
+            signal,
+            machine,
+            message.agent.record,
+            message.name,
+            `In workspace "${message.workspace}" on ${message.machine}.`,
+          );
+      },
+      restart: () =>
+        withLiveAgent("restarts", (a) =>
+          restartAgent(lastingNotice, signal, machine, a),
+        ),
+      // A closed agent cannot be renamed or moved: its record waits for a resume.
+      "rename-agent": () =>
+        withLiveAgent("renames", (a) => renameAgent(lastingNotice, machine, a)),
+      "move-agent": () =>
+        withLiveAgent("moves", (a) =>
+          moveAgent(lastingNotice, signal, machine, a),
+        ),
+      "permission-mode": () =>
+        withLiveAgent("switches the permission mode of", (a) =>
+          switchMode(lastingNotice, signal, machine, a),
+        ),
+      close: () => closeAgent("close"),
+      "close-and-cleanup": () => closeAgent("cleanup"),
+      send: () => agentPanel.send(),
+      steer: () => agentPanel.steer(),
+      "answer-question": () => agentPanel.answerQuestion(),
+      // The writing keys act on the block editor while it has the focus, and
+      // else on the prompt box.
+      newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
+      ...agentPanel.immediateSend,
+      // C-g opens the prompt in the editor, or cancels as elsewhere.
+      edit: () => {
+        const editor = focusedEditor();
+        if (editor) void editInEditor(editor);
+        else if (!agentPanel.edit()) cancel();
+      },
+      "generate-recommended-reply": () => agentPanel.recommendReply(),
+      "search-prompts": () => agentPanel.searchPrompts(),
+      "stage-prompt": () => agentPanel.stagePrompt(),
+      "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
+      "take-out-queued": () => agentPanel.takeOutQueued(),
+      "complete-word": () =>
+        (focusedEditor()?.text ?? agentPanel).completeWord(),
+      ...(Object.fromEntries(
+        COPILOT.map(({ name }) => [
+          name,
+          () =>
+            (focusedEditor()?.text.copilotCommands ?? agentPanel.copilot)[
+              name
+            ](),
+        ]),
+      ) as typeof agentPanel.copilot),
+      "insert-snippet": () =>
+        void (focusedEditor()?.text ?? agentPanel).insertSnippet(),
+      "new-snippet": () => (focusedEditor()?.text ?? agentPanel).newSnippet(),
+      "insert-date": () => (focusedEditor()?.text ?? agentPanel).insertDate(),
+      indent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("in"),
+      outdent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("out"),
+    };
+
+    const {
+      bindKeys,
+      keyOf: commandKey,
+      keysOf,
+      moveSelection,
+      recenter,
+      select,
+      selectedItem,
+      showCommandKeys,
+      shownItems,
+      updateSelection,
+    } = registerKeys(
+      view,
+      {
+        table: CONVERSATION,
+        place: start.place,
+        followsBottom: () => pinned,
+        run: RUN,
+        items: BLOCKS,
+        panel: byId("dock"),
+        focusPanel: () => {
+          if (byId("dock").hidden) return false;
+          agentPanel.focus();
+          return true;
+        },
+        editor: ".block-editor",
+        // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
+        // as ESC does. The Fork dialog: C-g cancels.
+        dialogKey: (name) => {
+          if (!rewindDialog.open)
+            return forkDialogKey(name) || closeDialogKey(name);
+          const answer =
+            name === "y"
+              ? "rewind"
+              : name === "n" || name === "C-g"
+                ? "cancel"
+                : "";
+          if (answer) rewindDialog.close(answer);
+          return answer !== "";
+        },
+        helpNote: "In the Rewind and Close dialogs, y confirms and n cancels.",
+      },
+      signal,
+    );
+    // The keys that the frame saw last. A change of config.yaml binds them
+    // again (changed).
+    bindKeys(savedKeys("conversation"), savedKeys("palette"));
+    keysRegistered = true;
+    showCommandKeys();
+    showSendHints();
+
+    /**
+     * Puts back the view's part of the last reload, once the buffer put back
+     * its own: the block editor with its text, the selection, an open
+     * dialog, and last the block at the top of the reading area.
+     */
+    async function restoreView(): Promise<void> {
+      await restoredState.promise;
+      const last = start.saved as ViewSaved | undefined;
+      if (!last || signal.aborted) return;
+      // Another session holds other blocks under the same keys.
+      if (last.session !== session) return restoreDialog(root);
+      const started = epoch;
+      // The editor takes the focus, which scrolls to its block, so the scroll comes after.
+      if (last.editor) {
+        select(last.editor.key);
+        openEditor();
+        blockEditor?.text.editor.setValue(last.editor.text);
+      }
+      if (last.selected) select(last.selected);
+      await restoreDialog(root);
+      // Last, since the focus can scroll. A view that followed the bottom
+      // follows it again. A render in the next frame can still change what is
+      // above the block, so the block takes its place again then.
+      const { top } = last;
+      if (!top) return followBottom(false);
+      const place = () => {
+        const node = nodes.get(top.key)?.node;
+        if (!node || started !== epoch || signal.aborted) return;
+        pinned = false;
+        keyScrolled = true;
+        view.scrollTop += node.getBoundingClientRect().top - top.y;
+      };
+      place();
+      requestAnimationFrame(() => requestAnimationFrame(place));
+    }
+
+    const changed = (change?: Change) => {
+      // The frame saved config.yaml's settings in the saved view before, and
+      // showed its emacs-selection. The completion reads them at each use.
       if (change?.type !== "config") return;
       frame = showSavedColumn(view);
       showNarrow();
-      agentPanel.setHeight(change.config.promptHeight);
+      fitBar();
+      agentPanel.setHeight(change.config.conversation.promptHeight);
       bindKeys(change.config.keys.conversation, change.config.keys.palette);
       showSendHints();
-    },
-  };
+    };
+    const shows = { root, render, changed };
+    views.add(shows);
+    signal.addEventListener("abort", () => views.delete(shows));
+    // A view that comes after the first page, as a split's new window does,
+    // starts at its place as the first page does.
+    render(transcript === undefined ? undefined : "page");
+    return { snapshot, restored: restoreView() };
+  }
 }

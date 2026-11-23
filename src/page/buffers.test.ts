@@ -6,6 +6,7 @@ import {
   bufferOf,
   closedBuffers,
   closedRecently,
+  conversationAgent,
   forgetBuffer,
   type History,
   killBuffer,
@@ -32,6 +33,19 @@ test("an address names a buffer by its path alone", () => {
   for (const address of ["", "/?q=1", "/agents/storm", "/closed/a/b", "x"]) {
     expect(bufferKind(address)).toBeUndefined();
   }
+});
+
+test("a conversation's address names its agent, a subagent's its parent, and a closed agent's none", () => {
+  expect(conversationAgent("/agents/storm%20one/a-1?x=1#y")).toEqual({
+    machine: "storm one",
+    id: "a-1",
+  });
+  expect(conversationAgent("/agents/storm/a-1/subagents/s9")).toEqual({
+    machine: "storm",
+    id: "a-1",
+  });
+  for (const other of ["/", "/closed", "/closed/c-2", "/#workspace=storm%3Aw1"])
+    expect(conversationAgent(other)).toBeUndefined();
 });
 
 test("a shown buffer goes first in the recent order, once", () => {

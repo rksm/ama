@@ -1,9 +1,9 @@
 // What the frame does first: it refuses to run in a frame of another page,
 // and it shows the theme that the overview's menu saved. The pages also
-// share config.yaml's max-width, the conversation page its column, the
-// overview and the conversation page their prompt height, its completion
-// settings, and its emacs-selection, and every page its keys, its
-// open-files, and its open-links. The frame (frame.ts) saves them in the
+// share config.yaml's max-width, the conversation page its conversation
+// section, the overview and the conversation page their prompt height, its
+// completion settings, and its emacs-selection, and every page its keys,
+// its key-hints, its open-files, and its open-links. The frame (frame.ts) saves them in the
 // saved view each time the server sends config.yaml, and the pages read
 // them there.
 
@@ -44,7 +44,6 @@ export function savedTheme(): "auto" | "light" | "dark" {
 /** config.yaml's max-width section: the widest each page gets, in pixels, or null for the full window. */
 export interface MaxWidth {
   overview: number | null;
-  conversation: number | null;
 }
 
 /**
@@ -69,7 +68,7 @@ export function showSavedMaxWidth(
 }
 
 /**
- * config.yaml's conversation-column: the conversation page's column of
+ * config.yaml's conversation.column: the conversation page's column of
  * text, and the margin at each side of it, in pixels. The left margin is
  * the gutter, with each entry's time and who speaks, and the right one holds
  * the selected block's commands.
@@ -84,17 +83,16 @@ export const DEFAULT_COLUMN: Column = { width: 680, margin: 124 };
 /**
  * Lays the conversation page out as the frame saw config.yaml last: sets
  * the CSS variables --frame, the width of the margins and the column, which
- * max-width.conversation caps, and --margin on the page's root. Returns the
+ * conversation.max-width caps, and --margin on the page's root. Returns the
  * frame's width.
  */
 export function showSavedColumn(root: HTMLElement): number {
-  const view = savedView();
-  const saved = (view.column ?? {}) as Partial<Column>;
+  const { column, maxWidth: cap } = savedConversation();
+  const saved = (column ?? {}) as Partial<Column>;
   const width =
     typeof saved.width === "number" ? saved.width : DEFAULT_COLUMN.width;
   const margin =
     typeof saved.margin === "number" ? saved.margin : DEFAULT_COLUMN.margin;
-  const cap = (view.maxWidth as Partial<MaxWidth> | undefined)?.conversation;
   const frame = Math.min(
     width + 2 * margin,
     typeof cap === "number" ? cap : Infinity,
@@ -105,8 +103,9 @@ export function showSavedColumn(root: HTMLElement): number {
 }
 
 /**
- * The prompt box's height limits: config.yaml's prompt-min-height, in
- * lines, and prompt-max-height, in percent of the window's height.
+ * The prompt box's height limits: config.yaml's
+ * conversation.prompt-min-height, in lines, and
+ * conversation.prompt-max-height, in percent of the window's height.
  */
 export interface PromptHeight {
   min: number;
@@ -117,10 +116,26 @@ export const DEFAULT_PROMPT_HEIGHT: PromptHeight = { min: 3, max: 50 };
 
 /** The prompt box's height limits, as the frame saw them last. The conversation page takes them at load. */
 export function savedPromptHeight(): PromptHeight {
-  const saved = savedView().promptHeight;
+  const saved = savedConversation().promptHeight;
   return typeof saved === "object"
     ? { ...DEFAULT_PROMPT_HEIGHT, ...saved }
     : DEFAULT_PROMPT_HEIGHT;
+}
+
+/** config.yaml's conversation.focus-prompt, as the frame saw it last: whether the prompt box takes the focus when a conversation opens. On by default. */
+export function savedFocusPrompt(): boolean {
+  return savedConversation().focusPrompt !== false;
+}
+
+/** config.yaml's conversation section in the saved view. An older page may have saved none. */
+function savedConversation(): {
+  maxWidth?: unknown;
+  column?: unknown;
+  promptHeight?: unknown;
+  focusPrompt?: unknown;
+} {
+  const saved = savedView().conversation;
+  return typeof saved === "object" && saved !== null ? saved : {};
 }
 
 /**
@@ -160,6 +175,16 @@ export function showEmacsSelection(on: boolean): void {
   document.documentElement.toggleAttribute("data-emacs-selection", on);
 }
 
+/** With config.yaml's key-hints false, the pages hide the keys of their buttons and the line of keys under the prompt box (style.css). */
+export function showKeyHints(on: boolean): void {
+  document.documentElement.toggleAttribute("data-hide-key-hints", !on);
+}
+
+/** config.yaml's key-hints, as the frame saw it last. On by default. */
+export function savedKeyHints(): boolean {
+  return savedView().keyHints !== false;
+}
+
 /** config.yaml's emacs-selection, as the frame saw it last: whether the panel's text fields have a mark. Off by default. */
 export function savedEmacsSelection(): boolean {
   return savedView().emacsSelection === true;
@@ -195,13 +220,13 @@ export function saveView(fields: Record<string, unknown>): void {
 function savedView(): {
   theme?: unknown;
   maxWidth?: unknown;
-  column?: unknown;
-  promptHeight?: unknown;
+  conversation?: unknown;
   keys?: unknown;
   openFiles?: unknown;
   openLinks?: unknown;
   completion?: unknown;
   emacsSelection?: unknown;
+  keyHints?: unknown;
   filtersPerTab?: unknown;
 } {
   try {

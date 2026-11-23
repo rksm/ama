@@ -1157,7 +1157,7 @@ export const CONVERSATION = [
       {
         name: "view-block",
         label:
-          "Open the block's text read-only, with config.yaml's block-viewer",
+          "Open the block's text read-only, with config.yaml's conversation.block-viewer",
         keys: ["C-g"],
       },
     ],
@@ -1168,7 +1168,8 @@ export const CONVERSATION = [
     commands: [
       {
         name: "show-summary",
-        label: "Show the summary on or off",
+        label:
+          "Show the summary on or off; with C-u, in every conversation and in those that open later",
         keys: ["t s"],
       },
       { name: "show-context", label: "Show context on or off", keys: ["t c"] },
@@ -1244,7 +1245,15 @@ export const CONVERSATION = [
   {
     title: "Help and control",
     context: "list",
-    commands: [HELP, PREFIX_ARGUMENT],
+    commands: [
+      HELP,
+      {
+        name: "prefix-argument",
+        label:
+          "Prefix argument: the next t s applies to every conversation, the next resume-list picks a list",
+        keys: ["C-u"],
+      },
+    ],
   },
   EVERYWHERE,
   WINDOWS,

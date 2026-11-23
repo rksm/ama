@@ -5,9 +5,15 @@
 // first page again. Keys drive it as BRIEF.org's "Keyboard" says; the
 // selected item is an entry.
 //
-// It is a page module as frame.ts says: mountClosed builds the buffer in its
-// root, and all of it ends with the signal.
+// It is a page module as frame.ts says. openClosed opens the tab's one
+// buffer of the page, which holds what every window on it shares: the
+// filters, the loaded entries, the forgotten ones, and the requests that
+// run. Each window that shows the buffer builds a view of it, which holds
+// the DOM, the selection and the scroll, the keys, the search box, and the
+// menus, and renders from the buffer's state whenever it changes
+// (docs/windows/shared-buffers.org).
 
+import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type ClosedAgentJson,
@@ -15,12 +21,12 @@ import {
   dayGroups,
 } from "../view/closed.ts";
 import { age, shortSession, when } from "../view/view.ts";
-import type { Place } from "./buffers.ts";
 import {
   type BufferHandle,
   displayOtherWindow,
   go,
   setAddress,
+  type ViewStart,
 } from "./frame.ts";
 import {
   badge,
@@ -43,7 +49,6 @@ import {
 import { CLOSED } from "./keys.ts";
 import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
-import { restored } from "./reload.ts";
 import { savedKeys, savedOpenFiles, showSavedMaxWidth } from "./start.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
@@ -51,7 +56,7 @@ import { savedKeys, savedOpenFiles, showSavedMaxWidth } from "./start.ts";
 // page with the next live reload.
 const MARKUP = `
 <!-- The mode line and the chip line (BRIEF.org, "Recently closed agents"): back, the page's name,
-     and the machine filter, then the search and the page's commands. mountClosed fills the machine's segment. -->
+     and the machine filter, then the search and the page's commands. The view fills the machine's segment. -->
 <header class="top">
   <nav class="mode-line" aria-label="Recently closed agents">
     <span class="zone">
@@ -100,9 +105,13 @@ const MARKUP = `
   </footer>
 </main>`;
 
-/** What a reload keeps: the older pages that the buffer loaded, and its scroll position. */
-interface Saved {
+/** What a reload keeps of the buffer: how many entries it loaded. */
+interface SavedBuffer {
   count: number;
+}
+
+/** What a reload keeps of a view: its scroll position. */
+interface SavedView {
   scrollY: number;
 }
 
@@ -111,7 +120,13 @@ function breakPaths(text: string): string {
   return esc(text).replaceAll("/", "/<wbr>");
 }
 
-function rowHtml(e: ClosedAgentJson, now: number): string {
+/** An entry's row. A button whose request runs, `resuming` or `forgetting`, waits disabled. */
+function rowHtml(
+  e: ClosedAgentJson,
+  now: number,
+  resuming: boolean,
+  forgetting: boolean,
+): string {
   const closedAt = Date.parse(e.closedAt);
   const time = new Date(closedAt).toLocaleTimeString("en-GB", {
     hour: "2-digit",
@@ -145,7 +160,11 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     : status;
   const id = `data-id="${esc(e.id)}"`;
   const resume = e.resumable
-    ? iconButton("resume", "Resume the agent", `data-act="resume" ${id}`)
+    ? iconButton(
+        "resume",
+        "Resume the agent",
+        `data-act="resume" ${id}${resuming ? " disabled" : ""}`,
+      )
     : "";
   // A runner's agent resumes also without a command for a terminal, as
   // before its first prompt.
@@ -167,40 +186,26 @@ function rowHtml(e: ClosedAgentJson, now: number): string {
     <td data-label="What it worked on" class="work">${work}</td>
     <td data-label="State and next step" class="note">${note}</td>
     <td data-label="Last activity" class="when">${last}</td>
-    <td data-label="Actions" class="actions">${reopen} ${iconButton("close", "Forget this agent", `data-act="forget" ${id}`)}</td>
+    <td data-label="Actions" class="actions">${reopen} ${iconButton("close", "Forget this agent", `data-act="forget" ${id}${forgetting ? " disabled" : ""}`)}</td>
   </tr>`;
 }
 
-/** Mounts the Recently closed page into `root`, with the filters of the address's query (frame.ts, Mount). */
-export function mountClosed(
-  root: HTMLElement,
+/** Opens the Recently closed buffer, with the filters of the address's query (frame.ts, Open). */
+export function openClosed(
   address: URL,
   signal: AbortSignal,
   saved: unknown,
-  place: Place | undefined,
 ): BufferHandle {
-  root.classList.add("recently-closed");
-  root.innerHTML = MARKUP;
-  bindReferences(root);
-  showSavedMaxWidth(root, "overview");
-
-  const find = <T extends HTMLElement = HTMLElement>(id: string) =>
-    root.querySelector(`#${id}`) as T;
-  const searchBox = find<HTMLInputElement>("q");
-  const machineButton = find<HTMLButtonElement>("machine");
-  const olderButton = find<HTMLButtonElement>("older");
-  const rowsBody = find("rows");
-  const notice = find("notice");
-
   // -------------------------------------------------------------------------
-  // State
+  // The buffer's state. Only the buffer's functions change it, and then call
+  // update(), which renders every view.
 
   /** The filters, under the names that the address and GET /api/closed use. */
   const filters = {
     machine: address.searchParams.get("machine") ?? "all",
     search: address.searchParams.get("search") ?? "",
   };
-  /** The entries the page loaded, newest first. */
+  /** The entries the buffer loaded, newest first. */
   let entries: ClosedAgentJson[] = [];
   /** The labels of the machines that the server lists. */
   let machines: string[] = [];
@@ -209,11 +214,31 @@ export function mountClosed(
   let loading = false;
   /**
    * The entries that Forget removed. An answer to a request from before the
-   * Forget can still hold them, so the page drops them from every answer.
+   * Forget can still hold them, so the buffer drops them from every answer.
    */
   const forgotten = new Set<string>();
   /** Counts requests. An answer that arrives after a newer request is dropped. */
   let requests = 0;
+  /** The entries whose Resume, Forget, or summary runs. Their buttons wait, and a second request waits for the first. */
+  const resuming = new Set<string>();
+  const forgetting = new Set<string>();
+  const refreshing = new Set<string>();
+  /** The notice above the list, which every view shows, such as a failed load. */
+  let notice = "";
+
+  /** The views, one per window that shows the buffer. */
+  const views = new Set<{
+    render(): void;
+    changed(change?: Change): void;
+  }>();
+  const update = () => {
+    for (const view of views) view.render();
+  };
+
+  const say = (text: string) => {
+    notice = text;
+    update();
+  };
 
   /** The filters as a query, without the defaults. */
   function filtersQuery(): URLSearchParams {
@@ -223,11 +248,10 @@ export function mountClosed(
     return query;
   }
 
-  /** Puts the filters into the address and fetches the first page again. */
-  function filtersChanged(): void {
-    const query = filtersQuery();
-    setAddress(root, `${address.pathname}${query.size ? `?${query}` : ""}`);
-    load(false);
+  /** Sets a filter and fetches the first page again. Each view puts the filters into its window's address. */
+  function setFilter(name: keyof typeof filters, value: string): void {
+    filters[name] = value;
+    void load(false);
   }
 
   /** Fetches the first page, or with `older`, the page after the loaded entries. */
@@ -236,7 +260,7 @@ export function mountClosed(
     const query = filtersQuery();
     if (older && before) query.set("before", before);
     loading = true;
-    render();
+    update();
     let answer: ClosedAgentsJson | undefined;
     let error: string | undefined;
     try {
@@ -259,57 +283,13 @@ export function mountClosed(
       entries = [];
       before = null;
     }
-    notice.textContent = error
-      ? `Could not load the closed agents: ${error}`
-      : "";
-    render();
+    say(error ? `Could not load the closed agents: ${error}` : "");
   }
 
-  // -------------------------------------------------------------------------
-  // Rendering
-
-  const countText = () =>
-    `Showing ${entries.length} closed ${entries.length === 1 ? "agent" : "agents"}.`;
-
-  function render(): void {
-    const now = Date.now();
-    // Forget can empty the loaded entries while older ones remain.
-    const empty = loading
-      ? "Loading…"
-      : before !== null
-        ? "No entries left here. Load older shows more."
-        : "No closed agents match these filters.";
-    rowsBody.innerHTML = entries.length
-      ? dayGroups(entries, now)
-          .map(
-            (day) =>
-              `<tr class="day"><td colspan="7">${esc(day.label)}</td></tr>${day.entries.map((e) => rowHtml(e, now)).join("")}`,
-          )
-          .join("")
-      : `<tr><td colspan="7" class="empty">${empty}</td></tr>`;
-    machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
-    find("count").textContent = countText();
-    olderButton.hidden = before === null;
-    olderButton.disabled = loading;
-    updateSelection();
+  /** Loads the next 100 entries, unless there are none or a load runs. */
+  function loadOlder(): void {
+    if (before !== null && !loading) void load(true);
   }
-
-  // -------------------------------------------------------------------------
-  // Controls and actions
-
-  let searchTimer: ReturnType<typeof setTimeout> | undefined;
-  signal.addEventListener("abort", () => clearTimeout(searchTimer));
-  searchBox.addEventListener(
-    "input",
-    () => {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => {
-        filters.search = searchBox.value;
-        filtersChanged();
-      }, 250);
-    },
-    { signal },
-  );
 
   /** The machine filter's choices: all machines, then each that the server lists, and the filter's own. */
   function machineChoices(): { label: string; machine: string }[] {
@@ -322,53 +302,6 @@ export function mountClosed(
     }));
   }
 
-  function setMachine(machine: string): void {
-    filters.machine = machine;
-    filtersChanged();
-  }
-
-  machineButton.addEventListener(
-    "click",
-    () => {
-      if (menuAnchor() === machineButton) return closeMenu();
-      showMenu(
-        machineButton,
-        machineChoices().map(({ label, machine }) => ({
-          label,
-          checked: machine === filters.machine,
-          run: () => setMachine(machine),
-        })),
-      );
-    },
-    { signal },
-  );
-  // The menu hangs from the document, so it goes with the buffer.
-  signal.addEventListener("abort", () => {
-    if (menuAnchor() === machineButton) closeMenu(false);
-  });
-  olderButton.addEventListener("click", loadOlder, { signal });
-
-  /** Loads the next 100 entries, unless there are none or a load runs. */
-  function loadOlder(): void {
-    if (before !== null && !loading) load(true);
-  }
-
-  rowsBody.addEventListener(
-    "click",
-    (event) => {
-      const button = (event.target as Element).closest<HTMLButtonElement>(
-        "button[data-act]",
-      );
-      const entry = entries.find((e) => e.id === button?.dataset.id);
-      if (!button || !entry) return;
-      if (button.dataset.act === "copy")
-        copy(entry.resume ?? "", "resume command", button);
-      else if (button.dataset.act === "resume") resume(button, entry);
-      else forget(button, entry.id);
-    },
-    { signal },
-  );
-
   /** POSTs an empty body to one of an entry's routes, until the buffer goes. */
   const post = (route: string) =>
     fetch(route, {
@@ -379,15 +312,15 @@ export function mountClosed(
     });
 
   /**
-   * Starts the agent again, in its workspace, and opens its conversation
-   * page. The server answers once the agent runs.
+   * Starts the agent again, in its workspace. The server answers once the
+   * agent runs, with the address of its conversation, which this returns.
    */
-  async function resume(
-    button: HTMLButtonElement,
+  async function resumeAgent(
     entry: ClosedAgentJson,
-  ): Promise<void> {
-    if (button.disabled) return;
-    button.disabled = true;
+  ): Promise<string | undefined> {
+    if (resuming.has(entry.id)) return;
+    resuming.add(entry.id);
+    update();
     echo(`Resuming ${entry.agent ?? "the agent"} in ${entry.cwd}…`);
     try {
       const res = await post(
@@ -396,36 +329,19 @@ export function mountClosed(
       const reply = await res.json().catch(() => undefined);
       if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
       // A runner's agent that closed again at once has no page.
-      if (reply.conversation) return go(root, reply.conversation);
-      button.disabled = false;
+      if (reply.conversation) return reply.conversation;
       echo("");
-      notice.textContent =
-        "The agent closed again at once. Its runner's log says why.";
-      load(false);
+      notice = "The agent closed again at once. Its runner's log says why.";
+      void load(false);
     } catch (err) {
       if (signal.aborted) return;
-      button.disabled = false;
       echo("");
-      notice.textContent = `Could not resume the agent: ${errorMessage(err)}`;
+      notice = `Could not resume the agent: ${errorMessage(err)}`;
+    } finally {
+      resuming.delete(entry.id);
+      update();
     }
   }
-
-  /** Shows the end of the log of the entry's runner above the list. */
-  async function showLog(entry: ClosedAgentJson): Promise<void> {
-    const shown = find("log");
-    try {
-      const res = await fetch(entry.log ?? "", { signal });
-      const reply = await res.json().catch(() => undefined);
-      if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-      shown.textContent = `The end of the runner's log of ${entry.name ?? entry.agent ?? "the agent"}:\n${reply.log}`;
-    } catch (err) {
-      shown.textContent = `Could not read the runner's log: ${errorMessage(err)}`;
-    }
-    shown.hidden = false;
-  }
-
-  /** The entries whose summary runs, so a second r waits for the first. */
-  const refreshing = new Set<string>();
 
   /** Summarizes the agent again from its transcript and shows the new summary. */
   async function refresh(entry: ClosedAgentJson): Promise<void> {
@@ -443,44 +359,22 @@ export function mountClosed(
       if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
       // A reload or a Forget in the meantime may have dropped the entry.
       entries = entries.map((e) => (e.id === entry.id ? reply : e));
-      render();
+      update();
       echo("Summarized");
     } catch (err) {
       if (signal.aborted) return;
       echo("");
-      notice.textContent = `Could not summarize the agent: ${errorMessage(err)}`;
+      say(`Could not summarize the agent: ${errorMessage(err)}`);
     } finally {
       refreshing.delete(entry.id);
     }
   }
 
-  /** Copies a value. For a second, the button, if any, says "Copied". */
-  async function copy(
-    value: string,
-    what: string,
-    button?: HTMLElement,
-  ): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch (err) {
-      notice.textContent = `Could not copy the ${what}: ${err}`;
-      return;
-    }
-    echo(`Copied ${value}`);
-    if (!button) return;
-    button.dataset.copied = "";
-    const timer = setTimeout(() => delete button.dataset.copied, 1000);
-    signal.addEventListener("abort", () => clearTimeout(timer));
-  }
-
-  /** Removes the entry for good, without a confirmation. */
-  async function forget(button: HTMLButtonElement, id: string): Promise<void> {
-    // The steps below give back the focus that the disabled button took, so
-    // they run only when the button had it. After k y, which does not focus
-    // the button, the selection moves on instead, and the next RET must open
-    // the next entry's conversation, not press its Forget button.
-    const hadFocus = document.activeElement === button;
-    button.disabled = true;
+  /** Removes the entry for good, without a confirmation. Returns whether it went. */
+  async function forgetEntry(id: string): Promise<boolean> {
+    if (forgetting.has(id)) return false;
+    forgetting.add(id);
+    update();
     let error: string | undefined;
     try {
       const res = await post(`/api/closed/${encodeURIComponent(id)}/forget`);
@@ -493,225 +387,400 @@ export function mountClosed(
     } catch (err) {
       error = errorMessage(err);
     }
-    if (signal.aborted) return;
+    forgetting.delete(id);
+    if (signal.aborted) return false;
     if (error) {
-      button.disabled = false;
-      // The disabled button gave the focus to the body, so it gets it back.
-      if (
-        hadFocus &&
-        button.isConnected &&
-        document.activeElement === document.body
-      ) {
-        button.focus();
-      }
-      notice.textContent = `Could not forget the agent: ${error}`;
-      return;
+      say(`Could not forget the agent: ${error}`);
+      return false;
     }
     forgotten.add(id);
-    const index = entries.findIndex((e) => e.id === id);
     entries = entries.filter((e) => e.id !== id);
-    if (entries.length) {
-      // Only the entry's row goes, and its day's header when the day has no
-      // rows left, so the other rows keep their focus.
-      const row = rowsBody.querySelector(`tr[data-key="${CSS.escape(id)}"]`);
-      const header = row?.previousElementSibling;
-      const next = row?.nextElementSibling;
-      if (header?.matches("tr.day") && (!next || next.matches("tr.day"))) {
-        header.remove();
-      }
-      row?.remove();
-      find("count").textContent = countText();
-      updateSelection();
-    } else {
-      render();
-    }
-    // The disabled Forget button gave the focus to the body. Unless Robert
-    // moved it elsewhere in the meantime, it goes to the next entry's Forget
-    // button, else to the previous entry's, else to the search box. A button
-    // that waits for its own Forget is disabled and takes no focus.
-    if (!hadFocus || document.activeElement !== document.body) return;
-    const neighbor = entries[index] ?? entries[index - 1];
-    const neighborButton =
-      neighbor &&
-      rowsBody.querySelector<HTMLElement>(
-        `button[data-act="forget"][data-id="${CSS.escape(neighbor.id)}"]:not(:disabled)`,
-      );
-    (neighborButton || searchBox).focus();
+    update();
+    return true;
   }
 
-  // -------------------------------------------------------------------------
-  // Keys. keyboard.ts runs the shared ones and the selection.
-
-  /** A button in the entry's row: its Resume, copy, or Forget button. */
-  const buttonOf = (id: string, act: "resume" | "copy" | "forget") =>
-    rowsBody.querySelector<HTMLButtonElement>(
-      `button[data-act="${act}"][data-id="${CSS.escape(id)}"]`,
-    );
-
-  /** Runs an action on the selected entry, or says why not. */
-  function withEntry(action: (entry: ClosedAgentJson) => void): void {
-    const key = selectedItem()?.key;
-    const entry = entries.find((e) => e.id === key);
-    if (entry) action(entry);
-    else echo("No entry selected");
-  }
-
-  /** Says why the entry has no resume command or conversation. */
-  const sayMissing = (e: ClosedAgentJson, what: string) =>
-    echo(
-      e.transcriptDeleted
-        ? "The transcript was deleted"
-        : `This agent has no ${what}`,
-    );
-
-  /**
-   * A move down. When no entry lies that way, as for n on the last entry, it
-   * loads older entries instead. The selection stays, and the next move goes on.
-   */
-  function moveDown(how: "next-row" | "last-row" | "page-down"): void {
-    const from = selectedItem()?.key;
-    moveSelection(how);
-    if (selectedItem()?.key === from) loadOlder();
-  }
-
-  const RUN: Run<typeof CLOSED> = {
-    "next-row": () => moveDown("next-row"),
-    "previous-row": () => moveSelection("previous-row"),
-    "first-row": () => moveSelection("first-row"),
-    "last-row": () => moveDown("last-row"),
-    "page-down": () => moveDown("page-down"),
-    "page-up": () => moveSelection("page-up"),
-
-    refresh: () =>
-      withEntry((e) => {
-        if (e.conversation) refresh(e);
-        else sayMissing(e, "transcript to summarize");
-      }),
-    resume: () =>
-      withEntry((e) => {
-        const button = buttonOf(e.id, "resume");
-        if (button) resume(button, e);
-        else if (e.resume && !e.transcriptDeleted)
-          echo("No runner continues this program's conversations");
-        else sayMissing(e, "resume command");
-      }),
-    "copy-resume": () =>
-      withEntry((e) => {
-        const button = buttonOf(e.id, "copy");
-        if (button && e.resume) copy(e.resume, "resume command", button);
-        else sayMissing(e, "resume command");
-      }),
-    "show-log": () =>
-      withEntry((e) => {
-        if (e.log) void showLog(e);
-        else echo("Only an agent of a runner has a log");
-      }),
-    "copy-folder": () =>
-      withEntry((e) => {
-        if (e.cwd) copy(e.cwd, "working directory");
-        else echo("This agent names no working directory");
-      }),
-    conversation: () =>
-      withEntry((e) => {
-        if (e.conversation) go(root, e.conversation);
-        else sayMissing(e, "conversation page");
-      }),
-    "display-other-window": () =>
-      withEntry((e) => {
-        if (e.conversation) displayOtherWindow(root, e.conversation);
-        else sayMissing(e, "conversation page");
-      }),
-    "open-link": () =>
-      withEntry((e) => {
-        const openFiles = savedOpenFiles();
-        const files = openFiles ? e.files : [];
-        openLinks(e.links, files, openFiles ? e.cwd : null, e.machine, signal);
-      }),
-    forget: () =>
-      withEntry((e) => {
-        const button = buttonOf(e.id, "forget");
-        if (button) forget(button, e.id);
-      }),
-
-    reload: () => load(false),
-    search: () => searchBox.select(),
-    overview: () => go(root, "/"),
-  };
-
-  /** The palette's entries after the commands. A choice works as if Robert made it on the page. */
-  function paletteEntries(): PaletteEntry[] {
-    const choices: PaletteEntry[] = machineChoices().map(
-      ({ label, machine }) => ({
-        label: `Machine: ${label}`,
-        run: () => setMachine(machine),
-      }),
-    );
-    if (before !== null) choices.push({ label: "Load older", run: loadOlder });
-    return choices;
-  }
-
-  const {
-    bindKeys,
-    moveSelection,
-    selectedItem,
-    showCommandKeys,
-    updateSelection,
-  } = registerKeys(
-    root,
-    {
-      table: CLOSED,
-      place,
-      run: RUN,
-      items: "#rows tr[data-key]",
-      paletteEntries,
-      helpNote:
-        "A move down from the last loaded entry loads older entries, as Load older does.",
-    },
-    signal,
-  );
-  // The keys that the frame saw last. A change of config.yaml binds them
-  // again (changed).
-  bindKeys(savedKeys("closed"), savedKeys("palette"));
-  showCommandKeys();
-
-  searchBox.value = filters.search;
-  void restore().finally(restored);
-
-  /**
-   * Loads the first page, and after a reload for new code as many older
-   * entries as the reload had, with its scroll position and its dialog.
-   */
+  /** Loads the first page, and after a reload for new code as many older pages as the reload had. */
   async function restore(): Promise<void> {
     await load(false);
-    const last = saved as Saved | undefined;
-    if (typeof last?.count !== "number") return;
-    let count = 0;
+    const count = (saved as SavedBuffer | undefined)?.count;
+    if (typeof count !== "number") return;
+    let loaded = 0;
     while (
       !signal.aborted &&
-      entries.length < last.count &&
+      entries.length < count &&
       before &&
-      entries.length > count
+      entries.length > loaded
     ) {
-      count = entries.length;
+      loaded = entries.length;
       await load(true);
     }
-    if (signal.aborted) return;
-    root.scrollTop = last.scrollY;
-    await restoreDialog(root);
+  }
+  const restoring = restore();
+
+  // -------------------------------------------------------------------------
+  // A view of the buffer in a window's root. Its `signal` is the view's, which
+  // aborts when the window leaves the buffer.
+
+  function view(
+    root: HTMLElement,
+    signal: AbortSignal,
+    start: ViewStart,
+  ): { snapshot(): SavedView; restored: Promise<void> } {
+    root.classList.add("recently-closed");
+    root.innerHTML = MARKUP;
+    bindReferences(root);
+    showSavedMaxWidth(root, "overview");
+
+    const find = <T extends HTMLElement = HTMLElement>(id: string) =>
+      root.querySelector(`#${id}`) as T;
+    const searchBox = find<HTMLInputElement>("q");
+    const machineButton = find<HTMLButtonElement>("machine");
+    const olderButton = find<HTMLButtonElement>("older");
+    const rowsBody = find("rows");
+
+    function render(): void {
+      const now = Date.now();
+      // Forget can empty the loaded entries while older ones remain.
+      const empty = loading
+        ? "Loading…"
+        : before !== null
+          ? "No entries left here. Load older shows more."
+          : "No closed agents match these filters.";
+      // The rows are rebuilt, so the focus goes back to the same button.
+      const focused = rowsBody.contains(document.activeElement)
+        ? (document.activeElement as HTMLElement).dataset
+        : undefined;
+      rowsBody.innerHTML = entries.length
+        ? dayGroups(entries, now)
+            .map(
+              (day) =>
+                `<tr class="day"><td colspan="7">${esc(day.label)}</td></tr>${day.entries
+                  .map((e) =>
+                    rowHtml(e, now, resuming.has(e.id), forgetting.has(e.id)),
+                  )
+                  .join("")}`,
+            )
+            .join("")
+        : `<tr><td colspan="7" class="empty">${empty}</td></tr>`;
+      if (focused?.act && focused.id)
+        buttonOf(focused.id, focused.act)?.focus();
+      machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
+      find("count").textContent =
+        `Showing ${entries.length} closed ${entries.length === 1 ? "agent" : "agents"}.`;
+      olderButton.hidden = before === null;
+      olderButton.disabled = loading;
+      find("notice").textContent = notice;
+      // The box shows what Robert types into it, and else the buffer's search.
+      if (document.activeElement !== searchBox)
+        searchBox.value = filters.search;
+      const query = filtersQuery();
+      setAddress(root, `${address.pathname}${query.size ? `?${query}` : ""}`);
+      updateSelection();
+    }
+
+    // -----------------------------------------------------------------------
+    // Controls and actions
+
+    let searchTimer: ReturnType<typeof setTimeout> | undefined;
+    signal.addEventListener("abort", () => clearTimeout(searchTimer));
+    searchBox.addEventListener(
+      "input",
+      () => {
+        clearTimeout(searchTimer);
+        const search = searchBox.value;
+        searchTimer = setTimeout(() => setFilter("search", search), 250);
+      },
+      { signal },
+    );
+
+    machineButton.addEventListener(
+      "click",
+      () => {
+        if (menuAnchor() === machineButton) return closeMenu();
+        showMenu(
+          machineButton,
+          machineChoices().map(({ label, machine }) => ({
+            label,
+            checked: machine === filters.machine,
+            run: () => setFilter("machine", machine),
+          })),
+        );
+      },
+      { signal },
+    );
+    // The menu hangs from the document, so it goes with the view.
+    signal.addEventListener("abort", () => {
+      if (menuAnchor() === machineButton) closeMenu(false);
+    });
+    olderButton.addEventListener("click", loadOlder, { signal });
+
+    rowsBody.addEventListener(
+      "click",
+      (event) => {
+        const button = (event.target as Element).closest<HTMLButtonElement>(
+          "button[data-act]",
+        );
+        const entry = entries.find((e) => e.id === button?.dataset.id);
+        if (!button || !entry) return;
+        if (button.dataset.act === "copy")
+          copy(entry.resume ?? "", "resume command", button);
+        else if (button.dataset.act === "resume") resume(entry);
+        else forget(entry.id);
+      },
+      { signal },
+    );
+
+    /** Resumes the agent and opens its conversation in this window. */
+    async function resume(entry: ClosedAgentJson): Promise<void> {
+      const conversation = await resumeAgent(entry);
+      if (conversation) go(root, conversation);
+    }
+
+    /** Shows the end of the log of the entry's runner above the list. */
+    async function showLog(entry: ClosedAgentJson): Promise<void> {
+      const shown = find("log");
+      try {
+        const res = await fetch(entry.log ?? "", { signal });
+        const reply = await res.json().catch(() => undefined);
+        if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+        shown.textContent = `The end of the runner's log of ${entry.name ?? entry.agent ?? "the agent"}:\n${reply.log}`;
+      } catch (err) {
+        shown.textContent = `Could not read the runner's log: ${errorMessage(err)}`;
+      }
+      shown.hidden = false;
+    }
+
+    /** Copies a value. For a second, the button, if any, says "Copied". */
+    async function copy(
+      value: string,
+      what: string,
+      button?: HTMLElement,
+    ): Promise<void> {
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch (err) {
+        say(`Could not copy the ${what}: ${err}`);
+        return;
+      }
+      echo(`Copied ${value}`);
+      if (!button) return;
+      button.dataset.copied = "";
+      const timer = setTimeout(() => delete button.dataset.copied, 1000);
+      signal.addEventListener("abort", () => clearTimeout(timer));
+    }
+
+    /** Forgets the entry, and moves the focus on when its Forget button had it. */
+    async function forget(id: string): Promise<void> {
+      // The steps below give back the focus that the disabled button took, so
+      // they run only when the button had it. After k y, which does not focus
+      // the button, the selection moves on instead, and the next RET must
+      // open the next entry's conversation, not press its Forget button.
+      const hadFocus = document.activeElement === buttonOf(id, "forget");
+      const index = entries.findIndex((e) => e.id === id);
+      const gone = await forgetEntry(id);
+      // The disabled Forget button gave the focus to the body. Unless Robert
+      // moved it elsewhere in the meantime, it goes back to the button when
+      // the Forget failed, and else to the next entry's Forget button, else
+      // to the previous entry's, else to the search box. A button that waits
+      // for its own Forget is disabled and takes no focus.
+      if (
+        signal.aborted ||
+        !hadFocus ||
+        document.activeElement !== document.body
+      )
+        return;
+      if (!gone) return buttonOf(id, "forget")?.focus();
+      const neighbor = entries[index] ?? entries[index - 1];
+      const neighborButton = neighbor && buttonOf(neighbor.id, "forget");
+      (neighborButton && !neighborButton.disabled
+        ? neighborButton
+        : searchBox
+      ).focus();
+    }
+
+    // -----------------------------------------------------------------------
+    // Keys. keyboard.ts runs the shared ones and the selection.
+
+    /** A button in the entry's row: its Resume, copy, or Forget button. */
+    function buttonOf(id: string, act: string): HTMLButtonElement | null {
+      return rowsBody.querySelector<HTMLButtonElement>(
+        `button[data-act="${CSS.escape(act)}"][data-id="${CSS.escape(id)}"]`,
+      );
+    }
+
+    /** Runs an action on the selected entry, or says why not. */
+    function withEntry(action: (entry: ClosedAgentJson) => void): void {
+      const key = selectedItem()?.key;
+      const entry = entries.find((e) => e.id === key);
+      if (entry) action(entry);
+      else echo("No entry selected");
+    }
+
+    /** Says why the entry has no resume command or conversation. */
+    const sayMissing = (e: ClosedAgentJson, what: string) =>
+      echo(
+        e.transcriptDeleted
+          ? "The transcript was deleted"
+          : `This agent has no ${what}`,
+      );
+
+    /**
+     * A move down. When no entry lies that way, as for n on the last entry, it
+     * loads older entries instead. The selection stays, and the next move goes on.
+     */
+    function moveDown(how: "next-row" | "last-row" | "page-down"): void {
+      const from = selectedItem()?.key;
+      moveSelection(how);
+      if (selectedItem()?.key === from) loadOlder();
+    }
+
+    const RUN: Run<typeof CLOSED> = {
+      "next-row": () => moveDown("next-row"),
+      "previous-row": () => moveSelection("previous-row"),
+      "first-row": () => moveSelection("first-row"),
+      "last-row": () => moveDown("last-row"),
+      "page-down": () => moveDown("page-down"),
+      "page-up": () => moveSelection("page-up"),
+
+      refresh: () =>
+        withEntry((e) => {
+          if (e.conversation) refresh(e);
+          else sayMissing(e, "transcript to summarize");
+        }),
+      resume: () =>
+        withEntry((e) => {
+          if (buttonOf(e.id, "resume")) resume(e);
+          else if (e.resume && !e.transcriptDeleted)
+            echo("No runner continues this program's conversations");
+          else sayMissing(e, "resume command");
+        }),
+      "copy-resume": () =>
+        withEntry((e) => {
+          const button = buttonOf(e.id, "copy");
+          if (button && e.resume) copy(e.resume, "resume command", button);
+          else sayMissing(e, "resume command");
+        }),
+      "show-log": () =>
+        withEntry((e) => {
+          if (e.log) void showLog(e);
+          else echo("Only an agent of a runner has a log");
+        }),
+      "copy-folder": () =>
+        withEntry((e) => {
+          if (e.cwd) copy(e.cwd, "working directory");
+          else echo("This agent names no working directory");
+        }),
+      conversation: () =>
+        withEntry((e) => {
+          if (e.conversation) go(root, e.conversation);
+          else sayMissing(e, "conversation page");
+        }),
+      "display-other-window": () =>
+        withEntry((e) => {
+          if (e.conversation) displayOtherWindow(root, e.conversation);
+          else sayMissing(e, "conversation page");
+        }),
+      "open-link": () =>
+        withEntry((e) => {
+          const openFiles = savedOpenFiles();
+          const files = openFiles ? e.files : [];
+          openLinks(
+            e.links,
+            files,
+            openFiles ? e.cwd : null,
+            e.machine,
+            signal,
+          );
+        }),
+      forget: () =>
+        withEntry((e) => {
+          if (buttonOf(e.id, "forget")) forget(e.id);
+        }),
+
+      reload: () => load(false),
+      search: () => searchBox.select(),
+      overview: () => go(root, "/"),
+    };
+
+    /** The palette's entries after the commands. A choice works as if Robert made it on the page. */
+    function paletteEntries(): PaletteEntry[] {
+      const choices: PaletteEntry[] = machineChoices().map(
+        ({ label, machine }) => ({
+          label: `Machine: ${label}`,
+          run: () => setFilter("machine", machine),
+        }),
+      );
+      if (before !== null)
+        choices.push({ label: "Load older", run: loadOlder });
+      return choices;
+    }
+
+    const {
+      bindKeys,
+      moveSelection,
+      select,
+      selectedItem,
+      showCommandKeys,
+      updateSelection,
+    } = registerKeys(
+      root,
+      {
+        table: CLOSED,
+        place: start.place,
+        run: RUN,
+        items: "#rows tr[data-key]",
+        paletteEntries,
+        helpNote:
+          "A move down from the last loaded entry loads older entries, as Load older does.",
+      },
+      signal,
+    );
+    // The keys that the frame saw last. A change of config.yaml binds them
+    // again (changed).
+    bindKeys(savedKeys("closed"), savedKeys("palette"));
+    showCommandKeys();
+
+    /** What the buffer calls on this view. */
+    const hooks = {
+      render,
+      // The frame saved config.yaml's settings in the saved view before.
+      changed(change?: Change) {
+        if (change?.type !== "config") return;
+        showSavedMaxWidth(root, "overview");
+        bindKeys(change.config.keys.closed, change.config.keys.palette);
+      },
+    };
+    views.add(hooks);
+    signal.addEventListener("abort", () => views.delete(hooks));
+    render();
+
+    /**
+     * After a reload for new code, once the buffer loaded its pages, selects
+     * the entry of the view's place, which may be on an older page than the
+     * first, scrolls where the view was, and opens the view's dialog again.
+     */
+    async function restoreView(): Promise<void> {
+      await restoring;
+      const scrollY = (start.saved as SavedView | undefined)?.scrollY;
+      if (signal.aborted || typeof scrollY !== "number") return;
+      if (start.place?.selected) select(start.place.selected);
+      root.scrollTop = scrollY;
+      await restoreDialog(root);
+    }
+
+    return {
+      snapshot: () => ({ scrollY: root.scrollTop }),
+      restored: restoreView(),
+    };
   }
 
   return {
-    title: "Recently closed agents",
+    title: () => "Recently closed agents",
+    view,
     live: () => ({ entries, machines, filters }),
-    snapshot: (): Saved => ({
-      count: entries.length,
-      scrollY: root.scrollTop,
-    }),
-    // The frame saved config.yaml's settings in the saved view before.
+    snapshot: (): SavedBuffer => ({ count: entries.length }),
     changed: (change) => {
-      if (change?.type !== "config") return;
-      showSavedMaxWidth(root, "overview");
-      bindKeys(change.config.keys.closed, change.config.keys.palette);
+      for (const view of views) view.changed(change);
     },
   };
 }

@@ -33,8 +33,10 @@ import {
   press,
   prevented,
   refreshes,
+  rootIn,
   SCROLLER,
   selected,
+  splitWindow,
   startChrome,
   startTestDashboard,
   stopChrome,
@@ -1026,7 +1028,7 @@ test("a send whose answer got lost goes again under its ID only while the box ke
   await waitFor(async () => (await got()) === 2, "the second send", 5_000);
 });
 
-test("Back from the conversation page selects the row again, and scrolls to where it was", async () => {
+test("Back from the conversation page selects the row again, and scrolls to where it was while the row shows there", async () => {
   // A short window, so the page scrolls.
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 900,
@@ -1036,7 +1038,10 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   });
   try {
     await select(agentKey(pane.other));
-    await js(`${SCROLLER}.scrollTop = ${SCROLLER}.scrollHeight`);
+    // The row at the window's bottom edge, which scrolls the page.
+    await js(
+      `document.querySelector('${rowOf(pane.other)}').scrollIntoView({ block: "end" })`,
+    );
     const bottom = await js<number>(`${SCROLLER}.scrollTop`);
     expect(bottom).toBeGreaterThan(0);
     await press("RET");
@@ -2870,6 +2875,146 @@ test("a hash #workspace= selects the workspace's header, and leaves the address"
     .findLast((key) => key.startsWith("group "));
   expect(await selected()).toEqual([header]);
   expect(await js<string>("location.hash")).toBe("");
+});
+
+test("two windows on the overview share its filters, folds, and search, and each keeps its own selected row, scroll, and agent panel", async () => {
+  const other = await splitWindow();
+  try {
+    const rowsIn = (id: string) =>
+      js<string[]>(
+        `[...${rootIn(id)}.querySelectorAll("#rows tr[data-key]")].map((tr) => tr.dataset.key)`,
+      );
+    const selectedIn = (id: string) =>
+      js<string[]>(
+        `[...${rootIn(id)}.querySelectorAll("#rows tr.selected")].map((tr) => tr.dataset.key)`,
+      );
+    const inWindow = <T>(id: string, expression: string) =>
+      js<T>(`((root) => ${expression})(${rootIn(id)})`);
+    /** Selects a row of the active window, `id`, with n or p. */
+    async function selectIn(id: string, key: string) {
+      for (let i = 0; i < 8; i++) {
+        const rows = await rowsIn(id);
+        const at = rows.indexOf((await selectedIn(id))[0] ?? "");
+        if (rows[at] === key) return;
+        await press(at > rows.indexOf(key) ? "p" : "n");
+      }
+      throw new Error(`no ${key} selected in window ${id}`);
+    }
+    await until(
+      `${rootIn(other)}.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+    );
+    expect(await rowsIn(other)).toEqual(await rowsIn("1"));
+
+    // Each window selects its own row.
+    await selectIn("1", agentKey(pane.idle));
+    await press("C-x o");
+    await selectIn(other, agentKey(pane.other));
+    expect(await selectedIn("1")).toEqual([agentKey(pane.idle)]);
+
+    // A fold in one window shows in both, and each keeps its selection.
+    await press("TAB");
+    await until(`!${rootIn("1")}.querySelector('${rowOf(pane.other)}')`);
+    expect(await rowsIn("1")).toEqual(await rowsIn(other));
+    expect(await selectedIn("1")).toEqual([agentKey(pane.idle)]);
+    const header = (await selectedIn(other))[0] ?? "";
+    expect(header).toStartWith("group ");
+    await press("TAB");
+    await until(`!!${rootIn("1")}.querySelector('${rowOf(pane.other)}')`);
+
+    // So do a filter and the search, which each window's own box shows.
+    const unread = (id: string) =>
+      inWindow<string>(
+        id,
+        `root.querySelector('[data-ctl="unread"]').ariaPressed`,
+      );
+    await press("t r");
+    await waitFor(async () => (await unread("1")) === "true", "the filter");
+    expect(await unread(other)).toBe("true");
+    await press("t r");
+    await waitFor(async () => (await unread("1")) === "false", "no filter");
+    await press("/");
+    await type("n");
+    await waitFor(
+      async () =>
+        (await inWindow<string>("1", `root.querySelector("#q").value`)) === "n",
+      "the search in the other box",
+    );
+    await press("ESC");
+    await press("ESC");
+    await waitFor(
+      async () =>
+        (await inWindow<string>("1", `root.querySelector("#q").value`)) === "",
+      "the empty search",
+    );
+
+    // Each window keeps its own scroll while the other one renders.
+    for (const id of ["1", other])
+      await inWindow(
+        id,
+        `root.querySelector("main").style.paddingBottom = "2000px"`,
+      );
+    await inWindow(other, "root.scrollTop = 500");
+    await press("C-x o");
+    await press("t r");
+    await press("t r");
+    await waitFor(async () => (await unread(other)) === "false", "no filter");
+    expect(await inWindow<number>("1", "root.scrollTop")).toBeLessThan(500);
+    expect(await inWindow<number>(other, "root.scrollTop")).toBe(500);
+    for (const id of ["1", other])
+      await inWindow(
+        id,
+        `(root.querySelector("main").style.paddingBottom = "", root.scrollTop = 0)`,
+      );
+
+    // Each window's agent panel works on its own window's row.
+    const panelTitle = (id: string) =>
+      inWindow<string>(id, `root.querySelector("#panel-title").textContent`);
+    const panelOpen = (id: string) =>
+      inWindow<boolean>(id, `root.querySelector("#panel").open`);
+    await press("C-RET");
+    await waitFor(() => panelOpen("1"), "window 1's panel");
+    expect(await panelTitle("1")).toContain(` · ${pane.idle}`);
+    expect(await panelOpen(other)).toBe(false);
+    await press("C-x o");
+    await selectIn(other, agentKey(pane.other));
+    await press("C-RET");
+    await waitFor(() => panelOpen(other), "the other window's panel");
+    expect(await panelTitle(other)).toContain(` · ${pane.other}`);
+    expect(await panelTitle("1")).toContain(` · ${pane.idle}`);
+    await type("to other");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await screen(pane.other)).includes("got: to other"),
+      "the other window's prompt",
+    );
+    await press("C-x o");
+    await press("s-n");
+    await waitFor(
+      () =>
+        inWindow<boolean>(
+          "1",
+          `root.querySelector("#panel").contains(document.activeElement)`,
+        ),
+      "window 1's prompt box",
+    );
+    await type("to idle");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await screen(pane.idle)).includes("got: to idle"),
+      "window 1's prompt",
+    );
+    expect(await screen(pane.other)).not.toContain("to idle");
+    expect(await screen(pane.idle)).not.toContain("to other");
+
+    // A split's new window starts without the open panel.
+    await press("s-p");
+    const third = await splitWindow(true);
+    expect(await panelOpen("1")).toBe(true);
+    expect(await panelOpen(third)).toBe(false);
+  } finally {
+    await js("sessionStorage.clear()");
+    await load(base);
+  }
 });
 
 // Only asks: a confirmed cleanup would prompt the stand-in and call Codex.

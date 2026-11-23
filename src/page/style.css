@@ -276,6 +276,17 @@ kbd {
   padding: 0 0.4ch;
   white-space: nowrap;
 }
+/* config.yaml's key-hints: false hides the keys that the pages show, in
+   their buttons and under the prompt box (showKeyHints in start.ts). The
+   palette, the help, and the menus sit outside the windows and keep theirs. */
+:root[data-hide-key-hints] .window :is(kbd, .hints) {
+  display: none;
+}
+/* Without its line of keys, the conversation's dock keeps a margin under
+   the prompt box, as on a phone (conversation.css). */
+:root[data-hide-key-hints] .window .dock {
+  padding-bottom: calc(8px + env(safe-area-inset-bottom));
+}
 /* ---------------------------------------------------------------------------
    The chrome (BRIEF.org, "Look"): the mode line and its segments, the
    chip line and its chips, and the menus of menu.ts. */

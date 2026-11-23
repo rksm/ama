@@ -124,9 +124,9 @@ export interface DashboardOptions {
   editor?: string;
   /**
    * The desktop's opener for config.yaml's open-links: desktop,
-   * file-opener: desktop, and block-viewer: desktop, such as ["xdg-open"],
-   * which takes the URL or the file as its last argument (see links.ts and
-   * files.ts). Tests pass a stand-in, so no browser opens. Without it, such
+   * file-opener: desktop, and conversation.block-viewer: desktop, such as
+   * ["xdg-open"], which takes the URL or the file as its last argument (see
+   * links.ts and files.ts). Tests pass a stand-in, so no browser opens. Without it, such
    * links, files, and blocks fail.
    */
   opener?: string[];

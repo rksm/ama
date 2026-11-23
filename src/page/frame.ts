@@ -6,8 +6,14 @@
 // The windows follow the tab's layout (layout.ts), which sessionStorage
 // keeps, so a reload brings them back. Each window is an element
 // .window[data-window=<ID>], placed in its box of the layout, and the
-// active one, which takes the keys, has the class "active". A split's new
-// window mounts its buffer anew, as a copy (WINDOWS.org, phase 2).
+// active one, which takes the keys, has the class "active".
+//
+// The tab holds each buffer once, by its name: the path of its address
+// (buffers.ts, bufferOf). A buffer opens when the first window shows it,
+// and each window that shows it builds a view of it, which keeps its own
+// selection and scroll, as an Emacs window keeps its point. The buffer ends
+// with its last view, and the tab keeps its place (WINDOWS.org, "Shared
+// buffers").
 //
 // Each window keeps its previous and next buffers, and the tab keeps the
 // recent order of its buffers and the place of each buffer that no window
@@ -21,24 +27,27 @@
 // (store.ts), and tells every buffer of each change. keyboard.ts owns the
 // keys, the echo area, the help, and the palette.
 //
-// The mount contract. A page module exports one Mount function, and frame.ts
-// names it in mountOf. The function gets the buffer's root, an empty element
-// with the class "buffer" inside the window, which scrolls; the address,
-// with its query and hash, which hold the buffer's arguments; an AbortSignal,
-// which aborts when the buffer goes; and the part of the reload snapshot that
-// the buffer saved before a live reload, or undefined; and its place, which
-// it passes to registerKeys. It builds the buffer in the root and returns
-// its handle. A page module
+// The contract of a page module. A page module exports one Open function,
+// and frame.ts names it in OPENS. Open gets the address of the first window
+// that shows the buffer, whose query holds the buffer's arguments; an
+// AbortSignal, which aborts when the buffer's last view goes; and the
+// buffer's part of the reload snapshot, or undefined. It returns the
+// buffer, which holds the buffer's state and does no DOM work. The buffer's
+// view() gets the view's root, an empty element with the class "buffer"
+// inside the window, which scrolls; a signal, which aborts when the window
+// leaves the buffer; and where the view starts (ViewStart). It builds the
+// view in the root, and renders it from the buffer's state. A page module
 //
 // - finds its elements through the root, never through the document, since
-//   two buffers of one page hold the same IDs, and binds the ID references
-//   of its markup to its own elements with html.ts's bindReferences,
+//   two views hold the same IDs, and binds the ID references of its markup
+//   to its own elements with html.ts's bindReferences,
 // - adds each listener with { signal }, and ends its timers, fetches,
 //   streams, observers, and editors when the signal aborts,
 // - keeps no state at module level and does nothing when its module loads,
 // - sets no class or variable on <html> or <body>, only on its root,
-// - registers its keys with registerKeys(root, page, signal), and gives a
-//   part that it saves with saveOnReload the signal too,
+// - registers each view's keys with registerKeys(root, page, signal), with
+//   the view's place, and gives a part that it saves with saveOnReload the
+//   signal too,
 // - passes its signal to echo, openPalette, and openActions, which drop a
 //   late write or list, and clear or close it when the signal aborts,
 // - goes to another address with go(root), never through location, and
@@ -46,7 +55,7 @@
 //   setAddress(root),
 // - reads the store and config.yaml's settings from the frame: the store
 //   from store.ts, the settings through start.ts's saved view, and each
-//   change through its handle's `changed`.
+//   change through its buffer's `changed`.
 //
 // A page module imports go and setAddress from this file, so it runs only in
 // the frame's document.
@@ -71,8 +80,8 @@ import {
   type TabBuffers,
   touchBuffer,
 } from "./buffers.ts";
-import { mountClosed } from "./closed.ts";
-import { mountConversation } from "./conversation.ts";
+import { openClosed } from "./closed.ts";
+import { openConversation } from "./conversation.ts";
 import {
   echo,
   placeEcho,
@@ -98,54 +107,85 @@ import {
   windmove,
   windows,
 } from "./layout.ts";
-import { mountOverview } from "./main.ts";
-import { savedPart, saveOnReload } from "./reload.ts";
-import { refuseFrame, showTheme } from "./start.ts";
+import { openOverview } from "./main.ts";
+import { restored, savedPart, saveOnReload } from "./reload.ts";
+import {
+  refuseFrame,
+  savedKeyHints,
+  showKeyHints,
+  showTheme,
+} from "./start.ts";
 import { apply, store } from "./store.ts";
 import { openStream } from "./stream.ts";
 
-/** What a mounted buffer tells the frame. */
+/** What a buffer tells the frame (see the contract above). */
 export interface BufferHandle {
   /**
-   * The tab's title while the buffer's window is active, unless rename-tab
-   * named the tab. The frame reads it when the window becomes active.
+   * The tab's title while the active window shows the buffer, unless
+   * rename-tab named the tab. The frame reads it when the window becomes
+   * active.
    */
-  readonly title: string;
+  title(): string;
+  /** Builds a view of the buffer in a window's root, until `signal` aborts. */
+  view(root: HTMLElement, signal: AbortSignal, start: ViewStart): ViewHandle;
   /** The buffer's live object, which ama live eval page/<id> hands to a module. */
   live(): unknown;
-  /** The buffer's part of the reload snapshot, which the mount after the reload gets as `saved`. */
+  /** The buffer's part of the reload snapshot, which Open gets after the reload as `saved`. */
   snapshot(): unknown;
   /**
    * Hears of each change of the store, after the frame applied it, or
    * without one when the stream went up or down (store.down).
    */
   changed?(change?: Change): void;
-  /** Hears that the buffer's window became the active one. */
+  /** Hears that a window that shows the buffer became the active one. */
   activated?(): void;
 }
 
-export type Mount = (
-  root: HTMLElement,
+/** Where a view starts. */
+export interface ViewStart {
+  /** The window's address, whose hash holds the view's argument, such as the overview's #workspace=. */
+  address: URL;
+  /** The place that the view starts at (placeFor), which it passes to registerKeys. */
+  place: Place | undefined;
+  /** The view's part of the reload snapshot, or undefined. */
+  saved: unknown;
+  /**
+   * The address of the buffer that the window showed before, when the window
+   * went from there to this buffer, as by q, C-x ←, Back, or the buffer menu,
+   * but not when a kill took that buffer away.
+   */
+  from: string | undefined;
+}
+
+/** What a view tells the frame. keyboard.ts's placeOf reads its place. */
+export interface ViewHandle {
+  /** The view's part of the reload snapshot, which the view after the reload gets as `saved`. */
+  snapshot(): unknown;
+  /** Settles once the view restored its part of the snapshot. */
+  restored: Promise<unknown>;
+}
+
+/** Opens the buffer of `address` until `signal` aborts (see the contract above). */
+export type Open = (
   address: URL,
   signal: AbortSignal,
   saved: unknown,
-  place: Place | undefined,
 ) => BufferHandle;
 
 /** The page module of each kind of buffer. */
-const MOUNTS: Record<BufferKind, Mount> = {
-  overview: mountOverview,
-  "recently-closed": mountClosed,
-  agent: mountConversation,
-  subagent: mountConversation,
-  "closed-agent": mountConversation,
+const OPENS: Record<BufferKind, Open> = {
+  overview: openOverview,
+  "recently-closed": openClosed,
+  agent: openConversation,
+  subagent: openConversation,
+  "closed-agent": openConversation,
 };
 
 /** The page module of an address, or undefined for an address that is no buffer. */
-function mountOf(url: URL): Mount | undefined {
+function openerOf(url: URL): Open | undefined {
   if (url.origin !== location.origin) return undefined;
   const kind = bufferKind(url.pathname);
-  return kind && MOUNTS[kind];
+  return kind && OPENS[kind];
 }
 
 /** The keys of the tab's layout, its active window, and its buffers (buffers.ts) in sessionStorage. */
@@ -163,16 +203,22 @@ let layout: Layout;
 let active: string;
 /** The count of the browser's history entry that shows, which each show in the active window adds (see popstate). */
 let entry = 0;
+/** The open buffers by name (bufferOf), each with the controller whose abort ends it. */
+const opened = new Map<
+  string,
+  { buffer: BufferHandle; end: AbortController }
+>();
 /**
- * The buffer that each window shows, by the window's ID: its handle, its
- * root, its name (bufferOf), and the controller whose abort unmounts it.
+ * The view that each window shows, by the window's ID: its buffer's name,
+ * its root, its handle, and the controller whose abort ends it. The views
+ * of a buffer are those with its name.
  */
 const shown = new Map<
   string,
   {
-    buffer: BufferHandle;
-    root: HTMLElement;
     name: string;
+    root: HTMLElement;
+    view: ViewHandle;
     unmount: AbortController;
   }
 >();
@@ -196,25 +242,45 @@ function windowElement(id: string): HTMLElement {
   return element;
 }
 
-/** The ID of the window that holds `element`, such as a buffer's root, or undefined for a buffer that went. */
+/**
+ * The ID of the window that holds `element`, such as a buffer's root, or
+ * undefined for a buffer that went. A window that closed left the frame, and
+ * a new window can take its ID.
+ */
 const windowOf = (element: Element): string | undefined =>
-  element.closest<HTMLElement>(".window[data-window]")?.dataset.window;
+  frame.contains(element)
+    ? element.closest<HTMLElement>(".window[data-window]")?.dataset.window
+    : undefined;
 
 const activeWindow = () =>
   windows(layout).find((window) => window.id === active);
 
+/** The buffer that the window `id` shows. */
+const bufferIn = (id: string) => opened.get(shown.get(id)?.name ?? "")?.buffer;
+
+/** Whether a window shows a view of the buffer `name`. */
+const viewed = (name: string) =>
+  [...shown.values()].some((view) => view.name === name);
+
+/** Ends the buffer `name` when no window shows it. */
+function closeUnviewed(name: string): void {
+  if (viewed(name)) return;
+  opened.get(name)?.end.abort();
+  opened.delete(name);
+}
+
 /**
- * Ends the buffer of the window `id`. The tab keeps the buffer's place when
- * no other window shows it.
+ * Ends the view of the window `id`. Its buffer ends with its last view, and
+ * the tab keeps the buffer's place.
  */
 function unmount(id: string): void {
   const old = shown.get(id);
   if (!old) return;
   shown.delete(id);
   const place = placeOf(old.root);
-  if (place && ![...shown.values()].some((s) => s.name === old.name))
-    tab = rememberPlace(tab, old.name, place);
   old.unmount.abort();
+  if (place && !viewed(old.name)) tab = rememberPlace(tab, old.name, place);
+  closeUnviewed(old.name);
 }
 
 /**
@@ -230,13 +296,27 @@ function placeFor(id: string, address: string): Place | undefined {
 }
 
 /**
- * Makes the windows follow the layout: a window that went ends its buffer,
- * each window takes its box, a window without a buffer mounts the buffer of
- * its address, with its part of `saved`, and the dividers take their places.
- * Then the title and the address bar follow the active window, and the
- * layout goes into sessionStorage.
+ * The parts of the reload snapshot: each buffer's by its name, and each
+ * view's and each window's place by the window's ID.
  */
-function render(saved: Record<string, unknown> = {}): void {
+interface Saved {
+  buffers: Record<string, unknown>;
+  windows: Record<string, unknown>;
+  places: Record<string, Place>;
+}
+
+/**
+ * Makes the windows follow the layout: a window that went ends its view,
+ * each window takes its box, a window without a view builds one of the
+ * buffer of its address, which opens when no other window shows it, with
+ * their parts of `saved` and the address that each came `from`, and the
+ * dividers take their places. Then the title and the address bar follow the
+ * active window, and the layout goes into sessionStorage.
+ */
+function render(
+  saved: Saved = { buffers: {}, windows: {}, places: {} },
+  from: Record<string, string> = {},
+): void {
   const all = windows(layout);
   for (const element of frame.querySelectorAll<HTMLElement>(
     ":scope > .window",
@@ -256,29 +336,47 @@ function render(saved: Record<string, unknown> = {}): void {
     style.setProperty("--height", percent(box.height));
     classList.toggle("active", box.id === active);
   }
-  // A buffer mounts once its window has its size.
+  // A view starts once its window has its size.
   for (const { id, address } of all) {
     if (shown.has(id)) continue;
     const url = new URL(address, location.href);
     const root = document.createElement("div");
     root.className = "buffer";
     windowElement(id).replaceChildren(root);
-    const signal = new AbortController();
-    // The layout names only buffers (see the start below).
-    const mount = mountOf(url) ?? mountOverview;
     const name = bufferOf(address);
     tab = touchBuffer(tab, name);
-    const place = placeFor(id, address);
-    const buffer = mount(root, url, signal.signal, saved[id], place);
-    // A buffer that went to another address while it mounted left its
-    // window to the buffer of that address.
+    const place = saved.places[id] ?? placeFor(id, address);
+    let open = opened.get(name);
+    if (!open) {
+      const end = new AbortController();
+      // The layout names only buffers (see the start below).
+      const buffer = (openerOf(url) ?? OPENS.overview)(
+        url,
+        end.signal,
+        saved.buffers[name],
+      );
+      open = { buffer, end };
+      opened.set(name, open);
+    }
+    const unmountView = new AbortController();
+    const view = open.buffer.view(root, unmountView.signal, {
+      address: url,
+      place,
+      saved: saved.windows[id],
+      from: from[id],
+    });
+    // A view that went to another address while it started left its window
+    // to the buffer of that address.
     if (root.isConnected)
-      shown.set(id, { buffer, root, name, unmount: signal });
-    else signal.abort();
+      shown.set(id, { name, root, view, unmount: unmountView });
+    else {
+      unmountView.abort();
+      closeUnviewed(name);
+    }
   }
   renderDividers();
 
-  showTitle(shown.get(active)?.buffer.title);
+  showTitle(bufferIn(active)?.title());
   placeEcho();
   saveLayout();
 }
@@ -293,7 +391,7 @@ function activate(id: string): void {
   const from = focus instanceof HTMLElement && windowOf(focus);
   if (from && from !== id) focus.blur();
   render();
-  shown.get(id)?.buffer.activated?.();
+  bufferIn(id)?.activated?.();
 }
 
 /** The message of a windmove at the frame's edge. */
@@ -346,15 +444,19 @@ const windowById = (id: string) =>
 
 /**
  * Puts the changed windows into the layout. Each window whose address
- * changed mounts the buffer of its new address.
+ * changed mounts the buffer of its new address, whose view hears the address
+ * that the window came from, unless `killed`: a kill took that buffer away.
  */
-function setWindows(changed: readonly Window[]): void {
+function setWindows(changed: readonly Window[], killed = false): void {
+  const from: Record<string, string> = {};
   for (const window of changed) {
     const before = windowById(window.id)?.address;
     layout = replaceWindow(layout, window.id, () => window);
-    if (window.address !== before) unmount(window.id);
+    if (window.address === before) continue;
+    unmount(window.id);
+    if (before && !killed) from[window.id] = before;
   }
-  render();
+  render(undefined, from);
 }
 
 /**
@@ -376,25 +478,26 @@ function show(id: string, address: string): void {
 /**
  * Shows the buffer of `address` in the window of `root`, a buffer's root,
  * after the buffer that it shows now. An address that is no buffer, such as
- * the server's 404 page, loads as a document of its own.
+ * the server's 404 page, loads as a document of its own. A root whose window
+ * closed goes nowhere.
  */
 export function go(root: HTMLElement, address: string): void {
+  const id = windowOf(root);
+  if (!id) return;
   const url = new URL(address, location.href);
-  if (!mountOf(url)) location.assign(url);
-  else {
-    const id = windowOf(root);
-    if (id) show(id, addressOf(url));
-  }
+  if (!openerOf(url)) location.assign(url);
+  else show(id, addressOf(url));
 }
 
 /**
  * Kills the buffer of `address`, as kill-buffer does: each window that
  * shows it shows its previous buffer, or else the buffer of `fallback`, and
- * the tab forgets the buffer.
+ * the tab forgets the buffer. A buffer calls it when it has nothing left to
+ * show, such as a conversation whose agent closed.
  */
-function kill(address: string, fallback = "/"): void {
+export function killBufferOf(address: string, fallback = "/"): void {
   const name = bufferOf(address);
-  setWindows(killBuffer(windows(layout), name, fallback));
+  setWindows(killBuffer(windows(layout), name, fallback), true);
   tab = forgetBuffer(tab, name);
   saveLayout();
 }
@@ -421,24 +524,13 @@ function dropClosed(address: string): void {
 }
 
 /**
- * Kills the buffer of `root`, a buffer's root, when it has nothing left to
- * show, such as a conversation whose agent closed. Each window that shows
- * it shows its previous buffer, or else the buffer of `fallback`.
+ * Opens the buffer of `address` again, with a view in each window that
+ * shows it, at the buffer's place, as a hidden agent's page does when the
+ * store lists its agent again.
  */
-export function killBufferOf(root: HTMLElement, fallback: string): void {
-  const id = windowOf(root);
-  const window = id && windowById(id);
-  if (window) kill(window.address, fallback);
-}
-
-/**
- * Mounts the buffer of `root`, a buffer's root, again in its window, at its
- * place, as a hidden agent's page does when the store lists its agent again.
- */
-export function remount(root: HTMLElement): void {
-  const id = windowOf(root);
-  if (!id) return;
-  unmount(id);
+export function remount(address: string): void {
+  const name = bufferOf(address);
+  for (const [at, view] of shown) if (view.name === name) unmount(at);
   render();
 }
 
@@ -527,7 +619,7 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   },
   "kill-buffer": () => {
     const window = activeWindow();
-    if (window) kill(window.address);
+    if (window) killBufferOf(window.address);
   },
 };
 
@@ -623,9 +715,9 @@ frame.addEventListener("pointerdown", (e) => {
 });
 
 // A reload keeps the place of each shown buffer, and the windows start
-// there again.
-// lessismore: two windows on one buffer come back at the place of one of
-// them. Revisit when that bothers Robert.
+// there again. A reload for new code keeps each window's own place.
+// lessismore: at another reload, two windows on one buffer come back at the
+// place of one of them. Revisit when that bothers Robert.
 addEventListener("pagehide", () => {
   for (const { root, name } of shown.values()) {
     const place = placeOf(root);
@@ -636,6 +728,7 @@ addEventListener("pagehide", () => {
 
 refuseFrame();
 showTheme(store.theme);
+showKeyHints(savedKeyHints());
 
 // Back and Forward step through the active window's buffers. Each show in
 // the active window adds an entry to the browser's history, whose state
@@ -659,7 +752,7 @@ addEventListener("popstate", () => {
   // address in the active window.
   if (typeof to !== "number") {
     const url = new URL(location.href);
-    if (!mountOf(url)) return location.reload();
+    if (!openerOf(url)) return location.reload();
     history.replaceState({ entry }, "");
     return setWindows([showBuffer(window, addressOf(url))]);
   }
@@ -685,7 +778,7 @@ document.addEventListener("click", (e) => {
     e.altKey ||
     link.target ||
     link.hasAttribute("download") ||
-    !mountOf(new URL(link.href))
+    !openerOf(new URL(link.href))
   )
     return;
   e.preventDefault();
@@ -704,7 +797,7 @@ function startLayout(start: URL): Layout {
   if (!stored) return oneWindow(addressOf(start));
   // The storage is untrusted: an address that names no buffer shows the overview.
   for (const { id, address } of windows(stored))
-    if (!mountOf(new URL(address, location.href)))
+    if (!openerOf(new URL(address, location.href)))
       stored = replaceWindow(stored, id, (window) => ({
         ...window,
         address: "/",
@@ -717,7 +810,7 @@ function startLayout(start: URL): Layout {
 // a module the exports of another in a cycle only once that one ran.
 queueMicrotask(() => {
   const start = new URL(location.href);
-  if (!mountOf(start))
+  if (!openerOf(start))
     throw new Error(`the frame has no buffer for ${start.pathname}`);
   layout = startLayout(start);
   let stored: string | null = null;
@@ -737,24 +830,43 @@ queueMicrotask(() => {
   // An entry that an older frame or the first load made has no count yet.
   entry = history.state?.entry ?? 0;
   history.replaceState({ entry }, "");
-  // The address of the snapshot is the reload's own (reload.ts).
-  // Older code saved one part for its one buffer, which the active window
-  // takes.
-  // lessismore: tabs that ran an older frame's code at an apply. Revisit
-  // when phase 3 applies. Phase 1's frame saved the part "buffer". The
-  // pages of live's code before the frame saved theirs under the page's
-  // name, in the shapes of today's, and the overview's held only the open
-  // panel, so the upgrade loses it; those two can go at phase 2's apply.
-  render(
-    savedPart<Record<string, unknown>>("buffers") ?? {
-      [active]:
-        savedPart("buffer") ?? savedPart("conversation") ?? savedPart("closed"),
-    },
-  );
+  // The address of the snapshot is the reload's own (reload.ts). Phase 2's
+  // frame saved each window's part under "buffers", by the window's ID, with
+  // what a buffer and its view now keep apart, so that part goes both to the
+  // window and to the buffer that the window shows.
+  // lessismore: tabs that ran phase 2's code at an apply. Revisit when
+  // phase 3 applies.
+  type Parts = Record<string, unknown>;
+  const views = savedPart<Parts>("windows");
+  const phase2 = views ? undefined : savedPart<Parts>("buffers");
+  render({
+    buffers: phase2
+      ? Object.fromEntries(
+          windows(layout).map(({ id, address }) => [
+            bufferOf(address),
+            phase2[id],
+          ]),
+        )
+      : (savedPart<Parts>("buffers") ?? {}),
+    windows: views ?? phase2 ?? {},
+    places: savedPart<Record<string, Place>>("places") ?? {},
+  });
+  // The next reload waits until every view restored its part.
+  void Promise.allSettled(
+    [...shown.values()].map(({ view }) => view.restored),
+  ).then(restored);
   saveOnReload("buffers", () =>
     Object.fromEntries(
-      [...shown].map(([id, { buffer }]) => [id, buffer.snapshot()]),
+      [...opened].map(([name, { buffer }]) => [name, buffer.snapshot()]),
     ),
+  );
+  saveOnReload("windows", () =>
+    Object.fromEntries(
+      [...shown].map(([id, { view }]) => [id, view.snapshot()]),
+    ),
+  );
+  saveOnReload("places", () =>
+    Object.fromEntries([...shown].map(([id, { root }]) => [id, placeOf(root)])),
   );
 
   // The stream of the store. It comes back by itself, and the server then
@@ -771,12 +883,12 @@ queueMicrotask(() => {
       );
       apply(change);
       for (const address of closed) dropClosed(address);
-      for (const { buffer } of shown.values()) buffer.changed?.(change);
+      for (const { buffer } of opened.values()) buffer.changed?.(change);
     },
     state: (up) => {
       store.down = !up;
-      for (const { buffer } of shown.values()) buffer.changed?.();
+      for (const { buffer } of opened.values()) buffer.changed?.();
     },
-    live: () => shown.get(active)?.buffer.live(),
+    live: () => bufferIn(active)?.live(),
   });
 });

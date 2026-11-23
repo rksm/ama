@@ -1,6 +1,6 @@
 // Browser check of the frame's windows (src/page/frame.ts, WINDOWS.org,
 // W2.3) in headless Chrome: the splits, the closes, the balance, a divider's
-// drag, the active window, the layout after a reload, and two copies of one
+// drag, the active window, the layout after a reload, and two windows on one
 // buffer side by side. `just keys` runs it with the other key checks. It
 // runs a session of fake agents of its own (test/fake-session.ts); one of
 // them has a Claude transcript that the check writes.
@@ -22,6 +22,8 @@ import {
   load,
   openStreams,
   press,
+  rootIn,
+  splitWindow,
   startChrome,
   startTestDashboard,
   stopChrome,
@@ -70,14 +72,18 @@ let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 /** The conversation's address. */
 let conversation = "";
+/** The addresses of the conversations of the agents without a transcript. */
+const plain: string[] = [];
 
 beforeAll(async () => {
   await session.start();
   mkdirSync(TRANSCRIPT_DIR, { recursive: true });
   await Bun.write(TRANSCRIPT_FILE, TRANSCRIPT);
   const workspace = await session.workspace("win", "win", "/tmp");
-  await session.agent("one", workspace);
-  await session.agent("two", workspace);
+  for (const name of ["one", "two", "three"])
+    plain.push(
+      `/agents/local/${encodeURIComponent(await session.agent(name, workspace))}`,
+    );
   const chat = await session.agent("chat", workspace, {
     folder: "/tmp",
     continue: sessionId,
@@ -429,7 +435,7 @@ test("a reload brings back the layout, each window's buffer, and the active wind
   );
 });
 
-test("two copies of one conversation keep their own selection and scroll, bind their own references, and leave nothing behind when a window closes", async () => {
+test("two windows on one conversation share its stream, keep their own selection and scroll, bind their own references, and leave nothing behind when a window closes", async () => {
   await cdp("Page.enable");
   const { identifier } = await cdp<{ identifier: string }>(
     "Page.addScriptToEvaluateOnNewDocument",
@@ -447,10 +453,11 @@ test("two copies of one conversation keep their own selection and scroll, bind t
   await waitFor(async () => (await openStreams()) === 2, "two streams");
   const listeners = await js<number>("window.listeners()");
 
-  // C-x 3 in the prompt box: the copy does not take the focus.
+  // C-x 3 in the prompt box: the new window does not take the focus, and
+  // its view opens no stream of its own.
   await press("C-x 3");
   await blocksIn("2");
-  await waitFor(async () => (await openStreams()) === 3, "three streams");
+  expect(await openStreams()).toBe(2);
   expect(await js<boolean>(`document.activeElement === ${box}`)).toBe(true);
   expect(await activeWindow()).toBe("1");
 
@@ -477,7 +484,7 @@ test("two copies of one conversation keep their own selection and scroll, bind t
     "window 1 at the top, and window 2 at the bottom",
   );
 
-  // Each copy's references point into its own root.
+  // Each view's references point into its own root.
   for (const id of ["1", "2"]) {
     expect(
       await js<boolean>(`(() => {
@@ -494,7 +501,7 @@ test("two copies of one conversation keep their own selection and scroll, bind t
   expect(await text("#help")).toContain("Split the window side by side");
   await press("?");
 
-  // Window 2 closes: its stream and its listeners end.
+  // Window 2 closes: its listeners end, and the buffer's stream stays.
   // Into the middle of window 2, on its blocks.
   const at = { x: 1200, y: HEIGHT / 2, button: "left", clickCount: 1 };
   await cdp("Input.dispatchMouseEvent", { ...at, type: "mousePressed" });
@@ -505,6 +512,61 @@ test("two copies of one conversation keep their own selection and scroll, bind t
   expect(await activeWindow()).toBe("1");
   await waitFor(async () => (await openStreams()) === 2, "two streams");
   expect(await js<number>("window.listeners()")).toBe(listeners);
+});
+
+test("a buffer lives while a window shows it, comes back at its place after its last window left it, and two windows on it come back after a reload", async () => {
+  await cdp("Page.enable");
+  const { identifier } = await cdp<{ identifier: string }>(
+    "Page.addScriptToEvaluateOnNewDocument",
+    { source: TRACK },
+  );
+  try {
+    await load(new URL(conversation, base).href);
+    await blocksIn("1");
+  } finally {
+    await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await cdp("Page.disable");
+  }
+  const other = await splitWindow();
+  await blocksIn(other);
+  // The other window takes the keys and selects its first block.
+  await press("C-x o");
+  await press("ESC");
+  await press("M-<");
+  const first = await selectedIn(other);
+
+  // Window 1 goes, and the buffer stays for the other window, with its
+  // stream and its selection.
+  await press("C-x o");
+  await press("C-x 0");
+  expect(await activeWindow()).toBe(other);
+  await waitFor(async () => (await openStreams()) === 2, "two streams");
+  expect(await selectedIn(other)).toEqual(first);
+
+  // The last window leaves the buffer, which ends, and comes back at its
+  // place.
+  await js(`(() => {
+    const link = document.createElement("a");
+    link.href = "/";
+    ${rootIn(other)}.append(link);
+    link.click();
+  })()`);
+  await rowsIn(other);
+  await waitFor(async () => (await openStreams()) === 1, "the frame's stream");
+  await press("C-x <left>");
+  await blocksIn(other);
+  expect(await selectedIn(other)).toEqual(first);
+
+  // Two windows on the buffer come back after a reload.
+  const third = await splitWindow(true);
+  await blocksIn(third);
+  await cdp("Page.reload");
+  await blocksIn(other);
+  await blocksIn(third);
+  expect((await shown()).map((w) => [w.id, w.page])).toEqual([
+    [other, "conversation"],
+    [third, "conversation"],
+  ]);
 });
 
 // ---------------------------------------------------------------------------
@@ -601,6 +663,9 @@ test("the other windows' mode lines go dim, and the echo area follows the active
   await press("ESC");
   await press("C-x 3");
   await blocksIn("2");
+  // The new window's dock reports its height to the echo area at its first
+  // rendered frame, which can come after the blocks show.
+  await nextFrames();
   const background = (id: string) =>
     js<string>(
       `getComputedStyle(${win(id)}.querySelector(".mode-line")).backgroundColor`,
@@ -952,14 +1017,120 @@ test("below 700 px only the active window shows, over all of the frame, and the 
   expect((await shown()).map((w) => w.width)).toEqual([800, 800]);
 });
 
+// ---------------------------------------------------------------------------
+// From a conversation to the overview
+
+/** Shows `address` in window 1, as a link there does. */
+const follow = (address: string) =>
+  js(`(() => {
+    const link = document.createElement("a");
+    link.href = ${JSON.stringify(address)};
+    ${win("1")}.querySelector(".buffer").append(link);
+    link.click();
+  })()`);
+
+/** Opens the conversation in window 1, and moves the keys from its prompt box to its blocks. */
+async function openConversationIn1(): Promise<void> {
+  await follow(conversation);
+  await blocksIn("1");
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC");
+}
+
+test("a window that goes from a conversation to the overview, by q, C-x ←, and Back, selects the agent's row and opens its group", async () => {
+  const header = `${win("1")}.querySelector("#rows tr[data-header]")`;
+  const chatRow = `[...${win("1")}.querySelectorAll("#rows tr[data-key^='agent ']")].find((tr) => tr.textContent.includes("chat"))`;
+  for (const leave of ["q", "C-x <left>", "Back"]) {
+    // The overview selects the workspace's header, and folds the group.
+    await press("M-<");
+    await until(`${header}.classList.contains("selected")`);
+    await press("TAB");
+    await until(`${header}.classList.contains("folded")`);
+    await openConversationIn1();
+    if (leave === "Back") await js("history.back()");
+    else await press(leave);
+    await until(`${win("1")}.querySelector(".buffer.overview")`);
+    await until(
+      `!${header}.classList.contains("folded") && ${chatRow}?.classList.contains("selected")`,
+    );
+    expect(
+      await js<boolean>(`(() => {
+        const box = ${win("1")}.getBoundingClientRect();
+        const row = (${chatRow}).getBoundingClientRect();
+        return row.top >= box.top && row.bottom <= box.bottom;
+      })()`),
+    ).toBe(true);
+  }
+});
+
+test("a window that goes from a conversation to an overview whose filters hide the agent keeps its place, and says so", async () => {
+  await load(new URL("/?search=one", base).href);
+  await until(
+    `${win("1")}?.querySelectorAll("#rows tr[data-key^='agent ']").length === 1`,
+  );
+  // Without a selection, the first key selects the first row.
+  await press("n M->");
+  const place = await selectedIn("1");
+  expect(place[0]).toStartWith("agent ");
+  await openConversationIn1();
+  await press("q");
+  await until(
+    `${win("1")}.querySelector(".buffer.overview #rows tr.selected")`,
+  );
+  await until(
+    `document.getElementById("echo").textContent.includes("The filters hide chat")`,
+  );
+  expect(await selectedIn("1")).toEqual(place);
+});
+
 // The test server answers over HTTP/1.1 on 127.0.0.1, where Chrome opens at
 // most six connections per host, and each event stream holds one: the
-// frame's /api/events and one live stream per conversation that a window
-// shows. Robert's browsers reach the server over HTTP/2 at the tailnet
-// address, without that limit (WINDOWS.org, "Facts"). So the checks keep to
-// at most four conversation windows, five streams, which leave a connection
-// for every other request.
-test("four conversation windows hold five streams and leave a connection for other requests", async () => {
+// frame's /api/events and one live stream per conversation buffer, which
+// all windows on it share. Robert's browsers reach the server over HTTP/2 at
+// the tailnet address, without that limit (WINDOWS.org, "Facts"). So the
+// checks keep to at most four conversations, five streams, which leave a
+// connection for every other request.
+test("four windows on four conversations hold five streams, and leave a connection for other requests", async () => {
+  await cdp("Page.enable");
+  const { identifier } = await cdp<{ identifier: string }>(
+    "Page.addScriptToEvaluateOnNewDocument",
+    { source: TRACK },
+  );
+  try {
+    await load(new URL(conversation, base).href);
+    await blocksIn("1");
+  } finally {
+    await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await cdp("Page.disable");
+  }
+  await press("ESC");
+  // Each new window follows a link to another conversation.
+  for (const [i, address] of plain.entries()) {
+    const id = String(i + 2);
+    await press("C-x 3");
+    await blocksIn(id);
+    await js(`(() => {
+      const link = document.createElement("a");
+      link.href = ${JSON.stringify(address)};
+      ${win(id)}.querySelector(".buffer").append(link);
+      link.click();
+    })()`);
+    await waitFor(
+      async () => (await openStreams()) === i + 3,
+      `${i + 3} streams`,
+    );
+  }
+  expect(
+    await js<number>(`fetch("/api/agents").then((res) => res.status)`),
+  ).toBe(200);
+  const at = { x: WIDTH - 100, y: HEIGHT / 2, button: "left", clickCount: 1 };
+  await cdp("Input.dispatchMouseEvent", { ...at, type: "mousePressed" });
+  await cdp("Input.dispatchMouseEvent", { ...at, type: "mouseReleased" });
+  // Each split put its new window next to window 1, so window 2 is last.
+  expect(await activeWindow()).toBe("2");
+});
+
+test("four windows on one conversation hold one stream of it, and leave connections for other requests", async () => {
   await cdp("Page.enable");
   const { identifier } = await cdp<{ identifier: string }>(
     "Page.addScriptToEvaluateOnNewDocument",
@@ -977,7 +1148,7 @@ test("four conversation windows hold five streams and leave a connection for oth
     await press("C-x 3");
     await blocksIn(id);
   }
-  await waitFor(async () => (await openStreams()) === 5, "five streams");
+  expect(await openStreams()).toBe(2);
   // A request still gets through, and so do the keys of another window.
   expect(
     await js<number>(`fetch("/api/agents").then((res) => res.status)`),

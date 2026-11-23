@@ -23,9 +23,9 @@ emacs -Q --batch WINDOWS.org --eval '(progn (org-mode) (org-update-statistics-co
 
 * Where it stands
 
-Planned on 2026-11-22. The side panel, which docked one conversation page in an iframe, is gone from the live app (b20c6e6). Phase 1 runs on the branch ~windows~, in the worktree =../all-my-agents.windows=. Nothing of this plan is live yet.
+Planned on 2026-11-22. The side panel, which docked one conversation page in an iframe, went from the live app first (b20c6e6). The branch ~windows~, in the worktree =../all-my-agents.windows=, holds every phase's full history.
 
-Phase 1 is live since 2026-11-23, as the squashed commit 61f5d46 on ~live~ (see [[*Decisions]], "Squashed applies"). Phase 2 is complete on the branch ~w2-frame~ and in its review; it goes live the same way. Phase 3's design is done (=docs/windows/shared-buffers.org=), and its other steps wait for phase 2.
+Phase 1 is live since 2026-11-23, as the squashed commit 61f5d46, and phase 2 since the same day, as bed4b30 (see [[*Decisions]], "Squashed applies"). Phase 3's steps W3.1 to W3.7 are done on the branch ~windows~, which holds all three phases' full history: every page opens one buffer per tab, with a view per window. Phase 3 also carries Robert's requests of 2026-11-23: a narrower conversation top bar, ~t s~ versus ~C-u t s~, the config section ~conversation~ with ~focus-prompt~, ~key-hints~, and the overview's selection of the agent that a window comes from. W3.8 runs: the review-and-fix loop, then the squashed apply with the rewrite of Robert's config.
 
 * Goal
 
@@ -85,6 +85,8 @@ Robert made these on 2026-11-22, in five question rounds, and confirmed the summ
 | Phases | Three. Phase 1 brings one document with one window, phase 2 the windows and the buffer menu, and phase 3 shared buffers. |
 | Delivery | Each phase on the branch ~windows~ until it is whole. Then a review-and-fix loop, and an apply. |
 | Squashed applies | On 2026-11-23 Robert chose that a phase goes live as one commit on ~live~ with the phase's final tree, built with ~git commit-tree~, since ~ama live apply~ rebases onto ~live~ and cannot replay a history with merges, and ~ama live undo~ cannot revert merges. The detailed history stays on the phase's branch, whose head the commit names. Build the tree from a branch that has merged the newest ~live~, and check that ~live~ did not move before the apply: a squash with an older tree undoes ~live~'s newer commits. A later phase's branch merges the phase's branch normally, then records the squash commit with ~git merge -s ours~, then merges the rest of ~live~. |
+| Phase 3's open questions | On 2026-11-23 Robert answered four of the design's questions (=docs/windows/shared-buffers.org=): a split's new window starts without the old window's open agent panel or block editor; the block editor stays per window, and the other window shows the old text until the edit is saved; each overview window may show its own agent panel; a buffer's notice shows in every window on the buffer. Phase 2 settled the others: a window's lists keep each buffer's full address, a menu pick keeps a buffer's arguments, and a place keeps its first block in view and whether the page followed its bottom. |
+| Conversation settings | On 2026-11-23 Robert asked for a setting that turns off the prompt box's focus when a conversation opens, and for a top-level section ~conversation~ in config.yaml. He chose: ~conversation~ holds ~max-width~ (was ~max-width.conversation~), ~column~ (was ~conversation-column~), ~prompt-min-height~ and ~prompt-max-height~ (they size the overview's agent panel too), ~block-viewer~, and the new ~focus-prompt~ (default ~true~); ~max-width~ keeps only ~overview~. No compatibility code: the orchestrator rewrites his config at phase 3's apply, checked with the new code first. |
 | Workers | Claude Code workers with ~opus~ at effort ~high~, started with the skill ~spawn~. The orchestrator merges their branches into ~windows~ and keeps this file. |
 
 ** Keys
@@ -162,7 +164,7 @@ Phase 2 keeps the layout as a tree. An inner node splits its box in one directio
 
 ** Shared buffers
 
-Phase 3 splits each page module into a buffer's state and its views. A page module opens a buffer once per tab and address: a closure that holds the state and does no DOM work. Each window calls the buffer's ~view(root, signal, start)~, a closure inside the buffer, which builds the DOM, keeps the selection and the scroll, and renders from the buffer's state. The buffer lives while a window shows it. =docs/windows/shared-buffers.org= holds the design: what each page keeps per buffer and per view, the frame's interface, how a change reaches every view, and its open questions.
+Phase 3 splits each page module into a buffer's state and its views. A page module opens a buffer once per tab and address: a closure that holds the state and does no DOM work. Each window calls the buffer's ~view(root, signal, start)~, a closure inside the buffer, which builds the DOM, keeps the selection and the scroll, and renders from the buffer's state. The buffer lives while a window shows it. =docs/windows/shared-buffers.org= holds the design: what each page keeps per buffer and per view, how a change reaches every view, and its open questions, which Robert answered. The code's interface is the one in =frame.ts='s header comment: ~Open~ returns a ~BufferHandle~ with ~title()~, ~view(root, signal, start)~, ~live()~, ~snapshot()~, ~changed?()~, and ~activated?()~; a view returns ~{ snapshot, restored }~; the place stays with ~registerKeys~; the frame saves the reload parts ~buffers~ by name, ~windows~ by window, and ~places~ by window.
 
 * Facts
 
@@ -234,6 +236,22 @@ An inventory of what each page assumes about owning the document, as of 5684d3c 
 
 - Chrome passes a history entry's state through ~location.reload()~, so a count kept in it lets Back after a reload step the right window (W2.5, 2026-11-23).
 - Emacs's ~org-table-align~ over =BRIEF.org= rewrites about 430 lines of tables that were never aligned, so edit its table rows by hand (W2.5, 2026-11-23).
+
+- A rebase or a checkout in a worktree while ~just keys~ runs makes Bun's dev server load half-written page modules and spoils the run, so a worktree stays still during a browser check (W3.7, 2026-11-23).
+- Radio buttons of one name in two separate forms are separate groups, so two question forms of one question in one document keep their picks apart (W3.7, Chrome 155, 2026-11-23).
+
+- A ~<details>~ fires ~toggle~ in a task of its own after a click, so a render in an animation frame between the two can undo the click if it sets folds from state on every pass. A render changes folds only after their state changed (W3.5, 2026-11-23).
+
+- ~git rebase -x~, ~git bisect run~, and git hooks set ~GIT_DIR~ for their command. Tests that run git on a scratch repo then reach the real repo: ~git init --bare~ set ~core.bare = true~ in the shared config (W3.3, 2026-11-23). Since d11eaef a preload removes those variables for every test; check commits from a plain shell anyway.
+- A view that calls ~setAddress(root, …)~ on each redraw keeps every window's address on the buffer's arguments, with no new frame interface (W3.3, 2026-11-23).
+
+- A conversation page reads at least 1 MB from the end of its transcript (~WINDOW_BYTES~ in =src/conversation/read.ts=), so a check that needs older pages pads its lines (W3.6, 2026-11-23).
+- When a test times out, Bun does not wait for it: a ~waitFor~ loop in it keeps running and pressing keys, and its ~finally~ does not run. A helper that presses keys stops after a fixed number of tries (W3.4, 2026-11-23).
+
+- The section ~conversation~ of config.yaml and the switches ~focus-prompt~ and ~key-hints~ came with phase 3, on Robert's word (9ecf8f9, 5be8888, c27b5a4, merged with 1ef67cb). ~key-hints: false~ sets ~data-hide-key-hints~ on the document's root, and one rule hides every ~kbd~ and the hint line inside the windows; the palette, the help, the echo area, and the menus hang from =<body>= and keep their keys (2026-11-23).
+
+- The conversation's mode line fits one line by ten steps in a list (~FIT_STEPS~), which ~fitBar~ walks in order until the bar holds one line: the context's counts, its word, its gauge, the folder's path (~machine:…/last-dir~), the workspace, the model's effort, the model's short name (~shortModel~), the labels, the status's agent state, and an ellipsis on the name; with all ten it takes two lines, with nothing shortened. The back link shows only ◀, and a click on the folder copies it (w d). ~t s~ changes one conversation, and ~C-u t s~ every one and the default (15e8c0a to f112205, 923c5bd, 8727e5c, merged with 17f35ee, 2026-11-23).
+- ~fitBar~ runs in the animation frame after a resize, not inside the ~ResizeObserver~'s callback: inside it, Chrome logged "ResizeObserver loop completed with undelivered notifications" and dropped another observer's notification (2026-11-23).
 
 ** Not checked yet
 
@@ -328,7 +346,7 @@ The pages become buffers of one frame with one window. What Robert sees barely c
 - [X] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
 - [X] A review-and-fix loop over phase 1's diff, then the apply.
 
-** TODO Phase 2: windows and buffers [6/7]
+** DONE Phase 2: windows and buffers [7/7]
 
 W2.1 and W2.2 hold the logic without the DOM, so they run beside phase 1. W2.4, W2.5, and W2.6 run side by side once W2.3 is done.
 
@@ -387,61 +405,62 @@ W2.1 and W2.2 hold the logic without the DOM, so they run beside phase 1. W2.4, 
 - [X] Find out which address each of Robert's browsers uses, and whether it gets HTTP/2. Both use the tailnet address, which answers over HTTP/2 (see [[*Facts]]).
 - [X] The test servers answer over HTTP/1.1 on 127.0.0.1, with six connections per host. Make the browser checks with many windows work there, or keep them below that limit, and say which in a comment.
 
-*** DOING W2.7 The end of phase 2 [0/3]
+*** DONE W2.7 The end of phase 2 [3/3]
 - Needs: W2.4, W2.5, W2.6
-- Who: the orchestrator, with the review workers review-p2-r1 and r2 and the worker w2-frame for the fixes and merges
-- Result: so far: review round 1 (=/tmp/ama-windows-review/phase2-round1.org=) found 1 Blocking, 5 Medium, and 8 Low; the Blocking one was Robert's ~rename-tab: [C-x t]~, now ~C-x t r~ in his config on his word; the rest fixed in d7a6b30 to 3dc7a2b. Round 2 found 4 Medium and 4 Low, fixed in ae94206 to 1ff3bbc. ~w2-frame~ merged phase 1's final code (113676b), recorded the squash 61f5d46 with ~-s ours~ (2640970), and merges the newest ~live~.
-- [ ] =BRIEF.org= (the keys, a section on windows and buffers) and =AGENTS.md= are up to date.
-- [ ] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass, and new browser checks cover the window and buffer commands.
-- [ ] A review-and-fix loop over phase 2's diff, then the apply.
+- Who: the orchestrator, with the review workers review-p2-r1 to r4 and the worker w2-frame for the fixes and merges
+- Result: review round 1 (=/tmp/ama-windows-review/phase2-round1.org=) found 1 Blocking, 5 Medium, and 8 Low; the Blocking one was Robert's ~rename-tab: [C-x t]~, now ~C-x t r~ in his config on his word; the rest fixed in d7a6b30 to 3dc7a2b. Round 2 found 4 Medium and 4 Low, fixed in ae94206 to 1ff3bbc. ~w2-frame~ merged phase 1's final code (113676b), recorded the squash 61f5d46 with ~-s ours~ (2640970), and merged ~live~ (b3cc367). Round 3 found 1 Medium and 2 Low, fixed in b08336b to a4c607e. Round 4 found 1 Low, an overlay scrollbar's drag that does not stop the follow of the bottom, named as a limit in 21df2ff. The last full run passed ~just keys~ (215), ~just smoke~ (10), and ~just test~ (947). Phase 2 went live on 2026-11-23 as one squashed commit, bed4b30, with the tree of ~w2-frame~ at 21df2ff; 68 runners took the new logic, and Robert's two open tabs reloaded into it by themselves.
+- [X] =BRIEF.org= (the keys, a section on windows and buffers) and =AGENTS.md= are up to date.
+- [X] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass, and new browser checks cover the window and buffer commands.
+- [X] A review-and-fix loop over phase 2's diff, then the apply.
 
-** TODO Phase 3: shared buffers [1/8]
+** TODO Phase 3: shared buffers [7/8]
 
 *** DONE W3.1 The design of shared buffers [1/1]
 - Needs: phase 1. It ran beside phase 2.
 - Who: Claude worker w3-design (opus, high), 2026-11-23, on the branch ~w3-design~
-- Result: 35147ba, merged into ~windows~. The design is =docs/windows/shared-buffers.org=. It names nine open questions, among them whether a split's new window gets an open agent panel or block editor, whether two overview windows may show panels on different agents, and whether one notice per buffer is right. Ask Robert before W3.2.
+- Result: 35147ba, merged into ~windows~. The design is =docs/windows/shared-buffers.org=. Robert answered its open questions on 2026-11-23 (see [[*Decisions]]).
 - [X] Write the split of each page module into state and views into [[*Shared buffers]], and break W3.2 into steps.
 
-*** TODO W3.2 The frame keeps buffers by address [0/1]
+*** DONE W3.2 The frame keeps buffers by address [1/1]
 - Needs: phase 2 (W2.3, W2.5)
-- Who:
-- Result:
-- [ ] The frame maps each address to its buffer and the buffer's views by window, and ends a buffer with its last view. A stand-in keeps the three pages working as copies until their steps. ~registerKeys~ takes and gives the place, unless W2.5 did. A test helper splits a window.
+- Who: Claude worker w3-frame (opus, high), 2026-11-23, on the branch ~w3-frame~
+- Result: 2134ae5, a7933cd, and 068cbd1, merged into ~windows~ by fast-forward. =frame.ts= keeps each buffer by name (~opened~) and each window's view (~shown~); a buffer ends with its last view, which saves its place. The interface is ~Open(address, signal, saved) → BufferHandle~ with ~title()~, ~view(root, signal, start)~, ~live()~, ~snapshot()~, ~changed?()~, and ~activated?()~; ~ViewStart~ is ~{ address, place, saved }~, and a view returns ~{ snapshot, restored }~. The place stays with ~registerKeys~ (~KeyPage.place~, ~placeOf(root)~), so no ~View.place()~. The stand-in ~copies(mount)~ runs each page as copies until its step. The reload snapshot has ~buffers~ by name and ~windows~ by window ID, and the frame ends the reload's hold after every view restored. =test/browser.ts= has ~splitWindow~ and ~rootIn~. ~just check~, ~just test~ (947), ~just keys~ (215), and ~just smoke~ (10) passed. The names ~BufferHandle~ and ~ViewHandle~ avoid Bun's global ~Buffer~.
+- [X] The frame maps each address to its buffer and the buffer's views by window, and ends a buffer with its last view. A stand-in keeps the three pages working as copies until their steps. ~registerKeys~ takes and gives the place, unless W2.5 did. A test helper splits a window.
 
-*** TODO W3.3 The Recently closed page shares its buffer [0/1]
+*** DONE W3.3 The Recently closed page shares its buffer [1/1]
 - Needs: W3.2. It runs beside W3.4, W3.5, and W3.7.
-- Who:
-- Result:
-- [ ] =closed.ts= opens a buffer with views, as the design says. It is the template for the other pages.
+- Who: Claude worker w3-closed (opus, high), 2026-11-23, on the branch ~w3-closed~
+- Result: 8e78035 to b0735ca, d11eaef, and the merge c2c1999, merged into ~windows~ by fast-forward. =closed.ts= exports ~openClosed~: the buffer holds the filters, the loaded and forgotten entries, the requests that run, and the notice; its functions change state and call ~update()~, which redraws every view; each view holds its DOM, selection, scroll, keys, search box, and menus, and writes the buffer's filters into its own window's address. A new check with two windows shows a search, a Forget, older entries, and a summary in both, with one fetch per change. ~just check~, ~just test~ (947), and ~just keys~ (218) passed. While checking commits with ~git rebase -x~, the worker ran the tests with git's ~GIT_DIR~ set, and the scratch-repo tests of =src/live/= set ~core.bare = true~ in the shared =.git/config=; it restored that, the orchestrator checked the repo (refs unchanged, nothing pushed, ~git fsck~ clean), and d11eaef makes every test run without the variables that point git at a repo, through a preload in =bunfig.toml=. Open: =runScript= (=src/conversation/read.ts=) spawns without ~env~ and still sees such a variable, read-only.
+- [X] =closed.ts= opens a buffer with views, as the design says. It is the template for the other pages.
 
-*** TODO W3.4 The overview shares its buffer [0/1]
+*** DONE W3.4 The overview shares its buffer [1/1]
 - Needs: W3.2. It runs beside W3.3, W3.5, and W3.7.
-- Who:
-- Result:
-- [ ] =main.ts= opens a buffer with views. The agent panel stays per view.
+- Who: Claude worker w3-overview (opus, high), 2026-11-23, on the branch ~w3-overview~
+- Result: 7f39852, the merge 1f51e92, 7c449ab, 4dd256d, and the merge 146ebb2, merged into ~windows~. =main.ts= exports ~openOverview~: the filters, collapsed groups, compact switch, and the other view settings are the buffer's (one overview per tab); each view keeps its DOM, selected row, scroll, keys, menus, and agent panel, and a split's new window starts without an open panel. As the last page to move, its merge deleted ~copies~, ~Mount~, and ~Mounted~ from =frame.ts=. A new check with two overview windows shows a filter and a fold in both, each with its own row and panel. ~just check~, ~just test~ (947), ~just keys~ (224), and ~just smoke~ (10) passed.
+- [X] =main.ts= opens a buffer with views. The agent panel stays per view.
 
-*** TODO W3.5 The conversation writes state, not the DOM [0/1]
+*** DONE W3.5 The conversation writes state, not the DOM [1/1]
 - Needs: W2.3 and W2.4, not W3.2. It runs beside W3.3, W3.4, and W3.7.
-- Who:
-- Result:
-- [ ] Inside today's single mount, the conversation's state functions write state only: a run's and the task list's folds become sets of keys, the notice becomes state, ~renderSent~ gets a cache, and one ~update(hint)~ renders. A refactor without a change that Robert sees.
+- Who: Claude worker w3-conv-state (opus, high), 2026-11-23, on the branch ~w3-conv-state~
+- Result: 06fbc07, d03ec64, the merge 39b6074, and c03d5d5, merged into ~windows~ by fast-forward. A run's fold is a set of keys of its items (~run <key>~, ~rewind <key>~), and the task panel's folds are sets of keys too; the renders open and close the existing ~<details>~ only after a set changed, so a live render between a click and its ~toggle~ event cannot undo the click. One ~update(hint)~ renders: no hint at once, ~"live"~ at the next frame, ~"page"~ for a new first page, ~"older"~ keeping the distance from the bottom. Each part redraws only what changed since its last pass. The new-below marker shows when the newest entry's offset grows past the last render's. ~just check~, ~just test~ (947), ~just keys~ (217), and ~just smoke~ (10) passed. The per-view state for W3.6: ~nodes~, ~runs~, ~runCount~, ~folds~, the ~rendered*~ caches, ~shownOutputs~, ~streamedText~, ~shownSession~, ~shownLastAt~, ~updateQueued~, ~startPlace~.
+- [X] Inside today's single mount, the conversation's state functions write state only: a run's and the task list's folds become sets of keys, the notice becomes state, ~renderSent~ gets a cache, and one ~update(hint)~ renders. A refactor without a change that Robert sees.
 
-*** TODO W3.6 The conversation shares its buffer [0/1]
+*** DONE W3.6 The conversation shares its buffer [1/1]
 - Needs: W3.2, W3.5
-- Who:
-- Result:
-- [ ] =conversation.ts= opens a buffer with views. Scroll anchoring, the follow of the bottom, the distance from the bottom while older entries load, and the restore after a reload work per view while another window changes the state. The riskiest step.
+- Who: Claude worker w3-conv-state (opus, high), 2026-11-23, on the branch ~w3-conv-state~
+- Result: 99e983c, b351961, 01da631, and the merge 52a544c, merged into ~windows~ by fast-forward. ~openConversation~ holds one live stream, the entries and older pages, the agent, the folds as sets of keys, the notice, the sent marks, the streamed reply, and the read mark, which counts when any of its views is in the active window. Each view (~mountView~, inside the buffer) keeps its DOM, selection, scroll, follow of the bottom, keys, prompt panel, block editor, rewind dialog, and subagents popover, and changes buffer state only through buffer functions. A view that mounts after the first page starts at its place. The block editor's text editor is destroyed when a new session drops it. =test/keys-shared.ts= checks two windows on one conversation: one stream, entries and folds in both, older pages, an edit that leaves the other window's text, and a window that closes. ~just check~, ~just test~ (947), ~just keys~ (222), and ~just smoke~ (10) passed. Four windows on one conversation hold one live stream, so the limit of HTTP/1.1 counts conversations. Open: an edit's save and the streamed reply did not run with two windows.
+- [X] =conversation.ts= opens a buffer with views. Scroll anchoring, the follow of the bottom, the distance from the bottom while older entries load, and the restore after a reload work per view while another window changes the state. The riskiest step.
 
-*** TODO W3.7 Panels of one agent share the rest of their state [0/1]
+*** DONE W3.7 Panels of one agent share the rest of their state [1/1]
 - Needs: phase 2
-- Who:
-- Result:
-- [ ] Two panels of one agent also share the turn, the last sent prompt, and the question form's answers (=agent-panel.ts=). Also an open ~$EDITOR~ edit: today a panel that mounts again does not know that an edit is open, and the edit's text replaces a newer draft when the editor closes (phase 1's review, L5).
+- Who: Claude worker w3-panels (opus, high), 2026-11-23, on the branch ~w3-panels~
+- Result: a703115, 50359c9, and e0abe15, merged into ~windows~ with c5bf6de. Two panels of one agent also share an open ~$EDITOR~ edit (phase 1's review L5: every panel stays read-only while it is open, one edit per agent), the question form's answers and whether they were sent (one answer reaches the agent), and the pastes still being stored. A panel that ends no longer marks its queued prompts as not reached. Per window stay the cursor, the selection, the completion list, the snippet fields, the Copilot suggestion, the result line, and a recommended reply on its way. ~just check~, ~just test~ (947), and ~just keys~ (217) passed. Open: another tab knows nothing of an open edit (a lessismore comment); the result line shows only in the window that acted.
+- [X] Two panels of one agent also share what they still keep apart (=agent-panel.ts=). Since =live='s c1b0f6f the panel keeps no copy of the turn; check what is left, such as the question form's answers. Also an open ~$EDITOR~ edit: today a panel that mounts again does not know that an edit is open, and the edit's text replaces a newer draft when the editor closes (phase 1's review, L5).
 
-*** TODO W3.8 The end of phase 3 [0/2]
+*** TODO W3.8 The end of phase 3 [0/3]
 - Needs: W3.3, W3.4, W3.6, W3.7
 - Who:
 - Result:
 - [ ] Docs and every check, as in W2.7.
+- [ ] At the apply, rewrite Robert's config (=~/configs/all-my-agents/config.linux.yaml=) for the section ~conversation~, checked with the new code's ~parseConfig~ first, and check that the running server loads it. The target, which the worker conv-config tested on a copy: ~max-width~ keeps ~overview: 1600~, and a section ~conversation~ after it holds ~max-width: 1400~, ~column~ with ~width: 920~ and ~margin: 124~, ~prompt-min-height: 5~, ~prompt-max-height: 50~, and his ~block-viewer: "emacsclient -n"~ with its comment; the old keys ~max-width.conversation~, ~conversation-column~, ~prompt-min-height~, ~prompt-max-height~, and ~block-viewer~ go. The order: keep a copy of the old file; check the rewritten file with the new code's ~parseConfig~; put it in place right before ~ama live apply~ (on a refused reload, the running old server keeps its last good config and shows the error; ~watchConfig~ in =src/server/config.ts=); after the apply, check that the new server loads it without an error. If the apply fails or rolls back, put the old file back at once: a server that starts on a file it refuses runs on the defaults.
 - [ ] A review-and-fix loop over phase 3's diff, then the apply.

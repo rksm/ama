@@ -17,6 +17,7 @@ import {
   parseFilters,
   readSort,
   shortFolder,
+  shortModel,
   shortSession,
   stateLabel,
   statusOf,
@@ -792,4 +793,13 @@ test('a label name is lowercase, short, and not the filter\'s "none"', () => {
     const { filters, errors } = parseFilters(new URLSearchParams(query));
     expect([query, errors.length, filters.labels]).toEqual([query, 1, []]);
   }
+});
+
+test("shortModel drops a model's provider, its date, and the word of its vendor", () => {
+  expect(shortModel("claude-opus-5-5")).toBe("opus-5-5");
+  expect(shortModel("claude-opus-4-5-20251101")).toBe("opus-4-5");
+  expect(shortModel("anthropic/claude-sonnet-4-5")).toBe("sonnet-4-5");
+  expect(shortModel("gpt-5.1-codex-max")).toBe("5.1-codex-max");
+  expect(shortModel("gpt-5")).toBe("gpt-5");
+  expect(shortModel("o3")).toBe("o3");
 });

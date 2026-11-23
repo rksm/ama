@@ -208,13 +208,15 @@ async function connect(url: string) {
   socket = ws;
 }
 
+/** Sends a command to the page, or to the tab of `session` (openTab). */
 export function cdp<T = unknown>(
   method: string,
   params: object = {},
+  session = page,
 ): Promise<T> {
   if (!socket) throw new Error("Chrome is not connected");
   const id = ++lastId;
-  socket.send(JSON.stringify({ id, method, params, sessionId: page }));
+  socket.send(JSON.stringify({ id, method, params, sessionId: session }));
   return new Promise((resolve, reject) => {
     replies.set(id, ({ result, error }) =>
       error
@@ -224,16 +226,19 @@ export function cdp<T = unknown>(
   });
 }
 
-/** Evaluates an expression in the page and returns its value. It awaits a promise. */
-export async function js<T>(expression: string): Promise<T> {
+/**
+ * Evaluates an expression in the page, or in the tab of `session` (openTab),
+ * and returns its value. It awaits a promise.
+ */
+export async function js<T>(expression: string, session = page): Promise<T> {
   const { result, exceptionDetails } = await cdp<{
     result: { value: T };
     exceptionDetails?: { text: string; exception?: { description?: string } };
-  }>("Runtime.evaluate", {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  });
+  }>(
+    "Runtime.evaluate",
+    { expression, returnByValue: true, awaitPromise: true },
+    session,
+  );
   if (exceptionDetails) {
     throw new Error(
       exceptionDetails.exception?.description ?? exceptionDetails.text,
@@ -244,6 +249,30 @@ export async function js<T>(expression: string): Promise<T> {
 
 /** The element that the page scrolls in, the root of the first window's buffer, in place of the document (src/page/frame.ts). */
 export const SCROLLER = `document.querySelector(".buffer")`;
+
+/** The root of the buffer's view in the window `id` (src/page/frame.ts), as a JS expression. */
+export const rootIn = (id: string) =>
+  `document.querySelector('.window[data-window="${id}"] > .buffer')`;
+
+/**
+ * Splits the active window with C-x 3, or with `below` with C-x 2, and
+ * returns the new window's ID once its view's root shows. The old window
+ * stays active.
+ */
+export async function splitWindow(below = false): Promise<string> {
+  const ids = () =>
+    js<string[]>(
+      `[...document.querySelectorAll(".windows > .window")].map((w) => w.dataset.window)`,
+    );
+  const before = await ids();
+  await press(below ? "C-x 2" : "C-x 3");
+  let added: string | undefined;
+  await waitFor(async () => {
+    added = (await ids()).find((id) => !before.includes(id));
+    return !!added && (await js<boolean>(`!!${rootIn(added)}`));
+  }, "the new window");
+  return added ?? "";
+}
 
 /** Whether the page fits its window's width, and the document does not scroll at all. */
 export const FITS = `(() => {
@@ -294,6 +323,24 @@ export const openStreams = () =>
   js<number>(
     "[...window.streams].filter((s) => s.readyState !== EventSource.CLOSED).length",
   );
+
+/**
+ * Opens `url` in a second tab of the browser, with the page's storage, and
+ * returns its session for `js`, and its close.
+ */
+export async function openTab(url: string) {
+  const { targetId } = await cdp<{ targetId: string }>("Target.createTarget", {
+    url,
+  });
+  const { sessionId } = await cdp<{ sessionId: string }>(
+    "Target.attachToTarget",
+    { targetId, flatten: true },
+  );
+  return {
+    session: sessionId,
+    close: () => cdp("Target.closeTarget", { targetId }),
+  };
+}
 
 /** Waits until an expression in the page is true. */
 export const until = (expression: string) =>

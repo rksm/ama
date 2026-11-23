@@ -500,12 +500,9 @@ test("an agent that closes while no window shows it leaves the windows' lists", 
   await showing("1", address);
   await press("C-x <left>");
   await showing("1", "/");
-  // Close it on the overview, while its buffer is only the next one.
-  await until(`!!${row}`);
-  await waitFor(async () => {
-    await press("n");
-    return js<boolean>(`${row}?.classList.contains("selected") ?? false`);
-  }, "the agent's row");
+  // Close it on the overview, while its buffer is only the next one. The
+  // overview selected its row, since the window came from its conversation.
+  await until(`${row}?.classList.contains("selected")`);
   await press("k");
   await until(`document.getElementById("close-dialog").open`);
   await press("y");

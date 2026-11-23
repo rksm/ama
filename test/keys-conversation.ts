@@ -623,7 +623,7 @@ test("g and the summary's time ask for a new summary, also without new activity,
   );
 });
 
-test("t s hides the header line on every conversation page, and the name's menu shows it again with the view's other toggles", async () => {
+test("t s hides the header line of this conversation only, which a plain reload shows again, and the name's menu shows it again with the view's other toggles", async () => {
   const shows = () =>
     js<boolean>(`!document.getElementById("header-line").hidden`);
   const headHeight = () =>
@@ -632,7 +632,7 @@ test("t s hides the header line on every conversation page, and the name's menu 
   await press("t s");
   expect(await shows()).toBe(false);
   expect(await headHeight()).toBeLessThan(tall - 20);
-  // The choice holds over a reload, for every conversation page.
+  // t s keeps no default, so a plain reload shows the header line again.
   await js("window.beforeReload = true");
   await cdp("Page.reload");
   await waitFor(
@@ -641,8 +641,10 @@ test("t s hides the header line on every conversation page, and the name's menu 
     "the reload",
   );
   await waitFor(async () => (await blocks()).length >= 6, "the blocks");
-  expect(await shows()).toBe(false);
+  expect(await shows()).toBe(true);
   await leavePromptBox();
+  await press("t s");
+  expect(await shows()).toBe(false);
   // The view's toggles are in the name's menu, with a check mark while on.
   const shown = (await blocks()).length;
   await pickFromName("Show context");
@@ -706,17 +708,30 @@ async function expectViewStill(): Promise<void> {
     mobile: false,
   });
   try {
-    // Robert reads a little above the bottom, so the page does not follow it.
-    await js(
-      `${SCROLLER}.scrollTop = ${SCROLLER}.scrollHeight - ${SCROLLER}.clientHeight - 100`,
+    // The page settles at its new size before Robert scrolls.
+    await nextFrames();
+    await nextFrames();
+    // Robert reads a little above the bottom with the wheel, which stops the
+    // follow of the bottom. A scroll from a script would not stop it.
+    const aboveBottom = () =>
+      js<number>(
+        `${SCROLLER}.scrollHeight - ${SCROLLER}.clientHeight - ${SCROLLER}.scrollTop`,
+      );
+    await wheel(-100);
+    await waitFor(
+      async () => (await aboveBottom()) > 40,
+      "the view above the bottom",
     );
     await nextFrames();
-    const tops = () =>
+    /** The first block's top and height, and the last block's top, in the window. */
+    const measure = () =>
       js<number[]>(`(() => {
         const blocks = document.querySelectorAll("#entries > [data-key]");
-        return [blocks[0], blocks[blocks.length - 1]].map((b) => b.getBoundingClientRect().top - ${SCROLLER}.getBoundingClientRect().top);
+        const top = ${SCROLLER}.getBoundingClientRect().top;
+        const first = blocks[0].getBoundingClientRect();
+        return [first.top - top, first.height, blocks[blocks.length - 1].getBoundingClientRect().top - top];
       })()`);
-    const [first = 0, last = 0] = await tops();
+    const [first = 0, height = 0, last = 0] = await measure();
     expect(first).toBeLessThan(0);
     // The first block grows, as when its images load. Chrome's scroll
     // anchoring keeps the last one in place.
@@ -724,7 +739,10 @@ async function expectViewStill(): Promise<void> {
       `document.querySelector("#entries > [data-key]").style.paddingBottom = "500px"`,
     );
     await nextFrames();
-    expect((await tops())[1]).toBe(last);
+    const [, grown = 0, moved = 0] = await measure();
+    expect(grown).toBeGreaterThan(height);
+    expect(moved).toBe(last);
+    expect(await aboveBottom()).toBeGreaterThan(40);
   } finally {
     await js(
       `document.querySelector("#entries > [data-key]").style.paddingBottom = ""`,
@@ -780,6 +798,141 @@ test("RET goes to the prompt box, C-c C-c sends, and ESC leaves the box", async 
   await press("C-x h");
   await press("C-w");
   await press("ESC");
+});
+
+test("with config.yaml's key-hints false, the page hides its keys and the line under the prompt box, and the palette, the help, and the menus keep theirs", async () => {
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  /** How many kbd elements in the selector show, of how many. */
+  const shownKeys = (selector: string) =>
+    js<[number, number]>(`(() => {
+      const keys = [...document.querySelectorAll(${JSON.stringify(`${selector} kbd`)})];
+      return [keys.filter((k) => k.getClientRects().length).length, keys.length];
+    })()`);
+  const hintsShow = () =>
+    js<boolean>(
+      `document.querySelector("#dock .hints").getClientRects().length > 0`,
+    );
+  /** The room under the agent panel, at the dock's bottom. */
+  const roomBelow = () =>
+    js<number>(`(() => {
+      const panel = document.getElementById("dock-line").nextElementSibling;
+      return document.getElementById("dock").getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+    })()`);
+  /** Opens the palette, the help, and the name's menu, and says how many of their keys show. */
+  const keptKeys = async () => {
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    const palette = await shownKeys("#palette");
+    await press("C-g");
+    await press("?");
+    const help = await shownKeys("#help");
+    await press("ESC");
+    await js(`document.getElementById("name").click()`);
+    await until(`document.querySelector(".menu kbd") !== null`);
+    const menu = await shownKeys(".menu");
+    await press("ESC");
+    return [palette, help, menu].map(
+      ([shown, all]) => shown > 0 && shown === all,
+    );
+  };
+
+  // key-hints true, the default: the line under the box and the buttons' keys show.
+  expect(await hintsShow()).toBe(true);
+  expect(await text("#dock .hints .keys")).toBe(
+    "RET send C-j newline C-c C-r reply M-r history",
+  );
+  const [shown, all] = await shownKeys(".window");
+  expect(shown).toBeGreaterThan(0);
+  const roomWithHints = await roomBelow();
+  expect(await keptKeys()).toEqual([true, true, true]);
+
+  await Bun.write(file, `${saved}key-hints: false\n`);
+  try {
+    // The open page takes the change without a reload.
+    await until(`document.documentElement.hasAttribute("data-hide-key-hints")`);
+    expect(await hintsShow()).toBe(false);
+    expect(await shownKeys(".window")).toEqual([0, all]);
+    // Each button with a key keeps its name, and no empty band stays under the box.
+    expect(
+      await js<string[]>(
+        `[...document.querySelectorAll(".window button:has(kbd)")].map((b) => [...b.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("").trim())`,
+      ),
+    ).toEqual([
+      "copy",
+      "edit",
+      "view",
+      "open a file",
+      "↓ New below",
+      "Commands",
+      "Keys",
+    ]);
+    const room = await roomBelow();
+    expect(room).toBeGreaterThanOrEqual(8);
+    expect(room).toBeLessThan(roomWithHints);
+    expect(await keptKeys()).toEqual([true, true, true]);
+    // The overview hides its keys in the same way, and its buttons keep their names.
+    await cdp("Page.navigate", { url: base });
+    await until(`document.querySelector("#rows tr[data-key]") !== null`);
+    await until(`document.documentElement.hasAttribute("data-hide-key-hints")`);
+    expect((await shownKeys(".window"))[0]).toBe(0);
+    expect(
+      await js<boolean>(
+        `[...document.querySelectorAll(".window button:has(kbd)")].every((b) => [...b.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim()))`,
+      ),
+    ).toBe(true);
+  } finally {
+    await Bun.write(file, saved);
+  }
+  // The other tests expect the keys.
+  await waitFor(
+    () =>
+      js<boolean>(
+        `!document.documentElement.hasAttribute("data-hide-key-hints")`,
+      ),
+    "the keys back",
+  );
+});
+
+test("with config.yaml's conversation.focus-prompt false, the conversation opens with the keys on its blocks, and RET or s-n goes to the prompt box", async () => {
+  // beforeEach saw the box take the focus at load, as focus-prompt true has it.
+  // The frame saves config.yaml's settings for its buffers, and the server
+  // checks the file each second.
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const focusPrompt = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation?.focusPrompt`,
+    );
+  await Bun.write(file, `${saved}conversation:\n  focus-prompt: false\n`);
+  try {
+    await waitFor(async () => (await focusPrompt()) === false, "the setting");
+    // load clears the saved view, so the page opens without it.
+    const detour = new URL("/not-a-page", page).href;
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await cdp("Page.navigate", { url: page });
+    await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+    await waitFor(
+      () => js<boolean>(`!document.getElementById("dock").hidden`),
+      "the panel",
+    );
+    await nextFrames();
+    expect(await isFocused("#dock textarea")).toBe(false);
+    await press("p");
+    expect(await selected()).toEqual([(await blocks())[LAST - 1]]);
+    await press("RET");
+    expect(await isFocused("#dock textarea")).toBe(true);
+    await press("ESC");
+    expect(await isFocused("#dock textarea")).toBe(false);
+    await press("s-n");
+    expect(await isFocused("#dock textarea")).toBe(true);
+    await press("ESC");
+  } finally {
+    await Bun.write(file, saved);
+  }
+  // The other tests expect the box to take the focus.
+  await waitFor(async () => (await focusPrompt()) === true, "the setting back");
 });
 
 test("a prompt queued during a turn shows its sent mark only once the queue hands it to the agent, and none after M-↑ (Take out) or a stop moves it into the box", async () => {
@@ -3017,7 +3170,10 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
     true,
   );
-  expect(await text("#back")).toBe("◀ Parent agent");
+  expect(await text("#back")).toBe("◀");
+  expect(await js<string>(`document.getElementById("back").ariaLabel`)).toBe(
+    "Parent agent",
+  );
   expect(
     await js<string>(
       `document.querySelector('#subagents [aria-current="page"]').pathname`,

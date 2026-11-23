@@ -1,7 +1,7 @@
 #+TITLE: Shared buffers: one state, one view per window
 #+DATE: [2026-11-23 Mon]
 
-This is the design of step W3.1 of =WINDOWS.org=. The orchestrator folds it into that file's section "Shared buffers". It reads the code of the branch ~windows~ at 702a637, after W1.6: phase 1's page modules and phase 2's pure modules (=layout.ts=, =buffers.ts=), before W2.3. The decisions of =WINDOWS.org= stand, mainly "Same buffer twice", "Hidden buffer", and "Overview buffers". Line numbers drift, so search for the names.
+This is the design of step W3.1 of =WINDOWS.org=, whose section "Shared buffers" sums it up. The code differs from it in its interface: =frame.ts='s header comment names the interface that the pages use (~BufferHandle~, ~ViewHandle~, ~ViewStart~), and where this design and that comment differ, the comment wins. It reads the code of the branch ~windows~ at 702a637, after W1.6: phase 1's page modules and phase 2's pure modules (=layout.ts=, =buffers.ts=), before W2.3. The decisions of =WINDOWS.org= stand, mainly "Same buffer twice", "Hidden buffer", and "Overview buffers". Line numbers drift, so search for the names.
 
 * The idea in one sentence
 

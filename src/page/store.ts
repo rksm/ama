@@ -16,6 +16,7 @@ import {
   savedTheme,
   saveView,
   showEmacsSelection,
+  showKeyHints,
   showTheme,
 } from "./start.ts";
 
@@ -81,16 +82,17 @@ export function apply(change: Change): void {
     // The pages read these through start.ts, and so does the next load.
     saveView({
       maxWidth: config.maxWidth,
-      column: config.column,
-      promptHeight: config.promptHeight,
+      conversation: config.conversation,
       keys: config.keys,
       openFiles: config.openFiles,
       openLinks: config.openLinks,
       filtersPerTab: config.filtersPerTab,
       completion: config.completion,
       emacsSelection: config.emacsSelection,
+      keyHints: config.keyHints,
     });
     showEmacsSelection(config.emacsSelection);
+    showKeyHints(config.keyHints);
   } else if (change.type === "snippets") {
     store.snippetProblems = change.problems;
   } else {

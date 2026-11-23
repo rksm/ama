@@ -1,6 +1,8 @@
 // Browser check of the agent panel (src/page/agent-panel.ts) as a part of a
 // buffer: a panel that ends leaves nothing behind in the document, and two
-// panels of one agent in one document stay in sync and send a prompt once.
+// panels of one agent in one document stay in sync and send a prompt once:
+// the draft, the staged prompts, immediate-send, the sending state, an open
+// edit in $EDITOR, and the question form's answers.
 // `just keys` runs it with the other key checks. The page is a fixture of its own,
 // test/fixtures/agent-panel.html, with stand-ins for the server's routes, so
 // the check needs no dashboard and no agents.
@@ -24,6 +26,11 @@ setDefaultTimeout(15_000);
 
 /** The prompts that reached the stand-in of the agent's prompt route. */
 const prompts: { text: string }[] = [];
+/** The answers that reached the stand-in of the agent's answer route. */
+const answers: unknown[] = [];
+/** The texts that reached the stand-in of $EDITOR, which keeps each open until closeEditor. */
+const edits: string[] = [];
+let closeEditor = () => {};
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -37,6 +44,25 @@ const server = Bun.serve({
         prompts.push(await req.json());
         await Bun.sleep(500);
         return Response.json({});
+      },
+    },
+    "/api/agents/m/p/answer": {
+      POST: async (req) => {
+        answers.push(await req.json());
+        await Bun.sleep(500);
+        return Response.json({});
+      },
+    },
+    "/api/agents/m/p/stop": {
+      POST: () => Response.json({ prompts: [{ id: "q1", text: "queued" }] }),
+    },
+    "/api/edit": {
+      POST: async (req) => {
+        edits.push((await req.json()).text);
+        const closed = Promise.withResolvers<void>();
+        closeEditor = closed.resolve;
+        await closed.promise;
+        return Response.json({ text: "edited" });
       },
     },
   },
@@ -172,41 +198,196 @@ test("a panel that ends while its prompt is on its way still tells the others", 
   ).toBeNull();
 });
 
-test("only the first panel after a reload takes the answers that the reload kept", async () => {
-  const question = {
-    agent: "claude",
-    tool: "AskUserQuestion",
-    callId: "c1",
-    questions: [
-      {
-        id: "Which?",
-        header: "Pick",
-        question: "Which?",
-        options: ["One", "Two"].map((label) => ({
-          label,
-          description: "",
-          preview: "",
-        })),
-        multiSelect: false,
-        other: false,
-      },
-    ],
-  };
-  const ask = (i: number) =>
-    js(
-      `window.panels[${i}].update("blocked", ${JSON.stringify(question)}, "fake", [])`,
-    );
-  const fields = (i: number) =>
-    js<{ value: string; checked: boolean }[]>(
-      `[...window.panels[${i}].node.querySelectorAll(".question-form :is(input, textarea, select)")].map((f) => ({ value: f.value, checked: !!f.checked }))`,
-    );
-  // The fields as they show at first, two radio buttons with the first
-  // picked, and with the second picked.
+/** A panel's element, by its index in window.panels, also after an earlier one ended. */
+const panel = (i: number) => `window.panels[${i}].node`;
+const box = (i: number) => `${panel(i)}.querySelector("textarea")`;
+
+test("two panels of one agent share an open edit in $EDITOR", async () => {
+  await load(server.url.href);
+  await until("typeof window.make === 'function'");
+  await js("window.make()");
+  await js("window.make()");
+  await js("window.panels[0].focus()");
+  await type("draft");
+  await until(`${box(1)}.value === "draft"`);
+
+  await js("window.panels[0].edit()");
+  await until(`${box(0)}.readOnly && ${box(1)}.readOnly`);
+  // A panel that opens while the edit runs knows of it, and opens no second editor.
+  await js("window.make()");
+  expect(await js<boolean>(`${box(2)}.readOnly`)).toBe(true);
+  await js("window.panels[2].edit()");
+  // A stop in another panel puts the queued prompt after the editor's text.
+  await js(
+    `window.panels[1].update("working", null, "fake", { queue: [], rev: 0 })`,
+  );
+  await js("window.panels[1].stop()");
+  await until(
+    `${panel(1)}.querySelector("p.result").textContent.startsWith("Stopped")`,
+  );
+  expect(await js<string>(`${box(1)}.value`)).toBe("draft");
+
+  // The panel that opened the edit ends before the editor closes.
+  await js("window.end(0)");
+  closeEditor();
+  const after = JSON.stringify("edited\n\nqueued");
+  await until(
+    `${box(1)}.value === ${after} && ${box(2)}.value === ${after} && !${box(1)}.readOnly && !${box(2)}.readOnly`,
+  );
+  expect(edits).toEqual(["draft"]);
+  await js(
+    `window.panels[1].update("idle", null, "fake", { queue: [], rev: 0 })`,
+  );
+});
+
+/** A question of the agent with two options and an "Other" field. */
+const question = {
+  agent: "claude",
+  tool: "AskUserQuestion",
+  callId: "c1",
+  questions: [
+    {
+      id: "Which?",
+      header: "Pick",
+      question: "Which?",
+      options: ["One", "Two"].map((label) => ({
+        label,
+        description: "",
+        preview: "",
+      })),
+      multiSelect: false,
+      other: true,
+    },
+  ],
+};
+const ask = (i: number) =>
+  js(
+    `window.panels[${i}].update("blocked", ${JSON.stringify(question)}, "fake", { queue: [], rev: 0 })`,
+  );
+/** The fields of a panel's question form. */
+const fields = (i: number) =>
+  js<{ value: string; checked: boolean }[]>(
+    `[...${panel(i)}.querySelectorAll(".question-form :is(input, textarea, select)")].map((f) => ({ value: f.value, checked: !!f.checked }))`,
+  );
+/** The radio button of option `n` in a panel's question form: "One", "Two", and "Other". */
+const pick = (i: number, n: number) =>
+  `${panel(i)}.querySelectorAll(".question-form input.pick")[${n}]`;
+
+test("two panels of one agent share the answers in the question form and answer once", async () => {
+  await load(server.url.href);
+  await until("typeof window.make === 'function'");
+  await ask(await js<number>("window.make()"));
+  await ask(await js<number>("window.make()"));
+
+  await js(`${pick(0, 1)}.click()`);
+  await until(`${pick(1, 1)}.checked`);
+  // Typing in the other panel's "Other" field keeps the focus there.
+  await js(`${panel(1)}.querySelector("input.other-text").focus()`);
+  await type("Three");
+  await until(
+    `${panel(0)}.querySelector("input.other-text").value === "Three" && ${pick(0, 2)}.checked`,
+  );
+  expect(
+    await js<boolean>(
+      `document.activeElement === ${panel(1)}.querySelector("input.other-text")`,
+    ),
+  ).toBe(true);
+  // A panel that opens later shows them too.
+  await ask(await js<number>("window.make()"));
+  expect(await fields(2)).toEqual(await fields(0));
+
+  // While the first panel's answer is on its way, the others send none.
+  const next = (i: number) => `${panel(i)}.querySelector("button.next")`;
+  await js("window.panels[0].answerQuestion()");
+  await until(`${next(1)}.disabled && ${next(2)}.disabled`);
+  await js("window.panels[1].answerQuestion()");
+  await until(
+    `${panel(0)}.querySelector("p.sent-notice").textContent === "Sent the answer."`,
+  );
+  expect(answers).toEqual([
+    expect.objectContaining({
+      callId: "c1",
+      answers: [{ picks: [], text: "Three" }],
+    }),
+  ]);
+});
+
+test(`a panel that opens later shows the pick of an option while the "Other" field holds text, and sends it`, async () => {
+  await load(server.url.href);
+  await until("typeof window.make === 'function'");
+  await ask(await js<number>("window.make()"));
+  // Typing in "Other" picks it, and the pick of "Two" leaves the text.
+  await js(`${panel(0)}.querySelector("input.other-text").focus()`);
+  await type("foo");
+  await until(`${pick(0, 2)}.checked`);
+  await js(`${pick(0, 1)}.click()`);
+  await ask(await js<number>("window.make()"));
+  expect(await fields(1)).toEqual(await fields(0));
+  expect(await js<boolean>(`${pick(1, 1)}.checked`)).toBe(true);
+  answers.length = 0;
+  await js("window.panels[1].answerQuestion()");
+  await until(
+    `${panel(1)}.querySelector("p.sent-notice").textContent === "Sent the answer."`,
+  );
+  expect(answers).toEqual([
+    expect.objectContaining({ answers: [{ picks: [1], text: "" }] }),
+  ]);
+});
+
+test("two submits of one question's answer in two panels, in one task, send it once", async () => {
+  await load(server.url.href);
+  await until("typeof window.make === 'function'");
+  await ask(await js<number>("window.make()"));
+  await ask(await js<number>("window.make()"));
+  answers.length = 0;
+  // The second panel has not heard of the first one's send yet.
+  await js(
+    "window.panels[0].answerQuestion(); window.panels[1].answerQuestion()",
+  );
+  await until(
+    `${panel(0)}.querySelector("p.sent-notice").textContent === "Sent the answer."`,
+  );
+  expect(answers).toHaveLength(1);
+});
+
+test("new code keeps the answers of a question that its agent still waits on, and drops the others", async () => {
+  await load(server.url.href);
+  await until("typeof window.make === 'function'");
+  // The store says that m/p waits on the question, and m/q on none: its
+  // question ended. m/r closed.
+  await js(`window.store.targets.set("m", {
+    info: { id: "m", label: "m" },
+    agents: new Map([["p", { question: { callId: "c1" } }], ["q", { question: null }]]),
+  })`);
+  for (const pane of ["p", "q", "r"]) {
+    const i = await js<number>(`window.make(${JSON.stringify(pane)})`);
+    await ask(i);
+    await js(`${pick(i, 1)}.click()`);
+  }
+  const begun = await fields(0);
+  await js("window.before = true");
+  await js(
+    `window.takeCode({ script: "new", style: "new", styleUrl: "/new.css" })`,
+  );
+  // The page reloads after a pause of 2 s.
+  await until(
+    "window.before === undefined && typeof window.make === 'function'",
+  );
+  for (const pane of ["p", "q", "r"])
+    await ask(await js<number>(`window.make(${JSON.stringify(pane)})`));
+  expect(await fields(0)).toEqual(begun);
+  expect(await fields(1)).not.toEqual(begun);
+  expect(await fields(2)).not.toEqual(begun);
+});
+
+test("every panel of the agent shows the answers that a reload kept", async () => {
+  // The fields as they show at first, three radio buttons with the first
+  // picked and the "Other" field, and with the second picked.
   await load(server.url.href);
   await until("typeof window.make === 'function'");
   await ask(await js<number>("window.make()"));
   const fresh = await fields(0);
-  const begun = fresh.map((f) => ({ ...f, checked: !f.checked }));
+  const begun = fresh.map((f, i) => ({ ...f, checked: i === 1 }));
   expect(begun).not.toEqual(fresh);
 
   // A reload kept the begun answers.
@@ -216,12 +397,12 @@ test("only the first panel after a reload takes the answers that the reload kept
   await js(`sessionStorage.setItem("ama-reload", JSON.stringify({
     version: 1,
     path: "/",
-    parts: { answers: ${JSON.stringify({ agent: "m/p", callId: "c1", fields: begun })} },
+    parts: { answers: ${JSON.stringify([{ agent: "m/p", callId: "c1", fields: begun }])} },
   }))`);
   await cdp("Page.navigate", { url: server.url.href });
   await until("typeof window.make === 'function'");
   await ask(await js<number>("window.make()"));
   expect(await fields(0)).toEqual(begun);
   await ask(await js<number>("window.make()"));
-  expect(await fields(1)).toEqual(fresh);
+  expect(await fields(1)).toEqual(begun);
 });

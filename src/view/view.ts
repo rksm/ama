@@ -812,6 +812,20 @@ export function contextLabel({ tokens, window }: ContextUse): string {
     : `context ${Math.round(tokens / 1000)}k tokens`;
 }
 
+/**
+ * A model's name as a narrow mode line shows it: without a provider before a
+ * slash, a date at its end, or a first word that names the vendor, such as
+ * "opus-5-5" for "claude-opus-5-5" and "5.1-codex-max" for
+ * "gpt-5.1-codex-max". The first word stays when one word follows it, as in
+ * "gpt-5".
+ */
+export function shortModel(name: string): string {
+  return name
+    .replace(/^.*\//, "")
+    .replace(/-\d{8}$/, "")
+    .replace(/^[a-z]+-(?=[^-]+-)/, "");
+}
+
 /** The tooltip of contextLabel, with the exact counts. */
 export function contextTitle({ tokens, window }: ContextUse): string {
   const n = (count: number) => count.toLocaleString("en-US");

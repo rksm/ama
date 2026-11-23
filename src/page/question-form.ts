@@ -42,6 +42,7 @@ import {
 import type { RequestView } from "../runner/record.ts";
 import { esc, fmt } from "./html.ts";
 import * as markdown from "./markdown.ts";
+import { type Field, fieldsOf, fillFields } from "./reload.ts";
 
 type Asked = PendingQuestion | RequestView;
 
@@ -73,6 +74,10 @@ export interface QuestionForm {
   focus(): void;
   /** Turns the Submit button off while an answer is on its way, and after. */
   setSent(sent: boolean): void;
+  /** The answers that the form holds, as its fields. */
+  fields(): Field[];
+  /** Puts in the fields of another form of the same question, without changed(). */
+  fill(fields: Field[]): void;
 }
 
 export function createQuestionForm(options: {
@@ -82,6 +87,8 @@ export function createQuestionForm(options: {
   chat: () => void;
   /** Shows a short reply in the panel's result line. */
   say: (text: string) => void;
+  /** Learns of each answer that Robert picks or types. */
+  changed: () => void;
 }): QuestionForm {
   const node = document.createElement("form");
   node.className = "question-form";
@@ -92,6 +99,12 @@ export function createQuestionForm(options: {
   let current = 0;
   /** Counts down the time that a request has left. */
   let countdown: ReturnType<typeof setInterval> | undefined;
+  /**
+   * While fill() puts in answers: the form moves no focus, picks nothing
+   * for the text of "Other", since the answers hold the picks, and tells of
+   * no change.
+   */
+  let filling = false;
 
   const pages = () => [...node.querySelectorAll<HTMLElement>(".question-page")];
   const tabs = () => [...node.querySelectorAll<HTMLElement>(".question-tab")];
@@ -179,6 +192,7 @@ export function createQuestionForm(options: {
     if (pick?.type === "radio") {
       pick.checked = true;
       markAnswered();
+      options.changed();
     }
   }
 
@@ -192,23 +206,29 @@ export function createQuestionForm(options: {
   // Typing in the "Other" field picks it. Picking it goes to the field.
   node.addEventListener("input", (e) => {
     const target = e.target as HTMLInputElement;
-    if (target.matches("input.other-text") && target.value.trim()) {
+    if (!filling && target.matches("input.other-text") && target.value.trim()) {
       const pick = target
         .closest(".option")
         ?.querySelector<HTMLInputElement>("input.pick");
       if (pick) pick.checked = true;
     }
     markAnswered();
+    if (!filling) options.changed();
   });
   node.addEventListener("change", (e) => {
     const target = e.target as HTMLInputElement;
-    if (target.matches("input.pick[value=other]") && target.checked) {
+    if (
+      !filling &&
+      target.matches("input.pick[value=other]") &&
+      target.checked
+    ) {
       target
         .closest(".option")
         ?.querySelector<HTMLInputElement>("input.other-text")
         ?.focus();
     }
     markAnswered();
+    if (!filling) options.changed();
   });
 
   // The form's own keys. In the "Other" field, digits and Left and Right
@@ -378,6 +398,15 @@ export function createQuestionForm(options: {
         "button.next, button.chat",
       ))
         button.disabled = sent;
+    },
+    fields: () => fieldsOf(node),
+    fill(fields) {
+      filling = true;
+      try {
+        fillFields(node, fields);
+      } finally {
+        filling = false;
+      }
     },
   };
 }

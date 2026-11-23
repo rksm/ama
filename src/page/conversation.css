@@ -10,7 +10,7 @@
    * The frame (BRIEF.org, "Agent conversation page"): the gutter with the time and who speaks,
    * after the 15 px of the selected block's bar, the column of text, and the
    * right margin with the selected block's commands, centered in the window. The header line, the transcript, and the
-   * dock share it. config.yaml's conversation-column and max-width.conversation
+   * dock share it. config.yaml's conversation.column and conversation.max-width
    * replace these defaults (showSavedColumn in start.ts) on the page's root.
    */
   :scope {
@@ -65,7 +65,7 @@
      and its spacer pushes the folder to the right. Where the line has too
      little room left for the facts, they take a line of their own. */
   .mode-line .facts {
-    flex: 1 1 auto;
+    flex: var(--facts-grow, 1) 1 auto;
   }
   .mode-line h1 {
     margin: 0;
@@ -105,6 +105,38 @@
   }
   .mode-line .connection {
     color: var(--needs);
+  }
+  /* The steps of a mode line that would take two lines, each a class that fitBar sets (FIT_STEPS in conversation.ts). Each part's title holds its full text. */
+  .mode-line.fit-tokens .tokens,
+  .mode-line.fit-context .context-label,
+  .mode-line.fit-gauge .gauge,
+  .mode-line.fit-folder #folder-path,
+  .mode-line:not(.fit-folder) #folder-short,
+  .mode-line.fit-workspace .workspace,
+  .mode-line.fit-effort .effort,
+  .mode-line.fit-model .model-name,
+  .mode-line:not(.fit-model) .model-short,
+  .mode-line.fit-labels .labels,
+  .mode-line.fit-status .agent-state {
+    display: none;
+  }
+  /* The last step: the name's zone takes the room that the facts leave, and the name ends in an ellipsis, down to a few letters. */
+  .mode-line.fit-name {
+    --facts-grow: 0;
+  }
+  .mode-line.fit-name > .where {
+    flex: 1 1 0;
+  }
+  .mode-line.fit-name #name {
+    min-width: 12ch;
+  }
+  /* Where no step keeps it on one line, the facts take a second line of their own. */
+  .mode-line.two-lines > .zone {
+    flex-basis: 100%;
+  }
+  .mode-line.two-lines > .zone + .zone {
+    border-left: 0;
+    border-top: 1px solid var(--ml-sep);
   }
 
   /* The header line: the summary in the column, and when it ran in the gutter. */
@@ -242,14 +274,7 @@
     color: var(--text);
   }
 
-  /* Narrower than the frame, as on a phone, the mode line takes two lines and the head of an entry its own line. */
-  :scope.narrow .mode-line > .zone {
-    flex-basis: 100%;
-  }
-  :scope.narrow .mode-line > .zone + .zone {
-    border-left: 0;
-    border-top: 1px solid var(--ml-sep);
-  }
+  /* Narrower than the frame, as on a phone, the mode line's segments draw closer and the head of an entry takes its own line. */
   :scope.narrow .mode-line .segment {
     height: 32px;
     padding: 0 1ch;

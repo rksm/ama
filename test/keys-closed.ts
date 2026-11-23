@@ -33,8 +33,10 @@ import {
   keysOf,
   load,
   press,
+  rootIn,
   SCROLLER,
   selected,
+  splitWindow,
   startChrome,
   startTestDashboard,
   stopChrome,
@@ -242,6 +244,97 @@ test("n on the last loaded entry loads older entries, and the next n goes on", a
   expect(await selected()).toEqual(["older-97"]);
 });
 
+// ---------------------------------------------------------------------------
+// Two windows on the buffer (WINDOWS.org, "Shared buffers"). It runs before
+// the tests that resume or forget entries, so that a second page remains.
+
+test("two windows on the page share its filters, entries, forgets, and summaries, fetch once per change, and keep their own selection and scroll", async () => {
+  await js(COUNT_LOADS);
+  const other = await splitWindow();
+  const [one, two] = [rootIn("1"), rootIn(other)];
+  const rowsOf = (root: string) =>
+    js<string[]>(
+      `[...${root}.querySelectorAll("#rows tr[data-key]")].map((tr) => tr.dataset.key)`,
+    );
+  const selectedOf = (root: string) =>
+    js<string[]>(
+      `[...${root}.querySelectorAll(".selected")].map((el) => el.dataset.key)`,
+    );
+  const loads = () => js<number>("window.loads");
+  // The new window shows the loaded entries without a fetch of its own.
+  expect(await rowsOf(two)).toEqual(await rowsOf(one));
+  expect(await loads()).toBe(0);
+
+  // A search in one window shows in both, and goes into both addresses.
+  await press("/");
+  await type("fixture");
+  await until(`${two}.querySelectorAll("#rows tr[data-key]").length === 1`);
+  expect(await rowsOf(one)).toEqual(["resumable"]);
+  expect(await js<string>(`${two}.querySelector("#q").value`)).toBe("fixture");
+  expect(await loads()).toBe(1);
+  await press("RET");
+  await press("C-x o");
+  await until(`location.search === "?search=fixture"`);
+  await press("C-x o");
+  await press("/");
+  await press("ESC");
+  await press("ESC");
+  await until(`${two}.querySelectorAll("#rows tr[data-key]").length > 1`);
+  expect(await loads()).toBe(2);
+
+  // Each window keeps its own selection and scroll.
+  await press("n");
+  const scrollOne = await js<number>(`${one}.scrollTop`);
+  await press("C-x o");
+  await press("n n");
+  await press("SPC");
+  await until(`${two}.scrollTop > 0`);
+  expect(await selectedOf(one)).toEqual(["resumable"]);
+  expect(await selectedOf(two)).toEqual(["plain"]);
+  expect(await js<number>(`${one}.scrollTop`)).toBe(scrollOne);
+
+  // A Forget in one window takes the entry out of both.
+  await js(`${two}.querySelector('#rows tr[data-key="older-5"]').click()`);
+  await press("k y");
+  await until(`!${one}.querySelector('#rows tr[data-key="older-5"]')`);
+  expect(await rowsOf(two)).toEqual(await rowsOf(one));
+
+  // Older entries that one window loads show in both, after one fetch.
+  const shown = (await rowsOf(one)).length;
+  await js(`${two}.querySelector("#older").click()`);
+  await until(
+    `${one}.querySelectorAll("#rows tr[data-key]").length > ${shown}`,
+  );
+  expect(await rowsOf(two)).toEqual(await rowsOf(one));
+  expect(await loads()).toBe(3);
+
+  // A summary that one window asks for shows in both. The page's fetch
+  // answers it here, so that no Codex runs.
+  const entry = (await closedJson()).entries.find((e) => e.id === "resumable");
+  const summarized = JSON.stringify({ ...entry, work: "Summarized again" });
+  await js(`(() => {
+    const fetch = window.fetch;
+    window.fetch = (url, init) =>
+      String(url).endsWith("/resumable/refresh")
+        ? Promise.resolve(new Response(${JSON.stringify(summarized)}, { headers: { "Content-Type": "application/json" } }))
+        : fetch(url, init);
+  })()`);
+  await press("C-x o");
+  await press("r");
+  await until(
+    `${two}.querySelector('#rows tr[data-key="resumable"] .work').textContent.includes("Summarized again")`,
+  );
+  expect(
+    await text('.window[data-window="1"] #rows tr[data-key="resumable"] .work'),
+  ).toContain("Summarized again");
+  expect(await loads()).toBe(3);
+
+  // Neither window's selection or scroll moved.
+  expect(await selectedOf(one)).toEqual(["resumable"]);
+  expect(await selectedOf(two)).toEqual(["older-6"]);
+  expect(await js<number>(`${one}.scrollTop`)).toBe(scrollOne);
+});
+
 test("/ goes to the search field and selects its text, RET leaves it, ESC empties it, and ESC leaves it", async () => {
   const search = () => js<string>(`document.getElementById("q").value`);
   await press("n");
@@ -443,7 +536,9 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   await until(`!!document.querySelector("#entries > [data-key]")`);
   // The mode line says that the agent closed, and offers no status menu
   // and no model.
-  expect(await text("#back")).toBe("◀ Recently closed");
+  expect(await js<string>(`document.getElementById("back").ariaLabel`)).toBe(
+    "Recently closed",
+  );
   expect(await text("#status .word")).toBe("Closed");
   expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
     true,

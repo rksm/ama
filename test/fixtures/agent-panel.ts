@@ -1,13 +1,16 @@
-// A page for test/keys-agent-panel.ts: it makes agent panels of one fake
-// agent through window.make and ends them through window.end. It counts the
-// BroadcastChannels that listen and the ResizeObservers that observe, so the
-// check sees what an ended panel leaves behind.
+// A page for test/keys-agent-panel.ts: it makes agent panels of the fake
+// agents m/p and m/q through window.make and ends them through window.end.
+// It counts the BroadcastChannels that listen and the ResizeObservers that
+// observe, so the check sees what an ended panel leaves behind. It hands the
+// check the tab's store and takeCode, which reloads the page for new code.
 
 import {
   type AgentPanel,
   createAgentPanel,
 } from "../../src/page/agent-panel.ts";
 import { DEFAULT_COMPLETION } from "../../src/page/completion.ts";
+import { takeCode } from "../../src/page/reload.ts";
+import { store } from "../../src/page/store.ts";
 
 /** The channels that listen for messages and are not closed. */
 const listening = new Set<BroadcastChannel>();
@@ -41,8 +44,10 @@ const page = window as unknown as {
   /** By panel: whether RET sends, as the panel told its page (onImmediateSend). */
   retSends: boolean[];
   notices: string[];
-  make: () => number;
+  make: (pane?: string) => number;
   end: (i: number) => void;
+  store: typeof store;
+  takeCode: typeof takeCode;
   listening: () => number;
   observing: () => number;
 };
@@ -51,9 +56,11 @@ page.retSends = [];
 page.notices = [];
 page.listening = () => listening.size;
 page.observing = () => observing.size;
+page.store = store;
+page.takeCode = takeCode;
 
-/** Makes a panel of the agent m/p, idle, and returns its index. */
-page.make = () => {
+/** Makes a panel of the agent m/p, or m/`pane`, idle, and returns its index. */
+page.make = (pane = "p") => {
   const ended = new AbortController();
   const i = page.panels.length;
   const panel = createAgentPanel({
@@ -68,7 +75,7 @@ page.make = () => {
     signal: ended.signal,
   });
   document.querySelector(".buffer")?.append(panel.node);
-  panel.open({ machine: "m", pane: "p" });
+  panel.open({ machine: "m", pane });
   panel.update("idle", null, "fake", { queue: [], rev: 0 });
   page.panels.push(Object.assign(panel, { ended }));
   return i;

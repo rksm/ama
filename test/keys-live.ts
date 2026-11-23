@@ -30,8 +30,10 @@ import {
   js,
   load,
   press,
+  rootIn,
   SCROLLER,
   selected,
+  splitWindow,
   startChrome,
   stopChrome,
   type,
@@ -280,6 +282,35 @@ const firstShown = () =>
     return [...document.querySelectorAll(${JSON.stringify(BLOCKS)})]
       .find((b) => b.getBoundingClientRect().bottom > bar)?.dataset.key;
   })()`);
+
+/** The key of the first block in the reading area of the window `id`, below its bar. */
+const firstShownIn = (id: string) =>
+  js<string | undefined>(`(() => {
+    const root = ${rootIn(id)};
+    const bar = root.querySelector("header").getBoundingClientRect().bottom;
+    return [...root.querySelectorAll(${JSON.stringify(BLOCKS)})]
+      .find((b) => b.getBoundingClientRect().bottom > bar)?.dataset.key;
+  })()`);
+/** The data-keys of the selected items in the window `id`. */
+const selectedIn = (id: string) =>
+  js<string[]>(
+    `[...${rootIn(id)}.querySelectorAll(".selected")].map((el) => el.dataset.key)`,
+  );
+const atBottomIn = (id: string) =>
+  js<boolean>(`(() => {
+    const root = ${rootIn(id)};
+    return root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+  })()`);
+/** Moves the keys to the window `id`, whose list then takes them. */
+async function activate(id: string): Promise<void> {
+  await js(
+    `document.querySelector('.window[data-window="${id}"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`,
+  );
+  await until(
+    `document.querySelector('.window[data-window="${id}"]').classList.contains("active")`,
+  );
+  await js("document.activeElement?.blur()");
+}
 
 let chatPage = "";
 let plainPage = "";
@@ -634,23 +665,93 @@ test("the conversation page keeps its older pages, its open run, the block at th
   expect(await firstShown()).toBe(top);
 });
 
-test("the closed page keeps its older entries and its scroll position across new code", async () => {
+test("two windows on one conversation come back across new code: one follows the bottom, one stays above it, and each keeps its selection", async () => {
+  await loadConversation(chatPage, 10);
+  const other = await splitWindow();
+  await waitFor(
+    () =>
+      js<boolean>(
+        `${rootIn(other)}?.querySelectorAll(${JSON.stringify(BLOCKS)}).length >= 10`,
+      ),
+    "the blocks in the other window",
+  );
+  // Window 1 follows the bottom on the last block. Window 2 selects a block
+  // above it and scrolls up within the newest page.
+  await activate(other);
+  await press("p p p");
+  await js(`${rootIn(other)}.scrollTop -= 300`);
+  await Bun.sleep(300);
+  const selections = [await selectedIn("1"), await selectedIn(other)];
+  expect(selections[0]).not.toEqual(selections[1]);
+  expect(await atBottomIn("1")).toBe(true);
+  expect(await atBottomIn(other)).toBe(false);
+  const top = await firstShownIn(other);
+  const version = changeScript("conversation.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await waitFor(
+    async () =>
+      JSON.stringify([await selectedIn("1"), await selectedIn(other)]) ===
+      JSON.stringify(selections),
+    "the selections",
+  );
+  await Bun.sleep(300);
+  expect(await atBottomIn("1")).toBe(true);
+  expect(await firstShownIn(other)).toBe(top);
+  // Window 1 follows the bottom: a new reply scrolls into view there.
+  appendFileSync(TRANSCRIPT, reply("After the new code."));
+  await until(
+    `[...${rootIn("1")}.querySelectorAll("#entries .reply")].some((r) => r.textContent.includes("After the new code."))`,
+  );
+  await Bun.sleep(300);
+  expect(await atBottomIn("1")).toBe(true);
+  expect(
+    await js<boolean>(`${rootIn("1")}.querySelector("#new-below").hidden`),
+  ).toBe(true);
+  expect(await firstShownIn(other)).toBe(top);
+});
+
+test("the closed page keeps its older entries, and each of two windows on it its selection and scroll position, across new code", async () => {
   await load(`${origin}/closed`);
-  const rows = () =>
-    js<number>(`document.querySelectorAll("#rows tr[data-key]").length`);
-  await waitFor(async () => (await rows()) > 0, "the closed agents");
-  const first = await rows();
+  const rowsIn = (id: string) =>
+    js<number>(`${rootIn(id)}.querySelectorAll("#rows tr[data-key]").length`);
+  await waitFor(async () => (await rowsIn("1")) > 0, "the closed agents");
+  const first = await rowsIn("1");
   await js(`document.getElementById("older").click()`);
-  await waitFor(async () => (await rows()) > first, "the older entries");
-  const all = await rows();
-  await js(`${SCROLLER}.scrollTop = ${SCROLLER}.scrollHeight`);
-  const scrolled = await js<number>(`${SCROLLER}.scrollTop`);
-  expect(scrolled).toBeGreaterThan(0);
+  await waitFor(async () => (await rowsIn("1")) > first, "the older entries");
+  const all = await rowsIn("1");
+  // A second window on the buffer, scrolled elsewhere. Window 1 selects the
+  // last entry, on the older page, and window 2 the first.
+  const other = await splitWindow();
+  // A window without a selection selects its first entry at the first key.
+  await activate("1");
+  await press("n End");
+  await activate(other);
+  await press("n Home");
+  const selections = [await selectedIn("1"), await selectedIn(other)];
+  expect(selections[0]).not.toEqual(selections[1]);
+  expect(selections[0]?.length).toBe(1);
+  const scrolled: number[] = [];
+  for (const [id, share] of [
+    ["1", 1],
+    [other, 0.5],
+  ] as const) {
+    const root = rootIn(id);
+    await js(`${root}.scrollTop = ${root}.scrollHeight * ${share}`);
+    scrolled.push(await js<number>(`${root}.scrollTop`));
+  }
+  expect(scrolled[0]).toBeGreaterThan(scrolled[1] ?? 0);
+  expect(scrolled[1]).toBeGreaterThan(0);
   const version = changeScript("closed.ts");
   await restart();
   await waitFor(async () => (await codeVersion()) === version, "the new code");
-  await waitFor(async () => (await rows()) === all, "the older entries");
-  await until(`${SCROLLER}.scrollTop === ${scrolled}`);
+  await waitFor(
+    async () => (await rowsIn("1")) === all && (await rowsIn(other)) === all,
+    "the older entries",
+  );
+  await until(`${rootIn("1")}.scrollTop === ${scrolled[0]}`);
+  await until(`${rootIn(other)}.scrollTop === ${scrolled[1]}`);
+  expect([await selectedIn("1"), await selectedIn(other)]).toEqual(selections);
 });
 
 test("a split layout comes back across new code, with each window's buffer and its snapshot", async () => {
@@ -726,27 +827,28 @@ test("the streams of the pages before the frame name the frame's code and list n
   expect(await js<boolean>("window.alive === true")).toBe(true);
 });
 
-// The part "buffer" is phase 1's frame's, of its one window.
-for (const part of ["closed", "buffer"])
-  test(`the frame restores the Recently closed page's reload part "${part}" from before the frame's windows`, async () => {
-    const detour = `${origin}/not-a-page`;
-    await load(detour);
-    await until(`location.href === ${JSON.stringify(detour)}`);
-    await js(`sessionStorage.setItem("ama-reload", JSON.stringify({
+// lessismore: tabs that ran phase 2's code at an apply, which saved each
+// window's part under "buffers", by the window's ID. Revisit when phase 3
+// applies.
+test("the frame restores a window's reload part that phase 2's frame saved", async () => {
+  const detour = `${origin}/not-a-page`;
+  await load(detour);
+  await until(`location.href === ${JSON.stringify(detour)}`);
+  await js(`sessionStorage.setItem("ama-reload", JSON.stringify({
     version: 1,
     path: "/closed",
-    parts: { ${part}: { count: 150, scrollY: 400 } },
+    parts: { buffers: { 1: { count: 150, scrollY: 400 } } },
   }))`);
-    await cdp("Page.navigate", { url: `${origin}/closed` });
-    await waitFor(
-      () =>
-        js<boolean>(
-          `document.querySelectorAll("#rows tr[data-key]").length === 150`,
-        ),
-      "the older entries",
-    );
-    await until(`${SCROLLER}.scrollTop === 400`);
-  });
+  await cdp("Page.navigate", { url: `${origin}/closed` });
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.querySelectorAll("#rows tr[data-key]").length === 150`,
+      ),
+    "the older entries",
+  );
+  await until(`${SCROLLER}.scrollTop === 400`);
+});
 
 test("after new code, a window that is not active restores its panel but takes no focus", async () => {
   await load(`${origin}/`);

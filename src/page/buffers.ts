@@ -37,6 +37,22 @@ export const bufferOf = (address: string): string =>
   address.replace(/[?#].*$/s, "");
 
 /**
+ * The agent whose conversation the buffer at `address` shows, by the
+ * machine's label or ID and the agent's ID: a subagent's page names its
+ * parent agent. Undefined for another buffer, also for a closed agent's
+ * page, whose address names the closed entry and not the agent.
+ */
+export function conversationAgent(
+  address: string,
+): { machine: string; id: string } | undefined {
+  const path = bufferOf(address);
+  const kind = bufferKind(path);
+  const [, , machine = "", id = ""] = path.split("/").map(decodeURIComponent);
+  if (kind === "agent" || kind === "subagent") return { machine, id };
+  return undefined;
+}
+
+/**
  * A buffer's selected item and the scroll position of its root, as
  * keyboard.ts keeps them.
  */
