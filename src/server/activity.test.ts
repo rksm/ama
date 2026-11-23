@@ -82,6 +82,17 @@ test("the transcript is read when an agent appears and after a status change onl
   store.applyAgents("local", [agent("w1:p1", { seq: 2 })]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1", "w1:p1"]);
+
+  // Another conversation, as after a switch, is another transcript.
+  const conversation = {
+    source: "s",
+    agent: "claude" as const,
+    kind: "id" as const,
+    value: "other",
+  };
+  store.applyAgents("local", [agent("w1:p1", { seq: 2, conversation })]);
+  await Bun.sleep(5);
+  expect(reads).toEqual(["w1:p1", "w1:p1", "w1:p1"]);
   stop();
 });
 
