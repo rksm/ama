@@ -96,8 +96,8 @@ const PLACEHOLDER =
 
 /**
  * The prompt that a stop moves from the program's prompt box into the
- * page's, with its text and images, by docs/rewind.org, "The page after a
- * stop or a rewind". `box` is the program's box as its screen showed it, or
+ * page's, with its text and images. `box` is the program's box as the
+ * server answered it, or
  * null when it was empty: then the program kept nothing, as Claude sends the
  * prompts of a turn on a stop. Else the box's full content comes from the
  * prompts that the page sent during the turn and the transcript has not

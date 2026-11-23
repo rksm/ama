@@ -143,7 +143,7 @@ On 2026-11-04 Robert added =C-l= on the overview. As in Emacs, it scrolls the se
 
 On 2026-11-05 Robert turned off OverType's own keys in the prompt box, such as =C-b= for bold, and added Emacs keys to the agent panel's text fields, since Chrome ignores the GTK key theme: =C-a= and =C-e= move to the start and the end of the line, =M-f= and =M-b= move by words, =C-d= deletes the next character, =C-k= and =M-d= kill to the end of the line and of the word, =C-y= inserts the killed text, and =C-x h= selects all. The killed text stays in the page: reading the clipboard for =C-y= would need Chrome's clipboard permission, and Firefox asks on each read. As =C-c= copies, =C-x= still cuts while a text field has selected text.
 
-The same day Robert chose =C-c C-k= to stop an agent's turn, as Emacs's ~kill-compilation~, and =e= to rewind to the selected prompt (=docs/rewind.org=). Both browsers pass =C-c= and =C-k= to the page (see [[*Results]]), and =e= was free. =C-c= still copies while text is selected.
+The same day Robert chose =C-c C-k= to stop an agent's turn, as Emacs's ~kill-compilation~, and =e= to rewind to the selected prompt. Both browsers pass =C-c= and =C-k= to the page (see [[*Results]]), and =e= was free. =C-c= still copies while text is selected.
 
 The same day Robert added =C-n= and =C-p= there, although only a Chrome app window passes =C-n=. In Chrome, ~getSelection().modify("move", "forward", "line")~ moves a focused textarea's cursor by lines on screen and keeps the column, as the arrow keys do (tested in headless Chrome). In Firefox, the call does nothing in a textarea and throws no error (tested in headless Firefox), so the page then moves by lines of the text. =C-p= overrides Print in the panel.
 

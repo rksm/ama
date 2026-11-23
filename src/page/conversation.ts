@@ -2730,8 +2730,8 @@ async function switchModel(
 
 // ---------------------------------------------------------------------------
 // Rewind: each prompt's Rewind button and e. The dialog says what the agent
-// forgets, and the server drives the program's own rewind menu. The prompt's
-// text then comes into the prompt box. See docs/rewind.org.
+// forgets, and the server sends the runner's rewind. The prompt's text then
+// comes into the prompt box.
 
 /** The programs whose rewind the server drives, and the fake harness of the checks. */
 const REWINDS = ["claude", "codex", "pi", "fake"];
