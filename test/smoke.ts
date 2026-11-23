@@ -681,7 +681,7 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   expect(seen.workspaces.find((w) => w.id === workspace)?.label).toBe(
     "ama meta",
   );
-  expect(seen.agents.get(pane)?.record.name).toBe("meta agent");
+  expect(seen.agents.get(pane)?.record.name).toBe("meta 1");
   expect((await git(folder, "rev-parse", "HEAD")).trim()).toBe(
     (await git(repo, "rev-parse", "live")).trim(),
   );
@@ -695,10 +695,13 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   expect(
     [...seen.agents.values()].filter((a) => a.record.cwd === folder),
   ).toHaveLength(1);
-  // The next meta agent joins the workspace.
+  // The next meta agent joins the workspace, with the next number.
   const next = await startMeta("meta2");
   expect(next.status).toBe(200);
-  expect(((await next.json()) as { workspace: string }).workspace).toBe(
-    workspace,
+  const started = (await next.json()) as { workspace: string; agentId: string };
+  expect(started.workspace).toBe(workspace);
+  await waitFor(
+    () => seen.agents.get(started.agentId)?.record.name === "meta 2",
+    "the meta agent meta 2",
   );
 }, 60_000);

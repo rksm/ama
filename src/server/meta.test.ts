@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allowEnvrc } from "./meta.ts";
+import { allowEnvrc, nextName } from "./meta.ts";
 
 let dir: string;
 let env: Record<string, string>;
@@ -40,4 +40,12 @@ test("a worktree without an .envrc, and a machine without direnv, ask direnv not
   await Bun.write(join(folder, ".envrc"), "use flake\n");
   await allowEnvrc(folder, { PATH: join(dir, "no-such-folder") });
   expect(calls()).toEqual([]);
+});
+
+test("a meta agent gets the number after the highest of the agents named meta <n>", () => {
+  const named = (...names: string[]) =>
+    names.map((name) => ({ record: { name } }));
+  expect(nextName([])).toBe("meta 1");
+  expect(nextName(named("meta 2", "fix", "meta 10", "meta x"))).toBe("meta 11");
+  expect(nextName(named("meta agent", "my meta 3"))).toBe("meta 1");
 });

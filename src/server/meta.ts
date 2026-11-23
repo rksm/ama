@@ -7,9 +7,9 @@
 // read through `ama skill live`.
 //
 // The worktree goes next to the repo, as <repo>.meta-<id>, on a new branch
-// meta-<id>, by the agent's ID. Every meta agent is named "meta agent" and
-// starts in the workspace "ama meta". The first one makes the workspace, at
-// the end, with the repo as its folder. The action works for
+// meta-<id>, by the agent's ID. Every meta agent starts in the workspace
+// "ama meta", named "meta <n>" with the next number. The first one makes the
+// workspace, at the end, with the repo as its folder. The action works for
 // this machine only, since the repo and its branch live are here. Nothing
 // removes a worktree yet (LIVE.org, "Open points").
 //
@@ -74,19 +74,32 @@ export async function startMetaAgent(
   }
   // Also at a start that is sent again, whose first try may have ended here.
   await allowEnvrc(folder, process.env);
-  const shared = store
-    .state()
-    .targets.find((t) => t.id === here.id)
-    ?.workspaces.find((w) => w.label === WORKSPACE);
+  const target = store.state().targets.find((t) => t.id === here.id);
+  const shared = target?.workspaces.find((w) => w.label === WORKSPACE);
   return startAgent(machine, store, {
     id,
     name: "meta",
     profile: profiles.meta,
     cwd: folder,
     workspace: shared?.id ?? workspaceId,
-    agentName: "meta agent",
+    agentName: nextName(target?.agents ?? []),
     ...(!shared && { create: { name: WORKSPACE, folder: repo } }),
   });
+}
+
+/**
+ * The name of the next meta agent: "meta <n>", with n one more than the
+ * highest of the open agents that have such a name, or "meta 1". A start
+ * that is sent again keeps its agent's name, since it starts none.
+ * lessismore: two starts within the seconds before the store lists the
+ * first agent get the same name. Revisit when Robert starts meta agents
+ * that quickly.
+ */
+export function nextName(agents: { record: { name?: string } }[]): string {
+  const numbers = agents.map((agent) =>
+    Number(/^meta (\d+)$/.exec(agent.record.name ?? "")?.[1] ?? 0),
+  );
+  return `meta ${Math.max(0, ...numbers) + 1}`;
 }
 
 /**
