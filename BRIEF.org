@@ -63,7 +63,7 @@ Robert made the decisions on the runners on 2026-11-18, in a question round. Bef
 
 | Topic | Decision |
 |-------+----------|
-| Transition | 2026-11-19: this project runs next to ~herdr-dashboard~, with its own service, port, config, and state. Robert moves from Herdr when he wants to. No dashboard shows Herdr agents and runner agents side by side. |
+| Transition | 2026-11-19: this project runs next to ~herdr-dashboard~, with its own service, port, config, and state. Robert moved his agents on 2026-11-22, and the old dashboard went on 2026-11-23. Herdr stays as his terminal. |
 | Work location | 2026-11-19: a repo of its own, =~/projects/ai/all-my-agents=, begun from the branch ~runtime~ with its whole history. |
 | herdr-dashboard meanwhile | 2026-11-19, later that day: the cherry-picks end before the work on the live changes starts. After that, a feature of ~herdr-dashboard~ gets ported by hand. |
 | Spec | 2026-11-23: this file is the one spec. The steps and the records of the two plans are in =docs/runtime/steps.org= and =docs/live/steps.org=. |

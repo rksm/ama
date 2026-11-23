@@ -16,11 +16,11 @@ This project began on 2026-11-19 from the branch `runtime` of `herdr-dashboard` 
 
 ## Ground rules
 
-Robert's real agents run in his `ama` sessions on storm and agent-1, and his `all-my-agents` service serves them on port 4781. His `herdr-dashboard` still runs on port 4780, and Herdr keeps a few workspaces of shells. Everything below protects them.
+Robert's real agents run in his `ama` sessions on storm and agent-1, and his `all-my-agents` service serves them on port 4781. Herdr stays as his terminal, with workspaces of shells, and the reviews on agent-1 and the agents on the Macs still run in Herdr. The `herdr-dashboard` service is gone since 2026-11-23. Everything below protects them.
 
 - Robert's agents and sessions are read-only for you: never prompt, answer, stop, rewind, close, restart, or resume one, and never mark one read. This holds for Herdr's workspaces, tabs, and panes, for his `ama` sessions, and for his transcripts. A workflow that Robert asks for, such as a reviewer that you start, prompts and closes only the agents that it started.
 - Always give `herdr` a subcommand. Bare `herdr` starts the TUI.
-- Leave the `herdr-dashboard` service, its config in `~/.config/herdr-dashboard`, and its state in `~/.local/state/herdr-dashboard` as they are. The same goes for this project's service and Robert's `~/.config/all-my-agents` and `~/.local/state/all-my-agents`.
+- Leave this project's service and Robert's `~/.config/all-my-agents` and `~/.local/state/all-my-agents` as they are.
 - A test or a check runs on the fake harness, with a session, a state folder (`AMA_STATE_DIR`), a runtime folder (`AMA_RUNTIME_DIR`), a config file, and a port of its own, such as 4791. Name its session `ama-test-<pid>-<n>`, as `test/fake-session.ts` does. Run every server with its own `--config`, `--state-dir`, and `--port`: without them it reads Robert's config, which turns the "auto" switch on and holds his snippets, and it saves over his state. A dashboard of a test session is also the only one on which you open conversation pages, since a page marks its agent read on the agent's machine, for every dashboard.
 - A live check with a real harness runs in a scratch folder, with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `PI_CODING_AGENT_DIR` set to copies of the configs, and only when your task asks for one. Claude saves a model switch as its default for new sessions, and a fork, a resume, an edit, or a rewind writes conversations into the config folder.
 - Stop only what you started. Keep the PID or the unit name of everything you start, and stop exactly those. Never use `pkill -f` or a name pattern: other agents' runs use the same names.
