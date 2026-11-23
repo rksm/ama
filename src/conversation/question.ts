@@ -2,7 +2,7 @@
 // the end of its transcript. Claude Code's AskUserQuestion, Codex's
 // request_user_input and request_user_input_async, and Pi's questionnaire
 // tool ask much the same: one or more questions, each with options and maybe
-// a free-text answer. See docs/questions.org.
+// a free-text answer.
 //
 // The call's input is untrusted transcript data. The parsers keep a question
 // tool's input as JSON in the call item (entries.ts), and this module reads
