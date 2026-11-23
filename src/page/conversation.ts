@@ -1204,9 +1204,12 @@ export function mountConversation(
     runs = nextRuns;
     if (mountLater) mountEditor();
     editorHadFocus = false;
-    // In the same frame as the entries, so the entry of a streamed reply
-    // takes its place without a moment of both or neither.
+    // In the same frame as the entries, so the entry of a streamed reply or
+    // of a sent prompt takes its place without a moment of both or neither.
+    // A moment of neither shrinks the page, and the browser then moves it
+    // up from the bottom.
     renderStreamed();
+    if (marksStale) renderSent();
     renderTop();
     updateSelection();
   }
@@ -1892,10 +1895,14 @@ export function mountConversation(
     const left = unrecorded(sent, arrived);
     if (left.length === sent.length) return;
     sent = left;
-    renderSent();
+    marksStale = true;
   }
 
+  /** A mark went, and the next render shows the marks again, with the entries that took their places. */
+  let marksStale = false;
+
   function renderSent(): void {
+    marksStale = false;
     const title =
       "Sent from this page. It shows here until the transcript records it.";
     byId("sent").replaceChildren(
@@ -1962,17 +1969,16 @@ export function mountConversation(
 
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   /**
-   * Whether the page follows new entries: from the bottom on until a scroll up
-   * or a key move (see hold). A scroll down, such as the glide after a send,
-   * keeps it.
+   * Whether the page follows new entries: from the bottom on until Robert
+   * scrolls up, or a key move (see hold). A scroll event alone does not stop
+   * it, since the browser sends one also when it moves the page itself, as
+   * when the page shrank for a moment or after a send.
    */
   let pinned = true;
   /** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
   let keyScrolled = false;
   /** The next follow of the bottom scrolls smoothly, as after a sent prompt. */
   let glide = false;
-  /** The scroll position at the last scroll event. */
-  let lastTop = 0;
   /** The marker of new entries below, which goes once the page follows the bottom again. */
   const newBelow = byId("new-below");
   const atBottom = () =>
@@ -1980,24 +1986,50 @@ export function mountConversation(
   view.addEventListener(
     "scroll",
     () => {
-      const top = view.scrollTop;
       if (keyScrolled) keyScrolled = false;
-      else pinned = atBottom() || (pinned && top >= lastTop);
-      lastTop = top;
+      else if (atBottom()) pinned = true;
       if (pinned) newBelow.hidden = true;
     },
     { passive: true },
   );
+  // Robert scrolls up with the wheel, a finger, or the scrollbar. The panel
+  // scrolls on its own, so a gesture there stops nothing.
+  // lessismore: a key that the page leaves to the browser, such as S-SPC,
+  // scrolls up and keeps the following. Revisit when Robert scrolls so.
+  const inPanel = (e: Event) => dock.contains(e.target as Node);
+  view.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.deltaY < 0 && !inPanel(e)) pinned = false;
+    },
+    { passive: true },
+  );
+  let touchY = 0;
+  view.addEventListener(
+    "touchstart",
+    (e) => {
+      touchY = e.touches[0]?.clientY ?? 0;
+    },
+    { passive: true },
+  );
+  view.addEventListener(
+    "touchmove",
+    (e) => {
+      const y = e.touches[0]?.clientY ?? touchY;
+      // A finger that moves down scrolls the page up.
+      if (y > touchY && !inPanel(e)) pinned = false;
+      touchY = y;
+    },
+    { passive: true },
+  );
+  // A press on the scrollbar lands on the scrolling element itself.
+  view.addEventListener("pointerdown", (e) => {
+    if (e.target === view) pinned = false;
+  });
 
-  /**
-   * Follows the bottom again and goes there: at once, or smoothly after a
-   * send. A browser sends one scroll event per frame, so the event of a
-   * scroll up just before can come after this. It counts from here, so that
-   * it does not stop the following.
-   */
+  /** Follows the bottom again and goes there: at once, or smoothly after a send. */
   function followBottom(smooth: boolean): void {
     pinned = true;
-    lastTop = view.scrollTop;
     newBelow.hidden = true;
     view.scrollTo({
       top: view.scrollHeight,
@@ -2730,13 +2762,14 @@ export function mountConversation(
    */
   function scrollFromPanel(direction: 1 | -1): void {
     const { top, bottom } = readingArea();
+    if (direction < 0) pinned = false;
     view.scrollTop += direction * (bottom - top);
   }
 
   /**
    * What S-↓ and S-↑ scroll, in pixels: about three lines, as an arrow key
-   * scrolls a page in Firefox. The page follows new entries while it is
-   * within 40 px of the bottom. One S-↑ scrolls more, so it stops that.
+   * scrolls a page in Firefox. S-↑ stops the following of the bottom, and
+   * S-↓ to the bottom starts it again.
    */
   const LINES = 60;
 
@@ -3176,6 +3209,7 @@ export function mountConversation(
       view.scrollTop += LINES;
     },
     "scroll-line-up": () => {
+      pinned = false;
       view.scrollTop -= LINES;
     },
 

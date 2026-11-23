@@ -163,6 +163,19 @@ const CALL = 1;
 const REPLY = 2;
 const RUN = 4;
 const LAST = 5;
+/**
+ * Turns the mouse wheel as Robert scrolls the page: a negative delta scrolls
+ * up. At the window's left edge, outside the column, no block with a scroll
+ * area of its own takes the wheel.
+ */
+const wheel = (deltaY: number) =>
+  cdp("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: 4,
+    y: 200,
+    deltaX: 0,
+    deltaY,
+  });
 const isFocused = (selector: string) =>
   js<boolean>(`document.activeElement.matches(${JSON.stringify(selector)})`);
 const count = (selector: string) =>
@@ -955,8 +968,9 @@ test("the reply shows while the agent writes it, and its transcript entry takes 
       async () => (await streamed()).includes(words),
       "the whole reply",
     );
-    // Robert reads further up, so the page does not follow the bottom.
-    await js(`${SCROLLER}.scrollTop -= 100`);
+    // Robert reads further up with the wheel, so the page does not follow
+    // the bottom.
+    await wheel(-100);
     await nextFrames();
     /** Where the reply's block lies, and how the page scrolls. */
     const place = (block: string) =>
@@ -2863,7 +2877,7 @@ test("a code block's button shows on hover and copies the code", async () => {
   await untilClipboard(CODE);
 });
 
-test("new entries below show a marker while the page does not follow the bottom, and a send goes down at once, also for a prompt that waits in the queue", async () => {
+test("new entries below show a marker while the page does not follow the bottom, a send goes down at once, also for a prompt that waits in the queue, and only Robert's own scroll up stops the following", async () => {
   const marker = () =>
     js<boolean>(`!document.getElementById("new-below").hidden`);
   const atBottom = () =>
@@ -2874,6 +2888,13 @@ test("new entries below show a marker while the page does not follow the bottom,
     js<string[]>(
       `[...document.querySelectorAll("#dock ul.queue li")].map((li) => li.firstChild.textContent)`,
     );
+  // The glide is the browser's animation, and headless Chrome draws few
+  // frames: with reduced motion, the page goes down at once.
+  const motion = (value: string) =>
+    cdp("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value }],
+    });
+  await motion("reduce");
   await js("document.activeElement?.blur()");
   // M-< goes to the first block, and the page stops following the bottom.
   await press("M-<");
@@ -2892,25 +2913,54 @@ test("new entries below show a marker while the page does not follow the bottom,
   await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
   await press("C-x h");
   await press("C-w");
-  await type("work 4000");
+  await type("work 10000");
   await press("C-c C-c");
   await waitFor(
     () =>
       js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
     "the check on Send",
   );
-  await js(`${SCROLLER}.scrollTo(0, 0)`);
-  await waitFor(async () => !(await atBottom()), "the page at the top");
+  // The glide after the send ends first: the wheel stops no glide here.
+  await waitFor(atBottom, "the bottom after the first send", 5_000);
+  await nextFrames();
+  await wheel(-100_000);
+  // The wheel's own scroll ends before the send, as Robert's would.
+  await waitFor(
+    () => js<boolean>(`${SCROLLER}.scrollTop === 0`),
+    "the page at the top",
+  );
+  await nextFrames();
   await type("then this");
   await press("C-c C-c");
   await waitFor(atBottom, "the bottom after the send", 3_000);
-  expect(await queued()).toEqual(["Queued: then this"]);
+  // The queue's line makes the panel taller, and the page stays at the bottom.
+  await waitFor(
+    async () => (await queued()).includes("Queued: then this"),
+    "then this in the queue",
+  );
+  await nextFrames();
+  expect(await atBottom()).toBe(true);
   await waitFor(
     async () => (await queued()).length === 0,
     "the agent with the queued prompt",
-    8_000,
+    15_000,
   );
-});
+  // A scroll that the browser makes by itself, as when the page shrank for
+  // a moment, stops nothing: the next entry brings the page down again.
+  await waitFor(atBottom, "the bottom", 5_000);
+  await js(`${SCROLLER}.scrollTop -= 200`);
+  appendFileSync(transcript, reply("Followed."));
+  await waitFor(atBottom, "the bottom after the browser's scroll", 5_000);
+  expect(await marker()).toBe(false);
+  // Robert's own scroll up, with the wheel, stops the following.
+  await nextFrames();
+  await wheel(-200);
+  await waitFor(async () => !(await atBottom()), "the page above the bottom");
+  appendFileSync(transcript, reply("Not followed."));
+  await waitFor(marker, "the marker after the wheel", 5_000);
+  expect(await atBottom()).toBe(false);
+  await motion("");
+}, 45_000);
 
 test("q goes back to the overview", async () => {
   await press("q");
