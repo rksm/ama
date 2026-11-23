@@ -169,8 +169,8 @@ const OTHERS_MS = 60_000;
 /**
  * The localStorage key of an agent's unsent prompt. Both pages keep their
  * drafts there, so a draft outlives the page, and the overview and a
- * conversation page show the same one. Typing into the agent's own input in
- * Herdr is no way to keep it: see docs/prompt-sync.org.
+ * conversation page show the same one. A runner's agent has no input box
+ * of its own that could keep it.
  * lessismore: a draft and its images stay until they are sent or removed,
  * also after the agent closed, so a new agent with the same pane ID finds
  * them. Revisit when stale drafts show up in use.

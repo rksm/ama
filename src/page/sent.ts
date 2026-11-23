@@ -89,7 +89,7 @@ export function createTurn() {
 /**
  * A paste that a program's prompt box shows in place of its text: Claude's
  * "[Pasted text #1 +3 lines]", Pi's "[paste #1 +15 lines]", or Codex's
- * "[Pasted Content 1234 chars]". See docs/prompt-sync.org.
+ * "[Pasted Content 1234 chars]".
  */
 const PLACEHOLDER =
   /\[(Pasted text #\d+|paste #\d+|Pasted Content \d+)[^\]\n]*\]/;
