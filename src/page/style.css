@@ -1327,10 +1327,56 @@ tr.group .error {
   border-color: var(--focus);
   background: var(--sel);
 }
+/*
+ * A choice's radio button or checkbox, drawn in the theme's colors. The
+ * browser's own is small and pale, and the focus ring of :focus-visible
+ * drew a square around it. The row shows the focus instead. The box sits
+ * in the middle of the first line of 25 px.
+ */
 .option .pick {
+  appearance: none;
   flex: none;
-  margin: 6px 0 0;
-  accent-color: var(--focus);
+  display: grid;
+  place-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 4.5px 0 0;
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
+  background: var(--bg);
+  cursor: pointer;
+}
+.option .pick[type="checkbox"] {
+  border-radius: 3px;
+}
+.option .pick:checked {
+  border-color: var(--focus);
+}
+.option .pick[type="radio"]:checked::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--focus);
+}
+.option .pick[type="checkbox"]:checked {
+  background: var(--focus);
+}
+.option .pick[type="checkbox"]:checked::before {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.option .pick:focus-visible {
+  outline: none;
+}
+.option:has(.pick:focus-visible) {
+  outline: 1px solid var(--focus);
 }
 .option-body {
   flex: 1;
