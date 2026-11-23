@@ -1,10 +1,11 @@
 // Keeps each agent's last activity up to date with its transcript: the time
 // of its newest real message. The tracker reads the transcript when the
-// store first shows an agent and after each status change, not on every
-// poll. Only when the transcript gives no time does a status change count,
-// with the time the tracker saw it. A status change alone is no activity: a
-// mark unread changes the status too. A grep of the transcript gives the
-// model and effort that it names last (src/conversation/model.ts).
+// store first shows an agent and after each change of its record's seq,
+// not on every look of the watch. Only when the transcript gives no time
+// does such a change count, with the time the tracker saw it. A change of
+// seq alone is no activity: a resume raises seq too. A grep of the
+// transcript gives the model and effort that it names last
+// (src/conversation/model.ts).
 //
 // The same reads give a Claude agent's task list and background tasks
 // (src/conversation/tasks.ts). The status stays "working" through a whole

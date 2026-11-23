@@ -767,9 +767,9 @@ export interface AgentJson {
   cleanup: Cleanup | null;
   /** The agent's state: idle, working, or blocked. */
   state: string;
-  /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
+  /** The oldest request of the agent's record, which a blocked agent waits on, or null. */
   question: PendingQuestion | RequestView | null;
-  /** How full the model's context was after its newest call, from its transcript. */
+  /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;

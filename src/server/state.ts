@@ -132,9 +132,9 @@ export interface AgentView {
   ruleLabels: string[];
   /** The labels that the agent's summary gave it and that Robert did not take off. */
   aiLabels: string[];
-  /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
+  /** The oldest request of the agent's record, which a blocked agent waits on, or null. */
   question: PendingQuestion | RequestView | null;
-  /** How full the model's context was after its newest call, from its transcript or a runner's record. */
+  /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
   /** The model and effort that the agent's transcript names last, or null when it names neither. */
   model: ModelSetting | null;
