@@ -172,6 +172,8 @@ export interface Config {
   emacsSelection: boolean;
   /** Whether the pages show the keys of their buttons and the line of keys under the prompt box (see style.css). */
   keyHints: boolean;
+  /** Whether s-n and s-p step through a window's prompt box on their way between windows (see src/page/keyboard.ts). */
+  windmovePrompts: boolean;
   /**
    * The automatic summaries: whether their switch is on when the server
    * starts, and their times in seconds. See src/server/auto.ts.
@@ -234,6 +236,7 @@ export const DEFAULT_CONFIG: Config = {
   filtersPerTab: true,
   emacsSelection: false,
   keyHints: true,
+  windmovePrompts: true,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
@@ -294,6 +297,9 @@ export function parseConfig(text: string): Config {
     } else if (key === "key-hints") {
       if (typeof value === "boolean") config.keyHints = value;
       else problems.push("key-hints must be true or false");
+    } else if (key === "windmove-prompts") {
+      if (typeof value === "boolean") config.windmovePrompts = value;
+      else problems.push("windmove-prompts must be true or false");
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "completion") {

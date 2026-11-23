@@ -239,7 +239,7 @@ export const WINDOWS = {
     {
       name: "windmove-up",
       label:
-        "Go to the window above, or from the prompt box to the page and keep the prompt",
+        "Go to the window above, into its prompt box first, or from the prompt box to the page and keep the prompt",
       keys: ["s-p"],
     },
     {

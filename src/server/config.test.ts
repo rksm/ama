@@ -132,6 +132,14 @@ test("key-hints shows or hides the pages' keys, shown by default", () => {
   );
 });
 
+test("windmove-prompts makes the prompt boxes steps of s-n and s-p, on by default", () => {
+  expect(DEFAULT_CONFIG.windmovePrompts).toBe(true);
+  expect(parseConfig("windmove-prompts: false\n").windmovePrompts).toBe(false);
+  expect(() => parseConfig("windmove-prompts: no\n")).toThrow(
+    "windmove-prompts must be true or false",
+  );
+});
+
 test("file-opener is the desktop's opener or a command line, the desktop by default", () => {
   expect(DEFAULT_CONFIG.fileOpener).toBe("desktop");
   expect(parseConfig("file-opener: emacsclient -n\n").fileOpener).toBe(

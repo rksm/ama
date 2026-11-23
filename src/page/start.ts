@@ -3,9 +3,9 @@
 // share config.yaml's max-width, the conversation page its conversation
 // section, the overview and the conversation page their prompt height, its
 // completion settings, and its emacs-selection, and every page its keys,
-// its key-hints, its open-files, and its open-links. The frame (frame.ts) saves them in the
-// saved view each time the server sends config.yaml, and the pages read
-// them there.
+// its key-hints, its windmove-prompts, its open-files, and its open-links.
+// The frame (frame.ts) saves them in the saved view each time the server
+// sends config.yaml, and the pages read them there.
 
 import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
@@ -190,6 +190,11 @@ export function savedEmacsSelection(): boolean {
   return savedView().emacsSelection === true;
 }
 
+/** config.yaml's windmove-prompts, as the frame saw it last: whether the prompt boxes are steps of s-n and s-p. On by default. */
+export function savedWindmovePrompts(): boolean {
+  return savedView().windmovePrompts !== false;
+}
+
 /**
  * config.yaml's completion section, as the frame saw it last. The
  * conversation page takes it at load. A setting that an older page did not
@@ -227,6 +232,7 @@ function savedView(): {
   completion?: unknown;
   emacsSelection?: unknown;
   keyHints?: unknown;
+  windmovePrompts?: unknown;
   filtersPerTab?: unknown;
 } {
   try {

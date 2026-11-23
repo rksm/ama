@@ -607,11 +607,13 @@ test("s-f, s-b, s-p, and s-n move to the window in their direction and stop at a
   expect(await selectedIn("1")).toEqual([]);
 });
 
-test("the prompt box is a step of s-n and s-p, on the conversation and on the overview's open panel", async () => {
-  const inBox = (id: string) =>
-    js<boolean>(
-      `${win(id)}.contains(document.activeElement) && document.activeElement.matches("textarea")`,
-    );
+/** Whether the focus is in a window's prompt box. */
+const inBox = (id: string) =>
+  js<boolean>(
+    `${win(id)}.contains(document.activeElement) && document.activeElement.matches("textarea")`,
+  );
+
+test("the prompt box is a step of s-n and s-p, on the conversation and on the overview's open panel, and s-p enters the window above through its box", async () => {
   // The conversation over its copy.
   await load(new URL(conversation, base).href);
   await blocksIn("1");
@@ -630,8 +632,15 @@ test("the prompt box is a step of s-n and s-p, on the conversation and on the ov
   expect(await inBox("2")).toBe(true);
   await press("s-p");
   expect(await inBox("2")).toBe(false);
+  // Up from the lower window's list: the upper window's box, then its list.
   await press("s-p");
   expect(await activeWindow()).toBe("1");
+  expect(await inBox("1")).toBe(true);
+  await press("s-p");
+  expect(await inBox("1")).toBe(false);
+  expect(await activeWindow()).toBe("1");
+  await press("s-p");
+  expect(await text("#echo")).toBe("No window above");
 
   // The overview's panel, which C-RET opens on the selected agent.
   await load(base);
@@ -655,6 +664,52 @@ test("the prompt box is a step of s-n and s-p, on the conversation and on the ov
   expect(await inBox("1")).toBe(true);
   await press("s-n");
   expect(await activeWindow()).toBe("2");
+});
+
+test("with config.yaml's windmove-prompts false, s-n and s-p go from window to window and skip every prompt box, also from inside one", async () => {
+  // The frame saves config.yaml's settings, and the server checks the file
+  // each second.
+  const file = join(session.dir, "config.yaml");
+  const saved = (await Bun.file(file).exists())
+    ? await Bun.file(file).text()
+    : "";
+  const setting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").windmovePrompts`,
+    );
+  await load(new URL(conversation, base).href);
+  await blocksIn("1");
+  await Bun.write(file, `${saved}windmove-prompts: false\n`);
+  try {
+    await waitFor(async () => (await setting()) === false, "the setting");
+    await until(`document.activeElement.matches("#dock textarea")`);
+    await press("C-x 2");
+    await blocksIn("2");
+    // From inside the upper window's box straight to the lower window's list.
+    expect(await inBox("1")).toBe(true);
+    await press("s-n");
+    expect(await activeWindow()).toBe("2");
+    expect(await js<string>("document.activeElement.tagName")).toBe("BODY");
+    await press("s-n");
+    expect(await text("#echo")).toBe("No window below");
+    expect(await inBox("2")).toBe(false);
+    await press("s-p");
+    expect(await activeWindow()).toBe("1");
+    expect(await inBox("1")).toBe(false);
+    // RET still goes to the box, and s-n leaves it for the window below.
+    await press("RET");
+    expect(await inBox("1")).toBe(true);
+    await press("s-n");
+    expect(await activeWindow()).toBe("2");
+    await press("RET");
+    expect(await inBox("2")).toBe(true);
+    await press("s-p");
+    expect(await activeWindow()).toBe("1");
+    expect(await inBox("1")).toBe(false);
+  } finally {
+    await Bun.write(file, saved);
+  }
+  await waitFor(async () => (await setting()) === true, "the setting back");
 });
 
 test("the other windows' mode lines go dim, and the echo area follows the active window at once", async () => {

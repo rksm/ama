@@ -55,7 +55,11 @@ import {
   savedPart,
   saveOnReload,
 } from "./reload.ts";
-import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
+import {
+  savedEmacsSelection,
+  savedLinksOnDesktop,
+  savedWindmovePrompts,
+} from "./start.ts";
 
 /**
  * What a command returns when it does not apply now, such as
@@ -93,7 +97,8 @@ export interface KeyPage<T extends Table> {
   panel?: HTMLElement;
   /**
    * Takes the focus into the panel's prompt box while the panel shows, as
-   * the first step of windmove-down. Returns whether the panel shows.
+   * a step of windmove-down from the page and of windmove-up into its
+   * window. Returns whether the panel shows.
    */
   focusPanel?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
@@ -2177,19 +2182,31 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   ...(Object.fromEntries(
     WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
   ) as Record<WindowCommand, () => void>),
-  // The page's prompt box is a step between it and the window below: from
-  // the page into the box, and from the box out, with its prompt kept, as
-  // at ESC.
+  // With config.yaml's windmove-prompts, a page's prompt box, while it
+  // shows, is a step between the page and the windows above and below. s-n
+  // goes from the page into the box, and from the box to the window below,
+  // into its page. s-p goes from the box to the page, with the prompt kept,
+  // as at ESC, and from the page to the window above, into its box first,
+  // since the box is at the window's bottom.
   "windmove-up": () => {
+    const from = active();
     const focus = document.activeElement;
-    if (focus instanceof HTMLElement && active()?.page.panel?.contains(focus))
-      focus.blur();
-    else windowCommand("windmove-up");
+    const steps = savedWindmovePrompts();
+    if (
+      steps &&
+      focus instanceof HTMLElement &&
+      from?.page.panel?.contains(focus)
+    )
+      return focus.blur();
+    windowCommand("windmove-up");
+    const to = active();
+    if (steps && to !== from) to?.page.focusPanel?.();
   },
   "windmove-down": () => {
     const page = active()?.page;
     const inPanel = page?.panel?.contains(document.activeElement);
-    if (inPanel || !page?.focusPanel?.()) windowCommand("windmove-down");
+    if (!savedWindmovePrompts() || inPanel || !page?.focusPanel?.())
+      windowCommand("windmove-down");
   },
   // The lookup keeps C-u pending for the command after it, so it never runs.
   "prefix-argument": () => {},

@@ -152,6 +152,14 @@ filters-per-tab: true
 # Firefox 158.
 emacs-selection: false
 
+# Whether the prompt box is a step of s-n and s-p, the moves to the window
+# below and above: true or false. With true, s-n goes from a page into its
+# prompt box, and from the box to the window below. s-p goes from the box to
+# its page, and from the page into the prompt box of the window above, while
+# it shows, and then to that window's page. With false, s-n and s-p go from
+# window to window, also from inside a prompt box, and RET goes to the box.
+windmove-prompts: true
+
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:

@@ -90,6 +90,7 @@ export function apply(change: Change): void {
       completion: config.completion,
       emacsSelection: config.emacsSelection,
       keyHints: config.keyHints,
+      windmovePrompts: config.windmovePrompts,
     });
     showEmacsSelection(config.emacsSelection);
     showKeyHints(config.keyHints);
