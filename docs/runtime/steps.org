@@ -1,228 +1,62 @@
-#+TITLE: all-my-agents: run agents without Herdr
+#+TITLE: all-my-agents: the steps that made the app run agents
 #+DATE: [2026-11-18 Wed]
 #+TODO: TODO DOING BLOCKED | DONE DROPPED
 #+STARTUP: overview
 
+This file is the record of the change that made the app run agents itself, without Herdr. Until 2026-11-23 it was the plan part of =RUNTIME.org=, which was the spec and the plan of the change. The spec is now =../../BRIEF.org=, and this folder holds the evidence that the steps name, such as =E5.org= and =live-pass.org=.
+
+* What is still open
+
+- E5, last box :: Robert names a machine for a test of a logout and of a NixOS switch while an agent runs.
+- S5.3, last box :: Robert reads the new Pi questionnaire in =S5.3/= and says whether it goes into =/etc/nixos=. Until then, Pi's choice questions do not work for a runner's agent.
+- S7.9, fourth box :: Robert says whether the use since the move from Herdr counts as the day of real use with each harness.
+- S7.12, third and fourth box :: Robert says when Herdr's hooks and the Pi extension =herdr-blocked.ts= go, and when the old dashboard's service and its lines in =/etc/nixos= go.
+- S8.1 :: Runners on macOS. A worker can build it when Robert asks for it. The deploy of the Macs waits for his word.
+- S8.3 :: Rate limits and Claude's suggested prompts. A worker can build them when Robert asks for them.
+- S8.4 :: Old closed agents. A worker can build the prune when Robert asks for it. Robert says how long a closed agent's folder stays.
+- [[*Open points]] :: Each one is Robert's choice. The code has a default for each.
+
 * How to use this file
 
-This file is the spec and the plan of this project. It began as the plan of the branch ~runtime~ of ~herdr-dashboard~, and the results of its steps up to 2026-11-18 name that branch. It holds the features, the facts, the design, and the steps. Where this file and =BRIEF.org= disagree, this file wins. =BRIEF.org= stays the spec of everything that this file does not name, such as the pages, the keys, the labels, the summaries, and the conversation page.
-
-To track progress:
+The plan began as the plan of the branch ~runtime~ of ~herdr-dashboard~, and the results of its steps up to 2026-11-18 name that branch. To track the progress of an open step:
 
 1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
 2. Tick each box when its part works and its check passes.
 3. After the last box, set the step to ~DONE~. Write the commit and what you found into its line "Result", in a few sentences.
-4. Put each new fact into [[*Facts]], with its source and date. Take a line out of [[*Not checked yet]] when a step settles it.
+4. Put each new fact into =BRIEF.org='s "Facts about the runners", with its source and date. Take a line out of its "Not checked for the runners" when a step settles it.
 5. When a step shows that the design cannot work, set the step to ~BLOCKED~, say why in "Result", and tell Robert. Do not work around the design.
-6. A changed decision gets a new row in [[*Decisions]]. Strike the old row with ~+…+~ and keep it.
+6. A changed decision gets a new row with its date in =BRIEF.org='s "Decisions". Move the old row to [[*Decisions that only the plan needed]] here, struck with ~+…+~.
 7. Refresh the counters in the headings after you change a state or a box:
 
 #+BEGIN_EXAMPLE
-emacs -Q --batch RUNTIME.org --eval '(progn (org-mode) (org-update-statistics-cookies t) (save-buffer))'
+emacs -Q --batch docs/runtime/steps.org --eval '(progn (org-mode) (org-update-statistics-cookies t) (save-buffer))'
 #+END_EXAMPLE
 
 The steps of one phase run in order unless a step's "Needs" says otherwise. [[*Steps]] says which phases can run side by side.
+* What only the plan needed
 
-* Where it stands
+These parts of =RUNTIME.org= served the plan alone. They stay here as they were on 2026-11-23.
 
-Since 2026-11-19 this is a project of its own, in =~/projects/ai/all-my-agents=. It began from the branch ~runtime~ of ~herdr-dashboard~, with that branch's whole history. The dashboard runs agents through runners only, and no route calls Herdr. Claude, Codex, and Pi each passed a live pass through the dashboard: =docs/runtime/live-pass.org=. The feature matrix is =HARNESS-FEATURE-MATRIX.md=. Two reviews by fresh workers found bugs, and the fixes are in: =docs/runtime/review-runner.org= and =docs/runtime/review-server.org=.
-
-The project has its own names, service module, and deploy, and it is pushed to the private GitHub repo ~rksm/all-my-agents~. Its dashboard runs on storm, on port 4781 and on the tailnet's port 8443, and since the move of 2026-11-22 (S7.12) all of Robert's agents run in it, on storm and agent-1. agent-1 and tuxedo have the package since 2026-11-21. ~herdr-dashboard~ runs on port 4780 until Robert says that it goes (S7.12), and a feature of it comes over only by hand. [[*Phase 7: a project of its own]] has the steps that made this project stand alone, the first deploy, and the move from Herdr.
-
-Since Phase 9 (2026-11-22) the data model keeps only what a record says: an agent has a name and no tab, a state and a separate unread mark, and the API's names say so (F74). Herdr's closed agents are closed records on storm and agent-1. tuxedo's dashboard follows agent-1 too, so once tuxedo is online, its closed list gets the 16 converted agents of agent-1, without their summaries.
-
-The next change has a plan of its own, =LIVE.org=: the app takes changes to its code while it runs, and meta agents make them. By Robert's decision of 2026-11-19, the cherry-picks from ~herdr-dashboard~ ended, and the Herdr code went (S7.6), before that work.
-
-These steps wait for Robert:
-
-- E5, last box :: Name a machine for the test of a logout and of a NixOS switch with a running agent.
-- S5.3 :: Look at the new Pi questionnaire in =docs/runtime/S5.3/= and install it. Without it, Pi's choice questions do not work for a runner agent.
-- S7.9 :: Use the dashboard on storm for a day. =~/configs/all-my-agents/= is in use and not committed.
-- S7.12 :: All of Herdr's agents on storm and agent-1 run here since 2026-11-22. Say when Herdr's hooks and the old dashboard's service go.
-- [[*Open points]] :: Each one is a choice of Robert's. The code has a default for each.
-
-* Goal
-
-The dashboard runs coding agents itself, without Herdr. It starts Claude Code, Codex, and Pi through their programmatic interfaces, on this machine and on other machines. Its pages and its CLI show and drive them.
-
-Robert set these requirements:
-
-1. Agents run on several machines. An agent runs on the machine that holds its folder.
-2. An agent runs on while no SSH connection, no dashboard server, and no page is there.
-3. A restart or a deploy of the dashboard does not disturb a running agent. The dashboard finds every agent again afterward, with its pending questions.
-
-The project has its own name: ~all-my-agents~, with the CLI ~ama~. Since 2026-11-19 it also has its own repo, and ~herdr-dashboard~ stays as it is.
-
-* Terms
-
-- Machine :: a computer that runs agents: this machine, or one that =config.yaml= lists under ~machines~.
-- Session :: a name that groups the agents of a machine, as a Herdr session does today. A dashboard follows one session on each machine. Several dashboards can follow the same session and then show the same agents.
-- Agent :: one harness conversation that a runner keeps going. Its ID never changes.
-- Runner :: the process ~ama run~ that owns one agent's harness process and answers requests about it.
-- Harness :: the agent's program: ~claude~, ~codex~, or ~pi~.
-- Profile :: a setup of a harness under a name: its command, arguments, and environment variables.
-- Conversation :: the harness's own record of the talk: a Claude session, a Codex thread, or a Pi session file. Herdr calls it the agent session. An agent's conversation can change, as after ~/clear~.
-- Workspace :: a group of agents in a session, with a name.
-- Request :: something an agent waits on from Robert: a choice question, a permission, a plan approval, or a form.
-- Record :: the file =agent.json= that holds everything the machine knows about an agent.
 - Cutover :: the day on which Robert moves from Herdr to this project (S7.12). Until 2026-11-19 the word meant the day on which the branch would replace ~herdr-dashboard~.
 
-* Decisions
+** Decisions that only the plan needed
 
-Robert made these on 2026-11-18, in a question round. Before it, a Codex worker (~gpt-6-astra~) and a Claude worker (~opus~) had reviewed the first idea. After it, both reviewed this plan's draft. On 2026-11-19 Robert made this a project of its own. The rows with that date replace the struck ones.
+The struck rows are decisions that a later row of =BRIEF.org='s "Decisions" replaced. The others served the plan only.
 
 | Topic | Decision |
 |-------+----------|
 | +Transition+ | +Cut over in one go. No dashboard shows Herdr agents and runner agents side by side.+ |
-| Transition | 2026-11-19: this project runs next to ~herdr-dashboard~, with its own service, port, config, and state. Robert moves from Herdr when he wants to. No dashboard shows Herdr agents and runner agents side by side. |
 | +Work location+ | +A long branch ~runtime~ in the worktree =../herdr-dashboard.runtime=. Merge into ~main~ only when Robert says so.+ |
 | Work location | 2026-11-19: a repo of its own, =~/projects/ai/all-my-agents=, begun from the branch ~runtime~ with its whole history. Work goes to its ~main~. |
 | +Main meanwhile+ | +Feature work on ~main~ continues without a freeze. The branch ports what ~main~ adds.+ |
 | +herdr-dashboard meanwhile+ | +2026-11-19: ~herdr-dashboard~ keeps getting features. Robert takes some of them over by cherry-pick, and =justfile= names the last synced commit.+ |
-| herdr-dashboard meanwhile | 2026-11-19, later that day: the cherry-picks end before the live work of =LIVE.org= starts. After that, a feature of ~herdr-dashboard~ gets ported by hand. |
 | Spec | This file now. After the cherry-picks end, it and =BRIEF.org= fold into one new =BRIEF.org=. |
-| Name | ~all-my-agents~, CLI ~ama~. New things use the name from the start. |
-| Process model | One runner per agent, as its own systemd unit. No daemon per machine, and no parking of idle agents. |
-| Claude | The Agent SDK package inside the runner. |
-| Codex | One ~codex app-server~ per agent over stdio. Not Codex's managed daemon. |
-| Pi | ~pi --mode rpc~ per agent. Not Pi's in-process SDK. |
 | Harness order | Claude, then Codex, then Pi. The cutover waits for all three. |
-| Live state | One watch command per machine over SSH. Each action is one SSH command. |
-| Agent ID | A stable runner ID. The conversation is a field. |
-| Conversation page | Reads the transcript files, as today. |
-| Machines | Listed in =config.yaml=. Linux first, the Macs after the cutover. |
-| Shared state | The machine holds the agent's facts and its read mark. Summaries, labels, silences, and statuses set by hand stay in each dashboard. |
-| Sessions | A session name assigns agents to dashboards. Several dashboards may follow one session. |
-| Unread | A view in any dashboard marks the turn read for all of them. |
-| Workspaces | A workspace stays a thing of its own, with a name and a folder. |
-| Who starts agents | The dashboard and its CLI only. A terminal's agents do not show. |
-| Terminal | Hand-off: close the agent, run its resume command in a terminal, resume it in the dashboard later. |
-| Permissions | A new agent skips permission prompts by default. Each agent can switch its mode. |
-| Profiles | Profiles in =config.yaml=, such as a second Claude account with its own ~CLAUDE_CONFIG_DIR~. |
-| Environment | The systemd user environment, plus the folder's direnv environment. |
-| Dead process | The agent closes with the reason, and Resume brings it back. The runner does not restart it by itself. |
-| Upgrades | A running agent keeps its runner's code. A Restart action moves it to the new code in place. |
-| Reboot | The agents close. One action resumes them all. =config.yaml= can make them resume by themselves, off by default. |
-| Closed agents | The record on the machine is the truth. Every dashboard lists the same closed agents. |
-| Sub-agents | A parent field, set through an environment variable. Not a name convention. |
-| Mid-turn send | Queue by default. A second key steers the running turn. |
-| Pi | Start with ~--approve~. Fix the questionnaire extension so that it works without Pi's terminal. |
 | Cutover scope | Every feature of =HARNESS-FEATURE-MATRIX.md=, apart from the terminal view, the keys field, and Focus. |
 | Old agents | A one-time import turns Herdr's agents into closed agents with their labels and summaries. Since 2026-11-19 it runs when Robert moves from Herdr, not at the first deploy. |
 | Skills | The plan covers the rewrite of the delegation, overview, and cleanup skills. |
-| Streamed reply | 2026-11-20: the runner streams the reply that its harness writes now to the conversation page, under the harness's ID of its message, and the transcript's entry of that message takes its place. The record and the transcript stay as they are. See [[*The streamed reply]]. |
-| Server command | 2026-11-21: ~ama serve~ starts the dashboard server, and a bare ~ama~ starts nothing. A server fails on a port that another process holds. The service's unit runs ~ama serve~ after the next NixOS switch, and until then the flags alone start the server. |
-| Delegation | 2026-11-20: one skill ~spawn~ for every harness, which the app ships and each agent gets by itself, in place of a delegation skill per harness. It takes a model and an effort, and falls back to the caller's own. |
-| Herdr leftovers | 2026-11-22: the data model keeps only what a record says. The closed agents from before the move become closed records once, and =src/import-herdr/= goes, since no machine needs another import. The HTTP API, the pages' JSON, and the CLI take new names in place of "pane" and "tab" (Phase 9). |
 
-Robert confirmed these defaults, which follow from the decisions:
-
-- An agent keeps its ID for life. Its folder on the machine stays after it closes, and Resume and Restart reopen the same agent.
-- Status has three parts: what the agent does, what it waits on, and whether Robert saw its last turn.
-- Permission prompts, plan approvals, and MCP forms show in the question form.
-- Each runner reports its protocol version. An agent on an older runner works on, and its row offers Restart.
-- agent-1 gets the package through a NixOS change, deployed only after Robert confirms.
-- Tests use a fake harness. Live checks with real programs run in scratch folders with copied configs.
-
-* Features
-
-Each feature has an ID. A step names the features that it delivers.
-
-** Machines and sessions
-
-- F1 :: Agents run on this machine and on each machine of =config.yaml='s ~machines~.
-- F2 :: An agent runs on without an SSH connection, without a dashboard server, and without a page.
-- F3 :: A deploy of the package touches no running agent.
-- F4 :: After a restart or a broken connection, the dashboard shows each machine's current state again, with every agent's status and pending requests.
-- F5 :: A machine that the dashboard cannot reach shows as offline. Its agents run on.
-- F6 :: A dashboard follows one session per machine. Dashboards that follow the same session show the same agents, statuses, requests, and read marks.
-
-** Agents
-
-- F10 :: Start an agent with a profile, a folder, a name, a workspace, a model and effort, and a permission mode. The Start dialog also takes labels, which the dashboard keeps.
-- F11 :: An agent has an ID that survives ~/clear~, an edit, a resume, and a restart.
-- F12 :: An agent shows what it does: starting, working, idle, or closed.
-- F13 :: An agent names its conversation, also when the conversation changes.
-- F14 :: Close an agent. Its process and everything that the process started end.
-- F15 :: Close and clean up, as today.
-- F16 :: When an agent's process ends by itself, the agent closes with the reason and keeps the prompts that were still queued.
-- F17 :: Resume a closed agent under its ID, with its model, effort, and permission mode.
-- F18 :: Restart an agent in place, so that it runs the current runner code. A runner that hangs can be restarted too.
-- F19 :: Hand an agent to a terminal: a closed agent shows the command that resumes its conversation by its ID. Claude's own ~/resume~ list does not show a runner's conversation.
-- F20 :: Fork an agent into a new agent.
-- F21 :: Start an agent on an existing conversation, by the conversation's ID.
-- F22 :: An agent that another agent started names its parent. The "Show sub-agents" switch hides agents with a parent, and while it shows them, each carries the label ~worker~. A start with ~--standalone~ names no parent: the new agent runs as its caller does and shows as an agent of its own.
-- F23 :: Rename an open agent. Move it to another workspace.
-- F24 :: An agent's program runs with the folder's direnv environment when the folder has one.
-- F25 :: Profiles: several setups of one harness, such as a second Claude account. Everything that reads the harness's files reads the profile's folder.
-- F26 :: A start that fails says why, and the page shows the runner's log.
-- F27 :: One conversation has one open agent at most. A start or a switch onto a conversation that another open agent holds fails with that agent's name.
-
-** Prompts
-
-- F30 :: Send a prompt with text.
-- F31 :: Send images as image input, for all three harnesses.
-- F32 :: Send other files: the machine saves them, and the prompt names their paths.
-- F33 :: A prompt sent during a turn waits in a queue and runs when the turn ends. The page shows the queue and can take a prompt out of it.
-- F34 :: A second key sends a prompt into the running turn.
-- F35 :: Stop a turn. The queued prompts go back into the prompt box.
-- F36 :: A send that the page tries again after a broken connection or a server restart never sends twice.
-- F37 :: The prompt box completes the commands and skills that work without the harness's terminal.
-- F38 :: A command or a skill in a prompt works: each adapter turns it into what its harness's protocol takes.
-
-** Requests
-
-- F40 :: Choice questions show in the question form and take their answer there: Claude's ~AskUserQuestion~ with "Chat about this", Codex's ~request_user_input~ and its async kind, and Pi's questionnaire.
-- F41 :: Permission prompts show in the form, with the answers that the harness offers: allow, allow and remember, deny, and deny with a reason. Claude and Codex have them. Pi asks no permissions.
-- F42 :: Plan approvals show in the form, with the plan's text.
-- F43 :: MCP forms show in the form, with a field for each value.
-- F44 :: A pending request survives a dashboard restart and a broken connection.
-- F45 :: Any dashboard of the session can answer. The first answer wins, and the others see the request go.
-- F46 :: A request of a kind that the dashboard does not know gets declined, and the agent's row says so.
-
-** Controls
-
-- F50 :: Switch an agent's model and effort.
-- F51 :: Switch an agent's permission mode, for Claude and Codex.
-- F52 :: Resume another conversation in the same agent.
-- F53 :: Rewind to a prompt, with the files restored for Claude.
-- F54 :: Edit a past prompt or reply, as today: a copy of the conversation, which the agent then continues.
-- F55 :: Mark an agent read or unread.
-- F56 :: Show how full the context is, and the model and effort.
-
-** Workspaces
-
-- F60 :: A new workspace starts with its first agent, with a name and a folder, right after the selected workspace.
-- F61 :: Rename a workspace. Move it in the order.
-- F62 :: Workspace labels, the workspace's summary line, and "silence all" work as today.
-
-** The view and the saved state
-
-- F70 :: The overview, its filters, sort, groups, labels, silences, statuses set by hand, and AI summaries work as today.
-- F71 :: The conversation page works as today, for open and closed agents.
-- F72 :: Claude's task list and background tasks show as today.
-- F73 :: The Recently closed page lists the closed agents of every followed session, with search, as today.
-- F74 :: The HTTP API and the CLI's view commands keep their shape. +And their JSON names.+ Since S9.4 (2026-11-22) the names say what a runner's agent has: ~agentId~ and ~name~ in place of Herdr's pane and tab, ~state~ in place of ~herdrStatus~, and ~agent_id~ in ~POST /api/refresh~. ~title~, ~tabLabel~, and ~closedBy~ are gone, and so are the close plan's Herdr fields. The sort ~herdr~ is ~workspace-order~, and a link or a saved view with the old name still loads.
-- F75 :: Forget a closed agent: its folder on the machine goes, so no dashboard lists it again.
-- F76 :: The prompt search (=M-r=) finds the prompts of runner agents.
-- F77 :: The conversation page shows the reply while the harness writes it, once, until the transcript holds it. Claude Code, Codex, and Pi stream.
-
-** The CLI
-
-- F80 :: ~ama agent~ starts, lists, prompts, waits for, reads, answers, stops, closes, resumes, and restarts agents on a machine, without a dashboard server.
-- F81 :: The same commands reach another machine with ~--machine~.
-- F82 :: The delegation, overview, and cleanup skills work on these commands.
-- F83 :: Every agent has the skill ~spawn~, in any harness, without a change to Robert's own skills. It says how the agent starts another agent with a model and an effort, gives it a task, and reads its reply. A start by an agent that names no profile gives a worker that runs as the agent does: with the profile and the permission mode of its record, and with its model and effort. A named model comes with that model's own effort. ~ama skill spawn~ prints the skill's text, so that a skill ~spawn~ among Robert's own can pass on to it.
-
-** Operation
-
-- F90 :: Linux machines with systemd user units. macOS after the cutover.
-- F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
-- F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
-- F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab. It ran on 2026-11-22 (S7.12), and its code went with S9.2.
-- F94 :: Tests and checks touch no agent of Robert's sessions.
-
-** What goes away
+** What went away
 
 - The terminal view of the conversation page, and the keys field. An agent has no terminal.
 - Focus and "open in Herdr".
@@ -234,7 +68,7 @@ Each feature has an ID. A step names the features that it delivers.
 - Claude's "session that a terminal attached to", and the folder trust checks. A headless program shows none.
 - Changes to a closed agent. Rename and move work on open agents only.
 
-** What comes after the cutover
+** What came after the cutover
 
 - macOS machines.
 - Rate-limit status.
@@ -272,541 +106,10 @@ Each feature has an ID. A step names the features that it delivers.
 | Resume a closed agent | ~ama agent resume~, same ID |
 | Read a closed agent's conversation | Unchanged |
 
-* Facts
+** Notes of the plan
 
-Installed on storm: Claude Code 2.1.327, Codex 0.169.1, Pi 1.5.2. Research agents and two review workers read the SDK typings, the Codex schema, and Pi's docs on 2026-11-18. No statement here comes from a live agent unless it says so.
-
-** Claude Code and the Agent SDK
-
-From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under =code.claude.com/docs/en/agent-sdk/=.
-
-- The SDK starts a ~claude~ child with ~-p --input-format stream-json --output-format stream-json~ and talks JSON lines over stdio. =src/server/programs.ts= already speaks this mode to ask for the models.
-- ~query({prompt, options})~ with an async generator as ~prompt~ keeps one conversation open over many turns. The generator waits for the host's next message.
-- Options: ~cwd~, ~resume~, ~sessionId~ (the host picks the ID of a new conversation), ~forkSession~, ~resumeSessionAt~ with ~resumeDropsTurn~, ~model~, ~effort~, ~permissionMode~, ~allowDangerouslySkipPermissions~, ~canUseTool~, ~hooks~, ~onElicitation~, ~env~, ~pathToClaudeCodeExecutable~, ~spawnClaudeCodeProcess~ (the host starts the process itself), ~settingSources~, ~enableFileCheckpointing~, ~includePartialMessages~, ~promptSuggestions~, ~forwardSubagentText~.
-- A message sent during a turn carries ~priority~: ~next~ comes after the running tool calls, ~later~ after the turn, and ~now~ with ~origin: {kind: 'human'}~ in the same turn.
-- Methods on the running query: ~interrupt()~, ~setModel()~, ~setPermissionMode()~, ~applyFlagSettings({effortLevel})~, which changes the effort live, ~supportedModels()~, ~supportedCommands()~, ~rewindFiles(userMessageId)~, ~getContextUsage()~, ~backgroundTasks()~, ~stopTask()~, ~close()~.
-- Messages: ~assistant~, ~user~, ~result~ with ~usage~ and ~modelUsage~, ~system~ with ~init~ and the ~task_*~ kinds, ~stream_event~, ~rate_limit_event~, ~prompt_suggestion~. A sub-agent's messages name their ~parent_tool_use_id~.
-- ~canUseTool(toolName, input, {suggestions, …})~ answers ~{behavior: 'allow', updatedInput?, updatedPermissions?}~ or ~{behavior: 'deny', message, interrupt?}~. The callback does not run for a call that a rule or the modes ~acceptEdits~ and ~bypassPermissions~ decide. A ~PreToolUse~ hook sees those calls.
-- ~AskUserQuestion~ comes through ~canUseTool~. The answer is ~allow~ with ~updatedInput: {questions, answers}~, with the answers keyed by the question's text. The capability ~ask_user_question_unanswered_v1~ lets a host answer ~replied_in_chat~, which is "Chat about this".
-- Without ~onElicitation~, the SDK declines an MCP form by itself.
-- The SDK's package has one optional dependency per platform with a ~claude~ binary, and the peer dependencies =@anthropic-ai/sdk=, =@modelcontextprotocol/sdk=, and ~zod~.
-- Checked on 2026-11-18 with the SDK 0.3.327 and Claude Code 2.1.327 (E1, =docs/runtime/E1.org=):
-  - ~bun add --omit optional~ installs the SDK without the binaries, and Bun installs the peer dependencies by itself. Such an install fails at the start without ~pathToClaudeCodeExecutable~. The binary for Linux alone is 373 MB.
-  - The SDK runs from a compiled Bun executable. ~pathToClaudeCodeExecutable~ takes Robert's wrapper script: the SDK runs any path directly that does not end in =.js=, =.mjs=, =.ts=, =.tsx=, or =.jsx=. The wrapper's login through the proxy works.
-  - With ~settingSources: ["user", "project", "local"]~, which is also the default, =CLAUDE.md=, skills, hooks, and MCP servers load as in a terminal. Robert's config gave 117 commands, 15 hooks, and his MCP servers.
-  - ~SessionStart~ hooks run when the query starts, before the first prompt. MCP servers are ~pending~ for about a second after the start.
-  - ~sessionId~ sets the conversation's ID, in every message and in the transcript's name.
-  - Claude takes a model's effort from ~modelSettings.<model ID>.effortLevel~ of the settings and ignores the top-level ~effortLevel~. Without either, a turn uses ~medium~. The option ~effort~ wins.
-  - ~getSettings().applied~ names the model and effort that the requests use. It and ~getHooksListing()~ are on the query object but not in the typings.
-  - An SDK conversation's transcript marks its requests ~"querySource":"sdk"~, not ~repl_main_thread~, and its lines ~"entrypoint":"sdk-ts"~. =src/conversation/model.ts= reads only ~repl_main_thread~ lines today.
-- Checked on 2026-11-18 with the same versions (E3, =docs/runtime/E3.org=):
-  - The parsers of =src/conversation/= read an SDK conversation: prompts, replies, tool calls, diffs, images, background tasks, and sub-agent files have the shape of a terminal's.
-  - A prompt has no ~origin~ unless the host sends ~origin: {kind: 'human'}~, and ~turnPosition.promptIndex~ counts only prompts with that origin. Without it, a message during a turn shows as context on the page, and the prompt after a terminal hand-off shows a false rewind.
-  - The SDK writes nothing to Claude's =history.jsonl=, and no ~turn_duration~ lines.
-  - A task notification starts a turn by itself, with a ~result~ at its end. A message with ~priority: 'next'~ reaches the model in the running turn, after its tool calls.
-  - ~claude --resume <id>~ in a terminal continues an SDK conversation under the same ID and file, and the SDK's ~resume~ then continues the terminal's. Claude's own ~/resume~ list hides a conversation whose lines say ~sdk-ts~.
-  - Claude 2.1.327 offers its task tools to a Claude 5 model only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, in the SDK and in the terminal alike. Robert's transcripts hold no ~TaskCreate~ since 2.1.318.
-- Checked on 2026-11-18 (E2, =docs/runtime/E2.org=, with the shapes of each request and answer in =docs/runtime/E2/=):
-  - ~AskUserQuestion~ and ~ExitPlanMode~ come through ~canUseTool~, also in the mode ~bypassPermissions~. Without ~canUseTool~, the session has neither tool and no plan mode at all.
-  - ~ExitPlanMode~ reaches the host only in plan mode, with the plan's text and its file. Its ~allow~ returns to the mode from before, or to the mode of a ~setMode~ in ~updatedPermissions~.
-  - "Chat about this" is an ~allow~ with empty answers and ~unanswered: 'replied_in_chat'~ for each question. Claude then asks in its reply and ends the turn.
-  - In the mode ~default~, allow, deny, deny with ~interrupt~, and a remembered suggestion all work. Claude gets a deny's message but ignores an instruction in it, as a live test of a hook on 2026-11-10 found. A deny with ~interrupt~ ends the turn, and the query stays open for the next prompt.
-  - A remembered rule with ~destination: localSettings~ goes into =.claude/settings.local.json= at the git root of the agent's folder. With ~destination: session~ it writes no file and lasts until the process ends.
-  - A permission and a question each took their answer after 15 minutes. ~dialogExpiry~, ~askUserQuestionTimeout~, and ~CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS~ end no request of an SDK host, also at 60 s.
-  - ~interrupt()~ aborts a pending request's ~signal~, and a late answer then does nothing.
-  - A query that starts in ~bypassPermissions~ runs in it without ~allowDangerouslySkipPermissions~. The option is needed to switch into that mode later.
-  - A ~PreToolUse~ hook in the SDK's options sees each call before ~canUseTool~. Its ~allow~ with ~updatedInput~ can carry the answers and then skips ~canUseTool~.
-- Checked on 2026-11-18 (E9, =docs/runtime/E9.org=, with the message shapes in =docs/runtime/E9/=):
-  - ~setModel()~, ~applyFlagSettings({effortLevel})~, and ~setPermissionMode()~ take effect at the next model request, also during a turn, and change no settings file.
-  - Every turn starts with an ~init~ message that names the model and the permission mode. ~setPermissionMode()~ gives a ~status~ message with the mode. No message names the effort: ~getSettings().applied.effort~ does.
-  - The ~uuid~ that a host sets on a prompt becomes the prompt line's ~uuid~ in the transcript. ~rewindFiles()~ and ~resumeDropsTurn~ take that ID.
-  - A resume with ~resumeSessionAt~ appends to the same transcript under the same ID, and the next prompt's parent is that entry. The page's reader shows the rewind fold. ~resumeDropsTurn~ takes exactly one turn.
-  - A refused resume, or an unknown ~resumeSessionAt~, ends the query before it reads a prompt, and the transcript stays as it was.
-  - The first prompt has no parent, so ~resumeSessionAt~ cannot go back to it.
-  - ~rewindFiles(<prompt uuid>)~ needs ~enableFileCheckpointing~ and restores the files as they were before that prompt's turn, also from a new query. Claude keeps the versions in =<config folder>/file-history/<session ID>/=.
-  - Claude Code 2.1.327 refuses a long foreground ~sleep~ in its Bash tool.
-- Found by a live check on 2026-11-18: Claude 2.1.327 lists =/config=, =/mcp=, =/model=, =/agents=, and =/color= to an SDK host. Whether they work through the runner is not checked.
-- Checked on 2026-11-20 with Claude Code 2.1.329 and the SDK 0.3.327, in a scratch config: with ~includePartialMessages~, the ~message_start~ of each ~stream_event~ names the message ID that the transcript's lines of that message name, and Claude writes a text block's line as the block ends, before its ~content_block_stop~. A sub-agent sends no ~stream_event~ at all, only its whole messages with their ~parent_tool_use_id~. The live run is =src/runner/fixtures/claude/stream.jsonl=.
-- Found by a live check on 2026-11-18: Claude resumes and forks the branch that the transcript's newest ~last-prompt~ line names, and a running Claude writes that line only with its next prompt or at its exit. ~resumeSessionAt~ looks only inside that branch. Claude writes a fork's transcript only with its first prompt.
-- Found by a live check on 2026-11-18: under the SDK, Claude writes no transcript before the first prompt, and a resume of such a conversation fails with "No conversation found". So the adapter resumes only when the transcript is there, and else starts again under the same ID.
-- Found by the adapter's live pass on 2026-11-18: Claude refuses ~resumeDropsTurn~ when a turn from a task notification followed the prompt. A rewind writes nothing into the transcript until the next prompt. A prompt typed in the terminal also carries a human origin. Without a permission mode, an agent runs in ~default~, which asks. A question with several picks works.
-- Found by the adapter's live runs on 2026-11-18: an interrupt makes Claude cancel its pending request. Claude writes ~session_state_changed~ also after an answered request, so only ~init~ marks a new turn. Haiku 5.5 reports a window of 1,000,000 tokens.
-- Found by the adapter's live runs on 2026-11-18: Claude ignores a closed input during a turn, so a stop interrupts first. A refused resume exits with code 1 before it answers ~initialize~. After ~/clear~, the next ~init~ message names the new conversation. Claude was ready 0.4 s after its start.
-- Checked on 2026-11-18 (E8, =docs/runtime/E8.org=):
-  - A compiled Bun runner that holds the SDK and one idle Claude conversation uses about 53 MB, of which 20 MB are its own. The other 34 MB are the executable and its libraries, which all runners of one executable file share. Its heap did not grow in 16 idle minutes.
-  - The SDK's import costs a runner about 16 MB. The dashboard's whole server code adds 1 to 2 MB, so a runner as a mode of the one executable costs about the same as a small one.
-  - Forty runners need about 0.8 GB. Their Claudes need about 4 to 8 GB.
-  - A Claude under the SDK, idle after one short turn, held 204 to 225 MB, of which 102 to 127 MB were its own. Robert's 92 to 97 terminal Claudes held 203 to 455 MB each.
-- The transcript of an SDK conversation is the same kind of file as a terminal's: =<config folder>/projects/<folder name>/<id>.jsonl=. The docs say that a conversation moves to another machine as that file plus its =<id>/= folder.
-- Claude's own background sessions (~claude --bg~, ~claude agents --json~, ~claude attach~) run under a daemon with an undocumented protocol. No call answers a background session's permission prompt, and an idle one stops after about an hour. Remote Control and the SDK's ~bridge~ need a claude.ai login. So none of them is a base for the runner.
-- Found by the live pass on 2026-11-18 (S7.4, =docs/runtime/live-pass.org=): for a shell command that makes a file, such as ~touch~, Claude 2.1.327 suggests the mode ~acceptEdits~ as the permission to remember, not a rule for the command. That mode then also runs ~rm~ in the agent's folder without a question. After it refused a bare ~sleep 30~, Haiku 5.5 also refused a Python sleep as a way around the block.
-- A live test on 2026-11-10 of a ~PermissionRequest~ hook found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. E2 found the same for ~canUseTool~.
-
-** Codex
-
-From the CLI's help, the schema that ~codex app-server generate-json-schema --experimental~ writes, and the openai/codex source, which is newer than 0.169.1 in places.
-
-- ~codex app-server~ speaks JSON-RPC without the ~jsonrpc~ field, over stdio by default. =src/server/programs.ts= and =src/server/sessions.ts= already speak it.
-- A connection starts with ~initialize~ and ~initialized~. ~thread/start~, ~thread/resume~, and ~thread/fork~ load a thread and send its events to the caller.
-- ~turn/start {threadId, input, model?, effort?, cwd?, approvalPolicy?, sandboxPolicy?}~ starts a turn. The input holds ~text~, ~image~, ~localImage~, ~skill~, and ~mention~ items. ~turn/steer {threadId, expectedTurnId, input}~ adds to the running turn. ~turn/interrupt {threadId, turnId}~ ends it.
-- The protocol has no slash commands. A skill goes in as a ~skill~ input item, and a compaction is ~thread/compact/start~.
-- ~thread/revert {threadId, beforeTurnId}~ drops a turn and every later one.
-- The server asks the client: ~item/commandExecution/requestApproval~, ~item/fileChange/requestApproval~, ~item/permissions/requestApproval~, ~item/tool/requestUserInput~ with ~isBlocking~, and ~mcpServer/elicitation/request~, whose forms have typed fields and a URL kind. An approval names the decisions that the client may pick. A request without an answer waits without a deadline. An interrupt or the turn's end drops it.
-- ~item/tool/requestUserInput~ is in the experimental schema only, so the adapter must turn the experimental API on at ~initialize~. So are ~thread/settings/update~ and the ~thread/queue/*~ calls, which the runner does not need: ~turn/start~ takes the model and the effort, and the runner keeps its own queue.
-- Events: ~thread/status/changed~ with ~notLoaded~, ~idle~, ~active~, or ~systemError~, and for ~active~ the flags ~waitingOnApproval~ and ~waitingOnUserInput~. ~turn/started~, ~turn/completed~, ~item/started~, ~item/completed~, ~item/agentMessage/delta~, ~thread/tokenUsage/updated~ with ~modelContextWindow~, ~account/rateLimits/updated~.
-- ~approvalPolicy~ is ~untrusted~, ~on-request~, or ~never~. ~sandbox~ is ~read-only~, ~workspace-write~, or ~danger-full-access~.
-- A thread that no process holds resumes from disk in any app-server on the machine. Codex refuses a thread that another app-server holds, with "already has an active writer" (S4.5).
-- Checked on 2026-11-18 with Codex 0.169.1 and a scratch ~CODEX_HOME~ (E6, =docs/runtime/E6.org=, with the protocol lines of each case in =docs/runtime/E6/=):
-  - A turn with an image works, and =src/conversation/codex.ts= reads the rollout. ~thread/start~ answers with the rollout's path before any turn.
-  - A command approval named the decisions ~accept~, ~acceptWithExecpolicyAmendment~, and ~cancel~. A file approval names none: its set is ~accept~, ~acceptForSession~, ~decline~, and ~cancel~, and the ~fileChange~ item before it holds the change. An approval waited 908 s and still took its answer.
-  - After an interrupt, the server sends ~serverRequest/resolved~ for the pending request. A later answer gets no error and no event.
-  - The blocking tool ~request_user_input~ sent ~isBlocking: false~, and its turn still waited. The answer is ~{answers: {<question id>: {answers: [<text>]}}}~.
-  - ~request_user_input_async~ sends no server request and sets no status flag. An ~agentMessage~ item with ~delivery: "async"~ and ~questions~ carries it. The answer is a prompt of the form ~<send_user_message_question_reply>[{answer, question, questionItemId}]</send_user_message_question_reply>~.
-  - Codex has no request for a plan approval. Plan mode is ~collaborationMode: {mode: "plan", …}~ on ~turn/start~, and the turn ends with a ~plan~ item. The terminal then asks by itself, and its "Yes" sends "Implement the plan." in the mode ~default~.
-  - ~turn/steer~ after the turn's end fails with "no active turn to steer".
-  - ~thread/revert~ works on paginated threads only, which Codex writes since 0.147, and writes a new rollout =<thread>_<suffix>.jsonl=. On an older thread it fails.
-  - A fork's rollout starts with a ~history_base~ that names the source thread. =src/conversation/read.ts= then shows a rewind item at the fork's start, with nothing dropped.
-  - Robert's rollouts from before 0.147 name the provider ~openai~, and his wrapper sets ~cli_proxy_api~. ~thread/resume~ refuses that change, so an app-server of the wrapper cannot continue such a thread.
-  - A skill goes in as a ~skill~ item. ~thread/compact/start~ runs as a turn of its own, with ~turn/started~ and ~turn/completed~.
-  - A thread that ~codex app-server~ starts has the source ~vscode~, and the default ~thread/list~ lists it. The app-server writes no =history.jsonl=.
-  - An idle app-server held 149 MB, and 187 to 234 MB after some turns. Of that, 25 to 79 MB were its own, and the rest is shared between app-servers.
-- Found by a live run on 2026-11-18: in the mode ~auto~, Codex asks before an MCP tool runs, through a form without fields. In ~full-access~ it declines every MCP form itself and never asks. Codex sorts a form's fields by name, and Claude keeps the server's order.
-- Found by the adapter's live pass on 2026-11-18: ~acceptWithExecpolicyAmendment~ writes a rule into =$CODEX_HOME/rules/default.rules=. ~set~ takes an unknown model, and the next turn then fails with a note. ~gpt-6-luna~ asks for a command approval only when it is told to.
-- Checked on 2026-11-20 with Codex 0.170.0, in a scratch home: the ~itemId~ of ~item/agentMessage/delta~ is the ~id~ of the paginated rollout's ~AgentMessage~ item. Codex sends the deltas to every client, without an option.
-- Found by the adapter's live runs on 2026-11-18: an async question's answer works as a steer during the turn. ~decline~ and ~acceptForSession~ work. ~item/permissions/requestApproval~ needs the feature ~request_permissions_tool~.
-- Found by the adapter's live runs on 2026-11-18: a JSON-RPC error as the answer to an approval works as a decline. The app-server exits about 10 ms after its input closes. An interrupt before that makes Codex write the turn's end into the rollout.
-- ~@openai/codex-sdk~ wraps ~codex exec~: one process per turn, without steering and without approvals. It does not fit.
-- Codex's managed daemon (~codex app-server daemon~) copies the CLI into =$CODEX_HOME/packages/= and runs an updater loop. That would put a second owner next to Nix.
-- The edit tests of 2026-11-17 resumed copied rollouts without registering them. Codex rebuilt its index.
-
-** Pi
-
-From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=, =rpc-extension-ui.md=, =security.md=).
-
-- ~pi --mode rpc~ takes JSON lines on stdin and writes responses and events on stdout. The host must read stdout all the time, or Pi stalls.
-- Commands: ~prompt~ with ~images~ and, during a turn, ~streamingBehavior~ ~steer~ or ~followUp~. ~abort~, ~get_state~, ~get_session_stats~ with ~contextUsage~, ~set_model~, ~set_thinking_level~, ~switch_session~, ~fork~, ~clone~, ~new_session~, ~compact~, ~get_commands~, ~get_available_models~. A prompt expands skill commands and prompt templates.
-- Events: ~agent_start~, ~agent_end~, and ~agent_settled~, which alone says that Pi will not go on by itself.
-- An extension's dialog comes as ~extension_ui_request~ with the method ~select~, ~confirm~, ~input~, or ~editor~, and takes an ~extension_ui_response~. A dialog can carry a timeout, after which Pi answers itself. ~custom()~ returns nothing in this mode.
-- RPC mode cannot show the folder trust prompt. Without ~--approve~ or ~--no-approve~, Pi uses a saved trust decision or its default.
-- Pi has no permission modes. Trusting a folder does not limit its tool calls.
-- Robert's questionnaire extension is Pi's example =questionnaire.ts=, which =/etc/nixos/shared/home/pi.nix= installs. It refuses every mode but the terminal and draws with ~custom()~.
-- Checked on 2026-11-18 with Pi 1.5.2 (E7, =docs/runtime/E7.org=, with the protocol lines of each case in =docs/runtime/E7/=):
-  - A closed stdin or ~SIGTERM~ aborts a running turn and ends Pi within about 10 ms. The session file then ends with a tool result "Command aborted" and a reply with ~stopReason: "aborted"~. Pi does not wait for the turn.
-  - A prompt with an image works, and =src/conversation/pi.ts= reads the session file. ~get_state~ names the session file, and ~get_session_stats~ gives ~contextUsage~ with tokens and window.
-  - ~--session-id <id>~ names a new session. Pi writes the file only with the first prompt, and its name starts with the time, so the path comes from ~get_state~.
-  - Each dialog method works. A timeout comes in ms. Pi tells the client nothing when a dialog ends by its timeout, by the extension's own signal, or by an abort, and it ignores a late answer.
-  - The ~prompt~ that runs an extension command answers only when the command ends. Its dialogs come before that answer.
-  - During a run, a ~prompt~ needs ~streamingBehavior~, or Pi refuses it. One ~agent_settled~ ends a run with its steers and follow-ups. ~clear_queue~ returns Pi's queued messages, and ~abort~ then stops within milliseconds.
-  - Without ~--model~ and ~--thinking~, a resumed session got the settings' default, not the model of its last ~model_change~ line. With the flags, the flags win.
-  - ~set_thinking_level~ takes an unknown level and sets ~off~. An unknown slash command goes to the model as text. ~/skill:<name>~ in a prompt runs the skill.
-  - A rewind in the same file: ~ctx.navigateTree(<prompt entry>, {summarize: false, label})~ from an extension command moves the leaf to the prompt's parent. The label line keeps the rewind across a restart, and the page's reader shows the fold. ~get_fork_messages~ lists the prompts with their entry IDs. ~navigateTree~ refuses during a run.
-  - ~fork~ writes a new file with the old one as ~parentSession~ and leaves the old file as it is. The page shows no link to the dropped part.
-  - ~-e <file>~ loads an extension also with ~--no-extensions~.
-  - Skills in =~/.agents/skills/= load whatever ~PI_CODING_AGENT_DIR~ says.
-  - Without extensions and MCP, Pi answered its first request after about 0.3 s on storm.
-- Found by a live check on 2026-11-18: Pi's ~get_commands~ lists =/llama= and =/mcp= also without packages, so the completion offers them. Whether they work over RPC is not checked.
-- Found by the adapter's live runs on 2026-11-18: ~--session-id <id>~ starts a new session under that ID, and both session flags together fail. An extension that fails to load under ~-e~ ends Pi with code 1 before its first answer.
-- In E7's recording, Pi 1.5.2's ~message_start~ of an assistant message names its ~timestamp~, which its session file keeps, and each ~message_update~ with a ~text_delta~ adds the reply's text. Pi sends them to every RPC client.
-- Found by the adapter's live runs on 2026-11-18: ~followUp~ or ~steer~ on an idle Pi starts a run. ~set_model~ resets the thinking level. A command of an extension that fails gives an ~extension_error~ before the ~prompt~'s answer.
-- ~pi~ on PATH is a Nix wrapper that sets ~NPM_CONFIG_PREFIX~ and ~PI_CODING_AGENT_DIR~. Pi took 2 to 10 s to start on agent-1.
-
-** systemd and the machines
-
-Checked on 2026-11-18 on storm, and by SSH on agent-1.
-
-- storm and agent-1 have lingering on, so user units outlive a logout.
-- =/etc/nixos= sets ~users.users.robert.linger = true~ for storm and tuxedo (=shared/linux/moshi.nix=) and for agent-1 (=agent-fleet/nix/configuration.nix=). Home-manager runs there as a NixOS module, so a home-manager module reads the NixOS config as ~osConfig~, and its ~warnings~ reach NixOS's warnings with the prefix "robert profile: " (S7.8, 2026-11-19).
-- A unit started with ~systemd-run --user~ finds ~claude~, ~codex~, ~pi~, and ~direnv~ in =/etc/profiles/per-user/robert/bin=. Its ~SHELL~ is bash, and it has ~SSH_AUTH_SOCK~.
-- The dashboard's own unit is part of ~graphical-session.target~ (=nix/module.nix=). agent-1 has no graphical session. So a runner must never be a child of the dashboard's unit.
-- systemd kills every process of a unit when the unit stops. A process that a service starts stays in the service's group, also after a double fork.
-- A transient unit that failed stays loaded until ~reset-failed~, unless it started with ~--collect~ (=systemd-run(1)=). Until then its name cannot start again.
-- A unit's name is unique in the user's systemd. A second ~systemd-run~ with a running unit's name fails.
-- Checked on 2026-11-18 on storm with stand-in units (E5, =docs/runtime/E5.org=):
-  - A unit that ~systemd-run --user~ starts sits directly under =app.slice=, whether a unit, an SSH command, or another such unit started it. It outlived a restart of its starter and the end of the SSH connection.
-  - A transient unit gets the user manager's environment, never the caller's, and starts in the home folder. ~DISPLAY~ and ~SSH_AUTH_SOCK~ come from the graphical login, so they are missing before the first login after a boot.
-  - After a ~SIGKILL~ of a unit without other processes, its name was free 4 ms later. While a unit stops leftover processes, its name stays taken for up to 90 s. ~systemctl --user kill -s KILL <unit>~ frees it within milliseconds.
-  - A busy process and a frozen one accept a connection at once, up to a backlog of 512 connections. Beyond that, a connect fails with ~ECONNREFUSED~ in Bun, as for a dead process. After a kill, the socket file stays and a connect fails with ~ECONNREFUSED~.
-  - Nix counts a process's executable and mapped files as roots. So it refuses to delete a running compiled runner's store path, and a garbage collection keeps it. A script that an interpreter loaded from the store has no such root.
-  - The real user manager re-executed three times that day, twice for a NixOS switch. Transient units from before kept running.
-  - During an exit of a scratch user manager, ~systemctl --user is-system-running~ printed ~stopping~. During a plain stop of one unit, it printed ~running~.
-- ~systemctl --user is-active~ prints ~inactive~, with exit code 4, for a unit that does not exist (S1.6, 2026-11-18).
-- ~systemctl --user kill --kill-whom=main --signal=TERM~ reaches the runner alone. A runner stopped with ~SIGSTOP~ took no ~SIGTERM~, and its restart went on after 5 s with a kill of the unit (S1.6, 2026-11-18).
 - ~main~ got 144 commits in the week before 2026-11-18. 29 of them changed the server files that this branch replaces.
-
-** A harness that dies in a turn
-
-Checked on 2026-11-18 with ~SIGKILL~ on each harness (E4, =docs/runtime/E4.org=).
-
-- A reply that was cut off is lost in all three harnesses: the transcript ends with the prompt.
-- A tool call that was cut off stays in Codex's rollout and in Pi's session file, without a result. Claude writes the call about 0.1 s after the model asks for it, so an earlier death loses the call too. No harness writes an end for the dead turn.
-- At a resume, each harness makes up a result for the call. Claude tells its model that the outcome is unknown and that it should check. Codex and Pi say only that the call was aborted or had no result, and their models may run it again.
-- A ~SIGKILL~ of ~claude~ or ~pi~ leaves the running command's processes alive. Codex's commands die with it, but a ~git fetch~ that the app-server started lived on.
-- When the ~claude~ child dies, the SDK's message loop throws at once, with the signal's name.
-- Pi's ~--session~ with a path that does not exist starts a new, empty session there without an error.
-- Codex's ~thread/resume~ of a paginated thread asks for ~excludeTurns: true~.
-
-** direnv
-
-Checked on 2026-11-18 on storm (E10, =docs/runtime/E10.org=).
-
-- With nix-direnv's cache in the folder, ~direnv exec~ takes 0.05 s. A new flake takes about 0.5 s when its packages are in the store, 2 s with small builds, and 23 s or more when nixpkgs must be fetched first.
-- ~direnv status --json~ in the folder tells the state: ~.state.foundRC.allowed~ is 0 for allowed, 1 for not allowed, and 2 for denied. ~foundRC~ is null without an =.envrc=. An =.envrc= in a parent folder counts. The exit code is always 0.
-- ~direnv exec~ exits 1 only for a file that is not allowed. For a denied file, a failing =.envrc=, and a dev shell that does not evaluate, it exits 0 and runs the command without all of the environment.
-- ~direnv export json~ prints the changes as one object, with null for a variable to remove.
-- A variable that is set before direnv runs loses to the =.envrc=. So the profile's variables must go on after it.
-- A dev shell puts its folders first on ~PATH~, so it can shadow ~claude~, ~codex~, or ~node~.
-
-** Bun
-
-Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
-
-- A server of =node:net= ends a connection as soon as the client ends its side, before the answer, unless it starts with ~allowHalfOpen: true~. A client such as ~socat~, or a CLI that ends its stdin, then gets no answer.
-- ~for await (const line of console)~ can give an empty line when stdin ends.
-- A server of =node:net= with ~allowHalfOpen: true~ keeps a connection whose client ended its side until the server ends it. A client that connects and ends without a request, as a check whether a runner lives does, left one connection open in the runner per check (S1.7, 2026-11-18).
-- ~bun test~ runs a check's body on after the check timed out. A key check that times out so presses keys and reads the page during the next check's ~beforeEach~, which then times out too (S3.14, 2026-11-18).
-- In a compiled executable, ~import.meta.path~ starts with =/$bunfs/=, and ~process.execPath~ is the executable's own path. Under ~bun main.ts~, ~process.execPath~ is Bun. So a unit runs the compiled ~ama~ alone, and a checkout's code as Bun with =main.ts= (S1.6, 2026-11-18).
-- Checked on 2026-11-21 with Bun 1.4.2: the dashboard's ~Bun.serve~ shared its port with a second server that started on it, and the kernel split the requests between the two. The compiled build did so in production and in development mode, and ~bun src/main.ts~ in production mode. Only ~bun src/main.ts~ in development mode refused the second one. A plain ~Bun.serve~ refused the second one, as its typings say, and ~reusePort: false~ makes the dashboard's refuse it too. A test with ~NODE_ENV=production~ shows it (=src/cli.test.ts=).
-
-** The dashboard on the machine layer
-
-Found while S3.9 was built, on 2026-11-18.
-
-- Until 2026-11-23, a close, a resume, and a restart raised the record's ~seq~. Without a transcript, as for the fake harness, the activity tracker takes each status change that the watch shows as activity, so a test cannot see a silence survive a restart of a fake agent.
-- ~ama agent resume~ answers once the harness left ~starting~, but the watch looks only twice a second and can show the ~starting~ record after that answer. A check waits for the status it wants.
-- A runner stopped with ~SIGSTOP~ accepts the connection, and ~ama agent call~ waits until the machine client's 30 s timeout. The route then answered 502.
-- An agent that continues a conversation names it first as the start had it: under the profile's harness, without a config folder. The adapter names the folder once the harness runs, under the same ID. So a reader that compares the ID alone misses the folder (S3.14, 2026-11-18).
-- A runner's agent always has a name, the folder's name by default, so the overview's panel title ends with it (S3.14, 2026-11-18).
-- The key checks of the conversation page select blocks by their place in a transcript that the check writes. A fake harness that wrote its prompts and replies into that transcript would move those places, so the fake writes none (S6.10, 2026-11-18).
-- Under a load average near 30 on storm, ~just test~ timed out two checks at Bun's 5 s limit, a read of Claude's tasks and the short forms of ~ama~. Both passed when run again (S6.10, 2026-11-18).
-
-** Not checked yet
-
-Phase 0 settles these. Each line names its step.
-
-- A death while a request waits, during a file edit, and in a sub-agent. ~SIGTERM~ for Claude and Codex in a turn.
-- Whether a runner's unit survives a logout and a NixOS switch that changes systemd, and what a real reboot tells a runner (E5, not run: it needs a machine that Robert names).
-- Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
-- Codex: an approval for network access, and a secret question in a live run.
-- Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
-- Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
-- Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
-- Codex's hook trust under the app-server, with Robert's hooks.
-- ~ama agent --machine~ against a real remote machine. fish reads a backslash inside single quotes unlike sh, and SSH runs a command through the remote login shell, so the CLI quotes each word for both (S6.7).
-- The memory of a runner over a long, busy conversation.
-- Claude: Robert's own hooks next to the SDK's ~canUseTool~, such as his ~PermissionRequest~ hook.
-- Claude: an edit's copy of a running agent, and a death after a turn that followed a rewind. Both may meet the branch that the ~last-prompt~ line names.
-- Claude's task list with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~ on Opus and Sonnet.
-
-* Design
-
-** The idea in one sentence
-
-Each agent is a folder on its machine with a record, and one runner process owns the agent's harness process and is the only writer of the record. The dashboard reads the records and talks to the runners, and nothing else keeps state about a running agent.
-
-** Overview
-
-#+BEGIN_EXAMPLE
-browser ── HTTP, SSE ──> dashboard server          (one on each of Robert's desk machines)
-                           │  here:     ama agent …
-                           │  remote:   ssh -T <machine> ama agent …
-                           v
-machine    ~/.local/state/all-my-agents/sessions/<session>/
-             workspaces/<id>.json
-             agents/<id>/agent.json     <── only the runner writes it
-
-           ama agent watch              reads the folder, prints each change
-           ama agent call <id>          one request to the runner's socket
-                 │
-                 v
-           runner: ama run <id>         systemd user unit ama-agent-<session>_<id>
-                 │ stdio
-                 v
-           claude  |  codex app-server  |  pi --mode rpc
-                 │ writes
-                 v
-           transcript files             <── the dashboard's parsers read them over SSH, as today
-#+END_EXAMPLE
-
-The runner is a mode of the same executable. So one package brings the dashboard, the CLI, and the runner to a machine.
-
-** What Robert and the reviews rejected
-
-- A daemon per machine that owns all harness processes. A deploy restarts it, and then every agent dies. A drain before the restart never ends while an agent waits on a question.
-- Parking idle agents. A park kills background shells and MCP state, and no measurement asks for it.
-- A log of events for replay. The record plus a fresh snapshot at each connect is enough, as with Herdr today.
-- Taking the conversation from the runner's events. The transcript files already serve every harness, rewinds, sub-agents, and closed agents. Only the reply that the harness writes now comes from the runner, and only until its transcript line comes ([[*The streamed reply]]).
-- A network port on the tailnet. SSH already checks who connects.
-- Locks around the record. With one writer, no lock is needed.
-- Claude's own daemon, Codex's managed daemon, and Pi's in-process SDK. See [[*Facts]].
-
-** The record
-
-=agents/<id>/agent.json= holds:
-
-- ~proto~: the version of this format and of the runner's requests.
-- ~rev~: a counter that grows with every write.
-- The identity: ~id~, ~session~, ~harness~, ~profile~ with its name, command, arguments, and environment, ~cwd~, ~name~, ~workspace~ with its ID, name, and folder, ~parent~, ~createdAt~.
-- The settings: ~model~, ~effort~, ~permissionMode~.
-- ~conversation~: the harness's conversation, in the shape of Herdr's ~agent_session~, so that the transcript readers take it as it is. With it, the harness's config folder.
-- ~activity~: ~starting~, ~working~, ~idle~, or ~closed~.
-- ~requests~: the pending requests. Each has an ID, its kind, the harness's own ID, the question in the shape of ~PendingQuestion~ (=src/conversation/question.ts=), and the time it ends, if it has one.
-- ~turns~ and ~readTurns~: how many turns ended, and up to which one somebody saw them.
-- ~seq~: a counter of what the agent does. It grows when a turn starts or ends and when the requests change. A close counts once when it cuts a turn or drops requests, and so does the resume of a runner that died in a turn or with requests, since it wrote no close. A close of an idle agent, a resume after a close, a reload of the logic, and a switch's new harness leave it as it is, since the agent did nothing then. It takes the place of Herdr's ~state_change_seq~ and survives a restart.
-- ~queue~: the prompts that wait for the turn's end. A prompt that an earlier runner left there is held: no runner sends it, and the page offers it for the prompt box.
-- ~handled~: the IDs and answers of the newest requests that changed something, with their times.
-- ~context~: the tokens in use and the window.
-- ~notes~: what Robert should know, such as a request that the runner declined. The record keeps the newest 50.
-- ~run~: the newest runner's process ID, version, start time, and the machine's boot ID. It stays after the runner ends.
-- ~background~: the descriptions of what the harness runs in the background and starts a turn for when it ends, such as Claude's background shells and subagents. An idle agent with tasks here is not done, so ~ama agent wait~ waits for them too. Only Claude reports them. An added field, which older records lack.
-- ~closed~: when, by what (~request~, ~exit~, ~error~, ~signal~, ~shutdown~, ~import~), and the reason. Also whether a turn ran then, and the tool call that ran then, since a transcript can miss both. Null while the agent is open.
-
-Only the runner writes the record. It writes to a temporary file and renames it, so a reader never sees half a record. A reader ignores a field that it does not know, and skips a record that it cannot read without stopping.
-
-A closed agent's record does not change until a runner opens it again. The import of [[*Phase 7: a project of its own]] writes records for agents that never had a runner.
-
-An agent's ID and a session's name are at most 32 lowercase letters, digits, and hyphens, and start with a letter or a digit. So they work as file names on macOS, and a socket's path stays short. The state folder is =~/.local/state/all-my-agents=, or ~AMA_STATE_DIR~. The socket folder is =$XDG_RUNTIME_DIR/ama=, or ~AMA_RUNTIME_DIR~. Times in a record are milliseconds since 1970.
-
-The folder also holds the runner's log and the files of the agent's prompts. A workspace is =workspaces/<id>.json= with its name, its folder, and a number for its place in the order. A move gives a workspace a number between its new neighbors, so each change writes one file, and no lock is needed.
-
-** The runner
-
-~ama agent start~ writes the start parameters to =agents/<id>/start.json= and starts the unit. A folder without a record is no agent yet.
-
-~ama run <id> --session <session>~ then does this:
-
-1. Make the socket folder =$XDG_RUNTIME_DIR/ama/<session>= for Robert only. Listen on the socket =<id>.sock= there, after removing a socket file that an earlier runner left.
-2. Read the start parameters, or the closed record for a resume. Write the record with the activity ~starting~.
-3. Refuse when another open agent of the machine holds the same conversation.
-4. Build the environment: the unit's, then the folder's direnv environment, then the profile's variables, then ~AMA_AGENT~, ~AMA_SESSION~, and ~AMA_WORKSPACE~. ~direnv status --json~ tells the folder's state. An =.envrc= that is not allowed fails the start with that reason. A denied one, or none, leaves direnv out. An allowed one gives its changes through ~direnv export json~, which can take half a minute on a new flake.
-5. Start the harness through the adapter of the record's harness: the profile's command with its arguments, in the folder. The runner looks the command up in the unit's ~PATH~, so a dev shell cannot put another program in its place.
-6. Turn the adapter's events into the record: activity, conversation, requests, turn counters, context.
-7. Answer requests on the socket, one at a time.
-8. When a turn ends and no request waits that a prompt does not end, send the next prompt of the queue.
-9. When the harness ends, or on a ~close~, write ~closed~ with the reason, stop listening, and exit, so that systemd ends what the harness left in the unit. On ~SIGTERM~ the runner asks ~systemctl --user is-system-running~: ~stopping~, or no answer, gives the reason ~shutdown~, and anything else ~signal~.
-
-These rules say who lives and who writes:
-
-- A runner lives when a connection to its socket is accepted. The kernel accepts it also while the runner is busy or frozen, and refuses it as soon as the process is gone. A slow answer never counts as death.
-- A busy runner with more than 512 waiting connections refuses too. So a reader that gets a refusal counts the runner as dead only when its unit is not active either.
-- An open record whose socket refuses connections and whose unit is not active belongs to a runner that died. Readers show it as closed, with the record's last write as the time. They never write that into the record, so no reader can overwrite a runner that was just resumed.
-- When the boot ID of such a record's ~run~ is not the machine's, the reboot closed the agent.
-- One agent never has two runners: the unit ~ama-agent-<session>_<id>~ exists once in the user's systemd. An ID is unique only in its session, so the name holds both, and "_" between them, which neither can hold. A start or a resume that finds the old unit still stopping its leftover processes kills that unit and then starts the new one.
-
-The runner starts as a transient systemd user unit, with ~systemd-run --user --collect~. So it is a sibling of every other unit, and no child of the dashboard, of an SSH session, or of the agent that asked for it. When the runner exits, systemd ends what is left in its group: background shells, MCP servers, and monitors. The unit runs the executable by its full store path, so it keeps the code it started with, and Nix keeps that path while the runner lives. The unit gets its folder and its variables from ~systemd-run~'s options, since it inherits nothing from its caller.
-
-** The runner's requests
-
-One JSON line per connection, and one JSON line back, as Herdr's socket does today. A request answers when the runner accepted it, never when the turn ends.
-
-| Request | Does |
-|---------+------|
-| ~get~ | Returns the record. |
-| ~stream~ | Keeps the connection, and sends the reply that the harness writes now: how it is, and then what each change adds, at most every 100 ms. See [[*The streamed reply]]. |
-| ~prompt~ | Sends text, images, and files. The mode ~queue~ waits for the turn's end, and ~steer~ goes into the running turn. An idle agent starts a turn either way. A prompt that waits in the queue answers ~queued~ with its ID there and the record's ~rev~ from which on the queue holds it. |
-| ~dequeue~ | Takes a prompt out of the queue. |
-| ~interrupt~ | Empties the queue first and returns its prompts, then ends the turn. So the turn's end cannot send a prompt that was just stopped. |
-| ~answer~ | Answers a request by its ID. A request that is gone answers ~request_gone~. |
-| ~set~ | Changes the model, effort, permission mode, name, or workspace. |
-| ~read~, ~unread~ | Moves the read mark. ~read~ names a turn count and never moves the mark back. |
-| ~switch~ | Continues another conversation in this agent. Resume and Edit use it. |
-| ~rewind~ | Goes back to a prompt, with or without the files. |
-| ~close~ | Ends the harness and closes the agent. The queue stays in the record. |
-
-Rules for all of them:
-
-- A request that changes something carries an ID and the time it was made. The page makes the ID for a send and keeps it for its retry: only a Send of the unchanged box, after a send without an answer, goes under the old ID. Any change of the box makes the next send a new prompt. The runner keeps the newest IDs with their answers in the record. A request that comes again gets the first answer and runs once, also after a restart of the runner. The runner refuses a request older than ten minutes.
-- ~switch~ and ~rewind~ name the conversation that they were made for. The runner refuses them when the agent has another conversation by then, when a turn runs, or when the queue holds a prompt.
-- The runner refuses a request with a field or a name that it does not know, with ~unknown_request~. The dashboard then offers Restart. It also offers Restart when the machine answered and the runner did not, and takes the offer back at the runner's next good answer. A call that SSH could not bring to the machine offers nothing: the machine shows as offline. A ~switch~ and a ~rewind~ answer once the harness runs again, so the dashboard waits for them as long as for a start.
-- The other refusals are ~bad_request~, ~too_old~, ~busy~ for a turn that runs, ~queued~ for a queue that holds a prompt, ~conversation_changed~, ~held~, ~prompt_gone~, ~request_gone~, ~not_sent~, ~failed~, and ~closed~.
-- The runner waits at most 10 s for a harness to interrupt or to stop. After that it closes the agent anyway.
-- A prompt's images are absolute paths of image files on the machine, and the runner refuses others when the request comes. A harness that lives can still refuse a prompt, such as for an image type. Then the agent stays idle. A prompt that the request sent at once leaves the queue and answers ~not_sent~ with the reason. A queued prompt that a turn's end sent stays in the queue as held, with a note.
-- A rewind writes its answer after the harness has rewound. If the runner dies in between, a repeat rewinds again to the same prompt, which changes nothing.
-
-** The harness adapters
-
-An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, or as a fork), prompt, steer, interrupt, answer, set, rewind, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, the text of the reply that the harness writes, a turn's end, the context, and the exit with its code or signal. The three harnesses and the fake harness of the tests share this one interface.
-
-A switch stops the harness process and starts a new one on the other conversation, for every harness. So no adapter needs a call of its own for it.
-
-An adapter turns each thing that its harness asks into a ~PendingQuestion~, so the page's form shows every kind:
-
-- A choice question keeps its questions and options.
-- A permission becomes one question whose options are the answers that the harness offers, with a text field for a reason.
-- A plan approval becomes one question with the plan as its text.
-- An MCP form becomes one question per field. A field has a type (text, number, yes or no, choice), and can be required or secret. A form that only names a URL shows the link.
-- Anything else gets declined, with a note in the record.
-
-An adapter also turns a command or a skill at the start of a prompt into what its protocol takes.
-
-An adapter reports the reply's text only for a message of the agent's own whose start it saw, under the harness's ID of that message, which the transcript line names too. So a logic that attaches in the middle of a message shows nothing of it.
-
-*** Claude
-
-- The runner calls the SDK's ~query()~ with a generator as the prompt. It passes the profile's command as ~pathToClaudeCodeExecutable~, which can be a wrapper script. The build leaves the SDK's own copy of Claude out.
-- It always passes the record's ~model~ and ~effort~, since the settings files may not hold the effort that the record names. It passes the setting sources of a terminal and no MCP servers of its own.
-- Every prompt and every message during a turn goes in with ~origin: {kind: 'human'}~, so the transcript counts it as Robert's prompt.
-- A turn ends with each ~result~ message. A turn can start without a prompt, from a task notification, so the runner does not count prompts.
-- A new conversation gets its ID from the runner (~sessionId~), so the record names it before the first prompt.
-- ~canUseTool~ makes the requests, in every mode. The runner always passes it, since without it Claude has no ~AskUserQuestion~ and no plan mode. A request ends when the callback's ~signal~ aborts.
-- "Chat about this" answers ~allow~ with empty answers and ~replied_in_chat~ for each question.
-- A plan approval offers the modes to go on in, as the terminal does, through a ~setMode~ in ~updatedPermissions~.
-- "Allow and remember" keeps the rule for the session only. The other choice would write into the settings of Robert's project.
-- The runner always passes ~allowDangerouslySkipPermissions~, so that an agent can switch into the mode that asks nothing.
-- ~onElicitation~ makes the MCP forms.
-- ~interrupt()~ stops. ~setModel()~, ~applyFlagSettings()~, and ~setPermissionMode()~ change the settings, also during a turn. The record takes the mode from the ~init~ and ~status~ messages, which also report a mode that Claude changes itself, and the effort from ~getSettings().applied~. It reads the model, the effort, and the context once Claude runs and after each turn, so a new agent shows them before its first prompt.
-- Each prompt carries a ~uuid~ that the adapter makes. Every query turns file checkpointing on.
-- A rewind to a prompt calls ~rewindFiles()~ with the prompt's ID when the files go back too. Then it stops the query and starts a new one with ~resume~ and with ~resumeSessionAt~ set to the prompt's parent in the transcript. ~resumeDropsTurn~ names the prompt when its turn is the last one. When Claude refuses that resume, the adapter resumes without the rewind and reports the failure.
-- A rewind to the first prompt starts a new conversation, since the first prompt has no parent to resume at.
-- "Deny with a reason" is a deny with ~interrupt~ and then the reason as the next prompt. A deny's message is not used for it, since Claude ignores an instruction there.
-- A command goes in as the prompt's text. The SDK runs the commands that work without the terminal.
-- ~includePartialMessages~ makes Claude send the reply's text as ~stream_event~ messages: a ~message_start~ names the message's ID, and each ~text_delta~ adds to it. The option is the flag ~--include-partial-messages~ on Claude's command line, so a Claude that an older logic started streams nothing until its next start. A new logic does not count the flag when it compares how Claude would start, so such an agent shows no "needs Restart".
-
-*** Codex
-
-- The runner starts ~codex app-server~ with the profile's arguments, turns the experimental API on, and holds one thread. It resumes a thread with ~excludeTurns~, since the page reads the rollout itself.
-- ~turn/start~ carries the model and the effort of each turn. ~turn/steer~ steers, and ~turn/interrupt~ stops.
-- ~item/agentMessage/delta~ gives the reply's text, under the item's ID. Only a paginated rollout names the item, so a thread from before 0.147 streams nothing, and neither does an async question, which shows as its question.
-- The start reports the model and the effort that the thread's start answers, so a new agent shows them before its first prompt. Codex knows no context before its first turn.
-- The server's requests become requests in the record: the approvals with their decisions, ~requestUserInput~, and MCP forms. A request ends with ~serverRequest/resolved~, and the adapter then answers ~request_gone~ itself.
-- Two kinds of request come from items, not from the server's requests. An async question comes from an ~agentMessage~ item with ~delivery: "async"~. Its answer goes in as a prompt, and it ends with its answer or with the next prompt that is no answer, as =src/conversation/question.ts= has it today. A plan approval comes from a ~plan~ item at a turn's end. "Yes" sends "Implement the plan." in the mode ~default~, and a text answer goes in as a prompt in plan mode.
-- The permission mode maps to ~approvalPolicy~ and ~sandbox~. Plan mode is ~collaborationMode~ on ~turn/start~.
-- A steer that finds no running turn starts a turn.
-- A rewind calls ~thread/revert~, and refuses a thread from before Codex 0.147 with a note. A fork calls ~thread/fork~.
-- A skill goes in as a ~skill~ item, and =/compact= as ~thread/compact/start~, which does not count as a turn of the agent. The adapter's table names each command that it takes.
-
-*** Pi
-
-- The runner starts ~pi --mode rpc --approve~ with the session to open, with ~--model~ and ~--thinking~ from the record, also for a resume. It passes the session file's full path and checks first that the file is there. It reads Pi's stdout without a pause.
-- A new session gets its ID from the runner (~--session-id~). The file's path comes from ~get_state~.
-- ~agent_settled~ ends a turn, not ~agent_end~.
-- ~extension_ui_request~ with ~select~, ~confirm~, ~input~, or ~editor~ makes a request, with the time it ends when the dialog has a timeout. Pi does not say when a dialog goes away, so the runner drops the request when its time has passed, when the run settles, and when the ~prompt~ that ran its extension command answers.
-- ~prompt~ with ~steer~ steers. An interrupt calls ~clear_queue~ and then ~abort~. ~set_model~ and ~set_thinking_level~ change the settings. ~get_session_stats~ gives the context.
-- ~message_update~ with a ~text_delta~ gives the reply's text. Its ID is the ~timestamp~ that ~message_start~ names, which the session file keeps.
-- Pi has no permission modes, so its agents have none.
-- The package brings a small Pi extension of its own, which the runner loads with ~-e~. Its command rewinds with ~navigateTree~ and a label, in the same session file.
-- A fork starts Pi with ~--fork <path>~, which writes the whole session into a new file. The RPC ~fork~ needs an entry and drops that prompt.
-- A model in a Pi agent's record is ~<provider>/<ID>~.
-
-*** Fake
-
-A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt, works for a set time, asks each kind of request, and exits on demand. A profile with the harness ~fake~ runs it. No test starts a real harness.
-
-** The machine commands
-
-~ama agent~ and ~ama workspace~ act on this machine's session folder and on the runners' sockets. They need no dashboard server. The dashboard server runs them here, and over SSH on another machine, with the SSH prefix that it uses for transcripts today. An agent and a skill run them too.
-
-| Command | Does |
-|---------+------|
-| ~ama agent start~ | Writes the start parameters, starts the runner's unit, waits for the first state, and prints the record. The caller can name the agent's ID, so a start that is tried again finds the agent and starts no second one. A new ID is the words of the agent's name, or two random words without a name, with five random characters after them, and ~ama-~ in front for a meta agent, as in ~ui-redesign-k7m2x~ (=src/shared/ids.ts=). Takes the profile, folder, name, workspace, parent, model, effort, permission mode, and a conversation to continue or to fork. |
-| ~ama agent watch~ | Prints a snapshot of the open agents and the workspaces, and then a line for each change. It ends when its input closes. With ~--once~ it prints the snapshot only, and ~ama agent list~ is that. |
-| ~ama agent call <id>~ | Sends one request from stdin to the runner and prints the answer. |
-| ~ama agent stream <id>~ | Prints the lines of the runner's ~stream~, until its input closes or the agent closes. After a reload of the logic, it connects again. |
-| ~ama agent prompt~, ~stop~, ~answer~, ~close~ | Short forms of ~call~ for people and skills. |
-| ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue and no task in the background, for a second, waits on a request, or closes. |
-| ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. |
-| ~ama agent log <id>~ | Prints the end of the runner's log. |
-| ~ama agent resume <id>~ | Starts a runner for a closed agent. It kills an old unit of that name that still stops its leftover processes. |
-| ~ama agent restart <id>~ | Stops the unit and resumes the agent with the current code. It does not ask the old runner, so it also works on a runner that hangs. |
-| ~ama agent closed~ | Lists closed agents, newest first, from a time on. |
-| ~ama agent forget <id>~ | Deletes a closed agent's folder. |
-| ~ama agent resume-after-boot~ | Resumes each agent that the last reboot closed. A marker file for the boot makes the automatic run happen once. |
-| ~ama workspace create~, ~rename~, ~move~ | Write a workspace file. |
-
-Each command takes ~--session~, or reads ~AMA_SESSION~, which a runner gives its agent. Without either, the session is ~default~. ~--machine <label>~ runs the command on another machine of this machine's =config.yaml=. An agent that starts another passes its own ~AMA_AGENT~ on as the parent, without an argument. The variables do not cross to another machine, so a start with ~--machine~ names its workspace and has no parent.
-
-The watch reads the folder twice a second and compares each open record's ~rev~. It needs no file notifications, and so it cannot miss a change between its snapshot and its first look. It checks each open record's socket when it starts and every 30 s. It prints a record without the values of the profile's environment, since a profile can hold a key.
-
-The commands of today's CLI stay: ~ama agents~, ~ama refresh~, ~ama closed~, and ~ama label~ ask the dashboard server over HTTP for its view.
-
-** The dashboard server
-
-- Targets :: =config.yaml='s ~machines~ lists each machine with a label, an SSH target, and a session. This machine is always a target, with ~--session~. A change of the list needs a restart of the server, which no longer disturbs an agent.
-- Live state :: one ~ama agent watch~ per target, which takes the place of the Herdr subscription and the status poll. When it ends, the server connects again and takes the new snapshot.
-- The store :: turns each record into the agent that the view knows (~RecordView~ in =src/server/records.ts=), under the record's names: ~id~, ~name~, ~status~, ~unread~, ~conversation~, and ~seq~, with the record's other fields under ~runner~ (S9.4). The agent's view gets the list of its requests, and the form shows the oldest one.
-- Actions :: each action route sends one request to the agent's runner, with the ID that the page made. The lock ~sendingTo~ goes away: the runner handles one request at a time, also between dashboards.
-- Transcript reads :: stay. A change of ~seq~ starts the reads of last activity, model, and tasks, as a status change does today. The requests and the context come from the record, and the record's model and effort win over the transcript's.
-- Summaries :: stay. A summary names the conversation it was made from, and a summary of another conversation than the agent's counts as none. A read that ends after the agent moved to another conversation is dropped. An agent without a transcript gets no summary.
-- Saved state :: labels, silences, and statuses set by hand hang on ~<machine> <agent ID>~. =closed.json= becomes the dashboard's index of closed agents for the search. The watch and ~ama agent closed~ feed it.
-- Profiles :: every reader of a harness's files takes the agent's config folder: the transcript lookup, the asks of =programs.ts=, the resume list, the prompt search, the edit's copy, the closed list's transcript check, and the resume command for a terminal.
-
-New server code that replaces a file of keys and screens goes into its own new file. The old file stays until the cutover deletes it. A file that calls Herdr in a few places changes in place.
-
-** The streamed reply
-
-The runner keeps the text of the message that its harness writes now, under the harness's own ID of that message, and streams it to each open conversation page while a turn runs. The transcript's parsers give each reply entry the same ID, and the page shows the streamed text only while no loaded reply entry has that ID. So the transcript stays the one source of the conversation, and the streamed text only fills the time until its line comes.
-
-- The ID :: Claude's message ID, a paginated Codex rollout's item ID, and for Pi the ~timestamp~ of the message, in ms. The parsers of =src/conversation/= name it in ~Entry~'s reply as ~id~.
-- The runner :: the logic keeps one reply in memory: the message's ID and its text so far, up to 1,000,000 characters. A text event of another message starts it anew. The reply goes when the activity leaves ~working~, as at a turn's end, a stop, or a failure, and when the conversation changes. A tool call that starts after it ends its message: the reply is done then, and a stream that starts later does not get it, since its transcript line may lie beyond the newest entries that a page loads. The record never holds the reply, and a new logic starts without it.
-- The request ~stream~ :: its answer ~{"ok": true, "stream": true}~ comes first, and the connection stays. Then a line ~{"reply": null}~ or ~{"reply": {"id", "at", "text"}}~ says how the reply is, and each change sends what the stream lacks of it, at most every 100 ms: ~text~ goes in at character ~at~ of the reply's text, and ~at~ 0 starts a reply. A reload and a close end each stream, also one whose client does not answer. A client that ends its side ends its stream, and so does a client that leaves 8 MB unread.
-- ~ama agent stream~ :: prints these lines without the answer. When the logic ends its stream or the connection breaks, it connects again after 200 ms, and the holder's socket keeps the connection until the next logic answers. A refused or missing socket ends it: the agent closed. An older logic refuses the request with ~unknown_request~, and the command fails.
-- The server :: each live stream of a conversation page runs ~ama agent stream~ through the machine client, here or over SSH, while the record's activity is ~working~, and passes each part on as a message ~reply~ without an SSE ID. So two pages and two dashboards each have a stream of their own, an idle agent costs nothing, and a reconnect or a restart of the server gets how the reply is from a new stream. When the stream ends by itself, the page gets ~null~.
-- The page :: =src/page/streamed.ts= folds the parts. The page shows the reply below the entries while the activity is ~working~, and drops it when the activity leaves ~working~. It hides the reply once a loaded reply entry names its ID, in the render that adds that entry. So the reply shows once at every moment, and the entry takes its place at the same height.
-- What streams nothing :: a Claude that an older logic started, a Codex thread from before 0.147, a Codex async question, a sub-agent's text, a message whose start the logic did not see, and every closed agent. Their text comes with the transcript line, as before.
-- Known limits :: when a turn's end reaches the page before the transcript line of its last message, the reply disappears for that moment. The watch looks twice a second, so the line wins in most cases. When a page's stream ends by itself during a turn, it starts again only after the agent stopped working. A lost SSH connection also ends the transcript's follower, so the page connects again and gets a new stream then. Claude's partial messages add a line per delta to the holder's buffer while no logic runs: a later change of the holder could drop ~stream_event~ lines there, since a new logic shows no reply from the middle of a message anyway.
-
-** Status and unread
-
-The view derives an agent's state and whether it is unread from the record (S9.3):
-
-| State | When |
-|-------+------|
-| blocked | A request is pending. |
-| working | The activity is ~starting~ or ~working~, and no request is pending. |
-| idle | The activity is ~idle~, and no request is pending. |
-
-An idle agent is unread when ~turns~ is greater than ~readTurns~. The page and the CLI call such an agent "unread". Until S9.3 the view named it ~done~, as Herdr did.
-
-A Codex agent with an async question keeps working and shows as blocked, as Herdr showed it.
-
-An open conversation page sends ~read~ with the turn count of the state that it shows. So an old page cannot mark a newer turn.
-
-A summary is outdated, and a silence ends, when the agent's last activity is newer or its record's ~seq~ changed. ~seq~ counts only what the agent does ("The record"), so a close and a resume of an idle agent leave both as they were, by any path: Resume, Restart, ~ama agent resume~, ~ama agent resume-after-boot~, and the resume of a runner that died. A close that cuts a turn or drops a question counts once, and so does the resume of a runner that died in a turn or with requests. A harness that starts a turn by itself after a resume raises ~seq~ too.
-
-** Profiles and the environment
-
-=config.yaml='s ~profiles~ lists each profile with a harness, a command, arguments, environment variables, and a default permission mode. The defaults are one profile per harness under the harness's name, each with the mode that asks nothing. A profile of Robert's file replaces the default of its name, and a key that it leaves out comes from the default profile of its harness. A profile's config folder (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~) is an absolute path, since no reader expands "~". ~default-agent~ names a profile, and ~agent-models~ stays, by harness. ~agent-commands~ loses its use and goes at the cutover.
-
-The dashboard sends the whole profile with a start and with a resume, and the record keeps it. So a resume takes the profile as =config.yaml= has it now, and a resume from the machine's own CLI works without a dashboard. A machine without a =config.yaml= knows the default profiles.
-
-The harness process gets no ~HERDR_*~, ~CLAUDECODE~, or ~CLAUDE_CODE_*~ variable of the process that started the runner. A unit gets none anyway, so this matters for tests and manual runs.
-
-** Closed agents, Resume, Restart, and a reboot
-
-- Close sends ~close~. The record stays, with ~closed~ set.
-- Resume starts a runner for the closed agent. The adapter continues the record's conversation with the record's model, effort, and permission mode.
-- Restart stops the unit and resumes the agent, for an agent that should run the current code or whose runner hangs.
-- The terminal hand-off is a close. The Recently closed page shows the command that continues the conversation in a terminal, as today. A later Resume takes the conversation back, with what the terminal added.
-- A closed entry from before the cutover has no folder on the machine. Its Resume starts a new agent on its conversation.
-- A workspace file stays when its last agent closes. The overview lists a workspace while it has an open agent. A resumed agent comes back into its workspace.
-- A resumed agent does not send its old queue. The page offers those prompts for the prompt box.
-- A reboot closes an agent in one of two ways: its runner wrote ~shutdown~, or it died and its ~run~ names an older boot. The palette's "Resume all that the restart closed" runs ~ama agent resume-after-boot~ on each machine. With =config.yaml='s ~resume-after-restart~ on, the dashboard runs it by itself, and the marker file lets only the first run of a boot resume anything.
-- The marker file of a boot names the boot whose agents it resumes: the newest one among the records that a reboot closed. Every run of the boot resumes only those. So an agent of an older reboot that Robert left closed stays closed.
-
-** Versions
-
-The dashboard server, the ~ama~ on each machine, and each runner can differ in version.
-
-- Readers take what they know and ignore the rest. A record that a reader cannot use shows as unreadable and stops nothing else.
-- A runner refuses a request that it does not fully know. The dashboard then says "restart for this action".
-- The watch's snapshot names the machine's ~proto~. The dashboard shows a machine whose ~ama~ is too old for it as "needs a deploy".
-- Restart never depends on the old runner's protocol.
-- The SDK's version follows the ~claude~ from Nix: 0.3.327 belongs to Claude Code 2.1.327.
-
-** Security
-
-- Only Robert can read the session folder and the socket folder.
-- No new network port. The dashboard reaches another machine over SSH with ~BatchMode~, as today.
-- The dashboard server still binds to =127.0.0.1= and checks each request as today.
-- The watch and the API never carry a profile's environment values, and no process's arguments do, on any machine. A command that needs them gets them through its environment here, and on stdin over SSH.
-- A prompt runs code as Robert on the agent's machine, as today.
-
-** Tests
-
-- Unit tests run the runner's code in the test process with the fake harness, without a unit.
-- Unit tests of an adapter replay recorded protocol lines through a fake child process and check the record and the answers. The lines are fixtures under =src/runner/fixtures/<harness>/=.
-- The smoke check and the browser checks start fake agents as real units. So they run on Linux only until macOS has a runner.
-- A test names its own session and its own state and runtime folders, so it never reads or writes Robert's. It stops only the units that it started, by the names it gave them.
-- A live check runs a real harness in a scratch folder, with copies of the configs (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~), in a session of its own.
+- New server code that replaces a file of keys and screens goes into its own new file. The old file stays until the cutover deletes it. A file that calls Herdr in a few places changes in place.
 
 ** This project and herdr-dashboard
 
@@ -823,7 +126,7 @@ Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" 
 
 ** Phase 0: experiments [9/10]
 
-Each experiment runs in a scratch folder with copied configs and its own session, and records its result under [[*Facts]]. An experiment that fails changes the design before any code builds on it.
+Each experiment runs in a scratch folder with copied configs and its own session, and records its result under the facts of the runners, now [[file:../../BRIEF.org::*Facts about the runners][BRIEF.org, "Facts about the runners"]]. An experiment that fails changes the design before any code builds on it.
 
 *** DONE E1 The SDK with Robert's setup [5/5]
 - Needs: nothing
@@ -1091,7 +394,7 @@ This phase runs with the fake harness, so it needs no adapter.
 - Result: aad3cfd, after b6b7434, which gives the default profiles one home in =src/runner/profiles.ts= with the mode that asks nothing, and 9c571ab, which makes a machine's session its ~--session~, or ~AMA_SESSION~, or else ~default~, for the server's local target too. =src/server/records.ts= follows each machine's watch and hands the store the open records as a Herdr snapshot, so =state.ts= changed in a few lines: each record becomes Herdr's agent, with one tab per agent named as the agent, and the record's own fields under ~runner~. Agents come in the order of their workspace files, then by their start, and a workspace shows while it has an open agent. A runner's agent keeps its saved state under ~<machine> <agent ID>~. A summary names its conversation in ~conversation~, and ~sameConversation~ drops the reads of the store and of a refresh that end after a switch. The view's ~question~ still comes from the activity tracker, which reads no screen for the fake harness: S3.5 and S3.11 take the requests from the record. An agent that leaves still lands in the old =closed.json= until S3.8. ~just dashboard-units~ runs a dashboard on fake agents as real units.
 - Features: F6, F12, F22, F62, F70, F74
 - [X] Each record becomes the view's agent, under Herdr's field names, with the list of its requests.
-- [X] The statuses of [[*Status and unread]].
+- [X] The statuses of [[file:../../BRIEF.org::*Status and unread][BRIEF.org, "Status and unread"]].
 - [X] Workspaces and their order from the workspace files.
 - [X] Labels, silences, and statuses set by hand hang on the agent's ID.
 - [X] A summary names its conversation. A read for another conversation than the agent's is dropped.
@@ -1423,7 +726,7 @@ This phase runs with the fake harness, so it needs no adapter.
 The plan of 2026-11-18 had three more boxes here. The start no longer moves Robert's config folder and the old dashboard's state folder: ~herdr-dashboard~ keeps its folders, and the import copies what this project needs (S7.11). The view's field names moved to S7.6. The GitHub repo is a new one (S7.10).
 
 *** DONE S7.6 Delete the Herdr code [5/5]
-- Needs: S7.5, and the last cherry-picks (=LIVE.org=, L0.1). The import must still work afterward (=LIVE.org=, L0.2).
+- Needs: S7.5, and the last cherry-picks (=docs/live/steps.org=, L0.1). The import must still work afterward (=docs/live/steps.org=, L0.2).
 - Who: Claude worker cl-herdr-gone, 2026-11-19
 - Result: The branch ~herdr-gone~, merged with dd84990: 14 commits that take out about 14,500 lines. a77b2d4 is the rename: the view's agent is ~RecordView~, with ~id~, ~workspaceId~, ~harness~, ~status~, ~conversation~, and ~seq~. =/api/agents=, =/api/closed=, the refresh's body, and the CLI keep their JSON names. =/api/state= and =/api/events= follow the code, since only the pages read them, so an open page needs a reload after the deploy. =closed.json= loads entries under the old names and saves under the new ones, which an older build drops. ~focus-hook~ and ~agent-commands~ are unknown keys now. A review by a Claude worker, checked by Codex, ran two rounds. Left as they are: the store's paths for an agent without a runner, the rewind's Herdr-era rule for the text of a stopped turn, and the summary prompts' words "Herdr state" and "Terminal title".
 - [X] A mechanical commit gives the view's fields the record's names inside the code. The JSON of the HTTP API keeps its names.
@@ -1487,7 +790,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 - [X] Robert closes the agents in Herdr, and resumes the ones that he wants from this project's dashboard.
 - [ ] Take Herdr's hooks out of the harness configs, and the Pi extension =herdr-blocked.ts=.
 - [ ] Robert says when the old dashboard's service and its lines in =/etc/nixos= go.
-- [X] Robert says when the cherry-picks end. He did on 2026-11-19: before the live work of =LIVE.org=, whose step L0.1 takes the last ones.
+- [X] Robert says when the cherry-picks end. He did on 2026-11-19: before the live work of =LIVE.org=, whose step L0.1 (=docs/live/steps.org=) takes the last ones.
 
 *** DOING S7.13 What the first real use found [2/2]
 - Needs: S7.9
@@ -1510,7 +813,7 @@ The plan of 2026-11-18 had three more boxes here. The start no longer moves Robe
 *** DONE S8.2 The reply while it streams [2/2]
 - Needs: S7.9
 - Who: Claude (Opus 5.5), 2026-11-20, in the worktree =all-my-agents.streaming=, on Robert's request before S7.9.
-- Result: Claude Code 2.1.329, Codex 0.170.0, and Pi 1.5.2 stream. The parsers name each reply's message, the adapters report the text of a message whose start they saw, the logic keeps it in memory and answers the request ~stream~, and the page shows the reply until an entry of the same message arrives ([[*The streamed reply]]). Claude agents that started before need a Restart to stream, since the option is a flag of Claude's command line.
+- Result: Claude Code 2.1.329, Codex 0.170.0, and Pi 1.5.2 stream. The parsers name each reply's message, the adapters report the text of a message whose start they saw, the logic keeps it in memory and answers the request ~stream~, and the page shows the reply until an entry of the same message arrives ([[file:../../BRIEF.org::*The streamed reply][BRIEF.org, "The streamed reply"]]). Claude agents that started before need a Restart to stream, since the option is a flag of Claude's command line.
 - Features: F77
 - [X] The adapters pass on the text of the running reply.
 - [X] The conversation page shows it until the transcript holds the reply.
@@ -1619,7 +922,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - [2026-11-19 Thu] :: The first deploy: storm runs the dashboard at 6fb8c9d, next to ~herdr-dashboard~. agent-1 and tuxedo wait for Robert's word.
 - [2026-11-19 Thu] :: The project stands alone: its names, its service module, its deploy, and its GitHub repo are in. The NixOS change waits on a branch of =/etc/nixos=, and Robert's converted config is in his dotfiles. The import reads the old dashboard's folder and adds to this project's. The first deploy and the move from Herdr wait for Robert.
 - [2026-11-19 Thu] :: Robert made this a project of its own. It began from the branch ~runtime~ at 36439c4, after the last three commits of ~herdr-dashboard~'s ~main~ came over by cherry-pick. Phase 7 changed with it: the project gets its names, its service, and its deploy now, and the import and the removal of the Herdr code wait for the move from Herdr.
-- [2026-11-18 Wed] :: Everything up to the cutover is done: 57 of 70 steps. The rest waits for Robert: see [[*Where it stands]]. storm's disk ran full in the evening. The browser checks had left Chrome's temp folders behind, which a fix now removes.
+- [2026-11-18 Wed] :: Everything up to the cutover is done: 57 of 70 steps. The rest waits for Robert: see [[*What is still open]]. storm's disk ran full in the evening. The browser checks had left Chrome's temp folders behind, which a fix now removes.
 - [2026-11-18 Wed] :: A second live pass ran two dashboards on one session, sub-agents, the folder's direnv environment, and a start on an existing conversation. Every row passed, two after a fix: a question now takes the focus from the prompt box, and the runner's log prints without Codex's colour codes. The result is in =docs/runtime/live-pass.org=.
 - [2026-11-18 Wed] :: The flaky tests have causes and fixes: a shared fake Codex log, parallel bun installs, a new-workspace race in dashboard-units, a glob over all nix shells, and Chrome temp folders that filled the disk. The reboot check's failure stays unproven.
 - [2026-11-18 Wed] :: A fresh worker reviewed the server, the pages, and the import, and found three medium and seven low bugs. All are fixed, each with a test but the page's list of sent prompts. The review is =docs/runtime/review-server.org=.
