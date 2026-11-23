@@ -226,8 +226,9 @@
   /*
    * The selected block's commands, in the right margin beside its top. Where
    * the browser cannot place them, or narrower than the frame, they do not
-   * show: their keys and the palette still work. Edit works on a prompt and a
-   * reply only.
+   * show: their keys and the palette still work. Nor do they show with
+   * key-hints false without a touch screen (style.css). Edit works on a
+   * prompt and a reply only.
    */
   .block-commands {
     display: none;

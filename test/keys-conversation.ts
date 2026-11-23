@@ -813,6 +813,26 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
     js<boolean>(
       `document.querySelector("#dock .hints").getClientRects().length > 0`,
     );
+  /**
+   * Whether the selected block's commands show beside it, in a window wide
+   * enough for its right margin: the check's own window is narrower.
+   */
+  const commandsShow = async () => {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 1060,
+      height: 700,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    try {
+      await until(`!document.querySelector(".conversation.narrow")`);
+      return await js<boolean>(
+        `document.querySelector(".block-commands").checkVisibility({ visibilityProperty: true })`,
+      );
+    } finally {
+      await cdp("Emulation.clearDeviceMetricsOverride");
+    }
+  };
   /** The room under the agent panel, at the dock's bottom. */
   const roomBelow = () =>
     js<number>(`(() => {
@@ -837,6 +857,8 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
     );
   };
 
+  // A block is selected, so its commands can show.
+  await press("p");
   // key-hints true, the default: the line under the box and the buttons' keys show.
   expect(await hintsShow()).toBe(true);
   expect(await text("#dock .hints .keys")).toBe(
@@ -845,6 +867,7 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
   const [shown, all] = await shownKeys(".window");
   expect(shown).toBeGreaterThan(0);
   const roomWithHints = await roomBelow();
+  expect(await commandsShow()).toBe(true);
   expect(await keptKeys()).toEqual([true, true, true]);
 
   await Bun.write(file, `${saved}key-hints: false\n`);
@@ -870,6 +893,17 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
     const room = await roomBelow();
     expect(room).toBeGreaterThanOrEqual(8);
     expect(room).toBeLessThan(roomWithHints);
+    // The selected block's commands hide, but stay on a touch screen, where
+    // they show without their keys.
+    expect(await commandsShow()).toBe(false);
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+    try {
+      expect(await commandsShow()).toBe(true);
+      expect((await shownKeys(".block-commands"))[0]).toBe(0);
+    } finally {
+      await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    }
+    expect(await commandsShow()).toBe(false);
     expect(await keptKeys()).toEqual([true, true, true]);
     // The overview hides its keys in the same way, and its buttons keep their names.
     await cdp("Page.navigate", { url: base });

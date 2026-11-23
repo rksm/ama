@@ -282,6 +282,15 @@ kbd {
 :root[data-hide-key-hints] .window :is(kbd, .hints) {
   display: none;
 }
+/* Without a touch screen, the keys and the palette reach the selected
+   block's commands, so the conversation's commands beside it hide too.
+   conversation.css places them and sets their display, so this rule hides
+   them with visibility, which takes no clicks either. */
+@media not (pointer: coarse) {
+  :root[data-hide-key-hints] .window .block-commands {
+    visibility: hidden;
+  }
+}
 /* Without its line of keys, the conversation's dock keeps a margin under
    the prompt box, as on a phone (conversation.css). */
 :root[data-hide-key-hints] .window .dock {

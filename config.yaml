@@ -132,8 +132,10 @@ open-links: browser
 
 # Whether the pages show keys: true or false. false hides the keys in the
 # pages' buttons and dialogs, such as Refresh all's, and the line of keys
-# under the prompt box. The command palette (M-x), the help (?), and the
-# menus that a segment, a chip, or a status opens show their keys always.
+# under the prompt box. Without a touch screen, false also hides the
+# commands beside the conversation's selected block, such as copy and edit.
+# The command palette (M-x), the help (?), and the menus that a segment, a
+# chip, or a status opens show their keys always.
 key-hints: true
 
 # Whether each browser tab keeps the overview's filters, sort, grouping,
