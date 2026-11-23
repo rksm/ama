@@ -1832,6 +1832,25 @@ test("with config.yaml's meta-repo, the palette's Start meta agent starts an age
   }
 });
 
+test("the palette's Resume a session by its ID sends the typed ID, and says why a session that no profile's folder holds does not resume", async () => {
+  await press("M-x");
+  await type("resume a session by its id");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder.startsWith("The ID of a Claude")`,
+  );
+  // The fake profiles keep no sessions, so no profile has this one.
+  await type("0b7c1e2a-0000-4000-8000-000000000009");
+  await press("RET");
+  await waitFor(
+    async () =>
+      ((await text("#notice")) ?? "").includes(
+        "no profile of local has the session 0b7c1e2a-0000-4000-8000-000000000009",
+      ),
+    "the notice of the failed resume",
+  );
+});
+
 test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
   const frontend = "frontend";
   await select(agentKey(pane.idle));

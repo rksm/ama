@@ -10,6 +10,11 @@
 //
 // The page names the agent's ID and a new workspace's ID, so a start that is
 // tried again starts no second agent and makes no second workspace.
+// A start in a new workspace can name a `session` in place of the profile
+// and the folder: the ID of a Claude, Codex, or Pi session, such as one that
+// a terminal started, or a Pi session file's path. The new agent continues
+// it with the profile whose config folder holds it, in the folder that it
+// ran in (findSession).
 // `name` names the agent. The
 // start sends the whole profile of config.yaml, with its permission mode
 // and the model and effort of config.yaml's agent-models. Both routes
@@ -17,6 +22,11 @@
 // the runner's log.
 
 import { basename } from "node:path";
+import {
+  CONFIG_VARIABLES,
+  findTranscript,
+  runScript,
+} from "../conversation/read.ts";
 import { isName } from "../runner/paths.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -42,12 +52,21 @@ export async function startRoute(
   if (!target || !machine) return errorResponse(404, "no such machine");
   const body = await req.json().catch(() => undefined);
   const { profiles } = store.getConfig();
+  const newWorkspace = path.workspace === undefined;
+  const session: unknown = body?.session;
+  const resume = session !== undefined;
+  if (resume && !(newWorkspace && isSession(session))) {
+    return errorResponse(
+      400,
+      "session must be the ID of a session or the path of a Pi session file, in a new workspace",
+    );
+  }
   const name = body?.profile;
   const profile =
     typeof name === "string" && Object.hasOwn(profiles, name)
       ? profiles[name]
       : undefined;
-  if (!profile) {
+  if (!resume && !profile) {
     return errorResponse(
       400,
       `profile must be ${Object.keys(profiles).join(", ")}`,
@@ -55,7 +74,6 @@ export async function startRoute(
   }
   const { id, workspaceId, workspaceLabel, folder, after } = body;
   const agentName = body.name;
-  const newWorkspace = path.workspace === undefined;
   const badId = [id, ...(newWorkspace ? [workspaceId] : [])].find(
     (v) => typeof v !== "string" || !isName(v),
   );
@@ -77,7 +95,7 @@ export async function startRoute(
   }
   const labelProblem = labels.map(labelError).find((e) => e !== null);
   if (labelProblem) return errorResponse(400, labelProblem);
-  if (!isFolder(folder)) {
+  if (!resume && !isFolder(folder)) {
     return errorResponse(
       400,
       "folder must be an absolute path, or ~ or a path that starts with ~/",
@@ -95,14 +113,21 @@ export async function startRoute(
   // The folder check, the start, and the runner's first state can take
   // longer than Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
+  let found: FoundSession | null = null;
   let cwd: string | null;
   try {
-    cwd = await findFolder(target, folder);
+    found = resume ? await findSession(target, session, store) : null;
+    cwd = found ? found.cwd : resume ? null : await findFolder(target, folder);
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }
   if (cwd === null) {
-    return errorResponse(400, `${target.label} has no folder ${folder}`);
+    return errorResponse(
+      400,
+      resume
+        ? `no profile of ${target.label} has the session ${session}`
+        : `${target.label} has no folder ${folder}`,
+    );
   }
   const workspace: string = newWorkspace ? workspaceId : path.workspace;
   // The labels go on before the start: the watch can list the new agent,
@@ -116,11 +141,13 @@ export async function startRoute(
   }
   return startAgent(machine, store, {
     id,
-    name,
-    profile,
+    // A start without a session has the profile.
+    name: found?.name ?? name,
+    profile: found?.profile ?? (profile as ProfileConfig),
     cwd,
     workspace,
     agentName,
+    ...(found && { continue: found.conversation }),
     ...(newWorkspace && {
       create: {
         name: workspaceLabel?.trim() || basename(cwd) || cwd,
@@ -150,6 +177,8 @@ export async function startAgent(
     agentName?: string;
     /** A new workspace's name, the workspace that it goes after, and its folder, by default the agent's. */
     create?: { name: string; after?: string; folder?: string };
+    /** The conversation to continue, as `ama agent start --continue` takes it. */
+    continue?: string;
   },
 ): Promise<Response> {
   const { id, name, profile, cwd, workspace, agentName, create } = start;
@@ -162,8 +191,9 @@ export async function startAgent(
         json({ id: workspace, folder: cwd, ...create }),
       );
     }
+    // A conversation keeps the model that it has, as a worker's does.
     const models =
-      profile.harness === "fake"
+      profile.harness === "fake" || start.continue
         ? null
         : store.getConfig().agentModels[profile.harness];
     await machine.run(
@@ -173,6 +203,7 @@ export async function startAgent(
         profile: runnerProfile(name, profile),
         folder: cwd,
         workspace,
+        ...(start.continue && { continue: start.continue }),
         ...(agentName?.trim() && { name: agentName.trim() }),
         ...(models?.model && { model: models.model }),
         ...(models?.effort && { effort: models.effort }),
@@ -185,6 +216,80 @@ export async function startAgent(
     return failedStart(machine, id, err);
   }
   return Response.json({ workspace, agentId: id });
+}
+
+/** A session's ID, or the absolute path of a Pi session file. */
+function isSession(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    (/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(value) ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: this regex finds control characters
+      /^\/[^\x00-\x1f\x7f]*\.jsonl$/.test(value))
+  );
+}
+
+/** What a start continues, as findSession finds it. */
+interface FoundSession {
+  /** The profile's name in config.yaml. */
+  name: string;
+  profile: ProfileConfig;
+  /** The folder that the session ran in. */
+  cwd: string;
+  /** The session as `ama agent start --continue` takes it: Pi's file, or the others' ID. */
+  conversation: string;
+}
+
+/**
+ * The transcript's first "cwd" field: Claude writes it on each line, Codex
+ * in its session_meta line, and Pi in its header line. A quote or a
+ * backslash in the folder's name comes escaped.
+ */
+const CWD_FIELD = String.raw`grep -m 1 -o -E '"cwd":"([^"\\]|\\.)*"' "$f" || true`;
+
+/**
+ * Finds the session in the config folder of each profile, config.yaml's
+ * default-agent first, as the Start dialog orders them, and reads the
+ * folder that it ran in from its transcript. Null when no profile's folder
+ * holds the session.
+ * lessismore: a Pi session file's path goes to the first Pi profile, also
+ * when it lies in another Pi profile's folder. Revisit when Robert has two
+ * Pi profiles.
+ */
+async function findSession(
+  target: Target,
+  session: string,
+  store: Store,
+): Promise<FoundSession | null> {
+  const { profiles, defaultAgent } = store.getConfig();
+  const names = Object.keys(profiles).sort(
+    (a, b) => Number(b === defaultAgent) - Number(a === defaultAgent),
+  );
+  const isPath = session.startsWith("/");
+  for (const name of names) {
+    const profile = profiles[name] as ProfileConfig;
+    if (isPath && profile.harness !== "pi") continue;
+    const variable = CONFIG_VARIABLES[profile.harness];
+    const find = findTranscript({
+      agent: profile.harness,
+      kind: isPath ? "path" : "id",
+      value: session,
+      configDir: (variable && profile.env[variable]) || "",
+    });
+    if (!find) continue;
+    const output = await runScript(
+      `${find}\nprintf '%s\\n' "$f"\n${CWD_FIELD}\n`,
+      target.ssh,
+      undefined,
+      `looking for the session on ${target.label}`,
+    );
+    if (output === null) continue;
+    const [file = "", field] = output.split("\n");
+    const cwd = field ? JSON.parse(`{${field}}`).cwd : null;
+    if (typeof cwd !== "string") throw new Error(`${file} names no folder`);
+    const conversation = profile.harness === "pi" ? file : session;
+    return { name, profile, cwd, conversation };
+  }
+  return null;
 }
 
 /**

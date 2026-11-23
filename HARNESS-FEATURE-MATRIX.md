@@ -122,7 +122,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Background tasks and their output           | yes    | no    | no      | `tasks.ts`, `readTaskOutput` in `read.ts`, `src/server/conversation.ts` |
 | Background tasks in the record, which `ama agent wait` waits for | yes | not checked | n/a | `background_tasks_changed` in `src/runner/claude.ts`, `wait` in `src/runner/commands.ts` |
 
-- Transcript lookup: the record's conversation names the profile's config folder, and every reader of the harness's files takes it from there: the lookup, the closed list's check, the edit's copy, the resume list, the prompt search, and `ama agent read`. Claude names a session UUID, Codex a thread ID, and Pi the file's path.
+- Transcript lookup: the record's conversation names the profile's config folder, and every reader of the harness's files takes it from there: the lookup, the closed list's check, the edit's copy, the resume list, the prompt search, and `ama agent read`. Claude names a session UUID, Codex a thread ID, and Pi the file's path. The palette's "Resume a session by its ID" also finds a Pi file by the ID at the end of its name.
 - Task list: Claude 2.1.327 offers its task tools to a Claude 5 model only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the profile's environment, in the SDK as in the terminal. Without it, no task list comes up (E3, S7.4).
 - Background tasks: Claude's `Bash` with `run_in_background` and its `Monitor` watches, until a `<task-notification>` or `TaskStop` ends them, or a monitor's timeout passes. The page shows each one's output from the file that Claude keeps under its temp folder, `/tmp/claude-<uid>`. Claude also names its live background tasks to the runner after each change, and the record lists them under `background`, so an idle agent with tasks there is not done. Codex may run background terminals, but nobody checked whether their end starts a turn.
 - AI summary: the excerpt reads only the message lines of Codex and Grok (`MESSAGE_LINES` in `codex.ts` and `grok.ts`). An agent without a transcript gets no summary.
@@ -158,6 +158,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 |------------------------------------------------|--------|-------|-----|---------------------------------------------------------------|
 | Start a new agent with a profile               | yes    | yes   | yes | `src/server/start.ts`, the Start dialog, `profiles` in `config.yaml` |
 | Model and effort of a new agent                | yes    | yes   | yes | `agent-models` in `config.yaml`                               |
+| Resume a session by its ID in a new agent      | yes    | yes   | not checked | `findSession` in `src/server/start.ts`, `idPaths` in `src/conversation/read.ts`, then `ama agent start --continue` |
 | Send a prompt, queue it, take it out           | yes    | yes   | yes | `src/server/requests.ts`, `src/page/agent-panel.ts`           |
 | Steer with `M-RET`                             | yes    | yes   | yes | `STEER` in `src/page/keys.ts`                                 |
 | Images and other files in a prompt             | yes    | yes   | yes | `requests.ts`, `src/view/attachments.ts`                      |

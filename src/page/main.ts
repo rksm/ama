@@ -1930,18 +1930,22 @@ function askNewAgent(row: Row): void {
 }
 
 /**
- * The new workspace goes on the selected row's machine, after its
- * workspace, and starts in its agent's folder. Without such a row, it goes
- * on this machine, at the end, and starts in the home folder.
+ * Where a new workspace goes: on the selected row's machine, after its
+ * workspace, or without such a row on this machine, at the end. Undefined
+ * before the state has arrived, which always names this machine.
  */
-function askNewWorkspace(): void {
+function newWorkspacePlace() {
   const row = selectedAgent() ?? selectedWorkspaceHeader();
   const machine = row?.target ?? targets.get("local")?.info;
-  // This machine is always a target, once the state has arrived.
-  if (!machine) {
-    echo("The dashboard has no state yet");
-    return;
-  }
+  if (!machine) echo("The dashboard has no state yet");
+  return machine && { row, machine };
+}
+
+/** The new workspace starts in the selected row's folder, or in the home folder. */
+function askNewWorkspace(): void {
+  const place = newWorkspacePlace();
+  if (!place) return;
+  const { row, machine } = place;
   askStart(
     { machine: machine.id, after: row?.agent.record.workspaceId ?? null },
     "Start an agent in a new workspace",
@@ -1992,13 +1996,8 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   echo(`Starting ${agent}…`);
   try {
     const { agentId: pane } = await postJson<{ agentId: string }>(url, body);
-    started = {
-      key: `agent ${start.machine}/${pane}`,
-      until: Date.now() + 60_000,
-    };
+    openWhenListed(start.machine, pane);
     echo(`Started ${agent}. Its conversation opens once its row shows.`);
-    // The row may have come before the answer.
-    scheduleRender();
   } catch (err) {
     byId("notice").textContent =
       `Starting ${agent} failed: ${(err as Error).message}`;
@@ -2018,12 +2017,70 @@ async function startMetaAgent(): Promise<void> {
       "/api/meta-agents",
       body,
     );
-    started = { key: `agent local/${pane}`, until: Date.now() + 60_000 };
+    openWhenListed("local", pane);
     echo("Started a meta agent. Its conversation opens once its row shows.");
-    scheduleRender();
   } catch (err) {
     byId("notice").textContent =
       `Starting a meta agent failed: ${(err as Error).message}`;
+  }
+}
+
+/** Opens the conversation of the agent that a start began, once its row shows, for a minute at most. */
+function openWhenListed(machine: string, pane: string): void {
+  started = { key: `agent ${machine}/${pane}`, until: Date.now() + 60_000 };
+  // The row may have come before the answer.
+  scheduleRender();
+}
+
+/**
+ * Asks for the ID of a session, such as one that a terminal's Claude,
+ * Codex, or Pi started, and continues it in a new agent, in a new workspace
+ * as "Start an agent in a new workspace" places it. The server finds the
+ * profile and the folder (src/server/start.ts).
+ */
+function askSession(): void {
+  const place = newWorkspacePlace();
+  if (!place) return;
+  const { row, machine } = place;
+  openPalette(
+    [],
+    "The ID of a Claude, Codex, or Pi session, or a Pi session file",
+    {
+      forTyped: (typed) => {
+        const session = typed.trim();
+        return session
+          ? {
+              label: `Resume ${session} on ${machine.label}`,
+              run: () =>
+                void resumeSession(
+                  machine.id,
+                  session,
+                  row?.agent.record.workspaceId ?? null,
+                ),
+            }
+          : undefined;
+      },
+    },
+  );
+}
+
+async function resumeSession(
+  machine: string,
+  session: string,
+  after: string | null,
+): Promise<void> {
+  echo(`Resuming ${session}…`);
+  try {
+    const body = { session, id: agentId(""), workspaceId: randomId(), after };
+    const { agentId: pane } = await postJson<{ agentId: string }>(
+      `/api/workspaces/${encodeURIComponent(machine)}`,
+      body,
+    );
+    openWhenListed(machine, pane);
+    echo(`Resumed ${session}. Its conversation opens once its row shows.`);
+  } catch (err) {
+    byId("notice").textContent =
+      `Resuming ${session} failed: ${(err as Error).message}`;
   }
 }
 
@@ -2638,6 +2695,7 @@ function paletteEntries(): PaletteEntry[] {
     entries.push({ label: "Start meta agent", run: startMetaAgent });
   }
   entries.push(
+    { label: "Resume a session by its ID", run: askSession },
     {
       label: "Rename a label",
       run: () => renameLabel(labelsInUse(), fixLabelFilter),

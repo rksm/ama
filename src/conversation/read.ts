@@ -1313,6 +1313,10 @@ function idPaths(session: ConversationRef, id: string): string[] {
       ];
     case "grok":
       return [`${folder}/sessions/*/${id}/updates.jsonl`];
+    case "pi":
+      // A Pi agent names its session by the file, but a resume by ID finds
+      // the file by the ID at the end of its name (src/server/start.ts).
+      return [`${folder}/sessions/*/*_${id}.jsonl`];
     default:
       return [];
   }
