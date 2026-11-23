@@ -582,7 +582,7 @@ test("rewind names the prompt by its harness ID, and its text goes back to the b
   expect(res?.status).toBe(200);
   expect(await res?.json()).toEqual({
     text: "Try again.",
-    box: null,
+    prompts: [],
     files: true,
   });
   expect(calls.map((c) => c.request)).toMatchObject([
@@ -615,7 +615,7 @@ test("rewind stops a working agent first, and the box gets the queued prompts", 
   const res = await route("rewind", { at: 40, files: false });
   expect(await res?.json()).toEqual({
     text: "Try again.",
-    box: "next",
+    prompts: [{ id: "q1", text: "next", images: [], held: false }],
     files: false,
   });
   expect(calls.map((c) => c.request.type)).toEqual([
@@ -633,7 +633,7 @@ test("rewind stops a working agent first, and the box gets the queued prompts", 
   expect(failed?.status).toBe(409);
   expect(await failed?.json()).toEqual({
     error: "Claude refused",
-    box: "next",
+    prompts: [{ id: "q1", text: "next", images: [], held: false }],
   });
 });
 

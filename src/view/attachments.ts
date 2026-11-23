@@ -4,10 +4,10 @@
 // any other file's reads "[File #N]". The prompt box puts one at the cursor
 // for each pasted, dropped, or uploaded file, with one count for both
 // kinds. The page sends image k with [Image #k] and file k with [File #k].
-// The server saves each on the agent's machine, in FOLDER. It pastes an
-// image's path alone in its place, so the agent attaches the image there,
-// and puts a file's path into the text, for the agent to read
-// (src/server/prompt.ts).
+// The server saves each into the agent's folder (`ama agent save`). The
+// harness takes the images apart from the text, which keeps their
+// placeholders, and a file's path takes its placeholder's place, for the
+// agent to read (src/server/requests.ts).
 //
 // The page bundle imports this file, so it imports only page-safe code.
 
@@ -33,13 +33,6 @@ export interface SentFile {
   name: string;
   url: string;
 }
-
-/**
- * The folder for the attachments on the agent's machine, inside its temp
- * folder and followed by "-<uid>". The "sent" marks know a file's path by
- * it.
- */
-export const FOLDER = "ama-files";
 
 /** The placeholder of an attachment. */
 export function placeholder({ kind, n }: Mark): string {

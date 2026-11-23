@@ -82,7 +82,7 @@ import {
   saveOnReload,
   withoutReload,
 } from "./reload.ts";
-import { addText, createTurn, joinPrompts, stopText } from "./sent.ts";
+import { addText, joinPrompts } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
 
@@ -172,8 +172,8 @@ const OTHERS_MS = 60_000;
  * conversation page show the same one. A runner's agent has no input box
  * of its own that could keep it.
  * lessismore: a draft and its images stay until they are sent or removed,
- * also after the agent closed, so a new agent with the same pane ID finds
- * them. Revisit when stale drafts show up in use.
+ * also after the agent closed, so a resume, which keeps the agent's ID,
+ * finds them. Revisit when stale drafts show up in use.
  */
 const draftItem = (key: string) => `herdr-dashboard-draft:${key}`;
 
@@ -549,14 +549,6 @@ export interface AgentPanel {
   >;
   /** Sets the prompt box's height limits. */
   setHeight(height: PromptHeight): void;
-}
-
-/** What a stop or a rewind copies at its start, since it ends the turn. */
-interface TurnCopy {
-  /** The prompts that the panel sent during the turn (createTurn). */
-  prompts: Prompt[];
-  /** The last prompt that reached the agent: the newest prompt where no transcript says. */
-  last: Prompt | null;
 }
 
 /**
@@ -964,8 +956,7 @@ export function createAgentPanel(options: {
    * turns true once the agent's harness took the prompt: at the send's
    * answer, or for a prompt that the runner queued, once the queue lets it
    * go. It turns false for a failed send and for a prompt
-   * that a take-out or a stop moved into the box. The prompt is the object
-   * that a stop's or a rewind's copy of the turn holds (fromTranscript).
+   * that a take-out, a stop, or a rewind moved into the box.
    */
   onPrompt?: (prompt: Prompt, reached: Promise<boolean>) => void;
   /**
@@ -973,17 +964,6 @@ export function createAgentPanel(options: {
    * change, so a page can name RET's job next to the box.
    */
   onImmediateSend?: (on: boolean) => void;
-  /**
-   * What the transcript says after a stop or a rewind (stopText): which of
-   * the turn's prompts it has not recorded, and the newest prompt, given the
-   * last prompt that the panel sent. The conversation page reads them from
-   * its transcript. Without it, the panel takes the turn's prompts as they
-   * are, and its last sent prompt as the newest.
-   */
-  fromTranscript?: (
-    turn: Prompt[],
-    last: Prompt | null,
-  ) => { unrecorded: Prompt[]; newest: Prompt | null };
   /** The prompt box's height limits: config.yaml's prompt-min-height and prompt-max-height. */
   height: PromptHeight;
   /** config.yaml's completion section. */
@@ -1127,10 +1107,6 @@ export function createAgentPanel(options: {
   let queue: QueuedPrompt[] = [];
   /** The record's write that `queue` comes from, or 0 before the first update. */
   let queueRev = 0;
-  /** The prompts the panel sent to its agent during its turn (see createTurn). */
-  const turn = createTurn();
-  /** The last prompt that reached the agent, the newest prompt where no transcript says. */
-  let lastSent: Prompt | null = null;
   /** Text that a stop or a rewind moved while the prompt was open in the editor. It goes after the editor's text. */
   let movedWhileEditing = "";
   let height = options.height;
@@ -1676,8 +1652,6 @@ export function createAgentPanel(options: {
     if (wait) return { error: wait, rewound: false };
     const key = agentKey();
     const { machine, pane } = agent;
-    // A rewind of a working agent stops it first, which ends the turn.
-    const copy = copyTurn();
     rewinding.add(key);
     showStop();
     let reply: Record<string, unknown> | undefined;
@@ -1691,15 +1665,18 @@ export function createAgentPanel(options: {
       rewinding.delete(key);
       showStop();
     }
-    // An error answer holds the prompt's text once the rewind happened, and
-    // the box's text once the server took it out of the program's box.
+    // The answer holds the prompt's text once the rewind happened, and the
+    // prompts that the queue held once a stop of the working agent took
+    // them out, also when the rewind failed.
     const text = stringField(reply, "text");
     // Claude Code and Codex record each image as a mark in the text, in the
     // images' order, so the marks become the draft's placeholders.
     if (text !== null) await putPrompt(key, { text, images, files: [] });
-    const left = boxText(stringField(reply, "box"), copy);
-    if (left) await putPrompt(key, left);
-    if ((text !== null || left) && agentKey() === key) {
+    const moved = Array.isArray(reply?.prompts)
+      ? queuedPrompt(reply.prompts)
+      : null;
+    if (moved) await putPrompt(key, moved);
+    if ((text !== null || moved) && agentKey() === key) {
       selectDraft = false;
       promptBox.focus();
       promptBox.setSelectionRange(
@@ -1708,20 +1685,6 @@ export function createAgentPanel(options: {
       );
     }
     return { error, rewound: text !== null };
-  }
-
-  const copyTurn = (): TurnCopy => ({
-    prompts: turn.prompts(),
-    last: lastSent,
-  });
-
-  /** The full content of the program's box after a stop or a rewind (stopText), or null when it was empty. */
-  function boxText(box: string | null, copy: TurnCopy): Prompt | null {
-    const found = options.fromTranscript?.(copy.prompts, copy.last) ?? {
-      unrecorded: copy.prompts,
-      newest: copy.last,
-    };
-    return stopText(box, found.unrecorded, found.newest);
   }
 
   /**
@@ -1986,10 +1949,8 @@ export function createAgentPanel(options: {
       showStop();
       return showResult(key, pane, `Could not read the files: ${err}`, "");
     }
-    // What a stop may find in the program's box, trimmed as the reader
-    // trims prompts. A failed send takes this one away.
+    // The prompt as the reader records it, trimmed, for onPrompt.
     const mark = { ...prompt, text: prompt.text.trim() };
-    turn.sent(mark);
     const retry = retries.get(key);
     const made =
       retry?.typed === typed
@@ -2024,8 +1985,6 @@ export function createAgentPanel(options: {
     } else reached.resolve(!error);
     sending.delete(key);
     showStop();
-    if (error) turn.failed(mark);
-    else if (agentKey() === key) lastSent = mark;
     // Keep anything typed or added while the prompt was on its way, and the
     // attachments that it and the staged prompts name.
     if (!error && loadDraft(key) === typed) saveDraft(key, "");
@@ -2058,8 +2017,6 @@ export function createAgentPanel(options: {
         status: null,
         program: undefined,
       };
-      turn.status(null);
-      lastSent = null;
       asked = null;
       queueRev = 0;
       showQueue([]);
@@ -2105,7 +2062,6 @@ export function createAgentPanel(options: {
       asked = next;
       agent.status = status;
       agent.program = program;
-      turn.status(status);
       // The stop took, or the agent stopped by itself.
       if (status !== "working" && stopping.has(agentKey())) endStop(agentKey());
       questionForm.node.hidden = asked === null;

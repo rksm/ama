@@ -1667,17 +1667,6 @@ const agentPanel = createAgentPanel({
     sent = [...sent, mark];
     renderSent();
   },
-  // After a stop or a rewind, the program's box may hold the turn's prompts
-  // that the transcript has not recorded, or the newest prompt (stopText in
-  // sent.ts). Only entries after a send can record its prompt: an older
-  // prompt with the same text does not.
-  fromTranscript: (turn, last) => {
-    const pending = last && unrecorded([last], entriesAfter(last)).length > 0;
-    return {
-      unrecorded: unrecorded(turn, entriesAfter(turn[0])),
-      newest: pending ? last : (newestPrompt() ?? last),
-    };
-  },
   height: savedPromptHeight(),
   completion: () => completionSettings,
   entries: loaded,
@@ -1697,17 +1686,6 @@ function entriesAfter(prompt: Prompt | undefined): Entry[] {
   return [...entries.values()].filter((e) => e.at > from);
 }
 
-/** The newest prompt of the transcript that no rewind dropped, with the images that the page loaded. */
-function newestPrompt(): Prompt | null {
-  const all = loaded();
-  const prompts = all
-    .filter((e) => e.kind === "prompt")
-    .sort((a, b) => b.at - a.at);
-  const newest = prompts.find((e) => !dropped(all, e.at));
-  if (newest?.kind !== "prompt") return null;
-  const images = newest.images.flatMap((image) => image.data ?? []);
-  return { text: newest.text, images, files: [] };
-}
 // A closed agent and a subagent take no prompts.
 agentPanel.open(readOnly ? null : { machine, pane });
 

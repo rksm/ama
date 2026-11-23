@@ -2416,13 +2416,14 @@ test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   ).toBe("");
 
   // The page's own answer stands in for a rewind that worked: the prompt and
-  // the text of the program's box go into the prompt box, and the page folds
-  // the entries from the prompt on until the transcript records the rewind.
+  // the prompts that the stop took out of the queue go into the prompt box,
+  // and the page folds the entries from the prompt on until the transcript
+  // records the rewind.
   await js(`(() => {
     const real = window.fetch;
     window.fetch = (url, init) =>
       String(url).endsWith("/rewind")
-        ? Promise.resolve(Response.json({ text: "Second prompt.", box: "typed in Herdr", files: false }))
+        ? Promise.resolve(Response.json({ text: "Second prompt.", prompts: [{ id: "q1", text: "queued", images: [], held: false }], files: false }))
         : real(url, init);
   })()`);
   // y confirms, as in the overview's Close dialog.
@@ -2430,7 +2431,7 @@ test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   await until(`document.getElementById("${DIALOG}").open`);
   await press("y");
   await until(
-    `document.querySelector("#dock textarea").value === "Second prompt.\\n\\ntyped in Herdr"`,
+    `document.querySelector("#dock textarea").value === "Second prompt.\\n\\nqueued"`,
   );
   // The page writes the echo after the panel filled the prompt box.
   await until(
@@ -2442,10 +2443,10 @@ test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y
   );
 
   // An error answer after the rewind happened holds the prompt's text and
-  // the box's text, and both go into the prompt box too.
+  // the queued prompts, and both go into the prompt box too.
   await js(`window.fetch = (url, init) =>
     Promise.resolve(Response.json(
-      { error: "the rewind happened, but the box did not empty", text: "First prompt.", box: "more" },
+      { error: "the rewind happened, but the box did not empty", text: "First prompt.", prompts: [{ id: "q2", text: "more", images: [], held: false }] },
       { status: 409 },
     ))`);
   await js(`document.querySelectorAll("#entries .rewind")[0].click()`);
@@ -2507,7 +2508,7 @@ test("a rewind to a prompt with an image gives back the image, with its mark as 
     // The page's own answer stands in for a rewind that worked, as the
     // stand-in shows no rewind menu.
     await js(`window.fetch = () =>
-      Promise.resolve(Response.json({ text: "[Image #1] Look at this.", box: null, files: false }))`);
+      Promise.resolve(Response.json({ text: "[Image #1] Look at this.", prompts: [], files: false }))`);
     await js(
       `[...document.querySelectorAll("#entries .rewind")].at(-1).click()`,
     );
