@@ -613,9 +613,11 @@ test("SIGTERM closes with shutdown while systemd stops, else with signal", async
 test("a resume reopens the record on the same conversation", async () => {
   const { agent, runner, record } = await idleAgent();
   await call(agent, { type: "prompt", text: "hi" });
-  await until(agent, (r) => r.turns === 1);
+  const done = await until(agent, (r) => r.turns === 1);
   await call(agent, { type: "close" });
   await runner.done;
+  // The agent did nothing, so its close counts as no change.
+  expect((await readRecord(agent.dir))?.seq).toBe(done.seq);
   // As if an older runner had written it.
   const file = join(agent.dir, "agent.json");
   const closed = JSON.parse(await readFile(file, "utf8"));
@@ -629,6 +631,10 @@ test("a resume reopens the record on the same conversation", async () => {
   expect(reopened.proto).toBe(PROTO);
   expect(reopened.conversation).toEqual(record.conversation);
   expect(reopened.turns).toBe(1);
+  // Neither does its resume, but its next turn does.
+  expect(reopened.seq).toBe(done.seq);
+  await call(agent, { type: "prompt", text: "hi" });
+  expect((await until(agent, (r) => r.turns === 2)).seq).toBe(done.seq + 2);
   expect(reopened.createdAt).toBe(record.createdAt);
   expect(reopened.run?.startedAt).toBeGreaterThanOrEqual(
     record.run?.startedAt ?? 0,

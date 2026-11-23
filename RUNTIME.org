@@ -471,7 +471,7 @@ Checked on 2026-11-18 with Bun 1.4.2 while S1.3 was built.
 
 Found while S3.9 was built, on 2026-11-18.
 
-- A resume or a restart raises the record's ~seq~ for its start and again for each change of activity. Without a transcript, as for the fake harness, the activity tracker takes each status change that the watch shows as activity, so a test cannot see a silence survive a restart of a fake agent.
+- Until 2026-11-23, a close, a resume, and a restart raised the record's ~seq~. Without a transcript, as for the fake harness, the activity tracker takes each status change that the watch shows as activity, so a test cannot see a silence survive a restart of a fake agent.
 - ~ama agent resume~ answers once the harness left ~starting~, but the watch looks only twice a second and can show the ~starting~ record after that answer. A check waits for the status it wants.
 - A runner stopped with ~SIGSTOP~ accepts the connection, and ~ama agent call~ waits until the machine client's 30 s timeout. The route then answered 502.
 - An agent that continues a conversation names it first as the start had it: under the profile's harness, without a config folder. The adapter names the folder once the harness runs, under the same ID. So a reader that compares the ID alone misses the folder (S3.14, 2026-11-18).
@@ -551,7 +551,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 - ~activity~: ~starting~, ~working~, ~idle~, or ~closed~.
 - ~requests~: the pending requests. Each has an ID, its kind, the harness's own ID, the question in the shape of ~PendingQuestion~ (=src/conversation/question.ts=), and the time it ends, if it has one.
 - ~turns~ and ~readTurns~: how many turns ended, and up to which one somebody saw them.
-- ~seq~: a counter that grows with each change of activity or requests. It takes the place of Herdr's ~state_change_seq~ and survives a restart.
+- ~seq~: a counter of what the agent does. It grows when a turn starts or ends and when the requests change. A close, a start, a resume, and a switch's new harness leave it as it is, since the agent did nothing then. It takes the place of Herdr's ~state_change_seq~ and survives a restart.
 - ~queue~: the prompts that wait for the turn's end. A prompt that an earlier runner left there is held: no runner sends it, and the page offers it for the prompt box.
 - ~handled~: the IDs and answers of the newest requests that changed something, with their times.
 - ~context~: the tokens in use and the window.
@@ -759,6 +759,8 @@ An idle agent is unread when ~turns~ is greater than ~readTurns~. The page and t
 A Codex agent with an async question keeps working and shows as blocked, as Herdr showed it.
 
 An open conversation page sends ~read~ with the turn count of the state that it shows. So an old page cannot mark a newer turn.
+
+A summary is outdated, and a silence ends, when the agent's last activity is newer or its record's ~seq~ changed. ~seq~ counts only what the agent does ("The record"), so a close and a resume by any path leave both as they were: Resume, Restart, ~ama agent resume~, ~ama agent resume-after-boot~, and the resume of a runner that died. A harness that starts a turn by itself after a resume raises ~seq~, so that counts.
 
 ** Profiles and the environment
 
@@ -1567,6 +1569,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - Needs: S7.12
 - Who: Claude (meta agent e1ff0222fd72), 2026-11-22
 - Result: b0855c4. A Resume of a closed agent and a Restart of an open one put a summary that was up to date at the resumed record's status count, as they do with a silence (~carrySummary~ in =src/server/state.ts=). The "auto" switch checks again when its timer fires, so it skips such an agent. A summary that was outdated stays so. The resume after a reboot, ~ama agent resume-after-boot~, runs on the machine and still makes the summaries of the agents that it resumes outdated.
+- Result, 2026-11-23: on the branch ~seq~, the runner counts a close and a resume as no change of ~seq~, so no path of a resume makes a summary outdated or ends a silence, the one after a reboot included. The dashboard's carry stays only for another machine, whose installed runner still counts them, until its next deploy.
 - [X] A resume carries over a summary that was up to date, as it carries over a silence, so the "auto" switch asks for no new summary.
 
 * Risks

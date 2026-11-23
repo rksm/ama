@@ -272,7 +272,6 @@ export async function startRunner(
           queue: goingOn
             ? old.queue
             : old.queue.map((prompt) => ({ ...prompt, held: true })),
-          seq: old.seq + 1,
           run,
           needsRestart: null,
           // A new harness runs nothing in the background yet.
@@ -394,10 +393,17 @@ export async function startRunner(
     await saveAndLog();
   }
 
+  /**
+   * A turn's start and end raise seq, as each change of the requests does.
+   * The runner's own start, its close, and a switch's restart of the harness
+   * raise nothing: the agent did nothing then.
+   */
   function setActivity(activity: Activity) {
     if (record.activity === activity) return;
+    if (activity === "working" || record.activity === "working") {
+      record.seq += 1;
+    }
     record.activity = activity;
-    record.seq += 1;
   }
 
   /**
@@ -754,7 +760,6 @@ export async function startRunner(
       }
       record.activity = "closed";
       record.requests = [];
-      record.seq += 1;
       const closed = { at: Date.now(), by, reason, turn, call };
       record.closed = closed;
       await saveAndLog();

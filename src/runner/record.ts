@@ -43,7 +43,10 @@ export interface AgentRecord {
   turns: number;
   /** Up to which turn somebody saw the agent's turns. */
   readTurns: number;
-  /** Grows with each change of the activity or the requests. */
+  /**
+   * Grows with each start and end of a turn and each change of the
+   * requests, but not when the runner closes, starts, or resumes.
+   */
   seq: number;
   /**
    * The prompts that wait for the turn's end, oldest first. A prompt enters

@@ -431,11 +431,18 @@ test("Restart sends the profile as config.yaml has it now, and keeps a silence a
   });
   // The default config has no profile "fake", so the record's own stays.
   expect(runs).toEqual([{ args: ["agent", "restart", "a1"], stdin: "" }]);
-  // The runner counts the restart as status changes; the silence and the
-  // summary move on.
-  store.applySnapshot("local", snapshot({ seq: 9 }));
-  expect(store.agent("local", "a1")?.silenced).toBe(true);
-  expect(store.agent("local", "a1")?.outdated).toBe(false);
+  // The runner counts the restart as no change, so the silence and the
+  // summary hold, until the harness starts a turn by itself.
+  store.applySnapshot("local", snapshot({ seq: 4 }));
+  expect(store.agent("local", "a1")).toMatchObject({
+    silenced: true,
+    outdated: false,
+  });
+  store.applySnapshot("local", snapshot({ seq: 5, activity: "working" }));
+  expect(store.agent("local", "a1")).toMatchObject({
+    silenced: false,
+    outdated: true,
+  });
 });
 
 test("a summary that was outdated before a restart stays outdated", async () => {

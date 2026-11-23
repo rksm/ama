@@ -471,8 +471,8 @@ export class Store {
   }
 
   /**
-   * The agent's silence, which a resume carries over (resume.ts): the
-   * runner's new status count would end it.
+   * The agent's silence, which a resume carries over for an old runner
+   * (resume.ts): its new status count would end it.
    */
   silenceOf(key: string): Silence | undefined {
     return this.silences.get(key);
@@ -486,8 +486,8 @@ export class Store {
 
   /**
    * Keeps a summary that was up to date before a resume up to date after
-   * it: the runner counts its resume as status changes, which would make the
-   * summary outdated, and the "auto" switch would ask Codex for a new one.
+   * it: an old runner counts its resume as status changes, which would make
+   * the summary outdated, and the "auto" switch would ask Codex for a new one.
    */
   carrySummary(key: string, stateChangeSeq: number): void {
     const summary = this.summaries.get(key);

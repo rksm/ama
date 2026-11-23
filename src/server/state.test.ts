@@ -341,6 +341,25 @@ test("a saved silence holds after a restart until the agent did something", () =
   expect(silenced(restart(3))).toBe(false);
 });
 
+test("a close and a resume keep a summary up to date and a silence, and a turn ends both", () => {
+  const { store } = storeWithLog();
+  const key = summaryKey("local", agent("w1:p1"));
+  store.applyAgents("local", [agent("w1:p1")], 1_000);
+  store.addActivity("local", agent("w1:p1"), 2_000);
+  store.setSummary(key, stored(2_000));
+  silence(store, 3_000);
+  const view = () => store.agent("local", "w1:p1");
+  // The runner closes and resumes without a change of its status count, and
+  // the activity tracker reads the same transcript again.
+  store.applyAgents("local", [], 4_000);
+  store.applyAgents("local", [agent("w1:p1")], 5_000);
+  store.addActivity("local", agent("w1:p1"), 2_000);
+  expect(view()).toMatchObject({ outdated: false, silenced: true });
+
+  store.applyAgents("local", [agent("w1:p1", { status: "working", seq: 2 })]);
+  expect(view()).toMatchObject({ outdated: true, silenced: false });
+});
+
 test("unsilence all ends every silence, also of gone agents, and keeps statuses set by hand", () => {
   const { store } = storeWithLog();
   store.applySnapshot("local", snapshot);

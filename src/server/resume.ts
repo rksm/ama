@@ -1,10 +1,9 @@
 // Resume and Restart of an agent through the machine client (machine.ts).
 // RUNTIME.org, "Closed agents, Resume, Restart, and a reboot", is the design.
 //
-// An agent comes back under its ID, so its labels, its summary, and its
-// workspace hang on it as before. Its runner counts its resume as a status
-// change, which would end a silence, so the silence moves to the resumed
-// record's count, and so does a summary that was up to date. Resume and
+// An agent comes back under its ID, so its labels, its summary, its silence,
+// and its workspace hang on it as before. Its runner counts no change for its
+// close and its resume, so a summary that was up to date stays so. Resume and
 // Restart send the profile as config.yaml has it now, unless config.yaml no
 // longer names it.
 //
@@ -52,9 +51,12 @@ export async function reopenRunner(
   } catch (err) {
     return failedStart(machine, id, err);
   }
-  if (silence) store.carrySilence(key, silence, record.seq);
-  if (summaryCurrent) store.carrySummary(key, record.seq);
-  if (silence || summaryCurrent) save();
+  // Only for the old runners of agent-1 and tuxedo: goes after their next deploy.
+  if (target.ssh !== null) {
+    if (silence) store.carrySilence(key, silence, record.seq);
+    if (summaryCurrent) store.carrySummary(key, record.seq);
+    if (silence || summaryCurrent) save();
+  }
   return started(store, target, record.workspace.id, id);
 }
 
