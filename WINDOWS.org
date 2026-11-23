@@ -25,7 +25,7 @@ emacs -Q --batch WINDOWS.org --eval '(progn (org-mode) (org-update-statistics-co
 
 Planned on 2026-11-22. The side panel, which docked one conversation page in an iframe, went from the live app first (b20c6e6). The branch ~windows~, in the worktree =../all-my-agents.windows=, holds every phase's full history.
 
-Phase 1 is live since 2026-11-23, as the squashed commit 61f5d46, and phase 2 since the same day, as bed4b30 (see [[*Decisions]], "Squashed applies"). Phase 3's steps W3.1 to W3.7 are done on the branch ~windows~, which holds all three phases' full history: every page opens one buffer per tab, with a view per window. Phase 3 also carries Robert's requests of 2026-11-23: a narrower conversation top bar, ~t s~ versus ~C-u t s~, the config section ~conversation~ with ~focus-prompt~, ~key-hints~, and the overview's selection of the agent that a window comes from. W3.8 runs: the review-and-fix loop, then the squashed apply with the rewrite of Robert's config.
+All three phases are live since 2026-11-23, as the squashed commits 61f5d46 (phase 1), bed4b30 (phase 2), and 3c3654d (phase 3, with Robert's requests of that day: the narrower conversation top bar, ~t s~ versus ~C-u t s~, the config section ~conversation~ with ~focus-prompt~, ~key-hints~, and the overview's selection of the agent a window comes from). See [[*Decisions]], "Squashed applies". The branch ~windows~ holds the full history. Nothing of this plan is open.
 
 * Goal
 
@@ -413,7 +413,7 @@ W2.1 and W2.2 hold the logic without the DOM, so they run beside phase 1. W2.4, 
 - [X] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass, and new browser checks cover the window and buffer commands.
 - [X] A review-and-fix loop over phase 2's diff, then the apply.
 
-** TODO Phase 3: shared buffers [7/8]
+** DONE Phase 3: shared buffers [8/8]
 
 *** DONE W3.1 The design of shared buffers [1/1]
 - Needs: phase 1. It ran beside phase 2.
@@ -457,10 +457,10 @@ W2.1 and W2.2 hold the logic without the DOM, so they run beside phase 1. W2.4, 
 - Result: a703115, 50359c9, and e0abe15, merged into ~windows~ with c5bf6de. Two panels of one agent also share an open ~$EDITOR~ edit (phase 1's review L5: every panel stays read-only while it is open, one edit per agent), the question form's answers and whether they were sent (one answer reaches the agent), and the pastes still being stored. A panel that ends no longer marks its queued prompts as not reached. Per window stay the cursor, the selection, the completion list, the snippet fields, the Copilot suggestion, the result line, and a recommended reply on its way. ~just check~, ~just test~ (947), and ~just keys~ (217) passed. Open: another tab knows nothing of an open edit (a lessismore comment); the result line shows only in the window that acted.
 - [X] Two panels of one agent also share what they still keep apart (=agent-panel.ts=). Since =live='s c1b0f6f the panel keeps no copy of the turn; check what is left, such as the question form's answers. Also an open ~$EDITOR~ edit: today a panel that mounts again does not know that an edit is open, and the edit's text replaces a newer draft when the editor closes (phase 1's review, L5).
 
-*** TODO W3.8 The end of phase 3 [0/3]
+*** DONE W3.8 The end of phase 3 [3/3]
 - Needs: W3.3, W3.4, W3.6, W3.7
-- Who:
-- Result:
-- [ ] Docs and every check, as in W2.7.
-- [ ] At the apply, rewrite Robert's config (=~/configs/all-my-agents/config.linux.yaml=) for the section ~conversation~, checked with the new code's ~parseConfig~ first, and check that the running server loads it. The target, which the worker conv-config tested on a copy: ~max-width~ keeps ~overview: 1600~, and a section ~conversation~ after it holds ~max-width: 1400~, ~column~ with ~width: 920~ and ~margin: 124~, ~prompt-min-height: 5~, ~prompt-max-height: 50~, and his ~block-viewer: "emacsclient -n"~ with its comment; the old keys ~max-width.conversation~, ~conversation-column~, ~prompt-min-height~, ~prompt-max-height~, and ~block-viewer~ go. The order: keep a copy of the old file; check the rewritten file with the new code's ~parseConfig~; put it in place right before ~ama live apply~ (on a refused reload, the running old server keeps its last good config and shows the error; ~watchConfig~ in =src/server/config.ts=); after the apply, check that the new server loads it without an error. If the apply fails or rolls back, put the old file back at once: a server that starts on a file it refuses runs on the defaults.
-- [ ] A review-and-fix loop over phase 3's diff, then the apply.
+- Who: the orchestrator, with the review workers review-p3-r1 to r3 and the fix workers p3-fixes and p3-fixes2
+- Result: review round 1 (=/tmp/ama-windows-review/phase3-round1.org=) found 2 Medium and 8 Low, fixed in 3c13e3e to b202176; round 2 found 1 Medium (a flaky check) and 4 Low, fixed in bd68746 to 66f4321; round 3 found 1 Medium, a check that measured before a new window's first frame, fixed in 128408b. The last full run passed ~just test~ (949), ~just keys~ (236), and ~just smoke~ (10). Phase 3 went live on 2026-11-23 as one squashed commit, 3c3654d, with the tree of ~windows~ at 128408b; Robert's config moved to the section ~conversation~ right before the apply, the old server kept its last good config during the gate, and the new server serves his values without an error; 67 runners took the new logic, and his three open tabs reloaded into it by themselves.
+- [X] Docs and every check, as in W2.7.
+- [X] At the apply, rewrite Robert's config (=~/configs/all-my-agents/config.linux.yaml=) for the section ~conversation~, checked with the new code's ~parseConfig~ first, and check that the running server loads it. The target, which the worker conv-config tested on a copy: ~max-width~ keeps ~overview: 1600~, and a section ~conversation~ after it holds ~max-width: 1400~, ~column~ with ~width: 920~ and ~margin: 124~, ~prompt-min-height: 5~, ~prompt-max-height: 50~, and his ~block-viewer: "emacsclient -n"~ with its comment; the old keys ~max-width.conversation~, ~conversation-column~, ~prompt-min-height~, ~prompt-max-height~, and ~block-viewer~ go. The order: keep a copy of the old file; check the rewritten file with the new code's ~parseConfig~; put it in place right before ~ama live apply~ (on a refused reload, the running old server keeps its last good config and shows the error; ~watchConfig~ in =src/server/config.ts=); after the apply, check that the new server loads it without an error. If the apply fails or rolls back, put the old file back at once: a server that starts on a file it refuses runs on the defaults.
+- [X] A review-and-fix loop over phase 3's diff, then the apply.
