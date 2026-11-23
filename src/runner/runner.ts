@@ -272,6 +272,12 @@ export async function startRunner(
           queue: goingOn
             ? old.queue
             : old.queue.map((prompt) => ({ ...prompt, held: true })),
+          // A runner that died wrote no close, so its cut turn or dropped
+          // requests count here, once (close).
+          seq:
+            !goingOn && (old.activity === "working" || old.requests.length > 0)
+              ? old.seq + 1
+              : old.seq,
           run,
           needsRestart: null,
           // A new harness runs nothing in the background yet.
@@ -395,8 +401,8 @@ export async function startRunner(
 
   /**
    * A turn's start and end raise seq, as each change of the requests does.
-   * The runner's own start, its close, and a switch's restart of the harness
-   * raise nothing: the agent did nothing then.
+   * The runner's own start and a switch's restart of the harness raise
+   * nothing: the agent did nothing then.
    */
   function setActivity(activity: Activity) {
     if (record.activity === activity) return;
@@ -758,6 +764,9 @@ export async function startRunner(
           log(`cannot stop the harness: ${errorMessage(err)}`),
         );
       }
+      // A close changes the agent's work only when it cuts a turn or drops
+      // requests.
+      if (turn || record.requests.length > 0) record.seq += 1;
       record.activity = "closed";
       record.requests = [];
       const closed = { at: Date.now(), by, reason, turn, call };

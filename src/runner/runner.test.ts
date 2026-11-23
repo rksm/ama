@@ -645,6 +645,38 @@ test("a resume reopens the record on the same conversation", async () => {
   await resumed.done;
 });
 
+test("a close that cuts a turn counts once, and so does the resume of a runner that died in one", async () => {
+  const { agent, runner } = await idleAgent();
+  await call(agent, { type: "prompt", text: "work 20000" });
+  const working = await until(agent, (r) => r.activity === "working");
+  await call(agent, { type: "close" });
+  await runner.done;
+  expect((await readRecord(agent.dir))?.seq).toBe(working.seq + 1);
+  // The resume after that close counts nothing.
+  const resumed = await run(agent);
+  const reopened = await until(
+    agent,
+    (r) => r.activity === "idle" && r.closed === null,
+  );
+  expect(reopened.seq).toBe(working.seq + 1);
+  resumed.terminate();
+  await resumed.done;
+
+  // A runner that died in a turn wrote no close, so its resume counts.
+  const file = join(agent.dir, "agent.json");
+  const last = JSON.parse(await readFile(file, "utf8"));
+  expect(last.seq).toBe(working.seq + 1);
+  await writeFile(
+    file,
+    JSON.stringify({ ...last, activity: "working", closed: null }),
+  );
+  const again = await run(agent);
+  const back = await until(agent, (r) => r.activity === "idle");
+  expect(back.seq).toBe(last.seq + 1);
+  again.terminate();
+  await again.done;
+});
+
 test("a fork starts a new conversation, also while the old one runs", async () => {
   const { record } = await idleAgent();
   const conversation = record.conversation;

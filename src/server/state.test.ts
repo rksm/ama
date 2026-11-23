@@ -360,6 +360,22 @@ test("a close and a resume keep a summary up to date and a silence, and a turn e
   expect(view()).toMatchObject({ outdated: true, silenced: false });
 });
 
+test("the resume of an agent whose runner died in a turn makes its summary outdated", () => {
+  const { store } = storeWithLog();
+  const key = summaryKey("local", agent("w1:p1"));
+  store.applyAgents("local", [agent("w1:p1", { status: "working" })], 1_000);
+  store.setSummary(key, stored(null));
+  silence(store, 2_000);
+  expect(store.agent("local", "w1:p1")?.outdated).toBe(false);
+  // The runner counts the cut turn at the resume.
+  store.applyAgents("local", [], 3_000);
+  store.applyAgents("local", [agent("w1:p1", { seq: 2 })], 4_000);
+  expect(store.agent("local", "w1:p1")).toMatchObject({
+    outdated: true,
+    silenced: false,
+  });
+});
+
 test("unsilence all ends every silence, also of gone agents, and keeps statuses set by hand", () => {
   const { store } = storeWithLog();
   store.applySnapshot("local", snapshot);

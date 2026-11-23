@@ -45,7 +45,9 @@ export interface AgentRecord {
   readTurns: number;
   /**
    * Grows with each start and end of a turn and each change of the
-   * requests, but not when the runner closes, starts, or resumes.
+   * requests. A close counts once when it cuts a turn or drops requests, and
+   * so does the resume of a runner that died in a turn or with requests. A
+   * close of an idle agent, a resume after it, and a reload count nothing.
    */
   seq: number;
   /**
