@@ -220,7 +220,7 @@ Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.o
 
 - F80 :: ~ama agent~ starts, lists, prompts, waits for, reads, answers, stops, closes, resumes, and restarts agents on a machine, without a dashboard server.
 - F81 :: The same commands reach another machine with ~--machine~.
-- F82 :: The delegation, overview, and cleanup skills work on these commands.
+- F82 :: The skill ~spawn~ and the overview and cleanup skills work on these commands.
 - F83 :: Every agent has the skill ~spawn~, in any harness, without a change to Robert's own skills. It says how the agent starts another agent with a model and an effort, gives it a task, and reads its reply. A start by an agent that names no profile gives a worker that runs as the agent does: with the profile and the permission mode of its record, and with its model and effort. A named model comes with that model's own effort. ~ama skill spawn~ prints the skill's text, so that a skill ~spawn~ among Robert's own can pass on to it.
 
 ** Operation
