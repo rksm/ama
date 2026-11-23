@@ -7,9 +7,9 @@
 // read through `ama skill live`.
 //
 // The worktree goes next to the repo, as <repo>.meta-<id>, on a new branch
-// meta-<id>, by the agent's ID. Every meta agent starts in the workspace
-// "ama meta", in a tab named for its branch. The first one makes the
-// workspace, at the end, with the repo as its folder. The action works for
+// meta-<id>, by the agent's ID. Every meta agent is named "meta agent" and
+// starts in the workspace "ama meta". The first one makes the workspace, at
+// the end, with the repo as its folder. The action works for
 // this machine only, since the repo and its branch live are here. Nothing
 // removes a worktree yet (LIVE.org, "Open points").
 //
@@ -84,7 +84,7 @@ export async function startMetaAgent(
     profile: profiles.meta,
     cwd: folder,
     workspace: shared?.id ?? workspaceId,
-    agentName: branch,
+    agentName: "meta agent",
     ...(!shared && { create: { name: WORKSPACE, folder: repo } }),
   });
 }

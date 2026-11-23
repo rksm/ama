@@ -679,7 +679,7 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   expect(seen.workspaces.find((w) => w.id === workspace)?.label).toBe(
     "ama meta",
   );
-  expect(seen.agents.get(pane)?.record.name).toBe("meta-meta1");
+  expect(seen.agents.get(pane)?.record.name).toBe("meta agent");
   expect((await git(folder, "rev-parse", "HEAD")).trim()).toBe(
     (await git(repo, "rev-parse", "live")).trim(),
   );
