@@ -140,3 +140,25 @@ export function labelHue(name: string): string {
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return `--hue: ${LABEL_HUES[hash % LABEL_HUES.length]}`;
 }
+
+/**
+ * Points the ID references of a buffer's markup, aria-labelledby and
+ * popovertarget, at the elements of those IDs inside the buffer's root.
+ * Two buffers of one page hold the same IDs in one document (frame.ts), and
+ * the browser would resolve an ID to the first buffer's element.
+ */
+export function bindReferences(root: HTMLElement): void {
+  const inRoot = (id: string) => root.querySelector(`#${CSS.escape(id)}`);
+  for (const el of root.querySelectorAll("[aria-labelledby]")) {
+    const ids = el.getAttribute("aria-labelledby")?.split(/\s+/) ?? [];
+    el.ariaLabelledByElements = ids
+      .map(inRoot)
+      .filter((label) => label !== null);
+  }
+  for (const button of root.querySelectorAll<HTMLButtonElement>(
+    "button[popovertarget]",
+  ))
+    button.popoverTargetElement = inRoot(
+      button.getAttribute("popovertarget") ?? "",
+    );
+}

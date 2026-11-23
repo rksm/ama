@@ -126,6 +126,7 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
 export type SharedCommand =
   | "help"
   | Commands<[typeof EVERYWHERE]>
+  | WindowCommand
   | "prefix-argument"
   | Commands<[typeof EDITING]>;
 
@@ -162,33 +163,12 @@ export const EVERYWHERE = {
     {
       name: "new-tab",
       label: "Open the overview in a new tab",
-      keys: ["s-t"],
+      keys: ["s-T", "C-T"],
     },
     {
-      name: "close-window",
+      name: "close-tab",
       label: "Close the tab or window",
-      keys: ["C-x k"],
-    },
-    {
-      name: "side-panel",
-      label:
-        "Open the side panel and focus it, or close it when it has the focus",
-      keys: ["C-x w s"],
-    },
-    {
-      name: "side-panel-agent",
-      label: "Pick the agent that the side panel shows, from all agents",
-      keys: ["C-x w a"],
-    },
-    {
-      name: "focus-side-panel",
-      label: "Focus the side panel, and open it when it is closed",
-      keys: ["s-f"],
-    },
-    {
-      name: "focus-main-window",
-      label: "Focus the main window, and keep the side panel open",
-      keys: ["s-b"],
+      keys: ["C-x t 0"],
     },
     {
       name: "rename-tab",
@@ -209,13 +189,115 @@ export const EVERYWHERE = {
 } as const satisfies Section;
 
 /**
+ * The frame's window commands, as in Emacs (WINDOWS.org, "Keys"). The frame
+ * runs them (frame.ts), on every page and also in text fields.
+ */
+export const WINDOWS = {
+  title: "Windows",
+  context: "everywhere",
+  commands: [
+    {
+      name: "split-window-right",
+      label: "Split the window side by side",
+      keys: ["C-x 3"],
+    },
+    {
+      name: "split-window-below",
+      label: "Split the window one above the other",
+      keys: ["C-x 2"],
+    },
+    {
+      name: "delete-window",
+      label: "Close the window",
+      keys: ["C-x 0"],
+    },
+    {
+      name: "delete-other-windows",
+      label: "Keep only this window",
+      keys: ["C-x 1"],
+    },
+    {
+      name: "balance-windows",
+      label: "Give each window an equal share",
+      keys: ["C-x +"],
+    },
+    {
+      name: "other-window",
+      label: "Go to the next window",
+      keys: ["C-x o"],
+    },
+    {
+      name: "windmove-right",
+      label: "Go to the window on the right",
+      keys: ["s-f"],
+    },
+    {
+      name: "windmove-left",
+      label: "Go to the window on the left",
+      keys: ["s-b"],
+    },
+    {
+      name: "windmove-up",
+      label:
+        "Go to the window above, into its prompt box first, or from the prompt box to the page and keep the prompt",
+      keys: ["s-p"],
+    },
+    {
+      name: "windmove-down",
+      label: "Go to the prompt box while it shows, or to the window below",
+      keys: ["s-n"],
+    },
+    {
+      name: "switch-to-buffer",
+      label: "Pick a buffer for the window from the buffer menu",
+      keys: ["C-x b", "s-t"],
+    },
+    {
+      name: "switch-to-buffer-other-window",
+      label:
+        "Pick a buffer for the other window, which a split makes if needed",
+      keys: ["C-x 4 b"],
+    },
+    {
+      name: "previous-buffer",
+      label: "Show the window's previous buffer",
+      keys: ["C-x ←"],
+    },
+    {
+      name: "next-buffer",
+      label: "Show the window's next buffer, after previous-buffer",
+      keys: ["C-x →"],
+    },
+    {
+      name: "kill-buffer",
+      label:
+        "Kill the buffer: each window that shows it shows its previous one",
+      keys: ["C-x k"],
+    },
+  ],
+} as const satisfies Section;
+
+export type WindowCommand = Commands<[typeof WINDOWS]>;
+
+/**
+ * Shows the row's conversation in the other window, and keeps the row
+ * selected, as ibuffer's C-o does. The overview and the Recently closed
+ * page bind it.
+ */
+const DISPLAY_OTHER_WINDOW = {
+  name: "display-other-window",
+  label: "Show the conversation in the other window, and stay here",
+  keys: ["C-o"],
+} as const;
+
+/**
  * Stops the agent's turn, as Emacs's kill-compilation does. The overview and
  * the conversation page bind it in the list and in the panel, so the help
  * shows it in both sections and the palette lists it once.
  */
 /**
  * Sends the prompt into the running turn of a runner's agent, where send
- * queues it for the turn's end (RUNTIME.org, "Decisions": mid-turn send).
+ * queues it for the turn's end (BRIEF.org, "Decisions": mid-turn send).
  * The panel of the overview and of the conversation page bind it.
  */
 export const STEER = {
@@ -431,13 +513,13 @@ export const RESUME = {
 } as const;
 
 /**
- * Forks the agent into a new tab of its workspace, after the Fork dialog
+ * Forks the agent into a new agent of its workspace, after the Fork dialog
  * (fork-dialog.ts), and opens the new agent's conversation page. The
  * overview and the conversation page bind it.
  */
 export const FORK = {
   name: "fork",
-  label: "Fork the agent into a new tab",
+  label: "Fork the agent into a new agent of its workspace",
   keys: ["F"],
 } as const;
 
@@ -621,6 +703,11 @@ export const EDITING = {
       keys: ["C-o"],
     },
     { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
+    {
+      name: "transpose-chars",
+      label: "Swap the characters around the cursor and move past them",
+      keys: ["C-t"],
+    },
     { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },
     {
@@ -828,7 +915,7 @@ export const OVERVIEW = [
       EDIT_LABELS,
       {
         name: "new-agent",
-        label: "Start an agent in a new tab of the row's workspace",
+        label: "Start an agent in the row's workspace",
         keys: ["a"],
       },
       {
@@ -856,7 +943,7 @@ export const OVERVIEW = [
         label: "Resume all that the restart closed",
         keys: [],
       },
-      { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
+      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -873,6 +960,7 @@ export const OVERVIEW = [
         label: "Open the agent's conversation page",
         keys: ["RET"],
       },
+      DISPLAY_OTHER_WINDOW,
       {
         name: "narrow",
         label: "Narrow to the row's workspace",
@@ -959,6 +1047,7 @@ export const OVERVIEW = [
     ],
   },
   EVERYWHERE,
+  WINDOWS,
   QUESTION,
   {
     title: "In the agent panel",
@@ -966,7 +1055,7 @@ export const OVERVIEW = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt, or the typed keys while the agent is blocked",
+        label: "Send the prompt",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
       STEER,
@@ -1058,7 +1147,7 @@ export const CONVERSATION = [
         label: "Copy the block, or a code block, quote, or table of it",
         keys: ["w b"],
       },
-      { name: "copy-pane", label: "Copy the pane ID", keys: ["w p"] },
+      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -1068,7 +1157,7 @@ export const CONVERSATION = [
       {
         name: "view-block",
         label:
-          "Open the block's text read-only, with config.yaml's block-viewer",
+          "Open the block's text read-only, with config.yaml's conversation.block-viewer",
         keys: ["C-g"],
       },
     ],
@@ -1079,7 +1168,8 @@ export const CONVERSATION = [
     commands: [
       {
         name: "show-summary",
-        label: "Show the summary on or off",
+        label:
+          "Show the summary on or off; with C-u, in every conversation and in those that open later",
         keys: ["t s"],
       },
       { name: "show-context", label: "Show context on or off", keys: ["t c"] },
@@ -1093,7 +1183,7 @@ export const CONVERSATION = [
         name: "prompt",
         label:
           "Go to the prompt box, or to the question form while the agent is blocked",
-        keys: ["RET", "s-n"],
+        keys: ["RET"],
       },
       {
         name: "back",
@@ -1155,9 +1245,18 @@ export const CONVERSATION = [
   {
     title: "Help and control",
     context: "list",
-    commands: [HELP, PREFIX_ARGUMENT],
+    commands: [
+      HELP,
+      {
+        name: "prefix-argument",
+        label:
+          "Prefix argument: the next t s applies to every conversation, the next resume-list picks a list",
+        keys: ["C-u"],
+      },
+    ],
   },
   EVERYWHERE,
+  WINDOWS,
   QUESTION,
   {
     title: "In the panel",
@@ -1165,7 +1264,7 @@ export const CONVERSATION = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt, or the typed keys while the agent is blocked",
+        label: "Send the prompt",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
       STEER,
@@ -1188,11 +1287,6 @@ export const CONVERSATION = [
         name: "scroll-up",
         label: "Scroll the conversation one screen up",
         keys: ["PgUp"],
-      },
-      {
-        name: "go-to-conversation",
-        label: "Go to the conversation, and keep the prompt",
-        keys: ["s-p"],
       },
     ],
   },
@@ -1260,6 +1354,7 @@ export const CLOSED = [
         label: "Open the conversation, read-only",
         keys: ["v", "RET"],
       },
+      DISPLAY_OTHER_WINDOW,
       {
         name: "open-link",
         label: "Open the summary's link or file, or the working directory",
@@ -1280,6 +1375,7 @@ export const CLOSED = [
     ],
   },
   EVERYWHERE,
+  WINDOWS,
 ] as const satisfies Table;
 
 /**

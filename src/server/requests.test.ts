@@ -20,7 +20,13 @@ import type { Session } from "./sessions.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
-const server = { timeout() {} };
+/** The requests whose time limit a route lifted (server.timeout). */
+const unlimited: Request[] = [];
+const server = {
+  timeout(req: Request, seconds: number) {
+    if (seconds === 0) unlimited.push(req);
+  },
+};
 
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({
@@ -322,7 +328,11 @@ test("a prompt saves its files on the machine, and sends their paths with the pa
 
 test("stop sends interrupt with the page's ID, and dequeue names the prompt", async () => {
   const { calls, route } = setup({ activity: "working" });
+  unlimited.length = 0;
   expect((await route("stop", { id: "s1", at: 5 }))?.status).toBe(200);
+  // The runner waits up to 10 s for the harness's interrupt, as long as
+  // Bun waits for a request without traffic.
+  expect(unlimited).toHaveLength(1);
   expect((await route("dequeue", { prompt: "p1" }))?.status).toBe(200);
   expect(calls.map((c) => c.request)).toMatchObject([
     { type: "interrupt", id: "s1", at: 5 },
@@ -431,11 +441,18 @@ test("Restart sends the profile as config.yaml has it now, and keeps a silence a
   });
   // The default config has no profile "fake", so the record's own stays.
   expect(runs).toEqual([{ args: ["agent", "restart", "a1"], stdin: "" }]);
-  // The runner counts the restart as status changes; the silence and the
-  // summary move on.
-  store.applySnapshot("local", snapshot({ seq: 9 }));
-  expect(store.agent("local", "a1")?.silenced).toBe(true);
-  expect(store.agent("local", "a1")?.outdated).toBe(false);
+  // The runner counts the restart as no change, so the silence and the
+  // summary hold, until the harness starts a turn by itself.
+  store.applySnapshot("local", snapshot({ seq: 4 }));
+  expect(store.agent("local", "a1")).toMatchObject({
+    silenced: true,
+    outdated: false,
+  });
+  store.applySnapshot("local", snapshot({ seq: 5, activity: "working" }));
+  expect(store.agent("local", "a1")).toMatchObject({
+    silenced: false,
+    outdated: true,
+  });
 });
 
 test("a summary that was outdated before a restart stays outdated", async () => {
@@ -575,7 +592,7 @@ test("rewind names the prompt by its harness ID, and its text goes back to the b
   expect(res?.status).toBe(200);
   expect(await res?.json()).toEqual({
     text: "Try again.",
-    box: null,
+    prompts: [],
     files: true,
   });
   expect(calls.map((c) => c.request)).toMatchObject([
@@ -608,7 +625,7 @@ test("rewind stops a working agent first, and the box gets the queued prompts", 
   const res = await route("rewind", { at: 40, files: false });
   expect(await res?.json()).toEqual({
     text: "Try again.",
-    box: "next",
+    prompts: [{ id: "q1", text: "next", images: [], held: false }],
     files: false,
   });
   expect(calls.map((c) => c.request.type)).toEqual([
@@ -626,7 +643,7 @@ test("rewind stops a working agent first, and the box gets the queued prompts", 
   expect(failed?.status).toBe(409);
   expect(await failed?.json()).toEqual({
     error: "Claude refused",
-    box: "next",
+    prompts: [{ id: "q1", text: "next", images: [], held: false }],
   });
 });
 

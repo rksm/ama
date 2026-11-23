@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The service's ExecStopPost: after a failed run, it turns code/current back
-# to last-good (LIVE.org, "The server"), so a commit that crashes the server
-# also goes back without an apply. Without last-good, the package's own build
+# to last-good (BRIEF.org, "The server across an apply"), so a commit that
+# crashes the server also goes back without an apply. Without last-good, the package's own build
 # runs. A clean stop, such as an apply's restart, changes nothing.
 code=${AMA_STATE_DIR:-$HOME/.local/state/all-my-agents}/code
 [ "$SERVICE_RESULT" = success ] && exit 0

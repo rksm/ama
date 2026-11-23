@@ -1,7 +1,7 @@
 // The machine client: the server's only way to a machine's agents. It runs
 // `ama` on the machine, here or behind the target's SSH prefix: one
 // `ama agent watch` per target for the live state, and one machine command
-// per action, such as `ama agent call` with the page's request. RUNTIME.org,
+// per action, such as `ama agent call` with the page's request. BRIEF.org,
 // "The dashboard server", is the design.
 //
 // The watch prints a snapshot at each connect and then a line per change. It

@@ -1,0 +1,3 @@
+[test]
+# Runs every test without the variables that point git at a repo.
+preload = ["./test/no-repo-env.ts"]

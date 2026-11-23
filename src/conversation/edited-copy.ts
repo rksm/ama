@@ -5,7 +5,7 @@
 // agent's own files. It writes a copy under a new session ID next to them,
 // on the agent's machine, and the agent's program then resumes the copy.
 // The model reads its context from the copy, so it sees the new text.
-// docs/edit-block.org holds the live tests that found these rules:
+// Live tests with each harness on 2026-11-17 found these rules:
 //
 // - Claude Code: the whole file as <new UUID>.jsonl in the same project
 //   folder. Its file history goes along, so a later rewind can restore files.
@@ -19,6 +19,12 @@
 //
 // The text changes only in the message's one text that equals the entry's
 // text (replaceText).
+//
+// Limits: the old text stays in the copy's bookkeeping lines, such as
+// Claude's last-prompt and ai-title, and in later replies that quote it.
+// Claude's subagent transcripts stay in the old session's folder, so the
+// copy's page lists no subagents from before the edit. Each edit copies the
+// whole transcript, which takes a few seconds for one of hundreds of MB.
 
 import type { Entry } from "./entries.ts";
 import {

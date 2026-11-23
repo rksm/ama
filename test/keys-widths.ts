@@ -4,9 +4,9 @@
 // one fake agent (test/fake-session.ts) long values: its name, workspace,
 // labels, and folder, and through a Claude transcript that the check writes,
 // a long model name and a full context. A closed agent, its record in the
-// session and its entry in closed.json, gets long values too. It loads each page, and the conversation page in the
-// overview's side panel, at widths from 360 to 1920 px, and asserts that the
-// page is no wider than its window. It stops only its own units.
+// session and its entry in closed.json, gets long values too. It loads each
+// page at widths from 360 to 1920 px, and asserts that the page is no wider
+// than its window. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -17,6 +17,7 @@ import { agentOf } from "../src/server/records.ts";
 import { summaryKey } from "../src/server/state.ts";
 import {
   cdp,
+  FITS,
   js,
   load,
   startChrome,
@@ -149,22 +150,28 @@ afterAll(async () => {
   await session.stop();
 }, 30_000);
 
-/** The widths at which the document of `doc` is wider than its window. */
-async function tooWide(doc: string): Promise<number[]> {
+/** Gives the page a window of this width, and waits until it rendered twice. */
+async function setWidth(width: number) {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await nextFrames();
+}
+
+const nextFrames = () =>
+  js(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+
+/** The widths at which the page is wider than its window, or the document scrolls. */
+async function tooWide(): Promise<number[]> {
   const wide: number[] = [];
   for (const width of WIDTHS) {
-    await cdp("Emulation.setDeviceMetricsOverride", {
-      width,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await js(
-      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
-    );
-    const fits = await js<boolean>(
-      `${doc}.documentElement.scrollWidth <= ${doc}.documentElement.clientWidth`,
-    );
+    await setWidth(width);
+    const fits = await js<boolean>(FITS);
     if (!fits) wide.push(width);
   }
   return wide;
@@ -197,41 +204,6 @@ for (const [name, path, loaded] of PAGES) {
   test(`${name} never scrolls sideways`, async () => {
     await load(new URL(path(), base).href);
     await until(loaded);
-    expect(await tooWide("document")).toEqual([]);
+    expect(await tooWide()).toEqual([]);
   });
 }
-
-test("the conversation page in the side panel never scrolls sideways", async () => {
-  const url = `/agents/local/${pane}`;
-  await load(new URL("/", base).href);
-  await until(`document.readyState === "complete"`);
-  // The panel at the widths of the check, beside 400 px of the overview.
-  const wide: number[] = [];
-  for (const width of WIDTHS) {
-    // The mark tells the old page from the reloaded one.
-    await js(
-      `window.old = true; localStorage.setItem("ama-side-panel", ${JSON.stringify(JSON.stringify({ url, title: NAME, open: true, width }))})`,
-    );
-    await cdp("Emulation.setDeviceMetricsOverride", {
-      width: width + 400,
-      height: 900,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await cdp("Page.reload", {});
-    const frame = `document.querySelector("iframe")?.contentDocument`;
-    await waitFor(
-      () =>
-        js<boolean>(
-          `!window.old && !!${frame}?.getElementById("context") && !${frame}.getElementById("context").hidden`,
-        ),
-      "the panel's page",
-      10_000,
-    );
-    const fits = await js<boolean>(
-      `${frame}.documentElement.scrollWidth <= ${frame}.documentElement.clientWidth`,
-    );
-    if (!fits) wide.push(width);
-  }
-  expect(wide).toEqual([]);
-});

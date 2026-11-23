@@ -82,6 +82,17 @@ test("the transcript is read when an agent appears and after a status change onl
   store.applyAgents("local", [agent("w1:p1", { seq: 2 })]);
   await Bun.sleep(5);
   expect(reads).toEqual(["w1:p1", "w1:p1"]);
+
+  // Another conversation, as after a switch, is another transcript.
+  const conversation = {
+    source: "s",
+    agent: "claude" as const,
+    kind: "id" as const,
+    value: "other",
+  };
+  store.applyAgents("local", [agent("w1:p1", { seq: 2, conversation })]);
+  await Bun.sleep(5);
+  expect(reads).toEqual(["w1:p1", "w1:p1", "w1:p1"]);
   stop();
 });
 
@@ -219,6 +230,7 @@ test("a runner's agent takes its request, context, and model from its record", a
         activity: "working",
         requests: requests as never,
         queue: [],
+        rev: 1,
         turns: 1,
         readTurns: 1,
         parent: null,

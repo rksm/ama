@@ -1,0 +1,179 @@
+#+TITLE: Shared buffers: one state, one view per window
+#+DATE: [2026-11-23 Mon]
+
+This is the design of step W3.1 of =WINDOWS.org=, whose section "Shared buffers" sums it up. The code differs from it in its interface: =frame.ts='s header comment names the interface that the pages use (~BufferHandle~, ~ViewHandle~, ~ViewStart~), and where this design and that comment differ, the comment wins. It reads the code of the branch ~windows~ at 702a637, after W1.6: phase 1's page modules and phase 2's pure modules (=layout.ts=, =buffers.ts=), before W2.3. The decisions of =WINDOWS.org= stand, mainly "Same buffer twice", "Hidden buffer", and "Overview buffers". Line numbers drift, so search for the names.
+
+* The idea in one sentence
+
+A page module opens a buffer once per tab and address, as a closure that holds the buffer's state and does no DOM work, and each window that shows the buffer calls the buffer's ~view(root, signal, start)~, a closure nested inside it, which builds the DOM in the window's root, keeps the selection and the scroll, and renders from the buffer's state whenever the buffer says that the state changed.
+
+Who owns what follows from that sentence:
+
+- The buffer owns the data, its streams and fetches, its timers, and what Robert sets for the buffer as a whole: filters, folds, switches, the notice, and the prompts that it sent. It changes its state only in its own functions, and then calls ~update()~, which asks each view to render. It never touches a view's DOM.
+- A view owns its DOM, everything that measures that DOM (scrolling, following the bottom, observers), the selection (=registerKeys=), the keys' commands (~RUN~), the prompt panel, the dialogs and menus it opens, and the per-view caches that let its render patch only what changed. It changes the buffer's state only through the buffer's functions.
+- The frame owns the windows, counts each buffer's views, opens a buffer at its first view and ends it with its last one, and keeps the place of a buffer that no window shows.
+
+The view closure sits lexically inside the buffer closure, so a view reads the buffer's ~let~ variables directly, as today's code does. So the split needs only plain closures and a list of views. It moves code within each page module, and most lines do not change. The rule above stays a rule for the reader, since the compiler does not check it.
+
+* What goes where
+
+Each list names the variables of today's mount closures. "Buffer" means one per tab and address. "View" means one per window.
+
+** The overview (=main.ts=, ~mountOverview~)
+
+- Buffer:
+  - ~view~ (the filters, ~collapsed~, ~compact~, the sort, and the group), ~tabSaved~, and ~query~, which it reads only when it opens. ~save()~ writes them into ~localStorage~, ~sessionStorage~, and the address.
+  - ~added~: the "+ filter" chips that filter nothing yet. The chip line shows them, and both views show the same chip line.
+  - ~force~ (Refresh's "also without new activity" switch) and the ~ages~ interval, one timer for all views.
+  - The part of ~changed~ that drops a machine filter or workspace filter that is gone.
+  - ~setView~, ~toggleChip~, ~setLabel~, ~showPreset~, ~pickTheme~, the group toggle, and the column sort become buffer functions. Each changes ~view~ and calls ~update()~.
+- View:
+  - The selection (~registerKeys~ and its functions), ~RUN~, and ~paletteEntries~.
+  - ~shownState~, ~shownGroups~, and ~listedRows~. Each view's render computes them from the buffer's state. They come out the same in both views.
+  - ~shownHtml~ (the cache of ~setHtml~), ~renderQueued~, ~reducedMotion~, and the row animation.
+  - The observers ~sticks~ and ~echoPlace~.
+  - ~panel~ and ~agentPanel~: the agent panel opens from the view's selected row, so it is the view's. Two panels of one agent already share the draft and send once (W1.8).
+  - ~menuFor~, ~copiedButton~ and ~copiedTimer~, the Start dialog with ~starting~, and ~started~, which goes to the new agent's conversation in the window that started it.
+  - ~closedIn~: the hash =#workspace== is the view's argument, since it only selects a row.
+  - ~restoring~: the view restores its open panel from its snapshot.
+  - The search box: each view has one. Typing sets the buffer's ~view.search~. A view's render puts the buffer's search into its box while the box does not have the focus.
+
+** A conversation (=conversation.ts=, ~mountConversation~)
+
+- Buffer:
+  - What the address names: ~machine~, ~pane~, ~closedId~, ~subagentId~, ~readOnly~, ~api~, and ~agentPage~.
+  - The loaded entries and the older pages: ~entries~, ~local~ (the page's own rewind), ~session~, ~epoch~, ~transcript~, ~before~, ~loadingOlder~, and ~olderError~. ~loadOlder~ is a buffer function. Each view's top observer calls it.
+  - The live stream ~live~ and ~receive~, and the agent: ~agentMessage~, ~gone~, ~connected~, ~readFailed~, ~closedEntry~, ~subagentList~, ~subagentByCall~, and ~subagentLoads~.
+  - The folds, as decided: ~opened~ (the keys of open blocks), and the runs' folds. Today a run's fold lives only in the DOM, as the ~aria-expanded~ of its toggle, since a run grows at either end and has no lasting key. The buffer names a run's fold the way ~opened~ names a block's: by the keys of the items that it holds. A run shows open while one of its items' keys is in the set. Opening it adds all of them, and closing it removes them. The task list's fold (~wasOpen(".task-list")~, also DOM only today) and ~openOutputs~ go here too, with ~outputs~ and ~outputPoll~.
+  - ~showContext~ (~t c~) and the summary's switch (~SUMMARY_HIDDEN~).
+  - The prompts that the buffer sent: ~sent~ and ~sentFrom~. A panel's ~onPrompt~ adds to them, so every view shows the "sent" marks. W1.8 left these marks out of the sync between two panels, and this closes that gap.
+  - The streamed reply ~streamedReply~ and ~scheduleStreamed~'s timer.
+  - The read mark: ~marking~, ~pageOpened~, ~markRead~, and its listeners on ~window~ and ~document~, once per buffer. ~inActiveWindow~ becomes "a view of this buffer is in the active window".
+  - The notice: its text and ~noticeTimer~. Every view shows it. The stream's errors and "A new session started" belong to the buffer, not to one window.
+  - The actions that only ask the server, such as the model switch, close, fork, labels, and a rewind's request. The dialogs that lead to them stay in the view.
+  - The buffer's part of the restore: open the folds and load the older pages that the reload had.
+- View:
+  - The selection, ~RUN~, ~BLOCKS~, and the keys' hints: ~retSends~, ~keysRegistered~, and ~showSendHints~.
+  - The DOM caches of the render: ~nodes~, ~runs~, ~runCount~, ~cutOff~, ~folds~ (the ~WeakMap~ from the view's own ~<details>~ to its keys and its body's builder), ~renderedTasks~, ~streamedText~, ~renderQueued~, and ~streamedQueued~. Each view builds its own nodes, since a node can sit in one place only.
+  - Scrolling: ~pinned~, ~keyScrolled~, ~glide~, ~hold~, the ~follow~, ~measure~, ~narrow~, and ~factsObserver~ observers, the ~visualViewport~ listener, ~topObserver~ and ~watchTop~, ~readingArea~, and the page keys. Each window follows its own bottom. A prompt sent from a view's panel sets ~pinned~ and ~glide~ in that view only.
+  - The prompt panel: ~agentPanel~ and ~focusPanel~. W1.8 keeps the draft per agent in sync across panels.
+  - The block editor: ~blockEditor~ and ~editorHadFocus~. It holds a text editor inside one of the view's nodes, so it is the view's. The other window shows the block's text unchanged. See the open questions.
+  - The Rewind dialog and ~rewinding~, the Close and Fork dialogs, the status menu and the details menu, and the subagents popover with ~focusFirstRow~. The list in the popover comes from the buffer.
+  - The view's part of the restore: the selection, the block at the top of the reading area, and the block editor with its text.
+
+** The Recently closed page (=closed.ts=, ~mountClosed~)
+
+- Buffer: ~filters~, ~entries~, ~machines~, ~before~, ~loading~, ~forgotten~, ~requests~, ~refreshing~, and the notice. ~load~, ~loadOlder~, ~refresh~, ~resume~'s request, and ~forget~'s request are buffer functions.
+- View: the selection and ~RUN~, the search box with ~searchTimer~, the machine menu, the runner's log (=#log=), the "Copied" marks, and ~forget~'s move of the focus to the next Forget button. That move happens only in the view whose button had the focus, after the render.
+
+* The interface between the frame and a page module
+
+A page module exports one function, which opens its buffer. It takes the place of ~Mount~:
+
+#+BEGIN_SRC typescript
+/** Opens the buffer of `address`, once per tab, until `signal` aborts. */
+export type Open = (address: URL, signal: AbortSignal, saved: unknown) => Buffer;
+
+export interface Buffer {
+  /** The tab's title while the active window shows the buffer. */
+  title(): string;
+  /** Builds a view of the buffer in a window's root, until `signal` aborts. */
+  view(root: HTMLElement, signal: AbortSignal, start: ViewStart): View;
+  live(): unknown;
+  /** The buffer's part of the reload snapshot. */
+  snapshot(): unknown;
+  /** Hears of each change of the store. The buffer passes it on to its views. */
+  changed?(change?: Change): void;
+}
+
+export interface ViewStart {
+  /** The view's argument, such as the overview's #workspace=. */
+  hash: string;
+  /** Where the view starts, or undefined at the bottom or the top. */
+  place: Place | undefined;
+  /** The view's part of the reload snapshot, or undefined. */
+  saved: unknown;
+}
+
+export interface View {
+  /** The selected item and the scroll position (buffers.ts). */
+  place(): Place;
+  /** The view's part of the reload snapshot. */
+  snapshot(): unknown;
+  /** Settles once the view restored its part of the snapshot. */
+  restored: Promise<void>;
+}
+#+END_SRC
+
+The address's path names the buffer, as in =buffers.ts=. Its query holds the buffer's arguments, such as the overview's filters, and the buffer reads them only when it opens. No code in the pages calls ~go()~ with a query today: only loads, bookmarks, and the history carry one. The hash is the view's argument.
+
+** Counting the windows
+
+The frame keeps a map from each buffer's path to the buffer, its ~AbortController~, and its views by window ID. To show the buffer of an address in a window:
+
+1. If the window shows a buffer, read its view's ~place()~, abort the view, and drop it from the map.
+2. If that buffer has no views left, keep the place with ~rememberPlace~, abort the buffer's controller, and drop the buffer.
+3. Find the buffer of the new path in the map, or open it.
+4. Build the view with a place: for a split, the place of the window that split; for a buffer that another window shows, the place of the window that was active last among them; for a buffer that just opened, the tab's place for it, if any.
+
+A split, ~C-x 0~, ~C-x 1~, ~C-x b~, Back, and ~kill-buffer~ all go through these steps. When an agent closes, the buffer calls the frame once, and the frame shows each of its windows' previous buffer (~killBuffer~). Today each copy calls ~goBack~ itself.
+
+=keyboard.ts= reads and saves a page's place under ~herdr-dashboard-place <pathname>~. Two views of one buffer would overwrite each other's place there. So ~registerKeys~ takes the view's starting place and gives back ~place()~, and the frame keeps the places in its ~TabBuffers~. W2.5 may do this already, since two copies in phase 2 meet the same problem.
+
+** The reload snapshot and ~ama live eval~
+
+The frame saves one part, ~buffers~, in place of today's ~buffer~: the snapshot of each buffer by its path, and the snapshot of each view by its window ID. The layout itself already lives in ~sessionStorage~. At a load, the frame opens each buffer with its part, and then builds each window's view with its part. It calls ~restored()~ of =reload.ts= once every view's ~restored~ settled. Today each page calls ~restored()~, and the first call ends the hold for all.
+
+The parts split as follows:
+
+| Page | Buffer's part | View's part |
+|------+---------------+-------------|
+| Overview | nothing: the filters live in the address and the tab's storage | the agent whose panel is open |
+| Conversation | ~session~, ~before~, ~opened~, the open runs | ~selected~, the block at the top of the reading area, the block editor's key and text |
+| Recently closed | the number of loaded entries | the scroll position |
+
+The conversation's restore runs in two halves: the buffer first loads the older pages and opens the folds, and each view then waits for that and puts back its selection, its top block, and its editor. ~restoreOnce~ already holds the buffer's half as a promise, so a view awaits it.
+
+~ama live eval page/<id>~ reaches the active window's buffer. ~buffer.live()~ returns the buffer's state as today's ~live()~ does. The selection of a view stays out of it, as it is today.
+
+* How a state change reaches every view
+
+The buffer keeps a ~Set~ of its views' update functions. Each view adds its own when it starts and removes it when its signal aborts. ~update(hint?)~ calls each one. This is a plain list of functions.
+
+- A change that Robert makes, such as a filter, renders every view at once, as ~render()~ does today. A live change, from the store or a stream, renders each view at its next animation frame, as ~scheduleRender~ does today.
+- A view's render reads the whole state and changes only what differs. Each page already works this way for most of its parts.
+- A hint covers what a view cannot tell from the state alone. The overview passes ~animate~, since only live changes slide the rows. The conversation passes ~"page"~, after which a view drops its nodes, selects the last block, and goes to the bottom, and ~"older"~, around which a view keeps its distance from the bottom. Today ~receive~ and ~loadOlder~ do these scroll changes themselves.
+- The store's changes reach the buffer through ~changed~, and the buffer passes them on, so that each view binds config.yaml's keys again and sets its panel's height.
+
+What this costs in each page today:
+
+- The overview's ~render()~ already builds everything from the state in one pass. ~setHtml~ skips the parts whose HTML did not change, and the rows get new HTML at each render. Each view calls ~buildView~ and builds its rows, so two windows on the overview do this work twice. The state functions call ~render()~, and they call ~update()~ instead. Little else changes.
+- The Recently closed page's ~render()~ also builds the rows from ~entries~. ~forget~ removes its row in place, to keep the focus on the other rows' buttons. With two views, it changes ~entries~, and every view renders. The render then puts the focus back on the same button by ~data-act~ and ~data-id~, as the overview's render does.
+- The conversation's ~render()~ patches the entries in place. It keeps each block's node by its key, so that the browser's scroll anchoring holds. ~renderTasks~ and ~renderStreamed~ skip work through a cached string. ~renderHeader~, ~renderPanel~, and ~renderTop~ rebuild small parts. ~renderSent~ rebuilds its marks, so it needs a cache of the list it showed, or its images load again at each render. The direct DOM writes in state functions move into the views: ~receive~'s ~container.replaceChildren()~ and the reset of ~nodes~ and ~runs~, its ~subagentsMenu.togglePopover(false)~ and ~view.scrollTop~, ~loadOlder~'s distance from the bottom, the run toggle's and ~setAll~'s writes of ~aria-expanded~, and ~restore~'s loop over the ~<details>~. Each view builds its own nodes and runs markdown-it and highlight.js on each entry that it shows. A fold's body builds only when it opens. Two windows on one long conversation double that work for the first page. Phase 2's copies cost more, since each also opens its own stream.
+
+* The steps of W3.2
+
+Each step leaves the app working and passes ~just check~, ~just test~, and the browser checks that it names. Until its page's step lands, a page module runs behind a shim in =frame.ts=, ~copies(mount)~: an empty buffer whose ~view~ mounts a whole copy, as in phase 2. The last page's step deletes the shim and the type ~Mount~.
+
+1. *The frame keeps buffers by address.* Needs phase 2 (W2.3, W2.5). =frame.ts= gets the types above, the map of buffers and their views, the counting, the snapshot part ~buffers~, the single call of ~restored()~, and the shim for all three pages. ~registerKeys~ takes and gives the place, unless W2.5 did that already. =test/browser.ts= gets a helper that splits a window and reads each window's root. A check shows that two windows on one buffer open it once, that ~C-x 0~ on one keeps the buffer, that the last one ends it, and that a reload brings back both windows.
+2. *The Recently closed page shares its buffer.* Needs 1. =closed.ts= only. It is the smallest page and sets the pattern for 3 and 5, so let it land first if the orchestrator wants a template. Its check shows that a search in one window shows in the other, and each keeps its own selection and scroll.
+3. *The overview shares its buffer.* Needs 1. =main.ts= only. Its check shows that a filter or a folded group in one window shows in the other, the selected row and the agent panel stay per window, and two panels on one agent send once.
+4. *The conversation's state functions write state only.* Needs W2.3 and W2.4, which change =conversation.ts=, but not step 1. It is a refactor inside today's single mount, and no behavior changes: the runs' folds and the task list's fold move from the DOM into sets of keys, the notice becomes state, ~renderSent~ gets its cache, each DOM write of a state function moves into a render function, and the state functions call one ~update(hint)~ with the hints ~"page"~ and ~"older"~. The reload snapshot then also keeps the open runs. ~just keys~ passes unchanged.
+5. *The conversation shares its buffer.* Needs 1 and 4. =conversation.ts= only. The DOM code moves into ~view()~, and the state stays outside. One live stream serves both windows. Its check shows that two windows on one conversation open one stream, live entries and folds show in both, each window follows its own bottom and keeps its selection, and closing the last window closes the stream.
+6. *Panels of one agent share the rest of their state.* Needs nothing in phase 3, so it can run any time after phase 2. =agent-panel.ts= only. W1.8 left out the turn and the last sent prompt, which a Stop needs to put the turn's prompts back into its box, and the question form's answers, which ~saveOnReload("answers")~ keeps for the newest panel only. Two views on one conversation make both gaps visible.
+
+Steps 2, 3, 4, and 6 can run side by side. Step 5 waits for 1 and 4. W3.3, the docs and the review, waits for all of them.
+
+Step 5 is the riskiest. The conversation's mount holds about 3,200 lines, and its state functions write the DOM in many places. Its scroll code is fine-tuned: the follow of the bottom, the scroll anchoring that depends on nodes that stay in place, the distance from the bottom when older entries load, and the two-part restore after a reload. Each of these must now work per view against a state that another window may change. Step 4 takes most of that risk ahead of time, in code that still has a single view, so that step 5 mostly moves code.
+
+* Open questions
+
+1. A split's new window gets the old window's place. Should it also get the overview's open agent panel, or the conversation's open block editor? This design says no: a new window starts with neither.
+2. The block editor is per view, so the other window shows the block's old text while an edit runs. In Emacs, both windows would show the edit. Is that worth a shared editor draft, as the prompt box has?
+3. The overview's agent panel is per view, since it opens from the view's selected row. Two overview windows can then show panels on different agents. Does Robert want that, or one panel per buffer?
+4. The buffer reads its query only when it opens. A link or a history entry with another query for a shown buffer would not change its filters. No page code does that today, but phase 2's history may. If it does, the buffer needs a way to take new arguments.
+5. ~setAddress~ names the arguments of the buffer that calls it. Phase 2 decides how a window's address holds its query. Phase 3 then puts a buffer's new arguments into every window that shows it, and the address bar follows the active window.
+6. A conversation's ~scrollY~ does not carry over to a window of another width, such as the half that a split makes. This design starts the new view at the bottom while the old one followed it, and else scrolls the selected block into view. Phase 2's copies will show whether that is good enough.
+7. A run header's key is a counter, ~run N~, per view. So a split's copy and a reload lose a selected run header, as a reload does today. Naming a run by its first item's key would fix the split. It would still change when older entries load.
+8. The notice is per buffer, so an error of one window's action, such as a failed copy, shows in both windows. That seems fine, but it is a choice.
+9. Two windows on one long conversation build its nodes twice. If phase 2 shows that this is slow, the buffer could cache each entry's rendered HTML.

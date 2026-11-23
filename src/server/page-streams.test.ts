@@ -19,9 +19,8 @@ function pagesServer() {
     hostname: "127.0.0.1",
     port: 0,
     routes: {
-      "/": html("overview"),
-      "/closed": html("closed"),
-      "/agents/:machine/:pane": html("conversation"),
+      "/": html("frame"),
+      "/closed": html("frame"),
       "/:file": (req) => new Response(`bytes of ${req.params.file}`),
     },
   });
@@ -39,25 +38,22 @@ test("a stream names the retry time, then the code of its page, and lists the pa
     "page-path": "/agents/storm/a%20b",
   });
   const req = new Request(`http://127.0.0.1/api/events?${query}`);
-  const stream = pages.start("overview", req, (text) => written.push(text));
+  const stream = pages.start("frame", req, (text) => written.push(text));
   expect(written).toEqual(["retry: 300\n\n"]);
 
   await pages.read(server.url);
   const code = {
-    script: sha256("bytes of overview.js"),
-    style: sha256("bytes of overview.css"),
-    styleUrl: "/overview.css",
+    script: sha256("bytes of frame.js"),
+    style: sha256("bytes of frame.css"),
+    styleUrl: "/frame.css",
   };
   expect(written[1]).toBe(`event: code\ndata: ${JSON.stringify(code)}\n\n`);
   const listed = pages.list();
-  expect(listed.served?.closed.styleUrl).toBe("/closed.css");
-  expect(listed.served?.conversation.script).toBe(
-    sha256("bytes of conversation.js"),
-  );
+  expect(listed.served?.frame.styleUrl).toBe("/frame.css");
   // A page that runs other code has no commit, until its reload.
   expect(listed.open).toMatchObject([
     {
-      page: "overview",
+      page: "frame",
       path: "/agents/storm/a%20b",
       code: "abc",
       commit: null,
@@ -65,9 +61,9 @@ test("a stream names the retry time, then the code of its page, and lists the pa
   ]);
   // A path that a terminal would not print as it is counts as none.
   const current = pages.start(
-    "closed",
+    "frame",
     new Request(
-      `http://127.0.0.1/api/code?code=${sha256("bytes of closed.js")}&page-path=/a%1Bb`,
+      `http://127.0.0.1/api/events?code=${sha256("bytes of frame.js")}&page-path=/a%1Bb`,
     ),
     () => {},
   );
@@ -84,7 +80,7 @@ test("a stream names the retry time, then the code of its page, and lists the pa
 test("without its pages' files, the server names no code", async () => {
   const pages = new PageStreams();
   const written: string[] = [];
-  pages.start("closed", new Request("http://127.0.0.1/api/code"), (text) =>
+  pages.start("frame", new Request("http://127.0.0.1/api/events"), (text) =>
     written.push(text),
   );
   const errors: unknown[] = [];
@@ -101,31 +97,11 @@ test("without its pages' files, the server names no code", async () => {
   expect(pages.list().served).toBeNull();
 });
 
-test("GET /api/code takes only a page's name, and never times out", async () => {
-  const pages = new PageStreams();
-  const timeouts: number[] = [];
-  const server = {
-    timeout: (_req: Request, s: number) => void timeouts.push(s),
-  };
-  const res = pages.stream(
-    new Request("http://127.0.0.1/api/code?page=x"),
-    server,
-  );
-  expect(res.status).toBe(400);
-  const ok = pages.stream(
-    new Request("http://127.0.0.1/api/code?page=closed&code=c1"),
-    server,
-  );
-  expect(ok.headers.get("content-type")).toBe("text/event-stream");
-  expect(timeouts).toEqual([0]);
-  expect(pages.list().open).toMatchObject([{ page: "closed", code: "c1" }]);
-});
-
 test("an evaluation sends a token on the page's stream, serves the module, and takes the page's answer", async () => {
   const pages = new PageStreams();
   const written: string[] = [];
   const req = new Request("http://127.0.0.1/api/events?page-id=p1");
-  const stream = pages.start("overview", req, (text) => written.push(text));
+  const stream = pages.start("frame", req, (text) => written.push(text));
   expect(pages.list().open.map((p) => p.id)).toEqual(["p1"]);
 
   /** Starts an evaluation, and returns its answer and its token. */
@@ -179,7 +155,7 @@ test("an evaluation goes to the newest stream of a page's ID, and a stream witho
   const pages = new PageStreams();
   const open = (query: string, written: string[]) =>
     pages.start(
-      "overview",
+      "frame",
       new Request(`http://127.0.0.1/api/events${query}`),
       (text) => written.push(text),
     );

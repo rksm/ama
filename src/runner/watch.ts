@@ -1,5 +1,5 @@
 // The watch: `ama agent watch`, `ama agent list`, and `ama agent closed`.
-// They read the session's folder and write nothing. RUNTIME.org, "The
+// They read the session's folder and write nothing. BRIEF.org, "The
 // machine commands", is the spec.
 //
 // The watch prints JSON lines: first a snapshot of the open agents and of

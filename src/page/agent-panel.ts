@@ -41,7 +41,7 @@ import { type Entry, IMAGE_TYPES } from "../conversation/entries.ts";
 import type { Answer, PendingQuestion } from "../conversation/question.ts";
 import type { QueuedPrompt, RequestView } from "../runner/record.ts";
 import type { OlderPage, PromptHistory } from "../server/conversation.ts";
-import type { AgentStatus } from "../server/records.ts";
+import type { AgentStatus, RunnerFields } from "../server/records.ts";
 import type { OtherMessages } from "../server/words.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -60,7 +60,7 @@ import {
   type Snippet,
   snippetNameProblem,
 } from "../view/snippets.ts";
-import { age } from "../view/view.ts";
+import { age, findMachine } from "../view/view.ts";
 import {
   type Completion,
   type CompletionSettings,
@@ -70,21 +70,15 @@ import {
 import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
-import { echo, markInsertion, PASS } from "./keyboard.ts";
+import { markInsertion, PASS, echo as showEcho } from "./keyboard.ts";
 import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
 import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
-import {
-  type Field,
-  fieldsOf,
-  fillFields,
-  savedPart,
-  saveOnReload,
-  withoutReload,
-} from "./reload.ts";
-import { addText, createTurn, joinPrompts, stopText } from "./sent.ts";
+import { type Field, saveOnReload, takePart, withoutReload } from "./reload.ts";
+import { addText, joinPrompts } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
+import { store } from "./store.ts";
 
 // OverType calls onRender after each redraw of its copy of the box's text,
 // but its types leave the option out.
@@ -169,11 +163,11 @@ const OTHERS_MS = 60_000;
 /**
  * The localStorage key of an agent's unsent prompt. Both pages keep their
  * drafts there, so a draft outlives the page, and the overview and a
- * conversation page show the same one. Typing into the agent's own input in
- * Herdr is no way to keep it: see docs/prompt-sync.org.
+ * conversation page show the same one. A runner's agent has no input box
+ * of its own that could keep it.
  * lessismore: a draft and its images stay until they are sent or removed,
- * also after the agent closed, so a new agent with the same pane ID finds
- * them. Revisit when stale drafts show up in use.
+ * also after the agent closed, so a resume, which keeps the agent's ID,
+ * finds them. Revisit when stale drafts show up in use.
  */
 const draftItem = (key: string) => `herdr-dashboard-draft:${key}`;
 
@@ -185,12 +179,15 @@ function loadDraft(key: string): string {
   }
 }
 
-function saveDraft(key: string, text: string): void {
+/** Stores an agent's draft. Returns whether it worked. */
+function saveDraft(key: string, text: string): boolean {
   try {
     if (text) localStorage.setItem(draftItem(key), text);
     else localStorage.removeItem(draftItem(key));
+    return true;
   } catch {
     // Storage is unavailable: the draft lives only in the box.
+    return false;
   }
 }
 
@@ -227,13 +224,148 @@ function saveStaged(key: string, list: string[]): void {
 
 /**
  * The draft's attachments live in IndexedDB under the same key as its text:
- * a file can take megabytes, more than localStorage holds. IndexedDB sends
- * other tabs no storage event, so each change tells them through
- * ATTACHMENTS_CHANNEL. The database and the channel keep the names from
- * when only images went, so drafts from then still load.
+ * a file can take megabytes, more than localStorage holds. The database
+ * keeps its name from when only images went, so drafts from then still
+ * load.
  */
 let attachmentDb: Promise<IDBDatabase> | undefined;
-const ATTACHMENTS_CHANNEL = "herdr-dashboard-images";
+
+/**
+ * The panels of one agent show the same draft, staged prompts,
+ * attachments, and sending state, also two panels in one document and
+ * panels in other tabs. Two panels in one document also show the same open
+ * edit and question form answers. A panel that changes one of them tells
+ * the others through CHANGES_CHANNEL, and a panel that shows the agent then
+ * reads it again from where it lives: localStorage, IndexedDB, or the state
+ * of the document below. A storage event would reach only other tabs. The
+ * channel keeps its name from when only images went.
+ */
+const CHANGES_CHANNEL = "herdr-dashboard-images";
+
+/**
+ * A change that panel `from` made to agent `key`, or to the immediate-send
+ * mode. A panel listens on a channel of its own, which it closes when it
+ * ends, and skips its own changes.
+ */
+type Change = { from: string } & (
+  | {
+      part:
+        | "draft"
+        | "staged"
+        | "attachments"
+        | "sending"
+        | "editing"
+        | "answers";
+      key: string;
+    }
+  | { part: "immediate-send" }
+);
+/**
+ * The channel that the panels of this document tell their changes on. It
+ * outlives each panel, so a send that a panel began before it ended still
+ * tells.
+ */
+let changes: BroadcastChannel | undefined;
+function tell(change: Change): void {
+  changes ??= new BroadcastChannel(CHANGES_CHANNEL);
+  changes.postMessage(change);
+}
+
+/*
+ * The sending state of the agents, by agent key. All panels of the document
+ * share it, so that two panels of one agent send a prompt once, wait for
+ * each other's stop and rewind, and try a lost send again under its first
+ * ID, and so does the rest of this section. The panels of other tabs keep
+ * their own.
+ */
+/** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
+const sending = new Set<string>();
+/**
+ * Agents whose stop waits for their state to change, with the timer that
+ * gives up. Their Stop button spins and sends no second stop meanwhile.
+ */
+const stopping = new Map<string, ReturnType<typeof setTimeout>>();
+/** Agents whose rewind runs. Send and Stop wait meanwhile. */
+const rewinding = new Set<string>();
+/**
+ * By agent: the ID and time of a prompt whose send got no answer, and its
+ * text. It may have reached the runner, so a send of the same text goes
+ * under them again, and the runner runs it once. A refusal ran nothing,
+ * and any change of the box makes the next send a new prompt: both drop it.
+ * lessismore: kept in the page alone, so a reload sends anew. Revisit when
+ * a reload after a lost answer sends a prompt twice.
+ */
+const retries = new Map<string, { typed: string; id: string; at: number }>();
+/**
+ * The prompts that the panels sent and a runner queued, by their IDs in
+ * the queue, with their agent, their images and files, which the queue
+ * holds only as paths on its machine, the record's write from which on
+ * the queue holds them, the panel that sent them, and the end of
+ * onPrompt's `reached`. A stop, a rewind, or a take-out puts such a
+ * prompt back into the box.
+ */
+const queuedSent = new Map<
+  string,
+  {
+    agent: string;
+    prompt: Prompt;
+    rev: number;
+    reached: (yes: boolean) => void;
+  }
+>();
+/**
+ * By agent: how many stops, rewinds, and take-outs wait for their answer. The runner
+ * saves its emptied queue before it answers, so the queue lets no prompt of
+ * queuedSent go meanwhile: the answer names the prompts that left it.
+ */
+const takingOut = new Map<string, number>();
+/**
+ * By agent: the prompt that is open in $EDITOR (edit), with the text that a
+ * stop or a rewind moved meanwhile, which goes after the editor's text.
+ * Every panel of the agent keeps its box read-only meanwhile, also one that
+ * opens later, so the editor's text replaces no newer draft.
+ * lessismore: a box in another tab stays editable, and the editor's text
+ * replaces what it typed meanwhile. Revisit when that loses a draft in use.
+ */
+const editing = new Map<string, string>();
+/** By agent: the files that a paste, a drop, or an upload is still reading or storing. A send waits for them. */
+const reading = new Map<string, Promise<unknown>>();
+
+/** The answers that Robert began in the question form of question `callId`, as its fields, and whether they went. */
+interface Answers {
+  callId: string;
+  fields: Field[];
+  sent: boolean;
+}
+type SavedAnswers = { agent: string } & Omit<Answers, "sent">;
+/** The answers that the last reload kept. Older code kept one agent's alone, or null. */
+const kept = takePart<SavedAnswers[] | SavedAnswers | null>("answers");
+/**
+ * By agent: the answers begun in the question form. Every panel of the
+ * agent shows them, so two panels answer once. A reload keeps those of the
+ * questions that their agents still wait on, but not whether they went
+ * (reload.ts).
+ */
+const answers = new Map<string, Answers>(
+  (Array.isArray(kept) ? kept : kept ? [kept] : []).map(
+    ({ agent, callId, fields }) => [agent, { callId, fields, sent: false }],
+  ),
+);
+saveOnReload("answers", (): SavedAnswers[] =>
+  [...answers]
+    .filter(([agent, { callId }]) => waitsOn(agent) === callId)
+    .map(([agent, { callId, fields }]) => ({ agent, callId, fields })),
+);
+
+/** The call ID of the question that the agent `key` (agentKey) waits on, by the tab's store. */
+function waitsOn(key: string): string | undefined {
+  const at = key.lastIndexOf("/");
+  const infos = [...store.targets.values()].map((target) => target.info);
+  const machine = findMachine(infos, key.slice(0, at));
+  const agent =
+    machine && store.targets.get(machine.id)?.agents.get(key.slice(at + 1));
+  return agent?.question?.callId;
+}
 
 /**
  * A removed placeholder leaves its attachment in the draft, so undo can
@@ -390,8 +522,8 @@ export function postJson<T>(
 
 /**
  * A failed request's error, with the server's whole answer. A failed stop
- * or rewind's answer can hold the text that the server took out of the
- * program's prompt box, and the prompt's text after a rewind.
+ * or rewind's answer can hold the prompts that the stop took out of the
+ * queue, and the prompt's text after a rewind.
  */
 export class AnswerError extends Error {
   constructor(
@@ -444,14 +576,15 @@ export interface AgentPanel {
    * Shows the agent's status and the question it waits on: the question
    * form while it is blocked, the prompt form while it lives otherwise, and
    * neither when it is gone (null). The program, such as "claude", says
-   * what a stop does with queued prompts. `queue` holds the prompts that
-   * the agent queued.
+   * whether /resume opens the dashboard's list (resume). `runner` holds the
+   * prompts that the agent queued, and the write of the record that they
+   * come from.
    */
   update(
     status: AgentStatus | null,
     question: PendingQuestion | RequestView | null,
     program: string | undefined,
-    queue: QueuedPrompt[],
+    runner: Pick<RunnerFields, "queue" | "rev"> | undefined,
   ): void;
   /** Puts the focus in the question form while the agent is blocked, else in the prompt box. */
   focus(): void;
@@ -479,9 +612,9 @@ export interface AgentPanel {
    * Rewinds the agent to the prompt at byte offset `at` (POST rewind), and
    * for Claude restores the files when `files` is set. Send and Stop wait
    * meanwhile, as Send and Stop wait for each other. On success, the
-   * prompt's text goes after the draft in the prompt box, then the text
-   * that the program's box held, by the stop's rule, and the box takes the
-   * focus. An error answer can hold both, and they go into the box too.
+   * prompt's text goes after the draft in the prompt box, then the prompts
+   * that the stop took out of the queue, and the box takes the focus. An
+   * error answer can hold both, and they go into the box too.
    * `images` are the prompt's images as data URLs, which join the draft's
    * images. Resolves with the error, if any, and whether the rewind
    * happened.
@@ -551,14 +684,6 @@ export interface AgentPanel {
   setHeight(height: PromptHeight): void;
 }
 
-/** What a stop or a rewind copies at its start, since it ends the turn. */
-interface TurnCopy {
-  /** The prompts that the panel sent during the turn (createTurn). */
-  prompts: Prompt[];
-  /** The last prompt that reached the agent: the newest prompt where no transcript says. */
-  last: Prompt | null;
-}
-
 /**
  * The text editor of the prompt box, and of the conversation page's block
  * editor, so both edit alike: OverType's editor in the page's theme, with a
@@ -576,7 +701,7 @@ export interface TextEditor {
   reset(): void;
   /** Sets the box's height to fit its text, within its limits. */
   fit(): void;
-  /** Ends the editor: its listeners and OverType's hold on its element. */
+  /** Ends the editor: its listeners, its observer, a wait for Copilot, and OverType's hold on its element. */
   destroy(): void;
   /** Starts a new line, if the box has the focus. In a Markdown list, the next item. */
   newline(): void;
@@ -624,7 +749,9 @@ export function createTextEditor(options: {
 }): TextEditor {
   /** Draws Copilot's suggestion and the marks of a snippet's fields again, once they exist. */
   let drawLayers = () => {};
-  OverType.setTheme(PAGE_THEME);
+  // setTheme puts OverType's styles into the document again on each call,
+  // so the document gets them once.
+  if (OverType.currentTheme !== PAGE_THEME) OverType.setTheme(PAGE_THEME);
   const [editor] = new OverType(options.parent, {
     fontFamily: "var(--mono)",
     fontSize: `${fontSize}px`,
@@ -671,6 +798,9 @@ export function createTextEditor(options: {
   }
   const ended = new AbortController();
   addEventListener("resize", fit, { signal: ended.signal });
+  // The echo area while the editor lives (see keyboard.ts's echo).
+  const echo = (text: string, stay = false) =>
+    showEcho(text, stay, ended.signal);
   // The box measures its text only while it shows, and a page can set a
   // text while it hides, as the conversation page does with a draft before
   // the agent's status arrives, and with the block editor's text before it
@@ -821,7 +951,7 @@ export function createTextEditor(options: {
         },
       })),
       "Insert a snippet",
-      { resume: () => void insertSnippet() },
+      { resume: () => void insertSnippet(), signal: ended.signal },
     );
   }
 
@@ -852,6 +982,7 @@ export function createTextEditor(options: {
       ended.abort();
       resized.disconnect();
       cancelAnimationFrame(fitting);
+      copilot.dismiss();
       editor.destroy();
     },
     reset() {
@@ -960,34 +1091,22 @@ export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
   /**
-   * Learns of each prompt as it sets off, with its text trimmed, and the
-   * promise of its error. The prompt is the object that a stop's or a
-   * rewind's copy of the turn holds (fromTranscript).
+   * Learns of each prompt as it sets off, with its text trimmed. `reached`
+   * turns true once the agent's harness took the prompt: at the send's
+   * answer, or for a prompt that the runner queued, once the queue lets it
+   * go. It turns false for a failed send and for a prompt
+   * that a take-out, a stop, or a rewind moved into the box.
    */
-  onPrompt?: (prompt: Prompt, error: Promise<string | undefined>) => void;
-  /**
-   * Learns of the prompts of onPrompt that left a runner's queue for the
-   * box, by a take-out or a stop, so that no transcript will record them.
-   */
-  onTakenBack?: (prompts: Prompt[]) => void;
+  onPrompt?: (prompt: Prompt, reached: Promise<boolean>) => void;
   /**
    * Learns whether RET sends (immediate-send), at the start and at each
    * change, so a page can name RET's job next to the box.
    */
   onImmediateSend?: (on: boolean) => void;
-  /**
-   * What the transcript says after a stop or a rewind (stopText): which of
-   * the turn's prompts it has not recorded, and the newest prompt, given the
-   * last prompt that the panel sent. The conversation page reads them from
-   * its transcript. Without it, the panel takes the turn's prompts as they
-   * are, and its last sent prompt as the newest.
-   */
-  fromTranscript?: (
-    turn: Prompt[],
-    last: Prompt | null,
-  ) => { unrecorded: Prompt[]; newest: Prompt | null };
-  /** The prompt box's height limits: config.yaml's prompt-min-height and prompt-max-height. */
+  /** The prompt box's height limits: config.yaml's conversation.prompt-min-height and conversation.prompt-max-height. */
   height: PromptHeight;
+  /** The root of the panel's buffer, which scrolls: prompt-max-height is a part of its height. */
+  root: HTMLElement;
   /** config.yaml's completion section. */
   completion: () => CompletionSettings;
   /**
@@ -1009,7 +1128,16 @@ export function createAgentPanel(options: {
     pane: string,
     program: string | undefined,
   ) => boolean;
+  /**
+   * Ends the panel: its editor, its listeners outside its element, its
+   * timers, and its part of the reload's snapshot, and takes its element
+   * off the page. A prompt, a stop, or a rewind on its way still ends.
+   */
+  signal?: AbortSignal;
 }): AgentPanel {
+  // The echo area while the panel lives (see keyboard.ts's echo).
+  const echo = (text: string, stay = false) =>
+    showEcho(text, stay, options.signal);
   const node = document.createElement("div");
   node.className = "agent-panel";
   // Static markup only: nothing from an agent goes in here.
@@ -1061,6 +1189,16 @@ export function createAgentPanel(options: {
     say: (text) => {
       result.textContent = text;
     },
+    changed: () => {
+      const callId = questionForm.callId();
+      if (!agent || callId === null) return;
+      const was = answers.get(agentKey());
+      storeAnswers(agentKey(), {
+        callId,
+        fields: questionForm.fields(),
+        sent: was?.callId === callId && was.sent,
+      });
+    },
   });
   promptForm.before(questionForm.node);
 
@@ -1081,75 +1219,23 @@ export function createAgentPanel(options: {
   let attachments: Attachment[] = [];
   /** The attachments that show above the box, in the order of their placeholders. */
   let shown: Attachment[] = [];
-  /** Files that a paste, a drop, or an upload is still reading or storing. A send waits for them. */
-  let reading: Promise<unknown> = Promise.resolve();
   /**
    * The highest number that a paste gave out since open(). The file of a
    * paste still on its way is in no list yet, and its placeholder may be
    * gone, as after an undo.
    */
   let given = 0;
-  /** Agents with a prompt on its way. A prompt runs code, so their Send button waits until it arrives. */
-  const sending = new Set<string>();
-  /**
-   * Agents whose stop waits for their state to change, with the timer that
-   * gives up. Their Stop button spins and sends no second stop meanwhile.
-   */
-  const stopping = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Agents whose rewind runs. Send and Stop wait meanwhile. */
-  const rewinding = new Set<string>();
-  /**
-   * By agent: the ID and time of a prompt whose send got no answer, and its
-   * text. It may have reached the runner, so a send of the same text goes
-   * under them again, and the runner runs it once. A refusal ran nothing,
-   * and any change of the box makes the next send a new prompt: both drop it.
-   * lessismore: kept in the page alone, so a reload sends anew. Revisit when
-   * a reload after a lost answer sends a prompt twice.
-   */
-  const retries = new Map<string, { typed: string; id: string; at: number }>();
-  /**
-   * The newest prompts that the panel sent to runners, by their IDs, with
-   * their images and files, which a runner's queue holds only as paths on
-   * its machine. A stop or a take-out puts such a prompt back into the box.
-   * lessismore: a queued prompt older than the newest SENT_KEPT sends comes
-   * back without its images. Revisit when a queue holds that many prompts.
-   */
-  const sentById = new Map<string, Prompt>();
-  const SENT_KEPT = 20;
   /** The send that runs now steers (steer). */
   let steering = false;
   /** The prompts that the runner's agent queued, as the last update named them. */
   let queue: QueuedPrompt[] = [];
-  /** The prompts the panel sent to its agent during its turn (see createTurn). */
-  const turn = createTurn();
-  /** The last prompt that reached the agent, the newest prompt where no transcript says. */
-  let lastSent: Prompt | null = null;
-  /** Text that a stop or a rewind moved while the prompt was open in the editor. It goes after the editor's text. */
-  let movedWhileEditing = "";
+  /** The record's write that `queue` comes from, or 0 before the first update. */
+  let queueRev = 0;
   let height = options.height;
-  /** The agent whose prompt is open in the editor. Its box is read-only meanwhile. */
-  let editing: string | null = null;
   /** A recommended reply is on its way. */
   let recommending = false;
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
-  /** The answers that Robert began in the question form, which a reload keeps (reload.ts). */
-  interface Answers {
-    agent: string;
-    callId: string | null;
-    fields: Field[];
-  }
-  saveOnReload("answers", (): Answers | null =>
-    agent && !questionForm.node.hidden
-      ? {
-          agent: agentKey(),
-          callId: questionForm.callId(),
-          fields: fieldsOf(questionForm.node),
-        }
-      : null,
-  );
-  /** The answers of the last reload, until the form shows their question again. */
-  let begun = savedPart<Answers | null>("answers");
 
   /** The prompt box's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
   const paddingFor = (stop: boolean) =>
@@ -1158,8 +1244,10 @@ export function createAgentPanel(options: {
   let pageEntries: readonly Entry[] = [];
   /** The load of that page. Another agent's ends it, so stepping with M-n leaves no reads behind. */
   let pageLoad = new AbortController();
-  /** While the box takes a draft that another page stored, which it does not store again. */
-  let fromOtherPage = false;
+  /** While the box takes a draft that another panel stored, which it does not store again. */
+  let fromOtherPanel = false;
+  /** The panel's name in its changes (Change). */
+  const self = crypto.randomUUID();
   const text = createTextEditor({
     parent: part("div.prompt-editor"),
     label: "Prompt",
@@ -1167,7 +1255,7 @@ export function createAgentPanel(options: {
     padding: paddingFor(false),
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
-      if (agent && !fromOtherPage) saveDraft(agentKey(), value);
+      if (agent && !fromOtherPanel) storeDraft(agentKey(), value);
       // Only a Send of the unchanged box tries the lost send again.
       if (agent && retries.get(agentKey())?.typed !== value)
         retries.delete(agentKey());
@@ -1184,12 +1272,12 @@ export function createAgentPanel(options: {
         height.min * fontSize * LINE_HEIGHT + 2 * padding,
         recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
       ),
-    maxHeight: () => (innerHeight * height.max) / 100,
+    maxHeight: () => (options.root.clientHeight * height.max) / 100,
     acceptButton: part<HTMLButtonElement>("button.accept"),
     refusal: () =>
       promptForm.hidden
         ? "The agent takes no prompt now"
-        : editing === agentKey()
+        : editing.has(agentKey())
           ? EDITING
           : null,
     owner: agentKey,
@@ -1202,26 +1290,42 @@ export function createAgentPanel(options: {
     if (selectDraft) promptBox.select();
     selectDraft = false;
   });
-  // A page in another tab changed a draft. The box follows its agent's, so a
-  // prompt sent in the other tab leaves no copy here to send again. The
-  // event never reaches the tab that wrote the draft. The images follow
-  // likewise.
-  window.addEventListener("storage", (e) => {
-    // The other page stored the draft already. Storing it again here would
-    // put back an older text while typing goes on there, since its changes
-    // come one by one: the other page then took that older text.
-    if (agent && e.key === draftItem(agentKey())) {
-      fromOtherPage = true;
-      editor.setValue(e.newValue ?? "");
-      fromOtherPage = false;
-    }
-    if (agent && e.key === stagedItem(agentKey())) showStaged();
-    if (e.key === IMMEDIATE_SEND_MODE) showImmediateSend();
+  // Another panel of this document or of another tab changed what this one
+  // shows (CHANGES_CHANNEL). The box follows its agent's draft, so a prompt
+  // sent in the other panel leaves no copy here to send again.
+  const channel = new BroadcastChannel(CHANGES_CHANNEL);
+  channel.addEventListener("message", ({ data }: MessageEvent<Change>) => {
+    if (data.from === self) return;
+    if (data.part === "immediate-send") return showImmediateSend();
+    if (!agent || data.key !== agentKey()) return;
+    if (data.part === "draft") followDraft();
+    else if (data.part === "staged") showStaged();
+    else if (data.part === "attachments") void updateAttachments(data.key);
+    else if (data.part === "editing") showEditing();
+    else if (data.part === "answers") showAnswers();
+    else showStop();
   });
-  const attachmentsChannel = new BroadcastChannel(ATTACHMENTS_CHANNEL);
-  attachmentsChannel.addEventListener("message", (e) => {
-    if (agent && e.data === agentKey()) void updateAttachments(agentKey());
-  });
+  /**
+   * Takes the draft that another panel stored. It stores nothing and tells
+   * nothing: storing it again would put back an older text while typing
+   * goes on there, since its changes come one by one.
+   */
+  function followDraft(): void {
+    const draft = loadDraft(agentKey());
+    if (draft === promptBox.value) return;
+    fromOtherPanel = true;
+    editor.setValue(draft);
+    fromOtherPanel = false;
+  }
+  /** Stores an agent's draft and tells the other panels. */
+  function storeDraft(key: string, text: string): void {
+    if (saveDraft(key, text)) tell({ from: self, part: "draft", key });
+  }
+  /** Stores an agent's staged prompts and tells the other panels. */
+  function storeStaged(key: string, list: string[]): void {
+    saveStaged(key, list);
+    tell({ from: self, part: "staged", key });
+  }
   /**
    * Loads that page, each time the prompt box gets the focus or shows
    * another agent with the focus, as on M-n.
@@ -1269,6 +1373,7 @@ export function createAgentPanel(options: {
       return;
     }
     showImmediateSend();
+    tell({ from: self, part: "immediate-send" });
     echo(
       on
         ? "immediate-send is on: RET sends the prompt"
@@ -1322,9 +1427,9 @@ export function createAgentPanel(options: {
         const drop = (text: string) =>
           marks.reduce((done, { n }) => withoutPlaceholder(done, n), text);
         if (agentKey() === key) editor.setValue(drop(promptBox.value));
-        else saveDraft(key, drop(loadDraft(key)));
+        else storeDraft(key, drop(loadDraft(key)));
       });
-    reading = Promise.all([reading, read]);
+    reading.set(key, Promise.all([reading.get(key), read]));
   }
   const take = (e: Event, data: DataTransfer | null) => {
     const files = [...(data?.files ?? [])];
@@ -1385,7 +1490,7 @@ export function createAgentPanel(options: {
   ): Promise<boolean> {
     try {
       const list = await changeAttachments(key, change ?? ((list) => list));
-      if (change) attachmentsChannel.postMessage(key);
+      if (change) tell({ from: self, part: "attachments", key });
       if (agentKey() === key) {
         attachments = list;
         showAttachments(promptBox.value);
@@ -1468,9 +1573,8 @@ export function createAgentPanel(options: {
 
   /**
    * Shows the Stop button while the agent works. It spins while its stop
-   * waits. Stop, Send, and a rewind wait for each other, so the copy of the
-   * turn that a stop or a rewind takes holds every prompt that reached the
-   * agent, and no prompt lands in the program's rewind menu.
+   * waits. Stop, Send, and a rewind wait for each other, so a prompt on its
+   * way cannot reach the queue after a stop emptied it.
    */
   function showStop(): void {
     const shows = agent?.status === "working";
@@ -1496,10 +1600,16 @@ export function createAgentPanel(options: {
     part("button.stop svg").innerHTML = waits ? ICONS.refresh : ICONS.stop;
   }
 
+  /** Shows a change of the agent's sending state, here and in the other panels. */
+  function sendingChanged(key: string): void {
+    showStop();
+    tell({ from: self, part: "sending", key });
+  }
+
   function endStop(key: string): void {
     clearTimeout(stopping.get(key));
     stopping.delete(key);
-    showStop();
+    sendingChanged(key);
   }
 
   /**
@@ -1507,12 +1617,13 @@ export function createAgentPanel(options: {
    * agent. While the prompt is open in the editor, the text waits for it.
    */
   function putText(key: string, text: string): void {
-    if (editing === key) {
-      movedWhileEditing = addText(movedWhileEditing, text);
+    const moved = editing.get(key);
+    if (moved !== undefined) {
+      editing.set(key, addText(moved, text));
       return;
     }
     const next = addText(loadDraft(key), text);
-    saveDraft(key, next);
+    storeDraft(key, next);
     if (agentKey() === key) editor.setValue(next);
   }
 
@@ -1547,10 +1658,11 @@ export function createAgentPanel(options: {
       result.textContent = `The agent still works ${WAIT_MS / 1000} s after Stop.`;
     }, WAIT_MS);
     stopping.set(key, timer);
-    showStop();
+    sendingChanged(key);
     result.textContent = "Stopping…";
     let reply: Record<string, unknown> | undefined;
     let error: string | undefined;
+    takeOutStarts(key);
     try {
       reply = await postJson(agentUrl(machine, pane, "stop"), {
         id: crypto.randomUUID(),
@@ -1564,6 +1676,7 @@ export function createAgentPanel(options: {
     const moved = Array.isArray(reply?.prompts)
       ? queuedPrompt(reply.prompts)
       : null;
+    takeOutEnds(key);
     if (moved) await putPrompt(key, moved);
     if (error === undefined) {
       if (!late && agentKey() === key)
@@ -1580,16 +1693,43 @@ export function createAgentPanel(options: {
    * null for none. A prompt that this panel sent keeps its images and files.
    */
   function queuedPrompt(list: unknown[]): Prompt | null {
-    const own: Prompt[] = [];
     const prompts = list.flatMap((item): Prompt[] => {
       const { id, text } = (item ?? {}) as Partial<QueuedPrompt>;
       if (typeof text !== "string") return [];
-      const sent = typeof id === "string" ? sentById.get(id) : undefined;
-      if (sent) own.push(sent);
-      return [sent ?? { text, images: [], files: [] }];
+      const sent = typeof id === "string" ? queuedSent.get(id) : undefined;
+      if (!sent) return [{ text, images: [], files: [] }];
+      queuedSent.delete(id as string);
+      sent.reached(false);
+      return [sent.prompt];
     });
-    if (own.length) options.onTakenBack?.(own);
     return prompts.length ? joinPrompts(prompts) : null;
+  }
+
+  /**
+   * Lets each prompt of queuedSent go once the shown agent's queue no
+   * longer holds it, in a record from the write that queued it on: the
+   * runner handed it to the harness. An older record may not hold it yet.
+   */
+  function followQueue(): void {
+    for (const [id, sent] of queuedSent) {
+      if (sent.agent !== agentKey() || queueRev < sent.rev) continue;
+      if (takingOut.has(sent.agent) || queue.some((p) => p.id === id)) continue;
+      queuedSent.delete(id);
+      sent.reached(true);
+    }
+  }
+
+  /** Holds the agent's queued prompts until the answer of a stop, a rewind, or a take-out (takingOut). */
+  function takeOutStarts(key: string): void {
+    takingOut.set(key, (takingOut.get(key) ?? 0) + 1);
+  }
+
+  /** Ends takeOutStarts's hold, once queuedPrompt took the answer's prompts. */
+  function takeOutEnds(key: string): void {
+    const left = (takingOut.get(key) ?? 1) - 1;
+    if (left) takingOut.set(key, left);
+    else takingOut.delete(key);
+    followQueue();
   }
 
   /** Takes a prompt out of the runner's queue, into the box. */
@@ -1597,14 +1737,17 @@ export function createAgentPanel(options: {
     if (!agent) return;
     const key = agentKey();
     const { machine, pane } = agent;
+    takeOutStarts(key);
     const error = await post(agentUrl(machine, pane, "dequeue"), {
       prompt: queued.id,
     });
     if (error) {
+      takeOutEnds(key);
       result.textContent = `Taking the prompt out failed: ${sentence(error)}`;
       return;
     }
     const back = queuedPrompt([queued]);
+    takeOutEnds(key);
     if (back) await putPrompt(key, back);
     if (agentKey() === key)
       result.textContent = "The prompt left the queue. It is in this box now.";
@@ -1655,10 +1798,10 @@ export function createAgentPanel(options: {
     if (wait) return { error: wait, rewound: false };
     const key = agentKey();
     const { machine, pane } = agent;
-    // A rewind of a working agent stops it first, which ends the turn.
-    const copy = copyTurn();
     rewinding.add(key);
-    showStop();
+    sendingChanged(key);
+    // A rewind of a working agent stops it first, which empties its queue.
+    takeOutStarts(key);
     let reply: Record<string, unknown> | undefined;
     let error: string | undefined;
     try {
@@ -1668,17 +1811,21 @@ export function createAgentPanel(options: {
       if (err instanceof AnswerError) reply = err.reply;
     } finally {
       rewinding.delete(key);
-      showStop();
+      sendingChanged(key);
     }
-    // An error answer holds the prompt's text once the rewind happened, and
-    // the box's text once the server took it out of the program's box.
+    // The answer holds the prompt's text once the rewind happened, and the
+    // prompts that the queue held once a stop of the working agent took
+    // them out, also when the rewind failed.
     const text = stringField(reply, "text");
+    const moved = Array.isArray(reply?.prompts)
+      ? queuedPrompt(reply.prompts)
+      : null;
+    takeOutEnds(key);
     // Claude Code and Codex record each image as a mark in the text, in the
     // images' order, so the marks become the draft's placeholders.
     if (text !== null) await putPrompt(key, { text, images, files: [] });
-    const left = boxText(stringField(reply, "box"), copy);
-    if (left) await putPrompt(key, left);
-    if ((text !== null || left) && agentKey() === key) {
+    if (moved) await putPrompt(key, moved);
+    if ((text !== null || moved) && agentKey() === key) {
       selectDraft = false;
       promptBox.focus();
       promptBox.setSelectionRange(
@@ -1687,20 +1834,6 @@ export function createAgentPanel(options: {
       );
     }
     return { error, rewound: text !== null };
-  }
-
-  const copyTurn = (): TurnCopy => ({
-    prompts: turn.prompts(),
-    last: lastSent,
-  });
-
-  /** The full content of the program's box after a stop or a rewind (stopText), or null when it was empty. */
-  function boxText(box: string | null, copy: TurnCopy): Prompt | null {
-    const found = options.fromTranscript?.(copy.prompts, copy.last) ?? {
-      unrecorded: copy.prompts,
-      newest: copy.last,
-    };
-    return stopText(box, found.unrecorded, found.newest);
   }
 
   /**
@@ -1737,17 +1870,44 @@ export function createAgentPanel(options: {
     const key = agentKey();
     const { machine, pane } = agent;
     const { callId } = asked;
-    questionForm.setSent(true);
+    // Another panel of the agent sent it, and this one has not heard yet.
+    const was = answers.get(key);
+    if (was?.callId === callId && was.sent) return;
+    storeAnswers(key, { callId, fields: questionForm.fields(), sent: true });
     result.textContent = "";
     showSent("Sending the answer…");
     const error = await act(machine, pane, "answer", { callId, ...body });
-    if (error && agentKey() === key) questionForm.setSent(false);
+    const now = answers.get(key);
+    if (error && now?.callId === callId)
+      storeAnswers(key, { ...now, sent: false });
     showResult(key, pane, error, "Sent the answer.");
   }
+
+  /** Stores an agent's answers, tells the other panels, and shows them. */
+  function storeAnswers(key: string, begun: Answers): void {
+    answers.set(key, begun);
+    tell({ from: self, part: "answers", key });
+    if (agentKey() === key) showAnswers();
+  }
+
+  /** Shows the answers that a panel of the agent began to the question that the form shows, and whether they went. */
+  function showAnswers(): void {
+    const begun = answers.get(agentKey());
+    if (begun?.callId !== questionForm.callId()) return;
+    questionForm.fill(begun.fields);
+    questionForm.setSent(begun.sent);
+  }
+
+  /** Keeps the box read-only while its agent's prompt is open in $EDITOR. */
+  function showEditing(): void {
+    promptBox.readOnly = editing.has(agentKey());
+  }
+
   async function editPrompt(pane: string): Promise<void> {
     const key = agentKey();
-    editing = key;
-    promptBox.readOnly = true;
+    editing.set(key, "");
+    tell({ from: self, part: "editing", key });
+    showEditing();
     echo(EDITING, true);
     let reply: { text?: string; error?: string };
     try {
@@ -1755,23 +1915,23 @@ export function createAgentPanel(options: {
     } catch (err) {
       reply = { error: errorMessage(err) };
     }
-    editing = null;
+    const moved = editing.get(key);
+    editing.delete(key);
     echo("");
     if (reply.text !== undefined) {
-      saveDraft(key, reply.text);
+      storeDraft(key, reply.text);
       if (agentKey() === key) editor.setValue(reply.text);
     }
-    if (movedWhileEditing) putText(key, movedWhileEditing);
-    movedWhileEditing = "";
-    // Another agent's box is not read-only (see open).
-    promptBox.readOnly = false;
+    if (moved) putText(key, moved);
+    tell({ from: self, part: "editing", key });
+    showEditing();
     if (agentKey() === key) promptBox.focus();
     showResult(key, pane, reply.error, "");
   }
 
   async function recommendReply(): Promise<void> {
     const key = agentKey();
-    if (editing === key) return echo(EDITING, true);
+    if (editing.has(key)) return echo(EDITING, true);
     if (!agent || recommending) return;
     const { machine, pane } = agent;
     recommending = true;
@@ -1790,7 +1950,7 @@ export function createAgentPanel(options: {
     if (agentKey() !== key) return;
     if (reply.text === undefined) {
       result.textContent = `No reply: ${reply.error}`;
-    } else if (promptForm.hidden || editing === key) {
+    } else if (promptForm.hidden || editing.has(key)) {
       result.textContent = `The prompt box closed before the reply came: ${reply.text}`;
     } else {
       result.textContent = "";
@@ -1859,13 +2019,14 @@ export function createAgentPanel(options: {
         toggle: () => void searchPrompts(folder !== null),
         // Resumed, it reads the prompts again, for the panel's agent then.
         resume: () => void searchPrompts(all),
+        signal: options.signal,
       },
     );
   }
 
   /** Puts `text` in place of the box's text, as an edit, so undo brings the old text back. */
   function replaceText(text: string): void {
-    if (promptForm.hidden || editing === agentKey()) return;
+    if (promptForm.hidden || editing.has(agentKey())) return;
     if (touch) {
       editor.setValue(text);
       return;
@@ -1894,8 +2055,8 @@ export function createAgentPanel(options: {
     if (newest === undefined) return null;
     const held = loadDraft(key);
     if (held.trim()) list.push(held);
-    saveStaged(key, list);
-    saveDraft(key, newest);
+    storeStaged(key, list);
+    storeDraft(key, newest);
     if (agentKey() === key) {
       editor.setValue(newest);
       showStaged();
@@ -1906,7 +2067,7 @@ export function createAgentPanel(options: {
   /** Why the box takes no staging now, or null. */
   function stagingWait(): string | null {
     if (promptForm.hidden) return "The agent takes no prompt now";
-    if (editing === agentKey()) return EDITING;
+    if (editing.has(agentKey())) return EDITING;
     return null;
   }
 
@@ -1929,23 +2090,23 @@ export function createAgentPanel(options: {
     e.preventDefault();
     const mode = steering ? "steer" : "queue";
     const key = agentKey();
-    if (editing === key) return echo(EDITING, true);
+    if (editing.has(key)) return echo(EDITING, true);
     if (!agent || sending.has(key) || stopping.has(key) || rewinding.has(key))
       return;
     const { machine, pane } = agent;
     const typed = promptBox.value;
     if (!typed.trim()) return;
-    // The program's own picker would show only in its terminal.
+    // The harness's own picker has no screen to show on.
     if (
       typed.trim() === "/resume" &&
       options.resume(machine, pane, agent.program)
     ) {
-      saveDraft(key, "");
+      storeDraft(key, "");
       editor.setValue("");
       return;
     }
     sending.add(key);
-    showStop();
+    sendingChanged(key);
     // The prompt is the text as it is now, with the images that its
     // placeholders name as stored. A paste on its way stores its image
     // first, and the panel's own list may still be loading.
@@ -1955,54 +2116,55 @@ export function createAgentPanel(options: {
     // it. Revisit when a send races such a paste in use.
     let prompt: Prompt;
     try {
-      await reading;
+      await reading.get(key);
       const stored = placeholderNumbers(typed).length
         ? await changeAttachments(key, (list) => list)
         : [];
       prompt = placeAttachments(typed, new Map(stored.map((a) => [a.n, a])));
     } catch (err) {
       sending.delete(key);
-      showStop();
+      sendingChanged(key);
       return showResult(key, pane, `Could not read the files: ${err}`, "");
     }
-    // What a stop may find in the program's box, trimmed as the reader
-    // trims prompts. A failed send takes this one away.
+    // The prompt as the reader records it, trimmed, for onPrompt.
     const mark = { ...prompt, text: prompt.text.trim() };
-    turn.sent(mark);
     const retry = retries.get(key);
     const made =
       retry?.typed === typed
         ? retry
         : { typed, id: crypto.randomUUID(), at: Date.now() };
     retries.set(key, made);
-    sentById.set(made.id, mark);
-    for (const id of [...sentById.keys()].slice(0, -SENT_KEPT))
-      sentById.delete(id);
     const { id, at } = made;
-    const sent = postJson(agentUrl(machine, pane, "prompt"), {
-      ...prompt,
-      id,
-      at,
-      mode,
-    }).then(
-      () => {
+    const reached = Promise.withResolvers<boolean>();
+    options.onPrompt?.(mark, reached.promise);
+    const { error, queued } = await postJson<{
+      queued?: { id: string; rev: number };
+    }>(agentUrl(machine, pane, "prompt"), { ...prompt, id, at, mode }).then(
+      ({ queued }) => {
         retries.delete(key);
-        return undefined;
+        return { error: undefined, queued };
       },
       (err) => {
         if (err instanceof AnswerError && err.status < 500) retries.delete(key);
-        return errorMessage(err);
+        return { error: errorMessage(err), queued: undefined };
       },
     );
-    options.onPrompt?.(mark, sent);
-    const error = await sent;
+    // A prompt that the runner queued reaches the agent when the queue
+    // lets it go (followQueue), which may have happened already.
+    if (queued) {
+      queuedSent.set(queued.id, {
+        agent: key,
+        prompt: mark,
+        rev: queued.rev,
+        reached: reached.resolve,
+      });
+      followQueue();
+    } else reached.resolve(!error);
     sending.delete(key);
-    showStop();
-    if (error) turn.failed(mark);
-    else if (agentKey() === key) lastSent = mark;
+    sendingChanged(key);
     // Keep anything typed or added while the prompt was on its way, and the
     // attachments that it and the staged prompts name.
-    if (!error && loadDraft(key) === typed) saveDraft(key, "");
+    if (!error && loadDraft(key) === typed) storeDraft(key, "");
     if (!error && agentKey() === key) {
       if (promptBox.value === typed) editor.setValue("");
       markSent(true);
@@ -2024,6 +2186,21 @@ export function createAgentPanel(options: {
     else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
   }
 
+  options.signal?.addEventListener("abort", () => {
+    // A send on its way then stores its draft for no shown agent, as when
+    // the panel switched to another one. Its queued prompts stay in
+    // queuedSent, so another panel of the agent lets them go, and a stop, a
+    // rewind, or a take-out there still brings back their images.
+    agent = null;
+    text.destroy();
+    channel.close();
+    pageLoad.abort();
+    questionForm.clear();
+    clearTimeout(sentNoticeTimer);
+    clearTimeout(sentTimer);
+    node.remove();
+  });
+
   return {
     node,
     open(next) {
@@ -2032,9 +2209,8 @@ export function createAgentPanel(options: {
         status: null,
         program: undefined,
       };
-      turn.status(null);
-      lastSent = null;
       asked = null;
+      queueRev = 0;
       showQueue([]);
       refocus = null;
       questionForm.clear();
@@ -2050,15 +2226,17 @@ export function createAgentPanel(options: {
       pageLoad.abort();
       text.reset();
       if (document.activeElement === promptBox) loadPage();
-      promptBox.readOnly = editing === agentKey();
+      showEditing();
       result.textContent = "";
       showSent("");
       markSent(false);
       showStop();
     },
-    update(status, question, program, queued) {
+    update(status, question, program, runner) {
       if (!agent) return;
-      showQueue(queued);
+      queueRev = runner?.rev ?? 0;
+      showQueue(runner?.queue ?? []);
+      followQueue();
       const blocked = status === "blocked";
       const next = blocked ? question : null;
       // A new question gets a fresh form. The same one keeps its picks.
@@ -2069,14 +2247,11 @@ export function createAgentPanel(options: {
       if (next && next.callId !== questionForm.callId()) {
         typing = document.activeElement === promptBox;
         questionForm.show(next);
-        if (begun?.agent === agentKey() && begun.callId === next.callId)
-          fillFields(questionForm.node, begun.fields);
-        begun = null;
+        showAnswers();
       }
       asked = next;
       agent.status = status;
       agent.program = program;
-      turn.status(status);
       // The stop took, or the agent stopped by itself.
       if (status !== "working" && stopping.has(agentKey())) endStop(agentKey());
       questionForm.node.hidden = asked === null;
@@ -2126,7 +2301,7 @@ export function createAgentPanel(options: {
     rewind,
     edit() {
       if (promptForm.hidden) return false;
-      if (agent && !editing) void editPrompt(agent.pane);
+      if (agent && !editing.has(agentKey())) void editPrompt(agent.pane);
       return true;
     },
     recommendReply() {
@@ -2135,7 +2310,7 @@ export function createAgentPanel(options: {
     },
     searchPrompts() {
       if (promptForm.hidden) echo("The agent takes no prompt now");
-      else if (editing === agentKey()) echo(EDITING, true);
+      else if (editing.has(agentKey())) echo(EDITING, true);
       else void searchPrompts(false);
     },
     insertSnippet: () => void text.insertSnippet(),
@@ -2154,7 +2329,7 @@ export function createAgentPanel(options: {
       const text = promptBox.value;
       if (!text.trim()) return echo("The prompt box is empty");
       const list = [...loadStaged(key), text];
-      saveStaged(key, list);
+      storeStaged(key, list);
       editor.setValue("");
       showStaged();
       echo(`Staged the prompt. ${list.length} staged`);

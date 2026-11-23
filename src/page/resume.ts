@@ -17,31 +17,41 @@ type Listed = SessionsAnswer["sessions"][number];
 /**
  * Opens the list of the agent's conversations, unless its program resumes
  * none. Returns whether it opened, so the agent panel sends /resume to
- * another program as typed.
+ * another program as typed. A failure shows in `notice`, the calling
+ * buffer's. After the buffer's `signal` aborted, the list does not open.
  */
 export function openResume(
+  notice: (text: string) => void,
+  signal: AbortSignal,
   machine: string,
   pane: string,
   program: string | undefined,
 ): boolean {
   if (program !== "claude" && program !== "codex" && program !== "fake")
     return false;
-  void pickSession(machine, pane);
+  void pickSession(notice, signal, machine, pane);
   return true;
 }
 
 /** The pages' command: opens the list, or says why not. */
 export function resumeCommand(
+  notice: (text: string) => void,
+  signal: AbortSignal,
   machine: string,
   pane: string,
   program: string | undefined,
 ): void {
-  if (!openResume(machine, pane, program))
+  if (!openResume(notice, signal, machine, pane, program))
     echo("Only Claude and Codex agents resume conversations");
 }
 
-async function pickSession(machine: string, pane: string): Promise<void> {
-  echo("Listing the conversations to resume…");
+async function pickSession(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  machine: string,
+  pane: string,
+): Promise<void> {
+  echo("Listing the conversations to resume…", false, signal);
   let answer: SessionsAnswer;
   try {
     const res = await fetch(agentUrl(machine, pane, "sessions"));
@@ -49,13 +59,17 @@ async function pickSession(machine: string, pane: string): Promise<void> {
     if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
     answer = reply;
   } catch (err) {
-    echo("");
+    echo("", false, signal);
     return notice(`Listing the conversations failed: ${errorMessage(err)}`);
   }
-  echo("");
+  echo("", false, signal);
   const { program, sessions } = answer;
   if (!sessions.length)
-    return echo(`${program} has no other conversation in this folder`);
+    return echo(
+      `${program} has no other conversation in this folder`,
+      false,
+      signal,
+    );
   const now = Date.now();
   // A title names the conversation, and its first prompt goes below it.
   // The ID's start goes below too, so typed words find it.
@@ -68,27 +82,27 @@ async function pickSession(machine: string, pane: string): Promise<void> {
     detail: [s.title && s.prompt ? firstLine(s.prompt) : "", s.id.slice(0, 8)]
       .filter(Boolean)
       .join(" · "),
-    run: () => void resume(machine, pane, s),
+    run: () => void resume(notice, signal, machine, pane, s),
   }));
-  openPalette(entries, `Resume a ${program} conversation`);
+  openPalette(entries, `Resume a ${program} conversation`, { signal });
 }
 
-async function resume(machine: string, pane: string, session: Listed) {
+async function resume(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  machine: string,
+  pane: string,
+  session: Listed,
+) {
   const name = firstLine(session.title ?? session.prompt ?? session.id);
-  echo(`Resuming "${name}"…`);
+  echo(`Resuming "${name}"…`, false, signal);
   try {
     await postJson(agentUrl(machine, pane, "resume"), { session: session.id });
-    echo(`Resumed "${name}"`);
+    echo(`Resumed "${name}"`, false, signal);
   } catch (err) {
-    echo("");
+    echo("", false, signal);
     notice(`Resuming failed: ${errorMessage(err)}`);
   }
 }
 
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
-
-/** Both pages have a notice for errors. */
-function notice(text: string): void {
-  const node = document.getElementById("notice");
-  if (node) node.textContent = text;
-}

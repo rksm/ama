@@ -2,7 +2,7 @@
 // the machine knows about the agent. Only the agent's runner writes it, so it
 // needs no lock. Readers of another version may read it: they ignore the
 // fields that they do not know, and report a record that they cannot use.
-// RUNTIME.org, "The record", is the spec.
+// BRIEF.org, "The record", is the spec.
 //
 // This file imports types only, so that the runner holds no Herdr client code.
 
@@ -43,7 +43,12 @@ export interface AgentRecord {
   turns: number;
   /** Up to which turn somebody saw the agent's turns. */
   readTurns: number;
-  /** Grows with each change of the activity or the requests. */
+  /**
+   * Grows with each start and end of a turn and each change of the
+   * requests. A close counts once when it cuts a turn or drops requests, and
+   * so does the resume of a runner that died in a turn or with requests. A
+   * close of an idle agent, a resume after it, and a reload count nothing.
+   */
   seq: number;
   /**
    * The prompts that wait for the turn's end, oldest first. A prompt enters

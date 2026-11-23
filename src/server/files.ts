@@ -2,9 +2,10 @@
 // check of the paths that the conversation page finds in its messages, and
 // the opening of a file with config.yaml's file-opener. A summary's files
 // come checked from src/ai/summary.ts. C-g on a conversation block opens the
-// block's text as a file with config.yaml's block-viewer. The prompt box's
-// completion of "@" lists the files in the agent's working directory, and
-// the Start dialog's folder field the folders under the home folder.
+// block's text as a file with config.yaml's conversation.block-viewer. The
+// prompt box's completion of "@" lists the files in the agent's working
+// directory, and the Start dialog's folder field the folders under the home
+// folder.
 
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -299,16 +300,16 @@ const BLOCK_MS = 24 * 60 * 60 * 1000;
 /**
  * POST /api/blocks/open `{text}`: writes a conversation block's text to a
  * read-only .md file on this machine and opens it with config.yaml's
- * block-viewer. A viewer such as emacsclient -n returns at once, so the
- * server cannot tell when it is done with the file. It deletes the files
- * that are older than a day instead, at each open.
+ * conversation.block-viewer. A viewer such as emacsclient -n returns at
+ * once, so the server cannot tell when it is done with the file. It deletes
+ * the files that are older than a day instead, at each open.
  */
 export async function openBlock(
   req: Request,
   store: Store,
   opener: string[] | undefined,
 ): Promise<Response> {
-  const { blockViewer } = store.getConfig();
+  const { blockViewer } = store.getConfig().conversation;
   const body = await req.json().catch(() => undefined);
   if (typeof body?.text !== "string")
     return errorResponse(400, "the body must be {text}");

@@ -7,6 +7,8 @@ How can the open pages in the browser take a code change without losing what Rob
 
 The pages are the overview (=src/page/index.html=, =main.ts=), the conversation page (=conversation.html=, =conversation.ts=), and the page of closed agents (=closed.html=, =closed.ts=).
 
+Since =WINDOWS.org='s phase 1 (2026-11-23), these documents are gone: the three pages are buffers of one document, the frame (=src/page/frame.html=, =frame.ts=), and its stream ~/api/events~ names the code. The findings below hold for the pages as they were then.
+
 * Summary
 
 Bun's hot module replacement does not work for Robert's pages as they are. Each code change in a page module ends in a full reload of the page. No module calls =import.meta.hot.accept=. The pages' CSP blocks the =blob:= script through which Bun loads an update. And Bun's dev server answers 403 to every page request whose Host is the tailnet name, which =tailscale serve= passes on unchanged.

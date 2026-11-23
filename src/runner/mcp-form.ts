@@ -1,6 +1,6 @@
 // An MCP server's form, which Claude (onElicitation) and Codex
 // (mcpServer/elicitation/request) pass on alike, as the page's questions:
-// one question per field, or one that names the form's link. RUNTIME.org,
+// one question per field, or one that names the form's link. BRIEF.org,
 // "The harness adapters", is the spec.
 //
 // A form's schema is the MCP schema of elicitation/create: an object whose

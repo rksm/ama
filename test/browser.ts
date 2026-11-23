@@ -121,10 +121,9 @@ export const refreshes: unknown[] = [];
  */
 export async function startChrome(dir: string, origin: string): Promise<void> {
   // Bun's dev server bundles a page at its first request, and then reloads
-  // the pages that are open. So every page is bundled before Chrome opens
-  // one: Chrome asks for "/" by itself, for the web app manifest.
-  for (const path of ["/", "/closed", "/agents/local/none"])
-    await fetch(new URL(path, origin));
+  // the pages that are open. So the frame, the one page that every route
+  // serves, is bundled before Chrome opens it.
+  await fetch(new URL("/", origin));
   chromeDir = dir;
   const temp = join(dir, "tmp");
   mkdirSync(temp, { recursive: true });
@@ -209,13 +208,15 @@ async function connect(url: string) {
   socket = ws;
 }
 
+/** Sends a command to the page, or to the tab of `session` (openTab). */
 export function cdp<T = unknown>(
   method: string,
   params: object = {},
+  session = page,
 ): Promise<T> {
   if (!socket) throw new Error("Chrome is not connected");
   const id = ++lastId;
-  socket.send(JSON.stringify({ id, method, params, sessionId: page }));
+  socket.send(JSON.stringify({ id, method, params, sessionId: session }));
   return new Promise((resolve, reject) => {
     replies.set(id, ({ result, error }) =>
       error
@@ -225,22 +226,120 @@ export function cdp<T = unknown>(
   });
 }
 
-/** Evaluates an expression in the page and returns its value. It awaits a promise. */
-export async function js<T>(expression: string): Promise<T> {
+/**
+ * Evaluates an expression in the page, or in the tab of `session` (openTab),
+ * and returns its value. It awaits a promise.
+ */
+export async function js<T>(expression: string, session = page): Promise<T> {
   const { result, exceptionDetails } = await cdp<{
     result: { value: T };
     exceptionDetails?: { text: string; exception?: { description?: string } };
-  }>("Runtime.evaluate", {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  });
+  }>(
+    "Runtime.evaluate",
+    { expression, returnByValue: true, awaitPromise: true },
+    session,
+  );
   if (exceptionDetails) {
     throw new Error(
       exceptionDetails.exception?.description ?? exceptionDetails.text,
     );
   }
   return result.value;
+}
+
+/** The element that the page scrolls in, the root of the first window's buffer, in place of the document (src/page/frame.ts). */
+export const SCROLLER = `document.querySelector(".buffer")`;
+
+/** The root of the buffer's view in the window `id` (src/page/frame.ts), as a JS expression. */
+export const rootIn = (id: string) =>
+  `document.querySelector('.window[data-window="${id}"] > .buffer')`;
+
+/**
+ * Splits the active window with C-x 3, or with `below` with C-x 2, and
+ * returns the new window's ID once its view's root shows. The old window
+ * stays active.
+ */
+export async function splitWindow(below = false): Promise<string> {
+  const ids = () =>
+    js<string[]>(
+      `[...document.querySelectorAll(".windows > .window")].map((w) => w.dataset.window)`,
+    );
+  const before = await ids();
+  await press(below ? "C-x 2" : "C-x 3");
+  let added: string | undefined;
+  await waitFor(async () => {
+    added = (await ids()).find((id) => !before.includes(id));
+    return !!added && (await js<boolean>(`!!${rootIn(added)}`));
+  }, "the new window");
+  return added ?? "";
+}
+
+/** Whether the page fits its window's width, and the document does not scroll at all. */
+export const FITS = `(() => {
+  const view = ${SCROLLER};
+  const doc = document.documentElement;
+  return view.scrollWidth <= view.clientWidth && doc.scrollWidth <= doc.clientWidth && doc.scrollHeight <= doc.clientHeight;
+})()`;
+
+/**
+ * Counts, before the page's own scripts run, the event streams that are open
+ * (window.streams), and the listeners on the window, the document, and the
+ * visual viewport that no abort or removal ended (window.listeners()).
+ */
+export const TRACK = `
+  window.streams = new Set();
+  window.EventSource = class extends EventSource {
+    constructor(url, options) {
+      super(url, options);
+      streams.add(this);
+    }
+    close() {
+      streams.delete(this);
+      super.close();
+    }
+  };
+  const active = new Set();
+  window.listeners = () => active.size;
+  const capture = (options) =>
+    typeof options === "object" ? !!options?.capture : !!options;
+  const add = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    const signal = typeof options === "object" ? options?.signal : undefined;
+    if ([window, document, visualViewport].includes(this) && !signal?.aborted) {
+      const entry = { target: this, type, listener, capture: capture(options) };
+      active.add(entry);
+      signal?.addEventListener("abort", () => active.delete(entry));
+    }
+    return add.call(this, type, listener, options);
+  };
+  const remove = EventTarget.prototype.removeEventListener;
+  EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    for (const entry of active)
+      if (entry.target === this && entry.type === type && entry.listener === listener && entry.capture === capture(options))
+        active.delete(entry);
+    return remove.call(this, type, listener, options);
+  };`;
+export const openStreams = () =>
+  js<number>(
+    "[...window.streams].filter((s) => s.readyState !== EventSource.CLOSED).length",
+  );
+
+/**
+ * Opens `url` in a second tab of the browser, with the page's storage, and
+ * returns its session for `js`, and its close.
+ */
+export async function openTab(url: string) {
+  const { targetId } = await cdp<{ targetId: string }>("Target.createTarget", {
+    url,
+  });
+  const { sessionId } = await cdp<{ sessionId: string }>(
+    "Target.attachToTarget",
+    { targetId, flatten: true },
+  );
+  return {
+    session: sessionId,
+    close: () => cdp("Target.closeTarget", { targetId }),
+  };
 }
 
 /** Waits until an expression in the page is true. */
@@ -297,6 +396,7 @@ const KEYS: Record<string, [string, string, number]> = {
   ":": [":", "Semicolon", 186],
   "@": ["@", "Digit2", 50],
   "`": ["`", "Backquote", 192],
+  "+": ["+", "Equal", 187],
 };
 
 function keyOf(name: string): [string, string, number] {
@@ -311,7 +411,7 @@ function keyOf(name: string): [string, string, number] {
 /** Presses one key, such as "n", "N", "?", or "RET", with modifier bits. */
 async function pressKey(name: string, modifiers = 0) {
   const [key, code, keyCode] = keyOf(name);
-  const bits = /^[A-Z?<>@:]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
+  const bits = /^[A-Z?<>@:+]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
   // A key types its character, unless Ctrl or Alt is down. Enter types "\r".
   const typed = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
   const text = bits & (MODIFIER.C | MODIFIER.M) ? undefined : typed;

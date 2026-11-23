@@ -24,6 +24,7 @@ import type { AgentView } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
+  FITS,
   focused,
   isOpen,
   js,
@@ -32,7 +33,10 @@ import {
   press,
   prevented,
   refreshes,
+  rootIn,
+  SCROLLER,
   selected,
+  splitWindow,
   startChrome,
   startTestDashboard,
   stopChrome,
@@ -225,16 +229,17 @@ test("C-l scrolls the selected row to the center, the top, and the bottom, and a
     mobile: false,
   });
   try {
-    await js(`document.body.style.paddingBottom = "1000px"`);
+    await js(`document.querySelector("main").style.paddingBottom = "1000px"`);
     await select((await rows())[2] ?? "");
     /** Where the selected row is in the window, or else its top edge. */
     const place = () =>
       js<string>(`(() => {
         const { top, bottom } = document.querySelector("#rows tr.selected").getBoundingClientRect();
+        const view = ${SCROLLER}.getBoundingClientRect();
         const near = (a, b) => Math.abs(a - b) < 1;
-        if (near((top + bottom) / 2, innerHeight / 2)) return "center";
-        if (near(top, 0)) return "top";
-        if (near(bottom, innerHeight)) return "bottom";
+        if (near((top + bottom) / 2, (view.top + view.bottom) / 2)) return "center";
+        if (near(top, view.top)) return "top";
+        if (near(bottom, view.bottom)) return "bottom";
         return \`top at \${top}\`;
       })()`);
     for (const want of ["center", "top", "bottom", "center", "top"]) {
@@ -462,6 +467,29 @@ test("s-R opens the last list of M-x or M-j again with its typed words and entry
   await press("C-g");
 });
 
+test("a resumable list leaves no abort listener on its buffer's signal", async () => {
+  // Counts the abort listeners that stay until their signal aborts: those
+  // without a signal of their own to remove them.
+  await js(`(() => {
+    window.realAdd = AbortSignal.prototype.addEventListener;
+    window.staying = 0;
+    AbortSignal.prototype.addEventListener = function (type, listener, options) {
+      if (type === "abort" && !options?.signal) window.staying++;
+      return window.realAdd.call(this, type, listener, options);
+    };
+  })()`);
+  try {
+    for (let i = 0; i < 5; i++) {
+      await press("M-j");
+      expect(await isOpen("palette")).toBe(true);
+      await press("C-g");
+    }
+    expect(await js<number>("window.staying")).toBe(0);
+  } finally {
+    await js("AbortSignal.prototype.addEventListener = window.realAdd");
+  }
+});
+
 test("s-R opens the filter lists of t g and t l again", async () => {
   const activeLabel = () =>
     js<string | null>(
@@ -520,11 +548,7 @@ test("on a touch screen, a button opens the palette, and fields have 16 px text,
       deviceScaleFactor: 1,
       mobile: true,
     });
-    expect(
-      await js<boolean>(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-      ),
-    ).toBe(true);
+    expect(await js<boolean>(FITS)).toBe(true);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
@@ -592,11 +616,7 @@ test("on a phone, a thumb bar takes the mode line's counts: Needs attention show
         `[...document.querySelectorAll("#rows tr.agent")].slice(0, 1).flatMap((tr) => [tr.querySelector("button.badge"), tr.querySelector("button.more")].map((b) => b.getBoundingClientRect().height))`,
       ),
     ).toEqual([44, 44]);
-    expect(
-      await js<boolean>(
-        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-      ),
-    ).toBe(true);
+    expect(await js<boolean>(FITS)).toBe(true);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
@@ -607,103 +627,6 @@ test("? opens the help, and ESC closes it", async () => {
   expect(await isOpen("help")).toBe(true);
   await press("ESC");
   expect(await isOpen("help")).toBe(false);
-});
-
-test("the side panel docks a conversation page, C-x w s opens and focuses it and closes it from inside, s-f and s-b move the focus, q there closes it, and C-x w a picks its agent", async () => {
-  await select(agentKey(pane.idle));
-  await press("M-x");
-  await type("side panel idle");
-  await press("RET");
-  // The framed page runs its script, which adds the palette button, and it
-  // has the focus, so its keys work.
-  const frame = `document.querySelector("iframe.side-panel")`;
-  const inner = `${frame}?.contentDocument`;
-  const framed = () =>
-    until(`${inner}?.getElementById("palette-button") != null`);
-  await framed();
-  expect(await js<string>(`${frame}.src`)).toEndWith(
-    `/agents/local/${pane.idle}`,
-  );
-  expect(await js<boolean>(`document.activeElement === ${frame}`)).toBe(true);
-  expect(await js<string>(`getComputedStyle(document.body).marginRight`)).toBe(
-    "560px",
-  );
-  // As on its own, the page starts in its prompt box, which ESC leaves.
-  expect(await js<string>(`${inner}.activeElement.tagName`)).toBe("TEXTAREA");
-  await press("ESC");
-  await press("?");
-  await until(`${inner}.getElementById("help").open`);
-  await press("ESC");
-  await until(`!${inner}.getElementById("help").open`);
-
-  // s-b gives the page the keys, and the panel stays open.
-  await press("s-b");
-  await until(`document.activeElement !== ${frame}`);
-  await press("?");
-  expect(await isOpen("help")).toBe(true);
-  await press("ESC");
-  expect(await js<boolean>(`${frame} !== null`)).toBe(true);
-  // s-f focuses the panel, and s-b gives the focus back to what had it.
-  await press("/");
-  await press("s-f");
-  await until(`document.activeElement === ${frame}`);
-  await press("s-b");
-  await until(`document.activeElement?.id === "q"`);
-  await press("ESC");
-  // The panel's page gives the focus to its prompt box, as at a load.
-  await press("s-f");
-  await until(`${inner}.activeElement?.tagName === "TEXTAREA"`);
-
-  // C-x w s inside closes the panel, also from the prompt box, and the page
-  // gets the keys again.
-  await js(`${inner}.querySelector("textarea").focus()`);
-  await press("C-x w s");
-  await until(`${frame} === null`);
-  expect(await js<string>(`getComputedStyle(document.body).marginRight`)).toBe(
-    "0px",
-  );
-  await press("?");
-  expect(await isOpen("help")).toBe(true);
-  await press("ESC");
-
-  // C-x w s opens it again, and q inside closes it and leaves the page as it is.
-  await press("C-x w s");
-  await framed();
-  await until(`${inner}.activeElement?.tagName === "TEXTAREA"`);
-  await press("ESC");
-  await press("q");
-  await until(`${frame} === null`);
-  expect(await js<string>("location.pathname")).toBe("/");
-
-  // The flap follows to the next page, and a click opens the panel.
-  await cdp("Page.navigate", { url: new URL("closed", base).href });
-  await until(
-    `location.pathname === "/closed" && document.querySelector(".side-flap") !== null`,
-  );
-  await js(`document.querySelector(".side-flap").click()`);
-  await framed();
-
-  // C-x w a lists every agent, also inside the panel, and the panel shows
-  // the picked one.
-  const shows = (agent: string) =>
-    until(
-      `${frame}?.contentWindow.location.pathname === "/agents/local/${agent}" && document.querySelector(".side-flap").textContent.includes("${agent}")`,
-    );
-  await press("C-x w a");
-  await until(`${inner}.getElementById("palette").open`);
-  await type(pane.other);
-  await press("RET");
-  await shows(pane.other);
-  // From the page around the panel, the frame loads the picked agent's page.
-  // The focus leaves the panel once its message arrives.
-  await press("s-b");
-  await until(`document.activeElement !== ${frame}`);
-  await press("C-x w a");
-  await until(`document.getElementById("palette").open`);
-  await type(pane.idle);
-  await press("RET");
-  await shows(pane.idle);
-  await until(`document.activeElement === ${frame}`);
 });
 
 test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset-filters resets every filter", async () => {
@@ -757,7 +680,7 @@ test("a tab keeps its own filters, folds, and compact switch at /, a new tab sta
       `JSON.parse(localStorage.getItem("herdr-dashboard-view")).collapsed`,
     );
   const compact = () =>
-    js<boolean>(`document.body.classList.contains("compact")`);
+    js<boolean>(`${SCROLLER}.classList.contains("compact")`);
 
   await show("show=done&search=zzz");
   // "/", as from a conversation page's "All agents".
@@ -808,14 +731,14 @@ test("a tab saves only the settings it changed, so an older tab keeps another ta
   );
 });
 
-test("C-x k closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
+test("C-x t 0 closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
   // A stand-in, since storm's Chrome lets the page close the test's tab.
   await js("window.closes = 0; window.close = () => { window.closes++; }");
-  await press("C-x k");
+  await press("C-x t 0");
   expect(await js<number>("window.closes")).toBe(1);
   expect(await text("#echo")).toBe("The browser keeps this tab open");
   await press("/");
-  await press("C-x k");
+  await press("C-x t 0");
   expect(await js<number>("window.closes")).toBe(2);
 });
 
@@ -990,6 +913,29 @@ test("while an agent works, its status menu offers Stop, and C-c C-k stops it in
   await until(`!document.querySelector('${rowOf(pi)}')`);
 });
 
+test("a status menu stays under its badge while the page scrolls", async () => {
+  const badge = `document.querySelector('${rowOf(pane.closable)} [data-act="status"]')`;
+  await js(`document.querySelector("main").style.paddingBottom = "1000px"`);
+  try {
+    await js(`${badge}.click()`);
+    await until(`document.querySelector(".menu").matches(":popover-open")`);
+    const gap = () =>
+      js<number>(
+        `document.querySelector(".menu").getBoundingClientRect().top - ${badge}.getBoundingClientRect().bottom`,
+      );
+    expect(await gap()).toBe(0);
+    await js(`${SCROLLER}.scrollTop += 50`);
+    await js(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    );
+    expect(await js<number>(`${SCROLLER}.scrollTop`)).toBeGreaterThan(0);
+    expect(await gap()).toBe(0);
+    await press("C-g");
+  } finally {
+    await js(`document.querySelector("main").style.paddingBottom = ""`);
+  }
+});
+
 test("a status menu moves with C-n, C-p, and the arrows, RET picks, and C-g and a click outside close it", async () => {
   const badge = `${rowOf(pane.closable)} [data-act="status"]`;
   const open = `document.querySelector(".menu").matches(":popover-open")`;
@@ -1082,7 +1028,7 @@ test("a send whose answer got lost goes again under its ID only while the box ke
   await waitFor(async () => (await got()) === 2, "the second send", 5_000);
 });
 
-test("Back from the conversation page selects the row again, and scrolls to where it was", async () => {
+test("Back from the conversation page selects the row again, and scrolls to where it was while the row shows there", async () => {
   // A short window, so the page scrolls.
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 900,
@@ -1092,8 +1038,11 @@ test("Back from the conversation page selects the row again, and scrolls to wher
   });
   try {
     await select(agentKey(pane.other));
-    await js("scrollTo(0, document.documentElement.scrollHeight)");
-    const bottom = await js<number>("scrollY");
+    // The row at the window's bottom edge, which scrolls the page.
+    await js(
+      `document.querySelector('${rowOf(pane.other)}').scrollIntoView({ block: "end" })`,
+    );
+    const bottom = await js<number>(`${SCROLLER}.scrollTop`);
     expect(bottom).toBeGreaterThan(0);
     await press("RET");
     await until(`location.pathname !== "/"`);
@@ -1103,7 +1052,7 @@ test("Back from the conversation page selects the row again, and scrolls to wher
     // With a fractional page height, Chrome reports the bottom as the next
     // whole pixel, but scrollTo that value lands on the pixel before it.
     expect(
-      Math.abs((await js<number>("scrollY")) - bottom),
+      Math.abs((await js<number>(`${SCROLLER}.scrollTop`)) - bottom),
     ).toBeLessThanOrEqual(1);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
@@ -1352,6 +1301,16 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await selection()).toEqual([1, 1]);
   await press("C-z");
   expect(await value()).toBe("abab\ncd\ncd\nef");
+  // C-t swaps the characters around the cursor and moves past them, and at
+  // the end of a line the two before the cursor.
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(1, 1)`);
+  await press("C-t");
+  expect(await value()).toBe("baab\ncd\ncd\nef");
+  expect(await selection()).toEqual([2, 2]);
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(4, 4)`);
+  await press("C-t");
+  expect(await value()).toBe("baba\ncd\ncd\nef");
+  expect(await selection()).toEqual([4, 4]);
   // TAB nests a numbered item under the one above it, as its first, and
   // S-TAB moves it back out. The box keeps the focus.
   await press("C-x h");
@@ -1919,12 +1878,31 @@ test("with config.yaml's meta-repo, the palette's Start meta agent starts an age
   }
 });
 
+test("the palette's Resume a session by its ID sends the typed ID, and says why a session that no profile's folder holds does not resume", async () => {
+  await press("M-x");
+  await type("resume a session by its id");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder.startsWith("The ID of a Claude")`,
+  );
+  // The fake profiles keep no sessions, so no profile has this one.
+  await type("0b7c1e2a-0000-4000-8000-000000000009");
+  await press("RET");
+  await waitFor(
+    async () =>
+      ((await text("#notice")) ?? "").includes(
+        "no profile of local has the session 0b7c1e2a-0000-4000-8000-000000000009",
+      ),
+    "the notice of the failed resume",
+  );
+});
+
 test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
   const frontend = "frontend";
   await select(agentKey(pane.idle));
   await press("a");
   await until(`document.getElementById("start-dialog").open`);
-  expect(await text("#start-title")).toBe("Start an agent in a new tab");
+  expect(await text("#start-title")).toBe("Start an agent in this workspace");
   expect(await text("#start-where")).toContain(`"frontend"`);
   expect(
     await js<boolean>(
@@ -2063,14 +2041,11 @@ test("config.yaml's open-links: desktop has the server open a link to another si
       async () => (await opened()).split("\n").length === 3,
       "the opener to get the link again",
     );
-    // The window listener runs after the page's, and keeps the page here.
-    const kept = await js<boolean>(`(() => {
-      let prevented;
-      addEventListener("click", (e) => { prevented = e.defaultPrevented; e.preventDefault(); }, { once: true });
-      document.getElementById("home").click();
-      return prevented;
-    })()`);
-    expect(kept).toBe(false);
+    // A link of the dashboard stays in the tab, where the frame shows its
+    // buffer, and the opener does not get it.
+    await js(`document.getElementById("home").click()`);
+    await until(`location.pathname === "/closed"`);
+    expect((await opened()).split("\n")).toHaveLength(3);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
@@ -2805,6 +2780,243 @@ test("a snippet file that does not parse shows in a banner, until it is fixed", 
   rmSync(dir, { recursive: true });
 });
 
+// ---------------------------------------------------------------------------
+// The frame (src/page/frame.ts): the overview and the closed page are its
+// buffers, and a switch between them loads no document.
+
+test("the overview and the closed page switch both ways in one document, Back and Forward step through them, and the overview's keys, selection, and listeners run once after a remount", async () => {
+  await js("window.sameDocument = true");
+  const frames = () =>
+    dashboard?.pages.list().open.filter((p) => p.page === "frame").length;
+  await waitFor(() => frames() === 1, "the frame's stream");
+  const nextRowInHelp = async () => {
+    await press("?");
+    const count = await js<number>(
+      `[...document.querySelectorAll("#help dd")].filter((dd) => dd.textContent === "Next row").length`,
+    );
+    await press("ESC");
+    return count;
+  };
+  const inHelp = await nextRowInHelp();
+  // A filter goes into the address.
+  await js(`document.querySelector('th[data-sort="status"]').click()`);
+  await until(`location.search.includes("sort=status")`);
+  const overview = await js<string>("location.search");
+  await press("n n");
+  const before = await selected();
+
+  await press("M-x");
+  await type("recently closed");
+  await press("RET");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelector(".buffer.recently-closed")`);
+  // The overview's renders end with it: the address keeps no query.
+  await Bun.sleep(100);
+  expect(await js<string>("location.search")).toBe("");
+  expect(await js<number>(`document.querySelectorAll(".buffer").length`)).toBe(
+    1,
+  );
+  // The panel and the dialogs went with the overview's root.
+  expect(await js<boolean>(`!document.getElementById("panel")`)).toBe(true);
+
+  // q goes back to the overview, which takes the tab's view.
+  await press("q");
+  await until(`location.pathname === "/"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
+  expect(await js<string>("location.search")).toBe(overview);
+  expect(await selected()).toEqual(before);
+  // Back and Forward step through both. The window holds each buffer
+  // once, so the closed page is its only previous buffer.
+  await js("history.back()");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelector(".buffer.recently-closed")`);
+  await js("history.forward()");
+  await until(`location.pathname === "/"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
+  expect(await js<string>("location.search")).toBe(overview);
+  await js("history.back()");
+  await until(`location.pathname === "/closed"`);
+  await js("history.forward()");
+  await until(`location.pathname === "/"`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
+  expect(await js<boolean>("window.sameDocument")).toBe(true);
+  expect(frames()).toBe(1);
+
+  // Each key, listener, and selection runs once, as before the remounts.
+  expect(await selected()).toEqual(before);
+  const shown = await rows();
+  await press("n");
+  expect(await selected()).toEqual([shown[shown.indexOf(before[0] ?? "") + 1]]);
+  expect(await nextRowInHelp()).toBe(inHelp);
+  const pressed = `document.querySelector('[data-ctl="unread"]').ariaPressed`;
+  await clickCtl("unread");
+  await until(`${pressed} === "true"`);
+  await Bun.sleep(100);
+  expect(await js<string>(pressed)).toBe("true");
+  await clickCtl("unread");
+  await until(`${pressed} === "false"`);
+  // The agent panel sits in the overview's root.
+  expect(
+    await js<boolean>(
+      `document.querySelector(".buffer.overview").contains(document.getElementById("panel"))`,
+    ),
+  ).toBe(true);
+});
+
+test("a hash #workspace= selects the workspace's header, and leaves the address", async () => {
+  const workspace = (await targetState()).agents.find(
+    (a) => a.record.id === pane.other,
+  )?.record.workspaceId;
+  await load(new URL(`/#workspace=local:${workspace}`, base).href);
+  await until(`document.querySelector("#rows tr.selected")`);
+  const shown = await rows();
+  const header = shown
+    .slice(0, shown.indexOf(agentKey(pane.other)))
+    .findLast((key) => key.startsWith("group "));
+  expect(await selected()).toEqual([header]);
+  expect(await js<string>("location.hash")).toBe("");
+});
+
+test("two windows on the overview share its filters, folds, and search, and each keeps its own selected row, scroll, and agent panel", async () => {
+  const other = await splitWindow();
+  try {
+    const rowsIn = (id: string) =>
+      js<string[]>(
+        `[...${rootIn(id)}.querySelectorAll("#rows tr[data-key]")].map((tr) => tr.dataset.key)`,
+      );
+    const selectedIn = (id: string) =>
+      js<string[]>(
+        `[...${rootIn(id)}.querySelectorAll("#rows tr.selected")].map((tr) => tr.dataset.key)`,
+      );
+    const inWindow = <T>(id: string, expression: string) =>
+      js<T>(`((root) => ${expression})(${rootIn(id)})`);
+    /** Selects a row of the active window, `id`, with n or p. */
+    async function selectIn(id: string, key: string) {
+      for (let i = 0; i < 8; i++) {
+        const rows = await rowsIn(id);
+        const at = rows.indexOf((await selectedIn(id))[0] ?? "");
+        if (rows[at] === key) return;
+        await press(at > rows.indexOf(key) ? "p" : "n");
+      }
+      throw new Error(`no ${key} selected in window ${id}`);
+    }
+    await until(
+      `${rootIn(other)}.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+    );
+    expect(await rowsIn(other)).toEqual(await rowsIn("1"));
+
+    // Each window selects its own row.
+    await selectIn("1", agentKey(pane.idle));
+    await press("C-x o");
+    await selectIn(other, agentKey(pane.other));
+    expect(await selectedIn("1")).toEqual([agentKey(pane.idle)]);
+
+    // A fold in one window shows in both, and each keeps its selection.
+    await press("TAB");
+    await until(`!${rootIn("1")}.querySelector('${rowOf(pane.other)}')`);
+    expect(await rowsIn("1")).toEqual(await rowsIn(other));
+    expect(await selectedIn("1")).toEqual([agentKey(pane.idle)]);
+    const header = (await selectedIn(other))[0] ?? "";
+    expect(header).toStartWith("group ");
+    await press("TAB");
+    await until(`!!${rootIn("1")}.querySelector('${rowOf(pane.other)}')`);
+
+    // So do a filter and the search, which each window's own box shows.
+    const unread = (id: string) =>
+      inWindow<string>(
+        id,
+        `root.querySelector('[data-ctl="unread"]').ariaPressed`,
+      );
+    await press("t r");
+    await waitFor(async () => (await unread("1")) === "true", "the filter");
+    expect(await unread(other)).toBe("true");
+    await press("t r");
+    await waitFor(async () => (await unread("1")) === "false", "no filter");
+    await press("/");
+    await type("n");
+    await waitFor(
+      async () =>
+        (await inWindow<string>("1", `root.querySelector("#q").value`)) === "n",
+      "the search in the other box",
+    );
+    await press("ESC");
+    await press("ESC");
+    await waitFor(
+      async () =>
+        (await inWindow<string>("1", `root.querySelector("#q").value`)) === "",
+      "the empty search",
+    );
+
+    // Each window keeps its own scroll while the other one renders.
+    for (const id of ["1", other])
+      await inWindow(
+        id,
+        `root.querySelector("main").style.paddingBottom = "2000px"`,
+      );
+    await inWindow(other, "root.scrollTop = 500");
+    await press("C-x o");
+    await press("t r");
+    await press("t r");
+    await waitFor(async () => (await unread(other)) === "false", "no filter");
+    expect(await inWindow<number>("1", "root.scrollTop")).toBeLessThan(500);
+    expect(await inWindow<number>(other, "root.scrollTop")).toBe(500);
+    for (const id of ["1", other])
+      await inWindow(
+        id,
+        `(root.querySelector("main").style.paddingBottom = "", root.scrollTop = 0)`,
+      );
+
+    // Each window's agent panel works on its own window's row.
+    const panelTitle = (id: string) =>
+      inWindow<string>(id, `root.querySelector("#panel-title").textContent`);
+    const panelOpen = (id: string) =>
+      inWindow<boolean>(id, `root.querySelector("#panel").open`);
+    await press("C-RET");
+    await waitFor(() => panelOpen("1"), "window 1's panel");
+    expect(await panelTitle("1")).toContain(` · ${pane.idle}`);
+    expect(await panelOpen(other)).toBe(false);
+    await press("C-x o");
+    await selectIn(other, agentKey(pane.other));
+    await press("C-RET");
+    await waitFor(() => panelOpen(other), "the other window's panel");
+    expect(await panelTitle(other)).toContain(` · ${pane.other}`);
+    expect(await panelTitle("1")).toContain(` · ${pane.idle}`);
+    await type("to other");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await screen(pane.other)).includes("got: to other"),
+      "the other window's prompt",
+    );
+    await press("C-x o");
+    await press("s-n");
+    await waitFor(
+      () =>
+        inWindow<boolean>(
+          "1",
+          `root.querySelector("#panel").contains(document.activeElement)`,
+        ),
+      "window 1's prompt box",
+    );
+    await type("to idle");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await screen(pane.idle)).includes("got: to idle"),
+      "window 1's prompt",
+    );
+    expect(await screen(pane.other)).not.toContain("to idle");
+    expect(await screen(pane.idle)).not.toContain("to other");
+
+    // A split's new window starts without the open panel.
+    await press("s-p");
+    const third = await splitWindow(true);
+    expect(await panelOpen("1")).toBe(true);
+    expect(await panelOpen(third)).toBe(false);
+  } finally {
+    await js("sessionStorage.clear()");
+    await load(base);
+  }
+});
+
 // Only asks: a confirmed cleanup would prompt the stand-in and call Codex.
 test("ama live eval page/<id> runs a module against the live object of the overview, the conversation page, and the closed page", async () => {
   if (!dashboard) throw new Error("no dashboard");
@@ -2822,16 +3034,18 @@ test("ama live eval page/<id> runs a module against the live object of the overv
   );
   try {
     for (const [path, page, names] of [
-      ["/", "overview", ["view", "settings", "targets"]],
+      // The frame serves the overview, the conversation, and the closed page
+      // as its buffers.
+      ["/", "frame", ["view", "settings", "targets"]],
       [
         `/agents/local/${pane.idle}`,
-        "conversation",
+        "frame",
         [
           ...["machine", "pane", "closedId", "subagentId", "session"],
           ...["agentMessage", "closedEntry", "entries"],
         ],
       ],
-      ["/closed", "closed", ["entries", "machines"]],
+      ["/closed", "frame", ["entries", "machines", "filters"]],
     ] as const) {
       const since = Date.now();
       await load(new URL(path, base).href);

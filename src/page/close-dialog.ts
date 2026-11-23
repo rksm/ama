@@ -31,18 +31,15 @@ closeDialog.innerHTML = `
 document.body.append(closeDialog);
 
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
-/** Both pages have a notice for errors. */
-const notice = (text: string) => {
-  byId("notice").textContent = text;
-};
 
 export type CloseMode = "close" | "cleanup";
-/** The agent the open dialog asks about, and what to do once the server took the close or the cleanup. */
+/** The agent the open dialog asks about, and the notice and the signal of the buffer that asked. */
 let closing: {
   machine: string;
   pane: string;
   mode: CloseMode;
-  onTaken: (() => void) | undefined;
+  notice: (text: string) => void;
+  signal: AbortSignal;
 } | null = null;
 /** Counts close requests. A slow answer for an earlier request opens no dialog. */
 let asks = 0;
@@ -50,15 +47,17 @@ let asks = 0;
 /**
  * Opens the Close dialog for the agent in `pane`, after the server says what
  * closing takes with it. `machine` is the machine's ID or label, and
- * `machineLabel` the label that the dialog names. `onTaken` runs once the
- * server took the close or the cleanup.
+ * `machineLabel` the label that the dialog names. A failure shows in
+ * `notice`, the calling buffer's. When the buffer's `signal` aborts, the
+ * dialog does not open, or closes without closing the agent.
  */
 export async function askClose(
+  notice: (text: string) => void,
+  signal: AbortSignal,
   machine: string,
   pane: string,
   mode: CloseMode,
   machineLabel: string,
-  onTaken?: () => void,
 ): Promise<void> {
   const ask = ++asks;
   let plan: ClosePlan | undefined;
@@ -71,12 +70,18 @@ export async function askClose(
   } catch (err) {
     error = errorMessage(err);
   }
-  if (ask !== asks || closeDialog.open) return;
+  if (signal.aborted || ask !== asks || closeDialog.open) return;
   if (!plan) {
     notice(`Close failed: ${error}`);
     return;
   }
-  closing = { machine, pane, mode, onTaken };
+  const asked = { machine, pane, mode, notice, signal };
+  closing = asked;
+  signal.addEventListener("abort", () => {
+    if (closing !== asked) return;
+    closing = null;
+    closeDialog.close();
+  });
   const cleanup = mode === "cleanup";
   byId("close-title").textContent = cleanup
     ? "Clean up and close this agent?"
@@ -107,8 +112,9 @@ closeDialog.addEventListener("close", async () => {
   const asked = closing;
   closing = null;
   if (!asked || closeDialog.returnValue !== asked.mode) return;
-  const { machine, pane, mode, onTaken } = asked;
+  const { machine, pane, mode, notice, signal } = asked;
   const error = await act(machine, pane, mode);
+  if (signal.aborted) return;
   if (error) {
     notice(
       `${mode === "cleanup" ? "Cleaning up" : "Closing"} ${pane} failed: ${error}`,
@@ -117,7 +123,6 @@ closeDialog.addEventListener("close", async () => {
   }
   if (mode === "cleanup")
     echo(`Sent /cleanup to ${pane}. It closes once its cleanup is done.`);
-  onTaken?.();
 });
 
 /** The dialog's keys while it is open: y confirms, n and C-g cancel, as ESC does. Returns whether it took the key. */
@@ -133,8 +138,9 @@ export function closeDialogKey(name: string): boolean {
   return answer !== "";
 }
 
-/** Ends the wait of a close-and-cleanup. The agent stays open. */
+/** Ends the wait of a close-and-cleanup. The agent stays open. A failure shows in `notice`. */
 export async function cancelCleanup(
+  notice: (text: string) => void,
   machine: string,
   pane: string,
 ): Promise<void> {

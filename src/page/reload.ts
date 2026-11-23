@@ -1,4 +1,5 @@
-// A page whose code changed takes the new code (LIVE.org, "The pages").
+// A page whose code changed takes the new code (BRIEF.org, "The pages across
+// an apply").
 // Each page stream names the hashes of the page's script and stylesheet
 // (src/server/page-streams.ts), and the page compares them with the hashes
 // of the files that it runs:
@@ -21,9 +22,7 @@
 import type { PageCode } from "../server/page-streams.ts";
 
 const VERSION = 1;
-/** The page and the side panel's page in it share the tab's sessionStorage, so each has its own snapshot. */
-const SNAPSHOT =
-  window.top === window.self ? "ama-reload" : "ama-reload-side-panel";
+const SNAPSHOT = "ama-reload";
 /**
  * How long a page waits without a key, a click, or input before it reloads.
  * Long enough for a pause between words, short enough that new code shows
@@ -107,23 +106,15 @@ function swapStylesheet(code: PageCode): void {
 // The pause
 
 let lastInput = performance.now();
-
-/**
- * Counts the keys, clicks, and input in a window as the page's own, also
- * those in the side panel's frame: its reload would end the panel's page.
- */
-export function watchInput(target: Window): void {
-  for (const type of ["keydown", "pointerdown", "input"]) {
-    target.addEventListener(
-      type,
-      () => {
-        lastInput = performance.now();
-      },
-      { capture: true, passive: true },
-    );
-  }
+for (const type of ["keydown", "pointerdown", "input"]) {
+  addEventListener(
+    type,
+    () => {
+      lastInput = performance.now();
+    },
+    { capture: true, passive: true },
+  );
 }
-watchInput(window);
 /** The sends and restores that run: the page does not reload meanwhile. */
 let holds = 0;
 let reloading = false;
@@ -165,9 +156,19 @@ export async function withoutReload<T>(work: () => Promise<T>): Promise<T> {
 
 const savers = new Map<string, () => unknown>();
 
-/** Names a part of the snapshot and how to save it. */
-export function saveOnReload(name: string, save: () => unknown): void {
+/**
+ * Names a part of the snapshot and how to save it, until `signal` aborts,
+ * as a buffer's signal does when the buffer goes (frame.ts).
+ */
+export function saveOnReload(
+  name: string,
+  save: () => unknown,
+  signal?: AbortSignal,
+): void {
   savers.set(name, save);
+  signal?.addEventListener("abort", () => {
+    if (savers.get(name) === save) savers.delete(name);
+  });
 }
 
 function saveSnapshot(): void {
@@ -228,6 +229,13 @@ export function savedPart<T>(name: string): T | undefined {
   return saved[name] as T | undefined;
 }
 
+/** A part that the last reload saved, for its first reader only, or undefined. */
+export function takePart<T>(name: string): T | undefined {
+  const part = saved[name] as T | undefined;
+  delete saved[name];
+  return part;
+}
+
 /**
  * The focused element, by the nearest element with an ID and its place
  * among that element's elements of its tag, with the cursor of a text field.
@@ -265,12 +273,23 @@ function focusPlace(): FocusPlace | null {
   };
 }
 
-/** Puts the focus and the cursor back where the last reload found them. */
-export function restoreFocus(): void {
+/**
+ * The element of the ID `id` in the buffer of `root`, or else one outside
+ * every buffer, such as a dialog of the frame. Two buffers of one page hold
+ * the same IDs (frame.ts), so another buffer's element never counts.
+ */
+export function inBuffer(root: HTMLElement, id: string): HTMLElement | null {
+  const own = root.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+  if (own) return own;
+  const found = document.getElementById(id);
+  return found?.closest(".buffer") ? null : found;
+}
+
+/** Puts the focus and the cursor back where the last reload found them, in the buffer of `root`. */
+export function restoreFocus(root: HTMLElement): void {
   const place = savedPart<FocusPlace | null>("focus");
-  // The side panel's page takes no focus from the page around it.
-  if (!place || (window.top !== window.self && !document.hasFocus())) return;
-  const anchor = document.getElementById(place.id);
+  if (!place) return;
+  const anchor = inBuffer(root, place.id);
   const target =
     place.index < 0 ? anchor : anchor?.querySelectorAll(place.tag)[place.index];
   if (!(target instanceof HTMLElement)) return;

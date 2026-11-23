@@ -4,7 +4,7 @@
 // summary, the transcript check, and the routes under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
 //
 // An agent keeps its record on its machine after it closes, and that record
-// is the truth (RUNTIME.org, "Closed agents, Resume, Restart, and a reboot").
+// is the truth (BRIEF.org, "Closed agents, Resume, Restart, and a reboot").
 // closed.json is the dashboard's index for the search: one entry per agent,
 // with its final record and what the dashboard knew about it. records.ts
 // feeds it from the watch and from `ama agent closed` at each connect.

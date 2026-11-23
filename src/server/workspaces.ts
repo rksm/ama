@@ -1,6 +1,6 @@
 // The workspaces of a machine of runners: their list, with the ones that
 // no open agent shows, and the routes that rename a workspace and move it
-// in the order, through `ama workspace` (RUNTIME.org, "The machine
+// in the order, through `ama workspace` (BRIEF.org, "The machine
 // commands"). A workspace keeps its ID, so its labels and its summary line
 // stay with it.
 //

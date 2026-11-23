@@ -1,4 +1,4 @@
-// The holder: the main process of a runner's unit (LIVE.org, "The runner:
+// The holder: the main process of a runner's unit (BRIEF.org, "The runner:
 // holder and logic"). It owns the agent's harness process and the runner's
 // listening socket, and it starts the runner's logic, again whenever the
 // logic ends, so that the logic can end and start on new code while the

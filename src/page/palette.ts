@@ -77,6 +77,14 @@ interface ListOptions {
    * Only a list with it can be resumed.
    */
   resume?: () => void;
+  /**
+   * The signal of the buffer whose list it is. The list does not open after
+   * it aborted, as on a late answer of the server, and closes when it
+   * aborts. resume-list then forgets the list, unless `anyBuffer`.
+   */
+  signal?: AbortSignal;
+  /** Whether `resume` opens the list for the buffer that shows then, as M-x's does. */
+  anyBuffer?: boolean;
 }
 
 /** A list that the palette shows. */
@@ -95,6 +103,8 @@ interface List extends Omit<ListOptions, "start"> {
 interface Resumable {
   placeholder: string;
   resume: () => void;
+  /** The signal of the buffer whose list it is. resume-list forgets the list once it aborted. */
+  signal?: AbortSignal;
   typed: string;
   active?: ShownEntry;
 }
@@ -143,6 +153,11 @@ const RESUMABLE = 10;
 let current: Resumable | undefined;
 /** The record that resume-list opens again, until the next list opens. */
 let resuming: Resumable | undefined;
+/** Ends the one listener that closes the palette when the signal of the list that shows aborts. */
+let closing: AbortController | undefined;
+
+/** The list that openPalette opened, for updatePalette. */
+export type PaletteList = object;
 
 /**
  * Opens the palette on `all`. On an open palette, it keeps the typed words,
@@ -152,22 +167,40 @@ export function openPalette(
   all: PaletteEntry[],
   placeholder: string,
   { start = 0, ...options }: ListOptions = {},
-): void {
+): PaletteList {
   const runEntry: PaletteAction<PaletteEntry> = {
     label: "Run",
     run: ([entry]) => entry?.run(),
   };
-  open(
-    {
-      entries: all,
-      actions: [runEntry],
-      acting: false,
-      marked: new Set(),
-      placeholder,
-      ...options,
-    },
-    start,
-  );
+  const list: List = {
+    entries: all,
+    actions: [runEntry],
+    acting: false,
+    marked: new Set(),
+    placeholder,
+    ...options,
+  };
+  open(list, start);
+  return list;
+}
+
+/**
+ * Puts `all`, when given, in place of the entries of `list`, with the typed
+ * words and the active entry kept, while the palette still shows that list,
+ * and returns whether it does. A list whose entries come late, such as the
+ * buffer menu's closed agents, so never shows over the palette's next list.
+ */
+export function updatePalette(
+  list: PaletteList,
+  all?: PaletteEntry[],
+): boolean {
+  if (list !== shown || !paletteDialog.open) return false;
+  if (!all) return true;
+  const was = matching[active];
+  shown.entries = all;
+  showMatching();
+  activate(indexOf(was));
+  return true;
 }
 
 /**
@@ -178,7 +211,11 @@ export function openActions<E extends ShownEntry>(
   all: E[],
   placeholder: string,
   actions: [PaletteAction<E>, ...PaletteAction<E>[]],
-  { start = 0, resume }: Pick<ListOptions, "start" | "resume"> = {},
+  {
+    start = 0,
+    resume,
+    signal,
+  }: Pick<ListOptions, "start" | "resume" | "signal"> = {},
 ): void {
   open(
     {
@@ -188,12 +225,20 @@ export function openActions<E extends ShownEntry>(
       marked: new Set(),
       placeholder,
       resume,
+      signal,
     },
     start,
   );
 }
 
 function open(next: List, start: number): void {
+  // A late answer of the server opens no list of a buffer that went.
+  if (next.signal?.aborted) return;
+  closing?.abort();
+  closing = new AbortController();
+  next.signal?.addEventListener("abort", () => closePalette(), {
+    signal: closing.signal,
+  });
   shown = next;
   back = undefined;
   pending = [];
@@ -201,7 +246,13 @@ function open(next: List, start: number): void {
   const was =
     resuming?.placeholder === next.placeholder ? { ...resuming } : undefined;
   resuming = undefined;
-  current = next.resume ? remember(next.placeholder, next.resume) : undefined;
+  current = next.resume
+    ? remember(
+        next.placeholder,
+        next.resume,
+        next.anyBuffer ? undefined : next.signal,
+      )
+    : undefined;
   if (!paletteDialog.open) input.value = was?.typed ?? "";
   input.placeholder = next.placeholder;
   showMatching();
@@ -210,13 +261,18 @@ function open(next: List, start: number): void {
 }
 
 /** Makes the record of a resumable list the latest one. */
-function remember(placeholder: string, resume: () => void): Resumable {
+function remember(
+  placeholder: string,
+  resume: () => void,
+  signal: AbortSignal | undefined,
+): Resumable {
   const record = resumable.find((r) => r.placeholder === placeholder) ?? {
     placeholder,
     resume,
     typed: "",
   };
   record.resume = resume;
+  record.signal = signal;
   resumable = [record, ...resumable.filter((r) => r !== record)].slice(
     0,
     RESUMABLE,
@@ -249,6 +305,8 @@ function indexOf(entry: ShownEntry | undefined): number {
  * it lists the lists first. Returns false when there is none.
  */
 export function resumeList(pick: boolean): boolean {
+  // The opener of a list whose buffer went ended with it.
+  resumable = resumable.filter((r) => !r.signal?.aborted);
   const [latest] = resumable;
   if (!latest) return false;
   if (!pick) resume(latest);
@@ -377,6 +435,7 @@ function run(action: () => void): void {
 export function closePalette(only?: string): void {
   // A late caller closes only its own list, which its placeholder names.
   if (only !== undefined && input.placeholder !== only) return;
+  closing?.abort();
   paletteDialog.close();
   input.blur();
   // The dialog gives the focus back to the element that had it, such as the
@@ -460,7 +519,7 @@ function toggleActions(): void {
   }));
   const was = { list: shown, typed: input.value, active };
   input.value = "";
-  openPalette(actions, `Actions on ${label}`);
+  openPalette(actions, `Actions on ${label}`, { signal: shown.signal });
   back = was;
 }
 

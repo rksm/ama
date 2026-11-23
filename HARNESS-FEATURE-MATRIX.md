@@ -1,22 +1,24 @@
 # Harness feature matrix
 
-The dashboard watches and drives coding agents that run in several harnesses. This file lists what the dashboard supports for each harness, and where the harness-specific code lives. `AGENTS.md`, "Harness support", says when to update it.
+The dashboard runs coding agents itself: one runner per agent, `ama run`, which drives the agent's harness through its programmatic interface. This file lists what the dashboard supports for each harness, and where the harness-specific code lives. `AGENTS.md`, "Harness support", says when to update it.
 
-The view names an agent's harness in two fields, and the code branches on both:
+An agent's record names its harness in `harness`, and the code branches on it in two places:
 
-- `harness` decides the actions: `programOf` in `src/server/programs.ts`.
-- `conversation.agent`, the harness of the conversation, decides the transcript readers: `PARSERS` in `src/conversation/read.ts`.
+- The runner picks the harness's adapter: `startClaude` in `src/runner/claude.ts`, `startCodex` in `src/runner/codex.ts`, and `src/runner/pi.ts`. `src/runner/adapter.ts` is their interface, and `src/runner/fake.ts` the fake harness of the tests.
+- The record's `conversation.agent` picks the transcript readers: `PARSERS` in `src/conversation/read.ts`.
 
 ## Versions last checked
 
-The transcript parsers match these versions. A newer version can change a format without notice. The fixtures hold the transcript lines and the programs' answers of these versions: `src/server/fixtures/programs/` and `src/conversation/fixtures/<harness>/`.
+The adapters, their protocol fixtures, and the transcript parsers match these versions. A newer version can change a protocol or a format without notice. The fixtures hold the protocol lines of these versions, `src/runner/fixtures/<harness>/`, and the transcript lines, `src/conversation/fixtures/<harness>/`.
 
-| Harness     | Kind     | Checked against                                                     | Date       |
-|-------------|----------|---------------------------------------------------------------------|------------|
-| Claude Code | `claude` | 2.1.318, 2.1.321 for `/resume`, 2.1.323 for the fork, 2.1.326 for "Chat about this" and the edit, 2.1.327 for the model at a start, a resume, and a fork, and for the model switch, and 2.1.329 for the streamed reply on 2026-11-20 | 2026-11-18 |
-| Codex       | `codex`  | 0.166.0, 0.167.0 for the dialogs, the async questions, and `/resume`, 0.167.2 for the fork, 0.169.0 for the edit, 0.169.1 for the model at a start, a resume, and a fork, and 0.170.0 for the streamed reply on 2026-11-20 | 2026-11-18 |
-| Pi          | `pi`     | 1.5.0, and 1.5.2 for the edit, its `/import` question, the model at a start, and the streamed reply on 2026-11-20 | 2026-11-18 |
-| Grok        | `grok`   | 1.0, transcripts only                                               | 2026-11-03 |
+| Harness     | Kind     | Checked against                                       | Date       |
+|-------------|----------|-------------------------------------------------------|------------|
+| Claude Code | `claude` | 2.1.327, through the Agent SDK 0.3.327, and 2.1.329 for the streamed reply | 2026-11-20 |
+| Codex       | `codex`  | 0.169.1, `codex app-server`, and 0.170.0 for the streamed reply | 2026-11-20 |
+| Pi          | `pi`     | 1.5.2, `pi --mode rpc`, also for the streamed reply   | 2026-11-20 |
+| Grok        | `grok`   | 1.0, transcripts of closed agents from before the move from Herdr only | 2026-11-03 |
+
+Each adapter ran each of its rows once with a real harness, as a systemd user unit, through `ama agent` (S2.6, S4.5, S5.4). The live pass of S7.4 then ran the features through the dashboard's pages, the HTTP API, and the CLI. `docs/runtime/live-pass.org` holds its results.
 
 ## Legend
 
@@ -24,133 +26,206 @@ The transcript parsers match these versions. A newer version can change a format
 - **partial**: supported with a limit that the notes under the table name.
 - **no**: not supported.
 - **n/a**: the harness has no such feature.
-- **not checked**: the generic code runs, but nobody checked what the harness does with it.
+- **not checked**: the code is there, but no live run showed what the harness does with it.
 
-The column "Other" stands for any other agent kind. It shows the baseline that a new harness gets without code of its own.
+## The runner and its adapters
 
-## Agents that the dashboard watches and drives
+| Feature                                    | Claude  | Codex       | Pi      | Where                                                                    |
+|--------------------------------------------|---------|-------------|---------|--------------------------------------------------------------------------|
+| Start an agent on a new conversation       | yes     | yes         | yes     | `startClaude`: `sessionId`; `startCodex`: `thread/start`; `piArgs`: `--session-id` |
+| The conversation in the record             | yes     | yes         | yes     | the adapter's `conversation` event, with the profile's config folder     |
+| Activity: working and idle                 | yes     | yes         | yes     | Claude's `init` and `result`, Codex's `turn/started` and `turn/completed`, Pi's `agent_start` and `agent_settled` |
+| A turn that a task notification starts     | yes     | n/a         | n/a     | `onMessage` in `claude.ts`                                               |
+| Resume a closed agent                      | yes     | yes         | yes     | Claude's `resume`, Codex's `thread/resume`, Pi's `--session`             |
+| Resume an agent that never got a prompt    | not checked | not checked | yes | Pi: `piArgs` with `--session-id`                                         |
+| Start on an existing conversation          | yes     | yes         | not checked | `ama agent start --continue`                                             |
+| The folder's direnv environment            | yes     | not checked | not checked | `harnessSetup` in `src/runner/environment.ts`                            |
+| A sub-agent names its parent               | yes     | not checked | not checked | `AMA_AGENT` in the harness's environment, `--parent` of `ama agent start` |
+| The app's skill `spawn`                    | yes     | yes         | yes     | `src/runner/skills.ts`; Claude: a plugin, `ama:spawn`; Codex: `skills/extraRoots/set`, `ama:spawn`; Pi: `--skill`, `skill:spawn` |
+| Fork into a new agent                      | yes     | yes         | yes     | Claude's `forkSession`, Codex's `thread/fork`, Pi's `--fork`             |
+| Prompt with text                           | yes     | yes         | yes     | Claude's `send`, Codex's `turn/start`, `sendPrompt` in `pi.ts`           |
+| Images in a prompt                         | yes     | yes         | yes     | image blocks; a `localImage` item per image; `readImage` in `pi.ts`      |
+| Other files in a prompt                    | yes     | yes         | yes     | `ama agent save`; the file's path in the text                            |
+| Queue a prompt during a turn               | yes     | yes         | yes     | the runner's queue (`src/runner/runner.ts`)                              |
+| Steer the running turn                     | yes     | yes         | yes     | Claude's priority `next`, `steerOrStart` in `codex.ts`, Pi's `streamingBehavior: "steer"` |
+| Stop a turn                                | yes     | yes         | yes     | Claude's `interrupt()`, Codex's `turn/interrupt`, Pi's `clear_queue` and `abort` |
+| Close during a turn                        | yes     | yes         | yes     | each adapter's `stop`                                                    |
+| A harness that dies in a turn              | yes     | yes         | yes     | the record's `closed.turn` and `closed.call`, the divider of S6.7        |
+| A command or a skill in a prompt           | yes     | partial     | yes     | the prompt's text; Codex: `$name` and `CODEX_COMMANDS`                   |
+| Switch the model                           | yes     | yes         | yes     | `set`: `setModel()`; the next `turn/start`; `set_model`                  |
+| Switch the effort                          | yes     | yes         | yes     | `set`: `applyFlagSettings`; the next `turn/start`; `set_thinking_level`  |
+| Permission modes                           | yes     | yes         | n/a     | `setPermissionMode()`; `CODEX_MODES`; Pi refuses one                     |
+| How full the context is                    | yes     | partial     | yes     | `getContextUsage()`; `thread/tokenUsage/updated`; `readContext` in `pi.ts` |
+| Rewind to a prompt                         | yes     | yes         | yes     | `resumeSessionAt`; `thread/revert`; the extension `EXTENSION` in `pi.ts` |
+| Restore files on a rewind                  | yes     | n/a         | n/a     | `rewindFiles()` in `claude.ts`; the others refuse it                     |
+| Resume another conversation (switch)       | yes     | yes         | yes     | the runner's `switch`, which starts the harness again on it              |
+| Hand-off to a terminal and back            | yes     | not checked | not checked | the resume command of the closed agent, then `ama agent resume`          |
 
-### Transcripts and live state
+- Activity: a Claude agent that waits on a request stays `working` in the record, and the view shows it as blocked.
+- Other files: the dashboard saves the file on the agent's machine with `ama agent save`, in the agent's folder under `files/<UUID>/`, and names its path in the text. Each model read the file with its tools.
+- A command or a skill: Codex's protocol has no slash commands. `/compact` runs as `thread/compact/start`, and a skill after `$` as a `skill` item from `skills/list`. Pi sends an unknown command to the model as text. Claude writes a `/model` switch as the terminal's three command lines into the transcript.
+- Steer: Claude takes the message in the running turn after its tool calls, as an absorbed prompt. Codex's `turn/steer` and Pi's steer show as a prompt of their own.
+- Stop: the runner empties the queue first and answers with the prompts that it held, which the page puts back into the prompt box. A Claude request that waits goes away, since Claude takes it back.
+- A harness that dies in a turn: the agent closes with the reason, such as "the harness ended by the signal SIGKILL", and the tool call that ran then. The closed agent's conversation page ends with a divider that names the call. At a resume, Claude tells its model that the outcome is unknown, and Codex and Pi only that the call had no result.
+- Model: Pi takes `provider/ID`, as `openrouter/qwen/qwen3.8-flash`, and only the models of `enabledModels`. A new Pi model resets the thinking level, so the adapter sets it again. Codex takes an unknown model, and the next turn fails with a note.
+- Permission modes: Claude's `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, and `bypassPermissions`. Codex's `full-access`, `auto`, `read-only`, and `plan`, each as the turn's `approvalPolicy` and `sandboxPolicy`. A new agent takes its profile's mode, which asks nothing by default.
+- Context: Codex's count comes from each turn's last token count. After `/compact`, the record shows the count of the compaction's own request until the next turn.
+- Rewind: Claude resumes at the prompt's parent in a new query, with `resumeDropsTurn` when no prompt of Robert's follows it. A close or a restart before the next prompt loses the rewind. Codex writes a new rollout `<thread>_<suffix>.jsonl`, and rewinds only threads that Codex 0.147 or later wrote. Pi's rewind moves the session's leaf with a label line, through a small extension that the runner writes into the agent's folder and loads with `-e`.
+- Switch: a conversation that another open agent holds is refused with that agent's name (F27). Codex refuses a thread that another app-server holds by itself too. A start with `--continue` and a resume of a closed agent are refused the same way: through `ama agent start`, `ama agent resume`, and the Recently closed page's Resume, which ran live for Claude in the second pass (`docs/runtime/live-pass.org`).
+- direnv: an allowed `.envrc` gives the harness its dev shell's variables and `PATH`, one that is not allowed fails the start with the reason, and a denied one starts without it (E10). A Claude agent ran a tool of the dev shell live.
+- Sub-agent: an `ama agent start` in the agent's shell names the agent as its parent without an argument, and the start goes into the agent's workspace. Closing the parent leaves the sub-agent open.
+- Hand-off: only Claude's ran in a terminal and back (S2.6). The closed agent's resume command names the profile's config folder through the harness's variable: `CLAUDE_CONFIG_DIR=… claude --resume <id>`, `CODEX_HOME=… codex resume <id>`, and `PI_CODING_AGENT_DIR=… pi --session <path>`. Claude's own `/resume` list does not show a runner's conversation.
 
-| Feature                                     | Claude | Codex | Pi      | Grok | Other | Where                                                                 |
-|---------------------------------------------|--------|-------|---------|------|-------|-----------------------------------------------------------------------|
-| Status (working, blocked, idle, done)       | yes    | yes   | yes     | no   | no    | `statusOf` in `src/server/records.ts`                                 |
-| Transcript lookup from the session          | yes    | yes   | yes     | yes  | no    | `findTranscript`, `idPaths` in `src/conversation/read.ts`             |
-| Last activity                               | yes    | yes   | yes     | yes  | no    | `readTranscript` in `src/ai/transcript.ts`, `src/server/activity.ts`  |
-| How full the context is                     | yes    | yes   | yes     | no   | no    | `usage` items of the parsers, `piContextWindow` in `read.ts`          |
-| AI summary of the agent                     | yes    | yes   | yes     | yes  | no    | `summaryItems` in `read.ts`                                           |
-| Task list and its progress                  | yes    | no    | no      | no   | no    | `src/conversation/tasks.ts`, `readTasks` in `read.ts`                 |
-| Background tasks and their output           | yes    | no    | no      | no   | no    | `tasks.ts`, `readTaskOutput` in `read.ts`, `src/server/conversation.ts` |
-| A runner agent's background tasks in its record, which `ama agent wait` waits for | yes | not checked | n/a | no | no | `background_tasks_changed` in `src/runner/claude.ts`, `wait` in `src/runner/commands.ts` |
+## Requests
 
-- Transcript lookup: Claude names a session UUID under `~/.claude/projects/`. Codex names a thread ID, whose newest rollout the lookup picks by its file name, also in `archived_sessions/` and with a rewind's `_<id>` suffix. Pi names the file's path, and the lookup takes only a path from Pi. Grok names a session folder under `~/.grok/sessions/`, and the readers read its `updates.jsonl`. For a terminal's agent, the lookup reads the default folders and ignores `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME`. A runner's agent names the config folder of its profile with its conversation, and every reader of the harness's files takes it from there (`configFolder` in `read.ts`): the lookup, the closed list's check, the edit's copy, the resume list, the prompt search, and `ama agent read`. The asks of `programs.ts` run a runner agent's profile with its variables (`programRun`).
-- Context: Claude's window is always 1M tokens (`CONTEXT_WINDOW` in `claude.ts`). Codex records its window in each `token_count` event. Pi's window comes from Pi's model catalog, `models-store.json`.
-- AI summary: the excerpt reads only the message lines of Codex and Grok (`MESSAGE_LINES` in `codex.ts` and `grok.ts`).
-- Task list: Claude's `TaskCreate` and `TaskUpdate`, or `TodoWrite` in older versions. The overview's row shows how many tasks are done and the current one, and the conversation page the whole list. The server greps the whole transcript at each status change, and every 10 s while the agent works (`src/server/activity.ts`). Codex's `update_plan` would be its counterpart.
-- Background tasks: Claude's `Bash` with `run_in_background` and its `Monitor` watches, until a `<task-notification>` or `TaskStop` ends them, or a monitor's timeout passes. The page shows each one's output from the file that Claude keeps under its temp folder. The transcript names a shell's file, but a running monitor's file only turns up under `/tmp/claude-<uid>`.
-- A runner agent's background tasks: Claude names all its live background tasks after each change, such as its background shells and subagents, and the end of each one starts a turn for its notice. The record lists them under `background`, without Claude's ambient ones, such as watchers, so an idle agent with tasks there is not done. Codex may run background terminals, but nobody checked whether their end starts a turn. Pi has no background tasks of its own.
+| Feature                                    | Claude  | Codex       | Pi      | Where                                                                    |
+|--------------------------------------------|---------|-------------|---------|--------------------------------------------------------------------------|
+| Choice questions                           | yes     | yes         | partial | `askOf` in `claude.ts`; `serverRequest` in `codex.ts`; `onDialog` in `pi.ts` |
+| Choice questions with several picks        | yes     | n/a         | n/a     | `askOf`: `multiSelect`                                                   |
+| "Chat about this"                          | yes     | n/a         | n/a     | `askOf`: `replied_in_chat`                                               |
+| Async questions                            | n/a     | yes         | n/a     | `askAsync` in `codex.ts`                                                 |
+| Secret questions                           | n/a     | partial     | n/a     | `serverRequest`: `isSecret`                                              |
+| Permission prompts: allow                  | yes     | yes         | n/a     | `askOf` and `canUseTool`; `serverRequest`                                |
+| Permission prompts: allow and remember     | yes     | yes         | n/a     | Claude's suggestions, for the session only; Codex's decisions            |
+| Permission prompts: deny                   | yes     | yes         | n/a     | a deny with `interrupt`; `decline` or `cancel`                           |
+| Permission prompts: deny with a reason     | yes     | yes         | n/a     | the reason as the next prompt; a steer or a new turn                     |
+| Permissions requests                       | n/a     | yes         | n/a     | `serverRequest`: the permissions for the turn or the session             |
+| Network approvals                          | n/a     | not checked | n/a     | `serverRequest`: `networkApprovalContext`                                |
+| Plan approvals                             | yes     | yes         | n/a     | `askOf`: `ExitPlanMode`; `askPlan` in `codex.ts`                         |
+| MCP forms                                  | yes     | yes         | n/a     | `onElicitation`; the elicitation request; `src/runner/mcp-form.ts`       |
+| Extension dialogs                          | n/a     | n/a         | yes     | `onDialog`: `select`, `confirm`, `input`, `editor`                       |
+| A dialog with a timeout                    | n/a     | n/a         | yes     | `onDialog`: the request's `endsAt`                                       |
+| Requests of a sub-agent's thread           | n/a     | no          | n/a     | `onMessage` in `codex.ts` declines them with a note                      |
+| A request of an unknown kind               | n/a     | yes         | n/a     | `decline` in `codex.ts`: an error to Codex and a note                    |
+| A request survives a dashboard restart     | yes     | yes         | yes     | the record's `requests`                                                  |
 
-### Conversation page
+- Every request shows in the agent panel's question form (`src/page/question-form.ts`), on the overview and on the conversation page. A request that comes while Robert types in the prompt box takes the focus, so the form's keys apply at once. Elsewhere the focus stays where it is.
+- Choice questions: Claude's `AskUserQuestion`, with several picks and previews. Codex's `request_user_input`, with options, "Other", and a text. Pi's questionnaire extension asks one `select` per question, and its "Type something." row with an `input`, only with the change in `docs/runtime/S5.3/`. Until Robert deploys that change, the tool answers "UI not available" in a runner's agent.
+- "Chat about this": Claude ends the turn without an answer. Its reply says that the question went unanswered.
+- Allow and remember: Claude's suggestions, with the destination `session`, since the others write into Robert's settings. For a command that makes a file, such as `touch`, Claude suggests the mode `acceptEdits`, and the option then names that mode. Codex names its decisions, such as `acceptWithExecpolicyAmendment`, which writes a `prefix_rule` into `$CODEX_HOME/rules/default.rules`. A file approval of Codex covers only the files of that change.
+- Deny with a reason: Claude ignores an instruction in a deny's message, so the reason goes in as the next prompt in the same turn. Codex takes no reason: after a `decline` the text steers the turn, and after a `cancel`, which ends the turn, the text starts a new one.
+- Codex asks for approvals only in a mode that asks, such as `auto`, and `gpt-6-luna` asks only when the prompt tells it to ask for `require_escalated`.
+- Plan approvals: Claude's plan comes with "Yes" and the modes to go on in. Codex has no request for it: the adapter asks at the end of a turn in plan mode with a `plan` item. "Yes" goes back to the mode from before and sends "Implement the plan."
+- MCP forms: one question per field, text, number, yes or no, or choice, each required or not. A field starts without a pick, so an optional one can stay empty. A form that only names a link becomes Accept or Decline. Claude passes the fields in the server's order, and Codex sorts them by name. In `auto`, Codex first asks whether the MCP tool may run. In `full-access`, Codex declines a form itself.
+- Dialogs of Pi's extensions: Pi does not say when a dialog goes away, so the adapter drops it when its timeout passes, when the run settles, and when the command that asked ends.
 
-| Feature                                        | Claude | Codex   | Pi  | Grok | Other | Where                                                            |
-|------------------------------------------------|--------|---------|-----|------|-------|------------------------------------------------------------------|
-| Conversation from the transcript, live         | yes    | yes     | yes | yes  | no    | `PARSERS` in `read.ts`, `src/conversation/<harness>.ts`          |
-| The reply while the harness writes it          | partial | partial | yes | no  | no    | the adapters in `src/runner/`, reply `id` of the parsers, `src/page/streamed.ts` |
-| Prompts, replies, thinking, tool calls         | yes    | yes     | yes | yes  | no    | parsers                                                          |
-| Progress notes (replies that are not final)    | yes    | yes     | no  | no   | no    | parsers                                                          |
-| Absorbed prompts                               | yes    | no      | no  | no   | no    | `claude.ts`                                                      |
-| File edits as diffs                            | yes    | yes     | yes | yes  | no    | parsers                                                          |
-| Images in prompts                              | yes    | yes     | yes | no   | no    | parsers; `imageLine` in `entries.ts` for Codex                   |
-| Images in tool results                         | yes    | yes     | yes | no   | no    | parsers                                                          |
-| Injected context (reminders, hooks, skills)    | yes    | yes     | yes | yes  | no    | parsers                                                          |
-| Built-in and shell commands as "command"       | yes    | no      | no  | no   | no    | `claude.ts`                                                      |
-| Compaction divider                             | yes    | yes     | yes | no   | no    | parsers                                                          |
-| Interruption divider                           | yes    | yes     | yes | yes  | no    | parsers                                                          |
-| Error divider                                  | yes    | no      | yes | yes  | no    | parsers                                                          |
-| Rewinds made in the terminal, as folds         | yes    | yes     | yes | no   | no    | `branchReader` and the rollout chain (`source`) in `read.ts`     |
-| Subagents: list and read                       | yes    | yes     | yes | yes  | no    | `findSubagent`, `subagentBase` in `read.ts`, `subagents.ts`      |
-| Model and effort that the transcript names     | yes    | yes     | yes | no   | no    | `FORMATS` in `src/conversation/model.ts`, `activity.ts`          |
+## Transcripts and live state
 
-- The reply while the harness writes it: the runner streams the text of the running message, and the page shows it until a reply entry of the same message arrives (`RUNTIME.org`, "The streamed reply"). The ID is Claude's message ID, the item ID of a paginated Codex rollout, and Pi's message time. A Claude agent streams only once it started with `--include-partial-messages`, which a start, a resume, a Restart, a rewind, and a switch with this code give it. A Codex thread from before 0.147 names no item, so it streams nothing, and neither does an async question. Checked live with Claude Code 2.1.329 and Codex 0.170.0, and with Pi 1.5.2's recorded RPC lines.
-- Progress notes: Claude's text before a tool call, and Codex's commentary.
-- Absorbed prompts: Claude records a prompt that it got during its turn with a tool result, and kept working.
-- Images in prompts: Codex keeps a prompt's images in the line before the prompt, and that line often passes the 1 MB cut. The page then loads it on a click.
-- Built-in commands: Claude records the commands it runs itself, such as `/fork`, and the shell commands typed after `!`. The page's "sent" marks match them (`src/page/sent.ts`).
-- Dividers: Codex's legacy `thread_rolled_back` shows as "Rolled back", and Pi's `branch_summary` as "Branch summary".
-- Rewinds: Claude by a `parentUuid` that jumps back, or a new prompt 1 on the old chain. Codex by the rollout chain of `history_base`. Pi by its tree of `id` and `parentId`, and the summaries follow its active branch (`activeBranch` in `pi.ts`).
-- Subagents: Claude's `subagents/` files, two levels deep, with forks. Codex's child threads, Pi's child sessions of the `pi-subagents` extension, and Grok's child sessions. The page links a subagent to the call that started it by tool name (`src/page/conversation.ts`): `Agent` and `Task`, `spawn_agent`, and `spawn_subagent`.
+| Feature                                     | Claude | Codex | Pi      | Where                                                                 |
+|---------------------------------------------|--------|-------|---------|-----------------------------------------------------------------------|
+| Status from the record                      | yes    | yes   | yes     | `src/server/records.ts`                                               |
+| Transcript lookup from the conversation     | yes    | yes   | yes     | `configFolder`, `findTranscript` in `src/conversation/read.ts`        |
+| Last activity                               | yes    | yes   | yes     | `readTranscript` in `src/ai/transcript.ts`, `src/server/activity.ts`  |
+| How full the context is                     | yes    | yes   | yes     | the record's `context`                                                |
+| AI summary of the agent                     | yes    | yes   | yes     | `summaryItems` in `read.ts`                                           |
+| Task list and its progress                  | partial | no   | no      | `src/conversation/tasks.ts`, `readTasks` in `read.ts`                 |
+| Background tasks and their output           | yes    | no    | no      | `tasks.ts`, `readTaskOutput` in `read.ts`, `src/server/conversation.ts` |
+| Background tasks in the record, which `ama agent wait` waits for | yes | not checked | n/a | `background_tasks_changed` in `src/runner/claude.ts`, `wait` in `src/runner/commands.ts` |
 
-### Actions
+- Transcript lookup: the record's conversation names the profile's config folder, and every reader of the harness's files takes it from there: the lookup, the closed list's check, the edit's copy, the resume list, the prompt search, and `ama agent read`. Claude names a session UUID, Codex a thread ID, and Pi the file's path. The palette's "Resume a session by its ID" also finds a Pi file by the ID at the end of its name.
+- Task list: Claude 2.1.327 offers its task tools to a Claude 5 model only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the profile's environment, in the SDK as in the terminal. Without it, no task list comes up (E3, S7.4).
+- Background tasks: Claude's `Bash` with `run_in_background` and its `Monitor` watches, until a `<task-notification>` or `TaskStop` ends them, or a monitor's timeout passes. The page shows each one's output from the file that Claude keeps under its temp folder, `/tmp/claude-<uid>`. Claude also names its live background tasks to the runner after each change, and the record lists them under `background`, so an idle agent with tasks there is not done. Codex may run background terminals, but nobody checked whether their end starts a turn.
+- AI summary: the excerpt reads only the message lines of Codex and Grok (`MESSAGE_LINES` in `codex.ts` and `grok.ts`). An agent without a transcript gets no summary.
+- Grok: the readers read a closed Grok agent's `updates.jsonl` in its session folder under `~/.grok/sessions/`, for its conversation page and its summary. No runner runs Grok.
 
-| Feature                                        | Claude | Codex   | Pi          | Grok        | Other       | Where                                                         |
-|------------------------------------------------|--------|---------|-------------|-------------|-------------|---------------------------------------------------------------|
-| Send a prompt                                  | yes    | yes     | yes         | no          | no          | `src/server/prompt.ts`, `src/server/requests.ts`              |
-| Images in a prompt                             | yes    | yes     | partial     | no          | no          | `prompt.ts`                                                   |
-| Other files in a prompt                        | yes    | yes     | yes         | no          | no          | `prompt.ts`                                                   |
-| Complete commands in the prompt box            | yes    | yes     | yes         | no          | no          | `src/server/programs.ts`, `src/page/completion.ts`            |
-| Complete files after `@` in the prompt box     | yes    | yes     | yes         | no          | no          | `listFiles` in `src/server/files.ts`, `completion.ts`         |
-| Switch the model and effort                    | yes    | yes     | yes         | no          | no          | `programs.ts`, `src/server/models.ts`                         |
-| Resume another conversation                    | yes    | yes     | no          | no          | no          | `src/server/sessions.ts`, `src/page/resume.ts`                |
-| Fork (`F`)                                     | yes    | yes     | not checked | no          | no          | `forkRunner` in `src/server/resume.ts`, `src/page/fork-dialog.ts` |
-| Stop a turn                                    | yes    | yes     | yes         | no          | no          | `src/server/requests.ts`                                      |
-| Rewind to a prompt                             | yes    | yes     | yes         | no          | no          | `requests.ts`                                                 |
-| Restore files on a rewind                      | yes    | n/a     | n/a         | no          | no          | `requests.ts`                                                 |
-| Edit a prompt or a reply (`e`)                 | yes    | yes     | yes         | no          | no          | `src/conversation/edited-copy.ts`, `src/server/requests.ts`, `EDITS` in `edited-copy.ts` and in `src/page/conversation.ts` |
-| Answer a choice question in the form           | yes    | yes     | yes         | no          | no          | `TOOLS` in `src/conversation/question.ts` |
-| "Chat about this" in the question form         | yes    | n/a     | n/a         | n/a         | n/a         | `offersChat` in `src/conversation/question.ts` |
-| Plan approval as a card of its own             | no     | no      | n/a         | no          | no          | planned in `docs/questions.org`                               |
-| Recommended reply (`C-c C-r`)                  | yes    | yes     | yes         | no          | no          | `src/server/reply.ts`                                         |
-| Prompt search (`M-r`) finds its prompts        | yes    | yes     | yes         | yes         | no          | `src/conversation/history.ts`                                 |
-| Start a new agent                              | yes    | yes     | yes         | no          | no          | `profiles` in `src/server/config.ts`, `src/server/start.ts`, the Start dialog in `src/page/index.html` |
-| Model and effort of a new agent                | yes    | yes     | yes         | no          | no          | `agent-models` in `config.ts`, `src/server/start.ts`          |
-| A fork or a resumed closed agent keeps its model and effort | yes | yes | not checked | no     | no          | `src/server/resume.ts` |
-| Close                                          | yes    | yes     | yes         | no          | no          | `src/server/requests.ts`                                      |
-| Close and clean up                             | yes    | not checked | not checked | no          | no          | `src/server/requests.ts`, `src/server/cleanup.ts` |
-| Resume command of a closed agent               | yes    | yes     | yes         | yes         | no          | `RESUME_ARGS` in `src/server/closed.ts`                       |
-| Read a closed agent's conversation             | yes    | yes     | yes         | yes         | no          | `closed.ts`, `deletedTranscripts`                             |
+## Conversation page
 
-- File completion: the server lists the files of the agent's working directory, or of the absolute folder that an `@/…` word names, the same way for every harness. Claude reads an `@path` or `@"path"` mention in a prompt as the file (`G3r` in Claude Code 2.1.322's bundle). Codex and Pi get the mention as text, and their models read the file with their tools. Pi's own `@` puts in the same text.
-- Completion: the server asks the agent's program for its commands. Claude answers its SDK `initialize`, Codex's `app-server` its `skills/list`, which the prompt takes after `$`, and Pi's RPC mode its `get_commands`. A table per program in `programs.ts` adds the built-in commands that the answers leave out.
-- Model switch: Claude saves the switch as its default for new sessions. Codex lists only the models that are not hidden. Pi takes only the models of `enabledModels` in its `settings.json`, when that names any.
-- Resume: sending `/resume` alone, or `R`, lists the conversations of the agent's folder in the palette, and a pick switches the agent to it. The server reads Claude's list from `~/.claude/projects/<folder name>/`, and asks Codex's `app-server` for `thread/list`. Pi has a `/resume` too, which the panel sends to Pi as typed.
-- Edit: the server writes a copy of the transcript under a new session ID with the changed text, and the agent switches to it. Claude's copy sits next to the file, with the file history of its session. Codex's is one flat rollout of the whole chain under today's folder, with the chain's thread IDs replaced, and both lines of the message change: the `item_completed` line that the screen shows and the `response_item` line of the model's context. Pi's sits next to the file, with a new header, and loses the changed text block's signature. A text changes only where the line holds it as the page shows it. See `docs/edit-block.org`.
-- Choice questions: Claude's `AskUserQuestion`, with multi-select and previews. Codex's `request_user_input`, and its `request_user_input_async`, which does not wait and often has no options: the form then shows a text field alone. Pi's `questionnaire` extension. The overview's row shows the question too. See `docs/questions.org`.
-- Close and clean up: the server queues `/cleanup` as a prompt for every harness, which runs Claude's skill. Codex takes a skill after `$`, and Pi as `/skill:<name>`, so the cleanup may not run there.
-- Prompt search: the search lists the prompts of every harness for any agent, from the records on the agent's machine. Claude and Codex write each prompt to their `history.jsonl`. Claude names the folder there, and keeps a long paste's text in the line or in `paste-cache/`, which it empties of old pastes. Codex names the thread, whose rollout names the folder. Pi and Grok keep no such file, so the search greps the user messages out of their session files and reads them with their parsers. Pi names the folder in a session file's first line, and Grok in its session folder's name. The search reads the default folders, as the transcript lookup does. A runner's agent writes no history file, so the search greps the prompt lines out of the transcripts of the machine's runner agents, open and closed, in their config folders.
-- Model of a new agent: `config.yaml`'s `agent-models` names a model and an effort for each of `claude`, `codex`, and `pi`.
+| Feature                                        | Claude | Codex | Pi  | Where                                                            |
+|------------------------------------------------|--------|-------|-----|------------------------------------------------------------------|
+| Conversation from the transcript, live         | yes    | yes   | yes | `PARSERS` in `read.ts`, `src/conversation/<harness>.ts`          |
+| The reply while the harness writes it          | partial | partial | yes | the adapters in `src/runner/`, the reply `id` of the parsers, `src/page/streamed.ts` |
+| Prompts, replies, thinking, tool calls         | yes    | yes   | yes | parsers                                                          |
+| Progress notes (replies that are not final)    | yes    | yes   | no  | parsers                                                          |
+| Absorbed prompts                               | yes    | no    | no  | `claude.ts`                                                      |
+| File edits as diffs                            | yes    | yes   | yes | parsers                                                          |
+| Images in prompts and tool results             | yes    | yes   | yes | parsers; `imageLine` in `entries.ts` for Codex                   |
+| Injected context (reminders, hooks, skills)    | yes    | yes   | yes | parsers                                                          |
+| Compaction divider                             | yes    | yes   | yes | parsers                                                          |
+| Interruption divider                           | yes    | yes   | yes | parsers                                                          |
+| Divider of a harness that died in a turn       | yes    | yes   | yes | the closed record's `turn` and `call`                            |
+| Rewinds as folds                               | yes    | yes   | yes | `branchReader` and the rollout chain in `read.ts`                |
+| Subagents: list and read                       | yes    | yes   | yes | `findSubagent`, `subagentBase` in `read.ts`, `subagents.ts`      |
+| Model and effort                               | yes    | yes   | yes | `FORMATS` in `src/conversation/model.ts`, the record             |
+| A closed agent's conversation, read-only       | yes    | yes   | yes | `/closed/<id>`, `src/server/closed.ts`                           |
+
+- The reply while the harness writes it: the runner streams the text of the running message, and the page shows it until a reply entry of the same message arrives (`BRIEF.org`, "The streamed reply"). A Claude agent streams only once it started with `--include-partial-messages`, which a start, a resume, a Restart, a rewind, and a switch with this code give it. A Codex thread from before 0.147 names no item, so it streams nothing, and neither does an async question.
+- Rewinds: the page folds what a rewind dropped, "Rewound · 1 prompt, 1 reply". For Claude, the transcript records a rewind only with the next prompt, so until then the page keeps its own fold.
+- The "sent" marks: a prompt that the page sent shows below the entries until the transcript records it. The comparison leaves out the attachments' paths, also those in a runner agent's `files/` folder, and a prompt that leaves the queue for the box loses its mark (`src/page/sent.ts`).
+
+## Actions
+
+| Feature                                        | Claude | Codex | Pi  | Where                                                         |
+|------------------------------------------------|--------|-------|-----|---------------------------------------------------------------|
+| Start a new agent with a profile               | yes    | yes   | yes | `src/server/start.ts`, the Start dialog, `profiles` in `config.yaml` |
+| Model and effort of a new agent                | yes    | yes   | yes | `agent-models` in `config.yaml`                               |
+| Resume a session by its ID in a new agent      | yes    | yes   | not checked | `findSession` in `src/server/start.ts`, `idPaths` in `src/conversation/read.ts`, then `ama agent start --continue` |
+| Send a prompt, queue it, take it out           | yes    | yes   | yes | `src/server/requests.ts`, `src/page/agent-panel.ts`           |
+| Steer with `M-RET`                             | yes    | yes   | yes | `STEER` in `src/page/keys.ts`                                 |
+| Images and other files in a prompt             | yes    | yes   | yes | `requests.ts`, `src/view/attachments.ts`                      |
+| Complete commands in the prompt box            | yes    | yes   | yes | `claudeInfo`, `codexInfo`, `piInfo` in `src/server/programs.ts` |
+| Complete files after `@` in the prompt box     | yes    | yes   | yes | `listFiles` in `src/server/files.ts`                          |
+| Switch the model and effort (`m`)              | yes    | yes   | yes | `src/server/models.ts`, the runner's `set`                    |
+| Switch the permission mode                     | yes    | yes   | n/a | `PERMISSION_MODE` in `keys.ts`, the runner's `set`            |
+| Resume another conversation (`R`)              | yes    | yes   | no  | `src/server/sessions.ts`, `src/page/resume.ts`                |
+| Fork (`F`)                                     | yes    | yes   | yes | `forkRunner` in `src/server/resume.ts`, `src/page/fork-dialog.ts` |
+| Stop a turn                                    | yes    | yes   | yes | the runner's `interrupt`                                      |
+| Rewind to a prompt (`r`)                       | yes    | yes   | yes | the runner's `rewind`, `REWINDS` in `src/page/conversation.ts` |
+| Restore files on a rewind                      | yes    | n/a   | n/a | the Rewind dialog's "Files" choice                            |
+| Edit a prompt or a reply (`e`)                 | yes    | yes   | yes | `src/conversation/edited-copy.ts`, `src/server/requests.ts`, then `switch` |
+| Answer a request in the question form          | yes    | yes   | yes | `src/page/question-form.ts`, the runner's `answer`            |
+| Recommended reply (`C-c C-r`)                  | yes    | yes   | yes | `src/server/reply.ts`                                         |
+| Prompt search (`M-r`) finds its prompts        | yes    | yes   | yes | `src/conversation/history.ts`                                 |
+| Rename and move an agent                       | yes    | yes   | yes | `src/page/runner-actions.ts`, the runner's `set`              |
+| Mark read and unread                           | yes    | yes   | yes | the record's `readTurns`                                      |
+| Close                                          | yes    | yes   | yes | the runner's `close`                                          |
+| Close and clean up                             | yes    | not checked | not checked | `src/server/cleanup.ts`                             |
+| Restart an open agent                          | yes    | yes   | yes | `src/server/resume.ts`, `ama agent restart`                   |
+| Resume a closed agent                          | yes    | yes   | yes | `src/server/resume.ts`, `ama agent resume`                    |
+| Resume command of a closed agent               | yes    | yes   | yes | `RESUME_ARGS` in `src/server/closed.ts`                       |
+| The runner's log                               | yes    | yes   | yes | `show-log` on the Recently closed page, `ama agent log`       |
+| Forget a closed agent                          | yes    | yes   | yes | `src/server/closed.ts`, the agent's folder                    |
+
+- Complete commands: the server asks the agent's program, run with the profile's variables (`programRun`). Claude answers its SDK `initialize`, which names `/config` and `/context` too. Codex's `app-server` answers its `skills/list`, which the prompt takes after `$`, and `CODEX_COMMANDS` adds `/compact`. Pi's RPC mode answers its `get_commands`. No list holds the commands that only a terminal has.
+- Model switch: Codex lists only the models that are not hidden. Pi takes only the models of `enabledModels` in its `settings.json`. A fork and a resume go on with the model and effort of the conversation.
+- Resume another conversation: Claude's list comes from its files in the profile's config folder, and Codex's from `codex app-server`'s `thread/list`. The list marks a conversation that another open agent holds, and a pick of it fails with that agent's name. Pi has no list: the runner's switch works for Pi, and the edit uses it.
+- Edit: the server writes a copy of the transcript under a new conversation, and the runner's `switch` moves the agent onto it. `src/conversation/edited-copy.ts` holds the details of each format.
+- Close and clean up: the server queues `/cleanup` as a prompt, which runs Claude's skill. Codex takes a skill after `$`, and Pi as `/skill:<name>`, so the cleanup may not run there.
+- Rename and move: only an open agent. A workspace's rename writes only its own file, so the closed list takes the workspace's name from the workspace that the machine has, and the record's name only for a workspace that is gone.
 
 ### Small differences
 
-- The overview and the CLI show the agent kind next to the pane ID only when it is not `claude`, since nearly every agent on storm is Claude (`src/page/main.ts`, `src/cli.ts`). The Close dialog names the agent for the same reason (`src/page/close-dialog.ts`).
+- The CLI shows the agent kind next to the agent's ID only when it is not `claude`, since nearly every agent on storm is Claude (`src/cli.ts`). The Close dialog names the agent by its work line for the same reason (`src/page/close-dialog.ts`).
 - The question form names each harness by its display name (`AGENT_NAMES` in `src/page/question-form.ts`).
-- The session line shows a Pi session by the ID at the end of its file name (`shortSession` in `src/view/view.ts`), and its copy button says "Copy session file".
-- Codex writes links to local files. The page shows a link that is not a web link as text and offers it to `o` (`src/page/markdown.ts`), and `src/conversation/files.ts` strips its `file://`.
+- The session line shows a Pi session by the ID at the end of its file name (`shortSession` in `src/view/view.ts`).
+- The runner's log keeps Codex's colored stderr with its ANSI escape codes. `ama agent log` prints it without them, so the pages show plain text.
 
 ## Harnesses that the dashboard runs itself
 
 These calls use a harness as a tool on the dashboard's machine. They are not support for an agent's harness.
 
-| Use                                        | Claude | Codex | Pi  | Grok | Where                                                                |
-|--------------------------------------------|--------|-------|-----|------|----------------------------------------------------------------------|
-| Summaries of agents and workspaces         | no     | yes   | no  | no   | `summarizeAgent`, `summarizeWorkspace` in `src/ai/summary.ts`        |
-| Check whether a cleanup is done            | no     | yes   | no  | no   | `classifyCleanup` in `summary.ts`, `src/server/cleanup.ts`           |
-| Recommended reply                          | yes    | yes   | yes | no   | `writeReply` in `src/ai/reply.ts`                                    |
-| Ask an agent's program for its models and commands | yes | yes | yes | no | `PROBES` in `src/server/programs.ts`                                 |
-| List the conversations to resume           | no     | yes   | no  | no   | `listCodex` in `src/server/sessions.ts`                              |
+| Use                                                | Claude | Codex | Pi  | Where                                                         |
+|----------------------------------------------------|--------|-------|-----|---------------------------------------------------------------|
+| Summaries of agents and workspaces                 | no     | yes   | no  | `summarizeAgent`, `summarizeWorkspace` in `src/ai/summary.ts` |
+| Check whether a cleanup is done                    | no     | yes   | no  | `classifyCleanup` in `summary.ts`, `src/server/cleanup.ts`    |
+| Recommended reply                                  | yes    | yes   | yes | `writeReply` in `src/ai/reply.ts`                             |
+| Ask an agent's program for its models and commands | yes    | yes   | yes | `src/server/programs.ts`                                      |
+| List the conversations to resume                   | no     | yes   | no  | `listCodex` in `src/server/sessions.ts`                       |
 
 - Summaries and cleanup checks: `summaries.provider` in `config.yaml` is `codex` or `none`.
-- Recommended reply: `config.yaml`'s reply section picks the harness. Claude with Haiku is the default. Only Codex takes the fast mode.
-- Program asks: they run on the agent's machine, here or over SSH, and send no prompt, so no request reaches a model. So does `codex app-server` for the resume list. Claude's list needs no program: the server reads its files.
-- Each run leaves out the user's hooks, MCP servers, and `HERDR_*` variables, with each harness's own flags: Claude's `--strict-mcp-config` and more, Codex's `--ignore-user-config` and its features turned off, and Pi's `--no-extensions` and more.
+- Program asks run on the agent's machine, here or over SSH, with the agent's profile, and send no prompt.
+
+## Outside this repo
+
+- Pi's questionnaire: Robert's installed extension refuses every mode but the terminal. The change in `docs/runtime/S5.3/` makes it ask through Pi's dialogs, which the runner turns into requests. It is not deployed yet.
+- The `claude` and `codex` on storm's PATH are wrappers that log in through a proxy. A profile's config folder needs no credentials there.
 
 ## Add a harness
 
 The rows above are the features that a new harness can get. Add them in this order, since the later ones build on the earlier ones:
 
-1. Add the transcript lookup to `idPaths` and `findTranscript` in `src/conversation/read.ts`. Write a parser `src/conversation/<harness>.ts` with fixtures, and add it to `PARSERS`. Give it `usage` items for the context. This brings the conversation page, last activity, the summaries' excerpt, and the closed agent's page.
-2. Add the resume arguments to `RESUME_ARGS` in `src/server/closed.ts`.
-3. Add the subagents: `findSubagent` and `subagentBase` in `read.ts`, and a format in `src/conversation/subagents.ts`.
-4. Add the model and effort lines to `FORMATS` in `src/conversation/model.ts`.
-5. Add an ask to `PROBES` in `src/server/programs.ts`. That adds the harness to the `Program` type. Add the harness to `REWINDS` in `src/page/conversation.ts` by hand.
-6. Add the question tool to `TOOLS` in `src/conversation/question.ts`, and its name to `AGENT_NAMES` in `src/page/question-form.ts`.
-7. Check each feature live, in a scratch folder, as `AGENTS.md` describes. Then add the harness's column to this file and its row to "Versions last checked".
+1. An adapter in `src/runner/<harness>.ts` behind `src/runner/adapter.ts`: start, the conversation in the record, activity, prompt, stop, and close. Record its protocol lines in `src/runner/fixtures/<harness>/`, and replay them in its tests.
+2. A transcript parser in `src/conversation/<harness>.ts`, and its place in `PARSERS` in `read.ts`. Then the conversation page, the summaries, and the prompt search work.
+3. A default profile in `src/runner/profiles.ts`, and its button in the Start dialog.
+4. Requests, model and effort, permission modes, rewind, fork, and switch, each in the adapter, each with a fixture.
+5. The resume command in `RESUME_ARGS` in `src/server/closed.ts`, and the program's ask in `src/server/programs.ts`.
+6. A live pass of each row, as in `docs/runtime/live-pass.org`, and a column in this file.

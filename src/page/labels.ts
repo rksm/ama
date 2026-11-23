@@ -12,12 +12,6 @@ import { closePalette, openPalette, type PaletteEntry } from "./palette.ts";
 
 const FROM_AI = "from the AI";
 
-/** Both pages have a notice for errors. */
-function notice(text: string): void {
-  const node = document.getElementById("notice");
-  if (node) node.textContent = text;
-}
-
 /** The picker's requests, in the order of the changes. */
 let requests: Promise<void> = Promise.resolve();
 
@@ -33,8 +27,10 @@ function typedLabel(typed: string): { name: string; error: string | null } {
  * workspace has first, then the others `inUse`. The list keeps this order
  * while the picker is open, so a label stays in its place when it turns on
  * or off. A typed name that is no label yet adds the entry that makes it.
+ * A failure shows in `notice`, the calling page's.
  */
 export function editLabels(
+  notice: (text: string) => void,
   row: Row,
   workspace: readonly Row[] | null,
   inUse: readonly string[],
@@ -126,9 +122,11 @@ export function editLabels(
 
 /**
  * Asks for one of the labels `inUse` and for its new name, and renames it
- * on every agent and workspace. `renamed` runs after the server did it.
+ * on every agent and workspace. `renamed` runs after the server did it. A
+ * failure shows in `notice`.
  */
 export function renameLabel(
+  notice: (text: string) => void,
   inUse: readonly string[],
   renamed: (from: string, to: string) => void,
 ): void {
@@ -142,7 +140,7 @@ export function renameLabel(
         run: () => {
           if (error) echo(error);
           else
-            void changeEverywhere("rename", { from, to }, () =>
+            void changeEverywhere(notice, "rename", { from, to }, () =>
               renamed(from, to),
             );
         },
@@ -155,9 +153,10 @@ export function renameLabel(
 /**
  * Asks for one of the labels `inUse`, and once more whether to remove it,
  * and takes it off every agent and workspace. `removed` runs after the
- * server did it.
+ * server did it. A failure shows in `notice`.
  */
 export function removeLabel(
+  notice: (text: string) => void,
   inUse: readonly string[],
   removed: (label: string) => void,
 ): void {
@@ -167,7 +166,9 @@ export function removeLabel(
       {
         label: `Remove ${label} from every agent and workspace`,
         run: () =>
-          void changeEverywhere("remove", { label }, () => removed(label)),
+          void changeEverywhere(notice, "remove", { label }, () =>
+            removed(label),
+          ),
       },
     ];
     openPalette(entries, `Remove the label ${label}?`);
@@ -188,6 +189,7 @@ function pickLabel(
 }
 
 async function changeEverywhere(
+  notice: (text: string) => void,
   action: "rename" | "remove",
   body: object,
   done: () => void,

@@ -3,11 +3,11 @@
 
 * About this note
 
-The prompt box of the dashboard expands snippets, as yasnippet does in Emacs. This note says how to write a snippet and how to use it. =BRIEF.org=, section "Snippets", holds the full rules.
+The prompt box and the block editor of the dashboard expand snippets, as yasnippet does in Emacs. This note says how to write a snippet and how to use it. =BRIEF.org=, section "Snippets", holds the full rules.
 
 * Write a snippet
 
-A snippet is one file in =~/.config/herdr-dashboard/snippets/=, the folder next to =config.yaml=. Create the folder when it does not exist yet. The server picks up a new or changed file within a second, without a restart.
+A snippet is one file in =~/.config/all-my-agents/snippets/=, the folder next to =config.yaml=. Create the folder when it does not exist yet. The server picks up a new or changed file within a second, without a restart.
 
 The command ~new-snippet~, from =M-x=, does this for you. It asks for a name, creates the folder and the file, and opens the file in the server's =$EDITOR=. The text of the prompt box becomes the body, so you can turn a prompt that you wrote into a snippet. Add a key, put in fields, and save.
 
@@ -93,7 +93,7 @@ A key that starts with =/=, =$=, or =@= competes with the completion of commands
 
 * Limits
 
-- Snippets work in the prompt box only, on the overview and the conversation page.
-- A touch screen has no way to insert one.
+- Snippets work in the prompt box, on the overview and the conversation page, and in the conversation page's block editor.
+- A touch screen has no =TAB= key, so there only ~insert-snippet~ in the palette inserts one.
 - The fields always use =TAB=, =S-TAB=, =ESC=, and =C-g=. =config.yaml= cannot rebind these keys.
 - A page reload keeps the text and drops the fields.

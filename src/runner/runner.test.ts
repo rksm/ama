@@ -115,6 +115,7 @@ type Reply = {
   error?: string;
   record?: AgentRecord;
   prompt?: QueuedPrompt;
+  queued?: { id: string; rev: number };
   prompts?: QueuedPrompt[];
   result?: unknown;
 };
@@ -612,9 +613,11 @@ test("SIGTERM closes with shutdown while systemd stops, else with signal", async
 test("a resume reopens the record on the same conversation", async () => {
   const { agent, runner, record } = await idleAgent();
   await call(agent, { type: "prompt", text: "hi" });
-  await until(agent, (r) => r.turns === 1);
+  const done = await until(agent, (r) => r.turns === 1);
   await call(agent, { type: "close" });
   await runner.done;
+  // The agent did nothing, so its close counts as no change.
+  expect((await readRecord(agent.dir))?.seq).toBe(done.seq);
   // As if an older runner had written it.
   const file = join(agent.dir, "agent.json");
   const closed = JSON.parse(await readFile(file, "utf8"));
@@ -628,6 +631,10 @@ test("a resume reopens the record on the same conversation", async () => {
   expect(reopened.proto).toBe(PROTO);
   expect(reopened.conversation).toEqual(record.conversation);
   expect(reopened.turns).toBe(1);
+  // Neither does its resume, but its next turn does.
+  expect(reopened.seq).toBe(done.seq);
+  await call(agent, { type: "prompt", text: "hi" });
+  expect((await until(agent, (r) => r.turns === 2)).seq).toBe(done.seq + 2);
   expect(reopened.createdAt).toBe(record.createdAt);
   expect(reopened.run?.startedAt).toBeGreaterThanOrEqual(
     record.run?.startedAt ?? 0,
@@ -636,6 +643,38 @@ test("a resume reopens the record on the same conversation", async () => {
   expect(log).toContain("resumes the agent");
   resumed.terminate();
   await resumed.done;
+});
+
+test("a close that cuts a turn counts once, and so does the resume of a runner that died in one", async () => {
+  const { agent, runner } = await idleAgent();
+  await call(agent, { type: "prompt", text: "work 20000" });
+  const working = await until(agent, (r) => r.activity === "working");
+  await call(agent, { type: "close" });
+  await runner.done;
+  expect((await readRecord(agent.dir))?.seq).toBe(working.seq + 1);
+  // The resume after that close counts nothing.
+  const resumed = await run(agent);
+  const reopened = await until(
+    agent,
+    (r) => r.activity === "idle" && r.closed === null,
+  );
+  expect(reopened.seq).toBe(working.seq + 1);
+  resumed.terminate();
+  await resumed.done;
+
+  // A runner that died in a turn wrote no close, so its resume counts.
+  const file = join(agent.dir, "agent.json");
+  const last = JSON.parse(await readFile(file, "utf8"));
+  expect(last.seq).toBe(working.seq + 1);
+  await writeFile(
+    file,
+    JSON.stringify({ ...last, activity: "working", closed: null }),
+  );
+  const again = await run(agent);
+  const back = await until(agent, (r) => r.activity === "idle");
+  expect(back.seq).toBe(last.seq + 1);
+  again.terminate();
+  await again.done;
 });
 
 test("a fork starts a new conversation, also while the old one runs", async () => {
@@ -687,8 +726,19 @@ test("queued prompts run one per turn, in order, and a steer joins the turn", as
 
 test("dequeue takes a prompt out of the queue", async () => {
   const { agent } = await idleAgent();
-  await call(agent, { type: "prompt", text: "work 300" });
-  await call(agent, { type: "prompt", id: "q1", text: "hi" });
+  expect(await call(agent, { type: "prompt", text: "work 300" })).toEqual({
+    ok: true,
+  });
+  // A prompt that waits in the queue answers its ID there, and the write
+  // of the record from which on the queue holds it.
+  const queued = await call(agent, { type: "prompt", id: "q1", text: "hi" });
+  expect(queued).toEqual({
+    ok: true,
+    queued: { id: "q1", rev: expect.any(Number) },
+  });
+  const { record } = await call(agent, { type: "get" });
+  expect(record?.queue.map((p) => p.id)).toEqual(["q1"]);
+  expect(record?.rev).toBeGreaterThanOrEqual(queued.queued?.rev ?? Infinity);
   expect(await call(agent, { type: "dequeue", prompt: "q1" })).toEqual({
     ok: true,
     prompt: { id: "q1", text: "hi", images: [], held: false },
@@ -998,7 +1048,10 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
   await call(agent, long);
   await until(agent, (r) => r.activity === "working" && r.queue.length === 0);
   const queued = prompt("p3", "hi");
-  expect(await call(agent, queued)).toEqual({ ok: true });
+  expect(await call(agent, queued)).toEqual({
+    ok: true,
+    queued: { id: "p3", rev: expect.any(Number) },
+  });
   await kill(agent, runner);
   runner = await runProcess(agent);
   const held = { id: "p3", text: "hi", images: [], held: true };
@@ -1008,9 +1061,13 @@ test("a runner that dies loses no accepted prompt and runs none twice", async ()
     turns: 1,
     queue: [held],
   });
-  for (const request of [first, long, queued]) {
+  for (const request of [first, long]) {
     expect(await call(agent, request)).toEqual({ ok: true });
   }
+  expect(await call(agent, queued)).toEqual({
+    ok: true,
+    queued: { id: "p3", rev: expect.any(Number) },
+  });
   expect((await nextTurnIsOurs(agent, 1)).queue).toEqual([held]);
 
   // Killed after the harness took the prompt: the repeat runs nothing.

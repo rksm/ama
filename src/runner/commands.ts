@@ -1,7 +1,7 @@
 // The machine commands: `ama agent …` and `ama workspace …`. They act on this
 // machine's session folder and on the runners' sockets, and need no
 // dashboard server. The dashboard runs them here, and over SSH on another
-// machine, and agents and skills run them too. RUNTIME.org, "The machine
+// machine, and agents and skills run them too. BRIEF.org, "The machine
 // commands", is the spec. A record that they print has no values of the
 // profile's environment.
 

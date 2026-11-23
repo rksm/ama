@@ -1,65 +1,70 @@
-/* The page of recently closed agents. style.css holds the colors, themes, table, tags, buttons, and the chrome it shares with the overview.
-   The import puts it first, so the rules here win over it. */
+/* The page of recently closed agents. style.css holds the colors, the
+   themes, the table, the tags, the buttons, and the chrome that it shares
+   with the overview. The import puts it first. @scope keeps the rules here
+   inside the page's root, and makes them win over style.css's at the same
+   specificity. */
 @import "./style.css";
 
-/* The table spans the width, as the overview's does. */
-.top + main {
-  padding-top: 12px;
-}
-.top + main .sub {
-  margin-inline: 2ch;
-}
-.mode-line h1 {
-  margin: 0;
-}
+@scope (.recently-closed) {
+  /* The table spans the width, as the overview's does. */
+  .top + main {
+    padding-top: 12px;
+  }
+  .top + main .sub {
+    margin-inline: 2ch;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
 
-/* The column names stick only on the overview, which keeps them under its chrome (main.ts). */
-#closed th {
-  position: static;
-}
-/* When and how an agent closed: a close reason wraps under the time. */
-#closed td.closed {
-  width: 24ch;
-  min-width: 16ch;
-}
-#closed td.actions {
-  width: 1%;
-  white-space: nowrap;
-}
-/* Where the agents are cards, each cell takes the card's width. */
-@media (max-width: 1050px) {
-  #closed :is(td.closed, td.pane) {
-    width: auto;
-    min-width: 0;
+  /* The column names stick only on the overview, which keeps them under its chrome (main.ts). */
+  #closed th {
+    position: static;
   }
-}
+  /* When and how an agent closed: a close reason wraps under the time. */
+  #closed td.closed {
+    width: 24ch;
+    min-width: 16ch;
+  }
+  #closed td.actions {
+    width: 1%;
+    white-space: nowrap;
+  }
+  /* Where the agents are cards, each cell takes the card's width. */
+  @container (max-width: 1050px) {
+    #closed :is(td.closed, td.pane) {
+      width: auto;
+      min-width: 0;
+    }
+  }
 
-/* A day's header row. */
-tr.day td {
-  background: var(--hdr);
-  font-weight: 600;
-}
-/* The smaller lines under a cell's first line, such as the tab, the session, and the cwd. */
-.detail {
-  display: block;
-  color: var(--dim);
-  font: 13px / 1.5 var(--mono);
-  overflow-wrap: anywhere;
-}
-footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-/* On a phone, the search takes the chip line, and the commands go under it. */
-@media (max-width: 480px) {
-  .chip-line {
-    flex-wrap: wrap;
+  /* A day's header row. */
+  tr.day td {
+    background: var(--hdr);
+    font-weight: 600;
   }
-  .chip-line .filter-text {
-    flex: 1 1 100%;
+  /* The smaller lines under a cell's first line, such as the tab, the session, and the cwd. */
+  .detail {
+    display: block;
+    color: var(--dim);
+    font: 13px / 1.5 var(--mono);
+    overflow-wrap: anywhere;
   }
-  .chip-line .tools {
-    margin-left: auto;
+  footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  /* On a phone, the search takes the chip line, and the commands go under it. */
+  @container (max-width: 480px) {
+    .chip-line {
+      flex-wrap: wrap;
+    }
+    .chip-line .filter-text {
+      flex: 1 1 100%;
+    }
+    .chip-line .tools {
+      margin-left: auto;
+    }
   }
 }

@@ -1,5 +1,5 @@
 // Key check of the pages across a restart of the server and across new code
-// (LIVE.org, phases L2 and L3). Run it with `just keys`.
+// (docs/live/steps.org, phases L2 and L3). Run it with `just keys`.
 //
 // The dashboard runs as a process of its own (test/live-server.ts), from a
 // copy of src/ and test/ in the session's temp dir, in production mode as
@@ -25,11 +25,15 @@ import { record } from "../src/server/fixtures/record.ts";
 import { agentOf } from "../src/server/records.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
+  cdp,
   isOpen,
   js,
   load,
   press,
+  rootIn,
+  SCROLLER,
   selected,
+  splitWindow,
   startChrome,
   stopChrome,
   type,
@@ -128,14 +132,18 @@ async function restart(change?: () => void, downMs = 0): Promise<void> {
   await startServer();
 }
 
-const versions = new Map<string, number>();
-/** Changes a page's script: it sets codeVersion to the next number, which it returns. */
+/** The number of the newest change of a page's script, across all scripts. */
+let lastVersion = 0;
+/**
+ * Changes a page's script: it sets codeVersion to the next number, which it
+ * returns. The frame's bundle holds several changed scripts, so the newest
+ * change wins in any order of their modules.
+ */
 function changeScript(file: string): number {
-  const version = (versions.get(file) ?? 0) + 1;
-  versions.set(file, version);
+  const version = ++lastVersion;
   appendFileSync(
     join(COPY, "src", "page", file),
-    `\n(globalThis as Record<string, unknown>).codeVersion = ${version};\n`,
+    `\n(globalThis as Record<string, unknown>).codeVersion = Math.max(Number((globalThis as Record<string, unknown>).codeVersion ?? 0), ${version});\n`,
   );
   return version;
 }
@@ -275,6 +283,35 @@ const firstShown = () =>
       .find((b) => b.getBoundingClientRect().bottom > bar)?.dataset.key;
   })()`);
 
+/** The key of the first block in the reading area of the window `id`, below its bar. */
+const firstShownIn = (id: string) =>
+  js<string | undefined>(`(() => {
+    const root = ${rootIn(id)};
+    const bar = root.querySelector("header").getBoundingClientRect().bottom;
+    return [...root.querySelectorAll(${JSON.stringify(BLOCKS)})]
+      .find((b) => b.getBoundingClientRect().bottom > bar)?.dataset.key;
+  })()`);
+/** The data-keys of the selected items in the window `id`. */
+const selectedIn = (id: string) =>
+  js<string[]>(
+    `[...${rootIn(id)}.querySelectorAll(".selected")].map((el) => el.dataset.key)`,
+  );
+const atBottomIn = (id: string) =>
+  js<boolean>(`(() => {
+    const root = ${rootIn(id)};
+    return root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+  })()`);
+/** Moves the keys to the window `id`, whose list then takes them. */
+async function activate(id: string): Promise<void> {
+  await js(
+    `document.querySelector('.window[data-window="${id}"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`,
+  );
+  await until(
+    `document.querySelector('.window[data-window="${id}"]').classList.contains("active")`,
+  );
+  await js("document.activeElement?.blur()");
+}
+
 let chatPage = "";
 let plainPage = "";
 
@@ -341,7 +378,7 @@ async function loadConversation(url: string, blocks: number): Promise<void> {
 /** Scrolls the conversation page to its top until it loaded all older pages, and counts the blocks. */
 async function loadOlder(): Promise<number> {
   await waitFor(async () => {
-    await js("scrollTo(0, 0)");
+    await js(`${SCROLLER}.scrollTop = 0`);
     return js<boolean>(
       `document.getElementById("top").textContent === "The start of the conversation."`,
     );
@@ -359,7 +396,7 @@ const isDown = () => js<boolean>(DOWN);
 test("the overview stays across a restart behind a proxy that answers 502, and says the server is down only after 3 s", async () => {
   await load(`${origin}/`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
-  await untilPageOpen("overview");
+  await untilPageOpen("frame");
   await js("window.alive = true");
   seen.length = 0;
 
@@ -368,7 +405,7 @@ test("the overview stays across a restart behind a proxy that answers 502, and s
   await Bun.sleep(1_000);
   expect(await isDown()).toBe(false);
   await startServer();
-  await untilPageOpen("overview");
+  await untilPageOpen("frame");
   expect(await isDown()).toBe(false);
 
   await stopServer();
@@ -376,7 +413,7 @@ test("the overview stays across a restart behind a proxy that answers 502, and s
   expect(await isDown()).toBe(true);
   await startServer();
   await until(`!(${DOWN})`);
-  await untilPageOpen("overview");
+  await untilPageOpen("frame");
   expect(await js<boolean>("window.alive === true")).toBe(true);
   expect(seen.filter((s) => s.startsWith("page "))).toEqual([]);
 });
@@ -387,7 +424,7 @@ test("the conversation page resumes its stream after a restart behind the proxy,
   const loaded = await loadOlder();
   await js("window.alive = true");
   await restart(undefined, 1_000);
-  await untilPageOpen("conversation");
+  await untilPageOpen("frame");
   // A fresh page would have dropped the older pages.
   await Bun.sleep(500);
   expect(await blockCount()).toBe(loaded);
@@ -467,7 +504,7 @@ test("the overview takes new code only after a pause in the typing, and keeps th
   const version = changeScript("main.ts");
   let heard = false;
   const restarted = restart()
-    .then(() => untilPageOpen("overview", true))
+    .then(() => untilPageOpen("frame", true))
     .then(() => {
       heard = true;
     });
@@ -492,63 +529,22 @@ test("the overview takes new code only after a pause in the typing, and keeps th
   );
 });
 
-test("typing in the side panel holds the page's new code back, and the panel keeps its draft and the focus", async () => {
-  await load(`${origin}/`);
-  await js(
-    `localStorage.setItem("ama-side-panel", JSON.stringify({ url: "/agents/local/plain", title: "plain", open: true, width: 500 }))`,
-  );
-  await js("location.reload()");
-  const box = `document.querySelector("iframe.side-panel")?.contentDocument?.querySelector("#dock textarea")`;
-  await until(`${box} != null`);
-  await press("C-x w s");
-  await until(
-    `document.querySelector("iframe.side-panel").contentDocument.activeElement === ${box}`,
-  );
-  // An earlier check may have changed the overview's script already.
-  const before = await codeVersion();
-  let typed = "hello";
-  await type(typed);
-  const version = changeScript("main.ts");
-  changeScript("conversation.ts");
-  let heard = false;
-  const restarted = restart()
-    .then(() => untilPageOpen("overview", true))
-    .then(() => {
-      heard = true;
-    });
-  // Typing goes on for 3 s after the page heard of the new code, longer
-  // than the pause that a reload waits for.
-  for (let after = 0; after < 12; after += heard ? 1 : 0) {
-    const char = " word"[typed.length % 5] as string;
-    await type(char);
-    typed += char;
-    await Bun.sleep(250);
-    expect(await codeVersion()).toBe(before);
-  }
-  await restarted;
-  await waitFor(async () => (await codeVersion()) === version, "the new code");
-  await until(`${box}?.value === ${JSON.stringify(typed)}`);
-  await until(
-    `document.activeElement === document.querySelector("iframe.side-panel") && document.querySelector("iframe.side-panel").contentDocument.activeElement === ${box}`,
-  );
-  await js(`localStorage.removeItem("ama-side-panel")`);
-});
-
 test("two pages of one agent keep the text that is typed in one, also while the other takes new code", async () => {
   await loadConversation(plainPage, 0);
-  // The side panel shows the same agent, so its page shares the draft.
-  await js(
-    `localStorage.setItem("ama-side-panel", JSON.stringify({ url: "/agents/local/plain", title: "plain", open: true, width: 500 }))`,
-  );
-  await js("location.reload()");
-  const frame = `document.querySelector("iframe.side-panel")`;
-  const other = `${frame}?.contentDocument?.querySelector("#dock textarea")`;
+  // A second tab shows the same agent, so its page shares the draft. The
+  // check reads that page through the window that opened it, and a popup
+  // needs a user gesture.
+  await cdp("Runtime.evaluate", {
+    expression: `window.other = window.open(${JSON.stringify(plainPage)})`,
+    userGesture: true,
+  });
+  const other = `window.other?.document.querySelector("#dock textarea")`;
   await until(`${other} != null`);
   const box = `document.querySelector("#dock textarea")`;
   await js(`${box}.focus()`);
   let typed = "hello";
   await type(typed);
-  // Only the panel's page takes new code, as the overview does not run here.
+  // Only the other tab's page takes new code: the typing holds this one back.
   const version = changeScript("conversation.ts");
   const restarted = restart();
   for (let i = 0; i < 16; i++) {
@@ -559,10 +555,10 @@ test("two pages of one agent keep the text that is typed in one, also while the 
     expect(await js<string>(`${box}.value`)).toBe(typed);
   }
   await restarted;
-  await until(`${frame}.contentWindow.codeVersion === ${version}`);
+  await until(`window.other.codeVersion === ${version}`);
   await until(`${other}?.value === ${JSON.stringify(typed)}`);
   expect(await js<string>(`${box}.value`)).toBe(typed);
-  await js(`localStorage.removeItem("ama-side-panel")`);
+  await js("window.other.close()");
 });
 
 test("the overview keeps an open palette with its typed words and its active entry across new code", async () => {
@@ -651,7 +647,7 @@ test("the conversation page keeps its older pages, its open run, the block at th
   const edited = await js<string>("document.activeElement.value");
   expect(edited).toEndWith(". More");
   const loaded = await loadOlder();
-  await js("scrollTo(0, 600)");
+  await js(`${SCROLLER}.scrollTop = 600`);
   await Bun.sleep(300);
   const top = await firstShown();
   const version = changeScript("conversation.ts");
@@ -669,21 +665,253 @@ test("the conversation page keeps its older pages, its open run, the block at th
   expect(await firstShown()).toBe(top);
 });
 
-test("the closed page keeps its older entries and its scroll position across new code", async () => {
+test("two windows on one conversation come back across new code: one follows the bottom, one stays above it, and each keeps its selection", async () => {
+  await loadConversation(chatPage, 10);
+  const other = await splitWindow();
+  await waitFor(
+    () =>
+      js<boolean>(
+        `${rootIn(other)}?.querySelectorAll(${JSON.stringify(BLOCKS)}).length >= 10`,
+      ),
+    "the blocks in the other window",
+  );
+  // Window 1 follows the bottom on the last block. Window 2 selects a block
+  // above it and scrolls up within the newest page.
+  await activate(other);
+  await press("p p p");
+  await js(`${rootIn(other)}.scrollTop -= 300`);
+  await Bun.sleep(300);
+  const selections = [await selectedIn("1"), await selectedIn(other)];
+  expect(selections[0]).not.toEqual(selections[1]);
+  expect(await atBottomIn("1")).toBe(true);
+  expect(await atBottomIn(other)).toBe(false);
+  const top = await firstShownIn(other);
+  const version = changeScript("conversation.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await waitFor(
+    async () =>
+      JSON.stringify([await selectedIn("1"), await selectedIn(other)]) ===
+      JSON.stringify(selections),
+    "the selections",
+  );
+  await Bun.sleep(300);
+  expect(await atBottomIn("1")).toBe(true);
+  expect(await firstShownIn(other)).toBe(top);
+  // Window 1 follows the bottom: a new reply scrolls into view there.
+  appendFileSync(TRANSCRIPT, reply("After the new code."));
+  await until(
+    `[...${rootIn("1")}.querySelectorAll("#entries .reply")].some((r) => r.textContent.includes("After the new code."))`,
+  );
+  await Bun.sleep(300);
+  expect(await atBottomIn("1")).toBe(true);
+  expect(
+    await js<boolean>(`${rootIn("1")}.querySelector("#new-below").hidden`),
+  ).toBe(true);
+  expect(await firstShownIn(other)).toBe(top);
+});
+
+test("the closed page keeps its older entries, and each of two windows on it its selection and scroll position, across new code", async () => {
   await load(`${origin}/closed`);
+  const rowsIn = (id: string) =>
+    js<number>(`${rootIn(id)}.querySelectorAll("#rows tr[data-key]").length`);
+  await waitFor(async () => (await rowsIn("1")) > 0, "the closed agents");
+  const first = await rowsIn("1");
+  await js(`document.getElementById("older").click()`);
+  await waitFor(async () => (await rowsIn("1")) > first, "the older entries");
+  const all = await rowsIn("1");
+  // A second window on the buffer, scrolled elsewhere. Window 1 selects the
+  // last entry, on the older page, and window 2 the first.
+  const other = await splitWindow();
+  // A window without a selection selects its first entry at the first key.
+  await activate("1");
+  await press("n End");
+  await activate(other);
+  await press("n Home");
+  const selections = [await selectedIn("1"), await selectedIn(other)];
+  expect(selections[0]).not.toEqual(selections[1]);
+  expect(selections[0]?.length).toBe(1);
+  const scrolled: number[] = [];
+  for (const [id, share] of [
+    ["1", 1],
+    [other, 0.5],
+  ] as const) {
+    const root = rootIn(id);
+    await js(`${root}.scrollTop = ${root}.scrollHeight * ${share}`);
+    scrolled.push(await js<number>(`${root}.scrollTop`));
+  }
+  expect(scrolled[0]).toBeGreaterThan(scrolled[1] ?? 0);
+  expect(scrolled[1]).toBeGreaterThan(0);
+  const version = changeScript("closed.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await waitFor(
+    async () => (await rowsIn("1")) === all && (await rowsIn(other)) === all,
+    "the older entries",
+  );
+  await until(`${rootIn("1")}.scrollTop === ${scrolled[0]}`);
+  await until(`${rootIn(other)}.scrollTop === ${scrolled[1]}`);
+  expect([await selectedIn("1"), await selectedIn(other)]).toEqual(selections);
+});
+
+test("a split layout comes back across new code, with each window's buffer and its snapshot", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  // Window 2, below, shows the Recently closed page and takes the keys.
+  await press("C-x 2");
+  const lower = `document.querySelector('.window[data-window="2"]')`;
+  await until(`${lower}?.querySelector(".buffer.overview")`);
+  await js(
+    `${lower}.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`,
+  );
+  await until(`${lower}.classList.contains("active")`);
+  // A link in its buffer, which the frame follows in the active window.
+  await js(`(() => {
+    const link = document.createElement("a");
+    link.href = "/closed";
+    ${lower}.querySelector(".buffer").append(link);
+    link.click();
+  })()`);
   const rows = () =>
-    js<number>(`document.querySelectorAll("#rows tr[data-key]").length`);
+    js<number>(`${lower}.querySelectorAll("#rows tr[data-key]").length`);
   await waitFor(async () => (await rows()) > 0, "the closed agents");
   const first = await rows();
-  await js(`document.getElementById("older").click()`);
+  await js(`${lower}.querySelector("#older").click()`);
   await waitFor(async () => (await rows()) > first, "the older entries");
   const all = await rows();
-  await js("scrollTo(0, document.body.scrollHeight)");
-  const scrolled = await js<number>("scrollY");
+  const root = `${lower}.querySelector(".buffer")`;
+  await js(`${root}.scrollTop = ${root}.scrollHeight`);
+  const scrolled = await js<number>(`${root}.scrollTop`);
   expect(scrolled).toBeGreaterThan(0);
+
   const version = changeScript("closed.ts");
   await restart();
   await waitFor(async () => (await codeVersion()) === version, "the new code");
   await waitFor(async () => (await rows()) === all, "the older entries");
-  await until(`scrollY === ${scrolled}`);
+  await until(`${root}.scrollTop === ${scrolled}`);
+  expect(await js<string>("location.pathname")).toBe("/closed");
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('.window[data-window="1"]:not(.active) > .buffer.overview') && ${lower}.classList.contains("active")`,
+    ),
+  ).toBe(true);
+});
+
+// lessismore: tabs that ran live's code at phase 1's apply. Revisit when
+// phase 2 applies. Before the frame, the Recently closed page and the
+// read-only conversations heard of new code on /api/code, a conversation on
+// its live stream, and each page saved its reload part under its own name.
+test("the streams of the pages before the frame name the frame's code and list no page, and the frame does not reload", async () => {
+  await loadConversation(chatPage, 10);
+  await untilPageOpen("frame");
+  await js("window.alive = true");
+  const pages = await backend<Pages>("/api/pages");
+  const codes = await js<string[]>(`Promise.all(
+    ["/api/code?page=closed", "/api/agents/local/chat/live"].map(
+      (path) => new Promise((done) => {
+        const source = new EventSource(path);
+        (window.oldStreams ??= []).push(source);
+        source.addEventListener("code", (e) => done(JSON.parse(e.data).script));
+        setTimeout(() => done("no code event"), 5000);
+      }),
+    ),
+  )`);
+  const frame = pages?.served?.frame?.script ?? "no code";
+  expect(codes).toEqual([frame, frame]);
+  expect((await backend<Pages>("/api/pages"))?.open.length).toBeLessThanOrEqual(
+    pages?.open.length ?? 0,
+  );
+  await js("for (const source of window.oldStreams) source.close()");
+  // A page waits 2 s without input before it reloads.
+  await Bun.sleep(3_000);
+  expect(await js<boolean>("window.alive === true")).toBe(true);
+});
+
+// lessismore: tabs that ran phase 2's code at an apply, which saved each
+// window's part under "buffers", by the window's ID. Revisit when phase 3
+// applies.
+test("the frame restores a window's reload part that phase 2's frame saved", async () => {
+  const detour = `${origin}/not-a-page`;
+  await load(detour);
+  await until(`location.href === ${JSON.stringify(detour)}`);
+  await js(`sessionStorage.setItem("ama-reload", JSON.stringify({
+    version: 1,
+    path: "/closed",
+    parts: { buffers: { 1: { count: 150, scrollY: 400 } } },
+  }))`);
+  await cdp("Page.navigate", { url: `${origin}/closed` });
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.querySelectorAll("#rows tr[data-key]").length === 150`,
+      ),
+    "the older entries",
+  );
+  await until(`${SCROLLER}.scrollTop === 400`);
+});
+
+test("after new code, a window that is not active restores its panel but takes no focus", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  const inWindow = (id: string) =>
+    `document.querySelector('.window[data-window="${id}"]')`;
+  // An agent's panel in each of two windows, and window 1 active.
+  const openPanelIn = async (id: string) => {
+    await waitFor(async () => {
+      await press("n");
+      return (
+        (
+          await js<string | undefined>(
+            `${inWindow(id)}.querySelector(".selected")?.dataset.key`,
+          )
+        )?.startsWith("agent ") ?? false
+      );
+    }, "an agent's row");
+    await press("C-RET");
+    await until(`${inWindow(id)}.querySelector("#panel").open`);
+  };
+  await openPanelIn("1");
+  // s-p leaves the prompt box, and the panel stays open.
+  await press("s-p");
+  await press("C-x 3");
+  await until(`${inWindow("2")}?.querySelector("#rows tr[data-key]")`);
+  await press("s-f");
+  await openPanelIn("2");
+  await press("s-p");
+  await press("s-b");
+  const takeNewCode = async () => {
+    const version = changeScript("main.ts");
+    await restart();
+    await waitFor(
+      async () => (await codeVersion()) === version,
+      "the new code",
+    );
+    await until(
+      `${inWindow("1")}?.querySelector("#panel")?.open && ${inWindow("2")}?.querySelector("#panel")?.open`,
+    );
+    await Bun.sleep(500);
+  };
+
+  // The focus in window 1's list, in no field.
+  await js("document.activeElement?.blur()");
+  await takeNewCode();
+  expect(
+    await js<boolean>(`${inWindow("1")}.classList.contains("active")`),
+  ).toBe(true);
+  expect(
+    await js<boolean>(`${inWindow("2")}.contains(document.activeElement)`),
+  ).toBe(false);
+
+  // The focus in window 1's prompt box.
+  await press("s-n");
+  await until(
+    `${inWindow("1")}.contains(document.activeElement) && document.activeElement.matches("textarea")`,
+  );
+  await takeNewCode();
+  await until(
+    `${inWindow("1")}.contains(document.activeElement) && document.activeElement.matches("textarea")`,
+  );
+  expect(
+    await js<boolean>(`${inWindow("1")}.classList.contains("active")`),
+  ).toBe(true);
 });

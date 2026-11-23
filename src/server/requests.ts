@@ -1,5 +1,5 @@
 // The agent routes. Each sends one request to the agent's runner through
-// its machine's client (machine.ts). RUNTIME.org, "The dashboard server"
+// its machine's client (machine.ts). BRIEF.org, "The dashboard server"
 // and "The runner's requests", is the design.
 //
 // GET close answers what the Close dialog names. A runner's agent has no
@@ -19,7 +19,8 @@
 // Rewind sends the runner's rewind with the harness's ID of the prompt at
 // the page's byte offset, which the transcript's parsers give. A working
 // agent stops its turn first, as the Rewind dialog says. The prompt's text
-// goes back to the page's prompt box, as for a rewind in a terminal.
+// goes back to the page's prompt box, and so do the prompts that the stop
+// took out of the queue, as for a stop.
 //
 // The resume list's pick and the edit's copy send switch, which continues
 // the other conversation in the same agent. A switch onto a conversation
@@ -29,7 +30,7 @@
 // Restart stops the runner, also one that hangs, and resumes the agent with
 // the current code (resume.ts). The row offers it once the runner refused a
 // request as unknown, since it is older than the dashboard, or did not
-// answer (RUNTIME.org, "Versions").
+// answer (BRIEF.org, "Versions").
 //
 // A request that changes something carries an ID and the time it was made,
 // and the runner runs it once per ID. The page makes them for a prompt and
@@ -216,6 +217,9 @@ export async function runnerRoute(
       });
     }
     case "stop":
+      // The runner answers after the harness's interrupt, which can take up
+      // to its 10 s limit, as long as Bun waits for a request without traffic.
+      server.timeout(req, 0);
       // The answer holds the prompts that the queue held, for the box.
       return call({ type: "interrupt", ...made });
     case "dequeue":
@@ -307,11 +311,11 @@ export async function runnerRoute(
       }
       // The stop and the harness's rewind can take seconds.
       server.timeout(req, 0);
-      let box: string | null = null;
+      let prompts: QueuedPrompt[] = [];
       if (record.status === "working" || record.status === "blocked") {
         const stopped = await call({ type: "interrupt" });
         if (!stopped.ok) return stopped;
-        box = boxText((await stopped.json()).prompts);
+        ({ prompts } = await stopped.json());
         await turnEnded(machine, pane);
       }
       const rewound = await call({
@@ -324,9 +328,9 @@ export async function runnerRoute(
       // when the rewind fails.
       if (!rewound.ok) {
         const { error } = await rewound.json();
-        return Response.json({ error, box }, { status: rewound.status });
+        return Response.json({ error, prompts }, { status: rewound.status });
       }
-      return Response.json({ text: prompt.text.trim(), box, files });
+      return Response.json({ text: prompt.text.trim(), prompts, files });
     }
     case "resume": {
       const id = body?.session;
@@ -527,16 +531,6 @@ function switchTo(own: Conversation, value: string): Record<string, unknown> {
     conversation: own.value,
     to: { source, agent, kind, value, configDir },
   };
-}
-
-/**
- * The text of the prompts that a stop took out of the queue, for the
- * prompt box, or null.
- * lessismore: their images stay on the machine and out of the box. Revisit
- * when a rewind of a working agent with queued images comes up.
- */
-function boxText(prompts: QueuedPrompt[]): string | null {
-  return prompts.map((p) => p.text).join("\n\n") || null;
 }
 
 /** Waits until the runner says that the agent's turn ended, for up to STOP_WAIT_MS. */

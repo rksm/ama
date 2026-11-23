@@ -9,9 +9,7 @@ import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
-import closedPage from "../page/closed.html";
-import conversationPage from "../page/conversation.html";
-import page from "../page/index.html";
+import framePage from "../page/frame.html";
 import {
   type Filters,
   findMachine,
@@ -126,9 +124,9 @@ export interface DashboardOptions {
   editor?: string;
   /**
    * The desktop's opener for config.yaml's open-links: desktop,
-   * file-opener: desktop, and block-viewer: desktop, such as ["xdg-open"],
-   * which takes the URL or the file as its last argument (see links.ts and
-   * files.ts). Tests pass a stand-in, so no browser opens. Without it, such
+   * file-opener: desktop, and conversation.block-viewer: desktop, such as
+   * ["xdg-open"], which takes the URL or the file as its last argument (see
+   * links.ts and files.ts). Tests pass a stand-in, so no browser opens. Without it, such
    * links, files, and blocks fail.
    */
   opener?: string[];
@@ -228,7 +226,7 @@ export async function startDashboard(options: DashboardOptions) {
   // then reload each page again at each pause.
   if (process.env.NODE_ENV === "production") await pages.read(server.url);
 
-  // The server's live object (LIVE.org, "Evaluation"): ama live eval hands
+  // The server's live object (BRIEF.org, "Evaluation"): ama live eval hands
   // it to the module that it evaluates (src/live/eval.ts).
   return {
     url: server.url,
@@ -393,11 +391,11 @@ export function serve(options: ServeOptions): Server<undefined> {
     // about 43 MB as base64 (prompt.ts).
     maxRequestBodySize: 48 * 1024 * 1024,
     routes: {
-      "/": page,
-      "/agents/:machine/:pane": conversationPage,
-      "/agents/:machine/:pane/subagents/:id": conversationPage,
-      "/closed": closedPage,
-      "/closed/:id": conversationPage,
+      "/": framePage,
+      "/agents/:machine/:pane": framePage,
+      "/agents/:machine/:pane/subagents/:id": framePage,
+      "/closed": framePage,
+      "/closed/:id": framePage,
       "/icon.svg": new Response(ICON, {
         headers: { "content-type": "image/svg+xml" },
       }),
@@ -410,9 +408,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/events": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         eventStream(req, server, store, pages),
+      // lessismore: tabs that ran live's code at phase 1's apply. Revisit
+      // when phase 2 applies (PageStreams.codeStream).
       "/api/code": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        pages?.stream(req, server) ??
+        pages?.codeStream(req, server) ??
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
@@ -859,7 +859,7 @@ async function renameLabel(
   return Response.json({ changed });
 }
 
-/** Sends the full state, then each change, as Server-Sent Events. */
+/** The frame's stream: the full state, then each change, as Server-Sent Events, and the code of the frame (page-streams.ts). */
 function eventStream(
   req: Request,
   server: Server<undefined>,
@@ -881,7 +881,7 @@ function eventStream(
       };
       const send = (change: Change) =>
         write(`data: ${JSON.stringify(change)}\n\n`);
-      const page = pages?.start("overview", req, write);
+      const page = pages?.start("frame", req, write);
       send({ type: "state", state: store.state() });
       send(store.configChange());
       send(store.snippetsChange());

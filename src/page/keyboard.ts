@@ -1,15 +1,18 @@
-// The keys on a page: the DOM side of keys.ts. A page calls startKeys once,
-// with its binding table, its commands, and the CSS selector of its items.
-// This module then runs what every page shares: the keydown listener with
-// its contexts, the pending prefix and C-u, the selected item and the page's
-// place (the selection and the scroll position after Back), the echo area,
-// the help (?), the palette (M-x), and cancel (C-g, ESC). It adds the echo
-// area and the help to the page, so no page holds their markup. It also
+// The keys on a page: the DOM side of keys.ts. A page registers its keys
+// with registerKeys: its root element, its binding table, its commands, and
+// the CSS selector of its items, and its place: the selection and the
+// scroll position where it starts. It gets back its selected item and its
+// table's keys. This module adds its listeners to the document once, when it loads,
+// and runs what every page shares: the keydown listener with its contexts,
+// the pending prefix and C-u, the echo area, the help (?), the palette
+// (M-x), and cancel (C-g, ESC). It adds the echo area and the help to the
+// document, so no page holds their markup. It also
 // holds openLinks, the "o" of every page, and opens web links, also on a
 // click, as config.yaml's open-links says. See BRIEF.org, "Keyboard".
 
 import type { Link } from "../ai/summary.ts";
 import { webLinks } from "../view/view.ts";
+import type { Place } from "./buffers.ts";
 import { esc, iconButton } from "./html.ts";
 import {
   type Commands,
@@ -26,6 +29,8 @@ import {
   type ShownRow,
   type Table,
   typedChar,
+  WINDOWS,
+  type WindowCommand,
   withKeys,
 } from "./keys.ts";
 import {
@@ -45,18 +50,16 @@ import {
   type Field,
   fieldsOf,
   fillFields,
+  inBuffer,
   restoreFocus,
   savedPart,
   saveOnReload,
 } from "./reload.ts";
 import {
-  focusMainWindow,
-  focusSidePanel,
-  pickSidePanelAgent,
-  startSidePanel,
-  toggleSidePanel,
-} from "./side-panel.ts";
-import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
+  savedEmacsSelection,
+  savedLinksOnDesktop,
+  savedWindmovePrompts,
+} from "./start.ts";
 
 /**
  * What a command returns when it does not apply now, such as
@@ -74,6 +77,14 @@ export type Run<T extends Table> = Record<
 export interface KeyPage<T extends Table> {
   /** The page's binding table, in keys.ts. */
   table: T;
+  /**
+   * Where the page starts once its items show: the place that the frame kept
+   * for its buffer (buffers.ts), or none for the top without a selection.
+   * placeOf reads the page's place now.
+   */
+  place?: Place;
+  /** Whether the page follows its bottom now, as a conversation can. Its place keeps it (Place.bottom). */
+  followsBottom?: () => boolean;
   /** The page's own commands. This module runs the shared ones. */
   run: Run<T>;
   /**
@@ -84,6 +95,12 @@ export interface KeyPage<T extends Table> {
   items: string;
   /** The page's panel. While the focus is in it, the "panel" bindings apply. */
   panel?: HTMLElement;
+  /**
+   * Takes the focus into the panel's prompt box while the panel shows, as
+   * a step of windmove-down from the page and of windmove-up into its
+   * window. Returns whether the panel shows.
+   */
+  focusPanel?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
@@ -105,23 +122,69 @@ echoArea.id = "echo";
 echoArea.setAttribute("role", "status");
 document.body.append(echoArea);
 let echoTimer: ReturnType<typeof setTimeout> | undefined;
+/** Ends the listener that clears the sticky text that shows when its caller's signal aborts. */
+let sticky: AbortController | undefined;
 
-/** Shows a reply in the echo area for a few seconds, or with `stay`, until the next text. */
-export function echo(text: string, stay = false): void {
-  echoArea.textContent = text;
-  clearTimeout(echoTimer);
-  if (!stay) echoTimer = setTimeout(() => (echoArea.textContent = ""), 3000);
+/** How far each buffer's bar at its bottom lifts the echo area, by the buffer's root. */
+const echoBottoms = new Map<HTMLElement, number>();
+
+/**
+ * Puts the echo area this many pixels above the bottom of the buffer of
+ * `root` while its window is active, clear of the buffer's bar there, such
+ * as the conversation's dock. Null puts it back 16 px above the bottom, as
+ * style.css does.
+ */
+export function setEchoBottom(root: HTMLElement, bottom: number | null): void {
+  if (bottom === null) echoBottoms.delete(root);
+  else echoBottoms.set(root, bottom);
+  placeEcho();
 }
 
-/** The page's cancel command, once startKeys has run. */
-let runCancel: (arg: boolean) => void = () => {};
+/**
+ * Puts the echo area at the bottom left of the active window, above its
+ * buffer's bar. The frame calls it after each change of its windows.
+ */
+export function placeEcho(): void {
+  const root = active()?.root;
+  const window = root?.closest(".window");
+  const frame = window?.parentElement;
+  const { style } = echoArea;
+  if (!root || !window || !frame) {
+    style.left = style.bottom = style.maxWidth = "";
+    return;
+  }
+  const box = window.getBoundingClientRect();
+  const all = frame.getBoundingClientRect();
+  style.left = `${box.left - all.left + 16}px`;
+  style.bottom = `${all.bottom - box.bottom + (echoBottoms.get(root) ?? 16)}px`;
+  style.maxWidth = `${box.width - 32}px`;
+}
+
+/**
+ * Shows a reply in the echo area for a few seconds, or with `stay`, until
+ * the next text. With the caller's `signal`, such as its buffer's, a late
+ * reply after the signal aborted shows nowhere, and a sticky text goes when
+ * the signal aborts while it still shows.
+ */
+export function echo(text: string, stay = false, signal?: AbortSignal): void {
+  if (signal?.aborted) return;
+  placeEcho();
+  echoArea.textContent = text;
+  clearTimeout(echoTimer);
+  sticky?.abort();
+  if (!stay) echoTimer = setTimeout(() => (echoArea.textContent = ""), 3000);
+  else if (signal) {
+    sticky = new AbortController();
+    signal.addEventListener("abort", () => echo(""), { signal: sticky.signal });
+  }
+}
 
 /**
  * Runs cancel, as C-g and ESC do. A page command that takes one of their
  * keys, such as the panel's edit on C-g, runs it where it does not apply.
  */
 export function cancel(): void {
-  runCancel(false);
+  sharedCommands.cancel(false);
 }
 
 // The tab's name. rename-tab gives the browser tab a name that shows in
@@ -225,12 +288,14 @@ async function editSnippets(): Promise<void> {
  * several, the palette picks them, its open-in-browser (C-RET) opens them
  * with the desktop's default browser instead, and its copy-entry (M-w)
  * copies the links or the paths. `none` is the echo when there is none.
+ * The list closes when the calling buffer's `signal` aborts.
  */
 export function openLinks(
   links: Link[],
   files: string[],
   cwd: string | null | undefined,
   machine: string,
+  signal: AbortSignal,
   none = "The summary has no link or file",
 ): void {
   const entries = [
@@ -294,7 +359,10 @@ export function openLinks(
         },
       ],
       // The same links and files, also after the selection moved, as Helm resumes.
-      { resume: () => openLinks(links, files, cwd, machine, none) },
+      {
+        resume: () => openLinks(links, files, cwd, machine, signal, none),
+        signal,
+      },
     );
 }
 
@@ -376,145 +444,271 @@ async function openOnServer(
 }
 
 // ---------------------------------------------------------------------------
-// The selected item. A page marks its items as KeyPage.items says, and calls
-// updateSelection after each render that changes them.
+// The registered pages. A page registers its key page and its root element
+// with registerKeys, and gets back its keys: its selection, and its table
+// with config.yaml's keys. The listeners at the end of this module run once
+// per document and give each key to the active page. The echo area, the
+// help, the palette, the pending prefix, C-u, the search, the marks, and
+// the kill ring stay one for the document.
 
-/** The CSS selector of the page's items, from startKeys. */
-let itemSelector = "";
+/** A registered page, as the document's listeners see it. */
+interface Registered {
+  root: HTMLElement;
+  page: KeyPage<Table>;
+  /** The page's table with config.yaml's keys (see bindKeys). */
+  table: Table;
+  /** The page's commands and the shared ones, by name. */
+  commands: Record<string, (arg: boolean) => unknown>;
+  select: (key: string | undefined) => void;
+  place: () => Place;
+  /** Aborts when the page goes. */
+  signal?: AbortSignal;
+}
+
+/** The registered pages, oldest first. */
+const pages: Registered[] = [];
+/** The active page, which takes the keys: the one in the window that the frame marks active (frame.ts). */
+const active = (): Registered | undefined =>
+  pages.find((page) => page.root.closest(".window.active"));
 
 /**
- * The page's place: the selected item and the window's scroll position. The
- * page saves it per tab and per page when it goes, and returns to it when
- * Robert comes back, by the browser's Back or by a link. The browser restores
- * the scroll position only while the page loads, before its items come.
+ * Runs a page's command or a shared one, as its key does, and notes it for a
+ * dialog that it opens. A command that the page lacks does nothing.
  */
-interface Place {
-  selected: string | undefined;
-  scrollY: number;
-}
-const SAVED_PLACE = `herdr-dashboard-place ${location.pathname}`;
-
-/** The place that the page saved when it went last, until its items show. */
-let savedPlace = readPlace();
-/** The selected item's data-key. */
-let selected = savedPlace?.selected;
-
-function readPlace(): Place | undefined {
-  try {
-    const place = JSON.parse(sessionStorage.getItem(SAVED_PLACE) ?? "null");
-    // An older page may have saved it in another shape.
-    if (typeof place?.scrollY !== "number") return undefined;
-    return {
-      selected: typeof place.selected === "string" ? place.selected : undefined,
-      scrollY: place.scrollY,
-    };
-  } catch {
-    // Storage is unavailable: the page starts at the top without a selection.
-    return undefined;
-  }
+function run(page: Registered, command: string, arg: boolean): unknown {
+  const act = page.commands[command];
+  if (!act) return undefined;
+  lastRun = { command, arg };
+  return act(arg);
 }
 
-addEventListener("pagehide", () => {
-  const place: Place = { selected, scrollY };
-  try {
-    sessionStorage.setItem(SAVED_PLACE, JSON.stringify(place));
-  } catch {
-    // Storage is unavailable: the page starts afresh next time.
-  }
-});
-
-/** The items as the last updateSelection read them. */
-let shown: ShownRow[] = [];
-
-const itemElements = () => [
-  ...document.querySelectorAll<HTMLElement>(itemSelector),
-];
-
-function readItems(): ShownRow[] {
-  return itemElements().map((el) => ({
-    key: el.dataset.key ?? "",
-    header: "header" in el.dataset,
-    waiting: "waiting" in el.dataset,
-    prompt: "prompt" in el.dataset,
-    group: el.dataset.group ?? "",
-  }));
-}
-
-/** The items as the page showed them at its last render. */
-export const shownItems = (): readonly ShownRow[] => shown;
-
-/** The selected item, if the page shows it. */
-export const selectedItem = (): ShownRow | undefined =>
-  shown.find((r) => r.key === selected);
-
-/** Selects an item by its data-key. After a key move, `scroll` brings it into view. */
-export function select(key: string | undefined, scroll = false): void {
-  selected = key;
-  // The marked element too: it may no longer be an item, such as a block
-  // that the conversation page hid.
-  const elements = `${itemSelector}, .selected`;
-  for (const el of document.querySelectorAll<HTMLElement>(elements)) {
-    const on = el.dataset.key === key;
-    el.classList.toggle("selected", on);
-    if (on) el.setAttribute("aria-current", "true");
-    else el.removeAttribute("aria-current");
-    if (on && scroll) el.scrollIntoView({ block: "nearest" });
-  }
+/** What registerKeys gives a page. */
+export interface Keys {
+  /** Selects an item by its data-key. After a key move, `scroll` brings it into view. */
+  select(key: string | undefined, scroll?: boolean): void;
+  /**
+   * Reads the items after a render, and keeps the selection (see
+   * keepSelection). When the items show for the first time, the page
+   * scrolls to its saved place.
+   */
+  updateSelection(): void;
+  /** The items as the page showed them at its last render. */
+  shownItems(): readonly ShownRow[];
+  /** The selected item, if the page shows it. */
+  selectedItem(): ShownRow | undefined;
+  /**
+   * Moves the selection after a key. It also takes the focus off a focused
+   * button, so the next RET acts on the selected item.
+   */
+  moveSelection(how: Move): void;
+  /** C-l: scrolls the selected item to the center, the top, or the bottom. */
+  recenter(): void;
+  /**
+   * Binds the page's commands and the palette's to config.yaml's keys. A
+   * command that the keys leave out keeps the table's keys. The keys, the
+   * help, and the palette read the bound tables when they need them, so a
+   * change takes effect at once. It names the new keys in the root's
+   * kbd[data-key] too.
+   */
+  bindKeys(keys: KeyConfig, paletteKeys: KeyConfig): void;
+  /** The first key of the page's command `name`, with config.yaml's keys, as a menu shows it. */
+  keyOf(name: string): string | undefined;
+  /** All keys that bind the command `name` now, first the one that the page names. */
+  keysOf(name: string): readonly string[];
+  /** Runs the page's command `name`, as its key does, such as for a button of the chip line. */
+  runCommand(name: string): void;
+  /**
+   * Names the keys of the page's commands in each kbd[data-key] of the
+   * root, as they bind now, and lets each button with data-command run its
+   * command as its key does. Call it once, after bindKeys.
+   */
+  showCommandKeys(): void;
 }
 
 /**
- * Reads the items after a render, and keeps the selection (see
- * keepSelection). When the items show for the first time, the page scrolls
- * to its saved place.
+ * The place of the page registered with `root`: its selected item and the
+ * scroll position of its root, or the place where it starts until its items
+ * show. The frame keeps it for the buffer (frame.ts).
  */
-export function updateSelection(): void {
-  const items = readItems();
-  select(keepSelection(shown, items, selected));
-  shown = items;
-  if (savedPlace && items.length) {
-    scrollTo(0, savedPlace.scrollY);
-    savedPlace = undefined;
+export const placeOf = (root: HTMLElement): Place | undefined =>
+  pages.find((page) => page.root === root)?.place();
+
+/**
+ * Registers a page's keys, until `signal` aborts, with the table's keys
+ * until bindKeys. Call it before the page's first render. The page's items,
+ * its panel, its editor, and its command keys are those inside `root`. The
+ * page takes a key only where its table binds it, so every other key keeps
+ * its browser meaning.
+ */
+export function registerKeys<T extends Table>(
+  root: HTMLElement,
+  page: KeyPage<T>,
+  signal?: AbortSignal,
+): Keys {
+  // The selected item. A page marks its items as KeyPage.items says, and
+  // calls updateSelection after each render that changes them.
+
+  /** The CSS selector of the page's items. */
+  const itemSelector = page.items;
+
+  /** The place where the page starts, until its items show. */
+  let savedPlace = page.place;
+  /** The selected item's data-key. */
+  let selected = savedPlace?.selected;
+
+  /** The items as the last updateSelection read them. */
+  let shown: ShownRow[] = [];
+
+  const itemElements = () => [
+    ...root.querySelectorAll<HTMLElement>(itemSelector),
+  ];
+
+  function readItems(): ShownRow[] {
+    return itemElements().map((el) => ({
+      key: el.dataset.key ?? "",
+      header: "header" in el.dataset,
+      waiting: "waiting" in el.dataset,
+      prompt: "prompt" in el.dataset,
+      group: el.dataset.group ?? "",
+    }));
   }
-}
 
-/**
- * Moves the selection after a key. It also takes the focus off a focused
- * button, so the next RET acts on the selected item.
- */
-export function moveSelection(how: Move): void {
-  // One screen is the items in view now, less one, which stays in view.
-  const inView = itemElements().filter((el) => {
-    const { top, bottom } = el.getBoundingClientRect();
-    return bottom > 0 && top < innerHeight;
-  }).length;
-  select(move(shown, selected, how, Math.max(1, inView - 1)), true);
-  (document.activeElement as HTMLElement | null)?.blur();
-}
+  const shownItems = (): readonly ShownRow[] => shown;
 
-/** Where C-l puts the selected item, one after the other. */
-const RECENTER = ["center", "start", "end"] as const;
-/** The last C-l: the selected item, the scroll position it left, and its place in RECENTER. */
-let recentered:
-  | { key: string | undefined; scrollY: number; step: number }
-  | undefined;
+  const selectedItem = (): ShownRow | undefined =>
+    shown.find((r) => r.key === selected);
 
-/**
- * Scrolls the selected item to the center of the window, at the next C-l to
- * the top, then to the bottom, and around again, as C-l does in Emacs. The
- * cycle goes on only while the selection and the scroll position are as the
- * last C-l left them, so a move or a scroll in between starts it again at the
- * center.
- */
-export function recenter(): void {
-  const item = itemElements().find((el) => el.dataset.key === selected);
-  if (!item) return;
-  const last = recentered;
-  const step =
-    last && last.key === selected && last.scrollY === scrollY
-      ? (last.step + 1) % RECENTER.length
-      : 0;
-  item.scrollIntoView({ block: RECENTER[step] });
-  recentered = { key: selected, scrollY, step };
+  function select(key: string | undefined, scroll = false): void {
+    selected = key;
+    // The marked element too: it may no longer be an item, such as a block
+    // that the conversation page hid.
+    const elements = `${itemSelector}, .selected`;
+    for (const el of root.querySelectorAll<HTMLElement>(elements)) {
+      const on = el.dataset.key === key;
+      el.classList.toggle("selected", on);
+      if (on) el.setAttribute("aria-current", "true");
+      else el.removeAttribute("aria-current");
+      if (on && scroll) el.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function updateSelection(): void {
+    const items = readItems();
+    select(keepSelection(shown, items, selected));
+    shown = items;
+    if (savedPlace && items.length) {
+      root.scrollTop = savedPlace.scrollY;
+      savedPlace = undefined;
+    }
+  }
+
+  function moveSelection(how: Move): void {
+    // One screen is the items in view now, less one, which stays in view.
+    const view = root.getBoundingClientRect();
+    const inView = itemElements().filter((el) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      return bottom > view.top && top < view.bottom;
+    }).length;
+    select(move(shown, selected, how, Math.max(1, inView - 1)), true);
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  /** Where C-l puts the selected item, one after the other. */
+  const RECENTER = ["center", "start", "end"] as const;
+  /** The last C-l: the selected item, the scroll position it left, and its place in RECENTER. */
+  let recentered:
+    | { key: string | undefined; scrollY: number; step: number }
+    | undefined;
+
+  /**
+   * Scrolls the selected item to the center of the window, at the next C-l to
+   * the top, then to the bottom, and around again, as C-l does in Emacs. The
+   * cycle goes on only while the selection and the scroll position are as the
+   * last C-l left them, so a move or a scroll in between starts it again at the
+   * center.
+   */
+  function recenter(): void {
+    const item = itemElements().find((el) => el.dataset.key === selected);
+    if (!item) return;
+    const last = recentered;
+    const step =
+      last && last.key === selected && last.scrollY === root.scrollTop
+        ? (last.step + 1) % RECENTER.length
+        : 0;
+    item.scrollIntoView({ block: RECENTER[step] });
+    recentered = { key: selected, scrollY: root.scrollTop, step };
+  }
+
+  // The page's keys. The bound table has the same command names as the
+  // page's table.
+  const registered: Registered = {
+    root,
+    page,
+    table: page.table,
+    commands: { ...page.run, ...sharedCommands },
+    select,
+    place: () => {
+      if (savedPlace) return savedPlace;
+      // The first item in view, from which a page of another width starts.
+      const view = root.getBoundingClientRect();
+      const first = itemElements().find(
+        (el) => el.getBoundingClientRect().bottom > view.top,
+      );
+      const key = first?.dataset.key;
+      return {
+        selected,
+        scrollY: root.scrollTop,
+        ...(page.followsBottom?.() ? { bottom: true } : {}),
+        ...(first && key !== undefined
+          ? { anchor: { key, y: first.getBoundingClientRect().top - view.top } }
+          : {}),
+      };
+    },
+    signal,
+  };
+  pages.push(registered);
+  signal?.addEventListener("abort", () =>
+    pages.splice(pages.indexOf(registered), 1),
+  );
+
+  const keysOf = (name: string): readonly string[] =>
+    registered.table
+      .flatMap((section) => section.commands)
+      .find((c) => c.name === name)?.keys ?? [];
+  const runCommand = (name: string): void => {
+    run(registered, name, false);
+  };
+  /** Names the keys of the page's commands in each kbd[data-key] of the root, as they bind now. */
+  const showKeys = (): void => {
+    for (const kbd of root.querySelectorAll<HTMLElement>("kbd[data-key]"))
+      kbd.textContent = keysOf(kbd.dataset.key ?? "")[0] ?? "";
+  };
+
+  return {
+    select,
+    updateSelection,
+    shownItems,
+    selectedItem,
+    moveSelection,
+    recenter,
+    bindKeys: (keys, paletteKeys) => {
+      registered.table = withKeys(page.table, keys);
+      bindPaletteKeys(paletteKeys);
+      showKeys();
+    },
+    keyOf: (name) => keysOf(name)[0],
+    keysOf,
+    runCommand,
+    showCommandKeys: () => {
+      showKeys();
+      for (const button of root.querySelectorAll<HTMLElement>("[data-command]"))
+        button.addEventListener(
+          "click",
+          () => runCommand(button.dataset.command ?? ""),
+          { signal },
+        );
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -528,8 +722,6 @@ export function recenter(): void {
 let lastRun: { command: string; arg: boolean } | undefined;
 /** The command that opened the modal dialog that opened last. */
 let opener: { dialog: string; command: string; arg: boolean } | undefined;
-/** The page's commands, as startKeys runs them. */
-let commands: Record<string, (arg: boolean) => unknown> = {};
 
 // Each key and click starts afresh, so a dialog that opens without a
 // command, such as the snippet list of TAB, takes no older command along.
@@ -569,23 +761,27 @@ saveOnReload("dialog", (): SavedDialog | null => {
 });
 
 /**
- * Opens the modal dialog that the last reload found open, and then puts the
- * focus back where it was. A page calls it once, when it shows what the
- * dialog's command needs, such as the selected item and the panel.
+ * Opens the modal dialog that the last reload found open, with the active
+ * page's command, and then puts the focus back where it was. A page calls it
+ * once with its root, when it shows what the dialog's command needs, such
+ * as the selected item and the panel.
  */
-export async function restoreDialog(): Promise<void> {
+export async function restoreDialog(root: HTMLElement): Promise<void> {
+  const page = active();
+  // Only the active window's buffer had the dialog and the focus.
+  if (page?.root !== root) return;
   const saved = savedPart<SavedDialog | null>("dialog");
-  const dialog = saved && document.getElementById(saved.dialog);
-  const command = saved && commands[saved.command];
-  if (saved && command && dialog instanceof HTMLDialogElement) {
+  const dialog = saved && inBuffer(root, saved.dialog);
+  const command = saved && page?.commands[saved.command];
+  if (saved && page && command && dialog instanceof HTMLDialogElement) {
     if (saved.palette) resumeOnOpen(saved.palette);
-    command(saved.arg);
+    run(page, saved.command, saved.arg);
     // A command may first ask the server, as the Close dialog does.
     for (let waited = 0; !dialog.open && waited < 3_000; waited += 50)
       await new Promise((resolve) => setTimeout(resolve, 50));
     if (dialog.open) fillFields(dialog, saved.fields);
   }
-  restoreFocus();
+  restoreFocus(root);
 }
 
 // ---------------------------------------------------------------------------
@@ -1740,6 +1936,19 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   },
   // With selected text, it deletes that, as the Delete key does.
   "delete-char": onCursor(() => document.execCommand("forwardDelete")),
+  // At the end of a line, it swaps the two characters before the cursor, as
+  // in Emacs. At the start or the end of the text, it does nothing.
+  "transpose-chars": onCursor(({ field, value }) => {
+    let point = pointOf(field);
+    if (point === value.length || value[point] === "\n")
+      point = charMove(value, point, -1);
+    if (point === 0 || point === value.length) return;
+    const before = charMove(value, point, -1);
+    const after = charMove(value, point, 1);
+    field.setSelectionRange(before, after);
+    const swapped = value.slice(point, after) + value.slice(before, point);
+    document.execCommand("insertText", false, swapped);
+  }),
   // At the end of a line, it kills the line break.
   "kill-line": onCursor((at) => {
     const end = lineEnd(at.value, at.end);
@@ -1881,419 +2090,412 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   undo: onCursor(() => document.execCommand("undo")),
 };
 
-/** The page's table as startKeys got it. */
-let defaults: Table = [];
-/** The page's table with config.yaml's keys (see bindKeys). */
-let table: Table = [];
+// ---------------------------------------------------------------------------
+// The document's listeners. They run once, from this module's load, and act
+// on the active page (see registerKeys).
 
-/**
- * Binds the page's commands and the palette's to config.yaml's keys. A
- * command that the keys leave out keeps the table's keys. The keys, the
- * help, and the palette read the bound tables when they need them, so a
- * change takes effect at once.
- */
-export function bindKeys(keys: KeyConfig, paletteKeys: KeyConfig): void {
-  table = withKeys(defaults, keys);
-  bindPaletteKeys(paletteKeys);
+/** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
+let pending: string[] = [];
+/** The last key in a text field, which may start a chord. */
+let lastKey: FirstKey | undefined;
+
+showTitle();
+
+/** The frame's window commands (frame.ts). A document without a frame, such as a check's fixture page, has none. */
+let windowCommand: (command: WindowCommand) => void = () => {};
+
+/** Gives the window commands to the frame, which runs them. */
+export function setWindowCommand(run: (command: WindowCommand) => void): void {
+  windowCommand = run;
 }
 
-/** Runs the page's command `name`, as its key does, such as for a button of the chip line. */
-export function runCommand(name: string): void {
-  commands[name]?.(false);
-}
-
-/**
- * Names the keys of the page's commands in each kbd[data-key], as they bind
- * now, and lets each button with data-command run its command as its key
- * does. Call it once, after bindKeys.
- */
-export function showCommandKeys(): void {
-  for (const kbd of document.querySelectorAll<HTMLElement>("kbd[data-key]"))
-    kbd.textContent = keyOf(kbd.dataset.key ?? "") ?? "";
-  for (const button of document.querySelectorAll<HTMLElement>("[data-command]"))
-    button.addEventListener("click", () =>
-      runCommand(button.dataset.command ?? ""),
-    );
-}
-
-/** The first key of the page's command `name`, with config.yaml's keys, as a menu shows it. */
-export function keyOf(name: string): string | undefined {
-  return keysOf(name)[0];
-}
-
-/** All keys that bind the command `name` now, first the one that the page names. */
-export function keysOf(name: string): readonly string[] {
-  return (
-    table.flatMap((section) => section.commands).find((c) => c.name === name)
-      ?.keys ?? []
-  );
-}
-
-/**
- * Starts the page's keys with the table's keys, until bindKeys. Call it
- * once, before the page's first render. The page takes a key only where its
- * table binds it, so every other key keeps its browser meaning.
- */
-export function startKeys<T extends Table>(page: KeyPage<T>): void {
-  itemSelector = page.items;
-  defaults = page.table;
-  table = page.table;
-  showTitle();
-  /** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
-  let pending: string[] = [];
-  /** The last key in a text field, which may start a chord. */
-  let lastKey: FirstKey | undefined;
-
-  // Resumed, M-x lists the commands and settings anew, with their state now.
-  const commandPalette = (): void =>
-    openPalette(paletteEntries(), "M-x", { resume: commandPalette });
-  const echoNoSidePanel = () =>
-    echo("Pick the side panel's agent first, in the overview's M-x");
-  const shared: Record<SharedCommand, (arg: boolean) => void> = {
-    help: () => showHelp([...table, ...paletteTable()], page.helpNote),
-    palette: commandPalette,
-    "resume-list": (pick) => {
-      if (!resumeList(pick)) echo("No list to resume");
-    },
-    cancel: () => {
-      // A search field with text empties first and keeps the focus. The
-      // delete goes through execCommand, as the editing commands do, so it
-      // sends the input event that filters the list.
-      const search = searchField();
-      if (search?.value) {
-        search.select();
-        document.execCommand("delete");
-        return;
-      }
-      // Then selected text goes, and the field keeps the focus, as C-g
-      // drops the region in Emacs.
-      const focus = document.activeElement;
-      const field =
-        focus instanceof HTMLInputElement ||
-        focus instanceof HTMLTextAreaElement;
-      if (
-        field &&
-        (focus.selectionStart !== focus.selectionEnd || markActive())
-      ) {
-        dropSelection(focus);
-        return;
-      }
-      if (page.closePanel?.()) return;
-      // Also a check box or a button in a panel that stays, such as the
-      // question form on the conversation page.
-      const leaves = isTextField(focus) || page.panel?.contains(focus);
-      if (focus instanceof HTMLElement && leaves) focus.blur();
-    },
-    // On macOS, the menu of an installed Chrome app has no New Tab, so Cmd-T
-    // does nothing there unless the page opens the tab. With noopener, the
-    // tab opens in the app's window; without it, in a window of its own
-    // (docs/keys.org).
-    "new-tab": () => {
-      window.open("/", "_blank", "noopener");
-    },
-    // A browser lets a page close only a tab that a script opened, or one
-    // with a single page in its history. Storm's Chrome lifts that rule with
-    // --blink-settings=allowScriptsToCloseWindows=true (docs/keys.org).
-    "close-window": () => {
-      window.close();
-      if (!window.closed) echo("The browser keeps this tab open");
-    },
-    "rename-tab": renameTab,
-    "side-panel": () => {
-      if (!toggleSidePanel()) echoNoSidePanel();
-    },
-    "side-panel-agent": async () => {
-      const problem = await pickSidePanelAgent();
-      if (problem) echo(problem);
-    },
-    "focus-side-panel": () => {
-      if (!focusSidePanel()) echoNoSidePanel();
-    },
-    "focus-main-window": focusMainWindow,
-    "edit-config": () =>
-      void openOnServer(
-        "/api/config/edit",
-        {},
-        "config.yaml",
-        "Opened config.yaml in the editor",
-      ),
-    "edit-snippet": () => void editSnippets(),
-    // The lookup keeps C-u pending for the command after it, so it never runs.
-    "prefix-argument": () => {},
-    ...editing,
-  };
-  runCancel = shared.cancel;
-  // A touch screen's keyboard has no M-x, so a button opens the palette
-  // there. style.css shows it only on a touch screen.
-  document.body.insertAdjacentHTML(
-    "beforeend",
-    iconButton("commands", "Commands", 'id="palette-button"'),
-  );
-  document
-    .getElementById("palette-button")
-    ?.addEventListener("click", () => shared.palette(false));
-  startSidePanel();
-  // The bound table has the same command names as the page's table. Each
-  // run notes its command, for a dialog that it opens.
-  const run: Record<string, (arg: boolean) => unknown> = Object.fromEntries(
-    Object.entries({ ...page.run, ...shared }).map(([command, act]) => [
-      command,
-      (arg: boolean) => {
-        lastRun = { command, arg };
-        return act(arg);
-      },
-    ]),
-  );
-  commands = run;
-
-  /** M-x: every command of the table once, then the page's own entries. */
-  function paletteEntries(): PaletteEntry[] {
-    const entries: PaletteEntry[] = [];
-    const listed = new Set<string>();
-    for (const { commands } of table) {
-      for (const { name, label, keys } of commands) {
-        // C-u changes the next key, and the palette has no next key. A
-        // command of the list and the panel, such as stop, shows once.
-        if (name === "prefix-argument" || listed.has(name)) continue;
-        listed.add(name);
-        entries.push({
-          label,
-          keys: keys.join(", "),
-          run: () => run[name]?.(false),
-        });
-      }
-    }
-    return [...entries, ...(page.paletteEntries?.() ?? [])];
-  }
-
-  /** The contexts of the bindings that apply where the focus is (see Context). */
-  function contexts(): Context[] {
-    const focus = document.activeElement;
-    // A row of the question form: an option's pick or its "Other" field
-    // (question-form.ts).
-    if (page.panel?.contains(focus) && focus?.closest(".question-page"))
-      return ["question", "panel", "text", "everywhere"];
-    if (page.panel?.contains(focus)) return ["panel", "text", "everywhere"];
-    if (page.editor && focus?.closest(page.editor))
-      return ["editor", "text", "everywhere"];
-    if (isTextField(focus)) return ["everywhere"];
-    return ["list", "everywhere"];
-  }
-
-  /** The command that a key runs alone, in the given contexts. */
-  function commandOf(name: string, contexts: Context[]): string | undefined {
-    const found = lookup(table, [], name, contexts);
-    return found.type === "run" ? found.command : undefined;
-  }
-
-  /**
-   * Whether a key is a cancel key, also where the focus binds it to another
-   * command, as the panel's C-g to edit.
-   */
-  function quits(name: string): boolean {
-    return commandOf(name, ["everywhere"]) === "cancel";
-  }
-
-  /** The keys of the open modal dialog. Returns whether the dialog took the key. */
-  function modalKey(dialog: Element, name: string): boolean {
-    if (dialog === paletteDialog) return paletteKey(name);
-    if (dialog !== help) return page.dialogKey?.(name) ?? false;
-    // The keys of help and of cancel close the help, also a cancel key that
-    // the list binds to a command of its own, as the conversation page's C-g.
-    const closes = commandOf(name, ["list"]) === "help" || quits(name);
-    if (closes) help.close();
-    return closes;
-  }
-
-  // A running go-to or search sees each key before the field's own
-  // listeners, such as the touch screen's RET, Copilot's ESC, and a
-  // snippet's TAB. A key that ends it goes on as usual.
-  document.addEventListener(
-    "keydown",
-    (e) => {
-      const name = (goTo || isearch) && keyName(e, true);
-      if (!name) return;
-      const command = commandOf(name, contexts());
-      const took = goTo
-        ? goToKey(name, command, quits(name))
-        : isearchKey(name, command, quits(name));
-      if (!took) return;
-      e.preventDefault();
-      e.stopPropagation();
-    },
-    true,
-  );
-
-  document.addEventListener("keydown", (e) => {
-    // A key that a part of the page handled itself stays handled. It ends
-    // a waiting prefix, as ESC on a suggestion does after C-c q.
-    if (e.defaultPrevented) {
-      if (pending.length) echo("");
-      pending = [];
+// Resumed, M-x lists the commands and settings anew, with their state now,
+// of the page that is active then. The list closes with its page.
+const commandPalette = (): void => {
+  openPalette(paletteEntries(), "M-x", {
+    resume: commandPalette,
+    signal: active()?.signal,
+    anyBuffer: true,
+  });
+};
+const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
+  help: () => {
+    const page = active();
+    showHelp([...(page?.table ?? []), ...paletteTable()], page?.page.helpNote);
+  },
+  palette: commandPalette,
+  "resume-list": (pick) => {
+    if (!resumeList(pick)) echo("No list to resume");
+  },
+  cancel: () => {
+    // A search field with text empties first and keeps the focus. The
+    // delete goes through execCommand, as the editing commands do, so it
+    // sends the input event that filters the list.
+    const search = searchField();
+    if (search?.value) {
+      search.select();
+      document.execCommand("delete");
       return;
     }
-    // The browser moves the focus off a closed dialog only at its next
-    // rendering, so a quick key would still go to the dialog's text field or
-    // the panel. And input events can come before the dialog's close event.
+    // Then selected text goes, and the field keeps the focus, as C-g
+    // drops the region in Emacs.
     const focus = document.activeElement;
-    if (focus instanceof HTMLElement && focus.closest("dialog:not([open])"))
-      focus.blur();
-    // The palette's field is a search, so Option keys there take their names
-    // from their places, as outside text fields: M-n, M-<. An unbound one
-    // still types its character, since the page leaves it to the browser.
-    const field = document.activeElement;
-    const name = keyName(
-      e,
-      isTextField(field) && !paletteDialog.contains(field),
-    );
+    const field =
+      focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement;
+    if (
+      field &&
+      (focus.selectionStart !== focus.selectionEnd || markActive())
+    ) {
+      dropSelection(focus);
+      return;
+    }
+    const page = active()?.page;
+    if (page?.closePanel?.()) return;
+    // Also a check box or a button in a panel that stays, such as the
+    // question form on the conversation page.
+    const leaves = isTextField(focus) || page?.panel?.contains(focus);
+    if (focus instanceof HTMLElement && leaves) focus.blur();
+  },
+  // On macOS, the menu of an installed Chrome app has no New Tab, so Cmd-T
+  // does nothing there unless the page opens the tab. With noopener, the
+  // tab opens in the app's window; without it, in a window of its own
+  // (docs/keys.org).
+  "new-tab": () => {
+    window.open("/", "_blank", "noopener");
+  },
+  // A browser lets a page close only a tab that a script opened, or one
+  // with a single page in its history. Storm's Chrome lifts that rule with
+  // --blink-settings=allowScriptsToCloseWindows=true (docs/keys.org).
+  "close-tab": () => {
+    window.close();
+    if (!window.closed) echo("The browser keeps this tab open");
+  },
+  "rename-tab": renameTab,
+  "edit-config": () =>
+    void openOnServer(
+      "/api/config/edit",
+      {},
+      "config.yaml",
+      "Opened config.yaml in the editor",
+    ),
+  "edit-snippet": () => void editSnippets(),
+  ...(Object.fromEntries(
+    WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
+  ) as Record<WindowCommand, () => void>),
+  // With config.yaml's windmove-prompts, a page's prompt box, while it
+  // shows, is a step between the page and the windows above and below. s-n
+  // goes from the page into the box, and from the box to the window below,
+  // into its page. s-p goes from the box to the page, with the prompt kept,
+  // as at ESC, and from the page to the window above, into its box first,
+  // since the box is at the window's bottom.
+  "windmove-up": () => {
+    const from = active();
+    const focus = document.activeElement;
+    const steps = savedWindmovePrompts();
+    if (
+      steps &&
+      focus instanceof HTMLElement &&
+      from?.page.panel?.contains(focus)
+    )
+      return focus.blur();
+    windowCommand("windmove-up");
+    const to = active();
+    if (steps && to !== from) to?.page.focusPanel?.();
+  },
+  "windmove-down": () => {
+    const page = active()?.page;
+    const inPanel = page?.panel?.contains(document.activeElement);
+    if (!savedWindmovePrompts() || inPanel || !page?.focusPanel?.())
+      windowCommand("windmove-down");
+  },
+  // The lookup keeps C-u pending for the command after it, so it never runs.
+  "prefix-argument": () => {},
+  ...editing,
+};
+
+// A touch screen's keyboard has no M-x, so a button opens the palette
+// there. style.css shows it only on a touch screen.
+document.body.insertAdjacentHTML(
+  "beforeend",
+  iconButton("commands", "Commands", 'id="palette-button"'),
+);
+document
+  .getElementById("palette-button")
+  ?.addEventListener("click", () => sharedCommands.palette(false));
+
+/** M-x: every command of the active page's table once, then the page's own entries. */
+function paletteEntries(): PaletteEntry[] {
+  const page = active();
+  if (!page) return [];
+  const entries: PaletteEntry[] = [];
+  const listed = new Set<string>();
+  for (const { commands } of page.table) {
+    for (const { name, label, keys } of commands) {
+      // C-u changes the next key, and the palette has no next key. A
+      // command of the list and the panel, such as stop, shows once.
+      if (name === "prefix-argument" || listed.has(name)) continue;
+      listed.add(name);
+      entries.push({
+        label,
+        keys: keys.join(", "),
+        run: () => run(page, name, false),
+      });
+    }
+  }
+  return [...entries, ...(page.page.paletteEntries?.() ?? [])];
+}
+
+/** The contexts of the bindings that apply where the focus is (see Context). */
+function contexts(): Context[] {
+  const focus = document.activeElement;
+  const { panel, editor } = active()?.page ?? {};
+  // A row of the question form: an option's pick or its "Other" field
+  // (question-form.ts).
+  if (panel?.contains(focus) && focus?.closest(".question-page"))
+    return ["question", "panel", "text", "everywhere"];
+  if (panel?.contains(focus)) return ["panel", "text", "everywhere"];
+  if (editor && focus?.closest(editor)) return ["editor", "text", "everywhere"];
+  if (isTextField(focus)) return ["everywhere"];
+  return ["list", "everywhere"];
+}
+
+/** The command that a key runs alone on the active page, in the given contexts. */
+function commandOf(name: string, contexts: Context[]): string | undefined {
+  const found = lookup(active()?.table ?? [], [], name, contexts);
+  return found.type === "run" ? found.command : undefined;
+}
+
+/**
+ * Whether a key is a cancel key, also where the focus binds it to another
+ * command, as the panel's C-g to edit.
+ */
+function quits(name: string): boolean {
+  return commandOf(name, ["everywhere"]) === "cancel";
+}
+
+/** The keys of the open modal dialog. Returns whether the dialog took the key. */
+function modalKey(dialog: Element, name: string): boolean {
+  if (dialog === paletteDialog) return paletteKey(name);
+  if (dialog !== help) return active()?.page.dialogKey?.(name) ?? false;
+  // The keys of help and of cancel close the help, also a cancel key that
+  // the list binds to a command of its own, as the conversation page's C-g.
+  const closes = commandOf(name, ["list"]) === "help" || quits(name);
+  if (closes) help.close();
+  return closes;
+}
+
+// A running go-to or search sees each key before the field's own
+// listeners, such as the touch screen's RET, Copilot's ESC, and a
+// snippet's TAB. A key that ends it goes on as usual.
+document.addEventListener(
+  "keydown",
+  (e) => {
+    const name = (goTo || isearch) && keyName(e, true);
     if (!name) return;
-    // An open popover, such as the overview's status menu, keeps all its
-    // keys. The browser closes it on ESC.
-    if (document.querySelector(":popover-open")) return;
-    // A modal dialog takes only its own keys. ESC stays with the browser,
-    // which closes the dialog, except in the palette (see closePalette).
-    const dialog = document.querySelector("dialog:modal");
-    if (dialog) {
-      if (modalKey(dialog, name)) e.preventDefault();
+    const command = commandOf(name, contexts());
+    const took = goTo
+      ? goToKey(name, command, quits(name))
+      : isearchKey(name, command, quits(name));
+    if (!took) return;
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  true,
+);
+
+document.addEventListener("keydown", (e) => {
+  // A key that a part of the page handled itself stays handled. It ends
+  // a waiting prefix, as ESC on a suggestion does after C-c q.
+  if (e.defaultPrevented) {
+    if (pending.length) echo("");
+    pending = [];
+    return;
+  }
+  // The browser moves the focus off a closed dialog only at its next
+  // rendering, so a quick key would still go to the dialog's text field or
+  // the panel. And input events can come before the dialog's close event.
+  const focus = document.activeElement;
+  if (focus instanceof HTMLElement && focus.closest("dialog:not([open])"))
+    focus.blur();
+  // The palette's field is a search, so Option keys there take their names
+  // from their places, as outside text fields: M-n, M-<. An unbound one
+  // still types its character, since the page leaves it to the browser.
+  const field = document.activeElement;
+  const name = keyName(e, isTextField(field) && !paletteDialog.contains(field));
+  if (!name) return;
+  // An open popover, such as the overview's status menu, keeps all its
+  // keys. The browser closes it on ESC.
+  if (document.querySelector(":popover-open")) return;
+  // A modal dialog takes only its own keys. ESC stays with the browser,
+  // which closes the dialog, except in the palette (see closePalette).
+  const dialog = document.querySelector("dialog:modal");
+  if (dialog) {
+    if (modalKey(dialog, name)) e.preventDefault();
+    return;
+  }
+  const page = active();
+  if (!page) return;
+  const where = contexts();
+  // The second key of a chord takes back the first one's character and
+  // runs the chord's command. A held key that repeats starts no chord.
+  const last = lastKey;
+  lastKey = undefined;
+  const text =
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+  if (text && !pending.length && !e.repeat) {
+    const command =
+      last?.field === field &&
+      e.timeStamp - last.time < CHORD_DELAY &&
+      chordCommand(page.table, last.name, name, where);
+    if (command && takeBack(last)) {
+      e.preventDefault();
+      run(page, command, false);
       return;
     }
-    const where = contexts();
-    // The second key of a chord takes back the first one's character and
-    // runs the chord's command. A held key that repeats starts no chord.
-    const last = lastKey;
-    lastKey = undefined;
-    const text =
-      field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-    if (text && !pending.length && !e.repeat) {
-      const command =
-        last?.field === field &&
-        e.timeStamp - last.time < CHORD_DELAY &&
-        chordCommand(table, last.name, name, where);
-      if (command && takeBack(last)) {
-        e.preventDefault();
-        run[command]?.(false);
-        return;
-      }
-      lastKey = firstKey(name, field, e.timeStamp);
-    }
-    // A button that TAB reached in an item selects that item, so the keys
-    // act where the focus ring is.
-    const item = document.activeElement?.closest<HTMLElement>(itemSelector);
-    if (item) select(item.dataset.key);
-    if (!pending.length) {
-      // RET in a search field confirms the search: the field keeps its
-      // text, and the keys go back to the list.
-      const search = searchField();
-      if (name === "RET" && search) {
-        e.preventDefault();
-        search.blur();
-        return;
-      }
-      // C-c copies selected text, and C-x cuts it in a text field. Only
-      // without a selection do they start C-c C-c and C-x h.
-      if (name === "C-c" && hasSelectedText()) return;
-      const field = isTextField(document.activeElement);
-      // With an active mark, C-g drops the region first, as in Emacs, also
-      // where the panel binds it to edit.
-      if (markActive() && quits(name)) {
-        e.preventDefault();
-        shared.cancel(false);
-        return;
-      }
-      // With an active mark, C-x starts C-x C-x.
-      if (name === "C-x" && field && hasSelectedText() && !markActive()) return;
-      // A focused button, link, or checkbox, in the list or the panel, keeps
-      // these keys, so the keyboard can still press it and move on from it.
-      // A text field is no such control: in the panel, RET sends. Neither
-      // is a pick of the question form for the form's own keys.
-      const control =
-        document.activeElement !== document.body &&
-        !isTextField(document.activeElement) &&
-        !(where[0] === "question" && commandOf(name, ["question"]));
-      if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
-    }
-    const found = lookup(table, pending, name, where);
-    if (found.type !== "prefix") commandCount++;
-    if (found.type === "unbound") return;
-    const keys = [...pending, name];
-    pending = found.type === "prefix" ? keys : [];
-    if (found.type === "run") {
-      echo("");
-      const passed = run[found.command]?.(found.arg) === PASS;
-      // The keys before the last of a sequence went to the page, so only a
-      // single key passes.
-      if (!passed || keys.length > 1) e.preventDefault();
+    lastKey = firstKey(name, field, e.timeStamp);
+  }
+  // A button that TAB reached in an item selects that item, so the keys
+  // act where the focus ring is.
+  const item = document.activeElement?.closest<HTMLElement>(page.page.items);
+  if (item && page.root.contains(item)) page.select(item.dataset.key);
+  if (!pending.length) {
+    // RET in a search field confirms the search: the field keeps its
+    // text, and the keys go back to the list.
+    const search = searchField();
+    if (name === "RET" && search) {
+      e.preventDefault();
+      search.blur();
       return;
     }
-    e.preventDefault();
-    if (found.type === "prefix") {
-      const next = found.next.map((n) => `${n.key} ${n.label}`);
-      echo([`${keys.join(" ")}-`, ...next].join("   "), true);
-    } else if (found.type === "quit") echo("Quit");
-    else echo(`${keys.join(" ")} is undefined`);
-  });
+    // C-c copies selected text, and C-x cuts it in a text field. Only
+    // without a selection do they start C-c C-c and C-x h.
+    if (name === "C-c" && hasSelectedText()) return;
+    const field = isTextField(document.activeElement);
+    // With an active mark, C-g drops the region first, as in Emacs, also
+    // where the panel binds it to edit.
+    if (markActive() && quits(name)) {
+      e.preventDefault();
+      sharedCommands.cancel(false);
+      return;
+    }
+    // With an active mark, C-x starts C-x C-x.
+    if (name === "C-x" && field && hasSelectedText() && !markActive()) return;
+    // A focused button, link, or checkbox, in the list or the panel, keeps
+    // these keys, so the keyboard can still press it and move on from it.
+    // A text field is no such control: in the panel, RET sends. Neither
+    // is a pick of the question form for the form's own keys.
+    const control =
+      document.activeElement !== document.body &&
+      !isTextField(document.activeElement) &&
+      !(where[0] === "question" && commandOf(name, ["question"]));
+    if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
+  }
+  const found = lookup(page.table, pending, name, where);
+  if (found.type !== "prefix") commandCount++;
+  if (found.type === "unbound") {
+    const scroll = where[0] === "list" && SCROLL_KEYS[name];
+    if (scroll) {
+      e.preventDefault();
+      scroll(page.root);
+    }
+    return;
+  }
+  const keys = [...pending, name];
+  pending = found.type === "prefix" ? keys : [];
+  if (found.type === "run") {
+    echo("");
+    const passed = run(page, found.command, found.arg) === PASS;
+    // The keys before the last of a sequence went to the page, so only a
+    // single key passes.
+    if (!passed || keys.length > 1) e.preventDefault();
+    return;
+  }
+  e.preventDefault();
+  if (found.type === "prefix") {
+    const next = found.next.map((n) => `${n.key} ${n.label}`);
+    echo([`${keys.join(" ")}-`, ...next].join("   "), true);
+  } else if (found.type === "quit") echo("Quit");
+  else echo(`${keys.join(" ")} is undefined`);
+});
 
-  // With an active mark, the browser's own moves select from the mark, as
-  // the editing commands do: the browser would drop the selection. This runs
-  // after the page's keys, so a key that the page took stays with it, as →
-  // on Copilot's suggestion.
-  const markMoves: Record<string, () => unknown> = {
-    "←": editing["backward-char"],
-    "→": editing["forward-char"],
-    "↑": editing["previous-line"],
-    "↓": editing["next-line"],
-    Home: editing["beginning-of-line"],
-    End: editing["end-of-line"],
-    "C-←": editing["backward-word"],
-    "C-→": editing["forward-word"],
-    "C-Home": editing["beginning-of-buffer"],
-    "C-End": editing["end-of-buffer"],
-  };
-  document.addEventListener("keydown", (e) => {
-    const move = markMoves[keyName(e, true) ?? ""];
-    if (!move || e.defaultPrevented || !markActive()) return;
-    e.preventDefault();
-    move();
-  });
+/**
+ * The browser's scroll keys, where no command of the page binds them and no
+ * text field has the focus: they scroll the active page's root, as they
+ * scrolled the document before the root scrolled. Chrome gives them to an
+ * inner scroller only after a real click inside it (WINDOWS.org, "Facts").
+ * A screen is 87.5 % of the root's height, Chrome's own step.
+ */
+const SCROLL_KEYS: Record<string, (root: HTMLElement) => void> = {
+  SPC: (root) => root.scrollBy({ top: 0.875 * root.clientHeight }),
+  PgDn: (root) => root.scrollBy({ top: 0.875 * root.clientHeight }),
+  "S-SPC": (root) => root.scrollBy({ top: -0.875 * root.clientHeight }),
+  PgUp: (root) => root.scrollBy({ top: -0.875 * root.clientHeight }),
+  Home: (root) => root.scrollTo({ top: 0 }),
+  End: (root) => root.scrollTo({ top: root.scrollHeight }),
+};
 
-  // A click on an item, or on a button in it, selects the item. It runs
-  // before the page's own click handlers, so they act on the new selection.
-  document.addEventListener(
-    "click",
-    (e) => {
-      const item = (e.target as Element).closest<HTMLElement>(itemSelector);
-      if (item) select(item.dataset.key);
-    },
-    true,
+// With an active mark, the browser's own moves select from the mark, as
+// the editing commands do: the browser would drop the selection. This runs
+// after the page's keys, so a key that the page took stays with it, as →
+// on Copilot's suggestion.
+const markMoves: Record<string, () => unknown> = {
+  "←": editing["backward-char"],
+  "→": editing["forward-char"],
+  "↑": editing["previous-line"],
+  "↓": editing["next-line"],
+  Home: editing["beginning-of-line"],
+  End: editing["end-of-line"],
+  "C-←": editing["backward-word"],
+  "C-→": editing["forward-word"],
+  "C-Home": editing["beginning-of-buffer"],
+  "C-End": editing["end-of-buffer"],
+};
+document.addEventListener("keydown", (e) => {
+  const move = markMoves[keyName(e, true) ?? ""];
+  if (!move || e.defaultPrevented || !markActive()) return;
+  e.preventDefault();
+  move();
+});
+
+// A click on an item, or on a button in it, selects the item. It runs
+// before the page's own click handlers, so they act on the new selection.
+document.addEventListener(
+  "click",
+  (e) => {
+    const page = active();
+    const item =
+      page && (e.target as Element).closest<HTMLElement>(page.page.items);
+    if (item && page.root.contains(item)) page.select(item.dataset.key);
+  },
+  true,
+);
+
+// The selection's bar turns gray while the keys go elsewhere (see style.css).
+const markKeyFocus = () =>
+  active()?.root.classList.toggle(
+    "keys-elsewhere",
+    !contexts().includes("list"),
   );
+document.addEventListener("focusin", markKeyFocus);
+document.addEventListener("focusout", markKeyFocus);
 
-  // The selection's bar turns gray while the keys go elsewhere (see style.css).
-  const markKeyFocus = () =>
-    document.body.classList.toggle(
-      "keys-elsewhere",
-      !contexts().includes("list"),
-    );
-  document.addEventListener("focusin", markKeyFocus);
-  document.addEventListener("focusout", markKeyFocus);
-
-  // A normal browser window closes the tab on C-w before the page sees the
-  // key; only a Chrome app window passes it on (docs/keys.org). The page
-  // still sees Control go down. So while Control is down where C-w kills,
-  // the browser asks before the page goes away. Other Control keys that
-  // leave the page, such as C-S-r, then ask too.
-  let control = false;
-  const trackControl = (e: KeyboardEvent) => {
-    if (e.key === "Control") control = e.type === "keydown";
-  };
-  document.addEventListener("keydown", trackControl);
-  document.addEventListener("keyup", trackControl);
-  // Chrome's question takes the focus before Control comes up, and so
-  // does a key that leaves the tab, such as C-PgDn.
-  addEventListener("blur", () => {
-    control = false;
-  });
-  addEventListener("beforeunload", (e) => {
-    const killsHere = lookup(table, [], "C-w", contexts()).type === "run";
-    if (control && killsHere) e.preventDefault();
-  });
-}
+// A normal browser window closes the tab on C-w before the page sees the
+// key; only a Chrome app window passes it on (docs/keys.org). The page
+// still sees Control go down. So while Control is down where C-w kills,
+// the browser asks before the page goes away. Other Control keys that
+// leave the page, such as C-S-r, then ask too.
+let control = false;
+const trackControl = (e: KeyboardEvent) => {
+  if (e.key === "Control") control = e.type === "keydown";
+};
+document.addEventListener("keydown", trackControl);
+document.addEventListener("keyup", trackControl);
+// Chrome's question takes the focus before Control comes up, and so
+// does a key that leaves the tab, such as C-PgDn.
+addEventListener("blur", () => {
+  control = false;
+});
+addEventListener("beforeunload", (e) => {
+  const killsHere = commandOf("C-w", contexts()) !== undefined;
+  if (control && killsHere) e.preventDefault();
+});

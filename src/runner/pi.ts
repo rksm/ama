@@ -1,6 +1,6 @@
 // The adapter of Pi: one `pi --mode rpc` per agent, which takes commands as
-// JSON lines on stdin and writes responses and events on stdout. RUNTIME.org,
-// "The harness adapters", part "Pi", is the spec, and docs/runtime/E7.org
+// JSON lines on stdin and writes responses and events on stdout. BRIEF.org,
+// "The Pi adapter", is the spec, and docs/runtime/E7.org
 // holds the protocol's facts.
 
 import { existsSync } from "node:fs";

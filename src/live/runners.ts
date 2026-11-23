@@ -1,4 +1,4 @@
-// The runners' part of an apply (LIVE.org, "The live commit, the snapshots,
+// The runners' part of an apply (BRIEF.org, "The live commit, the snapshots,
 // and the apply", steps 5 and 6). Each open runner whose logic's code
 // differs from the commit's takes a reload, and its holder starts the next
 // logic from the snapshot that current names (runner.ts). The health check

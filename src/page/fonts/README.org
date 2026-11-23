@@ -2,7 +2,7 @@
 
 Iosevka sets the chrome, code, tables, and the text of every field and
 editor, and Ama Sans sets prose, names, and headings
-(=docs/ui-redesign.org=). The pages load only files from their own
+(=BRIEF.org=, "Look"). The pages load only files from their own
 server, so the fonts ship with the app. =style.css= declares them. Bun
 inlines files this small into the stylesheet as =data:= URLs, so the pages'
 CSP allows =data:= fonts.

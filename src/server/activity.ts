@@ -1,19 +1,22 @@
 // Keeps each agent's last activity up to date with its transcript: the time
 // of its newest real message. The tracker reads the transcript when the
-// store first shows an agent and after each status change, not on every
-// poll. Only when the transcript gives no time does a status change count,
-// with the time the tracker saw it. A status change alone is no activity: a
-// mark unread changes the status too. A grep of the transcript gives the
-// model and effort that it names last (src/conversation/model.ts).
+// store first shows an agent and after each change of its record's seq,
+// not on every look of the watch. Only when the transcript gives no time
+// does such a change count, with the time the tracker saw it. A change of
+// seq alone is no activity: a resume raises seq too. A grep of the
+// transcript gives the model and effort that it names last
+// (src/conversation/model.ts).
 //
 // The same reads give a Claude agent's task list and background tasks
 // (src/conversation/tasks.ts). The status stays "working" through a whole
 // turn, while the agent works through its tasks, so the tracker also reads
 // the tasks of each working Claude agent every TASKS_POLL_MS.
 //
-// An agent's seq counts the changes of its activity and requests, and its
-// record names the requests, the context, and the model and effort, which
-// win over the transcript's (state.ts).
+// An agent's seq counts the starts and ends of its turns and the changes of
+// its requests. Another conversation, as after a switch, is another
+// transcript, so it starts a read too. The record names the requests, the
+// context, and the model and effort, which win over the transcript's
+// (state.ts).
 //
 // It works from the store's changes, so it never sees hidden sub-agents.
 
@@ -62,8 +65,11 @@ export function trackActivity(
   pollMs = TASKS_POLL_MS,
 ): () => void {
   const byId = new Map(targets.map((t) => [t.id, t]));
-  /** The key and status count that each agent had at its last read. */
-  const seen = new Map<string, { session: string; seq: number }>();
+  /** The key, conversation, and status count of each agent at its last read. */
+  const seen = new Map<
+    string,
+    { session: string; conversation: string | null; seq: number }
+  >();
   const queue: Job[] = [];
   let reading = 0;
   /** The agents whose task poll waits or runs, so a slow read does not pile up polls. */
@@ -125,15 +131,18 @@ export function trackActivity(
     for (const { record } of change.upsert) {
       const pane = `${target.id} ${record.id}`;
       const session = summaryKey(target.id, record);
+      const conversation = record.conversation?.value ?? null;
       const seq = record.seq;
       const old = seen.get(pane);
-      if (old?.session === session && old.seq === seq) continue;
-      seen.set(pane, { session, seq });
+      const same =
+        old?.session === session && old.conversation === conversation;
+      if (same && old.seq === seq) continue;
+      seen.set(pane, { session, conversation, seq });
       queue.push({
         target,
         agent: record,
         tasksOnly: false,
-        changedAt: old?.session === session ? Date.now() : null,
+        changedAt: same ? Date.now() : null,
       });
     }
     pump();

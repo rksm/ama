@@ -21,44 +21,91 @@ const width = (overview: number | null): Config => ({
   maxWidth: { ...DEFAULT_CONFIG.maxWidth, overview },
 });
 
-test("config.yaml sets each page's max-width in pixels, or none for the full window", () => {
+test("config.yaml sets the overview's max-width in pixels, or none for the full window", () => {
   expect(parseConfig("max-width:\n  overview: 1800\n")).toEqual(width(1800));
   expect(parseConfig("max-width:\n  overview: none\n")).toEqual(width(null));
-  expect(
-    parseConfig("max-width:\n  overview: none\n  conversation: 1400\n")
-      .maxWidth,
-  ).toEqual({ overview: null, conversation: 1400 });
   // A missing key keeps its default, and a file of comments sets nothing.
   expect(parseConfig("# nothing yet\n")).toEqual(DEFAULT_CONFIG);
   expect(parseConfig("")).toEqual(DEFAULT_CONFIG);
 });
 
-test("config.yaml sets the conversation page's column and margin in pixels", () => {
-  expect(DEFAULT_CONFIG.column).toEqual({ width: 680, margin: 124 });
-  expect(parseConfig("conversation-column:\n  width: 720\n").column).toEqual({
-    width: 720,
-    margin: 124,
-  });
-  expect(() => parseConfig("conversation-column:\n  margin: none\n")).toThrow(
-    "conversation-column.margin must be",
-  );
-  expect(() => parseConfig("conversation-column:\n  gutter: 100\n")).toThrow(
-    'unknown key "conversation-column.gutter"',
-  );
-});
+const conversation = (text: string) => parseConfig(text).conversation;
 
-test("config.yaml sets prompt-min-height in lines and prompt-max-height in percent of the window", () => {
-  expect(DEFAULT_CONFIG.promptHeight).toEqual({ min: 3, max: 50 });
-  expect(parseConfig("prompt-max-height: 80\n").promptHeight).toEqual({
-    min: 3,
-    max: 80,
+test("the conversation section sets the page's max-width, its column and margin in pixels, the prompt box's heights, the block viewer, and the prompt's focus", () => {
+  expect(DEFAULT_CONFIG.conversation).toEqual({
+    maxWidth: 1100,
+    column: { width: 680, margin: 124 },
+    promptHeight: { min: 3, max: 50 },
+    blockViewer: "desktop",
+    focusPrompt: true,
   });
+  // A missing key keeps its default, also inside the column.
   expect(
-    parseConfig("prompt-min-height: 5\nprompt-max-height: 80\n").promptHeight,
+    conversation(
+      [
+        "conversation:",
+        "  max-width: none",
+        "  column: {width: 720}",
+        "  prompt-max-height: 80",
+        "  block-viewer: emacsclient -n",
+        "  focus-prompt: false",
+      ].join("\n"),
+    ),
+  ).toEqual({
+    maxWidth: null,
+    column: { width: 720, margin: 124 },
+    promptHeight: { min: 3, max: 80 },
+    blockViewer: "emacsclient -n",
+    focusPrompt: false,
+  });
+  expect(conversation("conversation:\n").focusPrompt).toBe(true);
+  expect(
+    conversation("conversation: {prompt-min-height: 5, prompt-max-height: 80}")
+      .promptHeight,
   ).toEqual({ min: 5, max: 80 });
   for (const key of ["prompt-min-height", "prompt-max-height"])
     for (const bad of ["0", "101", "33.3", "half"])
-      expect(() => parseConfig(`${key}: ${bad}`)).toThrow(`${key} must be`);
+      expect(() => parseConfig(`conversation: {${key}: ${bad}}`)).toThrow(
+        `conversation.${key} must be`,
+      );
+  for (const [text, problem] of [
+    ["conversation: 3", "conversation must hold keys"],
+    ["conversation: {max-width: 0}", "conversation.max-width must be"],
+    [
+      "conversation: {column: {margin: none}}",
+      "conversation.column.margin must be",
+    ],
+    [
+      "conversation: {column: {gutter: 100}}",
+      'unknown key "conversation.column.gutter"',
+    ],
+    [
+      "conversation: {block-viewer: true}",
+      "conversation.block-viewer must be desktop or a command line",
+    ],
+    [
+      "conversation: {focus-prompt: no}",
+      "conversation.focus-prompt must be true or false",
+    ],
+    ["conversation: {focus: false}", 'unknown key "conversation.focus"'],
+  ] as const)
+    expect(() => parseConfig(text)).toThrow(problem);
+});
+
+test("the keys that the conversation section replaced are unknown keys", () => {
+  expect(() =>
+    parseConfig(
+      [
+        "max-width: {conversation: 1400}",
+        "conversation-column: {width: 720}",
+        "prompt-min-height: 5",
+        "prompt-max-height: 80",
+        "block-viewer: emacsclient -n",
+      ].join("\n"),
+    ),
+  ).toThrow(
+    'unknown key "max-width.conversation"; unknown key "conversation-column"; unknown key "prompt-min-height"; unknown key "prompt-max-height"; unknown key "block-viewer"',
+  );
 });
 
 test("open-files turns the files of o on or off, on by default", () => {
@@ -77,6 +124,22 @@ test("emacs-selection turns the mark on or off, off by default", () => {
   );
 });
 
+test("key-hints shows or hides the pages' keys, shown by default", () => {
+  expect(DEFAULT_CONFIG.keyHints).toBe(true);
+  expect(parseConfig("key-hints: false\n").keyHints).toBe(false);
+  expect(() => parseConfig("key-hints: off\n")).toThrow(
+    "key-hints must be true or false",
+  );
+});
+
+test("windmove-prompts makes the prompt boxes steps of s-n and s-p, on by default", () => {
+  expect(DEFAULT_CONFIG.windmovePrompts).toBe(true);
+  expect(parseConfig("windmove-prompts: false\n").windmovePrompts).toBe(false);
+  expect(() => parseConfig("windmove-prompts: no\n")).toThrow(
+    "windmove-prompts must be true or false",
+  );
+});
+
 test("file-opener is the desktop's opener or a command line, the desktop by default", () => {
   expect(DEFAULT_CONFIG.fileOpener).toBe("desktop");
   expect(parseConfig("file-opener: emacsclient -n\n").fileOpener).toBe(
@@ -86,16 +149,6 @@ test("file-opener is the desktop's opener or a command line, the desktop by defa
     expect(() => parseConfig(`file-opener: ${bad}\n`)).toThrow(
       "file-opener must be desktop or a command line",
     );
-});
-
-test("block-viewer is the desktop's opener or a command line, the desktop by default", () => {
-  expect(DEFAULT_CONFIG.blockViewer).toBe("desktop");
-  expect(parseConfig("block-viewer: emacsclient -n\n").blockViewer).toBe(
-    "emacsclient -n",
-  );
-  expect(() => parseConfig("block-viewer: true\n")).toThrow(
-    "block-viewer must be desktop or a command line",
-  );
 });
 
 test("open-links has the browser or the desktop open links to other sites, the browser by default", () => {
@@ -113,7 +166,7 @@ test("a bad value, an unknown key, or a broken file is refused with each problem
   expect(() => parseConfig("max-width: {overview: 0}")).toThrow(
     "max-width.overview must be",
   );
-  expect(() => parseConfig("max-width: {conversation: wide}")).toThrow(
+  expect(() => parseConfig("max-width: {overview: wide}")).toThrow(
     'not "wide"',
   );
   expect(() => parseConfig("max-width: {overview: 12.5}")).toThrow(

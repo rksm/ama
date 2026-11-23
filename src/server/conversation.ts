@@ -47,7 +47,7 @@ import { findMachine } from "../view/view.ts";
 import { type AgentPath, findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
-import type { PageStreams } from "./page-streams.ts";
+import { type PageStreams, RETRY } from "./page-streams.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** A message on an agent's live stream. The page imports this type. */
@@ -79,12 +79,18 @@ export type LiveMessage =
       name: string | null;
       /** All the agent's labels: its own and its workspace's. */
       labels: string[];
+      /**
+       * With a null agent, after the agent was there: the agent still runs,
+       * but the store hides it, as a sub-agent while "Show sub-agents" is
+       * off. Otherwise it closed.
+       */
+      hidden?: boolean;
     }
   /**
    * The reply that the agent's harness writes now, from its runner, while a
    * turn runs: a part, or null when none runs or the runner's stream ended.
    * It has no SSE ID: a reconnect starts a new stream, whose first part says
-   * how the reply is. See RUNTIME.org, "The streamed reply".
+   * how the reply is. See BRIEF.org, "The streamed reply".
    */
   | { type: "reply"; reply: ReplyPart | null }
   /** Reading the transcript failed. The page shows it; the stream then ends. */
@@ -209,8 +215,8 @@ export async function handleConversationRequest(
       target,
       agent,
       reader,
-      pages,
       machine,
+      pages,
     );
   }
   if (path.action === "subagents") {
@@ -376,8 +382,8 @@ function liveStream(
   target: Target,
   first: AgentView,
   reader: ConversationReader,
-  pages: PageStreams | undefined,
   machine: MachineClient | null,
+  pages: PageStreams | undefined,
 ): Response {
   // An agent can stay quiet for hours, so the connection must not time out while idle.
   server.timeout(req, 0);
@@ -408,7 +414,7 @@ function liveStream(
         write(event(message, id));
 
       /** Null when the agent is gone: the message keeps the last labels. */
-      const sendAgent = (view: AgentView | null) => {
+      const sendAgent = (view: AgentView | null, hidden = false) => {
         if (view) {
           labels = store.labels(target.id, view.record);
           agentLabels = store.agentLabels(target.id, view);
@@ -419,6 +425,7 @@ function liveStream(
           machine: target.label,
           ...labels,
           labels: agentLabels,
+          ...(hidden && { hidden }),
         });
       };
 
@@ -518,7 +525,7 @@ function liveStream(
         }
         if (change.type !== "agents" || change.target !== target.id) return;
         if (change.remove.includes(pane)) {
-          sendAgent(null);
+          sendAgent(null, store.hides(target.id, pane));
           close();
           return;
         }
@@ -535,12 +542,18 @@ function liveStream(
         }
       });
 
-      const page = pages?.start("conversation", req, write);
+      // The stream names the frame's code, but lists no page: only the
+      // frame's own stream does (src/page/frame.ts). The frame's hash
+      // matches, so a conversation in the frame does not reload.
+      // lessismore: tabs that ran live's code at phase 1's apply. Revisit
+      // when phase 2 applies. Their conversation pages heard of new code
+      // only on this stream.
+      if (pages) pages.writeCode(write, () => !closed);
+      else write(RETRY);
       close = () => {
         if (closed) return;
         closed = true;
         unlisten();
-        page?.end();
         reading?.abort();
         replies?.stop();
         try {

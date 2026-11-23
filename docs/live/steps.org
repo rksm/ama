@@ -1,0 +1,328 @@
+#+TITLE: all-my-agents: the steps that let the app change while it runs
+#+DATE: [2026-11-19 Thu]
+#+TODO: TODO DOING BLOCKED | DONE DROPPED
+#+STARTUP: overview
+
+This file is the record of the change that lets the app take changes to its own code while it runs, made by meta agents. Until 2026-11-23 it was the plan part of =LIVE.org=, which was the spec and the plan of the change. The spec is now =../../BRIEF.org=, and this folder holds the research reports and experiments that the steps name, such as =server.org= and =E-codex.org=.
+
+* What is still open
+
+- L4.5, last box :: a week of real use, with the count of reloads and of fallbacks. Robert uses the app, and an agent that he names counts them from the runners' logs.
+- L5.3 :: a meta agent changes the app: a page, the server, and the runner, a broken change on purpose, and two applies at once. Robert starts the meta agent for it.
+- [[*Open points]] :: Each one is Robert's choice. The code has a default for each.
+
+* How to use this file
+
+To track the progress of an open step:
+
+1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
+2. Tick each box when its part works and its check passes.
+3. After the last box, set the step to ~DONE~. Write the commit and what you found into its line "Result", in a few sentences.
+4. Put each new fact into =BRIEF.org='s "Facts about the live changes", with its source and date.
+5. When a step shows that the design cannot work, set the step to ~BLOCKED~, say why in "Result", and tell Robert. Do not work around the design.
+6. A changed decision gets a new row with its date in =BRIEF.org='s "Decisions". Move the old row to [[*Decisions that only the plan needed]] here, struck with ~+…+~.
+7. Refresh the counters in the headings after you change a state or a box:
+
+#+BEGIN_EXAMPLE
+emacs -Q --batch docs/live/steps.org --eval '(progn (org-mode) (org-update-statistics-cookies t) (save-buffer))'
+#+END_EXAMPLE
+* What only the plan needed
+
+These parts of =LIVE.org= served the plan alone. They stay here as they were on 2026-11-23.
+
+** Decisions that only the plan needed
+
+The struck rows are decisions that a later row of =BRIEF.org='s "Decisions" replaced. The others served the plan only.
+
+| Topic | Decision |
+|-------+----------|
+| +Branches+ | +An apply puts its commit on the branch ~live~. That branch merges into ~main~ with a merge commit (~--no-ff~), only on Robert's word.+ |
+| +NixOS+ | +A meta agent may run a NixOS switch on storm by itself when its change needs one.+ |
+| Sequence | The cherry-picks from ~herdr-dashboard~ end, and the Herdr code goes (=docs/runtime/steps.org=, S7.6), before the live work starts. |
+| Order | The base, the server, the pages, the runner, then evaluation and the meta agent's start. The experiments on Codex and Pi run at the start. |
+
+Robert also confirmed this call of the plan: the import of Herdr's agents stays usable after the Herdr code is gone, since Robert moves from Herdr later.
+
+* Steps [24/26]
+:PROPERTIES:
+:COOKIE_DATA: todo recursive
+:END:
+
+Phase L0 comes first. Then the phases run in the order of their numbers, since Robert set that order. Each step has the lines "Needs", "Who", and "Result", and its boxes. "Features" names what it delivers.
+
+** Phase L0: before the live work [6/6]
+
+*** DONE L0.1 The last commits from herdr-dashboard [3/3]
+- Needs: nothing
+- Who: Claude (the orchestrator), 2026-11-19, the first two boxes; Claude worker cl-herdr-gone, 2026-11-19, the third
+- Result: 626d205, merged with dd84990. ~herdr-dashboard~ had no commit left on 2026-11-19, so the last synced one stays fda2d8a. The sync's recipe and its rules are gone.
+- [X] Run ~just herdr-dashboard-news~, and ask Robert which of the listed commits he still wants. The list was empty on 2026-11-19, so there was nothing to ask.
+- [X] Take them, check them, and set the marker a last time. Nothing came over. The last synced commit stays fda2d8a.
+- [X] Take the sync's recipe and its rules out of =justfile=, =AGENTS.md=, and =RUNTIME.org=, and say there that later features of ~herdr-dashboard~ get ported by hand.
+
+*** DONE L0.2 The Herdr code goes [2/2]
+- Needs: L0.1
+- Who: Claude worker cl-herdr-gone, 2026-11-19, on the branch ~herdr-gone~
+- Result: The branch ~herdr-gone~, merged with dd84990: see =docs/runtime/steps.org=, S7.6. The import's one read of Herdr, the snapshot and the saved machines, lives in =src/import-herdr/herdr.ts=. A dry run on a copy of storm's old state listed 86 agents, the saved state of 89 agents and workspaces, and 283 closed agents, and wrote nothing. The merged tree passed ~just check~, ~just test~ (855), ~just live~, ~just units~, ~just dashboard-units~, ~just smoke~, ~just keys~ (116), and ~nix flake check~.
+- [X] Do =RUNTIME.org='s step S7.6 (=docs/runtime/steps.org=).
+- [X] The import (~ama import-herdr~) still works after it: what it needs of the Herdr client moves into =src/import-herdr/=.
+
+*** DONE L0.3 Experiment: Codex across an attach [3/3]
+- Needs: nothing
+- Who: Claude worker cl-exp-harness, 2026-11-19, on the branch ~exp-harness~
+- Result: 86535d1, merged with 0fc0c64. Codex 0.170.0 with ~gpt-6-luna~, ten prompts. Codex takes a new logic. ~thread/resume~ on the running app-server sends each pending request again under its old ID, checked for a command approval, a file approval, and a question. A steer and an interrupt work with the turn ID from ~thread/turns/list~. A file approval comes back without its diff. After an interrupt, a command's item still completed 27 s later, and nobody knows whether its shell ran on.
+- [X] With the report's 45-line holder and a real ~codex app-server~ in a scratch folder: a pending approval, and what a new client needs to answer it.
+- [X] A steer and an interrupt from a new client, and ~thread/read~ during a turn.
+- [X] Write =docs/live/E-codex.org=, and add the facts here.
+
+*** DONE L0.4 Experiment: Pi across an attach [2/2]
+- Needs: nothing
+- Who: Claude worker cl-exp-harness, 2026-11-19
+- Result: f2bb8d3, merged with 0fc0c64. Pi 1.5.2 with ~qwen3.8-flash~, nine prompts. Pi takes a new logic without a handshake, so its agents need no Restart for a runner change. ~get_state~ gives the state, and a steer, an abort, and the answer to a dialog by its saved ID work. Pi cannot list waiting dialogs. The model refused the prompts that asked for ~sleep~, so an abort during a shell command across an attach is not checked.
+- [X] With the same holder and a real ~pi --mode rpc~: the state, a running turn, and a pending dialog across an attach.
+- [X] Write =docs/live/E-pi.org=, and add the facts here. When Pi cannot take a new client, say so: its agents then show "needs Restart" for a runner change.
+
+*** DONE L0.5 Experiment: the runner's socket and the gap [2/2]
+- Needs: nothing
+- Who: Claude worker cl-exp-plumbing, 2026-11-19, on the branch ~exp-plumbing~
+- Result: d274f82, =docs/live/E-socket.org=. The hand-over works in Bun 1.4.2, and requests sent during a gap of 1 s all got their answers. Without it the gap is about 0.1 s, in which a call fails. The design takes the hand-over. The experiment also found a bug of today's runner: it listens before its request table exists.
+- [X] Whether a holder can keep the listening socket and hand it to each logic, in Bun.
+- [X] The time from a logic's start to its first answer with the real runner code, and what a caller sees in the gap.
+
+*** DONE L0.6 Experiment: a page's evaluation and its stylesheet [3/3]
+- Needs: nothing
+- Who: Claude worker cl-exp-plumbing, 2026-11-19
+- Result: 3196e87, =docs/live/E-page.org=. All three work. A page imports a module from the server's own origin under today's CSP, in Chrome and in Firefox. A stylesheet swaps without a reload in production mode. A new ~EventSource~ brings a stream back after a proxy's 502 in Chrome, and Firefox comes back by itself. A script's address does not say whether it changed, so the pages compare hashes of the bytes. A real ~tailscale serve~ and the installed Chrome app are not checked.
+- [X] A page imports a module from the server's own origin under the pages' CSP, in Chrome and in Firefox.
+- [X] A page swaps its stylesheet's address after a CSS change, in production mode.
+- [X] A page's stream across a restart behind a reverse proxy that answers 502, as ~tailscale serve~ does.
+
+** Phase L1: the base [5/5]
+
+*** DONE L1.1 Snapshots, the pointer, and the launcher [4/4]
+- Needs: L0.2
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
+- Result: 162f4d9 and 50004b2, merged with 20e6ccd. Each commit gets a snapshot in =code/<commit>/=, with a =node_modules= folder for each hash of =bun.lock=. =current= and =last-good= are links that one rename moves. =nix/launcher.sh= runs the snapshot, and the package's build without one. The server names its commit as ~code~ in =/api/state=, and a runner in ~run.version~. A server from a snapshot starts its runners and its machine commands from the same snapshot, since ~SELF~ names the code that runs.
+- Features: L15
+- [X] A snapshot of a commit in =code/<commit>/=, with the =node_modules= of its lock.
+- [X] =current= and =last-good=, moved by one rename.
+- [X] The launcher ~ama~ starts Bun on the snapshot of =current=, and the package's own build without one.
+- [X] A component names its commit: =/api/state=, and ~run.version~ in the record.
+
+*** DONE L1.2 The gate [2/2]
+- Needs: L1.1
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
+- Result: db3484e, merged with 20e6ccd. The gate is one function of =src/live/=, not a command. ~just live~ makes each of the four bad commits fail at its step. The gate needs the dev shell's tools on the PATH, so an apply runs inside ~nix develop~.
+- [X] ~just check~, the build of each page, the load check, and the unit tests next to the changed files, as one command.
+- [X] It fails a commit with a type error, one with a page that does not build, one that throws at load time, and one with a failing test.
+
+*** DONE L1.3 Apply, status, undo, and the log [5/5]
+- Needs: L1.2
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~
+- Result: 47482f2 with the fixes 9e0448f, 88d8704, and 2605f47, merged with 20e6ccd. The review ran two rounds. Its main find: the gate failed on every first apply, since the compiled build's ~process.execPath~ is not Bun. Apply and undo refuse the branches ~main~ and ~live~. Apply takes ~--unit~ and ~--url~ for a test service. ~just live~ checks a good commit, a commit that fails the gate, one that fails its health check, and two applies at once, with real units.
+- Features: L1, L2, L3, L4
+- [X] ~ama live apply~: the lock, the rebase onto the live branch, the gate, the snapshot, the pointer, and the server's restart.
+- [X] The health check, and the way back to =last-good= when it fails.
+- [X] ~ama live status~, ~ama live undo~, and =log.jsonl=.
+- [X] Two applies at once: the second waits, and rebases onto the first.
+- [X] A check with a test service and a session of fake agents: a good commit, a commit that fails the gate, and a commit that fails its health check.
+
+*** DONE L1.4 The service runs the live commit [3/3]
+- Needs: L1.3
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the first and the third box)
+- Result: First and third box: 50004b2, merged with 20e6ccd. The package installs the launcher, and the module sets ~NODE_ENV=production~, ~Restart=on-failure~, the ~ExecStopPost~ script =nix/rollback.sh=, and ~StartLimitIntervalSec=0~. A throwaway unit ran =last-good= after a kill and after a commit that crashes at its start. The switch on storm waits for Robert. Second box: Robert said to deploy on 2026-11-19. The line ~focus-hook~ left his config, and copies of the config and of =summaries.json= are in =~/.local/state/all-my-agents/backup-2026-11-19/=. ~just deploy~ switched storm to 480096e, with 8f631b8 in =/etc/nixos=. The service runs the launcher, and after the first apply Bun on the snapshot. His three agents ran on through both restarts, and ~ama live status~ names them without a holder.
+- [X] =nix/package.nix=: Bun, the launcher, and the package's own build. =nix/module.nix=: the launcher, ~NODE_ENV=production~, ~Restart=on-failure~, and the ~ExecStopPost~ script.
+- [X] Robert says when storm gets it. One NixOS switch. Before it, take the line ~focus-hook~ out of =~/configs/all-my-agents/config.linux.yaml=, which the code without Herdr refuses, and copy =closed.json=, which an older build cannot read back. After it, each open page needs a reload.
+- [X] After a kill of the server and after a commit that crashes at its start, the service runs =last-good=.
+
+*** DONE L1.5 The branches [3/3]
+- Needs: L1.4
+- Who: Claude worker cl-live-base, 2026-11-19, on the branch ~live-base~ (the second box)
+- Result: Second box: 47482f2, merged with 20e6ccd. ~ama live merge~ merges with a merge commit and always pushes, so a push that failed goes out with the next merge. Checked with scratch repos. The branch ~live~ and the rule in =AGENTS.md= come with the switch on storm. First and third box: the branch ~live~ began at 480096e, and the first apply made it the live commit: the gate, the snapshot, the server's restart, and the health check passed. The worktree =../all-my-agents.apply= is the orchestrator's, for its applies. =AGENTS.md='s ground rules now send every change through an apply.
+- Features: L14
+- [X] The branch ~live~ starts at ~main~, and the first apply makes it the live commit.
+- [X] ~ama live merge~: the merge commit into ~main~ and the push.
+- [X] =AGENTS.md=: every change goes through an apply, and ~main~ changes only by the merge.
+
+** Phase L2: the server [3/3]
+
+*** DONE L2.1 The pages across a restart [3/3]
+- Needs: L1.4
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
+- Result: 0513975, merged with 3ae464a. A page opens a new stream when the old one closed, also after a 502, and goes on after the last event's ID, which it names in the query. The streams name a retry time of 300 ms, and "server down" shows after 3 s. =test/keys-live.ts= restarts the server under a page behind a proxy that answers 502.
+- Features: L5
+- [X] The overview and the conversation page open a new stream when the old one closed, also after a 502.
+- [X] The streams name a short retry time, and "server down" shows only after about 3 s.
+- [X] A key check restarts the server under a page, behind a proxy that answers 502 in the gap.
+
+*** DONE L2.2 Actions across a restart [2/2]
+- Needs: L2.1
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
+- Result: 0513975, merged with 3ae464a. ~postJson~ sends an action again for 5 s under the same ID, and each call to a runner gets an ID from the page's. A prompt that was sent during a restart arrived once. The server listens only once it knows each machine's agents, or after 2 s, since a prompt that came earlier got 404. Restart, the editor's openers, and the recommended reply use no ID of the page, so they can run twice after a cut answer. The closed page sends nothing again.
+- Features: L6
+- [X] An action that fails with a network error, a 502, or a 503 goes out again with the same ID.
+- [X] A prompt that the page sends during a restart arrives once.
+
+*** DONE L2.3 The state across a restart [3/3]
+- Needs: L1.4
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
+- Result: 0513975 with the fix 76252d8, merged with 3ae464a. The store saves the "auto" switch and the pending cleanups, and the cleaner arms them at the start. The server queues an outdated summary when it first sees an agent. The review found that a normal stop erased the saved cleanups.
+- [X] The store saves the "auto" switch.
+- [X] The store saves the pending close-and-cleanups, and the cleaner arms them at the start.
+- [X] The server queues the outdated summaries at its start.
+
+** Phase L3: the pages [4/4]
+
+*** DONE L3.1 A page knows that its code changed [2/2]
+- Needs: L2.1
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
+- Result: be1c231 and 791ec26, merged with 3ae464a. A stream's event ~code~ names the hashes, in production mode only, since Bun's dev mode builds a page again inside the running server. A page reports its script's hash to =/api/pages=, and the server names its own commit for a page whose hash matches. ~ama live status~ lists the pages.
+- [X] The server names the hash of each page's script and stylesheet in a stream's first message.
+- [X] A page compares them with its own and reports its commit to the server, for ~ama live status~.
+
+*** DONE L3.2 The snapshot and the restore [4/4]
+- Needs: L3.1
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
+- Result: be1c231 with the fixes 76252d8 and 0f9e12f, merged with 3ae464a. =src/page/reload.ts= saves the snapshot with a version, and each page restores its own state. A dialog opens again through the command that opened it. The review found that such a restore could run an old command, such as a send, and that a fork which a restart cut started a second agent.
+- Features: L7
+- [X] One module saves and restores the snapshot, with a version.
+- [X] The overview restores the open panel, the focus, the cursor and the selection, an open dialog or palette, and a question form's answers.
+- [X] The conversation page also restores the loaded older pages, the entry at the top, the open runs and folds, and the block editor's text.
+- [X] The closed page restores the loaded older pages.
+
+*** DONE L3.3 The pause [2/2]
+- Needs: L3.2
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
+- Result: be1c231, merged with 3ae464a. A pause is 2 s without a key, a click, or an input, with no send and no restore running. Key checks apply new code while a draft is typed, with the palette open, and during a send.
+- [X] A page reloads only after a moment without a key and with no send in flight.
+- [X] Key checks apply a commit while the check types a draft, while a dialog is open, and during a send.
+
+*** DONE L3.4 CSS without a reload [1/1]
+- Needs: L3.1, L0.6
+- Who: Claude worker cl-pages-restart, 2026-11-19, on the branch ~pages-restart~
+- Result: be1c231 with the fix 93ca953, merged with 3ae464a. A change to a CSS value swaps the stylesheet without a reload. A CSS change that adds rules can change the bytes of Bun's minified script, since its short names shift, and the page then reloads.
+- Features: L8
+- [X] A commit that changes only CSS swaps the stylesheet's address, and the page does not reload.
+
+** Phase L4: the runner [4/5]
+
+*** DONE L4.1 The holder, with the fake harness [4/4]
+- Needs: L1.4, L0.5
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
+- Result: 23dda46, merged with 26a7c2d. =src/runner/holder.ts= is the unit's main process, and =held.ts= the logic's side of it. They speak in JSON lines over the logic's stdin and stdout, and the logic takes the listening socket as fd 3. The holder comes from the package's build, which the launcher names in ~AMA_BUILD~, and starts the logic with the launcher's Bun on the snapshot of =current=. A logic answers no request before its request table exists. ~just units~ kills a logic in an idle agent, in a turn, and with a pending request.
+- [X] =src/runner/holder.ts=: the harness's process, the relay, the buffer, the listening socket, and the start of the logic.
+- [X] The unit runs the holder from the package's build, and the logic runs from the snapshot of =current=.
+- [X] At an attach, the logic reads the record and goes on without a start.
+- [X] ~just units~ kills the logic of an idle agent, of one in a turn, and of one with a pending request. Each logic comes back, and the fake harness never ends.
+
+*** DONE L4.2 Claude across an attach [3/3]
+- Needs: L4.1
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
+- Result: 659f7cc and e0b59a4, merged with 26a7c2d. The SDK gets the holder's connection as its process. The SDK kills each process that it started when its own process ends, which ended Claude at each reload until the logic's link to the holder went quiet first. A pending MCP form does not come back at an attach, and the agent's record then tells of it.
+- [X] ~spawnClaudeCodeProcess~ returns the holder's connection.
+- [X] The pending requests and the state of a running turn come back at an attach.
+- [X] The adapter's tests replay an attach.
+
+*** DONE L4.3 Codex and Pi across an attach [3/3]
+- Needs: L4.1, L0.3, L0.4
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~
+- Result: 938b784 with the fix 49c214f, merged with 26a7c2d. Codex attaches through ~thread/resume~ and takes the running turn from ~thread/turns/list~. Pi attaches through ~get_state~ and the dialogs in the record. Each logic uses request IDs of its own. Codex loses the mode from before a plan across a reload, which a comment in the code marks.
+- [X] Codex: no second ~initialize~, ~thread/resume~ for the pending requests, and a question's text and a file approval's diff from the record.
+- [X] Pi: ~get_state~ at the attach, and the waiting dialogs from the record.
+- [X] Each logic uses request IDs of its own, for Codex and for Pi.
+
+*** DONE L4.4 A runner takes an apply [4/4]
+- Needs: L4.2, L4.3
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~ (the request, the fallback, and "needs Restart"; the apply's step follows the base)
+- Result: 83eba7d and cbe6c60 with the review's fixes, merged with 26a7c2d. The request ~reload~ and ~ama agent reload~ start a new logic. An apply reloads each runner whose logic's bundle changed, counts it in the health check, and moves it back when the apply fails. The code that ran before is the command line of the last logic that answered, which names its snapshot. When that fails too, the holder ends the agent. "needs Restart" shows for an older holder, for another command line or folder, and for a runner without a holder. The review ran four rounds and found three blocking defects: a new logic answered before it had attached, so a failed attach killed the harness, the health check could take the old logic's answer for the new one's, and a refused Claude attach closed the agent.
+- Features: L9, L10, L11
+- [X] The request ~reload~, and the apply's step that sends it to each runner whose logic changed.
+- [X] A logic that fails its health check: the holder starts the last good one.
+- [X] "needs Restart" on the row, with the reason, for what cannot go live.
+- [X] ~ama live status~ lists each runner's logic and holder with their commits.
+
+*** DOING L4.5 The live pass of the runner [2/3]
+- Needs: L4.4
+- Who: Claude worker cl-runner-holder, 2026-11-19, on the branch ~runner-holder~ (the first box)
+- Result: First box: with Claude Code 2.1.328, Codex 0.170.0, and Pi 1.5.2, each in a scratch folder, twice: once before the review's fixes and once on the final code. Each harness kept its process through a reload while idle, in a turn, and with a pending request, and Claude also with a background command. A reload takes about 0.65 s, and a Codex reload in a turn took 2.3 s. The switch on storm and the week of use wait for Robert. Second box, in part: storm has the holder with the deploy of 480096e. Robert's three agents from before it run on without one, and each needs his Restart. Robert restarted two of the three that evening and closed two. The one that stayed, a Codex agent, has a holder and took the applies that followed. On 2026-11-21 every open agent's runner on storm has a holder, as ~ama live status~ shows, after Robert's Restarts of the Claude agents.
+- [X] With a real Claude, Codex, and Pi in scratch folders: an apply while a turn runs, with a pending request, and with a background task.
+- [X] Robert says when storm gets the holder. One NixOS switch, and each agent's Restart.
+- [ ] A week of real use, with the count of reloads and of fallbacks.
+
+** Phase L5: evaluation and meta agents [2/3]
+
+*** DONE L5.1 Evaluation [4/4]
+- Needs: L4.4, L0.6
+- Who: Claude worker cl-meta-eval, 2026-11-19, on the branch ~meta-eval~ (the server's half; the runner's and the page's follow their branches)
+- Result: The server's and the pages' halves: 853e734, 12f031a, and 8f942e6, merged with 79aee32. The server's live object is what ~startDashboard~ returns, and each page hands its stream a function that builds its own. ~ama live eval server FILE~ goes over the socket =server-<port>.sock= in the runtime folder. ~ama live eval page/<id> FILE~ takes the ID from ~ama live status~. The server writes each evaluation into =log.jsonl=. What the module throws comes back as the answer. A stray error after the module returned still ends the server, since catching every error would also hide a broken commit's own. A runner's evaluation follows the branch ~runner-holder~. The runner's half: 643a3b4, merged with 26a7c2d. ~ama live eval runner/<id> FILE~ sends the request ~eval~ to the agent's logic, which answers with its own PID's state, not the holder's. The review's last round found two medium points, fixed in 340ca17: an evaluation gives up after 60 s, since the agent's requests wait behind it, and the module gets the record without the profile's values, which can hold a key. ~runner/<session>/<id>~ names an agent as ~ama live status~ prints it.
+- Features: L12
+- [X] Each component names its live object.
+- [X] ~ama live eval~ for the server, over its Unix socket.
+- [X] For a runner's logic, as a request, and for a page, over its stream.
+- [X] Each evaluation goes into =log.jsonl= with its file and its result.
+
+*** DONE L5.2 The meta agent's start [3/3]
+- Needs: L1.5
+- Who: Claude worker cl-meta-eval, 2026-11-19, on the branch ~meta-eval~
+- Result: dae1a6f and 7a7ba2f, merged with 79aee32. =config.yaml= names the app's repo as ~meta-repo~, and the profile ~meta~. The palette's "Start meta agent" calls ~POST /api/meta-agents~, which makes the worktree =<repo>.meta-<id>= on a new branch ~meta-<id>~ at the head of ~live~, and starts the agent there in a new workspace. A start that goes out twice gives one agent. Without a branch ~live~ the start fails and says so. The running service on storm finds ~git~ on its PATH. =AGENTS.md= has the section "Changing the running app". A check against Robert's real setup after the deploy found that the start would have failed on storm: direnv has not allowed a new worktree's =.envrc=, and a start refuses such a folder. dc25d14 makes the action allow it. A start in a scratch session with the real direnv then gave the harness the =.envrc='s variable. The checks had missed this, since their scratch repos have no =.envrc=.
+- Features: L13
+- [X] =config.yaml=: the app's repo and the profile ~meta~.
+- [X] The action "Start meta agent": the worktree at the live branch's head, and the agent in it.
+- [X] =AGENTS.md=, "Changing the running app": the components, the live commands, the gate, and the rules.
+
+*** TODO L5.3 A meta agent changes the app [0/3]
+- Needs: L5.1, L5.2
+- Who:
+- Result:
+- [ ] A meta agent adds a small feature to a page, to the server, and to the runner, each with an apply, while other agents work.
+- [ ] It breaks a change on purpose, and the app goes back by itself.
+- [ ] Two meta agents apply at once.
+
+** Phase L6: other machines [0/0]
+
+Not planned in steps yet. It needs the first five phases in real use, and S6.6 of =docs/runtime/steps.org=.
+
+* Risks
+
+- Codex and Pi across an attach have gaps :: Codex sends a file approval again without its diff, and Pi cannot list its waiting dialogs. The record must hold both. A few cases are not checked: see [[file:../../BRIEF.org::*Not checked for the live changes][BRIEF.org, "Not checked for the live changes"]].
+- New logic meets an old harness state :: A new logic must read what an older logic left: the record, and the saved requests. The record takes only added fields, and a logic that fails its check falls back.
+- The holder's socket needs =bun:ffi= :: Bun calls it experimental. The holder uses three plain calls at its start, and ~just units~ would show a break after a Bun update.
+- The live branch exists on storm only :: A lost disk loses every applied commit that nobody merged yet. Robert chose this. A merge is one command.
+- A meta agent may switch NixOS by itself :: A broken switch can take more than the app down. The switch stays rare, since an apply covers the app's code.
+- Applies restart the server often :: Each restart is 0.2 s and hidden, but it drops a running Codex call. Many applies in a row can starve the summaries.
+- The restore misses a state :: Each new piece of state in a page needs its line in the snapshot. A reload that loses something shows, which is the point of the choice.
+- Old snapshots pile up :: A snapshot is 5 MB, and a runner keeps running without its folder. A cleanup keeps the last ones and the ones that =current= and =last-good= name.
+
+* Open points
+
+- Whether a commit that passed its health check and keeps crashing later should go back to the commit before it by itself. Today the unit starts it again.
+- ~ama live log~ prints its times in UTC.
+- ~ama live status~ says "(not live)" for a runner whose logic the last apply left alone, since its code did not change. It should tell that apart from a runner that missed a change.
+- An apply that dies before its health check leaves =current= on a commit that nobody checked. ~ama live status~ says so, and the next apply checks it. After a reboot the launcher runs that commit.
+- What the holder does when the logic that ran before fails too. Today it ends the agent.
+- An attach compares only what the adapter adds to the harness's environment. A folder whose direnv environment changed shows no "needs Restart".
+- A rewind and an edit of a block can run twice when a restart of the server cuts their answer, as a Restart and the editor's openers can (=src/server/requests.ts=).
+- A deny's reason, and a SIGTERM, that come during a reload are lost. A harness that dies at the very end of an attach that succeeds leaves the agent open.
+- The holder's socket code is for Linux. macOS needs its own (=docs/runtime/steps.org=, S8.1).
+- How many snapshots stay, and for how long.
+- What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
+- Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
+
+* Log
+
+- [2026-11-23 Mon] :: Robert asked that a new meta agent be named "meta <n>", with the next number after the open agents named so, not for its branch. The meta agents that ran before keep their names.
+- [2026-11-20 Fri] :: Robert asked that all meta agents use one workspace, ~ama meta~. The first meta agent makes it, at the end, and each gets a tab named for its branch. The meta agents that ran before keep their own workspaces.
+- [2026-11-20 Fri] :: A small change took a meta agent 3.3 min, and a UI change 10.7 min. About half of it was the agent's own work between steps, and the rest mostly the full tests before each apply: 59 s for ~just test~, 45 s of it from four files, and 120 s for ~just keys~. The apply took 4 s. Robert decided that the full tests run after the apply (see [[file:../../BRIEF.org::*Decisions][BRIEF.org, "Decisions"]], "Full tests"), and a worker speeds up the four slow test files.
+- [2026-11-19 Thu] :: The meta agent's start would have failed on storm, since direnv had not allowed the new worktree. Found by a check against the real setup, fixed with dc25d14, and shown in a scratch session.
+- [2026-11-19 Thu] :: The last worker's fixes went live through an apply from its worktree: the limit of a runner's evaluation, and the start of a unit only once its old cgroup is gone. All workers are done. 24 of 26 steps are done, and the two that are left need real use.
+- [2026-11-19 Thu] :: Robert said to deploy. storm runs main at 480096e through the launcher, the branch ~live~ exists, and the first apply made 480096e the live commit. From here on, every change goes through an apply.
+- [2026-11-19 Thu] :: The runner's holder and logic are merged, with the runner's evaluation. Real Claude, Codex, and Pi agents kept their harness process through each reload. A rate limit of the workers' model stopped the last review round's fixes, which follow.
+- [2026-11-19 Thu] :: Robert changed two decisions: a meta agent may merge ~live~ into ~main~ when that makes sense, and may run a NixOS switch on storm from ~main~ by itself. He accepted that a stray error in evaluated code can end the server.
+- [2026-11-19 Thu] :: The meta agent's start and the evaluation in the server and in a page are merged. The runner's holder is built and reviewed, and waits for a second live pass and for the cause of a test that fails under load.
+- [2026-11-19 Thu] :: The phases L2 and L3 are merged: a restart of the server shows on no page, and a page whose code changed reloads at a pause and restores its state. The review ran three rounds.
+- [2026-11-19 Thu] :: Phase L0 is done: the Herdr code is gone, with the import kept, and the sync with ~herdr-dashboard~ ended.
+- [2026-11-19 Thu] :: The base is merged: snapshots, the launcher, the gate, and ~ama live apply~, ~status~, ~undo~, ~log~, and ~merge~. Nothing is deployed: the switch on storm waits for Robert.
+- [2026-11-19 Thu] :: The experiments of phase L0 are done. The holder keeps the runner's socket, a page can evaluate a module and swap its stylesheet under today's CSP, and a new stream comes back after a 502.
+- [2026-11-19 Thu] :: The experiments with Codex and Pi are done: both take a new logic process across an attach (=docs/live/E-codex.org=, =docs/live/E-pi.org=). The runner's design names how.
+- [2026-11-19 Thu] :: The work started with four workers: the removal of the Herdr code, the base, and two for the experiments. ~herdr-dashboard~ had no commit left to take.
+- [2026-11-19 Thu] :: Robert asked for hot reload of all components and for meta agents. Five workers researched the server, the runner, the pages, meta agents, and the deployment: =docs/live/=. Robert decided the design in three question rounds, and this plan came out of them.

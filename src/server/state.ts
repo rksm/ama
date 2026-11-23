@@ -132,9 +132,9 @@ export interface AgentView {
   ruleLabels: string[];
   /** The labels that the agent's summary gave it and that Robert did not take off. */
   aiLabels: string[];
-  /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
+  /** The oldest request of the agent's record, which a blocked agent waits on, or null. */
   question: PendingQuestion | RequestView | null;
-  /** How full the model's context was after its newest call, from its transcript or a runner's record. */
+  /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
   /** The model and effort that the agent's transcript names last, or null when it names neither. */
   model: ModelSetting | null;
@@ -350,6 +350,16 @@ export class Store {
     return this.targets.get(targetId)?.agents.get(paneId);
   }
 
+  /** Whether the machine lists the agent, but the store hides it: a sub-agent while "Show sub-agents" is off. */
+  hides(targetId: string, paneId: string): boolean {
+    const target = this.targets.get(targetId);
+    return (
+      !!target &&
+      !target.agents.has(paneId) &&
+      target.polled.some((a) => a.id === paneId)
+    );
+  }
+
   /** All the agent's labels: its own and its workspace's. */
   agentLabels(targetId: string, agent: AgentView): string[] {
     const workspace = this.entry(targetId).info.workspaces.find(
@@ -471,8 +481,8 @@ export class Store {
   }
 
   /**
-   * The agent's silence, which a resume carries over (resume.ts): the
-   * runner's new status count would end it.
+   * The agent's silence, which a resume carries over for an old runner
+   * (resume.ts): its new status count would end it.
    */
   silenceOf(key: string): Silence | undefined {
     return this.silences.get(key);
@@ -486,8 +496,8 @@ export class Store {
 
   /**
    * Keeps a summary that was up to date before a resume up to date after
-   * it: the runner counts its resume as status changes, which would make the
-   * summary outdated, and the "auto" switch would ask Codex for a new one.
+   * it: an old runner counts its resume as status changes, which would make
+   * the summary outdated, and the "auto" switch would ask Codex for a new one.
    */
   carrySummary(key: string, stateChangeSeq: number): void {
     const summary = this.summaries.get(key);

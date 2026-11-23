@@ -1,7 +1,7 @@
 // The adapter of Claude Code, through the Agent SDK. It runs one query() with
 // a stream of prompts that stays open for the agent's life, and turns the
-// SDK's messages into the adapter's events. RUNTIME.org, "The harness
-// adapters", part "Claude", is the spec, and docs/runtime/E1, E2, E3, and E9
+// SDK's messages into the adapter's events. BRIEF.org, "The Claude
+// adapter", is the spec, and docs/runtime/E1, E2, E3, and E9
 // hold the facts behind it.
 
 import { EventEmitter } from "node:events";

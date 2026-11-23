@@ -1,7 +1,7 @@
 // The interface between the runner and a harness. An adapter starts one
 // harness process, speaks its protocol, and reports what happens as events.
 // Claude (the Agent SDK), Codex (app-server), Pi (RPC), and the fake harness
-// of the tests share it. RUNTIME.org, "The harness adapters", is the spec.
+// of the tests share it. BRIEF.org, "The harness adapters", is the spec.
 //
 // A switch to another conversation stops the adapter and starts a new one,
 // so no adapter has a call of its own for it.
@@ -25,7 +25,7 @@ export interface AdapterOptions {
   spawn: (spec: HarnessSpec) => HarnessProcess;
   /**
    * The harness runs already, as an earlier logic left it, and this adapter
-   * goes on with it (LIVE.org, "The runner: holder and logic"). Null for a
+   * goes on with it (BRIEF.org, "The runner: holder and logic"). Null for a
    * start. The adapter reports what changed while no logic was attached:
    * the activity, and each request of the record that is gone.
    */

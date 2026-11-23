@@ -1,7 +1,7 @@
 // A runner's systemd user unit, and whether a runner lives. Each runner runs
 // as the transient unit ama-agent-<session>_<id>, which exists once in the
 // user's systemd. An agent's ID is unique only in its session, so the name
-// holds both, joined by "_", which neither can hold. RUNTIME.org, "The runner", says who lives, and docs/runtime/E5.org
+// holds both, joined by "_", which neither can hold. BRIEF.org, "The runner", says who lives, and docs/runtime/E5.org
 // holds the facts about units.
 
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
@@ -153,7 +153,7 @@ export async function startUnit(
       `--working-directory=${cwd}`,
       ...vars,
       // The holder, from the package's build that the launcher names, so
-      // that it changes only with the package (LIVE.org, "The runner:
+      // that it changes only with the package (BRIEF.org, "The runner:
       // holder and logic").
       ...(env.AMA_BUILD ? [env.AMA_BUILD] : SELF),
       "run",

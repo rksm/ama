@@ -3,7 +3,7 @@ import { claudeItems } from "../conversation/claude.ts";
 import { codexItems } from "../conversation/codex.ts";
 import { clip, type Entry } from "../conversation/entries.ts";
 import type { SentFile } from "../view/attachments.ts";
-import { addText, createTurn, stopText, unrecorded } from "./sent.ts";
+import { addText, unrecorded } from "./sent.ts";
 
 /** A prompt that the page sent, with images as data URLs. */
 const sent = (text: string, images: string[] = [], files: SentFile[] = []) => ({
@@ -166,13 +166,11 @@ test("each prompt entry takes away one sent prompt, the oldest first", () => {
 
 test("a prompt with images takes away its sent prompt, whatever marks the agent gave its images", () => {
   const mine = sent("See [Image #1] and [Image #2]\tnow", [PNG, PNG]);
-  // Claude Code numbers images across its session, Codex adds spaces, Pi
-  // records the paths, and a page from before placeholders sent the images
-  // first.
+  // Claude Code numbers images across its session, Codex adds spaces, and
+  // a page from before placeholders sent the images first.
   for (const recorded of [
     "See [Image #4] and [Image #5] now",
     "See [Image #1]  and [Image #2]  now",
-    "See /tmp/herdr-dashboard-images-1000/4f2a.png and /tmp/herdr-dashboard-images-1000/9b1c.png now",
   ]) {
     expect(unrecorded([mine], [prompt(recorded)])).toEqual([]);
   }
@@ -196,104 +194,19 @@ test("a sent prompt of images alone is recorded by the next prompt of images alo
   ).toEqual([second]);
 });
 
-test("after a stop, an empty program box moves nothing, also with prompts the transcript has not recorded", () => {
-  // Claude sends a turn's prompts on a stop, so they reach the transcript.
-  expect(stopText(null, [sent("also lint")], sent("fix it"))).toBeNull();
-});
-
-test("after a stop, the prompts sent during the turn replace the box as the screen showed it, with their images", () => {
-  expect(
-    stopText(
-      "[Pasted text #1 +3 lines]",
-      [sent("one\ntwo", [PNG]), sent("", [PNG]), sent("three")],
-      sent("fix it"),
-    ),
-  ).toEqual({ text: "one\ntwo\n\nthree", images: [PNG, PNG], files: [] });
-});
-
-test("after a stop without such prompts, a placeholder or the newest prompt's start gives that prompt", () => {
-  const newest = sent("Fix the tests\nand then\nthe lint errors.", [PNG]);
-  for (const box of [
-    "[Pasted text #1 +2 lines]",
-    "[paste #1 +15 lines]",
-    "[Pasted Content 1234 chars]",
-    "Fix the tests and",
-  ])
-    expect(stopText(box, [], newest)).toBe(newest);
-});
-
-test("after a stop, the newest prompt's start counts without the agents' marks of its images", () => {
-  const newest = sent("[Image #1] fix it", [PNG]);
-  // Claude Code counts images across its session, and Pi shows the path.
-  for (const box of [
-    "[Image #4] fix it",
-    "/tmp/herdr-dashboard-images-1000/4f2a.png fix",
-  ])
-    expect(stopText(box, [], newest)).toBe(newest);
-  const images = sent("[Image #1]", [PNG]);
-  expect(stopText("[Image #3]", [], images)).toBe(images);
-});
-
-test("after a stop, any other box text moves as shown", () => {
-  expect(stopText("typed in Herdr", [], sent("fix it"))).toEqual(
-    sent("typed in Herdr"),
-  );
-  const placeholder = "[Pasted text #1 +3 lines]";
-  expect(stopText(placeholder, [], null)).toEqual(sent(placeholder));
-  // A prompt of images alone is no paste of text.
-  expect(stopText(placeholder, [], sent("", [PNG]))).toEqual(sent(placeholder));
-});
-
 test("moved text goes after the draft, with a blank line between", () => {
   expect(addText("", "fix it")).toBe("fix it");
   expect(addText(" \n", "fix it")).toBe("fix it");
   expect(addText("draft\n", "fix it")).toBe("draft\n\nfix it");
 });
 
-test("a turn keeps the prompts sent while the agent works, until the turn ends", () => {
-  const turn = createTurn();
-  turn.status("idle");
-  // A prompt to an idle agent starts a turn, but is not sent during one.
-  turn.sent(sent("start"));
-  turn.status("working");
-  const a = sent("steer A");
-  turn.sent(a);
-  // A dialog in the middle of the turn keeps them.
-  turn.status("blocked");
-  turn.status("working");
-  const b = sent("steer B");
-  turn.sent(b);
-  expect(turn.prompts()).toEqual([a, b]);
-  turn.status("idle");
-  expect(turn.prompts()).toEqual([]);
-  // A later turn, started in the terminal, starts empty.
-  turn.status("working");
-  expect(turn.prompts()).toEqual([]);
-});
-
-test("a failed send leaves the turn's prompts", () => {
-  const turn = createTurn();
-  turn.status("working");
-  const a = sent("same text");
-  const b = sent("same text");
-  turn.sent(a);
-  turn.sent(b);
-  // The failed send leaves, though another prompt has the same text.
-  turn.failed(a);
-  expect(turn.prompts()).toEqual([b]);
-  expect(turn.prompts()[0]).toBe(b);
-});
-
 test("a prompt with files takes away its sent prompt, with the files' paths in their places", () => {
   const pdf = { name: "report.pdf", url: "data:application/pdf;base64,JVBE" };
   const mine = sent("Read [File #1] and [Image #1]", [PNG], [pdf]);
+  // The agent keeps the files in its own folder.
   const recorded =
-    "Read /tmp/ama-files-1000/0a1b2c3d4e5f6a7b/report.pdf and [Image #6]";
-  expect(unrecorded([mine], [prompt(recorded)])).toEqual([]);
-  // A runner agent keeps the files in its own folder.
-  const runner =
     "Read /home/sample/.local/state/all-my-agents/sessions/main/agents/3ec298e5d25a/files/dcd39b67-a868-4c8f-aa2e-e37a9caa137f/report.pdf and [Image #6]";
-  expect(unrecorded([mine], [prompt(runner)])).toEqual([]);
+  expect(unrecorded([mine], [prompt(recorded)])).toEqual([]);
   // A path elsewhere is a word of the prompt.
   const other = "Read /home/sample/report.pdf and [Image #6]";
   expect(unrecorded([mine], [prompt(other)])).toEqual([mine]);

@@ -254,6 +254,17 @@ export function findMachine<T extends { id: string; label: string }>(
   );
 }
 
+/**
+ * The address of an agent's conversation page, by its machine's label. The
+ * overview's links, the buffer menu, and the server's resume all name it
+ * so, and a window's buffer is this address, so it has this one home.
+ */
+export const conversationAddress = (
+  machineLabel: string,
+  agentId: string,
+): string =>
+  `/agents/${encodeURIComponent(machineLabel)}/${encodeURIComponent(agentId)}`;
+
 /** Splits "<machine>:<rest>" at the first colon. */
 export function splitName(name: string): [string, string] | undefined {
   const at = name.indexOf(":");
@@ -767,9 +778,9 @@ export interface AgentJson {
   cleanup: Cleanup | null;
   /** The agent's state: idle, working, or blocked. */
   state: string;
-  /** The question that the blocked agent waits on, from its transcript or its screen, or a runner's oldest request. */
+  /** The oldest request of the agent's record, which a blocked agent waits on, or null. */
   question: PendingQuestion | RequestView | null;
-  /** How full the model's context was after its newest call, from its transcript. */
+  /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
@@ -799,6 +810,20 @@ export function contextLabel({ tokens, window }: ContextUse): string {
   return window
     ? `context ${Math.round((100 * tokens) / window)}%`
     : `context ${Math.round(tokens / 1000)}k tokens`;
+}
+
+/**
+ * A model's name as a narrow mode line shows it: without a provider before a
+ * slash, a date at its end, or a first word that names the vendor, such as
+ * "opus-5-5" for "claude-opus-5-5" and "5.1-codex-max" for
+ * "gpt-5.1-codex-max". The first word stays when one word follows it, as in
+ * "gpt-5".
+ */
+export function shortModel(name: string): string {
+  return name
+    .replace(/^.*\//, "")
+    .replace(/-\d{8}$/, "")
+    .replace(/^[a-z]+-(?=[^-]+-)/, "");
 }
 
 /** The tooltip of contextLabel, with the exact counts. */

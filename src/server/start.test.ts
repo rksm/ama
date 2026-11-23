@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { ProfileConfig } from "../runner/profiles.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { startRoute } from "./start.ts";
@@ -9,17 +12,25 @@ const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
 const server = { timeout() {} };
 const folder = tmpdir();
 
-/** A store with workspace w1, and a machine client that writes down each command and fails where `fail` says. */
-function setup(fail: (args: string[]) => string | null = () => null) {
+/**
+ * A store with workspace w1, and a machine client that writes down each
+ * command and fails where `fail` says. `profiles` replaces config.yaml's.
+ */
+function setup(
+  fail: (args: string[]) => string | null = () => null,
+  profiles?: Record<string, ProfileConfig>,
+  defaultAgent = "claude",
+) {
   const store = new Store(7, [local]);
   store.setConfig(
     {
       ...DEFAULT_CONFIG,
+      defaultAgent,
       agentModels: {
         ...DEFAULT_CONFIG.agentModels,
         claude: { model: "claude-haiku-5-5", effort: "low" },
       },
-      profiles: {
+      profiles: profiles ?? {
         ...DEFAULT_CONFIG.profiles,
         work: {
           harness: "claude",
@@ -181,6 +192,119 @@ test("a start checks its profile, its IDs, and its folder", async () => {
     () => {},
   );
   expect(none.status).toBe(404);
+});
+
+test("a start with a session continues it with the profile whose folder holds it, in the folder it ran in", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ama-start-"));
+  const write = (path: string, lines: object[]) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
+  };
+  const claude = "0b7c1e2a-0000-4000-8000-000000000001";
+  const codex = "0b7c1e2a-0000-4000-8000-000000000002";
+  const pi = "0b7c1e2a-0000-4000-8000-000000000003";
+  write(join(home, "claude/projects/-a/" + claude + ".jsonl"), [
+    { type: "permission-mode" },
+    { type: "user", cwd: '/a "b"' },
+    { type: "user", cwd: "/later" },
+  ]);
+  write(
+    join(
+      home,
+      `codex/sessions/2026/11/23/rollout-2026-11-23T10-00-00-${codex}.jsonl`,
+    ),
+    [{ type: "session_meta", payload: { id: codex, cwd: "/c" } }],
+  );
+  const piFile = join(
+    home,
+    `pi/sessions/--p--/2026-11-23T10-00-00-000Z_${pi}.jsonl`,
+  );
+  write(piFile, [{ type: "session", id: pi, cwd: "/p" }]);
+  const profile = (harness: "claude" | "codex" | "pi", folder: string) => ({
+    harness,
+    command: harness,
+    args: [],
+    env: {
+      [harness === "claude"
+        ? "CLAUDE_CONFIG_DIR"
+        : harness === "codex"
+          ? "CODEX_HOME"
+          : "PI_CODING_AGENT_DIR"]: join(home, folder),
+    },
+    permissionMode: null,
+  });
+  const profiles = {
+    empty: profile("claude", "none"),
+    claude: profile("claude", "claude"),
+    work: profile("claude", "claude"),
+    codex: profile("codex", "codex"),
+    pi: profile("pi", "pi"),
+  };
+  try {
+    const resume = async (session: string, defaultAgent = "claude") => {
+      const { runs, route } = setup(undefined, profiles, defaultAgent);
+      const res = await route({
+        session,
+        id: "a1",
+        workspaceId: "w2",
+        after: null,
+      });
+      return { status: res?.status, runs };
+    };
+    const { status, runs } = await resume(claude);
+    expect(status).toBe(200);
+    expect(runs).toEqual([
+      {
+        args: ["workspace", "create", "--json"],
+        stdin: { id: "w2", name: 'a "b"', folder: '/a "b"' },
+      },
+      {
+        args: ["agent", "start", "--json"],
+        // The conversation keeps its model: no agent-models.
+        stdin: {
+          id: "a1",
+          profile: {
+            harness: "claude",
+            name: "claude",
+            command: "claude",
+            args: [],
+            env: profiles.claude.env,
+          },
+          folder: '/a "b"',
+          workspace: "w2",
+          continue: claude,
+        },
+      },
+    ]);
+    // config.yaml's default-agent goes first.
+    expect((await resume(claude, "work")).runs[1]?.stdin).toMatchObject({
+      profile: { name: "work" },
+    });
+    expect((await resume(codex)).runs[1]?.stdin).toMatchObject({
+      profile: { name: "codex" },
+      folder: "/c",
+      continue: codex,
+    });
+    // Pi continues a session by its file, found by its ID or named.
+    for (const session of [pi, piFile]) {
+      expect((await resume(session)).runs[1]?.stdin).toMatchObject({
+        profile: { name: "pi" },
+        folder: "/p",
+        continue: piFile,
+      });
+    }
+    const unknown = await resume("0b7c1e2a-0000-4000-8000-000000000009");
+    expect(unknown.status).toBe(400);
+    expect(unknown.runs).toEqual([]);
+    expect((await resume("a b")).status).toBe(400);
+    // A session goes into a new workspace only.
+    const { route } = setup(undefined, profiles);
+    expect((await route({ session: claude, id: "a1" }, "w1"))?.status).toBe(
+      400,
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("the pages get the profiles without the values of their environment", () => {

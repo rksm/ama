@@ -5,9 +5,9 @@
 // harness's protocol through the harness's adapter, is the only writer of
 // the agent's record, and answers requests about the agent on its socket,
 // one at a time. A new logic attaches to the harness that runs, so that a
-// change of the code reaches a running agent (LIVE.org, "The runner: holder
+// change of the code reaches a running agent (BRIEF.org, "The runner: holder
 // and logic"). When the agent closes, the logic and the holder exit, so that
-// systemd ends what the harness left in the unit. RUNTIME.org, "The runner"
+// systemd ends what the harness left in the unit. BRIEF.org, "The runner"
 // and "The runner's requests", is the spec.
 
 import { appendFileSync } from "node:fs";
@@ -272,7 +272,12 @@ export async function startRunner(
           queue: goingOn
             ? old.queue
             : old.queue.map((prompt) => ({ ...prompt, held: true })),
-          seq: old.seq + 1,
+          // A runner that died wrote no close, so its cut turn or dropped
+          // requests count here, once (close).
+          seq:
+            !goingOn && (old.activity === "working" || old.requests.length > 0)
+              ? old.seq + 1
+              : old.seq,
           run,
           needsRestart: null,
           // A new harness runs nothing in the background yet.
@@ -394,10 +399,17 @@ export async function startRunner(
     await saveAndLog();
   }
 
+  /**
+   * A turn's start and end raise seq, as each change of the requests does.
+   * The runner's own start and a switch's restart of the harness raise
+   * nothing: the agent did nothing then.
+   */
   function setActivity(activity: Activity) {
     if (record.activity === activity) return;
+    if (activity === "working" || record.activity === "working") {
+      record.seq += 1;
+    }
     record.activity = activity;
-    record.seq += 1;
   }
 
   /**
@@ -752,9 +764,11 @@ export async function startRunner(
           log(`cannot stop the harness: ${errorMessage(err)}`),
         );
       }
+      // A close changes the agent's work only when it cuts a turn or drops
+      // requests.
+      if (turn || record.requests.length > 0) record.seq += 1;
       record.activity = "closed";
       record.requests = [];
-      record.seq += 1;
       const closed = { at: Date.now(), by, reason, turn, call };
       record.closed = closed;
       await saveAndLog();
@@ -864,7 +878,7 @@ export async function startRunner(
     return null;
   }
 
-  // One handler per request. RUNTIME.org, "The runner's requests".
+  // One handler per request. BRIEF.org, "The runner's requests".
   const REQUESTS: Record<string, Handler> = {
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
     // The connection stays, with a ReplyLine for each change (follow).
@@ -894,6 +908,8 @@ export async function startRunner(
         };
         record.queue.push(prompt);
         const answer = await accept(r);
+        // From this write on, the record's queue holds the prompt.
+        const rev = record.rev;
         // A prompt that goes to the harness now gets the harness's refusal
         // as its answer. A later one becomes held, with a note.
         const how =
@@ -911,7 +927,9 @@ export async function startRunner(
           );
         }
         pump();
-        return answer;
+        // A prompt that waits in the queue says so, so that the page shows
+        // it as sent only once a newer record's queue no longer holds it.
+        return how ? answer : accept(r, ok({ queued: { id: prompt.id, rev } }));
       },
     },
     dequeue: {
@@ -1087,7 +1105,7 @@ export async function startRunner(
         if (typeof r.file !== "string" || !isAbsolute(r.file)) {
           return refuse("bad_request", "eval needs a file's absolute path");
         }
-        // The logic's live object (LIVE.org, "Evaluation"), with the record
+        // The logic's live object (BRIEF.org, "Evaluation"), with the record
         // as it may leave the machine: a profile's values can hold a key,
         // and the answer lands in a transcript and in the log.
         const live = () => ({
