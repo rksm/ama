@@ -165,6 +165,22 @@ main {
 #echo {
   bottom: calc(var(--dock-height, 0px) + 16px);
 }
+/* The marker of new entries below sits above the panel too, in the middle, in the echo area's look. */
+#new-below {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--dock-height, 0px) + 16px);
+  z-index: 10;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  color: var(--text);
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  font: 13px / 1.5 var(--mono);
+  cursor: pointer;
+}
 
 /* Every block of the transcript fills the column. A prompt's and a reply's head stand in the gutter. */
 #entries > *,

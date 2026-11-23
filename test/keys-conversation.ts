@@ -2695,6 +2695,55 @@ test("a code block's button shows on hover and copies the code", async () => {
   await untilClipboard(CODE);
 });
 
+test("new entries below show a marker while the page does not follow the bottom, and a send goes down at once, also for a prompt that waits in the queue", async () => {
+  const marker = () =>
+    js<boolean>(`!document.getElementById("new-below").hidden`);
+  const atBottom = () =>
+    js<boolean>(
+      "innerHeight + scrollY >= document.documentElement.scrollHeight - 40",
+    );
+  const queued = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock ul.queue li")].map((li) => li.firstChild.textContent)`,
+    );
+  await js("document.activeElement?.blur()");
+  // M-< goes to the first block, and the page stops following the bottom.
+  await press("M-<");
+  await waitFor(async () => !(await atBottom()), "the page at the top");
+  appendFileSync(transcript, reply("A reply below."));
+  await waitFor(marker, "the marker of new entries below", 5_000);
+  expect(await atBottom()).toBe(false);
+  expect(await text("#new-below kbd")).toBe("M->");
+  // A click on it goes down, as M-> does, and it goes.
+  await js(`document.getElementById("new-below").click()`);
+  await waitFor(atBottom, "the bottom", 5_000);
+  expect(await marker()).toBe(false);
+  // Scrolled up, a send goes down at once, also before the agent takes a
+  // queued prompt.
+  await press("RET");
+  await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+  await press("C-x h");
+  await press("C-w");
+  await type("work 4000");
+  await press("C-c C-c");
+  await waitFor(
+    () =>
+      js<boolean>(`document.querySelector("#dock .send").ariaLabel === "Sent"`),
+    "the check on Send",
+  );
+  await js("scrollTo(0, 0)");
+  await waitFor(async () => !(await atBottom()), "the page at the top");
+  await type("then this");
+  await press("C-c C-c");
+  await waitFor(atBottom, "the bottom after the send", 3_000);
+  expect(await queued()).toEqual(["Queued: then this"]);
+  await waitFor(
+    async () => (await queued()).length === 0,
+    "the agent with the queued prompt",
+    8_000,
+  );
+});
+
 test("q goes back to the overview", async () => {
   await press("q");
   await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");

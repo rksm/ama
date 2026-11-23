@@ -287,8 +287,7 @@ function receive(message: LiveMessage): void {
     render();
     // The page opens at the bottom, so the selection starts at the last block.
     select(shownItems().at(-1)?.key);
-    pinned = true;
-    root.scrollTop = root.scrollHeight;
+    followBottom(false);
     watchTop();
     // On a live agent's page, a page can hold calls that started subagents.
     // An empty page, as of an agent that has written no transcript yet,
@@ -299,6 +298,7 @@ function receive(message: LiveMessage): void {
     }
     void restoreOnce().finally(restored);
   } else if (message.type === "entries") {
+    if (message.entries.length) markNewBelow();
     for (const entry of message.entries) add(entry);
     settle(message.entries);
     settleLocal();
@@ -332,6 +332,7 @@ function receive(message: LiveMessage): void {
     pageOpened = true;
   } else if (message.type === "reply") {
     streamedReply = nextReply(streamedReply, message.reply);
+    if (message.reply) markNewBelow();
     scheduleStreamed();
   } else if (message.type === "error") {
     readFailed = true;
@@ -1651,9 +1652,10 @@ const agentPanel = createAgentPanel({
   onPrompt: async (mark, reached) => {
     sentFrom.set(mark, lastAt());
     // Robert wants to see what he sent, and what follows: the page follows
-    // the bottom again, and glides there instead of jumping.
-    pinned = true;
+    // the bottom again, and glides there at once instead of jumping, also
+    // for a prompt that waits in the queue. Its mark glides into view too.
     glide = true;
+    followBottom(true);
     // A failed send shows its error in the panel, and no mark. The entry
     // that records the prompt can come before the mark.
     if (!(await reached) || !unrecorded([mark], entriesAfter(mark)).length)
@@ -1830,24 +1832,52 @@ function scheduleStreamed(): void {
 }
 
 // ---------------------------------------------------------------------------
-// While the reader is at the bottom, the bottom stays in view.
+// While the reader is at the bottom, the bottom stays in view. Otherwise new
+// entries below show a marker above the panel.
 
 const root = document.documentElement;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-/** Whether the page follows new entries: while the bottom is in view, but not after a key move (see hold). */
+/**
+ * Whether the page follows new entries: from the bottom on until a scroll up
+ * or a key move (see hold). A scroll down, such as the glide after a send,
+ * keeps it.
+ */
 let pinned = true;
 /** A key move scrolled the page. That scroll is not Robert's, so it leaves `pinned` alone. */
 let keyScrolled = false;
 /** The next follow of the bottom scrolls smoothly, as after a sent prompt. */
 let glide = false;
+/** The scroll position at the last scroll event. */
+let lastTop = 0;
+/** The marker of new entries below, which goes once the page follows the bottom again. */
+const newBelow = byId("new-below");
 addEventListener(
   "scroll",
   () => {
+    const top = root.scrollTop;
+    const bottom = top + root.clientHeight >= root.scrollHeight - 40;
     if (keyScrolled) keyScrolled = false;
-    else pinned = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+    else pinned = bottom || (pinned && top >= lastTop);
+    lastTop = top;
+    if (pinned) newBelow.hidden = true;
   },
   { passive: true },
 );
+
+/** Follows the bottom again and goes there: at once, or smoothly after a send. */
+function followBottom(smooth: boolean): void {
+  pinned = true;
+  newBelow.hidden = true;
+  root.scrollTo({
+    top: root.scrollHeight,
+    behavior: smooth && !reducedMotion.matches ? "smooth" : "instant",
+  });
+}
+
+/** Shows the marker when new entries come while the page does not follow the bottom. */
+function markNewBelow(): void {
+  if (!pinned) newBelow.hidden = false;
+}
 // The page grows when entries arrive, render, or open, and when images load.
 new ResizeObserver(() => {
   if (pinned) {
@@ -2950,8 +2980,7 @@ const RUN: Run<typeof CONVERSATION> = {
   "first-block": () => hold(() => moveSelection("first-row")),
   "last-block": () => {
     moveSelection("last-row");
-    pinned = true;
-    root.scrollTop = root.scrollHeight;
+    followBottom(false);
   },
   "page-down": () => hold(() => scrollScreen(1)),
   "page-up": () => hold(() => scrollScreen(-1)),
