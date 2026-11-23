@@ -162,7 +162,7 @@ export const EVERYWHERE = {
     {
       name: "new-tab",
       label: "Open the overview in a new tab",
-      keys: ["s-t"],
+      keys: ["s-t", "C-T"],
     },
     {
       name: "close-window",
@@ -600,6 +600,11 @@ export const EDITING = {
       keys: ["C-o"],
     },
     { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
+    {
+      name: "transpose-chars",
+      label: "Swap the characters around the cursor and move past them",
+      keys: ["C-t"],
+    },
     { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
     { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },
     {

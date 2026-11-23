@@ -1733,6 +1733,19 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   },
   // With selected text, it deletes that, as the Delete key does.
   "delete-char": onCursor(() => document.execCommand("forwardDelete")),
+  // At the end of a line, it swaps the two characters before the cursor, as
+  // in Emacs. At the start or the end of the text, it does nothing.
+  "transpose-chars": onCursor(({ field, value }) => {
+    let point = pointOf(field);
+    if (point === value.length || value[point] === "\n")
+      point = charMove(value, point, -1);
+    if (point === 0 || point === value.length) return;
+    const before = charMove(value, point, -1);
+    const after = charMove(value, point, 1);
+    field.setSelectionRange(before, after);
+    const swapped = value.slice(point, after) + value.slice(before, point);
+    document.execCommand("insertText", false, swapped);
+  }),
   // At the end of a line, it kills the line break.
   "kill-line": onCursor((at) => {
     const end = lineEnd(at.value, at.end);

@@ -1255,6 +1255,16 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   expect(await selection()).toEqual([1, 1]);
   await press("C-z");
   expect(await value()).toBe("abab\ncd\ncd\nef");
+  // C-t swaps the characters around the cursor and moves past them, and at
+  // the end of a line the two before the cursor.
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(1, 1)`);
+  await press("C-t");
+  expect(await value()).toBe("baab\ncd\ncd\nef");
+  expect(await selection()).toEqual([2, 2]);
+  await js(`document.querySelector("${PROMPT}").setSelectionRange(4, 4)`);
+  await press("C-t");
+  expect(await value()).toBe("baba\ncd\ncd\nef");
+  expect(await selection()).toEqual([4, 4]);
   // TAB nests a numbered item under the one above it, as its first, and
   // S-TAB moves it back out. The box keeps the focus.
   await press("C-x h");
