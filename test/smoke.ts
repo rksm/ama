@@ -106,7 +106,7 @@ beforeAll(async () => {
   );
 }, 30_000);
 
-/** Passes the data and the ID of each SSE event on, until the stream ends. */
+/** Passes the data and the ID of each SSE event without a name on, until the stream ends. */
 async function readEvents<T>(
   body: ReadableStream<Uint8Array>,
   onEvent: (data: T, id: string | undefined) => void,
@@ -125,8 +125,10 @@ async function readEvents<T>(
         buffer = buffer.slice(end + 2);
         const field = (name: string) =>
           lines.find((l) => l.startsWith(`${name}: `))?.slice(name.length + 2);
+        // A named event, such as "config" or "code", is no message, as
+        // for the pages (src/page/stream.ts).
         const data = field("data");
-        if (data) onEvent(JSON.parse(data), field("id"));
+        if (data && !field("event")) onEvent(JSON.parse(data), field("id"));
       }
     }
   } catch {
