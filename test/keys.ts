@@ -729,14 +729,14 @@ test("a tab saves only the settings it changed, so an older tab keeps another ta
   );
 });
 
-test("C-x k closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
+test("C-x t 0 closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
   // A stand-in, since storm's Chrome lets the page close the test's tab.
   await js("window.closes = 0; window.close = () => { window.closes++; }");
-  await press("C-x k");
+  await press("C-x t 0");
   expect(await js<number>("window.closes")).toBe(1);
   expect(await text("#echo")).toBe("The browser keeps this tab open");
   await press("/");
-  await press("C-x k");
+  await press("C-x t 0");
   expect(await js<number>("window.closes")).toBe(2);
 });
 
@@ -2820,15 +2820,16 @@ test("the overview and the closed page switch both ways in one document, Back an
   await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
   expect(await js<string>("location.search")).toBe(overview);
   expect(await selected()).toEqual(before);
-  // Back and Forward step through both.
+  // Back and Forward step through both. The window holds each buffer
+  // once, so the closed page is its only previous buffer.
   await js("history.back()");
   await until(`location.pathname === "/closed"`);
   await until(`document.querySelector(".buffer.recently-closed")`);
-  await js("history.back()");
+  await js("history.forward()");
   await until(`location.pathname === "/"`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length > 0`);
   expect(await js<string>("location.search")).toBe(overview);
-  await js("history.forward()");
+  await js("history.back()");
   await until(`location.pathname === "/closed"`);
   await js("history.forward()");
   await until(`location.pathname === "/"`);

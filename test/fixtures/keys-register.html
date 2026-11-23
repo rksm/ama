@@ -6,13 +6,16 @@
     <script type="module" src="./keys-register.ts"></script>
   </head>
   <body>
-    <main id="root" class="buffer">
-      <ul>
-        <li data-key="a">a</li>
-        <li data-key="b">b</li>
-      </ul>
-      <button type="button" data-command="count">count <kbd data-key="count"></kbd></button>
-    </main>
+    <!-- The active window, as the frame marks it (frame.ts): its page takes the keys. -->
+    <div class="window active">
+      <main id="root" class="buffer">
+        <ul>
+          <li data-key="a">a</li>
+          <li data-key="b">b</li>
+        </ul>
+        <button type="button" data-command="count">count <kbd data-key="count"></kbd></button>
+      </main>
+    </div>
     <ul id="outside">
       <li data-key="b">b, outside the page's root</li>
     </ul>

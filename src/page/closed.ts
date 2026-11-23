@@ -15,9 +15,16 @@ import {
   dayGroups,
 } from "../view/closed.ts";
 import { age, shortSession, when } from "../view/view.ts";
-import { type BufferHandle, go, setAddress } from "./frame.ts";
+import type { Place } from "./buffers.ts";
+import {
+  type BufferHandle,
+  displayOtherWindow,
+  go,
+  setAddress,
+} from "./frame.ts";
 import {
   badge,
+  bindReferences,
   esc,
   fmt,
   iconButton,
@@ -170,9 +177,11 @@ export function mountClosed(
   address: URL,
   signal: AbortSignal,
   saved: unknown,
+  place: Place | undefined,
 ): BufferHandle {
   root.classList.add("recently-closed");
   root.innerHTML = MARKUP;
+  bindReferences(root);
   showSavedMaxWidth(root, "overview");
 
   const find = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -217,7 +226,7 @@ export function mountClosed(
   /** Puts the filters into the address and fetches the first page again. */
   function filtersChanged(): void {
     const query = filtersQuery();
-    setAddress(`${address.pathname}${query.size ? `?${query}` : ""}`);
+    setAddress(root, `${address.pathname}${query.size ? `?${query}` : ""}`);
     load(false);
   }
 
@@ -387,7 +396,7 @@ export function mountClosed(
       const reply = await res.json().catch(() => undefined);
       if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
       // A runner's agent that closed again at once has no page.
-      if (reply.conversation) return go(reply.conversation);
+      if (reply.conversation) return go(root, reply.conversation);
       button.disabled = false;
       echo("");
       notice.textContent =
@@ -604,7 +613,12 @@ export function mountClosed(
       }),
     conversation: () =>
       withEntry((e) => {
-        if (e.conversation) go(e.conversation);
+        if (e.conversation) go(root, e.conversation);
+        else sayMissing(e, "conversation page");
+      }),
+    "display-other-window": () =>
+      withEntry((e) => {
+        if (e.conversation) displayOtherWindow(root, e.conversation);
         else sayMissing(e, "conversation page");
       }),
     "open-link": () =>
@@ -621,7 +635,7 @@ export function mountClosed(
 
     reload: () => load(false),
     search: () => searchBox.select(),
-    overview: () => go("/"),
+    overview: () => go(root, "/"),
   };
 
   /** The palette's entries after the commands. A choice works as if Robert made it on the page. */
@@ -646,6 +660,7 @@ export function mountClosed(
     root,
     {
       table: CLOSED,
+      place,
       run: RUN,
       items: "#rows tr[data-key]",
       paletteEntries,
@@ -682,7 +697,7 @@ export function mountClosed(
     }
     if (signal.aborted) return;
     root.scrollTop = last.scrollY;
-    await restoreDialog();
+    await restoreDialog(root);
   }
 
   return {

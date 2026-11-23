@@ -1,6 +1,10 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
+import type { AgentView, Change, TargetInfo } from "../server/state.ts";
 import {
+  addressIn,
   bufferKind,
+  bufferOf,
+  closedBuffers,
   closedRecently,
   forgetBuffer,
   type History,
@@ -58,6 +62,14 @@ test("the tab's buffers survive a round trip through JSON", () => {
   let tab: TabBuffers = { recent: [A, "/", "/closed/c"], places: {} };
   tab = rememberPlace(tab, "/", { selected: "storm:a", scrollY: 120.5 });
   tab = rememberPlace(tab, "/closed/c", { selected: undefined, scrollY: 0 });
+  // A conversation that followed its bottom.
+  tab = rememberPlace(tab, A, { selected: "7", scrollY: 900, bottom: true });
+  // A place with the first item in view.
+  tab = rememberPlace(tab, "/closed", {
+    selected: "x",
+    scrollY: 40,
+    anchor: { key: "y", y: -12.5 },
+  });
   expect(readTabBuffers(JSON.stringify(tab))).toEqual(tab);
 });
 
@@ -82,6 +94,9 @@ test("saved buffers that do not fit read as none", () => {
     { recent: [], places: { [A]: null } },
     { recent: [], places: { [A]: { scrollY: "0" } } },
     { recent: [], places: { [A]: { selected: 4, scrollY: 0 } } },
+    { recent: [], places: { [A]: { scrollY: 0, bottom: "yes" } } },
+    { recent: [], places: { [A]: { scrollY: 0, anchor: { key: 1, y: 0 } } } },
+    { recent: [], places: { [A]: { scrollY: 0, anchor: { key: "k" } } } },
   ];
   for (const data of bad) {
     expect(readTabBuffers(JSON.stringify(data))).toEqual(NO_BUFFERS);
@@ -97,13 +112,60 @@ test("showing a buffer puts the shown one on the back list", () => {
   window = showBuffer(window, A);
   window = showBuffer(window, B);
   expect(window).toEqual({ address: B, back: ["/", A], forward: [] });
-  expect(showBuffer(window, B)).toBe(window);
+  expect(showBuffer(window, B)).toEqual(window);
   // A buffer of the back list moves to its end, so each shows once.
   expect(showBuffer(window, "/")).toEqual({
     address: "/",
     back: [A, B],
     forward: [],
   });
+});
+
+test("a window's history keeps each buffer's arguments, and holds each buffer once", () => {
+  const D = "/?status=done";
+  let window: History = { address: D, back: [], forward: [] };
+  window = showBuffer(window, `${C}?search=x`);
+  expect(window).toEqual({ address: `${C}?search=x`, back: [D], forward: [] });
+  // The same buffer with other arguments takes them and keeps the history.
+  window = showBuffer(window, `${C}?search=y`);
+  expect(window).toEqual({ address: `${C}?search=y`, back: [D], forward: [] });
+  window = showBuffer(window, A);
+  expect(window).toEqual({
+    address: A,
+    back: [D, `${C}?search=y`],
+    forward: [],
+  });
+  // previous-buffer and next-buffer bring the arguments back.
+  window = previousBuffer(window);
+  expect(window).toEqual({
+    address: `${C}?search=y`,
+    back: [D],
+    forward: [A],
+  });
+  window = previousBuffer(window);
+  expect(window).toEqual({
+    address: D,
+    back: [],
+    forward: [`${C}?search=y`, A],
+  });
+  expect(nextBuffer(window)).toEqual({
+    address: `${C}?search=y`,
+    back: [D],
+    forward: [A],
+  });
+  // A buffer that the back list holds with other arguments moves to its end.
+  expect(
+    showBuffer({ address: A, back: [`${C}?search=x`, "/"], forward: [] }, C),
+  ).toEqual({ address: C, back: ["/", A], forward: [] });
+  // A killed buffer goes with its arguments.
+  expect(
+    killBuffer([{ address: `${C}?search=x`, back: [D], forward: [] }], C),
+  ).toEqual([{ address: D, back: [], forward: [] }]);
+  expect(
+    killBuffer([{ address: A, back: [`${C}?search=x`], forward: [D] }], C),
+  ).toEqual([{ address: A, back: [], forward: [D] }]);
+  expect(bufferOf("/?a=1#b")).toBe("/");
+  expect(bufferOf(A)).toBe(A);
 });
 
 test("showing a buffer keeps the window's other fields", () => {
@@ -175,6 +237,14 @@ test("a window without a previous buffer shows the overview", () => {
   // The overview itself can go, and comes back.
   const overview = [{ id: "w1", address: "/", back: [], forward: [A] }];
   expect(killBuffer(overview, "/")).toEqual(overview);
+  // A window that shows the buffer with arguments shows `fallback`.
+  expect(
+    killBuffer(
+      [{ id: "w1", address: `${A}#x`, back: [], forward: [] }],
+      A,
+      "/#w",
+    ),
+  ).toEqual([{ id: "w1", address: "/#w", back: [], forward: [] }]);
 });
 
 test("the buffer menu lists closed agents of the last 7 days", () => {
@@ -218,4 +288,69 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
       closed: ["/closed/new"],
     }),
   ).toEqual(["/closed/new", sub, "/", "/closed", "/agents/storm/c", B, A]);
+});
+
+describe("the buffers of the agents that closed", () => {
+  const agent = (id: string, parent: string | null = null) =>
+    ({ record: { id, runner: { parent } } }) as unknown as AgentView;
+  const info = (status: TargetInfo["status"]) =>
+    ({ id: "m", label: "storm", status }) as TargetInfo;
+  const store = (status: TargetInfo["status"]) =>
+    new Map([
+      [
+        "m",
+        {
+          info: info(status),
+          agents: new Map([
+            ["a", agent("a")],
+            ["w", agent("w", "a")],
+          ]),
+        },
+      ],
+    ]);
+  const state = (status: TargetInfo["status"], agents: AgentView[]) =>
+    ({
+      type: "state",
+      state: {
+        showSubAgents: true,
+        targets: [{ ...info(status), agents }],
+      },
+    }) as unknown as Change;
+
+  test("an online machine's removed agent closed", () => {
+    const remove = { type: "agents", target: "m", upsert: [], remove: ["a"] };
+    expect(closedBuffers(store("online"), true, remove as Change)).toEqual([
+      "/agents/storm/a",
+    ]);
+    // The new state of an online machine lacks the agent.
+    expect(closedBuffers(store("online"), true, state("online", []))).toEqual([
+      "/agents/storm/a",
+      "/agents/storm/w",
+    ]);
+  });
+
+  test("a machine that is not online lists no agents yet, so none closed", () => {
+    const remove = { type: "agents", target: "m", upsert: [], remove: ["a"] };
+    expect(closedBuffers(store("connecting"), true, remove as Change)).toEqual(
+      [],
+    );
+    // After a server restart, the first state of a machine that connects.
+    for (const status of ["connecting", "offline"] as const)
+      expect(closedBuffers(store("online"), true, state(status, []))).toEqual(
+        [],
+      );
+  });
+
+  test("a sub-agent that the store only hides did not close", () => {
+    const remove = { type: "agents", target: "m", upsert: [], remove: ["w"] };
+    expect(closedBuffers(store("online"), false, remove as Change)).toEqual([]);
+  });
+});
+
+test("a buffer's address with its arguments comes from the first window whose lists hold it", () => {
+  const own: History = { address: A, back: [`${C}?search=x`], forward: [] };
+  const other: History = { address: "/?status=done", back: [], forward: [] };
+  expect(addressIn([own, other], C)).toBe(`${C}?search=x`);
+  expect(addressIn([own, other], "/")).toBe("/?status=done");
+  expect(addressIn([own, other], B)).toBeUndefined();
 });

@@ -4,6 +4,7 @@ import {
   boxes,
   deleteOtherWindows,
   deleteWindow,
+  dividers,
   type Layout,
   oneWindow,
   otherWindow,
@@ -295,6 +296,28 @@ test("a neighbor below the minimum shrinks no further, but can grow", () => {
   });
 });
 
+test("a divider's drag keeps each window on its side at the minimum, also windows side by side", () => {
+  // The two upper windows on the left side by side, as C-x 3, C-x 2 in the
+  // left window, and C-x 3 in its upper one make them.
+  const layout = split(
+    "row",
+    [
+      0.5,
+      split(
+        "column",
+        [0.5, split("row", [0.5, win("1")], [0.5, win("4")])],
+        [0.5, win("3")],
+      ),
+    ],
+    [0.5, win("2")],
+  );
+  const dragged = resize(layout, [0], -1, 0.1);
+  const widths = Object.fromEntries(
+    boxes(dragged).map((box) => [box.id, Math.round(box.width * 1000) / 1000]),
+  );
+  expect(widths).toEqual({ "1": 0.1, "4": 0.1, "3": 0.2, "2": 0.8 });
+});
+
 test("a divider's path reaches into nested splits", () => {
   expect(shape(resize(nested, [1, 1, 0], 0.2, 0.1))).toEqual({
     row: [
@@ -334,6 +357,29 @@ test("each window's box follows the shares", () => {
   expect(boxes(win("1"), { x: 0, y: 0, width: 800, height: 600 })).toEqual([
     { id: "1", x: 0, y: 0, width: 800, height: 600 },
   ]);
+});
+
+test("each split has a divider between its neighbors, with the path that resize takes", () => {
+  const layout = split(
+    "column",
+    [0.25, win("1")],
+    [0.75, split("row", [0.4, win("2")], [0.6, win("3")])],
+  );
+  expect(dividers(layout)).toEqual([
+    {
+      before: [0],
+      split: "column",
+      box: { x: 0, y: 0, width: 1, height: 1 },
+      at: 0.25,
+    },
+    {
+      before: [1, 0],
+      split: "row",
+      box: { x: 0, y: 0.25, width: 1, height: 0.75 },
+      at: 0.4,
+    },
+  ]);
+  expect(dividers(win("1"))).toEqual([]);
 });
 
 test("windmove goes to the window past the middle of the edge", () => {

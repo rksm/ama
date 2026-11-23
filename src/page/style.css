@@ -125,9 +125,9 @@ body {
   color: var(--text);
   font: 14px / 21px var(--mono);
 }
-/* The document does not scroll. A window, which the frame splits later,
-   holds a page's root, .buffer, and the root scrolls (scroller.ts).
-   The window is a size container: a page's width rules follow it
+/* The document does not scroll. The frame's windows fill it, each in its
+   box of the layout (frame.ts). A window holds a page's root, .buffer,
+   and the root scrolls. The window is a size container: a page's width rules follow it
    (@container), and its sizes use its units, cqw and cqh. Its layout
    containment makes it the containing block of a page's fixed overlays,
    such as a toast, so they stay in the window while the root scrolls.
@@ -136,10 +136,61 @@ body {
 html {
   overflow: hidden;
 }
-.window {
+.windows {
+  position: relative;
   height: 100dvh;
+}
+.window {
+  position: absolute;
+  left: var(--left);
+  top: var(--top);
+  width: var(--width);
+  height: var(--height);
   container-type: size;
   contain: layout;
+}
+/* On a narrow screen the layout stays, but only the active window shows,
+   over all of the frame. The window commands switch which one it is. */
+@media (max-width: 700px) {
+  .window:not(.active),
+  .divider {
+    visibility: hidden;
+  }
+  .window.active {
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+  }
+}
+/* A divider between two windows, which a drag moves (frame.ts). Its line
+   is 1 px, and the drag takes 3 px more on either side of it. It stays
+   under the frame's own overlays, such as the echo area. */
+.divider {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+}
+.divider.row {
+  width: 7px;
+  margin-left: -3px;
+  cursor: col-resize;
+}
+.divider.column {
+  height: 7px;
+  margin-top: -3px;
+  cursor: row-resize;
+}
+.divider::after {
+  content: "";
+  position: absolute;
+  background: var(--edge);
+}
+.divider.row::after {
+  inset: 0 3px;
+}
+.divider.column::after {
+  inset: 3px 0;
 }
 .buffer {
   height: 100%;
@@ -244,6 +295,13 @@ kbd {
   background: var(--ml);
   color: var(--ml-text);
   font-weight: 500;
+}
+/* The other windows' mode lines go gray, as Emacs's mode-line-inactive. */
+.window:not(.active) .mode-line {
+  --ml: var(--hdr);
+  --ml-text: var(--dim-raised);
+  --ml-dim: var(--dim-raised);
+  --ml-sep: var(--hdr-sep);
 }
 .mode-line .zone {
   display: flex;

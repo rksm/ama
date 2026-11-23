@@ -653,6 +653,49 @@ test("the closed page keeps its older entries and its scroll position across new
   await until(`${SCROLLER}.scrollTop === ${scrolled}`);
 });
 
+test("a split layout comes back across new code, with each window's buffer and its snapshot", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  // Window 2, below, shows the Recently closed page and takes the keys.
+  await press("C-x 2");
+  const lower = `document.querySelector('.window[data-window="2"]')`;
+  await until(`${lower}?.querySelector(".buffer.overview")`);
+  await js(
+    `${lower}.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`,
+  );
+  await until(`${lower}.classList.contains("active")`);
+  // A link in its buffer, which the frame follows in the active window.
+  await js(`(() => {
+    const link = document.createElement("a");
+    link.href = "/closed";
+    ${lower}.querySelector(".buffer").append(link);
+    link.click();
+  })()`);
+  const rows = () =>
+    js<number>(`${lower}.querySelectorAll("#rows tr[data-key]").length`);
+  await waitFor(async () => (await rows()) > 0, "the closed agents");
+  const first = await rows();
+  await js(`${lower}.querySelector("#older").click()`);
+  await waitFor(async () => (await rows()) > first, "the older entries");
+  const all = await rows();
+  const root = `${lower}.querySelector(".buffer")`;
+  await js(`${root}.scrollTop = ${root}.scrollHeight`);
+  const scrolled = await js<number>(`${root}.scrollTop`);
+  expect(scrolled).toBeGreaterThan(0);
+
+  const version = changeScript("closed.ts");
+  await restart();
+  await waitFor(async () => (await codeVersion()) === version, "the new code");
+  await waitFor(async () => (await rows()) === all, "the older entries");
+  await until(`${root}.scrollTop === ${scrolled}`);
+  expect(await js<string>("location.pathname")).toBe("/closed");
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('.window[data-window="1"]:not(.active) > .buffer.overview') && ${lower}.classList.contains("active")`,
+    ),
+  ).toBe(true);
+});
+
 // lessismore: tabs that ran live's code at phase 1's apply. Revisit when
 // phase 2 applies. Before the frame, the Recently closed page and the
 // read-only conversations heard of new code on /api/code, a conversation on
@@ -683,22 +726,90 @@ test("the streams of the pages before the frame name the frame's code and list n
   expect(await js<boolean>("window.alive === true")).toBe(true);
 });
 
-test("the frame restores the Recently closed page's reload part from before the frame", async () => {
-  const detour = `${origin}/not-a-page`;
-  await load(detour);
-  await until(`location.href === ${JSON.stringify(detour)}`);
-  await js(`sessionStorage.setItem("ama-reload", JSON.stringify({
+// The part "buffer" is phase 1's frame's, of its one window.
+for (const part of ["closed", "buffer"])
+  test(`the frame restores the Recently closed page's reload part "${part}" from before the frame's windows`, async () => {
+    const detour = `${origin}/not-a-page`;
+    await load(detour);
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await js(`sessionStorage.setItem("ama-reload", JSON.stringify({
     version: 1,
     path: "/closed",
-    parts: { closed: { count: 150, scrollY: 400 } },
+    parts: { ${part}: { count: 150, scrollY: 400 } },
   }))`);
-  await cdp("Page.navigate", { url: `${origin}/closed` });
-  await waitFor(
-    () =>
-      js<boolean>(
-        `document.querySelectorAll("#rows tr[data-key]").length === 150`,
-      ),
-    "the older entries",
+    await cdp("Page.navigate", { url: `${origin}/closed` });
+    await waitFor(
+      () =>
+        js<boolean>(
+          `document.querySelectorAll("#rows tr[data-key]").length === 150`,
+        ),
+      "the older entries",
+    );
+    await until(`${SCROLLER}.scrollTop === 400`);
+  });
+
+test("after new code, a window that is not active restores its panel but takes no focus", async () => {
+  await load(`${origin}/`);
+  await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
+  const inWindow = (id: string) =>
+    `document.querySelector('.window[data-window="${id}"]')`;
+  // An agent's panel in each of two windows, and window 1 active.
+  const openPanelIn = async (id: string) => {
+    await waitFor(async () => {
+      await press("n");
+      return (
+        (
+          await js<string | undefined>(
+            `${inWindow(id)}.querySelector(".selected")?.dataset.key`,
+          )
+        )?.startsWith("agent ") ?? false
+      );
+    }, "an agent's row");
+    await press("C-RET");
+    await until(`${inWindow(id)}.querySelector("#panel").open`);
+  };
+  await openPanelIn("1");
+  // s-p leaves the prompt box, and the panel stays open.
+  await press("s-p");
+  await press("C-x 3");
+  await until(`${inWindow("2")}?.querySelector("#rows tr[data-key]")`);
+  await press("s-f");
+  await openPanelIn("2");
+  await press("s-p");
+  await press("s-b");
+  const takeNewCode = async () => {
+    const version = changeScript("main.ts");
+    await restart();
+    await waitFor(
+      async () => (await codeVersion()) === version,
+      "the new code",
+    );
+    await until(
+      `${inWindow("1")}?.querySelector("#panel")?.open && ${inWindow("2")}?.querySelector("#panel")?.open`,
+    );
+    await Bun.sleep(500);
+  };
+
+  // The focus in window 1's list, in no field.
+  await js("document.activeElement?.blur()");
+  await takeNewCode();
+  expect(
+    await js<boolean>(`${inWindow("1")}.classList.contains("active")`),
+  ).toBe(true);
+  expect(
+    await js<boolean>(`${inWindow("2")}.contains(document.activeElement)`),
+  ).toBe(false);
+
+  // The focus in window 1's prompt box.
+  await press("s-n");
+  await until(
+    `${inWindow("1")}.contains(document.activeElement) && document.activeElement.matches("textarea")`,
   );
-  await until(`${SCROLLER}.scrollTop === 400`);
+  await takeNewCode();
+  await until(
+    `${inWindow("1")}.contains(document.activeElement) && document.activeElement.matches("textarea")`,
+  );
+  expect(
+    await js<boolean>(`${inWindow("1")}.classList.contains("active")`),
+  ).toBe(true);
 });

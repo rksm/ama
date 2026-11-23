@@ -242,7 +242,7 @@ export async function js<T>(expression: string): Promise<T> {
   return result.value;
 }
 
-/** The element that the page scrolls in, its root, in place of the document (src/page/scroller.ts). */
+/** The element that the page scrolls in, the root of the first window's buffer, in place of the document (src/page/frame.ts). */
 export const SCROLLER = `document.querySelector(".buffer")`;
 
 /** Whether the page fits its window's width, and the document does not scroll at all. */
@@ -251,6 +251,49 @@ export const FITS = `(() => {
   const doc = document.documentElement;
   return view.scrollWidth <= view.clientWidth && doc.scrollWidth <= doc.clientWidth && doc.scrollHeight <= doc.clientHeight;
 })()`;
+
+/**
+ * Counts, before the page's own scripts run, the event streams that are open
+ * (window.streams), and the listeners on the window, the document, and the
+ * visual viewport that no abort or removal ended (window.listeners()).
+ */
+export const TRACK = `
+  window.streams = new Set();
+  window.EventSource = class extends EventSource {
+    constructor(url, options) {
+      super(url, options);
+      streams.add(this);
+    }
+    close() {
+      streams.delete(this);
+      super.close();
+    }
+  };
+  const active = new Set();
+  window.listeners = () => active.size;
+  const capture = (options) =>
+    typeof options === "object" ? !!options?.capture : !!options;
+  const add = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    const signal = typeof options === "object" ? options?.signal : undefined;
+    if ([window, document, visualViewport].includes(this) && !signal?.aborted) {
+      const entry = { target: this, type, listener, capture: capture(options) };
+      active.add(entry);
+      signal?.addEventListener("abort", () => active.delete(entry));
+    }
+    return add.call(this, type, listener, options);
+  };
+  const remove = EventTarget.prototype.removeEventListener;
+  EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    for (const entry of active)
+      if (entry.target === this && entry.type === type && entry.listener === listener && entry.capture === capture(options))
+        active.delete(entry);
+    return remove.call(this, type, listener, options);
+  };`;
+export const openStreams = () =>
+  js<number>(
+    "[...window.streams].filter((s) => s.readyState !== EventSource.CLOSED).length",
+  );
 
 /** Waits until an expression in the page is true. */
 export const until = (expression: string) =>
@@ -306,6 +349,7 @@ const KEYS: Record<string, [string, string, number]> = {
   ":": [":", "Semicolon", 186],
   "@": ["@", "Digit2", 50],
   "`": ["`", "Backquote", 192],
+  "+": ["+", "Equal", 187],
 };
 
 function keyOf(name: string): [string, string, number] {
@@ -320,7 +364,7 @@ function keyOf(name: string): [string, string, number] {
 /** Presses one key, such as "n", "N", "?", or "RET", with modifier bits. */
 async function pressKey(name: string, modifiers = 0) {
   const [key, code, keyCode] = keyOf(name);
-  const bits = /^[A-Z?<>@:]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
+  const bits = /^[A-Z?<>@:+]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
   // A key types its character, unless Ctrl or Alt is down. Enter types "\r".
   const typed = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
   const text = bits & (MODIFIER.C | MODIFIER.M) ? undefined : typed;

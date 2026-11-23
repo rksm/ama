@@ -23,6 +23,7 @@ import {
   aiOnly,
   buildView,
   canMarkUnread,
+  conversationAddress,
   countLabels,
   countStatuses,
   countUnread,
@@ -65,13 +66,21 @@ import {
   post,
   postJson,
 } from "./agent-panel.ts";
+import type { Place } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
 import { completeFolders } from "./completion.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
-import { type BufferHandle, go, setAddress } from "./frame.ts";
+import {
+  type BufferHandle,
+  displayOtherWindow,
+  go,
+  inActiveWindow,
+  setAddress,
+} from "./frame.ts";
 import {
   badge,
+  bindReferences,
   CLEANUP_TITLE,
   cleanupLabel,
   esc,
@@ -119,7 +128,7 @@ import {
   saveView,
   showSavedMaxWidth,
 } from "./start.ts";
-import { setTheme, store } from "./store.ts";
+import { setTheme, store, storeState } from "./store.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
@@ -256,9 +265,11 @@ export function mountOverview(
   address: URL,
   signal: AbortSignal,
   saved: unknown,
+  place: Place | undefined,
 ): BufferHandle {
   root.classList.add("overview");
   root.innerHTML = MARKUP;
+  bindReferences(root);
 
   // ---------------------------------------------------------------------------
   // Live state: the frame's copy of the server's store (store.ts)
@@ -280,18 +291,6 @@ export function mountOverview(
     if (!workspaceFilterStands(infos, view.workspace)) view.workspace = "all";
     scheduleRender();
     if (change?.type === "state") void restoreOnce().finally(restored);
-  }
-
-  /** The page's copy of the server's state, in the shape the view takes. */
-  function currentState(): State {
-    return {
-      staleDays: store.staleDays,
-      ...store.settings,
-      targets: [...targets.values()].map(({ info, agents }) => ({
-        ...info,
-        agents: [...agents.values()],
-      })),
-    };
   }
 
   // ---------------------------------------------------------------------------
@@ -363,9 +362,7 @@ export function mountOverview(
     } catch {
       // Storage is unavailable: the settings last until the page reloads.
     }
-    if (query !== location.search.slice(1)) {
-      setAddress(query ? `?${query}` : location.pathname);
-    }
+    setAddress(root, query ? `/?${query}` : "/");
   }
 
   // ---------------------------------------------------------------------------
@@ -597,7 +594,7 @@ export function mountOverview(
   }
 
   function conversationUrl(row: Row): string {
-    return `/agents/${encodeURIComponent(row.target.label)}/${encodeURIComponent(row.agent.record.id)}`;
+    return conversationAddress(row.target.label, row.agent.record.id);
   }
 
   /**
@@ -963,7 +960,7 @@ export function mountOverview(
   function render(animate = false): void {
     // A late timer or answer finds the buffer gone.
     if (signal.aborted) return;
-    const state = currentState();
+    const state = storeState();
     const table = buildView(state, view, Date.now());
     // The table is rebuilt, so put the keyboard focus back on the same row button.
     const focused = byId("rows").contains(document.activeElement)
@@ -1040,12 +1037,15 @@ export function mountOverview(
   // The echo area sits above the thumb bar, which shows only on a phone (style.css).
   const thumbBar = byId("thumb-bar");
   const echoPlace = new ResizeObserver(() =>
-    setEchoBottom(thumbBar.offsetHeight ? thumbBar.offsetHeight + 8 : null),
+    setEchoBottom(
+      root,
+      thumbBar.offsetHeight ? thumbBar.offsetHeight + 8 : null,
+    ),
   );
   echoPlace.observe(thumbBar);
   signal.addEventListener("abort", () => {
     echoPlace.disconnect();
-    setEchoBottom(null);
+    setEchoBottom(root, null);
   });
 
   // Every change rebuilds the whole table. Nothing in it holds typed text: that
@@ -1203,7 +1203,7 @@ export function mountOverview(
       {
         label: "Recently closed",
         key: keyOf("recently-closed"),
-        run: () => go("/closed"),
+        run: () => go(root, "/closed"),
       },
       { label: "Keys", key: keyOf("help"), run: () => runCommand("help") },
     ];
@@ -1617,6 +1617,7 @@ export function mountOverview(
   /** The panel's prompt form and answer view, shared with the conversation page. */
   const agentPanel = createAgentPanel({
     notice,
+    root,
     height: savedPromptHeight(),
     completion: savedCompletion,
     resume: (machine, pane, program) =>
@@ -1634,9 +1635,13 @@ export function mountOverview(
     // The conversation page names the machine by its label, as in its URL.
     const label = targets.get(machine)?.info.label ?? machine;
     agentPanel.open({ machine: label, pane });
-    byId<HTMLDialogElement>("panel").show();
+    // Not show(): a dialog's show() puts the focus on its first button,
+    // which would make a window that is not active the active one at a
+    // restore (frame.ts). The focus is agentPanel.focus()'s.
+    byId<HTMLDialogElement>("panel").open = true;
     updatePanel();
-    agentPanel.focus();
+    // A restore in a window that is not active takes no focus (frame.ts).
+    if (inActiveWindow(root)) agentPanel.focus();
   }
 
   let restoring: Promise<void> | undefined;
@@ -1654,7 +1659,7 @@ export function mountOverview(
     const last = saved as Saved | undefined;
     if (!last) return;
     if (last.panel) openPanel(last.panel.machine, last.panel.pane);
-    await restoreDialog();
+    await restoreDialog(root);
   }
 
   function closePanel(): void {
@@ -2186,7 +2191,7 @@ export function mountOverview(
       }
       select(key, true);
     }
-    go(conversationUrl(row));
+    go(root, conversationUrl(row));
   }
 
   /**
@@ -2196,7 +2201,7 @@ export function mountOverview(
    */
   let closedIn = new URLSearchParams(address.hash.slice(1)).get("workspace");
   // A reload or a copied link would select the workspace again.
-  if (address.hash) setAddress(address.pathname + address.search);
+  if (address.hash) setAddress(root, address.pathname + address.search);
 
   /**
    * After the first render with the state: selects the header of the
@@ -2580,6 +2585,7 @@ export function mountOverview(
     fork: () =>
       withAgent((r) =>
         askFork(
+          root,
           notice,
           signal,
           r.target.id,
@@ -2648,7 +2654,9 @@ export function mountOverview(
         const cwd = openFiles ? r.agent.record.cwd : null;
         openLinks(summary?.links ?? [], files, cwd, r.target.label, signal);
       }),
-    conversation: () => withAgent((r) => go(conversationUrl(r))),
+    conversation: () => withAgent((r) => go(root, conversationUrl(r))),
+    "display-other-window": () =>
+      withAgent((r) => displayOtherWindow(root, conversationUrl(r))),
     narrow: () => {
       const row = selectedAgent() ?? selectedWorkspaceHeader();
       if (!row) return echo("Select an agent or a workspace header first");
@@ -2698,7 +2706,7 @@ export function mountOverview(
       pickOption(groupItems().slice(0, GROUPS.length), "Group by"),
     "sort-by": () => pickOption(sortItems(), "Sort by"),
     search: () => byId<HTMLInputElement>("q").select(),
-    "recently-closed": () => go("/closed"),
+    "recently-closed": () => go(root, "/closed"),
 
     send: () => agentPanel.send(),
     steer: () => agentPanel.steer(),
@@ -2843,9 +2851,15 @@ export function mountOverview(
     root,
     {
       table: OVERVIEW,
+      place,
       run: RUN,
       items: "#rows tr[data-key]",
       panel: byId("panel"),
+      focusPanel: () => {
+        if (!panel) return false;
+        agentPanel.focus();
+        return true;
+      },
       closePanel: () => {
         if (!panel) return false;
         closePanel();

@@ -82,7 +82,6 @@ import {
   takePart,
   withoutReload,
 } from "./reload.ts";
-import { scroller } from "./scroller.ts";
 import { addText, joinPrompts } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
@@ -1055,6 +1054,8 @@ export function createAgentPanel(options: {
   onImmediateSend?: (on: boolean) => void;
   /** The prompt box's height limits: config.yaml's prompt-min-height and prompt-max-height. */
   height: PromptHeight;
+  /** The root of the panel's buffer, which scrolls: prompt-max-height is a part of its height. */
+  root: HTMLElement;
   /** config.yaml's completion section. */
   completion: () => CompletionSettings;
   /**
@@ -1240,7 +1241,7 @@ export function createAgentPanel(options: {
         height.min * fontSize * LINE_HEIGHT + 2 * padding,
         recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
       ),
-    maxHeight: () => (scroller().clientHeight * height.max) / 100,
+    maxHeight: () => (options.root.clientHeight * height.max) / 100,
     acceptButton: part<HTMLButtonElement>("button.accept"),
     refusal: () =>
       promptForm.hidden

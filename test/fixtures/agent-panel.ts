@@ -58,6 +58,7 @@ page.make = () => {
   const i = page.panels.length;
   const panel = createAgentPanel({
     notice: (text) => page.notices.push(text),
+    root: document.querySelector(".buffer") as HTMLElement,
     onImmediateSend: (on) => {
       page.retSends[i] = on;
     },

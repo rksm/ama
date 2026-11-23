@@ -533,7 +533,7 @@ const COUNT_LOADS = `(() => {
   };
 })()`;
 
-test("a link to the closed page with a filter mounts it again in the same document, and Back and Forward step through both", async () => {
+test("a link to the closed page with a filter mounts it again in the same document, without a history entry", async () => {
   await js(`window.sameDocument = true; ${COUNT_LOADS}`);
   // The palette's table has a "Next entry" too.
   const nextInHelp = async () => {
@@ -553,7 +553,9 @@ test("a link to the closed page with a filter mounts it again in the same docume
   await until(`location.search === "?search=fixture"`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
   expect(await js<boolean>("window.sameDocument")).toBe(true);
-  expect(await js<number>("history.length")).toBe(length + 1);
+  // The filter is an argument of the same buffer, so Back does not step
+  // back to the page without it (WINDOWS.org, "Address and history").
+  expect(await js<number>("history.length")).toBe(length);
   expect(await js<string>(`document.getElementById("q").value`)).toBe(
     "fixture",
   );
@@ -564,7 +566,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   // The new buffer keeps the place of the old one, which shows the same path.
   expect(await selected()).toEqual(["resumable"]);
 
-  await js("history.back()");
+  await clickLink("/closed");
   await until(`location.search === ""`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length > 1`);
   expect(await js<string>(`document.getElementById("q").value`)).toBe("");
@@ -579,7 +581,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   await press("SPC");
   await until(`${SCROLLER}.scrollTop > 0`);
 
-  await js("history.forward()");
+  await clickLink("/closed?search=fixture");
   await until(`location.search === "?search=fixture"`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
   // A filter that changes puts the address in place of the entry, and
@@ -589,7 +591,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   await type("x");
   await until(`location.search === "?search=x"`);
   await until(`window.loads === ${before + 1}`);
-  expect(await js<number>("history.length")).toBe(length + 1);
+  expect(await js<number>("history.length")).toBe(length);
   expect(await js<boolean>("window.sameDocument")).toBe(true);
 });
 

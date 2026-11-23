@@ -176,7 +176,18 @@ describe("configured keys", () => {
       '"n" is bound twice, to next-row and refresh',
       '"C-x" (refresh) starts "C-x n s" (narrow)',
       '"C-x" (refresh) starts "C-x n w" (widen)',
-      '"C-x" (refresh) starts "C-x k" (close-window)',
+      '"C-x" (refresh) starts "C-x t 0" (close-tab)',
+      '"C-x" (refresh) starts "C-x 3" (split-window-right)',
+      '"C-x" (refresh) starts "C-x 2" (split-window-below)',
+      '"C-x" (refresh) starts "C-x 0" (delete-window)',
+      '"C-x" (refresh) starts "C-x 1" (delete-other-windows)',
+      '"C-x" (refresh) starts "C-x +" (balance-windows)',
+      '"C-x" (refresh) starts "C-x o" (other-window)',
+      '"C-x" (refresh) starts "C-x b" (switch-to-buffer)',
+      '"C-x" (refresh) starts "C-x 4 b" (switch-to-buffer-other-window)',
+      '"C-x" (refresh) starts "C-x ←" (previous-buffer)',
+      '"C-x" (refresh) starts "C-x →" (next-buffer)',
+      '"C-x" (refresh) starts "C-x k" (kill-buffer)',
     ]);
   });
 
@@ -322,7 +333,28 @@ describe("lookup", () => {
       type: "prefix",
       next: [
         { key: "n", label: "+prefix" },
-        { key: "k", label: "Close the tab or window" },
+        { key: "t", label: "+prefix" },
+        { key: "3", label: "Split the window side by side" },
+        { key: "2", label: "Split the window one above the other" },
+        { key: "0", label: "Close the window" },
+        { key: "1", label: "Keep only this window" },
+        { key: "+", label: "Give each window an equal share" },
+        { key: "o", label: "Go to the next window" },
+        {
+          key: "b",
+          label: "Pick a buffer for the window from the buffer menu",
+        },
+        { key: "4", label: "+prefix" },
+        { key: "←", label: "Show the window's previous buffer" },
+        {
+          key: "→",
+          label: "Show the window's next buffer, after previous-buffer",
+        },
+        {
+          key: "k",
+          label:
+            "Kill the buffer: each window that shows it shows its previous one",
+        },
       ],
     });
     expect(lookup(OVERVIEW, ["C-x"], "n", LIST)).toEqual({

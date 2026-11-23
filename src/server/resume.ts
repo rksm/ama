@@ -11,6 +11,7 @@
 // the agent's workspace, with its profile, model, and effort.
 
 import type { AgentRecord } from "../runner/record.ts";
+import { conversationAddress } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
@@ -128,9 +129,7 @@ async function started(
   return Response.json({
     workspace,
     agentId: id,
-    conversation: shown
-      ? `/agents/${encodeURIComponent(target.label)}/${encodeURIComponent(id)}`
-      : null,
+    conversation: shown ? conversationAddress(target.label, id) : null,
   });
 }
 

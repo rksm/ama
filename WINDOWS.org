@@ -25,7 +25,7 @@ emacs -Q --batch WINDOWS.org --eval '(progn (org-mode) (org-update-statistics-co
 
 Planned on 2026-11-22. The side panel, which docked one conversation page in an iframe, is gone from the live app (b20c6e6). Phase 1 runs on the branch ~windows~, in the worktree =../all-my-agents.windows=. Nothing of this plan is live yet.
 
-Paused on 2026-11-22 at Robert's word, and resumed on 2026-11-23. W1.1, W1.2, and W1.3 are done and merged into ~windows~. On 2026-11-23 Robert asked for more work in parallel, so W1.8, W2.1, and W2.2 run beside W1.4, and W3.1 starts after phase 1, beside phase 2.
+Phase 1 is live since 2026-11-23, as the squashed commit 61f5d46 on ~live~ (see [[*Decisions]], "Squashed applies"). Phase 2 is complete on the branch ~w2-frame~ and in its review; it goes live the same way. Phase 3's design is done (=docs/windows/shared-buffers.org=), and its other steps wait for phase 2.
 
 * Goal
 
@@ -249,7 +249,7 @@ How the work runs:
 - Workers run no ~ama live~ command. At the end of each phase, the orchestrator runs a review-and-fix loop over the phase's diff, and then the apply.
 - =AGENTS.md='s ground rules hold: Robert's agents stay read-only, test servers run on another port with a config and a state folder of their own, and checks use fake agents.
 
-** TODO Phase 1: one document, one window [7/8]
+** DONE Phase 1: one document, one window [8/8]
 
 The pages become buffers of one frame with one window. What Robert sees barely changes, but a page change no longer loads a new document.
 
@@ -319,14 +319,14 @@ The pages become buffers of one frame with one window. What Robert sees barely c
 - [X] The back link, the subagent links, a fork's new conversation, and a resumed conversation go through the frame.
 - [X] Its prompt box unmounts without a trace: =AgentPanel= gets a destroy that ends its editor, observers, listeners, and ~BroadcastChannel~, and OverType's styles go in once.
 
-*** DOING W1.7 Every route serves the frame [3/4]
+*** DONE W1.7 Every route serves the frame [4/4]
 - Needs: W1.5, W1.6
-- Who: Claude worker w1-conversation (opus, high), 2026-11-23, boxes 1 to 3; the orchestrator, box 4
-- Result: 34cb7ca to dcc56d3, merged into ~windows~ with a8df52d. ~askFork~ opens a fork through ~go()~, the leftovers of the separate documents are gone, and the widths check of every stylesheet together went, since the frame loads them all. =BRIEF.org= has a section "Frame and buffers", and =AGENTS.md= describes the frame, the store, and the page modules, with seven lessons of phase 1. LIVE.org, the live notes, the skill ~live~, and the feature matrix name the frame. On dcc56d3, ~just check~, ~just test~ (941), ~just smoke~ (10), ~just keys~ (167), and ~nix flake check~ passed. =page-streams.ts= keeps ~PageName = "frame"~ and a ~PATHS~ record with one entry, since =GET /api/pages= and ~ama live status~ print a page name.
+- Who: Claude worker w1-conversation (opus, high), 2026-11-23, boxes 1 to 3; the orchestrator, box 4, with the review workers review-p1-r1 to r4 and the fix workers p1-fixes, p1-fixes2, p1-live, p1-final, and queue-fix
+- Result: 34cb7ca to dcc56d3, merged into ~windows~ with a8df52d. ~askFork~ opens a fork through ~go()~, the leftovers of the separate documents are gone, and the widths check of every stylesheet together went, since the frame loads them all. =BRIEF.org= has a section "Frame and buffers", and =AGENTS.md= describes the frame, the store, and the page modules, with seven lessons of phase 1. LIVE.org, the live notes, the skill ~live~, and the feature matrix name the frame. On dcc56d3, ~just check~, ~just test~ (941), ~just smoke~ (10), ~just keys~ (167), and ~nix flake check~ passed. =page-streams.ts= keeps ~PageName = "frame"~ and a ~PATHS~ record with one entry, since =GET /api/pages= and ~ama live status~ print a page name. Box 4: four review rounds, each with a Codex validator (=/tmp/ama-windows-review/phase1-round1.org= to =round4.org=): 2, 1, 1, and 1 Medium findings, no Blocking one; all fixed, the last two of them bugs that =live= already had. =live= moved by 37 commits meanwhile; the merges ported its page changes into the page modules by hand. Phase 1 went live on 2026-11-23 as one squashed commit, 61f5d46, with the tree of ~windows~ at b5d2da3: the gate passed, 72 runners took the new logic, and Robert's two open tabs reloaded into the frame by themselves.
 - [X] The old HTML documents go. Every page route serves the frame, and =page-streams.ts= knows one page.
 - [X] =BRIEF.org= and =AGENTS.md= describe the frame, the page modules, and their rules.
 - [X] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass.
-- [ ] A review-and-fix loop over phase 1's diff, then the apply.
+- [X] A review-and-fix loop over phase 1's diff, then the apply.
 
 ** TODO Phase 2: windows and buffers [6/7]
 
@@ -387,10 +387,10 @@ W2.1 and W2.2 hold the logic without the DOM, so they run beside phase 1. W2.4, 
 - [X] Find out which address each of Robert's browsers uses, and whether it gets HTTP/2. Both use the tailnet address, which answers over HTTP/2 (see [[*Facts]]).
 - [X] The test servers answer over HTTP/1.1 on 127.0.0.1, with six connections per host. Make the browser checks with many windows work there, or keep them below that limit, and say which in a comment.
 
-*** TODO W2.7 The end of phase 2 [0/3]
+*** DOING W2.7 The end of phase 2 [0/3]
 - Needs: W2.4, W2.5, W2.6
-- Who:
-- Result:
+- Who: the orchestrator, with the review workers review-p2-r1 and r2 and the worker w2-frame for the fixes and merges
+- Result: so far: review round 1 (=/tmp/ama-windows-review/phase2-round1.org=) found 1 Blocking, 5 Medium, and 8 Low; the Blocking one was Robert's ~rename-tab: [C-x t]~, now ~C-x t r~ in his config on his word; the rest fixed in d7a6b30 to 3dc7a2b. Round 2 found 4 Medium and 4 Low, fixed in ae94206 to 1ff3bbc. ~w2-frame~ merged phase 1's final code (113676b), recorded the squash 61f5d46 with ~-s ours~ (2640970), and merges the newest ~live~.
 - [ ] =BRIEF.org= (the keys, a section on windows and buffers) and =AGENTS.md= are up to date.
 - [ ] ~just check~, ~just test~, ~just smoke~, ~just keys~, and ~nix flake check~ pass, and new browser checks cover the window and buffer commands.
 - [ ] A review-and-fix loop over phase 2's diff, then the apply.

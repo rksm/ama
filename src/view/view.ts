@@ -254,6 +254,17 @@ export function findMachine<T extends { id: string; label: string }>(
   );
 }
 
+/**
+ * The address of an agent's conversation page, by its machine's label. The
+ * overview's links, the buffer menu, and the server's resume all name it
+ * so, and a window's buffer is this address, so it has this one home.
+ */
+export const conversationAddress = (
+  machineLabel: string,
+  agentId: string,
+): string =>
+  `/agents/${encodeURIComponent(machineLabel)}/${encodeURIComponent(agentId)}`;
+
 /** Splits "<machine>:<rest>" at the first colon. */
 export function splitName(name: string): [string, string] | undefined {
   const at = name.indexOf(":");

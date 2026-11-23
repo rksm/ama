@@ -8,12 +8,11 @@
 //   split of the same direction adds a sibling, as in Emacs
 // - window IDs are unique decimal counters: "1", "2", …
 
+import type { History } from "./buffers.ts";
+
 /** A window: the address of the buffer that it shows, and its history. */
-export interface Window {
+export interface Window extends History {
   id: string;
-  address: string;
-  back: string[];
-  forward: string[];
 }
 
 /** "row" lays its children out side by side, "column" one above the other. */
@@ -172,7 +171,8 @@ function count(layout: Layout, direction: Split["split"]): number {
  * Move the divider that follows the node at the path `before`, a list of
  * child indices from the root, by `delta`. Only the two nodes on either side
  * of the divider change. `delta` and `min` are fractions of the split's
- * size; each of the two keeps at least `min`, or what it has if that is less.
+ * size; each window of the two keeps at least `min` along the split's
+ * direction, or what it has if that is less.
  */
 export function resize(
   layout: Layout,
@@ -190,12 +190,16 @@ export function resize(
         node: i === index ? resize(child.node, rest, delta, min) : child.node,
       })),
     };
-  const a = layout.children[index]?.share;
-  const b = layout.children[index + 1]?.share;
-  if (a === undefined || b === undefined) return layout;
+  const first = layout.children[index];
+  const second = layout.children[index + 1];
+  if (!first || !second) return layout;
+  const [a, b] = [first.share, second.share];
+  // Each side's minimum, so that its narrowest window keeps `min`.
+  const minA = min / narrowest(first.node, layout.split);
+  const minB = min / narrowest(second.node, layout.split);
   const share = Math.min(
-    Math.max(a + delta, Math.min(a, min)),
-    a + b - Math.min(b, min),
+    Math.max(a + delta, Math.min(a, minA)),
+    a + b - Math.min(b, minB),
   );
   return {
     split: layout.split,
@@ -207,6 +211,19 @@ export function resize(
   };
 }
 
+// The smallest part of the node's size along `direction` that one of its
+// windows takes.
+function narrowest(layout: Layout, direction: Split["split"]): number {
+  if (!("split" in layout)) return 1;
+  return Math.min(
+    ...layout.children.map(
+      (child) =>
+        (layout.split === direction ? child.share : 1) *
+        narrowest(child.node, direction),
+    ),
+  );
+}
+
 /**
  * Each window's box in the order of `windows`: in the unit square, or in
  * `box` when the caller passes the frame's box.
@@ -216,8 +233,16 @@ export function boxes(
   box: Omit<Box, "id"> = { x: 0, y: 0, width: 1, height: 1 },
 ): Box[] {
   if (!("split" in layout)) return [{ id: layout.id, ...box }];
+  return parts(layout, box).flatMap((part) => boxes(part.node, part.box));
+}
+
+// Each child of a split whose box is `box`, with its own box.
+function parts(
+  layout: Split,
+  box: Omit<Box, "id">,
+): { node: Layout; box: Omit<Box, "id"> }[] {
   let offset = 0;
-  return layout.children.flatMap((child) => {
+  return layout.children.map((child) => {
     const part =
       layout.split === "row"
         ? {
@@ -231,8 +256,42 @@ export function boxes(
             height: child.share * box.height,
           };
     offset += child.share;
-    return boxes(child.node, part);
+    return { node: child.node, box: part };
   });
+}
+
+/**
+ * A divider between two neighbors of a split, which a drag moves: `before`
+ * is the path that resize takes, `split` the split's direction, and the
+ * box is the split's, in the unit square. The divider sits at `at` along
+ * the split's direction: a vertical line for "row", a horizontal one for
+ * "column".
+ */
+export interface Divider {
+  before: number[];
+  split: Split["split"];
+  box: Omit<Box, "id">;
+  at: number;
+}
+
+/** Every split's dividers, outer splits first. */
+export function dividers(
+  layout: Layout,
+  box: Omit<Box, "id"> = { x: 0, y: 0, width: 1, height: 1 },
+  path: number[] = [],
+): Divider[] {
+  if (!("split" in layout)) return [];
+  const children = parts(layout, box);
+  const own = children.slice(0, -1).map(({ box: part }, i) => ({
+    before: [...path, i],
+    split: layout.split,
+    box,
+    at: layout.split === "row" ? part.x + part.width : part.y + part.height,
+  }));
+  const inner = children.flatMap((child, i) =>
+    dividers(child.node, child.box, [...path, i]),
+  );
+  return [...own, ...inner];
 }
 
 // Shares like 1/3 add up with rounding errors, far below this.

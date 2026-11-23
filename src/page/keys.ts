@@ -126,6 +126,7 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
 export type SharedCommand =
   | "help"
   | Commands<[typeof EVERYWHERE]>
+  | WindowCommand
   | "prefix-argument"
   | Commands<[typeof EDITING]>;
 
@@ -162,12 +163,12 @@ export const EVERYWHERE = {
     {
       name: "new-tab",
       label: "Open the overview in a new tab",
-      keys: ["s-t", "C-T"],
+      keys: ["s-T", "C-T"],
     },
     {
-      name: "close-window",
+      name: "close-tab",
       label: "Close the tab or window",
-      keys: ["C-x k"],
+      keys: ["C-x t 0"],
     },
     {
       name: "rename-tab",
@@ -186,6 +187,108 @@ export const EVERYWHERE = {
     },
   ],
 } as const satisfies Section;
+
+/**
+ * The frame's window commands, as in Emacs (WINDOWS.org, "Keys"). The frame
+ * runs them (frame.ts), on every page and also in text fields.
+ */
+export const WINDOWS = {
+  title: "Windows",
+  context: "everywhere",
+  commands: [
+    {
+      name: "split-window-right",
+      label: "Split the window side by side",
+      keys: ["C-x 3"],
+    },
+    {
+      name: "split-window-below",
+      label: "Split the window one above the other",
+      keys: ["C-x 2"],
+    },
+    {
+      name: "delete-window",
+      label: "Close the window",
+      keys: ["C-x 0"],
+    },
+    {
+      name: "delete-other-windows",
+      label: "Keep only this window",
+      keys: ["C-x 1"],
+    },
+    {
+      name: "balance-windows",
+      label: "Give each window an equal share",
+      keys: ["C-x +"],
+    },
+    {
+      name: "other-window",
+      label: "Go to the next window",
+      keys: ["C-x o"],
+    },
+    {
+      name: "windmove-right",
+      label: "Go to the window on the right",
+      keys: ["s-f"],
+    },
+    {
+      name: "windmove-left",
+      label: "Go to the window on the left",
+      keys: ["s-b"],
+    },
+    {
+      name: "windmove-up",
+      label:
+        "Go to the window above, or from the prompt box to the page and keep the prompt",
+      keys: ["s-p"],
+    },
+    {
+      name: "windmove-down",
+      label: "Go to the prompt box while it shows, or to the window below",
+      keys: ["s-n"],
+    },
+    {
+      name: "switch-to-buffer",
+      label: "Pick a buffer for the window from the buffer menu",
+      keys: ["C-x b", "s-t"],
+    },
+    {
+      name: "switch-to-buffer-other-window",
+      label:
+        "Pick a buffer for the other window, which a split makes if needed",
+      keys: ["C-x 4 b"],
+    },
+    {
+      name: "previous-buffer",
+      label: "Show the window's previous buffer",
+      keys: ["C-x ←"],
+    },
+    {
+      name: "next-buffer",
+      label: "Show the window's next buffer, after previous-buffer",
+      keys: ["C-x →"],
+    },
+    {
+      name: "kill-buffer",
+      label:
+        "Kill the buffer: each window that shows it shows its previous one",
+      keys: ["C-x k"],
+    },
+  ],
+} as const satisfies Section;
+
+export type WindowCommand = Commands<[typeof WINDOWS]>;
+
+/**
+ * Shows the row's conversation in the other window, and keeps the row
+ * selected, as ibuffer's C-o does. The overview and the Recently closed
+ * page bind it.
+ */
+const DISPLAY_OTHER_WINDOW = {
+  name: "display-other-window",
+  label: "Show the conversation in the other window, and stay here",
+  keys: ["C-o"],
+} as const;
 
 /**
  * Stops the agent's turn, as Emacs's kill-compilation does. The overview and
@@ -857,6 +960,7 @@ export const OVERVIEW = [
         label: "Open the agent's conversation page",
         keys: ["RET"],
       },
+      DISPLAY_OTHER_WINDOW,
       {
         name: "narrow",
         label: "Narrow to the row's workspace",
@@ -943,6 +1047,7 @@ export const OVERVIEW = [
     ],
   },
   EVERYWHERE,
+  WINDOWS,
   QUESTION,
   {
     title: "In the agent panel",
@@ -1077,7 +1182,7 @@ export const CONVERSATION = [
         name: "prompt",
         label:
           "Go to the prompt box, or to the question form while the agent is blocked",
-        keys: ["RET", "s-n"],
+        keys: ["RET"],
       },
       {
         name: "back",
@@ -1142,6 +1247,7 @@ export const CONVERSATION = [
     commands: [HELP, PREFIX_ARGUMENT],
   },
   EVERYWHERE,
+  WINDOWS,
   QUESTION,
   {
     title: "In the panel",
@@ -1172,11 +1278,6 @@ export const CONVERSATION = [
         name: "scroll-up",
         label: "Scroll the conversation one screen up",
         keys: ["PgUp"],
-      },
-      {
-        name: "go-to-conversation",
-        label: "Go to the conversation, and keep the prompt",
-        keys: ["s-p"],
       },
     ],
   },
@@ -1244,6 +1345,7 @@ export const CLOSED = [
         label: "Open the conversation, read-only",
         keys: ["v", "RET"],
       },
+      DISPLAY_OTHER_WINDOW,
       {
         name: "open-link",
         label: "Open the summary's link or file, or the working directory",
@@ -1264,6 +1366,7 @@ export const CLOSED = [
     ],
   },
   EVERYWHERE,
+  WINDOWS,
 ] as const satisfies Table;
 
 /**

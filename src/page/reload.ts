@@ -273,11 +273,23 @@ function focusPlace(): FocusPlace | null {
   };
 }
 
-/** Puts the focus and the cursor back where the last reload found them. */
-export function restoreFocus(): void {
+/**
+ * The element of the ID `id` in the buffer of `root`, or else one outside
+ * every buffer, such as a dialog of the frame. Two buffers of one page hold
+ * the same IDs (frame.ts), so another buffer's element never counts.
+ */
+export function inBuffer(root: HTMLElement, id: string): HTMLElement | null {
+  const own = root.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+  if (own) return own;
+  const found = document.getElementById(id);
+  return found?.closest(".buffer") ? null : found;
+}
+
+/** Puts the focus and the cursor back where the last reload found them, in the buffer of `root`. */
+export function restoreFocus(root: HTMLElement): void {
   const place = savedPart<FocusPlace | null>("focus");
   if (!place) return;
-  const anchor = document.getElementById(place.id);
+  const anchor = inBuffer(root, place.id);
   const target =
     place.index < 0 ? anchor : anchor?.querySelectorAll(place.tag)[place.index];
   if (!(target instanceof HTMLElement)) return;

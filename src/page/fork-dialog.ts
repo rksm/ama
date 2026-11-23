@@ -31,6 +31,8 @@ const tabField = forkDialog.querySelector("input") as HTMLInputElement;
 
 /** The agent that the open dialog forks, and the notice and the signal of the buffer that asked. */
 let forking: {
+  /** The calling buffer's root: the fork shows in its window. */
+  root: HTMLElement;
   machine: string;
   pane: string;
   notice: (text: string) => void;
@@ -41,11 +43,13 @@ let forking: {
  * Opens the Fork dialog for the agent, or says why it has nothing to fork.
  * `machine` is the machine's ID or label, and `name` the agent's name. The
  * field holds that name with " fork", selected, so typing replaces it. A
- * failure shows in `notice`, the calling buffer's. When the buffer's
+ * failure shows in `notice`, and the fork in the window of `root`, the
+ * calling buffer's. When the buffer's
  * `signal` aborts, the dialog closes without a fork, and a fork that the
  * server still makes shows nowhere.
  */
 export function askFork(
+  root: HTMLElement,
   notice: (text: string) => void,
   signal: AbortSignal,
   machine: string,
@@ -57,7 +61,7 @@ export function askFork(
     echo("This agent has no conversation to fork yet");
     return;
   }
-  const asked = { machine, pane: record.id, notice, signal };
+  const asked = { root, machine, pane: record.id, notice, signal };
   forking = asked;
   signal.addEventListener("abort", () => {
     if (forking !== asked) return;
@@ -87,7 +91,7 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
     );
     if (signal.aborted) return;
     // A runner's fork that closed at once has no page.
-    if (conversation) return go(conversation);
+    if (conversation) return go(fork.root, conversation);
     echo("");
     notice("The fork closed at once. Its runner's log says why.");
   } catch (err) {

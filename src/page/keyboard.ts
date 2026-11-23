@@ -1,8 +1,8 @@
 // The keys on a page: the DOM side of keys.ts. A page registers its keys
 // with registerKeys: its root element, its binding table, its commands, and
-// the CSS selector of its items. It gets back its selected item and its
-// place (the selection and the scroll position after Back), and its table's
-// keys. This module adds its listeners to the document once, when it loads,
+// the CSS selector of its items, and its place: the selection and the
+// scroll position where it starts. It gets back its selected item and its
+// table's keys. This module adds its listeners to the document once, when it loads,
 // and runs what every page shares: the keydown listener with its contexts,
 // the pending prefix and C-u, the echo area, the help (?), the palette
 // (M-x), and cancel (C-g, ESC). It adds the echo area and the help to the
@@ -12,6 +12,7 @@
 
 import type { Link } from "../ai/summary.ts";
 import { webLinks } from "../view/view.ts";
+import type { Place } from "./buffers.ts";
 import { esc, iconButton } from "./html.ts";
 import {
   type Commands,
@@ -28,6 +29,8 @@ import {
   type ShownRow,
   type Table,
   typedChar,
+  WINDOWS,
+  type WindowCommand,
   withKeys,
 } from "./keys.ts";
 import {
@@ -47,11 +50,11 @@ import {
   type Field,
   fieldsOf,
   fillFields,
+  inBuffer,
   restoreFocus,
   savedPart,
   saveOnReload,
 } from "./reload.ts";
-import { scroller } from "./scroller.ts";
 import { savedEmacsSelection, savedLinksOnDesktop } from "./start.ts";
 
 /**
@@ -70,6 +73,14 @@ export type Run<T extends Table> = Record<
 export interface KeyPage<T extends Table> {
   /** The page's binding table, in keys.ts. */
   table: T;
+  /**
+   * Where the page starts once its items show: the place that the frame kept
+   * for its buffer (buffers.ts), or none for the top without a selection.
+   * placeOf reads the page's place now.
+   */
+  place?: Place;
+  /** Whether the page follows its bottom now, as a conversation can. Its place keeps it (Place.bottom). */
+  followsBottom?: () => boolean;
   /** The page's own commands. This module runs the shared ones. */
   run: Run<T>;
   /**
@@ -80,6 +91,11 @@ export interface KeyPage<T extends Table> {
   items: string;
   /** The page's panel. While the focus is in it, the "panel" bindings apply. */
   panel?: HTMLElement;
+  /**
+   * Takes the focus into the panel's prompt box while the panel shows, as
+   * the first step of windmove-down. Returns whether the panel shows.
+   */
+  focusPanel?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
@@ -104,13 +120,39 @@ let echoTimer: ReturnType<typeof setTimeout> | undefined;
 /** Ends the listener that clears the sticky text that shows when its caller's signal aborts. */
 let sticky: AbortController | undefined;
 
+/** How far each buffer's bar at its bottom lifts the echo area, by the buffer's root. */
+const echoBottoms = new Map<HTMLElement, number>();
+
 /**
- * Puts the echo area this many pixels above the bottom, clear of a page's
- * bar there, such as the conversation's dock. Null puts it back in its
- * place (style.css).
+ * Puts the echo area this many pixels above the bottom of the buffer of
+ * `root` while its window is active, clear of the buffer's bar there, such
+ * as the conversation's dock. Null puts it back 16 px above the bottom, as
+ * style.css does.
  */
-export function setEchoBottom(bottom: number | null): void {
-  echoArea.style.bottom = bottom === null ? "" : `${bottom}px`;
+export function setEchoBottom(root: HTMLElement, bottom: number | null): void {
+  if (bottom === null) echoBottoms.delete(root);
+  else echoBottoms.set(root, bottom);
+  placeEcho();
+}
+
+/**
+ * Puts the echo area at the bottom left of the active window, above its
+ * buffer's bar. The frame calls it after each change of its windows.
+ */
+export function placeEcho(): void {
+  const root = active()?.root;
+  const window = root?.closest(".window");
+  const frame = window?.parentElement;
+  const { style } = echoArea;
+  if (!root || !window || !frame) {
+    style.left = style.bottom = style.maxWidth = "";
+    return;
+  }
+  const box = window.getBoundingClientRect();
+  const all = frame.getBoundingClientRect();
+  style.left = `${box.left - all.left + 16}px`;
+  style.bottom = `${all.bottom - box.bottom + (echoBottoms.get(root) ?? 16)}px`;
+  style.maxWidth = `${box.width - 32}px`;
 }
 
 /**
@@ -121,6 +163,7 @@ export function setEchoBottom(bottom: number | null): void {
  */
 export function echo(text: string, stay = false, signal?: AbortSignal): void {
   if (signal?.aborted) return;
+  placeEcho();
   echoArea.textContent = text;
   clearTimeout(echoTimer);
   sticky?.abort();
@@ -412,17 +455,16 @@ interface Registered {
   /** The page's commands and the shared ones, by name. */
   commands: Record<string, (arg: boolean) => unknown>;
   select: (key: string | undefined) => void;
+  place: () => Place;
   /** Aborts when the page goes. */
   signal?: AbortSignal;
 }
 
-/**
- * The registered pages, oldest first.
- * lessismore: the newest one is the active page, which takes the keys.
- * Revisit when the frame has several windows and names the active one.
- */
+/** The registered pages, oldest first. */
 const pages: Registered[] = [];
-const active = (): Registered | undefined => pages.at(-1);
+/** The active page, which takes the keys: the one in the window that the frame marks active (frame.ts). */
+const active = (): Registered | undefined =>
+  pages.find((page) => page.root.closest(".window.active"));
 
 /**
  * Runs a page's command or a shared one, as its key does, and notes it for a
@@ -479,33 +521,12 @@ export interface Keys {
 }
 
 /**
- * The page's place: the selected item and the scroll position of its
- * window (scroller.ts). The page saves it per tab and per path when it goes,
- * as its document hides or its registration ends, and returns to it when
- * Robert comes back, by the browser's Back or by a link, once its items
- * show.
- * lessismore: the place goes by the path at the registration. Revisit when
- * the frame keeps each buffer's place (WINDOWS.org, W2.3).
+ * The place of the page registered with `root`: its selected item and the
+ * scroll position of its root, or the place where it starts until its items
+ * show. The frame keeps it for the buffer (frame.ts).
  */
-interface Place {
-  selected: string | undefined;
-  scrollY: number;
-}
-
-function readPlace(key: string): Place | undefined {
-  try {
-    const place = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    // An older page may have saved it in another shape.
-    if (typeof place?.scrollY !== "number") return undefined;
-    return {
-      selected: typeof place.selected === "string" ? place.selected : undefined,
-      scrollY: place.scrollY,
-    };
-  } catch {
-    // Storage is unavailable: the page starts at the top without a selection.
-    return undefined;
-  }
-}
+export const placeOf = (root: HTMLElement): Place | undefined =>
+  pages.find((page) => page.root === root)?.place();
 
 /**
  * Registers a page's keys, until `signal` aborts, with the table's keys
@@ -525,23 +546,10 @@ export function registerKeys<T extends Table>(
   /** The CSS selector of the page's items. */
   const itemSelector = page.items;
 
-  const placeKey = `herdr-dashboard-place ${location.pathname}`;
-  /** The place that the page saved when it went last, until its items show. */
-  let savedPlace = readPlace(placeKey);
+  /** The place where the page starts, until its items show. */
+  let savedPlace = page.place;
   /** The selected item's data-key. */
   let selected = savedPlace?.selected;
-
-  function savePlace(): void {
-    const place: Place = { selected, scrollY: scroller().scrollTop };
-    try {
-      sessionStorage.setItem(placeKey, JSON.stringify(place));
-    } catch {
-      // Storage is unavailable: the page starts afresh next time.
-    }
-  }
-  addEventListener("pagehide", savePlace, { signal });
-  // Before the frame empties the window, so the scroll position is there.
-  signal?.addEventListener("abort", savePlace);
 
   /** The items as the last updateSelection read them. */
   let shown: ShownRow[] = [];
@@ -584,14 +592,14 @@ export function registerKeys<T extends Table>(
     select(keepSelection(shown, items, selected));
     shown = items;
     if (savedPlace && items.length) {
-      scroller().scrollTop = savedPlace.scrollY;
+      root.scrollTop = savedPlace.scrollY;
       savedPlace = undefined;
     }
   }
 
   function moveSelection(how: Move): void {
     // One screen is the items in view now, less one, which stays in view.
-    const view = scroller().getBoundingClientRect();
+    const view = root.getBoundingClientRect();
     const inView = itemElements().filter((el) => {
       const { top, bottom } = el.getBoundingClientRect();
       return bottom > view.top && top < view.bottom;
@@ -619,11 +627,11 @@ export function registerKeys<T extends Table>(
     if (!item) return;
     const last = recentered;
     const step =
-      last && last.key === selected && last.scrollY === scroller().scrollTop
+      last && last.key === selected && last.scrollY === root.scrollTop
         ? (last.step + 1) % RECENTER.length
         : 0;
     item.scrollIntoView({ block: RECENTER[step] });
-    recentered = { key: selected, scrollY: scroller().scrollTop, step };
+    recentered = { key: selected, scrollY: root.scrollTop, step };
   }
 
   // The page's keys. The bound table has the same command names as the
@@ -634,6 +642,23 @@ export function registerKeys<T extends Table>(
     table: page.table,
     commands: { ...page.run, ...sharedCommands },
     select,
+    place: () => {
+      if (savedPlace) return savedPlace;
+      // The first item in view, from which a page of another width starts.
+      const view = root.getBoundingClientRect();
+      const first = itemElements().find(
+        (el) => el.getBoundingClientRect().bottom > view.top,
+      );
+      const key = first?.dataset.key;
+      return {
+        selected,
+        scrollY: root.scrollTop,
+        ...(page.followsBottom?.() ? { bottom: true } : {}),
+        ...(first && key !== undefined
+          ? { anchor: { key, y: first.getBoundingClientRect().top - view.top } }
+          : {}),
+      };
+    },
     signal,
   };
   pages.push(registered);
@@ -733,13 +758,15 @@ saveOnReload("dialog", (): SavedDialog | null => {
 /**
  * Opens the modal dialog that the last reload found open, with the active
  * page's command, and then puts the focus back where it was. A page calls it
- * once, when it shows what the
- * dialog's command needs, such as the selected item and the panel.
+ * once with its root, when it shows what the dialog's command needs, such
+ * as the selected item and the panel.
  */
-export async function restoreDialog(): Promise<void> {
-  const saved = savedPart<SavedDialog | null>("dialog");
-  const dialog = saved && document.getElementById(saved.dialog);
+export async function restoreDialog(root: HTMLElement): Promise<void> {
   const page = active();
+  // Only the active window's buffer had the dialog and the focus.
+  if (page?.root !== root) return;
+  const saved = savedPart<SavedDialog | null>("dialog");
+  const dialog = saved && inBuffer(root, saved.dialog);
   const command = saved && page?.commands[saved.command];
   if (saved && page && command && dialog instanceof HTMLDialogElement) {
     if (saved.palette) resumeOnOpen(saved.palette);
@@ -749,7 +776,7 @@ export async function restoreDialog(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 50));
     if (dialog.open) fillFields(dialog, saved.fields);
   }
-  restoreFocus();
+  restoreFocus(root);
 }
 
 // ---------------------------------------------------------------------------
@@ -2069,14 +2096,23 @@ let lastKey: FirstKey | undefined;
 
 showTitle();
 
+/** The frame's window commands (frame.ts). A document without a frame, such as a check's fixture page, has none. */
+let windowCommand: (command: WindowCommand) => void = () => {};
+
+/** Gives the window commands to the frame, which runs them. */
+export function setWindowCommand(run: (command: WindowCommand) => void): void {
+  windowCommand = run;
+}
+
 // Resumed, M-x lists the commands and settings anew, with their state now,
 // of the page that is active then. The list closes with its page.
-const commandPalette = (): void =>
+const commandPalette = (): void => {
   openPalette(paletteEntries(), "M-x", {
     resume: commandPalette,
     signal: active()?.signal,
     anyBuffer: true,
   });
+};
 const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   help: () => {
     const page = active();
@@ -2125,7 +2161,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   // A browser lets a page close only a tab that a script opened, or one
   // with a single page in its history. Storm's Chrome lifts that rule with
   // --blink-settings=allowScriptsToCloseWindows=true (docs/keys.org).
-  "close-window": () => {
+  "close-tab": () => {
     window.close();
     if (!window.closed) echo("The browser keeps this tab open");
   },
@@ -2138,6 +2174,23 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
       "Opened config.yaml in the editor",
     ),
   "edit-snippet": () => void editSnippets(),
+  ...(Object.fromEntries(
+    WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
+  ) as Record<WindowCommand, () => void>),
+  // The page's prompt box is a step between it and the window below: from
+  // the page into the box, and from the box out, with its prompt kept, as
+  // at ESC.
+  "windmove-up": () => {
+    const focus = document.activeElement;
+    if (focus instanceof HTMLElement && active()?.page.panel?.contains(focus))
+      focus.blur();
+    else windowCommand("windmove-up");
+  },
+  "windmove-down": () => {
+    const page = active()?.page;
+    const inPanel = page?.panel?.contains(document.activeElement);
+    if (inPanel || !page?.focusPanel?.()) windowCommand("windmove-down");
+  },
   // The lookup keeps C-u pending for the command after it, so it never runs.
   "prefix-argument": () => {},
   ...editing,

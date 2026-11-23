@@ -27,7 +27,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { summaryKey } from "../src/server/state.ts";
+import { type State, summaryKey } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
@@ -36,6 +36,7 @@ import {
   js,
   keysOf,
   load,
+  openStreams,
   press,
   prevented,
   refreshes,
@@ -44,6 +45,7 @@ import {
   startChrome,
   startTestDashboard,
   stopChrome,
+  TRACK,
   text,
   type,
   until,
@@ -3065,49 +3067,6 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
   await until(`location.pathname === ${JSON.stringify(subagentPath())}`);
 });
 
-/**
- * Counts, before the page's own scripts run, the event streams that are open
- * (window.streams), and the listeners on the window, the document, and the
- * visual viewport that no abort or removal ended (window.listeners()).
- */
-const TRACK = `
-  window.streams = new Set();
-  window.EventSource = class extends EventSource {
-    constructor(url, options) {
-      super(url, options);
-      streams.add(this);
-    }
-    close() {
-      streams.delete(this);
-      super.close();
-    }
-  };
-  const active = new Set();
-  window.listeners = () => active.size;
-  const capture = (options) =>
-    typeof options === "object" ? !!options?.capture : !!options;
-  const add = EventTarget.prototype.addEventListener;
-  EventTarget.prototype.addEventListener = function (type, listener, options) {
-    const signal = typeof options === "object" ? options?.signal : undefined;
-    if ([window, document, visualViewport].includes(this) && !signal?.aborted) {
-      const entry = { target: this, type, listener, capture: capture(options) };
-      active.add(entry);
-      signal?.addEventListener("abort", () => active.delete(entry));
-    }
-    return add.call(this, type, listener, options);
-  };
-  const remove = EventTarget.prototype.removeEventListener;
-  EventTarget.prototype.removeEventListener = function (type, listener, options) {
-    for (const entry of active)
-      if (entry.target === this && entry.type === type && entry.listener === listener && entry.capture === capture(options))
-        active.delete(entry);
-    return remove.call(this, type, listener, options);
-  };`;
-const openStreams = () =>
-  js<number>(
-    "[...window.streams].filter((s) => s.readyState !== EventSource.CLOSED).length",
-  );
-
 test("the conversation mounts again in the same document after a subagent's and the Recently closed page, through links, Back, and Forward, with one stream, key, and listener each, and it follows the bottom and keeps the view still", async () => {
   await cdp("Page.enable");
   const { identifier } = await cdp<{ identifier: string }>(
@@ -3252,6 +3211,14 @@ test("when the store only hides a worker, its conversation stays and says so, an
       `location.pathname === "/agents/local/${worker}" && !document.getElementById("dock").hidden`,
     );
     await js("window.sameBuffer = document.querySelector('.buffer')");
+    // A second window leaves the worker for the overview, so the worker is
+    // its previous buffer.
+    const second = `document.querySelector('.window[data-window="2"]')`;
+    await press("C-x 3");
+    await press("s-f");
+    await until(`!!${second}?.querySelector("#back")`);
+    await js(`${second}.querySelector("#back").click()`);
+    await until(`!!${second}.querySelector(":scope > .buffer.overview")`);
     expect(await setSubAgents(false)).toBe(true);
     await until(
       `document.getElementById("end").textContent.startsWith("The dashboard hides this agent")`,
@@ -3262,6 +3229,9 @@ test("when the store only hides a worker, its conversation stays and says so, an
         `window.sameBuffer === document.querySelector(".buffer")`,
       ),
     ).toBe(true);
+    // The worker still runs, so the second window's list keeps it.
+    await press("C-x <left>");
+    await until(`!!${second}.querySelector(":scope > .buffer.conversation")`);
     // A new mount opens the worker's stream and its panel again.
     expect(await setSubAgents(true)).toBe(true);
     await until(
@@ -3294,7 +3264,7 @@ test("when the store only hides a worker, its conversation stays and says so, an
 
 // Herdr takes reported states from an omp stand-in. It watches a Claude
 // stand-in itself, so this check starts an agent of its own.
-test("the page marks an unread agent read when it opens, on a key, and when a turn ends while it has the focus", async () => {
+test("the page marks an unread agent read only with the focus: when it opens, when the focus comes late, on a key, and when a turn ends", async () => {
   await session.workspace("unread", "unread", "/tmp");
   const omp = await session.agent("unread", "unread", { folder: "/tmp" });
   const unread = async () => {
@@ -3305,42 +3275,74 @@ test("the page marks an unread agent read when it opens, on a key, and when a tu
   };
   await waitFor(async () => (await unread()) !== undefined, "omp");
   // A turn that ends while no page shows the agent stays unread.
-  const endTurn = () => session.prompt(omp, "hello");
-
+  const endTurn = async () => {
+    await session.prompt(omp, "hello");
+    await waitFor(async () => (await unread()) === true, "unread");
+  };
   const ompPage = new URL(`agents/local/${encodeURIComponent(omp)}`, base).href;
+  const focus = (on: boolean) => js(`window.focused = ${on}`);
 
-  // Without the window's focus, as when Firefox focuses a new page late, the
-  // page still marks the agent read when it opens, and a turn that ends waits
-  // for a key on the page. A headless page keeps the focus, so the check
-  // takes it away in a script that runs before the page's own. Chrome runs
-  // such a script only while the Page domain is on.
+  // A headless page keeps the focus, so the check takes it away in a script
+  // that runs before the page's own, and gives it back without a focus
+  // event, as Firefox does with a new page. Chrome runs such a script only
+  // while the Page domain is on.
   await cdp("Page.enable");
   const { identifier } = await cdp<{ identifier: string }>(
     "Page.addScriptToEvaluateOnNewDocument",
-    { source: "Document.prototype.hasFocus = () => false;" },
+    {
+      source:
+        "window.focused = false; Document.prototype.hasFocus = () => window.focused;",
+    },
   );
   try {
+    // The page opens without the focus, as a tab behind another window
+    // after a live reload: it marks nothing, also after 3 s.
     await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
     await endTurn();
-    await waitFor(async () => (await unread()) === true, "unread");
     await load(ompPage);
-    await waitFor(async () => (await unread()) === false, "read on open");
-    expect(await js<boolean>("document.hasFocus()")).toBe(false);
-
-    await endTurn();
-    await waitFor(async () => (await unread()) === true, "unread");
-    await Bun.sleep(1000);
+    await Bun.sleep(3_500);
+    expect(await unread()).toBe(true);
+    // After 3 s, a focus without an event marks nothing, and a key marks.
+    await focus(true);
+    await Bun.sleep(500);
     expect(await unread()).toBe(true);
     await press("n");
     await waitFor(async () => (await unread()) === false, "read on a key");
+
+    // The focus comes a moment after the page opened, without an event.
+    await focus(false);
+    await endTurn();
+    await load(ompPage);
+    await Bun.sleep(1_000);
+    expect(await unread()).toBe(true);
+    await focus(true);
+    await waitFor(async () => (await unread()) === false, "read at the focus");
+
+    // A turn that ends without the focus waits for it.
+    await focus(false);
+    await endTurn();
+    await Bun.sleep(1_000);
+    expect(await unread()).toBe(true);
   } finally {
     await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
     await cdp("Page.disable");
   }
 
-  // With the focus, a turn that ends is read at once.
+  // With the focus, the page marks at once when it opens and when a turn
+  // ends. The agent is read before the prompt, so the check waits for the
+  // turn's end in the server's state first.
   await load(ompPage);
-  await endTurn();
+  await waitFor(async () => (await unread()) === false, "read on open");
+  const turns = async () => {
+    const res = await fetch(new URL("api/state", base));
+    const state = (await res.json()) as State;
+    return state.targets
+      .flatMap((t) => t.agents)
+      .find((a) => a.record.id === omp)?.record.runner.turns;
+  };
+  const before = (await turns()) ?? 0;
+  await session.prompt(omp, "hello");
+  await waitFor(async () => ((await turns()) ?? 0) > before, "the turn's end");
   await waitFor(async () => (await unread()) === false, "read again");
 });
 

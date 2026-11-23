@@ -80,6 +80,7 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
+import type { Place } from "./buffers.ts";
 import {
   askClose,
   type CloseMode,
@@ -87,8 +88,20 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
-import { type BufferHandle, go, goBack, inActiveWindow } from "./frame.ts";
-import { CLEANUP_TITLE, cleanupLabel, ICONS, UNREAD_TITLE } from "./html.ts";
+import {
+  type BufferHandle,
+  go,
+  inActiveWindow,
+  killBufferOf,
+  remount,
+} from "./frame.ts";
+import {
+  bindReferences,
+  CLEANUP_TITLE,
+  cleanupLabel,
+  ICONS,
+  UNREAD_TITLE,
+} from "./html.ts";
 import {
   cancel,
   openLinks,
@@ -213,15 +226,20 @@ const MARKUP = `
 <div id="subagents" class="subagents" popover></div>
 `;
 
+/** How long after its first agent message a page looks for the focus, which Firefox can give without a focus event. */
+const OPEN_FOCUS_MS = 3_000;
+
 /** Mounts the conversation of the address into `root` (frame.ts, Mount). */
 export function mountConversation(
   root: HTMLElement,
   address: URL,
   signal: AbortSignal,
   saved: unknown,
+  place: Place | undefined,
 ): BufferHandle {
   root.classList.add("conversation");
   root.innerHTML = MARKUP;
+  bindReferences(root);
   /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
   const view = root;
   // In a window narrower than the frame of the gutter, the column, and the
@@ -321,6 +339,8 @@ export function mountConversation(
   let olderError: string | null = null;
 
   type AgentMessage = Extract<LiveMessage, { type: "agent" }>;
+  /** Where the first page starts, as a split's copy or C-x ← (frame.ts), until it came. */
+  let startPlace = place;
   /** The last agent message that had an agent. When the agent goes, the header keeps it. */
   let agentMessage: AgentMessage | null = null;
   let gone = false;
@@ -377,9 +397,48 @@ export function mountConversation(
       settle(message.page?.entries ?? []);
       settleLocal();
       render();
-      // The page opens at the bottom, so the selection starts at the last block.
-      select(shownItems().at(-1)?.key);
-      followBottom(false);
+      // The page opens at the bottom, on its last block, and follows it. So
+      // does a page whose place, as a split's copy or C-x ← has one,
+      // followed the bottom. Any other place starts with the block that was
+      // first in view where it was, also in a window of another width. It
+      // keeps the selection that render's updateSelection gave it, also one
+      // out of view, since a wheel's scroll moves no selection, or else
+      // selects the last block.
+      // lessismore: a place whose first block in view is older than the
+      // first page, as after older pages loaded, starts at the bottom, as a
+      // new page does, also when its selection is on the first page.
+      // Revisit when Robert comes back to the older part of a long
+      // conversation often.
+      const start = startPlace?.bottom ? undefined : startPlace;
+      startPlace = undefined;
+      const byKey = (key: string | undefined) =>
+        key
+          ? root.querySelector<HTMLElement>(
+              `${BLOCKS}[data-key="${CSS.escape(key)}"]`,
+            )
+          : null;
+      const anchor = byKey(start?.anchor?.key);
+      if (start && anchor) {
+        pinned = false;
+        if (!byKey(start.selected)) select(shownItems().at(-1)?.key);
+        // The page reaches its height only as it renders, so the place comes
+        // again two frames later, as the restore's does. The first scroll can
+        // land at the bottom of the short page, and its scroll event then
+        // follows the bottom again, so each scroll to the place stops that.
+        const place = () => {
+          if (signal.aborted || !anchor.isConnected) return;
+          pinned = false;
+          view.scrollTop +=
+            anchor.getBoundingClientRect().top -
+            view.getBoundingClientRect().top -
+            (start.anchor?.y ?? 0);
+        };
+        place();
+        requestAnimationFrame(() => requestAnimationFrame(place));
+      } else {
+        select(shownItems().at(-1)?.key);
+        followBottom(false);
+      }
       watchTop();
       // On a live agent's page, a page can hold calls that started subagents.
       // An empty page, as of an agent that has written no transcript yet,
@@ -422,7 +481,13 @@ export function mountConversation(
       const shown = local;
       settleLocal();
       if (local !== shown) scheduleRender();
-      void markRead(pageOpened);
+      void markRead();
+      if (!pageOpened) {
+        const look = setInterval(() => void markRead(), 250);
+        const stop = () => clearInterval(look);
+        setTimeout(stop, OPEN_FOCUS_MS);
+        signal.addEventListener("abort", stop);
+      }
       pageOpened = true;
     } else if (message.type === "reply") {
       streamedReply = nextReply(streamedReply, message.reply);
@@ -443,25 +508,26 @@ export function mountConversation(
   // Unread
   //
   // Robert reads the agent here. So the page marks an unread agent read when
-  // it opens, when Robert comes back to its tab or clicks or types on it, and
-  // when a turn ends while the page is in front. Each time the page must be
-  // visible, and its window the active one (inActiveWindow). A turn that
-  // ends needs the window's focus too: Robert may work in another window
-  // next to the page. Opening the page does not wait for the
-  // focus: Firefox may focus a new page a moment after its first agent
-  // message, without a focus event, and the agent then stayed unread. The
-  // runner's read names the turns that the page showed.
+  // it opens, when a turn ends, when its window becomes the active one, and
+  // when Robert comes back to its tab or clicks or types on it. Each time
+  // the page must be visible, its window the active one (inActiveWindow),
+  // and the document must have the focus: Robert may work in another window
+  // next to the page, and a live reload of a tab behind it marks nothing.
+  // Firefox may focus a new page a moment after its first agent message,
+  // without a focus event, so after that message the page looks for the
+  // focus for OPEN_FOCUS_MS. The runner's read names the turns that the page
+  // showed.
 
   /** The server works on a mark. A second request would only focus again. */
   let marking = false;
   /** The first agent message came: the page has opened. */
   let pageOpened = false;
 
-  async function markRead(needsFocus: boolean): Promise<void> {
+  async function markRead(): Promise<void> {
     const agent = gone ? null : agentMessage?.agent;
     if (readOnly || marking || !agent || !isUnread(agent)) return;
     if (document.visibilityState !== "visible" || !inActiveWindow(root)) return;
-    if (needsFocus && !document.hasFocus()) return;
+    if (!document.hasFocus()) return;
     marking = true;
     // A runner's agent takes the turns that the page shows, so the mark never
     // covers a turn that ended after them.
@@ -477,11 +543,11 @@ export function mountConversation(
   }
   // In the capture phase, so that no handler on the page can stop them.
   for (const event of ["focus", "pointerdown", "keydown"])
-    window.addEventListener(event, () => void markRead(false), {
+    window.addEventListener(event, () => void markRead(), {
       capture: true,
       signal,
     });
-  document.addEventListener("visibilitychange", () => void markRead(false), {
+  document.addEventListener("visibilitychange", () => void markRead(), {
     signal,
   });
 
@@ -676,7 +742,7 @@ export function mountConversation(
   function renderHeader(): void {
     const shown = shownAgent();
     const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
-    if (!signal.aborted) showTitle(headerTitle());
+    if (!signal.aborted && inActiveWindow(root)) showTitle(headerTitle());
     // The mode line may shorten these (.clip), so their titles say them in full.
     showFull(byId("workspace"), shown.workspace ? `${shown.workspace} /` : "");
     showFull(byId("title"), shown.name);
@@ -1790,6 +1856,7 @@ export function mountConversation(
 
   const agentPanel = createAgentPanel({
     notice,
+    root,
     onImmediateSend: (on) => {
       retSends = on;
       if (keysRegistered) showSendHints();
@@ -1872,9 +1939,10 @@ export function mountConversation(
       agent?.record.runner,
     );
     view.toggleAttribute("data-rewind", canRewind());
+    // Only the active window takes the focus, so a split's copy leaves it.
     if (status !== null && focusPanel) {
       focusPanel = false;
-      agentPanel.focus();
+      if (inActiveWindow(root)) agentPanel.focus();
     }
   }
 
@@ -2022,9 +2090,15 @@ export function mountConversation(
     },
     { passive: true },
   );
-  // A press on the scrollbar lands on the scrolling element itself.
+  // A press on the scrollbar lands on the scrolling element itself, right
+  // of its content. A press beside the column, as the click that makes a
+  // window active, lands on it too, and stops nothing.
+  // lessismore: an overlay scrollbar, as on macOS with a trackpad, takes no
+  // width, so a drag of its thumb does not stop the following; the wheel
+  // and the trackpad still do. Revisit when Robert drags such a thumb and the
+  // page jumps back down.
   view.addEventListener("pointerdown", (e) => {
-    if (e.target === view) pinned = false;
+    if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
   });
 
   /** Follows the bottom again and goes there: at once, or smoothly after a send. */
@@ -2080,13 +2154,13 @@ export function mountConversation(
     view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
     view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
     // The echo area sits above the panel, so it covers no part of the prompt box.
-    setEchoBottom(dock.offsetHeight + 16);
+    setEchoBottom(root, dock.offsetHeight + 16);
   });
   measure.observe(bar);
   measure.observe(dock);
   signal.addEventListener("abort", () => {
     measure.disconnect();
-    setEchoBottom(null);
+    setEchoBottom(root, null);
   });
 
   // ---------------------------------------------------------------------------
@@ -2484,7 +2558,8 @@ export function mountConversation(
     text.box.readOnly = refusal !== null;
     blockEditor = { key, entry, box, text, refusal, busy: null };
     mountEditor();
-    text.box.focus();
+    // A restore in a window that is not active takes no focus (frame.ts).
+    if (inActiveWindow(root)) text.box.focus();
     text.box.setSelectionRange(0, 0);
   }
 
@@ -2704,7 +2779,7 @@ export function mountConversation(
     const last = saved as Saved | undefined;
     if (!last) return;
     // Another session holds other blocks under the same keys.
-    if (last.session !== session) return restoreDialog();
+    if (last.session !== session) return restoreDialog(root);
     const started = epoch;
     // The first page built its folds closed. Older ones open as they build.
     for (const key of last.opened) opened.add(key);
@@ -2732,7 +2807,7 @@ export function mountConversation(
       blockEditor?.text.editor.setValue(last.editor.text);
     }
     if (last.selected) select(last.selected);
-    await restoreDialog();
+    await restoreDialog(root);
     // Last, since the focus can scroll. A render in the next frame can still
     // change what is above the block, so the block takes its place again then.
     const { top } = last;
@@ -3088,15 +3163,15 @@ export function mountConversation(
 
   /**
    * When the agent that the buffer showed closes, here through k or K or
-   * anywhere else, the window shows its previous buffer, or else the
-   * overview in place of this buffer. A cleanup can take minutes, and the
+   * anywhere else, the buffer dies: each window that shows it shows its
+   * previous buffer, or else the overview. A cleanup can take minutes, and the
    * buffer shows it until then. The overview's hash names the agent's
    * workspace, so the overview selects it, unless the workspace closed with
    * its last agent (selectClosedIn in main.ts).
    */
   function leaveClosed(): void {
     const workspace = `${machine}:${agentMessage?.agent?.record.workspaceId ?? ""}`;
-    goBack(`/#${new URLSearchParams({ workspace })}`);
+    killBufferOf(root, `/#${new URLSearchParams({ workspace })}`);
   }
 
   /** The texts of the loaded prompts and replies, oldest first. */
@@ -3253,13 +3328,8 @@ export function mountConversation(
 
     // A closed or gone agent and a subagent have no panel, so RET does nothing there.
     prompt: () => agentPanel.focus(),
-    // The focus is in the panel, whose prompt keeps its text, as at ESC.
-    "go-to-conversation": () => {
-      if (document.activeElement instanceof HTMLElement)
-        document.activeElement.blur();
-    },
-    back: () => go(byId<HTMLAnchorElement>("back").href),
-    "recently-closed": () => go("/closed"),
+    back: () => go(root, byId<HTMLAnchorElement>("back").href),
+    "recently-closed": () => go(root, "/closed"),
     // Opening the list loads it again. An open list keeps all keys, so this
     // runs only while it is closed.
     subagents: () => {
@@ -3307,6 +3377,7 @@ export function mountConversation(
         echo("Only a live agent's page forks its agent");
       else
         askFork(
+          root,
           lastingNotice,
           signal,
           machine,
@@ -3381,9 +3452,16 @@ export function mountConversation(
     view,
     {
       table: CONVERSATION,
+      place,
+      followsBottom: () => pinned,
       run: RUN,
       items: BLOCKS,
       panel: byId("dock"),
+      focusPanel: () => {
+        if (byId("dock").hidden) return false;
+        agentPanel.focus();
+        return true;
+      },
       editor: ".block-editor",
       // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
       // as ESC does. The Fork dialog: C-g cancels.
@@ -3511,7 +3589,10 @@ export function mountConversation(
   }
 
   return {
-    title: headerTitle(),
+    get title() {
+      return headerTitle();
+    },
+    activated: () => void markRead(),
     live: liveObject,
     snapshot,
     // The frame saved config.yaml's settings in the saved view before, and
@@ -3519,8 +3600,7 @@ export function mountConversation(
     changed: (change) => {
       // "Show sub-agents" went on, so the store lists a hidden agent again: a
       // new mount opens its stream and its panel again, or says it is gone.
-      if (hidden && store.settings.showSubAgents)
-        return go(address.href, { replace: true });
+      if (hidden && store.settings.showSubAgents) return remount(root);
       if (change?.type !== "config") return;
       frame = showSavedColumn(view);
       showNarrow();

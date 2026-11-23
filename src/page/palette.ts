@@ -156,6 +156,9 @@ let resuming: Resumable | undefined;
 /** Ends the one listener that closes the palette when the signal of the list that shows aborts. */
 let closing: AbortController | undefined;
 
+/** The list that openPalette opened, for updatePalette. */
+export type PaletteList = object;
+
 /**
  * Opens the palette on `all`. On an open palette, it keeps the typed words,
  * as for the prompt search's `toggle`.
@@ -164,22 +167,40 @@ export function openPalette(
   all: PaletteEntry[],
   placeholder: string,
   { start = 0, ...options }: ListOptions = {},
-): void {
+): PaletteList {
   const runEntry: PaletteAction<PaletteEntry> = {
     label: "Run",
     run: ([entry]) => entry?.run(),
   };
-  open(
-    {
-      entries: all,
-      actions: [runEntry],
-      acting: false,
-      marked: new Set(),
-      placeholder,
-      ...options,
-    },
-    start,
-  );
+  const list: List = {
+    entries: all,
+    actions: [runEntry],
+    acting: false,
+    marked: new Set(),
+    placeholder,
+    ...options,
+  };
+  open(list, start);
+  return list;
+}
+
+/**
+ * Puts `all`, when given, in place of the entries of `list`, with the typed
+ * words and the active entry kept, while the palette still shows that list,
+ * and returns whether it does. A list whose entries come late, such as the
+ * buffer menu's closed agents, so never shows over the palette's next list.
+ */
+export function updatePalette(
+  list: PaletteList,
+  all?: PaletteEntry[],
+): boolean {
+  if (list !== shown || !paletteDialog.open) return false;
+  if (!all) return true;
+  const was = matching[active];
+  shown.entries = all;
+  showMatching();
+  activate(indexOf(was));
+  return true;
 }
 
 /**

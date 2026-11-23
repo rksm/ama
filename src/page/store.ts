@@ -9,6 +9,7 @@ import type {
   AgentView,
   Change,
   Settings,
+  State,
   TargetInfo,
 } from "../server/state.ts";
 import {
@@ -40,6 +41,18 @@ export const store = {
   /** The theme that the overview's menu picked. */
   theme: savedTheme(),
 };
+
+/** The store in the shape that the view takes (view.ts's buildView). */
+export function storeState(): State {
+  return {
+    staleDays: store.staleDays,
+    ...store.settings,
+    targets: [...store.targets.values()].map(({ info, agents }) => ({
+      ...info,
+      agents: [...agents.values()],
+    })),
+  };
+}
 
 /** Applies a change of the stream. */
 export function apply(change: Change): void {

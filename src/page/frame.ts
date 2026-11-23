@@ -1,23 +1,38 @@
 // The frame: the one document of a browser tab (WINDOWS.org, "The frame").
-// It shows the buffer that the address names in its one window, and goes
-// from buffer to buffer without loading a document. Its buffers are the
+// It splits into windows, each of which shows a buffer, and goes from
+// buffer to buffer without loading a document. Its buffers are the
 // overview, the Recently closed page, and the conversations.
+//
+// The windows follow the tab's layout (layout.ts), which sessionStorage
+// keeps, so a reload brings them back. Each window is an element
+// .window[data-window=<ID>], placed in its box of the layout, and the
+// active one, which takes the keys, has the class "active". A split's new
+// window mounts its buffer anew, as a copy (WINDOWS.org, phase 2).
+//
+// Each window keeps its previous and next buffers, and the tab keeps the
+// recent order of its buffers and the place of each buffer that no window
+// shows (buffers.ts), in sessionStorage too. Back and Forward step through
+// the active window's buffers (see popstate), as C-x ← and C-x → do.
 //
 // The frame owns what a tab has once: the theme, the title, the address
 // bar and the history, the reload snapshot, and the stream of the store,
-// /api/events, which also names new code. It keeps the tab's copy of the
-// store (store.ts), and tells the buffer that shows of each change.
-// keyboard.ts owns the keys, the echo area, the help, and the palette.
+// /api/events, which also names new code. The title and the address bar
+// name the active window's buffer. It keeps the tab's copy of the store
+// (store.ts), and tells every buffer of each change. keyboard.ts owns the
+// keys, the echo area, the help, and the palette.
 //
 // The mount contract. A page module exports one Mount function, and frame.ts
 // names it in mountOf. The function gets the buffer's root, an empty element
 // with the class "buffer" inside the window, which scrolls; the address,
 // with its query and hash, which hold the buffer's arguments; an AbortSignal,
 // which aborts when the buffer goes; and the part of the reload snapshot that
-// the buffer saved before a live reload, or undefined. It builds the buffer
-// in the root and returns its handle. A page module
+// the buffer saved before a live reload, or undefined; and its place, which
+// it passes to registerKeys. It builds the buffer in the root and returns
+// its handle. A page module
 //
-// - finds its elements through the root, never through the document,
+// - finds its elements through the root, never through the document, since
+//   two buffers of one page hold the same IDs, and binds the ID references
+//   of its markup to its own elements with html.ts's bindReferences,
 // - adds each listener with { signal }, and ends its timers, fetches,
 //   streams, observers, and editors when the signal aborts,
 // - keeps no state at module level and does nothing when its module loads,
@@ -26,8 +41,9 @@
 //   part that it saves with saveOnReload the signal too,
 // - passes its signal to echo, openPalette, and openActions, which drop a
 //   late write or list, and clear or close it when the signal aborts,
-// - goes to another address with go(), never through location, and names a
-//   change of its own arguments, such as a filter, with setAddress(),
+// - goes to another address with go(root), never through location, and
+//   names a change of its own arguments, such as a filter, with
+//   setAddress(root),
 // - reads the store and config.yaml's settings from the frame: the store
 //   from store.ts, the settings through start.ts's saved view, and each
 //   change through its handle's `changed`.
@@ -36,9 +52,52 @@
 // the frame's document.
 
 import type { Change } from "../server/state.ts";
+import { openBufferMenu } from "./buffer-menu.ts";
+import {
+  addressIn,
+  type BufferKind,
+  bufferKind,
+  bufferOf,
+  closedBuffers,
+  forgetBuffer,
+  killBuffer,
+  NO_BUFFERS,
+  nextBuffer,
+  type Place,
+  previousBuffer,
+  readTabBuffers,
+  rememberPlace,
+  showBuffer,
+  type TabBuffers,
+  touchBuffer,
+} from "./buffers.ts";
 import { mountClosed } from "./closed.ts";
 import { mountConversation } from "./conversation.ts";
-import { showTitle } from "./keyboard.ts";
+import {
+  echo,
+  placeEcho,
+  placeOf,
+  setWindowCommand,
+  showTitle,
+} from "./keyboard.ts";
+import type { WindowCommand } from "./keys.ts";
+import {
+  balanceWindows,
+  boxes,
+  deleteOtherWindows,
+  deleteWindow,
+  dividers,
+  type Layout,
+  oneWindow,
+  otherWindow,
+  parseLayout,
+  replaceWindow,
+  resize,
+  splitWindow,
+  type Window,
+  windmove,
+  windows,
+} from "./layout.ts";
 import { mountOverview } from "./main.ts";
 import { savedPart, saveOnReload } from "./reload.ts";
 import { refuseFrame, showTheme } from "./start.ts";
@@ -47,8 +106,11 @@ import { openStream } from "./stream.ts";
 
 /** What a mounted buffer tells the frame. */
 export interface BufferHandle {
-  /** The tab's title while the buffer shows, unless rename-tab named the tab. */
-  title: string;
+  /**
+   * The tab's title while the buffer's window is active, unless rename-tab
+   * named the tab. The frame reads it when the window becomes active.
+   */
+  readonly title: string;
   /** The buffer's live object, which ama live eval page/<id> hands to a module. */
   live(): unknown;
   /** The buffer's part of the reload snapshot, which the mount after the reload gets as `saved`. */
@@ -58,6 +120,8 @@ export interface BufferHandle {
    * without one when the stream went up or down (store.down).
    */
   changed?(change?: Change): void;
+  /** Hears that the buffer's window became the active one. */
+  activated?(): void;
 }
 
 export type Mount = (
@@ -65,95 +129,545 @@ export type Mount = (
   address: URL,
   signal: AbortSignal,
   saved: unknown,
+  place: Place | undefined,
 ) => BufferHandle;
 
-/** The server's conversation routes: a live agent's, a subagent's, and a closed agent's (src/server/server.ts). */
-const CONVERSATION =
-  /^\/(agents\/[^/]+\/[^/]+(\/subagents\/[^/]+)?|closed\/[^/]+)$/;
+/** The page module of each kind of buffer. */
+const MOUNTS: Record<BufferKind, Mount> = {
+  overview: mountOverview,
+  "recently-closed": mountClosed,
+  agent: mountConversation,
+  subagent: mountConversation,
+  "closed-agent": mountConversation,
+};
 
 /** The page module of an address, or undefined for an address that is no buffer. */
 function mountOf(url: URL): Mount | undefined {
   if (url.origin !== location.origin) return undefined;
-  if (url.pathname === "/") return mountOverview;
-  if (url.pathname === "/closed") return mountClosed;
-  if (CONVERSATION.test(url.pathname)) return mountConversation;
-  return undefined;
+  const kind = bufferKind(url.pathname);
+  return kind && MOUNTS[kind];
 }
 
-const frameWindow = document.querySelector(".window") as HTMLElement;
-/** The buffer that the window shows, and the controller whose abort unmounts it. */
-let shown: { buffer: BufferHandle; unmount: AbortController } | undefined;
+/** The keys of the tab's layout, its active window, and its buffers (buffers.ts) in sessionStorage. */
+const LAYOUT = "ama-layout";
+const ACTIVE = "ama-active-window";
+const BUFFERS = "ama-buffers";
+/** The smallest width or height, in pixels, that a divider's drag leaves a window. */
+const MIN_SIZE = 120;
 
-/** Unmounts the buffer that shows, empties the window, and mounts the buffer of `address` in it. */
-function show(mount: Mount, address: URL, saved?: unknown): void {
-  shown?.unmount.abort();
-  const unmount = new AbortController();
-  const root = document.createElement("div");
-  root.className = "buffer";
-  frameWindow.replaceChildren(root);
-  const buffer = mount(root, address, unmount.signal, saved);
-  shown = { buffer, unmount };
-  showTitle(buffer.title);
+/** The element that the windows fill (frame.html). */
+const frame = document.querySelector(".windows") as HTMLElement;
+/** The tab's windows. */
+let layout: Layout;
+/** The ID of the active window, which takes the keys. */
+let active: string;
+/** The count of the browser's history entry that shows, which each show in the active window adds (see popstate). */
+let entry = 0;
+/**
+ * The buffer that each window shows, by the window's ID: its handle, its
+ * root, its name (bufferOf), and the controller whose abort unmounts it.
+ */
+const shown = new Map<
+  string,
+  {
+    buffer: BufferHandle;
+    root: HTMLElement;
+    name: string;
+    unmount: AbortController;
+  }
+>();
+/** The tab's recent order of buffers and the places of those that no window shows. */
+let tab: TabBuffers = NO_BUFFERS;
+
+/** An address as the layout keeps it: the path, the query, and the hash. */
+const addressOf = (url: URL) => url.pathname + url.search + url.hash;
+const percent = (fraction: number) => `${fraction * 100}%`;
+
+/** The window's element, which the frame makes when the window is new. */
+function windowElement(id: string): HTMLElement {
+  const found = frame.querySelector<HTMLElement>(
+    `:scope > .window[data-window="${id}"]`,
+  );
+  if (found) return found;
+  const element = document.createElement("div");
+  element.className = "window";
+  element.dataset.window = id;
+  frame.append(element);
+  return element;
+}
+
+/** The ID of the window that holds `element`, such as a buffer's root, or undefined for a buffer that went. */
+const windowOf = (element: Element): string | undefined =>
+  element.closest<HTMLElement>(".window[data-window]")?.dataset.window;
+
+const activeWindow = () =>
+  windows(layout).find((window) => window.id === active);
+
+/**
+ * Ends the buffer of the window `id`. The tab keeps the buffer's place when
+ * no other window shows it.
+ */
+function unmount(id: string): void {
+  const old = shown.get(id);
+  if (!old) return;
+  shown.delete(id);
+  const place = placeOf(old.root);
+  if (place && ![...shown.values()].some((s) => s.name === old.name))
+    tab = rememberPlace(tab, old.name, place);
+  old.unmount.abort();
 }
 
 /**
- * Shows the buffer of `address`, and adds it to the tab's history, or with
- * `replace` puts it in place of the current entry. An address that is no
- * buffer, such as the server's 404 page, loads as a document of its own.
- *
- * Each entry that go() adds says in its state that the entry before it
- * shows a buffer of this tab, for goBack.
+ * Where the buffer of `address` starts in the window `id`: where another
+ * window shows it, the active one first, which a split's copy comes from,
+ * or else where it was when the last window left it.
  */
-export function go(address: string, { replace = false } = {}): void {
+function placeFor(id: string, address: string): Place | undefined {
+  const name = bufferOf(address);
+  const others = [...shown].filter(([at, s]) => at !== id && s.name === name);
+  const other = others.find(([at]) => at === active) ?? others[0];
+  return other ? placeOf(other[1].root) : tab.places[name];
+}
+
+/**
+ * Makes the windows follow the layout: a window that went ends its buffer,
+ * each window takes its box, a window without a buffer mounts the buffer of
+ * its address, with its part of `saved`, and the dividers take their places.
+ * Then the title and the address bar follow the active window, and the
+ * layout goes into sessionStorage.
+ */
+function render(saved: Record<string, unknown> = {}): void {
+  const all = windows(layout);
+  for (const element of frame.querySelectorAll<HTMLElement>(
+    ":scope > .window",
+  )) {
+    const id = element.dataset.window ?? "";
+    if (all.some((window) => window.id === id)) continue;
+    unmount(id);
+    element.remove();
+  }
+  for (const box of boxes(layout)) {
+    const { style, classList } = windowElement(box.id);
+    // Variables, so that a narrow screen can show the active window alone
+    // (style.css).
+    style.setProperty("--left", percent(box.x));
+    style.setProperty("--top", percent(box.y));
+    style.setProperty("--width", percent(box.width));
+    style.setProperty("--height", percent(box.height));
+    classList.toggle("active", box.id === active);
+  }
+  // A buffer mounts once its window has its size.
+  for (const { id, address } of all) {
+    if (shown.has(id)) continue;
+    const url = new URL(address, location.href);
+    const root = document.createElement("div");
+    root.className = "buffer";
+    windowElement(id).replaceChildren(root);
+    const signal = new AbortController();
+    // The layout names only buffers (see the start below).
+    const mount = mountOf(url) ?? mountOverview;
+    const name = bufferOf(address);
+    tab = touchBuffer(tab, name);
+    const place = placeFor(id, address);
+    const buffer = mount(root, url, signal.signal, saved[id], place);
+    // A buffer that went to another address while it mounted left its
+    // window to the buffer of that address.
+    if (root.isConnected)
+      shown.set(id, { buffer, root, name, unmount: signal });
+    else signal.abort();
+  }
+  renderDividers();
+
+  showTitle(shown.get(active)?.buffer.title);
+  placeEcho();
+  saveLayout();
+}
+
+/**
+ * Makes the window `id` the active one. The focus leaves another window,
+ * so the keys start in the new window's list.
+ */
+function activate(id: string): void {
+  active = id;
+  const focus = document.activeElement;
+  const from = focus instanceof HTMLElement && windowOf(focus);
+  if (from && from !== id) focus.blur();
+  render();
+  shown.get(id)?.buffer.activated?.();
+}
+
+/** The message of a windmove at the frame's edge. */
+const NO_WINDOW = {
+  left: "No window on the left",
+  right: "No window on the right",
+  up: "No window above",
+  down: "No window below",
+} as const;
+
+/** Puts the active window's address into the address bar, and the layout and the buffers into sessionStorage. */
+function saveLayout(): void {
+  const address = activeWindow()?.address;
+  if (address && address !== addressOf(new URL(location.href)))
+    history.replaceState(history.state, "", address);
+  try {
+    sessionStorage.setItem(LAYOUT, JSON.stringify(layout));
+    sessionStorage.setItem(ACTIVE, active);
+    sessionStorage.setItem(BUFFERS, JSON.stringify(tab));
+  } catch {
+    // Storage is unavailable: a reload starts with one window.
+  }
+}
+
+/** One element per divider of the layout, in its order, so a drag keeps its element. */
+function renderDividers(): void {
+  const all = dividers(layout);
+  const elements = [
+    ...frame.querySelectorAll<HTMLElement>(":scope > .divider"),
+  ];
+  for (const extra of elements.splice(all.length)) extra.remove();
+  all.forEach(({ split, box, at }, i) => {
+    let element = elements[i];
+    if (!element) {
+      element = document.createElement("div");
+      frame.append(element);
+    }
+    element.className = `divider ${split}`;
+    element.dataset.index = String(i);
+    element.style.cssText =
+      split === "row"
+        ? `left: ${percent(at)}; top: ${percent(box.y)}; height: ${percent(box.height)}`
+        : `top: ${percent(at)}; left: ${percent(box.x)}; width: ${percent(box.width)}`;
+  });
+}
+
+/** The window `id` of the layout. */
+const windowById = (id: string) =>
+  windows(layout).find((window) => window.id === id);
+
+/**
+ * Puts the changed windows into the layout. Each window whose address
+ * changed mounts the buffer of its new address.
+ */
+function setWindows(changed: readonly Window[]): void {
+  for (const window of changed) {
+    const before = windowById(window.id)?.address;
+    layout = replaceWindow(layout, window.id, () => window);
+    if (window.address !== before) unmount(window.id);
+  }
+  render();
+}
+
+/**
+ * Shows the buffer of `address` in the window `id`, which keeps the buffer
+ * that it showed as its previous one. In the active window, the browser's
+ * history gets an entry for another buffer, so that Back steps back (see
+ * popstate). The same buffer with other arguments takes the current entry.
+ */
+function show(id: string, address: string): void {
+  const window = windowById(id);
+  if (!window) return;
+  if (id === active && bufferOf(address) !== bufferOf(window.address)) {
+    entry += 1;
+    history.pushState({ entry }, "", address);
+  }
+  setWindows([showBuffer(window, address)]);
+}
+
+/**
+ * Shows the buffer of `address` in the window of `root`, a buffer's root,
+ * after the buffer that it shows now. An address that is no buffer, such as
+ * the server's 404 page, loads as a document of its own.
+ */
+export function go(root: HTMLElement, address: string): void {
   const url = new URL(address, location.href);
-  const mount = mountOf(url);
-  if (!mount) {
-    if (replace) location.replace(url);
-    else location.assign(url);
+  if (!mountOf(url)) location.assign(url);
+  else {
+    const id = windowOf(root);
+    if (id) show(id, addressOf(url));
+  }
+}
+
+/**
+ * Kills the buffer of `address`, as kill-buffer does: each window that
+ * shows it shows its previous buffer, or else the buffer of `fallback`, and
+ * the tab forgets the buffer.
+ */
+function kill(address: string, fallback = "/"): void {
+  const name = bufferOf(address);
+  setWindows(killBuffer(windows(layout), name, fallback));
+  tab = forgetBuffer(tab, name);
+  saveLayout();
+}
+
+/**
+ * Takes the buffer of an agent that closed out of the windows' lists. A
+ * window that shows it leaves it as its conversation says (killBufferOf),
+ * and the tab forgets the buffer here only when no window shows it.
+ */
+function dropClosed(address: string): void {
+  const name = bufferOf(address);
+  const others = windows(layout).filter((w) => bufferOf(w.address) !== name);
+  const showing = others.length < windows(layout).length;
+  // Only the windows whose lists held it change, so the close of another
+  // agent leaves the layout as it is, and a drag goes on.
+  const changed = killBuffer(others, name).filter(
+    (window, i) =>
+      window.back.length !== others[i]?.back.length ||
+      window.forward.length !== others[i]?.forward.length,
+  );
+  if (changed.length) setWindows(changed);
+  if (!showing) tab = forgetBuffer(tab, name);
+  saveLayout();
+}
+
+/**
+ * Kills the buffer of `root`, a buffer's root, when it has nothing left to
+ * show, such as a conversation whose agent closed. Each window that shows
+ * it shows its previous buffer, or else the buffer of `fallback`.
+ */
+export function killBufferOf(root: HTMLElement, fallback: string): void {
+  const id = windowOf(root);
+  const window = id && windowById(id);
+  if (window) kill(window.address, fallback);
+}
+
+/**
+ * Mounts the buffer of `root`, a buffer's root, again in its window, at its
+ * place, as a hidden agent's page does when the store lists its agent again.
+ */
+export function remount(root: HTMLElement): void {
+  const id = windowOf(root);
+  if (!id) return;
+  unmount(id);
+  render();
+}
+
+/**
+ * Names the new arguments of the buffer of `root`, such as its filters, in
+ * its window's address, and in the address bar while its window is active,
+ * without a new mount. A relative address goes from the buffer's own.
+ */
+export function setAddress(root: HTMLElement, address: string): void {
+  const id = windowOf(root);
+  const window = windows(layout).find((w) => w.id === id);
+  if (!id || !window) return;
+  const url = new URL(address, new URL(window.address, location.href));
+  if (addressOf(url) === window.address) return;
+  layout = replaceWindow(layout, id, (w) => ({
+    ...w,
+    address: addressOf(url),
+  }));
+  // Not render: a buffer may call it while it mounts, inside render.
+  saveLayout();
+}
+
+/** Whether the buffer whose root is `root` shows in the active window, which takes the keys. */
+export const inActiveWindow = (root: HTMLElement): boolean =>
+  windowOf(root) === active;
+
+// The window commands (keys.ts, WINDOWS).
+/**
+ * The window in which C-x 4 b and C-o show a buffer: the next one after the
+ * window `id` in the order of C-x o, or a new one beside it.
+ */
+function otherWindowOf(id: string): string {
+  if (windows(layout).length === 1) layout = splitWindow(layout, id, "row");
+  return otherWindow(layout, id);
+}
+
+/**
+ * Shows the buffer of `address` in the other window of the window of
+ * `root`, a buffer's root, which stays active, as ibuffer's C-o does.
+ */
+export function displayOtherWindow(root: HTMLElement, address: string): void {
+  const id = windowOf(root);
+  if (id) show(otherWindowOf(id), addressOf(new URL(address, location.href)));
+}
+
+/**
+ * Where a pick of the buffer menu shows the buffer `name` in the window
+ * `id`: at the address that the window's lists hold for it, with its
+ * arguments, such as the Recently closed page's filters, or else another
+ * window's, or else at its bare name.
+ */
+function pickedAddress(id: string, name: string): string {
+  const own = windowById(id);
+  return (
+    addressIn(own ? [own, ...windows(layout)] : windows(layout), name) ?? name
+  );
+}
+
+/** The window commands that change what a window shows (WINDOWS.org, "Keys"). */
+const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
+  "switch-to-buffer": () =>
+    openBufferMenu("Switch to buffer", tab.recent, shownBuffers(), (name) =>
+      show(active, pickedAddress(active, name)),
+    ),
+  "switch-to-buffer-other-window": () =>
+    openBufferMenu(
+      "Switch to buffer in the other window",
+      tab.recent,
+      shownBuffers(),
+      (name) => {
+        // The show adds the history entry of the window that becomes active.
+        active = otherWindowOf(active);
+        show(active, pickedAddress(active, name));
+        activate(active);
+      },
+    ),
+  "previous-buffer": () => {
+    const window = activeWindow();
+    if (window?.back.length) setWindows([previousBuffer(window)]);
+    else echo("No previous buffer in this window");
+  },
+  "next-buffer": () => {
+    const window = activeWindow();
+    if (window?.forward.length) setWindows([nextBuffer(window)]);
+    else echo("No next buffer in this window");
+  },
+  "kill-buffer": () => {
+    const window = activeWindow();
+    if (window) kill(window.address);
+  },
+};
+
+/** The names of the buffers that the windows show. */
+const shownBuffers = () =>
+  new Set(windows(layout).map((window) => bufferOf(window.address)));
+
+setWindowCommand((command) => {
+  const run = BUFFER_COMMANDS[command];
+  if (run) return run();
+  if (command === "other-window") return activate(otherWindow(layout, active));
+  if (command.startsWith("windmove-")) {
+    const direction = command.slice(
+      "windmove-".length,
+    ) as keyof typeof NO_WINDOW;
+    const next = windmove(layout, active, direction);
+    if (next) activate(next);
+    else echo(NO_WINDOW[direction]);
     return;
   }
-  if (replace) history.replaceState(history.state, "", url);
-  else history.pushState({ back: true }, "", url);
-  show(mount, url);
-}
+  if (command === "split-window-right")
+    layout = splitWindow(layout, active, "row");
+  else if (command === "split-window-below")
+    layout = splitWindow(layout, active, "column");
+  else if (command === "balance-windows") layout = balanceWindows(layout);
+  else if (command === "delete-other-windows")
+    layout = deleteOtherWindows(layout, active);
+  else {
+    const rest = deleteWindow(layout, active);
+    if (!rest) {
+      echo("This is the only window");
+      return;
+    }
+    // The window before it in the order of C-x o takes the keys, or the one
+    // after it for the first.
+    const all = windows(layout);
+    const at = all.findIndex((window) => window.id === active);
+    const next = (all[at - 1] ?? all[at + 1])?.id ?? active;
+    layout = rest;
+    return activate(next);
+  }
+  render();
+});
 
-/**
- * Shows the window's previous buffer, as Back does, or else the buffer of
- * `address` in place of the one that shows, as in a tab that opened on it.
- * A buffer calls it when it has nothing left to show, such as a
- * conversation whose agent closed.
- * lessismore: the entry of the buffer that went stays in the history, as
- * Forward's. Revisit when each window keeps its own buffers (WINDOWS.org,
- * W2.5).
- */
-export function goBack(address: string): void {
-  if (history.state?.back) history.back();
-  else go(address, { replace: true });
-}
+// A click into a window makes it active, before the click reaches its
+// buffer, and so does the focus that enters it otherwise, as by TAB or a
+// buffer's focus(). So a buffer whose window is not active takes no focus by
+// itself, also not at its mount or its restore.
+for (const type of ["pointerdown", "focusin"])
+  document.addEventListener(
+    type,
+    (e) => {
+      const id = e.target instanceof Element && windowOf(e.target);
+      if (id && id !== active) activate(id);
+    },
+    true,
+  );
 
-/** Puts the buffer's new arguments, such as its filters, into the address bar, without a new mount. */
-export function setAddress(address: string): void {
-  history.replaceState(history.state, "", new URL(address, location.href));
-}
+// A drag of a divider resizes the windows on either side of it. The frame
+// takes the pointer, so the drag goes on over the windows. A change of the
+// layout during the drag, such as C-x 0, ends it: the divider's path may
+// name another split then.
+frame.addEventListener("pointerdown", (e) => {
+  const element = e.target instanceof Element && e.target.closest(".divider");
+  const divider =
+    element instanceof HTMLElement &&
+    dividers(layout)[Number(element.dataset.index)];
+  if (!divider || e.button !== 0) return;
+  e.preventDefault();
+  const row = divider.split === "row";
+  const box = frame.getBoundingClientRect();
+  /** The split's size in pixels, which resize's fractions count in. */
+  const size = row
+    ? divider.box.width * box.width
+    : divider.box.height * box.height;
+  const from = row ? e.clientX : e.clientY;
+  const before = layout;
+  /** The layout that the drag made last. */
+  let dragged = layout;
+  const move = (m: PointerEvent) => {
+    if (layout !== dragged) return frame.releasePointerCapture(e.pointerId);
+    const delta = ((row ? m.clientX : m.clientY) - from) / size;
+    layout = dragged = resize(before, divider.before, delta, MIN_SIZE / size);
+    render();
+  };
+  frame.setPointerCapture(e.pointerId);
+  frame.addEventListener("pointermove", move);
+  frame.addEventListener(
+    "lostpointercapture",
+    () => frame.removeEventListener("pointermove", move),
+    { once: true },
+  );
+});
 
-/**
- * Whether the buffer whose root is `root` shows in the active window, which
- * takes the keys. With one window, it always does. Phase 2 switches it
- * (WINDOWS.org, W2.4).
- */
-export const inActiveWindow = (root: HTMLElement): boolean =>
-  frameWindow.contains(root);
+// A reload keeps the place of each shown buffer, and the windows start
+// there again.
+// lessismore: two windows on one buffer come back at the place of one of
+// them. Revisit when that bothers Robert.
+addEventListener("pagehide", () => {
+  for (const { root, name } of shown.values()) {
+    const place = placeOf(root);
+    if (place) tab = rememberPlace(tab, name, place);
+  }
+  saveLayout();
+});
 
 refuseFrame();
 showTheme(store.theme);
 
-// Back and Forward show the buffer of the history's entry. Every entry of
-// this document names a buffer, since go() adds no other.
+// Back and Forward step through the active window's buffers. Each show in
+// the active window adds an entry to the browser's history, whose state
+// counts the entries (show), so the count of the entry that the browser
+// went to says how many steps to take, and which way.
+// lessismore: the browser's entries say nothing of the window that added
+// them, and a show in another window drops the Forward entries that the
+// active window left, as any new entry does. A window holds each buffer
+// once, as in Emacs, so after / → /closed → / the browser has two entries
+// before the last and the window one buffer: the second Back keeps the
+// buffer. A show in a window that is not active, by C-o or a link there,
+// adds no entry, so after C-x o that window's previous buffer has none:
+// C-x ← reaches it, and Back does not. So Back and Forward step the active
+// window as far as the count says, and C-x ← and C-x → step its own lists.
+// Revisit when the browser's list and a window's lists drift apart in use.
 addEventListener("popstate", () => {
-  const url = new URL(location.href);
-  const mount = mountOf(url);
-  if (mount) show(mount, url);
-  else location.reload();
+  const to = history.state?.entry;
+  const window = activeWindow();
+  if (!window) return;
+  // An entry without a count, such as a link to a fragment's, shows its
+  // address in the active window.
+  if (typeof to !== "number") {
+    const url = new URL(location.href);
+    if (!mountOf(url)) return location.reload();
+    history.replaceState({ entry }, "");
+    return setWindows([showBuffer(window, addressOf(url))]);
+  }
+  const step = to < entry ? previousBuffer : nextBuffer;
+  let stepped = window;
+  for (let i = Math.abs(to - entry); i > 0; i--) stepped = step(stepped);
+  entry = to;
+  setWindows([stepped]);
 });
 
 // A plain click on a link to a buffer shows the buffer here. A click with a
@@ -175,42 +689,94 @@ document.addEventListener("click", (e) => {
   )
     return;
   e.preventDefault();
-  go(link.href);
+  const id = windowOf(link) ?? active;
+  show(id, addressOf(new URL(link.href)));
 });
 
-// The first buffer mounts once this module ran to its end. A page module
+/** The layout that sessionStorage keeps, with only addresses of buffers, or one window on `start`. */
+function startLayout(start: URL): Layout {
+  let stored: Layout | undefined;
+  try {
+    stored = parseLayout(sessionStorage.getItem(LAYOUT));
+  } catch {
+    // Storage is unavailable.
+  }
+  if (!stored) return oneWindow(addressOf(start));
+  // The storage is untrusted: an address that names no buffer shows the overview.
+  for (const { id, address } of windows(stored))
+    if (!mountOf(new URL(address, location.href)))
+      stored = replaceWindow(stored, id, (window) => ({
+        ...window,
+        address: "/",
+      }));
+  return stored;
+}
+
+// The first buffers mount once this module ran to its end. A page module
 // imports go and setAddress from it, in a cycle, and Bun's dev bundle gives
 // a module the exports of another in a cycle only once that one ran.
 queueMicrotask(() => {
   const start = new URL(location.href);
-  const mount = mountOf(start);
-  if (!mount) throw new Error(`the frame has no buffer for ${start.pathname}`);
-  // The address of the snapshot is the reload's own (reload.ts).
-  // lessismore: tabs that ran live's code at phase 1's apply. Revisit when
-  // phase 2 applies. Their pages saved their part under the page's name,
-  // and the address names the same page. The conversation's and the
-  // Recently closed page's parts have the shapes of today's. The
-  // overview's held only the open panel, so the upgrade loses it.
-  show(
-    mount,
-    start,
-    savedPart("buffer") ?? savedPart("conversation") ?? savedPart("closed"),
+  if (!mountOf(start))
+    throw new Error(`the frame has no buffer for ${start.pathname}`);
+  layout = startLayout(start);
+  let stored: string | null = null;
+  try {
+    stored = sessionStorage.getItem(ACTIVE);
+    tab = readTabBuffers(sessionStorage.getItem(BUFFERS));
+  } catch {
+    // Storage is unavailable.
+  }
+  const all = windows(layout);
+  active = (all.find((window) => window.id === stored) ?? all[0])?.id ?? "1";
+  // The address bar names the active window's buffer, also one that Robert
+  // typed or a link opened.
+  layout = replaceWindow(layout, active, (window) =>
+    showBuffer(window, addressOf(start)),
   );
-  saveOnReload("buffer", () => shown?.buffer.snapshot());
+  // An entry that an older frame or the first load made has no count yet.
+  entry = history.state?.entry ?? 0;
+  history.replaceState({ entry }, "");
+  // The address of the snapshot is the reload's own (reload.ts).
+  // Older code saved one part for its one buffer, which the active window
+  // takes.
+  // lessismore: tabs that ran an older frame's code at an apply. Revisit
+  // when phase 3 applies. Phase 1's frame saved the part "buffer". The
+  // pages of live's code before the frame saved theirs under the page's
+  // name, in the shapes of today's, and the overview's held only the open
+  // panel, so the upgrade loses it; those two can go at phase 2's apply.
+  render(
+    savedPart<Record<string, unknown>>("buffers") ?? {
+      [active]:
+        savedPart("buffer") ?? savedPart("conversation") ?? savedPart("closed"),
+    },
+  );
+  saveOnReload("buffers", () =>
+    Object.fromEntries(
+      [...shown].map(([id, { buffer }]) => [id, buffer.snapshot()]),
+    ),
+  );
 
   // The stream of the store. It comes back by itself, and the server then
   // sends the full state again. It also names the frame's code, for the
-  // live reload, and takes ama live eval page/<id> for the buffer that shows.
+  // live reload, and takes ama live eval page/<id> for the active window's
+  // buffer.
   openStream("/api/events", {
     message: (e) => {
       const change = JSON.parse(e.data) as Change;
+      const closed = closedBuffers(
+        store.targets,
+        store.settings.showSubAgents,
+        change,
+      );
       apply(change);
-      shown?.buffer.changed?.(change);
+      for (const address of closed) dropClosed(address);
+      for (const { buffer } of shown.values()) buffer.changed?.(change);
     },
     state: (up) => {
       store.down = !up;
-      shown?.buffer.changed?.();
+      for (const { buffer } of shown.values()) buffer.changed?.();
     },
-    live: () => shown?.buffer.live(),
+    live: () => shown.get(active)?.buffer.live(),
   });
 });

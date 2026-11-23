@@ -13,8 +13,8 @@
     <script type="module" src="./frame.ts"></script>
   </head>
   <body>
-    <!-- The frame's one window. frame.ts mounts the buffer of the address into it, as a root .buffer
-         that scrolls (scroller.ts). The window holds the buffer's overlays (style.css). -->
-    <div class="window"></div>
+    <!-- The frame's windows, which frame.ts puts in here, each in its box of the layout. Each window holds
+         the root of its buffer, .buffer, which scrolls, and the buffer's overlays (style.css). -->
+    <div class="windows"></div>
   </body>
 </html>

@@ -1,9 +1,12 @@
 // The tab's buffers, as plain data and functions without DOM code
 // (WINDOWS.org, "Decisions"). A buffer is named by its address, the path
-// alone. The tab keeps the order in which its windows showed buffers and the
+// alone (bufferOf). The tab keeps the order in which its windows showed buffers and the
 // place of each buffer that no window shows. Each window keeps the buffers
 // that it showed before and after its own. The frame stores this data and
 // calls these functions. Each function returns new data and changes none.
+
+import type { AgentView, Change, TargetInfo } from "../server/state.ts";
+import { conversationAddress } from "../view/view.ts";
 
 /** What a buffer shows, read from its address. */
 export type BufferKind =
@@ -27,12 +30,26 @@ export function bufferKind(address: string): BufferKind | undefined {
 }
 
 /**
+ * The name of the buffer at `address`: its path, without the query and the
+ * hash, which hold the buffer's arguments, such as the overview's filters.
+ */
+export const bufferOf = (address: string): string =>
+  address.replace(/[?#].*$/s, "");
+
+/**
  * A buffer's selected item and the scroll position of its root, as
  * keyboard.ts keeps them.
  */
 export interface Place {
   selected: string | undefined;
   scrollY: number;
+  /** The page followed its bottom, as a conversation does, so it starts there and follows it again. */
+  bottom?: boolean;
+  /**
+   * The first item in view, by its data-key, and how far below the root's
+   * top it started, so a page of another width can start with it.
+   */
+  anchor?: { key: string; y: number };
 }
 
 /** What the tab keeps about its buffers, in sessionStorage. */
@@ -95,27 +112,44 @@ export function readTabBuffers(text: string | null): TabBuffers {
   }
   const checked: Record<string, Place> = {};
   for (const [address, place] of Object.entries(places)) {
-    const { selected, scrollY } = (place ?? {}) as Record<string, unknown>;
+    const { selected, scrollY, bottom, anchor } = (place ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const { key, y } = (anchor ?? {}) as Record<string, unknown>;
     if (
       !isAddress(address) ||
       !(selected === undefined || typeof selected === "string") ||
       typeof scrollY !== "number" ||
-      !Number.isFinite(scrollY)
+      !Number.isFinite(scrollY) ||
+      !(bottom === undefined || typeof bottom === "boolean") ||
+      !(
+        anchor === undefined ||
+        (typeof key === "string" && typeof y === "number" && Number.isFinite(y))
+      )
     ) {
       return NO_BUFFERS;
     }
-    checked[address] = { selected, scrollY };
+    checked[address] = {
+      selected,
+      scrollY,
+      ...(bottom ? { bottom } : {}),
+      ...(anchor ? { anchor: { key: key as string, y: y as number } } : {}),
+    };
   }
   return { recent, places: checked };
 }
 
 /**
  * A window's buffer and the buffers that it showed before and after it, as
- * the window tree keeps them. In order, the window's history reads
- * `[...back, address, ...forward]`, and it holds each address once, as
- * Emacs's list of a window's previous buffers does.
+ * the window tree keeps them, each by its address with its arguments, such
+ * as the Recently closed page's filters, as the window last showed it. In
+ * order, the window's history reads `[...back, address, ...forward]`, and
+ * it holds each buffer once, as Emacs's list of a window's previous buffers
+ * does: the lists compare addresses by their buffer (bufferOf).
  */
 export interface History {
+  /** The address of the shown buffer, with its arguments. */
   address: string;
   /** The buffers that the window showed before, the oldest first. */
   back: string[];
@@ -124,12 +158,35 @@ export interface History {
 }
 
 /**
+ * The address, with its arguments, that the lists of `windows` hold for the
+ * buffer `name`: the first window's first, which the caller puts first.
+ */
+export function addressIn(
+  windows: readonly History[],
+  name: string,
+): string | undefined {
+  for (const { address, back, forward } of windows) {
+    const found = [address, ...back, ...forward].find(
+      (a) => bufferOf(a) === name,
+    );
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** The addresses of `addresses` whose buffer is not `buffer`. */
+const without = (addresses: readonly string[], buffer: string) =>
+  addresses.filter((address) => bufferOf(address) !== buffer);
+
+/**
  * Shows `address` in the window: the window's buffer goes to the end of its
- * back list, and the forward list empties.
+ * back list, and the forward list empties. The same buffer with other
+ * arguments only takes the new address.
  */
 export function showBuffer<W extends History>(window: W, address: string): W {
-  if (address === window.address) return window;
-  const back = [...window.back, window.address].filter((a) => a !== address);
+  const buffer = bufferOf(address);
+  if (buffer === bufferOf(window.address)) return { ...window, address };
+  const back = without([...window.back, window.address], buffer);
   return { ...window, address, back, forward: [] };
 }
 
@@ -160,23 +217,25 @@ export function nextBuffer<W extends History>(window: W): W {
 /**
  * kill-buffer, and also what happens when an agent closes: the buffer leaves
  * every window's history, and each window that shows it shows its previous
- * buffer, or the overview when it has none. The tab forgets the buffer
- * through forgetBuffer.
+ * buffer, or `fallback`, the overview by default, when it has none. The tab
+ * forgets the buffer through forgetBuffer.
  */
 export function killBuffer<W extends History>(
   windows: readonly W[],
-  address: string,
+  buffer: string,
+  fallback = "/",
 ): W[] {
   return windows.map((window) => {
-    const back = window.back.filter((a) => a !== address);
-    const forward = window.forward.filter((a) => a !== address);
-    if (window.address !== address) return { ...window, back, forward };
-    const shown = back.at(-1) ?? "/";
+    const back = without(window.back, buffer);
+    const forward = without(window.forward, buffer);
+    if (bufferOf(window.address) !== buffer)
+      return { ...window, back, forward };
+    const address = back.at(-1) ?? fallback;
     return {
       ...window,
-      address: shown,
+      address,
       back: back.slice(0, -1),
-      forward: forward.filter((a) => a !== shown),
+      forward: without(forward, bufferOf(address)),
     };
   });
 }
@@ -226,4 +285,60 @@ export function rankBuffers({
     ...order.filter((address) => !shown.has(address)),
     ...order.filter((address) => shown.has(address)),
   ];
+}
+
+/** The tab's copy of the store's machines and their agents (store.ts). */
+type StoreTargets = ReadonlyMap<
+  string,
+  { info: TargetInfo; agents: ReadonlyMap<string, AgentView> }
+>;
+
+/**
+ * The buffers of the agents that a change of the store takes away because
+ * they closed, by their addresses, given the store before the change. The
+ * store also takes away the sub-agents that "Show sub-agents" hides, which
+ * still run, so those stay. A full state, as after the stream was down,
+ * takes away the agents that closed meanwhile. Only a machine that is
+ * online lists all its agents: one that still connects, as after a restart
+ * of the server, or that is offline lists none, and closed none of them.
+ * lessismore: an agent that closed before the tab loaded stays in the lists
+ * that sessionStorage kept, and so does one whose remove comes while its
+ * machine is not online. Revisit when such a buffer gets in the way.
+ */
+export function closedBuffers(
+  targets: StoreTargets,
+  showSubAgents: boolean,
+  change: Change,
+): string[] {
+  let gone: [string, AgentView][] = [];
+  if (change.type === "agents") {
+    const target = targets.get(change.target);
+    if (target?.info.status !== "online") return [];
+    gone = change.remove.flatMap((id): [string, AgentView][] => {
+      const agent = target.agents.get(id);
+      return agent ? [[change.target, agent]] : [];
+    });
+  } else if (change.type === "state") {
+    showSubAgents = change.state.showSubAgents;
+    const online = new Map(
+      change.state.targets
+        .filter((t) => t.status === "online")
+        .map((t) => [t.id, new Set(t.agents.map((a) => a.record.id))]),
+    );
+    gone = [...targets].flatMap(([target, { agents }]) => {
+      const listed = online.get(target);
+      if (!listed) return [];
+      return [...agents.values()]
+        .filter((a) => !listed.has(a.record.id))
+        .map((a): [string, AgentView] => [target, a]);
+    });
+  }
+  return gone
+    .filter(([, agent]) => showSubAgents || agent.record.runner.parent === null)
+    .map(([target, agent]) =>
+      conversationAddress(
+        targets.get(target)?.info.label ?? target,
+        agent.record.id,
+      ),
+    );
 }

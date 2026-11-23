@@ -201,6 +201,10 @@
     display: none;
   }
   @supports (anchor-name: --a) {
+    /* Another buffer of this page, in another window, holds the same name. */
+    :scope {
+      anchor-scope: --selected-block;
+    }
     #entries > .selected {
       anchor-name: --selected-block;
     }
