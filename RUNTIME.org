@@ -1340,7 +1340,7 @@ This phase runs with the fake harness, so it needs no adapter.
 *** DONE S6.7 The CLI for skills [3/3]
 - Needs: S1.6, S2.6
 - Who: Claude worker cl-s67, 2026-11-18
-- Result: 754f5e4, 72bf873. ~ama agent read~ prints the newest turns' final replies whole, with the pending requests. ~--machine~ runs any command on a machine of =config.yaml= through the SSH prefix, quoted so that sh and fish read it alike. Skills also got ~get~, ~wait --timeout~, and the profiles of =config.yaml= in a start. The guide is =docs/ama-agent.org=. No live run with a real harness or a real remote machine.
+- Result: 754f5e4, 72bf873. ~ama agent read~ prints the newest turns' final replies whole, with the pending requests. ~--machine~ runs any command on a machine of =config.yaml= through the SSH prefix, quoted so that sh and fish read it alike. Skills also got ~get~, ~wait --timeout~, and the profiles of =config.yaml= in a start. ~ama agent --help~ and the skill ~spawn~ (~ama skill spawn~) are the guide. No live run with a real harness or a real remote machine.
 - Features: F80, F81
 - [X] ~ama agent read~ through the parsers.
 - [X] ~--machine~ for each command.

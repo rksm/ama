@@ -1080,7 +1080,7 @@ These commands ask the running dashboard over HTTP for its view (=src/cli.ts=):
 - Exit codes: 0 done, 1 the dashboard failed or did not answer, 2 bad arguments, 3 the wait ran out and the output shows the summaries so far.
 
 The other commands need no dashboard:
-- ~ama agent~ and ~ama workspace~ start and drive agents on a machine (=RUNTIME.org=, "The machine commands", and =docs/ama-agent.org=). ~ama agent --help~ prints their usage.
+- ~ama agent~ and ~ama workspace~ start and drive agents on a machine (=RUNTIME.org=, "The machine commands"). ~ama agent --help~ prints their usage, and ~ama skill spawn~ shows how an agent starts and drives another.
 - ~ama live~ changes the code that the running app runs (=LIVE.org=).
 - ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, and ~live~, which tells a meta agent how it changes the running app.
 - ~ama run~ is an agent's runner, which only its systemd unit starts.
