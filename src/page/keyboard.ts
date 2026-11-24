@@ -97,8 +97,9 @@ export interface KeyPage<T extends Table> {
   panel?: HTMLElement;
   /**
    * Takes the focus into the panel's prompt box while the panel shows, as
-   * a step of windmove-down from the page and of windmove-up into its
-   * window. Returns whether the panel shows.
+   * a step of windmove-down from the page, and when its window becomes
+   * active with its focus there (frame.ts, enter). Returns whether the
+   * panel shows.
    */
   focusPanel?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
@@ -532,6 +533,20 @@ export interface Keys {
  */
 export const placeOf = (root: HTMLElement): Place | undefined =>
   pages.find((page) => page.root === root)?.place();
+
+/** Whether `target` is in the panel of the page registered with `root`. */
+export function inPanelOf(
+  root: HTMLElement,
+  target: EventTarget | null,
+): boolean {
+  const panel = pages.find((page) => page.root === root)?.page.panel;
+  return target instanceof Node && panel?.contains(target) === true;
+}
+
+/** Takes the focus into the prompt box of the page registered with `root`, while its panel shows (KeyPage.focusPanel). */
+export function focusPanelOf(root: HTMLElement): void {
+  pages.find((page) => page.root === root)?.page.focusPanel?.();
+}
 
 /**
  * Registers a page's keys, until `signal` aborts, with the table's keys
@@ -2181,23 +2196,19 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   ) as Record<WindowCommand, () => void>),
   // With config.yaml's windmove-prompts, a page's prompt box, while it
   // shows, is a step between the page and the windows above and below. s-n
-  // goes from the page into the box, and from the box to the window below,
-  // into its page. s-p goes from the box to the page, with the prompt kept,
-  // as at ESC, and from the page to the window above, into its box first,
-  // since the box is at the window's bottom.
+  // goes from the page into the box, and from the box to the window below.
+  // s-p goes from the box to the page, with the prompt kept, as at ESC, and
+  // from the page to the window above. Where a window's focus lands is the
+  // frame's (frame.ts, enter).
   "windmove-up": () => {
-    const from = active();
     const focus = document.activeElement;
-    const steps = savedWindmovePrompts();
     if (
-      steps &&
+      savedWindmovePrompts() &&
       focus instanceof HTMLElement &&
-      from?.page.panel?.contains(focus)
+      active()?.page.panel?.contains(focus)
     )
       return focus.blur();
     windowCommand("windmove-up");
-    const to = active();
-    if (steps && to !== from) to?.page.focusPanel?.();
   },
   "windmove-down": () => {
     const page = active()?.page;

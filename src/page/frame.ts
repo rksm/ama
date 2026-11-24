@@ -84,6 +84,8 @@ import { openClosed } from "./closed.ts";
 import { openConversation } from "./conversation.ts";
 import {
   echo,
+  focusPanelOf,
+  inPanelOf,
   placeEcho,
   placeOf,
   setWindowCommand,
@@ -112,6 +114,7 @@ import { restored, savedPart, saveOnReload } from "./reload.ts";
 import {
   refuseFrame,
   savedKeyHints,
+  savedWindmovePrompts,
   showKeyHints,
   showTheme,
 } from "./start.ts";
@@ -382,16 +385,45 @@ function render(
 }
 
 /**
- * Makes the window `id` the active one. The focus leaves another window,
- * so the keys start in the new window's list.
+ * The active window remembers where its focus is, by `focused`, the element
+ * that has it: in its page's prompt box or in its list (enter).
  */
-function activate(id: string): void {
+function leave(focused: EventTarget | null = document.activeElement): void {
+  const root = shown.get(active)?.root;
+  const focus = root && inPanelOf(root, focused) ? "prompt" : "list";
+  layout = replaceWindow(layout, active, (window) => ({ ...window, focus }));
+}
+
+/**
+ * Makes the window `id` the active one, after the old one remembered its
+ * focus, `focused` (leave). The focus leaves another window, so the keys
+ * start in the new window's list.
+ */
+function activate(
+  id: string,
+  focused: EventTarget | null = document.activeElement,
+): void {
+  if (id !== active) leave(focused);
   active = id;
   const focus = document.activeElement;
   const from = focus instanceof HTMLElement && windowOf(focus);
   if (from && from !== id) focus.blur();
   render();
   bufferIn(id)?.activated?.();
+}
+
+/**
+ * Makes the window `id` the active one by a key, as C-x o, a windmove, and
+ * C-x 0 do. It takes the focus that it remembers, or else `entry`: in its
+ * page's prompt box, or in its list. A click or a TAB activates without
+ * this, so the focus stays where it went.
+ */
+function enter(id: string, entry?: Window["focus"]): void {
+  const left = id !== active;
+  activate(id);
+  const root = shown.get(id)?.root;
+  if (left && root && (windowById(id)?.focus ?? entry) === "prompt")
+    focusPanelOf(root);
 }
 
 /** The message of a windmove at the frame's edge. */
@@ -451,8 +483,12 @@ function setWindows(changed: readonly Window[], killed = false): void {
   const from: Record<string, string> = {};
   for (const window of changed) {
     const before = windowById(window.id)?.address;
-    layout = replaceWindow(layout, window.id, () => window);
-    if (window.address === before) continue;
+    const same = window.address === before;
+    // A window that shows another page forgets where its focus was.
+    layout = replaceWindow(layout, window.id, () =>
+      same ? window : { ...window, focus: undefined },
+    );
+    if (same) continue;
     unmount(window.id);
     if (before && !killed) from[window.id] = before;
   }
@@ -602,6 +638,7 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
       shownBuffers(),
       (name) => {
         // The show adds the history entry of the window that becomes active.
+        leave();
         active = otherWindowOf(active);
         show(active, pickedAddress(active, name));
         activate(active);
@@ -630,13 +667,17 @@ const shownBuffers = () =>
 setWindowCommand((command) => {
   const run = BUFFER_COMMANDS[command];
   if (run) return run();
-  if (command === "other-window") return activate(otherWindow(layout, active));
+  if (command === "other-window") return enter(otherWindow(layout, active));
   if (command.startsWith("windmove-")) {
     const direction = command.slice(
       "windmove-".length,
     ) as keyof typeof NO_WINDOW;
     const next = windmove(layout, active, direction);
-    if (next) activate(next);
+    // With windmove-prompts, s-p goes into a window above at its prompt box,
+    // which sits at the window's bottom, unless the window remembers its
+    // focus.
+    const entry = direction === "up" && savedWindmovePrompts();
+    if (next) enter(next, entry ? "prompt" : undefined);
     else echo(NO_WINDOW[direction]);
     return;
   }
@@ -659,7 +700,7 @@ setWindowCommand((command) => {
     const at = all.findIndex((window) => window.id === active);
     const next = (all[at - 1] ?? all[at + 1])?.id ?? active;
     layout = rest;
-    return activate(next);
+    return enter(next);
   }
   render();
 });
@@ -673,7 +714,10 @@ for (const type of ["pointerdown", "focusin"])
     type,
     (e) => {
       const id = e.target instanceof Element && windowOf(e.target);
-      if (id && id !== active) activate(id);
+      // The focus that enters the window left the element that had it.
+      const focused =
+        e instanceof FocusEvent ? e.relatedTarget : document.activeElement;
+      if (id && id !== active) activate(id, focused);
     },
     true,
   );

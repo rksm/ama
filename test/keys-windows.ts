@@ -29,6 +29,7 @@ import {
   stopChrome,
   TRACK,
   text,
+  type,
   until,
 } from "./browser.ts";
 import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
@@ -693,12 +694,13 @@ test("with config.yaml's windmove-prompts false, s-n and s-p go from window to w
     await press("s-n");
     expect(await text("#echo")).toBe("No window below");
     expect(await inBox("2")).toBe(false);
+    // The upper window takes back its box, where its focus was.
     await press("s-p");
     expect(await activeWindow()).toBe("1");
-    expect(await inBox("1")).toBe(false);
-    // RET still goes to the box, and s-n leaves it for the window below.
-    await press("RET");
     expect(await inBox("1")).toBe(true);
+    // RET still goes to the box, and s-p leaves it for the window above,
+    // which takes back its list.
+    await press("ESC");
     await press("s-n");
     expect(await activeWindow()).toBe("2");
     await press("RET");
@@ -710,6 +712,98 @@ test("with config.yaml's windmove-prompts false, s-n and s-p go from window to w
     await Bun.write(file, saved);
   }
   await waitFor(async () => (await setting()) === true, "the setting back");
+});
+
+/** The text of window 2's prompt box and the place of its cursor. */
+const promptIn2 = () =>
+  js<[string, number, number]>(
+    `(t => [t.value, t.selectionStart, t.selectionEnd])(${win("2")}.querySelector("#dock textarea"))`,
+  );
+
+test("a window takes back the focus that it had when it was left: its prompt box with its text and cursor, or its list, also after a reload, until its page changes", async () => {
+  await load(new URL(conversation, base).href);
+  await blocksIn("1");
+  await until(`document.activeElement.matches("#dock textarea")`);
+  await press("ESC");
+  await press("C-x 3");
+  await blocksIn("2");
+  // Window 2's prompt box, with the cursor inside the text.
+  await press("s-f");
+  expect(await inBox("2")).toBe(false);
+  await press("RET");
+  await type("hello world");
+  for (let i = 0; i < 5; i++) await press("C-b");
+  expect(await promptIn2()).toEqual(["hello world", 6, 6]);
+  // Window 1 was left in its list, and window 2 in its box.
+  for (const keys of ["s-b", "C-x o"]) {
+    await press(keys);
+    expect(await activeWindow()).toBe("1");
+    expect(await inBox("1")).toBe(false);
+    await press(keys === "s-b" ? "s-f" : keys);
+    expect(await activeWindow()).toBe("2");
+    expect(await inBox("2")).toBe(true);
+    expect(await promptIn2()).toEqual(["hello world", 6, 6]);
+  }
+  // Left in its list, window 2 comes back in its list.
+  await press("ESC");
+  await press("s-b");
+  await press("s-f");
+  expect(await inBox("2")).toBe(false);
+
+  // A reload keeps what window 2 remembers.
+  await press("RET");
+  await press("s-b");
+  await cdp("Page.reload");
+  await until(`location.pathname === ${JSON.stringify(conversation)}`);
+  await blocksIn("1");
+  await blocksIn("2");
+  expect(await activeWindow()).toBe("1");
+  await press("s-f");
+  await waitFor(() => inBox("2"), "window 2's prompt box");
+
+  // A window whose page changes forgets it.
+  await press("s-b");
+  await follow("/", "2");
+  await rowsIn("2");
+  await follow(conversation, "2");
+  await blocksIn("2");
+  expect(await activeWindow()).toBe("1");
+  await press("s-f");
+  expect(await activeWindow()).toBe("2");
+  expect(await inBox("2")).toBe(false);
+});
+
+test("s-p goes into the window above at its prompt box when the window remembers no focus, and else where its focus was", async () => {
+  await load(new URL(conversation, base).href);
+  await blocksIn("1");
+  await until(`document.activeElement.matches("#dock textarea")`);
+  await press("ESC");
+  // The second C-x 2 splits window 1 again: 1 over 3 over 2.
+  await press("C-x 2");
+  await blocksIn("2");
+  await press("C-x 2");
+  await blocksIn("3");
+  expect(await shown()).toMatchObject([
+    { id: "1", top: 0 },
+    { id: "2", top: 450 },
+    { id: "3", top: 225 },
+  ]);
+  // A click makes window 2 active, so window 3 was never left.
+  await clickRow(
+    `[...${win("2")}.querySelectorAll("#entries > [data-key]")].at(-1)`,
+  );
+  expect(await activeWindow()).toBe("2");
+  await press("s-p");
+  expect(await activeWindow()).toBe("3");
+  expect(await inBox("3")).toBe(true);
+  // Left in its list, window 3 takes its list back also on s-p. From the
+  // list, s-n would step into its box, so C-x o leaves it.
+  await press("ESC");
+  await press("C-x o");
+  expect(await activeWindow()).toBe("2");
+  await press("s-p");
+  expect(await activeWindow()).toBe("3");
+  expect(await inBox("3")).toBe(false);
 });
 
 test("the other windows' mode lines go dim, and the echo area follows the active window at once", async () => {
@@ -1075,12 +1169,12 @@ test("below 700 px only the active window shows, over all of the frame, and the 
 // ---------------------------------------------------------------------------
 // From a conversation to the overview
 
-/** Shows `address` in window 1, as a link there does. */
-const follow = (address: string) =>
+/** Shows `address` in window `id`, as a link there does, without making the window active. */
+const follow = (address: string, id = "1") =>
   js(`(() => {
     const link = document.createElement("a");
     link.href = ${JSON.stringify(address)};
-    ${win("1")}.querySelector(".buffer").append(link);
+    ${win(id)}.querySelector(".buffer").append(link);
     link.click();
   })()`);
 

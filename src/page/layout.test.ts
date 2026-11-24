@@ -94,6 +94,12 @@ test("a split halves the window, and the new one copies its buffer and history",
   const copy = windows(layout)[1];
   expect(copy).toEqual({ ...old, id: "2" });
   expect(copy?.back).not.toBe(old.back);
+  // The new window has no remembered focus: it was never left.
+  const left: Window = { ...old, focus: "prompt" };
+  expect(windows(splitWindow(left, "1", "row"))).toEqual([
+    left,
+    { ...old, id: "2" },
+  ]);
   expect(shape(splitWindow(old, "1", "column"))).toEqual({
     column: [
       [0.5, "1"],
@@ -423,6 +429,12 @@ test("a stored layout reads back", () => {
     forward: [],
   };
   expect(parseLayout(JSON.stringify({ ...history, extra: 1 }))).toEqual(
+    history,
+  );
+  const prompt: Window = { ...history, focus: "prompt" };
+  expect(parseLayout(JSON.stringify(prompt))).toEqual(prompt);
+  // A focus that is neither "prompt" nor "list" is dropped, not the layout.
+  expect(parseLayout(JSON.stringify({ ...history, focus: "dock" }))).toEqual(
     history,
   );
 });
