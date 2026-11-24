@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLOSED,
+  CONVERSATION,
   type Context,
   chordCommand,
   isKeySequence,
@@ -189,6 +190,8 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x ←" (previous-buffer)',
       '"C-x" (refresh) starts "C-x →" (next-buffer)',
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
+      '"C-x" (refresh) starts "C-x h" (select-all)',
+      '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
     ]);
   });
 
@@ -272,6 +275,22 @@ describe("lookup", () => {
     });
   });
 
+  test("a C-x sequence applies in every context, as Emacs's C-x map is global", () => {
+    const own = withKeys(CONVERSATION, { back: ["q", "C-x d"] });
+    expect(keyProblems(own)).toEqual([]);
+    expect(lookup(own, ["C-x"], "d", PANEL)).toMatchObject({
+      command: "back",
+    });
+    expect(lookup(own, [], "q", PANEL)).toEqual({ type: "unbound" });
+    // The field's own C-x keys stay its own, so a list command cannot take one.
+    expect(lookup(own, ["C-x"], "h", TEXT)).toMatchObject({
+      command: "select-all",
+    });
+    expect(keyProblems(withKeys(CONVERSATION, { back: ["C-x h"] }))).toEqual([
+      '"C-x h" is bound twice, to back and select-all',
+    ]);
+  });
+
   test("a key means what its context says", () => {
     // The Emacs keys edit every text field, the writing aids only the
     // panel's and the block editor's.
@@ -344,6 +363,12 @@ describe("lookup", () => {
       type: "prefix",
       next: [
         { key: "n", label: "+prefix" },
+        // The text fields' C-x keys are global too, and do nothing here.
+        { key: "h", label: "Select all text" },
+        {
+          key: "C-x",
+          label: "Swap the cursor and the mark, and select the region",
+        },
         { key: "t", label: "+prefix" },
         { key: "3", label: "Split the window side by side" },
         { key: "2", label: "Split the window one above the other" },
