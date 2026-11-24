@@ -150,6 +150,7 @@ import { store } from "./store.ts";
 import { openStream } from "./stream.ts";
 import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
+import { timerMs } from "./timers.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
@@ -241,6 +242,8 @@ const MARKUP = `
 
 /** How long after its first agent message a page looks for the focus, which Firefox can give without a focus event. */
 const OPEN_FOCUS_MS = 3_000;
+/** How long a passing notice shows. */
+const NOTICE_MS = 6_000;
 
 /**
  * The steps that shorten a conversation's mode line where it would take two
@@ -458,7 +461,7 @@ export function openConversation(
       if (!pageOpened) {
         const look = setInterval(() => void markRead(), 250);
         const stop = () => clearInterval(look);
-        setTimeout(stop, OPEN_FOCUS_MS);
+        setTimeout(stop, timerMs("openFocus", OPEN_FOCUS_MS));
         signal.addEventListener("abort", stop);
       }
       pageOpened = true;
@@ -530,7 +533,7 @@ export function openConversation(
     clearTimeout(noticeTimer);
     noticeText = text;
     if (text && !persistent) {
-      noticeTimer = setTimeout(() => notice(""), 6000);
+      noticeTimer = setTimeout(() => notice(""), timerMs("notice", NOTICE_MS));
     }
     update();
   }

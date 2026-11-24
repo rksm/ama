@@ -37,6 +37,7 @@ import {
   keysOf,
   load,
   openStreams,
+  PAGE_TIMERS,
   press,
   prevented,
   refreshes,
@@ -51,7 +52,12 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
+import {
+  fakeConfigProfile,
+  fakeSession,
+  WATCH_MS,
+  waitFor,
+} from "./fake-session.ts";
 
 const session = fakeSession("keys");
 /** The config folder of the agent's Claude. */
@@ -3439,8 +3445,8 @@ test("when the store only hides a worker, its conversation stays and says so, an
     await session.ama(["agent", "close", worker]);
     closed = true;
     // The store never lists a hidden worker, not even as closed. The server's
-    // watch reads the record every 500 ms.
-    await Bun.sleep(2_000);
+    // watch reads the record every WATCH_MS.
+    await Bun.sleep(5 * Number(WATCH_MS));
     await js("window.sameBuffer = document.querySelector('.buffer')");
     expect(await setSubAgents(true)).toBe(true);
     await until(
@@ -3486,13 +3492,14 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
   );
   try {
     // The page opens without the focus, as a tab behind another window
-    // after a live reload: it marks nothing, also after 3 s.
+    // after a live reload: it marks nothing, also after its look for the
+    // focus ended.
     await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
     await endTurn();
     await load(ompPage);
-    await Bun.sleep(3_500);
+    await Bun.sleep(PAGE_TIMERS.openFocus + 500);
     expect(await unread()).toBe(true);
-    // After 3 s, a focus without an event marks nothing, and a key marks.
+    // After that, a focus without an event marks nothing, and a key marks.
     await focus(true);
     await Bun.sleep(500);
     expect(await unread()).toBe(true);
@@ -3503,7 +3510,7 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
     await focus(false);
     await endTurn();
     await load(ompPage);
-    await Bun.sleep(1_000);
+    await Bun.sleep(PAGE_TIMERS.openFocus / 4);
     expect(await unread()).toBe(true);
     await focus(true);
     await waitFor(async () => (await unread()) === false, "read at the focus");

@@ -14,6 +14,7 @@
 
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { TIMERS, type TimerName } from "../src/page/timers.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
 import { waitFor } from "./fake-session.ts";
@@ -346,10 +347,22 @@ export async function openTab(url: string) {
 export const until = (expression: string) =>
   waitFor(() => js<boolean>(expression), expression, 3_000);
 
+/** The page timers that the checks shorten (src/page/timers.ts), in ms. */
+export const PAGE_TIMERS: Record<TimerName, number> = {
+  // Well over the pauses of 250 ms between the keys of keys-live.ts.
+  reloadPause: 1_000,
+  streamDown: 1_000,
+  notice: 2_000,
+  openFocus: 1_000,
+  // Longer than a restart of keys-live.ts's server.
+  resend: 3_000,
+};
+
 /**
  * Loads a URL as a fresh page: without the origin's localStorage and
  * IndexedDB and the tab's sessionStorage, so the page starts with its
- * default settings, no selection, and no drafts. The detour goes through the
+ * default settings, no selection, and no drafts, but with the checks' page
+ * timers. The detour goes through the
  * server's 404 page, which has the origin's storage but none of the pages'
  * script, and makes sure the checks read the new page.
  */
@@ -358,6 +371,7 @@ export async function load(url: string): Promise<void> {
   await cdp("Page.navigate", { url: detour });
   await until(`location.href === ${JSON.stringify(detour)}`);
   await js(`localStorage.clear();
+    localStorage.setItem(${JSON.stringify(TIMERS)}, ${JSON.stringify(JSON.stringify(PAGE_TIMERS))});
     sessionStorage.clear();
     new Promise((done) => {
       const remove = indexedDB.deleteDatabase("herdr-dashboard");

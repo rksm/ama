@@ -997,7 +997,8 @@ test("a send whose answer got lost goes again under its ID only while the box ke
       .split("\n")
       .filter((l) => l.endsWith(" got: go on")).length;
   // The runner takes the prompt, but each answer gets lost on the way back.
-  // The page sends it again under its ID for 5 s, and the runner runs it once.
+  // The page sends it again under its ID for a while, and the runner runs it
+  // once.
   await js(`{
     window.realFetch = window.fetch;
     window.fetch = async (url, init) => {
