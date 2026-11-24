@@ -3036,18 +3036,29 @@ test("a click on a link leaves the keys with the page, so RET goes to the prompt
   })()`);
   const tabs = async () =>
     (
-      await cdp<{ targetInfos: { type: string }[] }>("Target.getTargets")
-    ).targetInfos.filter((t) => t.type === "page").length;
+      await cdp<{ targetInfos: { type: string; targetId: string }[] }>(
+        "Target.getTargets",
+      )
+    ).targetInfos
+      .filter((t) => t.type === "page")
+      .map((t) => t.targetId);
   const before = await tabs();
   const click = { x, y, button: "left", clickCount: 1 };
   await cdp("Input.dispatchMouseEvent", { ...click, type: "mousePressed" });
   await cdp("Input.dispatchMouseEvent", { ...click, type: "mouseReleased" });
-  await waitFor(async () => (await tabs()) > before, "the link's tab");
+  let opened: string[] = [];
+  await waitFor(async () => {
+    opened = (await tabs()).filter((id) => !before.includes(id));
+    return opened.length > 0;
+  }, "the link's tab");
   expect(await js<string>("document.activeElement.tagName")).toBe("BODY");
   await press("RET");
   expect(await isFocused("#dock textarea")).toBe(true);
   // The next checks start in the list.
   await press("ESC");
+  // Behind the link's tab, the page would draw about one frame a second.
+  for (const targetId of opened) await cdp("Target.closeTarget", { targetId });
+  await cdp("Page.bringToFront");
 });
 
 test("a code block's button shows on hover and copies the code", async () => {
