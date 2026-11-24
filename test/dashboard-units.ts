@@ -21,6 +21,7 @@ import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
+import { WATCH_MS } from "./fake-session.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 const OLD_RUNNER = new URL("old-runner.ts", import.meta.url).pathname;
@@ -32,6 +33,7 @@ const session = `ama-test-${process.pid}-1`;
 // The dashboard's machine client runs ama with the server's environment.
 process.env.AMA_STATE_DIR = join(root, "state");
 process.env.AMA_RUNTIME_DIR = join(root, "run");
+process.env.AMA_WATCH_MS = WATCH_MS;
 // The caller's own agent variables would make a parent or pick a session.
 const env = Object.fromEntries(
   Object.entries(process.env).filter(

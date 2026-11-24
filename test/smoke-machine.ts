@@ -16,6 +16,7 @@ import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
 import { killUnit } from "../src/runner/units.ts";
+import { WATCH_MS } from "./fake-session.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 /** How often the watch checks that the runners live, here (src/runner/watch.ts). */
@@ -31,6 +32,7 @@ const machine = [
   `AMA_STATE_DIR=${join(root, "state")}`,
   `AMA_RUNTIME_DIR=${join(root, "run")}`,
   `AMA_LIVES_MS=${LIVES_MS}`,
+  `AMA_WATCH_MS=${WATCH_MS}`,
 ];
 // The caller's own agent variables would make a parent or pick a session.
 const callerEnv = Object.fromEntries(
