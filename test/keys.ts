@@ -2225,7 +2225,20 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect((await selection()).slice(0, 2)).toEqual([0, 0]);
     await press("C-u C-SPC");
     expect((await selection()).slice(0, 2)).toEqual([5, 5]);
-    // M-@ sets the mark, so M-f goes on selecting. Typed text replaces the region.
+    // M-@ activates no mark, so a move ends its selection, as in a
+    // browser: → goes to its end, and M-f moves on from there.
+    await press("M-@");
+    expect(await selection()).toEqual([5, 8, "forward"]);
+    await press("<right>");
+    expect((await selection()).slice(0, 2)).toEqual([8, 8]);
+    await at(5);
+    await press("M-@");
+    await press("M-f");
+    expect((await selection()).slice(0, 2)).toEqual([14, 14]);
+    // After C-SPC, M-@ keeps the region, so M-f goes on selecting. Typed
+    // text replaces the region.
+    await at(5);
+    await press("C-SPC");
     await press("M-@");
     await press("M-f");
     expect(await selection()).toEqual([5, 14, "forward"]);

@@ -1013,15 +1013,14 @@ function onMark(change: (at: Cursor) => unknown): () => unknown {
 }
 
 /**
- * A select command sets the mark at the start of the selection, so the moves
- * after it go on selecting. Pressed again, it keeps that mark.
+ * After a select command: an active mark goes to the start of the
+ * selection, so the moves after it go on selecting. Without one, the
+ * command activates none, and a move ends the selection, as in a browser:
+ * only C-SPC starts the region.
  */
 function markSelection(field: TextField): void {
-  if (!savedEmacsSelection()) return;
-  const start = field.selectionStart ?? 0;
   const marks = marksOf(field);
-  if (marks?.active) marks.marks[0] = start;
-  else pushMark(field, start);
+  if (marks?.active) marks.marks[0] = field.selectionStart ?? 0;
 }
 
 /**
@@ -1889,12 +1888,10 @@ function lastExpand(at: Cursor): typeof expanded {
  */
 function selectRegion(field: TextField, [start, end]: Region): void {
   field.setSelectionRange(start, end, "backward");
-  if (!savedEmacsSelection()) return;
   const marks = marksOf(field);
-  if (start === end) {
-    if (marks) marks.active = false;
-  } else if (marks?.active) marks.marks[0] = end;
-  else pushMark(field, end);
+  if (!marks?.active) return;
+  if (start === end) marks.active = false;
+  else marks.marks[0] = end;
 }
 
 /**
