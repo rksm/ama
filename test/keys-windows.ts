@@ -236,9 +236,9 @@ test("C-x 3 splits side by side and C-x 2 one above the other, and the old windo
     height: 450,
     active: false,
   });
-  expect(await js<number>(`document.querySelectorAll(".divider").length`)).toBe(
-    2,
-  );
+  expect(
+    await js<number>(`document.querySelectorAll(".window-divider").length`),
+  ).toBe(2);
   // Each window lays its buffer out by its own width (style.css, .window).
   expect(
     await js<string>(
@@ -268,9 +268,9 @@ test("C-x + balances, C-x 0 closes the active window and refuses the last, and C
   expect(await shown()).toMatchObject([
     { id: "3", left: 0, width: WIDTH, height: HEIGHT, active: true },
   ]);
-  expect(await js<number>(`document.querySelectorAll(".divider").length`)).toBe(
-    0,
-  );
+  expect(
+    await js<number>(`document.querySelectorAll(".window-divider").length`),
+  ).toBe(0);
   await press("C-x 0");
   expect(await text("#echo")).toBe("This is the only window");
   expect((await shown()).length).toBe(1);
@@ -1185,7 +1185,7 @@ test("below 700 px only the active window shows, over all of the frame, and the 
     expect(await visible()).toEqual([{ id: "1", width: 600 }]);
     expect(
       await js<string>(
-        `getComputedStyle(document.querySelector(".divider")).visibility`,
+        `getComputedStyle(document.querySelector(".window-divider")).visibility`,
       ),
     ).toBe("hidden");
     await press("s-f");

@@ -452,7 +452,7 @@ function saveLayout(): void {
 function renderDividers(): void {
   const all = dividers(layout);
   const elements = [
-    ...frame.querySelectorAll<HTMLElement>(":scope > .divider"),
+    ...frame.querySelectorAll<HTMLElement>(":scope > .window-divider"),
   ];
   for (const extra of elements.splice(all.length)) extra.remove();
   all.forEach(({ split, box, at }, i) => {
@@ -461,7 +461,7 @@ function renderDividers(): void {
       element = document.createElement("div");
       frame.append(element);
     }
-    element.className = `divider ${split}`;
+    element.className = `window-divider ${split}`;
     element.dataset.index = String(i);
     element.style.cssText =
       split === "row"
@@ -727,7 +727,8 @@ for (const type of ["pointerdown", "focusin"])
 // layout during the drag, such as C-x 0, ends it: the divider's path may
 // name another split then.
 frame.addEventListener("pointerdown", (e) => {
-  const element = e.target instanceof Element && e.target.closest(".divider");
+  const element =
+    e.target instanceof Element && e.target.closest(".window-divider");
   const divider =
     element instanceof HTMLElement &&
     dividers(layout)[Number(element.dataset.index)];

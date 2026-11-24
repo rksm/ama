@@ -1259,6 +1259,20 @@ test("an agent that closes in the middle of a reply leaves no reply behind", asy
   await waitFor(async () => (await streamed()) === "", "no reply");
 });
 
+test("a divider entry, such as an API error, scrolls with the conversation, apart from the frame's window dividers", async () => {
+  // The frame's dividers between windows once shared the class, so an
+  // entry's divider stood still in its window while the page scrolled.
+  const position = await js<string>(`(() => {
+    const divider = document.createElement("div");
+    divider.className = "divider entry";
+    document.getElementById("entries").append(divider);
+    const position = getComputedStyle(divider).position;
+    divider.remove();
+    return position;
+  })()`);
+  expect(position).toBe("static");
+});
+
 test("a question that comes while Robert types in the prompt box takes the focus", async () => {
   await press("RET");
   await type("ask choice");
