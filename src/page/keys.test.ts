@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CLOSED,
   type Context,
   chordCommand,
   isKeySequence,
@@ -226,7 +227,7 @@ describe("configured keys", () => {
       "<key-chord> h RET",
     ])
       expect(isKeySequence(bad)).toBe(false);
-    const PANEL: Context[] = ["panel", "text", "everywhere"];
+    const PANEL: Context[] = ["panel", "writing", "text", "everywhere"];
     const table = TABLES.overview;
     expect(chordCommand(table, "h", ",", PANEL)).toBe("iy-go-to-char");
     expect(chordCommand(table, ",", "h", PANEL)).toBe("iy-go-to-char");
@@ -255,8 +256,8 @@ describe("configured keys", () => {
 
 describe("lookup", () => {
   const LIST: Context[] = ["list", "everywhere"];
-  const PANEL: Context[] = ["panel", "text", "everywhere"];
-  const TEXT: Context[] = ["everywhere"];
+  const PANEL: Context[] = ["panel", "writing", "text", "everywhere"];
+  const TEXT: Context[] = ["text", "everywhere"];
 
   test("a bound key runs its command", () => {
     expect(lookup(OVERVIEW, [], "n", LIST)).toEqual({
@@ -272,6 +273,15 @@ describe("lookup", () => {
   });
 
   test("a key means what its context says", () => {
+    // The Emacs keys edit every text field, the writing aids only the
+    // panel's and the block editor's.
+    expect(lookup(CLOSED, [], "C-a", TEXT)).toMatchObject({
+      command: "beginning-of-line",
+    });
+    expect(lookup(OVERVIEW, [], "C-j", TEXT)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "C-j", PANEL)).toMatchObject({
+      command: "newline",
+    });
     expect(lookup(OVERVIEW, [], "M-n", LIST)).toMatchObject({
       command: "next-group",
     });
@@ -304,9 +314,10 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "C-↑", LIST)).toMatchObject({
       command: "previous-group",
     });
-    // Text fields outside the panel keep Ctrl+arrow's own moves. In the
-    // panel, they move by paragraphs.
-    expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toEqual({ type: "unbound" });
+    // In every text field, they move by paragraphs.
+    expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toMatchObject({
+      command: "forward-paragraph",
+    });
     expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toMatchObject({
       command: "backward-paragraph",
     });

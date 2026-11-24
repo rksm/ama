@@ -2252,10 +2252,11 @@ function contexts(): Context[] {
   // A row of the question form: an option's pick or its "Other" field
   // (question-form.ts).
   if (panel?.contains(focus) && focus?.closest(".question-page"))
-    return ["question", "panel", "text", "everywhere"];
-  if (panel?.contains(focus)) return ["panel", "text", "everywhere"];
-  if (editor && focus?.closest(editor)) return ["editor", "text", "everywhere"];
-  if (isTextField(focus)) return ["everywhere"];
+    return ["question", "panel", "writing", "text", "everywhere"];
+  if (panel?.contains(focus)) return ["panel", "writing", "text", "everywhere"];
+  if (editor && focus?.closest(editor))
+    return ["editor", "writing", "text", "everywhere"];
+  if (isTextField(focus)) return ["text", "everywhere"];
   return ["list", "everywhere"];
 }
 
@@ -2273,15 +2274,28 @@ function quits(name: string): boolean {
   return commandOf(name, ["everywhere"]) === "cancel";
 }
 
-/** The keys of the open modal dialog. Returns whether the dialog took the key. */
+/**
+ * The keys of the open modal dialog. Returns whether the dialog took the key.
+ * In the dialog's text field, the Emacs editing keys take the keys that the
+ * dialog leaves, one key each, as the page's table binds them.
+ */
 function modalKey(dialog: Element, name: string): boolean {
-  if (dialog === paletteDialog) return paletteKey(name);
-  if (dialog !== help) return active()?.page.dialogKey?.(name) ?? false;
+  if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
+  if (dialog !== help)
+    return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
   // The keys of help and of cancel close the help, also a cancel key that
   // the list binds to a command of its own, as the conversation page's C-g.
   const closes = commandOf(name, ["list"]) === "help" || quits(name);
   if (closes) help.close();
   return closes;
+}
+
+/** Runs the editing command of a single key in a modal dialog's text field. Returns whether it took the key. */
+function editingKey(name: string): boolean {
+  const page = active();
+  if (!page || !isTextField(document.activeElement)) return false;
+  const found = lookup(page.table, [], name, ["text"]);
+  return found.type === "run" && run(page, found.command, false) !== PASS;
 }
 
 // A running go-to or search sees each key before the field's own

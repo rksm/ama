@@ -90,15 +90,18 @@ export function typedChar(name: string): string | undefined {
  * such as the overview's agent panel, nor in a text field. "panel": the
  * focus is in the panel. "editor": the focus is in the conversation page's
  * block editor. "question": the focus is on a row of the panel's question
- * form, where "panel" applies too. "text": in the panel or the block
- * editor, for the Emacs editing keys. "everywhere": also in other text
- * fields. Modal dialogs handle their own keys.
+ * form, where "panel" applies too. "writing": in the panel or the block
+ * editor, for the aids of the prompt box's text editor. "text": in every
+ * text field, also in a modal dialog's, for the Emacs editing keys.
+ * "everywhere": also in other text fields. Modal dialogs handle their own
+ * keys, and leave the others to "text" in a text field.
  */
 export type Context =
   | "list"
   | "panel"
   | "question"
   | "editor"
+  | "writing"
   | "text"
   | "everywhere";
 
@@ -609,7 +612,7 @@ export const QUESTION = {
  */
 export const WRITING = {
   title: "Writing text",
-  context: "text",
+  context: "writing",
   commands: [
     {
       name: "newline",
@@ -631,9 +634,9 @@ export const WRITING = {
 } as const;
 
 /**
- * Emacs keys in the agent panel's text fields, on the pages with a panel,
- * and in the conversation page's block editor. Chrome ignores the GTK Emacs
- * key theme (see docs/keys.org).
+ * Emacs keys in every text field: the prompt box, the block editor, the
+ * search fields, the palette's field, and the dialogs' fields. Chrome
+ * ignores the GTK Emacs key theme (see docs/keys.org).
  */
 export const EDITING = {
   title: "Editing text",
@@ -1376,6 +1379,7 @@ export const CLOSED = [
   },
   EVERYWHERE,
   WINDOWS,
+  EDITING,
 ] as const satisfies Table;
 
 /**
@@ -1561,8 +1565,8 @@ export function keyProblems(table: Table): string[] {
   // The contexts that apply together, as keyboard.ts picks them.
   const together: Context[][] = [
     ["list", "everywhere"],
-    ["question", "panel", "text", "everywhere"],
-    ["editor", "text", "everywhere"],
+    ["question", "panel", "writing", "text", "everywhere"],
+    ["editor", "writing", "text", "everywhere"],
   ];
   const found = new Set<string>();
   for (const contexts of together) {

@@ -421,6 +421,17 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   });
   await cdp("Input.dispatchKeyEvent", { ...optionShiftPeriod, type: "keyUp" });
   expect(await active()).toBe(count - 1);
+  // The Emacs keys edit the field, as in the prompt box, where the palette
+  // binds no key: C-a, M-f, and C-k. C-n stays the next entry.
+  await type("group status");
+  await press("C-a");
+  await press("M-f");
+  await press("C-k");
+  expect(
+    await js<string>(`document.getElementById("palette-input").value`),
+  ).toBe("group");
+  await press("C-n");
+  expect(await active()).toBe(1);
   await press("C-g");
   expect(await isOpen("palette")).toBe(false);
 });
