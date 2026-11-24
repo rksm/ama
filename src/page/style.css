@@ -148,6 +148,12 @@ html {
   height: var(--height);
   container-type: size;
   contain: layout;
+  /* A window shows nothing outside its box. Its page's overlays take the
+     window as their containing block, outside the page's scroller, so a
+     conversation's block commands can follow a block out of view: Chrome
+     hides them (position-visibility) only a frame or two later, and they
+     would cover the next window and take its clicks meanwhile. */
+  overflow: clip;
 }
 /* On a narrow screen the layout stays, but only the active window shows,
    over all of the frame. The window commands switch which one it is. */

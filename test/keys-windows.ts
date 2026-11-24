@@ -806,6 +806,44 @@ test("s-p goes into the window above at its prompt box when the window remembers
   expect(await inBox("3")).toBe(false);
 });
 
+test("a window shows nothing outside its box: the commands of its selected block do not cover the window below", async () => {
+  await load(new URL(conversation, base).href);
+  await blocksIn("1");
+  await press("ESC");
+  // 1 over 3 over 2: window 3's element comes after window 2's, so what
+  // window 3 shows outside its box would cover window 2.
+  await press("C-x 2");
+  await blocksIn("2");
+  await press("C-x 2");
+  await blocksIn("3");
+  // Window 3's long first reply, with its top just above the window's
+  // bottom: the block shows, so its commands show beside its top, taller
+  // than the room left.
+  await press("C-x o");
+  expect(await activeWindow()).toBe("3");
+  for (let i = 0; i < 4; i++) await press("p");
+  expect(await selectedIn("3")).toEqual([
+    await js<string>(
+      `${win("3")}.querySelectorAll("#entries > [data-key]")[1].dataset.key`,
+    ),
+  ]);
+  await js(`(() => {
+    const selected = ${win("3")}.querySelector("#entries > .selected");
+    ${win("3")}.querySelector(".buffer").scrollTop += selected.getBoundingClientRect().top - 420;
+  })()`);
+  await nextFrames();
+  const commands = await js<{
+    bottom: number;
+    hit: string | undefined;
+  }>(`(() => {
+    const { left, width, bottom } = ${win("3")}.querySelector(".block-commands").getBoundingClientRect();
+    const hit = document.elementFromPoint(left + width / 2, 470);
+    return { bottom, hit: hit?.closest(".window")?.dataset.window };
+  })()`);
+  expect(commands.bottom).toBeGreaterThan(470);
+  expect(commands.hit).toBe("2");
+});
+
 test("the other windows' mode lines go dim, and the echo area follows the active window at once", async () => {
   await load(new URL(conversation, base).href);
   await blocksIn("1");
