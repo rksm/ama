@@ -45,12 +45,17 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
+import {
+  CHECK_MS,
+  fakeConfigProfile,
+  fakeSession,
+  waitFor,
+} from "./fake-session.ts";
 
 // The session's temp dir holds the dashboard's state and Chrome's profile.
 const session = fakeSession("keys");
 
-setDefaultTimeout(15_000);
+setDefaultTimeout(CHECK_MS);
 
 // ---------------------------------------------------------------------------
 // The overview

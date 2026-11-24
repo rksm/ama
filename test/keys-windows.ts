@@ -31,7 +31,7 @@ import {
   text,
   until,
 } from "./browser.ts";
-import { fakeSession, waitFor } from "./fake-session.ts";
+import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
 /** The config folder of the conversation's Claude. */
@@ -40,7 +40,7 @@ const TRANSCRIPT_DIR = join(CLAUDE_DIR, "projects", `-tmp-${session.name}`);
 const sessionId = crypto.randomUUID();
 const TRANSCRIPT_FILE = join(TRANSCRIPT_DIR, `${sessionId}.jsonl`);
 
-setDefaultTimeout(20_000);
+setDefaultTimeout(CHECK_MS);
 
 const line = (record: object) =>
   `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;
@@ -1182,7 +1182,8 @@ test("four windows on four conversations hold five streams, and leave a connecti
   await cdp("Input.dispatchMouseEvent", { ...at, type: "mousePressed" });
   await cdp("Input.dispatchMouseEvent", { ...at, type: "mouseReleased" });
   // Each split put its new window next to window 1, so window 2 is last.
-  expect(await activeWindow()).toBe("2");
+  // The page takes the click in its own time, which load can stretch.
+  await waitFor(async () => (await activeWindow()) === "2", "window 2 active");
 });
 
 test("four windows on one conversation hold one stream of it, and leave connections for other requests", async () => {
@@ -1212,7 +1213,8 @@ test("four windows on one conversation hold one stream of it, and leave connecti
   await cdp("Input.dispatchMouseEvent", { ...at, type: "mousePressed" });
   await cdp("Input.dispatchMouseEvent", { ...at, type: "mouseReleased" });
   // Each split put its new window next to window 1, so window 2 is last.
-  expect(await activeWindow()).toBe("2");
+  // The page takes the click in its own time, which load can stretch.
+  await waitFor(async () => (await activeWindow()) === "2", "window 2 active");
   const last = await selectedIn("2");
   await press("M-<");
   expect(await selectedIn("2")).not.toEqual(last);

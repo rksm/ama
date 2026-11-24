@@ -37,7 +37,7 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeSession, waitFor } from "./fake-session.ts";
+import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
 /** The config folder of the conversation's Claude. */
@@ -46,7 +46,7 @@ const TRANSCRIPT_DIR = join(CLAUDE_DIR, "projects", `-tmp-${session.name}`);
 const sessionId = crypto.randomUUID();
 const TRANSCRIPT_FILE = join(TRANSCRIPT_DIR, `${sessionId}.jsonl`);
 
-setDefaultTimeout(20_000);
+setDefaultTimeout(CHECK_MS);
 
 const line = (record: object) =>
   `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;

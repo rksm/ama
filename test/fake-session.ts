@@ -27,11 +27,18 @@ import { LOG } from "../src/runner/runner.ts";
 import { killUnit, SELF } from "../src/runner/units.ts";
 import type { Target } from "../src/server/machine.ts";
 
-/** Waits until `check` holds. */
+/**
+ * How long a browser check may take, unless it says otherwise. Checks that
+ * run side by side load storm, so a check gets room, which a passing run
+ * does not wait for.
+ */
+export const CHECK_MS = 30_000;
+
+/** Waits until `check` holds, for less than CHECK_MS, so that a wait that runs out names what it waited for. */
 export async function waitFor(
   check: () => boolean | Promise<boolean>,
   what: string,
-  ms = 15_000,
+  ms = 25_000,
 ) {
   for (const deadline = Date.now() + ms; Date.now() < deadline; ) {
     try {

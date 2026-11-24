@@ -18,9 +18,10 @@ import {
   text,
   until,
 } from "./browser.ts";
+import { CHECK_MS } from "./fake-session.ts";
 import page from "./fixtures/keys-register.html";
 
-setDefaultTimeout(15_000);
+setDefaultTimeout(CHECK_MS);
 
 const server = Bun.serve({
   hostname: "127.0.0.1",
