@@ -3932,6 +3932,8 @@ export function openConversation(
       },
       "generate-recommended-reply": () => agentPanel.recommendReply(),
       "search-prompts": () => agentPanel.searchPrompts(),
+      "previous-sent-prompt": () => agentPanel.stepSentPrompts(1),
+      "next-sent-prompt": () => agentPanel.stepSentPrompts(-1),
       "stage-prompt": () => agentPanel.stagePrompt(),
       "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
       "take-out-queued": () => agentPanel.takeOutQueued(),

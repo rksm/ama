@@ -2841,6 +2841,8 @@ export function openOverview(
         if (!agentPanel.edit()) cancel();
       },
       "search-prompts": () => agentPanel.searchPrompts(),
+      "previous-sent-prompt": () => agentPanel.stepSentPrompts(1),
+      "next-sent-prompt": () => agentPanel.stepSentPrompts(-1),
       "stage-prompt": () => agentPanel.stagePrompt(),
       "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
       "take-out-queued": () => agentPanel.takeOutQueued(),

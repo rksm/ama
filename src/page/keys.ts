@@ -340,6 +340,27 @@ export const SEARCH_PROMPTS = {
 } as const;
 
 /**
+ * Steps through the same prompts in the prompt box, as a shell's ↑ and ↓
+ * do: ↑ at the box's start puts the prompt sent before in place of the
+ * box's text, and ↓ at its end the one sent after, and at last the text
+ * that the box held before the first ↑. Elsewhere in the box, the keys
+ * move the cursor. The panel of the overview and of the conversation page
+ * bind them.
+ */
+export const SENT_PROMPTS = [
+  {
+    name: "previous-sent-prompt",
+    label: "At the start of the prompt box: the prompt sent before",
+    keys: ["↑"],
+  },
+  {
+    name: "next-sent-prompt",
+    label: "At the end of the prompt box: the prompt sent after, or the draft",
+    keys: ["↓"],
+  },
+] as const;
+
+/**
  * The agent's stack of staged prompts, as Claude Code's stash, but with
  * room for more than one: stage-prompt pushes the box's text and empties
  * the box, and pop-staged-prompt takes the newest back. A send takes it back
@@ -1076,6 +1097,7 @@ export const OVERVIEW = [
       STEER,
       STOP,
       SEARCH_PROMPTS,
+      ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,
       ...IMMEDIATE_SEND,
@@ -1290,6 +1312,7 @@ export const CONVERSATION = [
         keys: ["C-c C-r"],
       },
       SEARCH_PROMPTS,
+      ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,
       ...IMMEDIATE_SEND,

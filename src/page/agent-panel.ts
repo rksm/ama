@@ -642,6 +642,13 @@ export interface AgentPanel {
    */
   searchPrompts(): void;
   /**
+   * Steps through the prompts that searchPrompts lists, as a shell's ↑ and
+   * ↓ do: 1 to the one sent before, at the box's start, and -1 to the one
+   * sent after, at its end, and from the newest to the box's text before
+   * the first step. Returns PASS elsewhere, so the key moves the cursor.
+   */
+  stepSentPrompts(step: 1 | -1): typeof PASS | undefined;
+  /**
    * Lists the snippets in the palette. The picked one goes in at the cursor
    * of the prompt box, in place of selected text, with its first field
    * selected (snippets.ts).
@@ -1986,15 +1993,7 @@ export function createAgentPanel(options: {
     );
     let history: PromptHistory;
     try {
-      const url = agentUrl(
-        agent.machine,
-        agent.pane,
-        all ? "prompts?all" : "prompts",
-      );
-      const res = await fetch(url);
-      const reply = await res.json();
-      if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
-      history = reply;
+      history = await readPrompts(agent, all);
     } catch (err) {
       const why = errorMessage(err);
       return echo(`Reading the prompts failed: ${why}`);
@@ -2023,6 +2022,56 @@ export function createAgentPanel(options: {
         signal: options.signal,
       },
     );
+  }
+
+  async function readPrompts(
+    { machine, pane }: { machine: string; pane: string },
+    all: boolean,
+  ): Promise<PromptHistory> {
+    const res = await fetch(
+      agentUrl(machine, pane, all ? "prompts?all" : "prompts"),
+    );
+    const reply = await res.json();
+    if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+    return reply;
+  }
+
+  /**
+   * The walk of ↑ and ↓ through the prompts sent before (stepSentPrompts):
+   * its agent, the prompts, newest first, the one that the box shows, or -1
+   * for the draft, the box's text when the walk began. A send, the walk's
+   * way back to the draft, and another agent end it.
+   */
+  let walk: {
+    key: string;
+    prompts: string[];
+    at: number;
+    draft: string;
+  } | null = null;
+  /** The prompts of a new walk are on their way. */
+  let walkLoading = false;
+
+  async function stepSentPrompts(step: 1 | -1): Promise<void> {
+    const key = agentKey();
+    if (walk?.key !== key) {
+      if (!agent || walkLoading) return;
+      const draft = promptBox.value;
+      walkLoading = true;
+      try {
+        const { prompts } = await readPrompts(agent, false);
+        walk = { key, prompts: prompts.map((p) => p.text), at: -1, draft };
+      } catch (err) {
+        return echo(`Reading the prompts failed: ${errorMessage(err)}`);
+      } finally {
+        walkLoading = false;
+      }
+      if (agentKey() !== key) return;
+    }
+    const at = walk.at + step;
+    if (at >= walk.prompts.length) return echo("No older prompt");
+    walk.at = at;
+    replaceText(walk.prompts[at] ?? walk.draft);
+    if (at < 0) walk = null;
   }
 
   /** Puts `text` in place of the box's text, as an edit, so undo brings the old text back. */
@@ -2170,6 +2219,7 @@ export function createAgentPanel(options: {
       if (promptBox.value === typed) editor.setValue("");
       markSent(true);
     }
+    if (!error && walk?.key === key) walk = null;
     // The newest staged prompt comes next, unless Robert typed meanwhile.
     if (!error && !loadDraft(key)) popStaged(key);
     if (!error)
@@ -2313,6 +2363,21 @@ export function createAgentPanel(options: {
       if (promptForm.hidden) echo("The agent takes no prompt now");
       else if (editing.has(agentKey())) echo(EDITING, true);
       else void searchPrompts(false);
+    },
+    stepSentPrompts(step) {
+      const { value, selectionStart, selectionEnd } = promptBox;
+      const edge = step === 1 ? 0 : value.length;
+      const atEdge = selectionStart === edge && selectionEnd === edge;
+      if (
+        document.activeElement !== promptBox ||
+        promptForm.hidden ||
+        editing.has(agentKey()) ||
+        !atEdge ||
+        (step === -1 && walk?.key !== agentKey())
+      )
+        return PASS;
+      void stepSentPrompts(step);
+      return undefined;
     },
     insertSnippet: () => void text.insertSnippet(),
     insertDate() {
