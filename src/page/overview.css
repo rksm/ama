@@ -374,6 +374,11 @@
       width: auto;
       min-width: 0;
     }
+    /* Long labels wrap, as the name does. */
+    #agents td.pane .labels {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
     #agents td.when {
       grid-area: when;
     }

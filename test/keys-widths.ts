@@ -6,7 +6,9 @@
 // a long model name and a full context. A closed agent, its record in the
 // session and its entry in closed.json, gets long values too. It loads each
 // page at widths from 360 to 1920 px, and asserts that the page is no wider
-// than its window. It stops only its own units.
+// than its window. A second agent in the workspace makes the overview show
+// the labels on the first agent's row, not in the heading. It stops only its
+// own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -121,6 +123,7 @@ beforeAll(async () => {
     continue: sessionId,
     transcript: { agent: "claude", configDir: CLAUDE_DIR },
   });
+  await session.agent("waits", workspace, { name: "waits" });
   await session.closedRecord(CLOSED_RECORD);
   await Bun.write(
     join(session.dir, "state", "closed.json"),
