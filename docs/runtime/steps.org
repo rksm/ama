@@ -8,7 +8,7 @@ This file is the record of the change that made the app run agents itself, witho
 * What is still open
 
 - E5, last box :: Robert names a machine for a test of a logout and of a NixOS switch while an agent runs.
-- S5.3, last box :: Robert reads the new Pi questionnaire in =S5.3/= and says whether it goes into =/etc/nixos=. Until then, Pi's choice questions do not work for a runner's agent.
+- S5.3, last box :: Robert reads the new Pi questionnaire in =S5.3/=, checked on Pi 1.6.0, and says whether it goes into =/etc/nixos= with =S5.3/pi.nix.diff=. Until then, Pi's choice questions do not work for a runner's agent.
 - S7.9, fourth box :: Robert says whether the use since the move from Herdr counts as the day of real use with each harness.
 - S7.12, last two boxes :: tuxedo and the Intel Mac still need their switch, and tuxedo its own hook files removed, once each is online.
 - S8.1 :: Nobody tested a logout or a reboot of a Mac with a running agent. The Intel Mac gets no ~ama~, since the package builds for Apple silicon only.
@@ -568,8 +568,8 @@ This phase runs with the fake harness, so it needs no adapter.
 
 *** DOING S5.3 The questionnaire outside this repo [1/2]
 - Needs: E7
-- Who: Claude worker cl-s53, 2026-11-18
-- Result: 9d71973. The new questionnaire is =docs/runtime/S5.3/questionnaire.ts.txt=, with its diff and a note next to it. It asks through ~select~ and ~input~ when Pi has no terminal, and behaves as before in the terminal. It ran on a copy in the terminal, in RPC mode, and through the runner. Robert has not seen the diff yet, and nothing is installed.
+- Who: Claude worker cl-s53, 2026-11-18; Claude worker pi-questionnaire-1, 2026-11-24
+- Result: 9d71973, a33a641. The new questionnaire is =docs/runtime/S5.3/questionnaire.ts.txt=, with its diff and a note next to it. It asks through ~select~ and ~input~ when Pi has no terminal, and behaves as before in the terminal. It ran on a copy in the terminal, in RPC mode, and through the runner. On 2026-11-24 the same checks passed on Pi 1.6.0, whose example is the same file as 1.5.2's, so the diff and the fixture stay. =docs/runtime/S5.3/pi.nix.diff= is the change to =/etc/nixos/shared/home/pi.nix=, and =S5.3.org= says how to install it. Robert has not seen the diff yet, and nothing is installed.
 - Features: F40
 - [X] A questionnaire extension that asks through ~select~ and ~input~ when Pi has no terminal. It lives in =docs/runtime/S5.3/= until Robert puts it into =/etc/nixos/shared/home/=.
 - [ ] Show Robert the diff. Deploy only after he confirms.

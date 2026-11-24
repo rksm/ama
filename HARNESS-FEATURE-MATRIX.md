@@ -15,7 +15,7 @@ The adapters, their protocol fixtures, and the transcript parsers match these ve
 |-------------|----------|-------------------------------------------------------|------------|
 | Claude Code | `claude` | 2.1.327, through the Agent SDK 0.3.327, and 2.1.329 for the streamed reply | 2026-11-20 |
 | Codex       | `codex`  | 0.169.1, `codex app-server`, and 0.170.0 for the streamed reply | 2026-11-20 |
-| Pi          | `pi`     | 1.5.2, `pi --mode rpc`, also for the streamed reply   | 2026-11-20 |
+| Pi          | `pi`     | 1.5.2, `pi --mode rpc`, also for the streamed reply, and 1.6.0 for choice questions | 2026-11-24 |
 | Grok        | `grok`   | 1.0, transcripts of closed agents from before the move from Herdr only | 2026-11-03 |
 
 Each adapter ran each of its rows once with a real harness, as a systemd user unit, through `ama agent` (S2.6, S4.5, S5.4). The live pass of S7.4 then ran the features through the dashboard's pages, the HTTP API, and the CLI. `docs/runtime/live-pass.org` holds its results.
