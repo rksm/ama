@@ -1226,6 +1226,22 @@ test("a rewind over later turns resumes without naming the prompt", async () => 
   expect(again?.some((a) => a.startsWith("--resume-drops-turn"))).toBe(false);
 });
 
+test("a rewind skips a transcript line that Claude cut short", async () => {
+  await transcript(52);
+  const file = join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`);
+  // As in a real transcript: a user line cut short, with the next line on it.
+  const cut =
+    '{"type":"user","message":{"content":"<summary{"type":"assistant"}';
+  await writeFile(file, `${cut}\n${await readFile(file, "utf8")}`);
+  const { adapter } = await startRewound(
+    await recorded("rewind", [[1, 1]]),
+    await recorded("rewind", [[1, 11]]),
+  );
+  await adapter.rewind(BRAVO, false);
+  const [, again] = await starts();
+  expect(again).toContain(`--resume-session-at=${ALPHA_END}`);
+});
+
 test("a rewind to the first prompt starts a new conversation", async () => {
   await transcript(42);
   const { adapter, events } = await startRewound(

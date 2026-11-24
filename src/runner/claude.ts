@@ -856,7 +856,19 @@ async function rewindPoint(
   let at: string | null | undefined;
   for (const line of text.split("\n")) {
     if (!line.includes('"type":"user"')) continue;
-    const entry = JSON.parse(line);
+    // Claude at times cuts a line short and writes the next one onto it.
+    // Such a line is no prompt of the conversation, so the search skips it.
+    let entry: {
+      type?: unknown;
+      uuid?: unknown;
+      parentUuid?: string | null;
+      origin?: { kind?: unknown };
+    };
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
     if (entry.type !== "user") continue;
     if (at === undefined) {
       if (entry.uuid === promptId) at = entry.parentUuid ?? null;
