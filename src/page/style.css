@@ -148,12 +148,18 @@ html {
   height: var(--height);
   container-type: size;
   contain: layout;
+  /* A window shows nothing outside its box. Its page's overlays take the
+     window as their containing block, outside the page's scroller, so a
+     conversation's block commands can follow a block out of view: Chrome
+     hides them (position-visibility) only a frame or two later, and they
+     would cover the next window and take its clicks meanwhile. */
+  overflow: clip;
 }
 /* On a narrow screen the layout stays, but only the active window shows,
    over all of the frame. The window commands switch which one it is. */
 @media (max-width: 700px) {
   .window:not(.active),
-  .divider {
+  .window-divider {
     visibility: hidden;
   }
   .window.active {
@@ -166,30 +172,30 @@ html {
 /* A divider between two windows, which a drag moves (frame.ts). Its line
    is 1 px, and the drag takes 3 px more on either side of it. It stays
    under the frame's own overlays, such as the echo area. */
-.divider {
+.window-divider {
   position: absolute;
   z-index: 1;
   touch-action: none;
 }
-.divider.row {
+.window-divider.row {
   width: 7px;
   margin-left: -3px;
   cursor: col-resize;
 }
-.divider.column {
+.window-divider.column {
   height: 7px;
   margin-top: -3px;
   cursor: row-resize;
 }
-.divider::after {
+.window-divider::after {
   content: "";
   position: absolute;
   background: var(--edge);
 }
-.divider.row::after {
+.window-divider.row::after {
   inset: 0 3px;
 }
-.divider.column::after {
+.window-divider.column::after {
   inset: 3px 0;
 }
 .buffer {

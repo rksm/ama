@@ -306,10 +306,10 @@ Not planned in steps yet. It needs the first five phases in real use, and S6.6 o
 - The holder's socket code is for Linux. macOS needs its own (=docs/runtime/steps.org=, S8.1).
 - How many snapshots stay, and for how long.
 - What ~just deploy~ means on storm once the service runs the live commit: it then moves only Bun, the launcher, and the unit.
-- Whether a meta agent's worktree goes away by itself when the agent closes and an apply took its work.
 
 * Log
 
+- [2026-11-24 Tue] :: Robert decided that a meta agent's worktree and branch go when the agent closes. The server removes them at a close on request, when the worktree holds no changes and ~live~ holds every commit of the branch. Four old worktrees went by hand.
 - [2026-11-23 Mon] :: Robert asked that a new meta agent be named "meta <n>", with the next number after the open agents named so, not for its branch. The meta agents that ran before keep their names.
 - [2026-11-20 Fri] :: Robert asked that all meta agents use one workspace, ~ama meta~. The first meta agent makes it, at the end, and each gets a tab named for its branch. The meta agents that ran before keep their own workspaces.
 - [2026-11-20 Fri] :: A small change took a meta agent 3.3 min, and a UI change 10.7 min. About half of it was the agent's own work between steps, and the rest mostly the full tests before each apply: 59 s for ~just test~, 45 s of it from four files, and 120 s for ~just keys~. The apply took 4 s. Robert decided that the full tests run after the apply (see [[file:../../BRIEF.org::*Decisions][BRIEF.org, "Decisions"]], "Full tests"), and a worker speeds up the four slow test files.

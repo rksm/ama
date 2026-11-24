@@ -568,13 +568,9 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
 
 /**
  * Handles a key while the palette is open. Returns whether it took the key.
- * A key that no command takes goes to the field: C-v stays paste. C-x cuts
- * the field's selected text, as on the pages, and starts C-x h only
- * without a selection.
+ * A key that no command takes goes to the field: C-v stays paste.
  */
 export function paletteKey(name: string): boolean {
-  const selected = input.selectionStart !== input.selectionEnd;
-  if (!pending.length && name === "C-x" && selected) return false;
   const found = lookup(table, pending, name, ["everywhere"]);
   pending = found.type === "prefix" ? [...pending, name] : [];
   if (found.type === "run") RUN[found.command as Commands<typeof PALETTE>]();

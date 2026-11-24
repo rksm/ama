@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -8,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allowEnvrc, nextName } from "./meta.ts";
+import { allowEnvrc, nextName, removeMetaWorktree } from "./meta.ts";
 
 let dir: string;
 let env: Record<string, string>;
@@ -55,4 +56,64 @@ test("a meta agent gets the number after the highest of the agents named meta <n
   expect(nextName([])).toBe("meta 1");
   expect(nextName(named("meta 2", "fix", "meta 10", "meta x"))).toBe("meta 11");
   expect(nextName(named("meta agent", "my meta 3"))).toBe("meta 1");
+});
+
+test("a meta agent that closed on request loses its worktree and branch, unless that loses work", async () => {
+  const gitEnv = {
+    ...env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const repo = join(dir, "app");
+  const git = (cwd: string, ...args: string[]) =>
+    Bun.$`git ${args}`.cwd(cwd).env(gitEnv).quiet().text();
+  await Bun.write(join(repo, "README"), "");
+  await git(dir, "init", "--quiet", "-b", "live", repo);
+  await git(repo, "add", "README");
+  await git(repo, "commit", "--quiet", "-m", "start");
+  const worktree = async (id: string) => {
+    const folder = `${repo}.meta-${id}`;
+    await git(repo, "worktree", "add", "--quiet", "-b", `meta-${id}`, folder);
+    return folder;
+  };
+  const close = (id: string, by: "request" | "shutdown") =>
+    removeMetaWorktree(
+      repo,
+      {
+        id,
+        cwd: `${repo}.meta-${id}`,
+        closed: { at: 1, by, reason: "", turn: false, call: null },
+      },
+      gitEnv,
+    );
+  const branches = async () =>
+    (await git(repo, "branch", "--format=%(refname:short)")).trim().split("\n");
+
+  const done = await worktree("done");
+  const dirty = await worktree("dirty");
+  await Bun.write(join(dirty, "new"), "");
+  const ahead = await worktree("ahead");
+  await git(ahead, "commit", "--quiet", "--allow-empty", "-m", "not applied");
+  const restarted = await worktree("restarted");
+
+  await close("done", "request");
+  await close("dirty", "request");
+  await close("ahead", "request");
+  await close("restarted", "shutdown");
+  expect([done, dirty, ahead, restarted].map(existsSync)).toEqual([
+    false,
+    true,
+    true,
+    true,
+  ]);
+  expect((await branches()).sort()).toEqual([
+    "live",
+    "meta-ahead",
+    "meta-dirty",
+    "meta-restarted",
+  ]);
 });

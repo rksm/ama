@@ -105,6 +105,7 @@ import {
   inActiveWindow,
   killBufferOf,
   remount,
+  setAddress,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
@@ -319,6 +320,14 @@ export function openConversation(
 
   // ---------------------------------------------------------------------------
   // State
+
+  /**
+   * Whether the overview opened the page for an agent that Robert just
+   * started (openStarted in main.ts): its prompt box then takes the focus
+   * also with conversation.focus-prompt false, since a new agent has nothing
+   * to read yet. Only the first view's first render uses it.
+   */
+  let started = address.hash === "#started";
 
   /** The entries of the current session that the page loaded, by keyOf. */
   const entries = new Map<string, Entry>();
@@ -1231,6 +1240,8 @@ export function openConversation(
     root.classList.add("conversation");
     root.innerHTML = MARKUP;
     bindReferences(root);
+    // A reload or a copied link would count as a start again.
+    if (address.hash) setAddress(root, address.pathname + address.search);
     /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
     const view = root;
     // In a window narrower than the frame of the gutter, the column, and the
@@ -2558,8 +2569,9 @@ export function openConversation(
 
     /**
      * Whether the panel takes the focus when it first shows, so Robert can start
-     * typing at once: config.yaml's conversation.focus-prompt. Not on a touch
-     * screen: there the keyboard would come up and cover half the conversation.
+     * typing at once: config.yaml's conversation.focus-prompt, or always for a
+     * new agent (started). Not on a touch screen: there the keyboard would come
+     * up and cover half the conversation.
      */
     let focusPanel = !matchMedia("(pointer: coarse)").matches;
 
@@ -2597,7 +2609,9 @@ export function openConversation(
       // Only the active window takes the focus, so a split's copy leaves it.
       if (status !== null && focusPanel) {
         focusPanel = false;
-        if (savedFocusPrompt() && inActiveWindow(root)) agentPanel.focus();
+        if ((started || savedFocusPrompt()) && inActiveWindow(root))
+          agentPanel.focus();
+        started = false;
       }
     }
 

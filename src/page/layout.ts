@@ -10,9 +10,15 @@
 
 import type { History } from "./buffers.ts";
 
-/** A window: the address of the buffer that it shows, and its history. */
+/**
+ * A window: the address of the buffer that it shows, its history, and where
+ * its focus was when it last stopped being the active window: in its page's
+ * prompt box or in its list. A window that never was left, or whose buffer
+ * changed since, has none.
+ */
 export interface Window extends History {
   id: string;
+  focus?: "prompt" | "list";
 }
 
 /** "row" lays its children out side by side, "column" one above the other. */
@@ -381,11 +387,18 @@ function readNode(
     if (Math.abs(total - 1) > 1e-6) return undefined;
     return { split, children: read };
   }
-  const { id, address, back, forward } = node;
+  const { id, address, back, forward, focus } = node;
   if (typeof id !== "string" || !/^[1-9][0-9]*$/.test(id)) return undefined;
   if (typeof address !== "string" || !isStrings(back) || !isStrings(forward))
     return undefined;
-  return { id, address, back: [...back], forward: [...forward] };
+  const window: Window = {
+    id,
+    address,
+    back: [...back],
+    forward: [...forward],
+  };
+  if (focus === "prompt" || focus === "list") window.focus = focus;
+  return window;
 }
 
 function isStrings(data: unknown): data is string[] {

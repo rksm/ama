@@ -33,6 +33,7 @@ import {
   type MachineOptions,
   type Target,
 } from "./machine.ts";
+import { removeMetaWorktree } from "./meta.ts";
 import { resumeAfterBoot } from "./reboot.ts";
 import type { Store } from "./state.ts";
 
@@ -141,12 +142,17 @@ export function followMachine(
   };
   // A workspace's rename writes only its own file, so the record may name
   // the workspace as it was when the agent started.
-  const recordClosed = (record: AgentRecord) =>
+  // A meta agent's worktree is on this machine, where the repo is.
+  const recordClosed = (record: AgentRecord) => {
     store.recordClosedRunner(
       target.id,
       agentOf(record),
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
     );
+    const { metaRepo } = store.getConfig();
+    if (metaRepo && target.ssh === null)
+      void removeMetaWorktree(metaRepo, record, process.env);
+  };
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
   const listings = new Set<Set<string>>();

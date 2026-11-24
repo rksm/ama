@@ -969,6 +969,20 @@ test("with config.yaml's conversation.focus-prompt false, the conversation opens
     await press("s-n");
     expect(await isFocused("#dock textarea")).toBe(true);
     await press("ESC");
+    // The page of an agent that the overview just started (openStarted in
+    // main.ts) gives the box the focus anyway, and drops the hash.
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await cdp("Page.navigate", { url: `${page}#started` });
+    await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+    await waitFor(
+      () => js<boolean>(`!document.getElementById("dock").hidden`),
+      "the panel",
+    );
+    await nextFrames();
+    expect(await isFocused("#dock textarea")).toBe(true);
+    expect(await js<string>("location.hash")).toBe("");
+    await press("ESC");
   } finally {
     await Bun.write(file, saved);
   }
@@ -1243,6 +1257,20 @@ test("an agent that closes in the middle of a reply leaves no reply behind", asy
   // As a death, a close by another dashboard takes the agent off the list.
   await session.ama(["agent", "close", closing]);
   await waitFor(async () => (await streamed()) === "", "no reply");
+});
+
+test("a divider entry, such as an API error, scrolls with the conversation, apart from the frame's window dividers", async () => {
+  // The frame's dividers between windows once shared the class, so an
+  // entry's divider stood still in its window while the page scrolled.
+  const position = await js<string>(`(() => {
+    const divider = document.createElement("div");
+    divider.className = "divider entry";
+    document.getElementById("entries").append(divider);
+    const position = getComputedStyle(divider).position;
+    divider.remove();
+    return position;
+  })()`);
+  expect(position).toBe("static");
 });
 
 test("a question that comes while Robert types in the prompt box takes the focus", async () => {

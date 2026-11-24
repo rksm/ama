@@ -90,17 +90,32 @@ export function typedChar(name: string): string | undefined {
  * such as the overview's agent panel, nor in a text field. "panel": the
  * focus is in the panel. "editor": the focus is in the conversation page's
  * block editor. "question": the focus is on a row of the panel's question
- * form, where "panel" applies too. "text": in the panel or the block
- * editor, for the Emacs editing keys. "everywhere": also in other text
- * fields. Modal dialogs handle their own keys.
+ * form, where "panel" applies too. "writing": in the panel or the block
+ * editor, for the aids of the prompt box's text editor. "text": in every
+ * text field, also in a modal dialog's, for the Emacs editing keys.
+ * "everywhere": also in other text fields. Modal dialogs handle their own
+ * keys, and leave the others to "text" in a text field. A sequence that
+ * starts with C-x applies in every context, whatever its section, as
+ * Emacs's C-x map is global (see GLOBAL).
  */
 export type Context =
   | "list"
   | "panel"
   | "question"
   | "editor"
+  | "writing"
   | "text"
   | "everywhere";
+
+/** The key sequences that apply in every context: those under C-x, as in Emacs. */
+const GLOBAL = /^C-x /;
+
+/** Whether a binding of a section in `context` applies where `contexts` apply. */
+const applies = (
+  context: Context,
+  sequence: string,
+  contexts: readonly Context[],
+) => contexts.includes(context) || GLOBAL.test(sequence);
 
 export interface Section {
   title: string;
@@ -609,7 +624,7 @@ export const QUESTION = {
  */
 export const WRITING = {
   title: "Writing text",
-  context: "text",
+  context: "writing",
   commands: [
     {
       name: "newline",
@@ -631,9 +646,9 @@ export const WRITING = {
 } as const;
 
 /**
- * Emacs keys in the agent panel's text fields, on the pages with a panel,
- * and in the conversation page's block editor. Chrome ignores the GTK Emacs
- * key theme (see docs/keys.org).
+ * Emacs keys in every text field: the prompt box, the block editor, the
+ * search fields, the palette's field, and the dialogs' fields. Chrome
+ * ignores the GTK Emacs key theme (see docs/keys.org).
  */
 export const EDITING = {
   title: "Editing text",
@@ -1376,6 +1391,7 @@ export const CLOSED = [
   },
   EVERYWHERE,
   WINDOWS,
+  EDITING,
 ] as const satisfies Table;
 
 /**
@@ -1549,7 +1565,8 @@ function typesText(key: string): boolean {
  * or that would take a key from somewhere else:
  * - a sequence bound twice in one context, or one that starts another
  *   where both apply. A list or panel binding may take the keys of an
- *   "everywhere" one: it wins there (see lookup);
+ *   "everywhere" one: it wins there (see lookup). A C-x sequence applies
+ *   everywhere, so it may be bound only once;
  * - prefix-argument, help, or cancel bound to more than one key, since the
  *   lookup and the help read them as one key;
  * - a cancel key after the first key of a sequence, where it cancels;
@@ -1561,13 +1578,12 @@ export function keyProblems(table: Table): string[] {
   // The contexts that apply together, as keyboard.ts picks them.
   const together: Context[][] = [
     ["list", "everywhere"],
-    ["question", "panel", "text", "everywhere"],
-    ["editor", "text", "everywhere"],
+    ["question", "panel", "writing", "text", "everywhere"],
+    ["editor", "writing", "text", "everywhere"],
   ];
   const found = new Set<string>();
   for (const contexts of together) {
     const bindings = table
-      .filter((s) => contexts.includes(s.context))
       .flatMap((s) =>
         s.commands.flatMap((c) =>
           c.keys.map((sequence) => ({
@@ -1576,13 +1592,14 @@ export function keyProblems(table: Table): string[] {
             context: s.context,
           })),
         ),
-      );
+      )
+      .filter((b) => applies(b.context, b.sequence, contexts));
     for (const [i, a] of bindings.entries()) {
       for (const b of bindings.slice(i + 1)) {
         const [short, long] =
           a.sequence.length <= b.sequence.length ? [a, b] : [b, a];
         if (a.sequence === b.sequence) {
-          if (a.context === b.context)
+          if (a.context === b.context || GLOBAL.test(a.sequence))
             found.add(
               `"${a.sequence}" is bound twice, to ${a.name} and ${b.name}`,
             );
@@ -1650,20 +1667,19 @@ export function lookup<T extends Table>(
 ): Lookup<Commands<T>> {
   // One row per key sequence. The page's own context comes before
   // "everywhere", so its binding wins where both bind the same keys, such as
-  // ESC for back and for cancel.
+  // ESC for back and for cancel. A C-x sequence is bound once per table.
   const bindings = table
-    .filter((s) => contexts.includes(s.context))
-    .sort(
-      (a, b) =>
-        Number(a.context === "everywhere") - Number(b.context === "everywhere"),
-    )
-    .flatMap(({ commands }) =>
+    .filter((s) => s.context !== "everywhere")
+    .concat(table.filter((s) => s.context === "everywhere"))
+    .flatMap(({ context, commands }) =>
       commands.flatMap(({ name, label, keys }) =>
-        keys.map((sequence) => ({
-          sequence,
-          command: name as Commands<T>,
-          label,
-        })),
+        keys
+          .filter((sequence) => applies(context, sequence, contexts))
+          .map((sequence) => ({
+            sequence,
+            command: name as Commands<T>,
+            label,
+          })),
       ),
     );
   const commandOf = (keys: readonly string[]) =>

@@ -2278,7 +2278,8 @@ export function openOverview(
      * After a render: once the watch shows the started agent, selects its row,
      * unfolds its group, and opens its conversation page. The overview saves
      * the selection when it goes, so Back returns to the row. Filters that hide
-     * the row leave the selection alone.
+     * the row leave the selection alone. The hash tells the page that the
+     * agent is new, so its prompt box takes the focus (conversation.ts).
      */
     function openStarted(rows: Row[], groups: RowGroup[]): void {
       if (!started) return;
@@ -2289,7 +2290,7 @@ export function openOverview(
       if (!row) return;
       const group = groups.find((g) => g.rows.includes(row));
       if (group) selectRow(row, group);
-      go(root, conversationUrl(row));
+      go(root, `${conversationUrl(row)}#started`);
     }
 
     /** Opens the group of `row` when it is collapsed, and selects the row, which scrolls into view. */

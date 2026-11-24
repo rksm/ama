@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CLOSED,
+  CONVERSATION,
   type Context,
   chordCommand,
   isKeySequence,
@@ -188,6 +190,8 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x ←" (previous-buffer)',
       '"C-x" (refresh) starts "C-x →" (next-buffer)',
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
+      '"C-x" (refresh) starts "C-x h" (select-all)',
+      '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
     ]);
   });
 
@@ -226,7 +230,7 @@ describe("configured keys", () => {
       "<key-chord> h RET",
     ])
       expect(isKeySequence(bad)).toBe(false);
-    const PANEL: Context[] = ["panel", "text", "everywhere"];
+    const PANEL: Context[] = ["panel", "writing", "text", "everywhere"];
     const table = TABLES.overview;
     expect(chordCommand(table, "h", ",", PANEL)).toBe("iy-go-to-char");
     expect(chordCommand(table, ",", "h", PANEL)).toBe("iy-go-to-char");
@@ -255,8 +259,8 @@ describe("configured keys", () => {
 
 describe("lookup", () => {
   const LIST: Context[] = ["list", "everywhere"];
-  const PANEL: Context[] = ["panel", "text", "everywhere"];
-  const TEXT: Context[] = ["everywhere"];
+  const PANEL: Context[] = ["panel", "writing", "text", "everywhere"];
+  const TEXT: Context[] = ["text", "everywhere"];
 
   test("a bound key runs its command", () => {
     expect(lookup(OVERVIEW, [], "n", LIST)).toEqual({
@@ -271,7 +275,32 @@ describe("lookup", () => {
     });
   });
 
+  test("a C-x sequence applies in every context, as Emacs's C-x map is global", () => {
+    const own = withKeys(CONVERSATION, { back: ["q", "C-x d"] });
+    expect(keyProblems(own)).toEqual([]);
+    expect(lookup(own, ["C-x"], "d", PANEL)).toMatchObject({
+      command: "back",
+    });
+    expect(lookup(own, [], "q", PANEL)).toEqual({ type: "unbound" });
+    // The field's own C-x keys stay its own, so a list command cannot take one.
+    expect(lookup(own, ["C-x"], "h", TEXT)).toMatchObject({
+      command: "select-all",
+    });
+    expect(keyProblems(withKeys(CONVERSATION, { back: ["C-x h"] }))).toEqual([
+      '"C-x h" is bound twice, to back and select-all',
+    ]);
+  });
+
   test("a key means what its context says", () => {
+    // The Emacs keys edit every text field, the writing aids only the
+    // panel's and the block editor's.
+    expect(lookup(CLOSED, [], "C-a", TEXT)).toMatchObject({
+      command: "beginning-of-line",
+    });
+    expect(lookup(OVERVIEW, [], "C-j", TEXT)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, [], "C-j", PANEL)).toMatchObject({
+      command: "newline",
+    });
     expect(lookup(OVERVIEW, [], "M-n", LIST)).toMatchObject({
       command: "next-group",
     });
@@ -304,9 +333,10 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "C-↑", LIST)).toMatchObject({
       command: "previous-group",
     });
-    // Text fields outside the panel keep Ctrl+arrow's own moves. In the
-    // panel, they move by paragraphs.
-    expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toEqual({ type: "unbound" });
+    // In every text field, they move by paragraphs.
+    expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toMatchObject({
+      command: "forward-paragraph",
+    });
     expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toMatchObject({
       command: "backward-paragraph",
     });
@@ -333,6 +363,12 @@ describe("lookup", () => {
       type: "prefix",
       next: [
         { key: "n", label: "+prefix" },
+        // The text fields' C-x keys are global too, and do nothing here.
+        { key: "h", label: "Select all text" },
+        {
+          key: "C-x",
+          label: "Swap the cursor and the mark, and select the region",
+        },
         { key: "t", label: "+prefix" },
         { key: "3", label: "Split the window side by side" },
         { key: "2", label: "Split the window one above the other" },

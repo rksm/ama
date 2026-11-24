@@ -10,8 +10,9 @@
 // meta-<id>, by the agent's ID. Every meta agent starts in the workspace
 // "ama meta", named "meta <n>" with the next number. The first one makes the
 // workspace, at the end, with the repo as its folder. The action works for
-// this machine only, since the repo and its branch live are here. Nothing
-// removes a worktree yet (docs/live/steps.org, "Open points").
+// this machine only, since the repo and its branch live are here. When a
+// meta agent closes on request, the worktree and the branch go
+// (removeMetaWorktree).
 //
 // direnv has not allowed a new worktree's .envrc, and a start refuses such a
 // folder (src/runner/environment.ts). The .envrc is the one of the code that
@@ -22,6 +23,7 @@ import { join } from "node:path";
 import { LiveError, liveHead } from "../live/apply.ts";
 import { git, tryRun } from "../live/code.ts";
 import { type Env, isName } from "../runner/paths.ts";
+import type { AgentRecord } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -110,4 +112,33 @@ export async function allowEnvrc(folder: string, env: Env): Promise<void> {
   if (!existsSync(join(folder, ".envrc"))) return;
   const direnv = Bun.which("direnv", { PATH: env.PATH ?? "" });
   if (direnv) await tryRun([direnv, "allow"], folder, env);
+}
+
+/**
+ * Removes the worktree <repo>.meta-<id> of a meta agent that closed on
+ * request, and its branch meta-<id>, when nothing of it gets lost: the
+ * worktree holds no changes, and live holds each commit of the branch, as
+ * after an apply. Else both stay. An agent that closed in another way, such
+ * as by a machine's restart, keeps them, since its resume needs the folder.
+ * A failure only shows in the log: the folder stays as it was.
+ */
+export async function removeMetaWorktree(
+  repo: string,
+  record: Pick<AgentRecord, "id" | "cwd" | "closed">,
+  env: Env,
+): Promise<void> {
+  const branch = `meta-${record.id}`;
+  const folder = `${repo}.${branch}`;
+  if (record.closed?.by !== "request" || record.cwd !== folder) return;
+  if (!existsSync(folder)) return;
+  try {
+    const changes = await git(folder, ["status", "--porcelain"], env);
+    const ancestor = ["merge-base", "--is-ancestor", branch, "live"];
+    const merged = (await tryRun(["git", ...ancestor], repo, env)).code === 0;
+    if (changes.trim() || !merged) return;
+    await git(repo, ["worktree", "remove", folder], env);
+    await git(repo, ["branch", "-D", branch], env);
+  } catch (err) {
+    console.error(`removing ${folder}: ${errorMessage(err)}`);
+  }
 }

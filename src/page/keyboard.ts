@@ -97,8 +97,9 @@ export interface KeyPage<T extends Table> {
   panel?: HTMLElement;
   /**
    * Takes the focus into the panel's prompt box while the panel shows, as
-   * a step of windmove-down from the page and of windmove-up into its
-   * window. Returns whether the panel shows.
+   * a step of windmove-down from the page, and when its window becomes
+   * active with its focus there (frame.ts, enter). Returns whether the
+   * panel shows.
    */
   focusPanel?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
@@ -532,6 +533,20 @@ export interface Keys {
  */
 export const placeOf = (root: HTMLElement): Place | undefined =>
   pages.find((page) => page.root === root)?.place();
+
+/** Whether `target` is in the panel of the page registered with `root`. */
+export function inPanelOf(
+  root: HTMLElement,
+  target: EventTarget | null,
+): boolean {
+  const panel = pages.find((page) => page.root === root)?.page.panel;
+  return target instanceof Node && panel?.contains(target) === true;
+}
+
+/** Takes the focus into the prompt box of the page registered with `root`, while its panel shows (KeyPage.focusPanel). */
+export function focusPanelOf(root: HTMLElement): void {
+  pages.find((page) => page.root === root)?.page.focusPanel?.();
+}
 
 /**
  * Registers a page's keys, until `signal` aborts, with the table's keys
@@ -1013,15 +1028,14 @@ function onMark(change: (at: Cursor) => unknown): () => unknown {
 }
 
 /**
- * A select command sets the mark at the start of the selection, so the moves
- * after it go on selecting. Pressed again, it keeps that mark.
+ * After a select command: an active mark goes to the start of the
+ * selection, so the moves after it go on selecting. Without one, the
+ * command activates none, and a move ends the selection, as in a browser:
+ * only C-SPC starts the region.
  */
 function markSelection(field: TextField): void {
-  if (!savedEmacsSelection()) return;
-  const start = field.selectionStart ?? 0;
   const marks = marksOf(field);
-  if (marks?.active) marks.marks[0] = start;
-  else pushMark(field, start);
+  if (marks?.active) marks.marks[0] = field.selectionStart ?? 0;
 }
 
 /**
@@ -1889,12 +1903,10 @@ function lastExpand(at: Cursor): typeof expanded {
  */
 function selectRegion(field: TextField, [start, end]: Region): void {
   field.setSelectionRange(start, end, "backward");
-  if (!savedEmacsSelection()) return;
   const marks = marksOf(field);
-  if (start === end) {
-    if (marks) marks.active = false;
-  } else if (marks?.active) marks.marks[0] = end;
-  else pushMark(field, end);
+  if (!marks?.active) return;
+  if (start === end) marks.active = false;
+  else marks.marks[0] = end;
 }
 
 /**
@@ -2184,23 +2196,19 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   ) as Record<WindowCommand, () => void>),
   // With config.yaml's windmove-prompts, a page's prompt box, while it
   // shows, is a step between the page and the windows above and below. s-n
-  // goes from the page into the box, and from the box to the window below,
-  // into its page. s-p goes from the box to the page, with the prompt kept,
-  // as at ESC, and from the page to the window above, into its box first,
-  // since the box is at the window's bottom.
+  // goes from the page into the box, and from the box to the window below.
+  // s-p goes from the box to the page, with the prompt kept, as at ESC, and
+  // from the page to the window above. Where a window's focus lands is the
+  // frame's (frame.ts, enter).
   "windmove-up": () => {
-    const from = active();
     const focus = document.activeElement;
-    const steps = savedWindmovePrompts();
     if (
-      steps &&
+      savedWindmovePrompts() &&
       focus instanceof HTMLElement &&
-      from?.page.panel?.contains(focus)
+      active()?.page.panel?.contains(focus)
     )
       return focus.blur();
     windowCommand("windmove-up");
-    const to = active();
-    if (steps && to !== from) to?.page.focusPanel?.();
   },
   "windmove-down": () => {
     const page = active()?.page;
@@ -2252,10 +2260,11 @@ function contexts(): Context[] {
   // A row of the question form: an option's pick or its "Other" field
   // (question-form.ts).
   if (panel?.contains(focus) && focus?.closest(".question-page"))
-    return ["question", "panel", "text", "everywhere"];
-  if (panel?.contains(focus)) return ["panel", "text", "everywhere"];
-  if (editor && focus?.closest(editor)) return ["editor", "text", "everywhere"];
-  if (isTextField(focus)) return ["everywhere"];
+    return ["question", "panel", "writing", "text", "everywhere"];
+  if (panel?.contains(focus)) return ["panel", "writing", "text", "everywhere"];
+  if (editor && focus?.closest(editor))
+    return ["editor", "writing", "text", "everywhere"];
+  if (isTextField(focus)) return ["text", "everywhere"];
   return ["list", "everywhere"];
 }
 
@@ -2273,15 +2282,28 @@ function quits(name: string): boolean {
   return commandOf(name, ["everywhere"]) === "cancel";
 }
 
-/** The keys of the open modal dialog. Returns whether the dialog took the key. */
+/**
+ * The keys of the open modal dialog. Returns whether the dialog took the key.
+ * In the dialog's text field, the Emacs editing keys take the keys that the
+ * dialog leaves, one key each, as the page's table binds them.
+ */
 function modalKey(dialog: Element, name: string): boolean {
-  if (dialog === paletteDialog) return paletteKey(name);
-  if (dialog !== help) return active()?.page.dialogKey?.(name) ?? false;
+  if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
+  if (dialog !== help)
+    return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
   // The keys of help and of cancel close the help, also a cancel key that
   // the list binds to a command of its own, as the conversation page's C-g.
   const closes = commandOf(name, ["list"]) === "help" || quits(name);
   if (closes) help.close();
   return closes;
+}
+
+/** Runs the editing command of a single key in a modal dialog's text field. Returns whether it took the key. */
+function editingKey(name: string): boolean {
+  const page = active();
+  if (!page || !isTextField(document.activeElement)) return false;
+  const found = lookup(page.table, [], name, ["text"]);
+  return found.type === "run" && run(page, found.command, false) !== PASS;
 }
 
 // A running go-to or search sees each key before the field's own
@@ -2367,10 +2389,9 @@ document.addEventListener("keydown", (e) => {
       search.blur();
       return;
     }
-    // C-c copies selected text, and C-x cuts it in a text field. Only
-    // without a selection do they start C-c C-c and C-x h.
+    // C-c copies selected text. Only without a selection does it start
+    // C-c C-c. C-x is always a prefix, as in Emacs: C-w kills the text.
     if (name === "C-c" && hasSelectedText()) return;
-    const field = isTextField(document.activeElement);
     // With an active mark, C-g drops the region first, as in Emacs, also
     // where the panel binds it to edit.
     if (markActive() && quits(name)) {
@@ -2378,8 +2399,6 @@ document.addEventListener("keydown", (e) => {
       sharedCommands.cancel(false);
       return;
     }
-    // With an active mark, C-x starts C-x C-x.
-    if (name === "C-x" && field && hasSelectedText() && !markActive()) return;
     // A focused button, link, or checkbox, in the list or the panel, keeps
     // these keys, so the keyboard can still press it and move on from it.
     // A text field is no such control: in the panel, RET sends. Neither
