@@ -1680,7 +1680,8 @@ a.work:focus-visible {
 
 /* ---------------------------------------------------------------------------
    The rest of the list pages: their rows, which turn into cards in a narrow
-   window, their top lines, and their footer. */
+   window (the overview's into lines, overview.css), their top lines, and
+   their footer. */
 :where(.overview, .recently-closed) {
   /* An agent's work text links to its conversation. It reads as text. */
   a.work {
@@ -1739,7 +1740,8 @@ a.work:focus-visible {
     margin-top: 16px;
   }
 
-  /* The seven columns need about 1030 px; below that, each agent becomes a card. */
+  /* The seven columns need about 1030 px; below that, each agent becomes a
+     card. overview.css lays the overview's rows out as lines over this. */
   @container (max-width: 1050px) {
     input[type="search"] {
       min-width: 0;

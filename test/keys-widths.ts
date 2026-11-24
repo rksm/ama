@@ -7,8 +7,9 @@
 // session and its entry in closed.json, gets long values too. It loads each
 // page at widths from 360 to 1920 px, and asserts that the page is no wider
 // than its window. A second agent in the workspace makes the overview show
-// the labels on the first agent's row, not in the heading. It stops only its
-// own units.
+// the labels on the first agent's row, not in the heading. It also checks
+// the overview's one-line rows and short header in a narrow window. It
+// stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -49,6 +50,9 @@ const FOLDER = join(
   "and-another-one-that-goes-on-and-on",
 );
 const MODEL = "claude-opus-5-5-with-a-model-name-longer-than-any";
+/** A second agent, which needs Robert: its summary's work and next step. */
+const WORK = "Plans the storage of the new service, with its tables.";
+const NEXT = "Waits for Robert to pick the database for the new service.";
 const WIDTHS = [
   360, 390, 420, 480, 520, 600, 700, 800, 900, 901, 1024, 1170, 1280, 1440,
   1600, 1920,
@@ -109,6 +113,7 @@ const CLOSED: ClosedEntry = {
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 let pane = "";
+let waits = "";
 
 beforeAll(async () => {
   await session.start();
@@ -123,7 +128,7 @@ beforeAll(async () => {
     continue: sessionId,
     transcript: { agent: "claude", configDir: CLAUDE_DIR },
   });
-  await session.agent("waits", workspace, { name: "waits" });
+  waits = await session.agent("waits", workspace, { name: "waits" });
   await session.closedRecord(CLOSED_RECORD);
   await Bun.write(
     join(session.dir, "state", "closed.json"),
@@ -132,8 +137,9 @@ beforeAll(async () => {
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   const store = dashboard.store;
-  const agent = () =>
-    store.state().targets[0]?.agents?.find((a) => a.record.id === pane);
+  const listed = (id: string) =>
+    store.state().targets[0]?.agents?.find((a) => a.record.id === id);
+  const agent = () => listed(pane);
   // A turn gives the agent a context, and the transcript its model.
   await session.prompt(pane, "a turn");
   await waitFor(
@@ -143,6 +149,18 @@ beforeAll(async () => {
   const record = agent()?.record;
   if (!record) throw new Error("no agent");
   store.changeLabels(summaryKey("local", record), LABELS, []);
+  await waitFor(() => !!listed(waits), "the second agent");
+  const second = listed(waits)?.record;
+  if (!second) throw new Error("no second agent");
+  store.setSummary(summaryKey("local", second), {
+    summary: { work: WORK, status: "needs_you", next: NEXT, links: [] },
+    ranAt: Date.now(),
+    lastActivity: null,
+    stateChangeSeq: 0,
+    effort: "low",
+    runMs: 1000,
+  });
+  store.changeLabels(summaryKey("local", second), ["urgent"], []);
   await session.reportAgent(pane, "fake", "blocked");
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
@@ -210,3 +228,55 @@ for (const [name, path, loaded] of PAGES) {
     expect(await tooWide()).toEqual([]);
   });
 }
+
+/** The row of the agent `id` on the overview, as a JS expression. */
+const rowOf = (id: string) =>
+  `document.querySelector('#rows tr[data-key="agent local/${id}"]')`;
+
+test("in a narrow window, each agent takes one line under a header of two lines, an agent that needs Robert shows its next step, and labels show down to 541 px", async () => {
+  await load(new URL("/", base).href);
+  await until(
+    `${rowOf(waits)}?.querySelector("td.text")?.textContent === ${JSON.stringify(NEXT)}`,
+  );
+  try {
+    for (const width of [760, 560]) {
+      await setWidth(width);
+      const shape = await js<{
+        rows: number[];
+        mode: number;
+        chips: number;
+        blocked: string;
+        title: string;
+        labels: { shown: boolean; whole: boolean };
+      }>(`(() => {
+        const labels = ${rowOf(waits)}.querySelector(".labels");
+        return {
+          rows: [...document.querySelectorAll("#rows tr.agent")].map((r) => r.offsetHeight),
+          mode: document.getElementById("mode-line").offsetHeight,
+          chips: document.querySelector(".chip-line").offsetHeight,
+          blocked: ${rowOf(pane)}.querySelector("td.text").textContent,
+          title: ${rowOf(waits)}.querySelector("td.text a").title,
+          labels: { shown: labels.offsetWidth > 0, whole: labels.scrollWidth <= labels.clientWidth },
+        };
+      })()`);
+      // One line of text and its padding, not two.
+      expect(shape.rows.length).toBe(2);
+      for (const height of shape.rows) expect(height).toBeLessThan(40);
+      // The mode line and the chip line take one line each.
+      expect(shape.mode).toBeLessThan(40);
+      expect(shape.chips).toBeLessThan(40);
+      // The blocked agent shows its question, and the text's title holds the work and the next step.
+      expect(shape.blocked).toStartWith("Asks: ");
+      expect(shape.title).toBe(`${WORK}\nNext: ${NEXT}`);
+      expect(shape.labels.shown).toBe(true);
+      if (width === 760) expect(shape.labels.whole).toBe(true);
+    }
+    // The labels go only at the narrowest widths.
+    await setWidth(520);
+    expect(
+      await js<number>(`${rowOf(waits)}.querySelector(".labels").offsetWidth`),
+    ).toBe(0);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});

@@ -230,7 +230,9 @@ test("C-l scrolls the selected row to the center, the top, and the bottom, and a
   });
   try {
     await js(`document.querySelector("main").style.paddingBottom = "1000px"`);
-    await select((await rows())[2] ?? "");
+    // A row far enough down that it can reach the bottom edge: the narrow
+    // window's rows take one line each.
+    await select((await rows()).at(-2) ?? "");
     /** Where the selected row is in the window, or else its top edge. */
     const place = () =>
       js<string>(`(() => {
@@ -835,6 +837,21 @@ test("w p copies the pane ID of the row that holds the focus", async () => {
 });
 
 test("a focused row button keeps RET and TAB", async () => {
+  // A wide window's row shows the agent's ID, as a button that copies it.
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 600,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    await focusedButtonKeepsKeys();
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+async function focusedButtonKeepsKeys() {
   const button = `document.querySelector('${rowOf(pane.idle)} [data-act="copy-pane"]')`;
   await js(`${button}.focus()`);
   await js(`navigator.clipboard.writeText("")`);
@@ -843,7 +860,7 @@ test("a focused row button keeps RET and TAB", async () => {
   await untilClipboard(pane.idle);
   expect(await prevented("TAB")).toBe(false);
   expect(await js<boolean>(`document.activeElement !== ${button}`)).toBe(true);
-});
+}
 
 test("a click selects its row, and the selection survives a live update", async () => {
   await js(`document.querySelector('${rowOf(pane.other)}').click()`);
@@ -970,11 +987,15 @@ test("a status menu moves with C-n, C-p, and the arrows, RET picks, and C-g and 
   await until(`!${open}`);
   await click();
   await until(open);
+  // The bottom right corner, which no control or menu covers.
+  const [x, y] = await js<[number, number]>(
+    "[innerWidth - 4, innerHeight - 4]",
+  );
   for (const type of ["mousePressed", "mouseReleased"])
     await cdp("Input.dispatchMouseEvent", {
       type,
-      x: 4,
-      y: 4,
+      x,
+      y,
       button: "left",
       clickCount: 1,
     });
@@ -1038,18 +1059,20 @@ test("Back from the conversation page selects the row again, and scrolls to wher
     mobile: false,
   });
   try {
-    await select(agentKey(pane.other));
+    // The last agent, whose row lies below the window's bottom edge.
+    const last = (await agentPanes()).at(-1) ?? "";
+    await select(agentKey(last));
     // The row at the window's bottom edge, which scrolls the page.
     await js(
-      `document.querySelector('${rowOf(pane.other)}').scrollIntoView({ block: "end" })`,
+      `document.querySelector('${rowOf(last)}').scrollIntoView({ block: "end" })`,
     );
     const bottom = await js<number>(`${SCROLLER}.scrollTop`);
     expect(bottom).toBeGreaterThan(0);
     await press("RET");
     await until(`location.pathname !== "/"`);
     await js("history.back()");
-    await until(`!!document.querySelector('${rowOf(pane.other)}.selected')`);
-    expect(await selected()).toEqual([agentKey(pane.other)]);
+    await until(`!!document.querySelector('${rowOf(last)}.selected')`);
+    expect(await selected()).toEqual([agentKey(last)]);
     // With a fractional page height, Chrome reports the bottom as the next
     // whole pixel, but scrollTo that value lands on the pixel before it.
     expect(
@@ -1583,6 +1606,55 @@ test("the machine segment names the machines, and its menu and the machine chip 
   expect(
     await js<boolean>(`!document.querySelector('[data-ctl="machine"]')`),
   ).toBe(true);
+});
+
+test("in a narrow window, one segment holds the summaries and the machines, and its menu runs Refresh all and filters by machine", async () => {
+  const shown = (ctl: string) =>
+    js<boolean>(
+      `document.querySelector('[data-ctl="${ctl}"]').offsetWidth > 0`,
+    );
+  const width = (width: number) =>
+    cdp("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  try {
+    await width(1280);
+    await until(
+      `document.querySelector('[data-ctl="refresh-all"]').offsetWidth > 0`,
+    );
+    expect(await shown("summaries")).toBe(false);
+    await width(760);
+    await until(
+      `document.querySelector('[data-ctl="summaries"]').offsetWidth > 0`,
+    );
+    for (const ctl of ["refresh-all", "refresh-options", "machines"])
+      expect(await shown(ctl)).toBe(false);
+    expect(await text('[data-ctl="summaries"]')).toEndWith("· 1 machine ▾");
+    refreshes.length = 0;
+    await openMenuOf("summaries");
+    expect((await menuItems()).map((i) => i.replace(/^✓ /, ""))).toEqual([
+      "Refresh all",
+      "Refresh all, also without new activity",
+      "Force every refresh",
+      "Auto summaries",
+      "All machines",
+      "local",
+    ]);
+    expect(await text(".menu-note")).toContain("summary");
+    await pick("Refresh all");
+    await waitFor(() => refreshes.length === 1, "the refresh", 3_000);
+    expect(refreshes[0]).toMatchObject({ scope: "all" });
+    await openMenuOf("summaries");
+    await pick("local");
+    await until(`location.search.includes("machine=local")`);
+    await clickCtl("remove-machine");
+    await until(`!location.search.includes("machine=")`);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });
 
 test("a typed filter word becomes a chip, a wrong one stays and says why, and other text searches", async () => {

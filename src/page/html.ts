@@ -114,10 +114,16 @@ export function iconButton(
 /**
  * An agent's work text as the link to its conversation page. The link fills
  * the cell's width, so a click on the work opens the page. It is a real link,
- * so a middle click opens a new tab.
+ * so a middle click opens a new tab. A cut text's link has the full text as
+ * its title.
  */
-export function workLink(href: string, content: string, attrs = ""): string {
-  return `<a class="work" href="${esc(href)}" title="Open the conversation" ${attrs}>${content}</a>`;
+export function workLink(
+  href: string,
+  content: string,
+  attrs = "",
+  title = "Open the conversation",
+): string {
+  return `<a class="work" href="${esc(href)}" title="${esc(title)}" ${attrs}>${content}</a>`;
 }
 
 // A few hues that read as different colors in the light and the dark theme.

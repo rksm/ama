@@ -283,16 +283,224 @@
     .heading .when {
       display: none;
     }
-    /* The ⋯ button sits at the card's top right. */
-    #agents tr.agent {
-      position: relative;
+  }
+  /*
+   * A narrow window, from 481 to 1050 px (BRIEF.org, "Page"). The header
+   * keeps to two lines: the counts show their numbers, the counts of zero go
+   * (640 px), one segment holds the summaries and the machines, and of the
+   * tools only Commands stays; their keys still work. With the compact
+   * switch off, each agent takes one line: the status, the workspace in the
+   * groupings other than by workspace, the name and the labels, one text,
+   * the age, and ⋯. The text is the work, or what an agent that waits for
+   * Robert asks or needs (td.text, in rowHtml), and its title holds both.
+   * The rows share their columns through a subgrid, so the columns line up
+   * and take only the room that their content needs. As the window
+   * narrows, the status word becomes a dot (800 px), the name's column
+   * narrows and the labels shorten to "…" (700 and 600 px), and the labels
+   * go (540 px).
+   */
+  #agents td.text,
+  #mode-line [data-ctl="summaries"] {
+    display: none;
+  }
+  @container (min-width: 481px) and (max-width: 1050px) {
+    .wide-only {
+      display: none;
     }
-    .top + main #agents td.more {
-      position: absolute;
-      top: 8px;
-      right: 12px;
-      width: auto;
+    #mode-line
+      :is(
+        [data-ctl="refresh-all"],
+        [data-ctl="refresh-options"],
+        [data-ctl="machines"]
+      ) {
+      display: none;
+    }
+    #mode-line [data-ctl="summaries"] {
+      display: flex;
+      min-width: 0;
+    }
+    #mode-line .segment {
+      height: 32px;
+      padding: 0 1ch;
+    }
+    #mode-line .segment.count {
+      gap: 0.6ch;
+      padding: 0 0.9ch;
+    }
+    .chip-line {
+      padding-block: 4px;
+      min-height: 0;
+    }
+    .chip-line .filter-text {
+      min-width: 10ch;
+    }
+    .chip-line .tool:is([data-ctl="new-workspace"], [data-ctl="keys"]) {
+      display: none;
+    }
+    /* A workspace's heading: its AI line under it takes one line, two in a
+       very narrow window, and ends in "…"; the title of its heading's name
+       holds the name, and a fold shows the whole line in the heading. */
+    #agents tr.group td {
+      padding-top: 10px;
+    }
+    .heading .segment {
+      height: 30px;
+    }
+    .heading .group-toggle {
+      padding-left: 1.5ch;
+    }
+    tr.group td > .ws-line {
+      font-size: 14px;
+      line-height: 20px;
+      margin: 3px 2ch 6px calc(2.5ch + 14px);
       padding: 0;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 1;
+      overflow: hidden;
+    }
+
+    :scope:not(.compact) #rows {
+      display: grid;
+      grid-template-columns:
+        [status] auto [workspace] fit-content(20ch) [name] fit-content(40ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+    :scope:not(.compact) #rows > tr {
+      grid-column: 1 / -1;
+      width: auto;
+    }
+    #rows > tr.agent:not(.compact) {
+      display: grid;
+      grid-template-columns: subgrid;
+      align-items: baseline;
+      padding: 0;
+    }
+    .top + main #agents tr.agent:not(.compact) > td {
+      padding: 5px 0.75ch;
+      width: auto;
+      min-width: 0;
+    }
+    .top + main #agents tr.agent:not(.compact) > td:first-child {
+      padding-left: 2ch;
+    }
+    .top + main #agents tr.agent:not(.compact) > td:last-child {
+      padding-right: 2ch;
+    }
+    #agents tr.agent td::before {
+      content: none;
+    }
+    #agents tr.agent :is(td.work, td.note, .meta, .flags, .date) {
+      display: none;
+    }
+    #agents td.status {
+      grid-column: status;
+    }
+    #agents td.workspace {
+      grid-column: workspace;
+    }
+    #agents td.pane {
+      grid-column: name;
+      display: flex;
+      align-items: baseline;
+    }
+    #agents td.text {
+      grid-column: text;
+      display: block;
+      font: 15px / 22px var(--prose);
+    }
+    #agents td.when {
+      grid-column: when;
+    }
+    .top + main #agents tr.agent td.more {
+      grid-column: more;
+      position: static;
+      align-self: center;
+    }
+    #agents button.more {
+      width: 3ch;
+      height: 22px;
+    }
+    #agents td.when .meta.age {
+      display: inline;
+    }
+    /* Each cell is one line, and a long one ends in "…". The labels shrink
+       before the name, down to their "…". */
+    #agents
+      tr.agent
+      :is(td.workspace, td.pane .name, td.pane .labels, td.text a.work) {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #agents td.pane .name {
+      flex: 0 1 auto;
+    }
+    #agents td.pane .labels {
+      flex: 0 1000 auto;
+      min-width: 3ch;
+    }
+    /* An unread agent's text reads bold, as in the compact view. */
+    #agents tr.agent:has(b.unread) td.text {
+      font-weight: 600;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 800px) {
+    /* The status word becomes a dot in its color, which still opens the status menu. */
+    #agents td.status {
+      align-self: center;
+    }
+    #agents td.status .badge {
+      display: block;
+      width: 10px;
+      height: 10px;
+      font-size: 0;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    #agents td.status .badge.s-silenced {
+      background: none;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 700px) {
+    :scope:not(.compact) #rows {
+      grid-template-columns:
+        [status] auto [workspace] fit-content(14ch) [name] fit-content(26ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+    .mode-line .word,
+    .filter-chip .word {
+      display: none;
+    }
+    tr.group td > .ws-line {
+      -webkit-line-clamp: 2;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 640px) {
+    #mode-line .segment.count.zero {
+      display: none;
+    }
+    #mode-line .segment.count {
+      gap: 0.4ch;
+      padding: 0 0.6ch;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 600px) {
+    :scope:not(.compact) #rows {
+      grid-template-columns:
+        [status] auto [workspace] fit-content(12ch) [name] fit-content(20ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+  }
+  @container (min-width: 481px) and (max-width: 540px) {
+    :scope:not(.compact) #rows {
+      grid-template-columns:
+        [status] auto [workspace] fit-content(12ch) [name] fit-content(16ch)
+        [text] minmax(0, 1fr) [when] auto [more] auto;
+    }
+    #agents td.pane .labels {
+      display: none;
     }
   }
   /* The phone's thumb bar (thumbBarHtml in main.ts) shows only on a phone. */
