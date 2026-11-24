@@ -296,8 +296,8 @@ profiles:
 
 # The machines that run agents besides this one, each with a label, an SSH
 # target, and the session that the dashboard follows there. This machine is
-# always one, with the server's --session. The server reads this list at
-# its start. For example:
+# always one, with the server's --session. The server follows a change of
+# this list without a restart. For example:
 #   machines:
 #     - label: agent-1
 #       ssh: agent-1

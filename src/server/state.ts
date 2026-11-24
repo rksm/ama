@@ -319,23 +319,37 @@ export class Store {
     this.silences = new Map(Object.entries(saved.silences));
     this.storedLabels = new Map(Object.entries(saved.labels));
     this.removedLabels = new Map(Object.entries(saved.removedLabels));
-    for (const { id, label } of targets) {
-      const info: TargetInfo = {
-        id,
-        label,
-        status: "connecting",
-        error: null,
-        retryAt: null,
-        workspaces: [],
-      };
-      this.targets.set(id, {
-        info,
-        agents: new Map(),
-        polled: [],
-        workspaces: [],
-        startLabels: new Map(),
-      });
-    }
+    for (const { id, label } of targets) this.addEntry(id, label);
+  }
+
+  private addEntry(id: string, label: string): void {
+    const info: TargetInfo = {
+      id,
+      label,
+      status: "connecting",
+      error: null,
+      retryAt: null,
+      workspaces: [],
+    };
+    this.targets.set(id, {
+      info,
+      agents: new Map(),
+      polled: [],
+      workspaces: [],
+      startLabels: new Map(),
+    });
+  }
+
+  /**
+   * Follows the machines that config.yaml lists now: drops the targets that
+   * `remove` names, with their agents, and adds `add`, each connecting.
+   * The pages get the whole state again. The saved state and the closed
+   * list keep what they hold of a dropped machine.
+   */
+  changeTargets(remove: string[], add: { id: string; label: string }[]): void {
+    for (const id of remove) this.targets.delete(id);
+    for (const { id, label } of add) this.addEntry(id, label);
+    this.emit({ type: "state", state: this.state() });
   }
 
   state(): State {

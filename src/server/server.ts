@@ -10,6 +10,7 @@ import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
 import framePage from "../page/frame.html";
+import { errorMessage } from "../shared/errors.ts";
 import {
   type Filters,
   findMachine,
@@ -37,7 +38,7 @@ import {
   refreshClosed,
   resumeClosed,
 } from "./closed.ts";
-import { handleEditConfig, watchConfig } from "./config.ts";
+import { handleEditConfig, type MachineConfig, watchConfig } from "./config.ts";
 import {
   CONVERSATION_ACTIONS,
   type ConversationReader,
@@ -60,7 +61,7 @@ import {
   openFile,
 } from "./files.ts";
 import { openLink } from "./links.ts";
-import type { MachineClient, Target } from "./machine.ts";
+import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
@@ -161,9 +162,17 @@ export async function startDashboard(options: DashboardOptions) {
     ...store.saved(),
     cleanups: cleaner.saved(),
   }));
-  const stopConfig = watchConfig(options.configFile, (config, error) =>
-    store.setConfig(config, error),
-  );
+  /** config.yaml's machines as the server follows them, as JSON, or null before the first read. */
+  let followed: string | null = null;
+  const stopConfig = watchConfig(options.configFile, (config, error) => {
+    store.setConfig(config, error);
+    const list = JSON.stringify(config.machines);
+    // The first read only notes the list: the targets came with the options.
+    if (followed !== null && list !== followed) {
+      changeMachines(JSON.parse(followed), config.machines);
+    }
+    followed = list;
+  });
   const stopSnippets = watchSnippets(
     snippetsDir(options.configFile),
     (snippets) => store.setSnippets(snippets),
@@ -184,12 +193,44 @@ export async function startDashboard(options: DashboardOptions) {
   // Listens before the first snapshot too, so it knows each agent's status.
   const stopAuto = startAutoSummaries(store, refresher);
   // The agent routes send their requests to the runners through these (requests.ts).
+  const follow = (target: Target) =>
+    followMachine(target, store, closed, { retryMs: 1_000 });
   const machines = new Map(
-    targets.map((target) => [
-      target.id,
-      followMachine(target, store, closed, { retryMs: 1_000 }),
-    ]),
+    targets.map((target) => [target.id, follow(target)]),
   );
+  /**
+   * Follows a change of config.yaml's machines without a restart: a machine
+   * that went or changed its SSH target or session stops, and a new or
+   * changed one starts. targets and machines change in place, since every
+   * part of the server holds these two.
+   */
+  function changeMachines(before: MachineConfig[], after: MachineConfig[]) {
+    const key = (m: MachineConfig) =>
+      JSON.stringify([m.label, m.ssh, m.session]);
+    const kept = new Set(
+      after.filter((m) => before.some((b) => key(b) === key(m))).map(key),
+    );
+    const gone = before.filter((m) => !kept.has(key(m))).map((m) => m.label);
+    let added: Target[];
+    try {
+      added = machineTargets(after.filter((m) => !kept.has(key(m))));
+    } catch (err) {
+      console.error(`config.yaml's machines: ${errorMessage(err)}`);
+      return;
+    }
+    for (const id of gone) {
+      machines.get(id)?.stop();
+      machines.delete(id);
+      const i = targets.findIndex((t) => t.id === id);
+      if (i !== -1) targets.splice(i, 1);
+    }
+    targets.push(...added);
+    store.changeTargets(gone, added);
+    for (const target of added) machines.set(target.id, follow(target));
+    console.log(
+      `ama: follows ${targets.map((t) => t.label).join(", ")} after a change of config.yaml`,
+    );
+  }
   const cleaner = new Cleaner(store, options.cleanup, machines, save);
   cleaner.restore(saved.cleanups ?? [], targets);
   const pages = new PageStreams();

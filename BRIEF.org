@@ -852,7 +852,7 @@ The commands that ask the dashboard server over HTTP for its view are in [[*CLI]
 
 ** The dashboard server
 
-- Targets :: =config.yaml='s ~machines~ lists each machine with a label, an SSH target, and a session. This machine is always a target, with ~--session~. A change of the list needs a restart of the server, which no longer disturbs an agent.
+- Targets :: =config.yaml='s ~machines~ lists each machine with a label, an SSH target, and a session. This machine is always a target, with ~--session~. The server follows a change of the list within a second, without a restart: a machine that went, or whose SSH target or session changed, stops, and a new or changed one starts connecting.
 - Live state :: one ~ama agent watch~ per target, which takes the place of the Herdr subscription and the status poll. When it ends, the server connects again and takes the new snapshot.
 - The store :: turns each record into the agent that the view knows (~RecordView~ in =src/server/records.ts=), under the record's names: ~id~, ~name~, ~status~, ~unread~, ~conversation~, and ~seq~, with the record's other fields under ~runner~ (S9.4). The agent's view gets the list of its requests, and the form shows the oldest one.
 - Actions :: each action route sends one request to the agent's runner, with the ID that the page made ([[*Agent actions]]).
@@ -1102,7 +1102,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 
 - Each key of Robert's file replaces its default, also inside a section: =effort: high= under =summaries:= changes only the effort, and a command under =keys.overview= only that command's keys, or under =keys.general= that command's keys on each page. A key that his file leaves out keeps its default. A list or a text, such as a command's keys or ~reply.prompt~, replaces the default as a whole. A profile of his file replaces the default profile of its name, and a key that the profile leaves out comes from the default profile of its harness.
 - The server checks the merged settings. A mix that fails a check, such as a ~reply.effort~ that a new ~reply.harness~ does not take, is an error, as below. A mix that passes the checks, such as a Claude model name for Codex, fails only when it runs.
-- The server reads the file at start, and again within a second after it changes. It polls the file's stat, since editors save by replacing the file. ~machines~ applies only at the server's next start.
+- The server reads the file at start, and again within a second after it changes. It polls the file's stat, since editors save by replacing the file. A change of ~machines~ adds, drops, or reconnects machines (see Targets above).
 - The SSE stream sends the config after the full state, and again on each change. The frame applies it for every page at once, without a reload (see [[*Frame and buffers]]).
 - The prompt snippets are files in the folder =snippets= next to =config.yaml=, not keys of the file. See [[*Snippets]].
 - The frame saves the settings that the pages share in ~localStorage~, and the page that shows takes a change at once: the keys, with their names in the page, ~max-width.overview~, the ~conversation~ section, the ~completion~ section, ~open-files~, ~open-links~, ~emacs-selection~, ~key-hints~, and ~windmove-prompts~. At load, a page takes them from there, like the theme, so a new load does not jump before the server's config arrives. The overview takes ~filters-per-tab~ from there when it loads.
