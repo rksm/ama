@@ -159,6 +159,19 @@ const entries = () =>
   js<string[]>(
     `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
   );
+/** The open palette's sections: each one's heading and its entries' labels. */
+const sections = () =>
+  js<[string, string[]][]>(
+    `[...document.querySelectorAll("#palette-list > li.section")].map((s) => [s.querySelector(".heading").textContent, [...s.querySelectorAll(".label")].map((l) => l.firstChild.textContent)])`,
+  );
+/** What the entry with the label `label` shows besides it: its chip, its aside, and its tag. */
+const entryParts = (label: string) =>
+  js<(string | null)[]>(
+    `(() => {
+      const li = [...document.querySelectorAll("#palette-list li[role=option]")].find((li) => li.querySelector(".label").firstChild.textContent === ${JSON.stringify(label)});
+      return [".chip", ".aside", ".tag"].map((part) => li?.querySelector(part)?.textContent ?? null);
+    })()`,
+  );
 /**
  * Opens the menu of `keys`, and waits for the closed agents, which join it
  * when GET /api/closed answers.
@@ -204,26 +217,31 @@ beforeEach(async () => {
 // ---------------------------------------------------------------------------
 // The buffer menu
 
-test("C-x b and s-t list the buffers, the recent first and the shown last, and show the pick in this window", async () => {
+test("C-x b and s-t list the buffers in sections, the ones shown before in Recent with the shown last, and show the pick in this window", async () => {
   await pick("C-x b", "buf one");
   await showing("1", agents.one);
   expect(await js<string>("location.pathname")).toBe(agents.one);
   await openMenu("s-t");
-  const all = await entries();
-  // The overview showed before, the others never, and the agent shows now.
-  expect(all[0]).toBe("Overview");
-  expect(all[1]).toBe("Recently closed");
-  expect(all.at(-1)).toBe("buf · one");
-  expect(all).toContain("buf · two");
-  expect(all).toContain("buf · leaving");
-  // Closed agents of the last 7 days only.
-  expect(all).toContain("gone · recent");
-  expect(all).not.toContain("gone · old");
-  expect(
-    await js<string>(
-      `[...document.querySelectorAll("#palette-list li .label small")].map((s) => s.textContent).find((t) => t.startsWith("Closed"))`,
-    ),
-  ).toBe("Closed · local");
+  // The overview showed before, and the agent shows now. The others never
+  // showed, so each is in its kind's section. Closed agents of the last 7
+  // days only.
+  expect(await sections()).toEqual([
+    ["Recent", ["Overview", "buf · one"]],
+    ["Agents", ["buf · leaving", "buf · two"]],
+    ["Pages", ["Recently closed"]],
+    ["Closed", ["gone · recent"]],
+  ]);
+  expect(await entryParts("buf · one")).toEqual([
+    "Not summarized",
+    "local",
+    "shown",
+  ]);
+  expect(await entryParts("Overview")).toEqual(["Page", null, null]);
+  expect(await entryParts("gone · recent")).toEqual([
+    "Closed",
+    "local · 1 d",
+    null,
+  ]);
   await press("ESC");
 
   // A closed agent's conversation, and a buffer that another window shows.
@@ -238,6 +256,37 @@ test("C-x b and s-t list the buffers, the recent first and the shown last, and s
     "1": "/closed/recent",
     "2": "/closed/recent",
   });
+});
+
+test("typed words narrow the buffer menu in its sections, hide the empty ones, mark what they match, and a pick comes from any section", async () => {
+  await openMenu("C-x b");
+  await type("recent");
+  expect(await sections()).toEqual([
+    ["Pages", ["Recently closed"]],
+    ["Closed", ["gone · recent"]],
+  ]);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list mark")].map((m) => m.textContent)`,
+    ),
+  ).toEqual(["Recent", "recent"]);
+  // C-n goes on into the next section.
+  await press("C-n");
+  await press("RET");
+  await showing("1", "/closed/recent");
+  // From Agents, Pages, and Recent.
+  await pick("C-x b", "buf two");
+  await showing("1", agents.two);
+  await pick("C-x b", "Recently closed");
+  await showing("1", "/closed");
+  await openMenu("C-x b");
+  expect((await sections())[0]).toEqual([
+    "Recent",
+    ["buf · two", "gone · recent", "Overview", "Recently closed"],
+  ]);
+  await type("buf two");
+  await press("RET");
+  await showing("1", agents.two);
 });
 
 test("the buffer menu opens at once, the closed agents join it when they come, and a late answer opens nothing over another list", async () => {
@@ -458,9 +507,10 @@ test("C-x k kills the buffer in each window that shows it, and the tab forgets i
   // The killed buffer is no recent one any more, and the buffers that the
   // windows show go last.
   await openMenu("C-x b");
-  const all = await entries();
-  expect(all.at(-1)).toBe("Overview");
-  expect(all.at(-2)).toBe("Recently closed");
+  expect((await sections())[0]).toEqual([
+    "Recent",
+    ["Recently closed", "Overview"],
+  ]);
   await press("ESC");
   expect(
     await js<string[]>(

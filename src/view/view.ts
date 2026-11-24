@@ -1016,3 +1016,7 @@ export function age(ms: number, now: number): string {
   if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
   return `${Math.round(minutes / (24 * 60))} d ago`;
 }
+
+/** An age without "ago", such as "3 h" or "now", for the compact view and the buffer menu. */
+export const shortAge = (ms: number, now: number): string =>
+  age(ms, now).replace(" ago", "").replace("just now", "now");
