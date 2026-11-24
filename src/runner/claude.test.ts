@@ -1321,6 +1321,20 @@ test("a rewind to a prompt that the conversation lacks fails, and Claude runs on
   expect(await starts()).toHaveLength(1);
 });
 
+test("a rewind to a prompt before a compaction fails, and Claude runs on", async () => {
+  await transcript(42);
+  const file = join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`);
+  await appendFile(
+    file,
+    '{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued"}}\n',
+  );
+  const { adapter } = await startRewound(await recorded("rewind", [[1, 1]]));
+  await expect(adapter.rewind(CHARLIE, false)).rejects.toThrow(
+    "Claude cannot go back to before a compaction",
+  );
+  expect(await starts()).toHaveLength(1);
+});
+
 test("an attach gets a pending permission back from Claude, and the new logic answers it", async () => {
   // The live run up to Claude's can_use_tool, then Claude's answer to the
   // next logic's initialize, which lists that request, as Claude Code

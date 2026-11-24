@@ -841,7 +841,8 @@ async function wentOn(file: string, bytes: number): Promise<boolean> {
 /**
  * Where a rewind to a prompt resumes: the prompt's parent in the transcript,
  * or null for the first prompt, and whether the prompt's turn is the last
- * one, which no prompt of Robert's follows.
+ * one, which no prompt of Robert's follows. A resume loads only what follows
+ * the last compaction, so a rewind to a prompt before it fails.
  */
 async function rewindPoint(
   configDir: string,
@@ -854,6 +855,7 @@ async function rewindPoint(
   }
   const text = await readFile(file, "utf8");
   let at: string | null | undefined;
+  let last = true;
   for (const line of text.split("\n")) {
     if (!line.includes('"type":"user"')) continue;
     // Claude at times cuts a line short and writes the next one onto it.
@@ -863,6 +865,7 @@ async function rewindPoint(
       uuid?: unknown;
       parentUuid?: string | null;
       origin?: { kind?: unknown };
+      isCompactSummary?: unknown;
     };
     try {
       entry = JSON.parse(line);
@@ -872,14 +875,18 @@ async function rewindPoint(
     if (entry.type !== "user") continue;
     if (at === undefined) {
       if (entry.uuid === promptId) at = entry.parentUuid ?? null;
+    } else if (entry.isCompactSummary === true) {
+      throw new Error(
+        "the conversation was compacted after this prompt, and Claude cannot go back to before a compaction",
+      );
     } else if (entry.origin?.kind === "human") {
-      return { at, last: false };
+      last = false;
     }
   }
   if (at === undefined) {
     throw new Error(`the conversation ${id} has no prompt ${promptId}`);
   }
-  return { at, last: true };
+  return { at, last };
 }
 
 /** The prompt as content blocks: its images, then its text. */
