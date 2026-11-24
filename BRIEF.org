@@ -846,7 +846,7 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 
 Each command takes ~--session~, or reads ~AMA_SESSION~, which a runner gives its agent. Without either, the session is ~default~. ~--machine <label>~ runs the command on another machine of this machine's =config.yaml=. An agent that starts another passes its own ~AMA_AGENT~ on as the parent, without an argument. The variables do not cross to another machine, so a start with ~--machine~ names its workspace and has no parent.
 
-The watch reads the folder twice a second and compares each open record's ~rev~. It needs no file notifications, and so it cannot miss a change between its snapshot and its first look. It checks each open record's socket when it starts and every 30 s. It prints a record without the values of the profile's environment, since a profile can hold a key.
+The watch reads the folder twice a second and compares each open record's ~rev~. It needs no file notifications, and so it cannot miss a change between its snapshot and its first look. It checks each open record's socket when it starts and every 30 s. A test shortens both times with ~AMA_WATCH_MS~ and ~AMA_LIVES_MS~. It prints a record without the values of the profile's environment, since a profile can hold a key.
 
 The commands that ask the dashboard server over HTTP for its view are in [[*CLI]].
 
