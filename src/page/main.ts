@@ -518,9 +518,12 @@ export function openOverview(
         : `<span class="muted">not summarized</span>`;
       const { question, cleanup } = row.agent;
       // A runner's plan is long Markdown, which the form shows.
-      const asked = question
-        ? `<div>${"kind" in question && question.kind === "plan" ? "Asks to approve its plan." : fmt(asks(question))}</div>`
+      const asking = question
+        ? "kind" in question && question.kind === "plan"
+          ? "Asks to approve its plan."
+          : asks(question)
         : "";
+      const asked = asking ? `<div>${fmt(asking)}</div>` : "";
       // A runner's newest note, such as a request that it declined.
       const told = record.runner.notes.at(-1);
       const runnerNote = told
@@ -539,10 +542,11 @@ export function openOverview(
       const cleaning = cleanup
         ? `<span class="tag" title="${CLEANUP_TITLE}">${cleanupLabel(cleanup)}</span>`
         : "";
+      // A narrow window shows the age without "ago".
       const date =
         row.date === null
           ? `<span class="muted">—</span>`
-          : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, Date.now())}</span>`;
+          : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, Date.now()).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
       const id = `${row.target.id}/${record.id}`;
       const ids = `data-id="${esc(id)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
       // A runner that was too old for an action, or did not answer.
@@ -577,7 +581,8 @@ export function openOverview(
       const labels = labelTags(ownLabels, aiOnly(row.agent, row.workspace));
       // N and P jump between the agents that wait for Robert: those of the preset "Needs attention".
       const you: readonly Status[] = PRESETS.you;
-      const waiting = you.includes(row.status) ? " data-waiting" : "";
+      const waits = you.includes(row.status);
+      const waiting = waits ? " data-waiting" : "";
       const status = STATUS[row.status].label;
       const statusMenu = `data-act="status" data-ctl="status ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false"`;
       // The compact row: a dot in the status's color, the name and the work in
@@ -606,12 +611,31 @@ export function openOverview(
         progressMark(progress),
       ].join("");
       const name = record.name || record.id;
+      // A narrow window shows one text in place of the work and the next step
+      // (overview.css): what an agent that waits for Robert asks or needs, else
+      // its work. Its title holds both in full.
+      const next = asking || summary?.next || "";
+      const shown = waits && next ? next : (summary?.work ?? "");
+      const full = [
+        summary?.work,
+        asking,
+        summary?.next && `Next: ${summary.next}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const text = workLink(
+        conversationUrl(row),
+        shown ? fmt(shown) : `<span class="muted">—</span>`,
+        `data-act="conversation" data-id="${esc(id)}"`,
+        full || undefined,
+      );
       return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
       <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane"><span class="name">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
+      <td class="text">${text}</td>
       <td data-label="Last activity" class="when">${date}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
@@ -632,9 +656,9 @@ export function openOverview(
       return `<button type="button" class="copy" data-act="${act}" data-id="${esc(id)}" data-copy="${esc(value)}" title="${esc(copied ? "Copied" : title)}"${copied ? " data-copied" : ""}>${content}</button>`;
     }
 
-    /** A status count, such as "■ 2 working", with its square in the status's color. */
+    /** A status count, such as "■ 2 working", with its square in the status's color. A narrow window shows "■ 2". */
     function statusCount(status: Status, count: number, on = true): string {
-      return `<span class="square s-${status}${on ? "" : " off"}"></span>${count} ${STATUS[status].label.toLowerCase()}`;
+      return `<span class="square s-${status}${on ? "" : " off"}"></span><span>${count}<span class="wide-only"> ${STATUS[status].label.toLowerCase()}</span></span>`;
     }
 
     /**
@@ -682,7 +706,7 @@ export function openOverview(
         const ids = `data-id="${esc(`${workspace.target.id}/${id}`)}" data-machine="${esc(workspace.target.id)}" data-workspace="${esc(id)}"`;
         const { workspace: shown } = workspace;
         const progress = progressMark(shown?.progress);
-        buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in this workspace" data-act="new-agent" ${ids}>+ agent</button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
+        buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in this workspace" data-act="new-agent" ${ids}><span>+<span class="wide-only"> agent</span></span></button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
         const line = shown?.line?.line;
         if (line && !open)
           inline = `<span class="segment ws-segment"><span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span></span>`;
@@ -777,9 +801,10 @@ export function openOverview(
     /**
      * The machine segment's label: "3 machines", "2 of 3 machines" with the
      * offline one, a machine that connects, or the machine of the filter, with a
-     * warning mark while a machine is offline or reports an error.
+     * warning mark while a machine is offline or reports an error. The short
+     * form, for a narrow window's segment, says "2 of 3" with the mark.
      */
-    function machineLabel(): string {
+    function machineLabel(short = false): string {
       const all = [...targets.values()];
       const infos = all.map((t) => t.info);
       const warn = infos.some((t) => t.status === "offline" || t.error)
@@ -792,8 +817,15 @@ export function openOverview(
       if (connecting)
         return `${esc(connecting.info.label)} ${connecting.agents.size ? "reconnecting…" : "connecting…"}`;
       const offline = infos.filter((t) => t.status === "offline");
-      const machines = `${infos.length} ${infos.length === 1 ? "machine" : "machines"}`;
+      const noun = infos.length === 1 ? "machine" : "machines";
+      // The narrow window's short form leaves out which machines are offline,
+      // and a very narrow window the noun too (overview.css).
+      const machines = short
+        ? `${infos.length}<span class="word"> ${noun}</span>`
+        : `${infos.length} ${noun}`;
       if (!offline.length) return `${machines}${warn}`;
+      if (short)
+        return `${infos.length - offline.length} of ${machines}${warn}`;
       const which =
         offline.length === 1
           ? `${esc(offline[0]?.label)} offline`
@@ -827,7 +859,10 @@ export function openOverview(
      * The mode line. On the left, what wants attention: ama's menu, a count per
      * status, which turns the status on or off in the filter, and the unread
      * agents. On the right, the summaries and the machines: Refresh all and its
-     * options, the machine segment, and the connection.
+     * options, the machine segment, and the connection. A narrow window shows
+     * the counts' numbers only, hides the counts of zero where room is short,
+     * and folds Refresh all, its options, and the machines into one segment,
+     * "summaries", whose menu holds both menus (overview.css).
      */
     function modeLineHtml(): string {
       const { counts, unread, newest, running, queued } = shownState;
@@ -838,18 +873,25 @@ export function openOverview(
       ).map((s) => {
         const on = view.statuses.includes(s);
         const key = keyOf(`chip-${s}`);
-        return `<button type="button" class="segment count" data-ctl="status-${s}" data-status="${s}" aria-pressed="${on}" title="${STATUS[s].label} on or off${key ? ` (${key})` : ""}. Ctrl-click: only this status, or all again.">${statusCount(s, counts[s], on)}</button>`;
+        return `<button type="button" class="segment count${counts[s] ? "" : " zero"}" data-ctl="status-${s}" data-status="${s}" aria-pressed="${on}" title="${STATUS[s].label} on or off${key ? ` (${key})` : ""}. Ctrl-click: only this status, or all again.">${statusCount(s, counts[s], on)}</button>`;
       });
       const unreadKey = keyOf("unread-only");
+      const busy =
+        running || queued ? `summarizing ${running}, ${queued} queued` : "";
+      const auto = store.settings.autoSummaries ? "✓" : "off";
       const summaries =
-        running || queued
-          ? `summarizing ${running}, ${queued} queued`
-          : `auto ${store.settings.autoSummaries ? "✓" : "off"}${newest === null ? "" : ` <span class="dim">${age(newest, Date.now())}</span>`}`;
+        busy ||
+        `auto ${auto}${newest === null ? "" : ` <span class="dim">${age(newest, Date.now())}</span>`}`;
+      // A narrow window's one segment for the summaries and the machines: a
+      // very narrow window drops its words (overview.css).
+      const both =
+        busy ||
+        `<span class="word">auto </span>${auto}${newest === null ? "" : ` <span class="dim">${shortAge(newest)}</span>`}`;
       const refreshKey = keyOf("refresh-all");
       const connection = store.down
         ? `<span class="segment down" role="status">reconnecting…</span>`
         : `<span class="segment" role="status">${targets.size ? "live" : "connecting…"}</span>`;
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${connection}</span>`;
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -918,7 +960,7 @@ export function openOverview(
         : view.statuses.map((s) => STATUS[s].label.toLowerCase()).join(", ") ||
           "nothing";
       const chips = [
-        `<span class="filter-chip add"><button type="button" data-ctl="add-filter" aria-haspopup="menu" aria-expanded="false" title="Add a filter">+ filter</button></span>`,
+        `<span class="filter-chip add"><button type="button" data-ctl="add-filter" aria-haspopup="menu" aria-expanded="false" title="Add a filter"><span>+<span class="wide-only"> filter</span></span></button></span>`,
         chipHtml("show", esc(shown), {
           menu: "show",
           title: "The presets, 1 to 5, and the statuses",
@@ -1511,6 +1553,11 @@ export function openOverview(
       app: { items: appItems, note: connectionNote },
       "refresh-options": { items: refreshItems, note: refreshNote },
       machines: { items: machineItems },
+      // A narrow window's one segment for the summaries and the machines.
+      summaries: {
+        items: () => [...refreshItems(), ...machineItems()],
+        note: refreshNote,
+      },
       machine: { items: machineItems },
       workspace: { items: workspaceItems },
       label: {

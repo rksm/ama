@@ -20,6 +20,7 @@
 // suggestion that shows.
 
 import type { PageCode } from "../server/page-streams.ts";
+import { timerMs } from "./timers.ts";
 
 const VERSION = 1;
 const SNAPSHOT = "ama-reload";
@@ -128,7 +129,7 @@ function reloadAtPause(): void {
 function tryReload(): void {
   clearTimeout(timer);
   if (!reloading || holds > 0) return;
-  const wait = lastInput + PAUSE_MS - performance.now();
+  const wait = lastInput + timerMs("reloadPause", PAUSE_MS) - performance.now();
   if (wait > 0) {
     timer = setTimeout(tryReload, wait);
     return;

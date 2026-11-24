@@ -119,6 +119,8 @@ export interface DashboardOptions {
   stateDir: string;
   /** config.yaml, which the server reloads when it changes. */
   configFile: string;
+  /** How often the server looks for a change of config.yaml and the snippets: every second, unless a check sets it shorter. */
+  pollMs?: number;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
   /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
@@ -164,18 +166,23 @@ export async function startDashboard(options: DashboardOptions) {
   }));
   /** config.yaml's machines as the server follows them, as JSON, or null before the first read. */
   let followed: string | null = null;
-  const stopConfig = watchConfig(options.configFile, (config, error) => {
-    store.setConfig(config, error);
-    const list = JSON.stringify(config.machines);
-    // The first read only notes the list: the targets came with the options.
-    if (followed !== null && list !== followed) {
-      changeMachines(JSON.parse(followed), config.machines);
-    }
-    followed = list;
-  });
+  const stopConfig = watchConfig(
+    options.configFile,
+    (config, error) => {
+      store.setConfig(config, error);
+      const list = JSON.stringify(config.machines);
+      // The first read only notes the list: the targets came with the options.
+      if (followed !== null && list !== followed) {
+        changeMachines(JSON.parse(followed), config.machines);
+      }
+      followed = list;
+    },
+    options.pollMs,
+  );
   const stopSnippets = watchSnippets(
     snippetsDir(options.configFile),
     (snippets) => store.setSnippets(snippets),
+    options.pollMs,
   );
   // watchConfig has read the file by now. A later change to on-at-start waits
   // for the next start, and a switch that Robert set stays as he left it.

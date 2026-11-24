@@ -61,8 +61,9 @@ export interface Unreadable {
 }
 
 /**
- * How often the watch looks at the folder. AMA_WATCH_MS takes its place, so
- * that a test need not wait half a second for each change.
+ * How often the watch looks at the folder, and checks that the runners live.
+ * AMA_WATCH_MS and AMA_LIVES_MS take their places, so that a test need not
+ * wait for them.
  */
 const LOOK_MS = 500;
 const LIVES_MS = 30_000;
@@ -197,7 +198,7 @@ export async function watch(
     // removes its socket, so the look after it reads that close, and the
     // agent shows closed with its true reason, not as a runner that died.
     let died: string[] = [];
-    if (Date.now() - checked >= LIVES_MS) {
+    if (Date.now() - checked >= (Number(env.AMA_LIVES_MS) || LIVES_MS)) {
       died = await checkLives();
       checked = Date.now();
     }

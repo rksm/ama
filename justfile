@@ -63,6 +63,25 @@ check: install
     tsc --noEmit
     biome check --error-on-warnings .
 
+# Each check's output goes to a log, which stays when the check fails.
+# Run all the checks side by side, and print each one's result and time.
+checks: install
+    #!/usr/bin/env bash
+    logs=$(mktemp -d "${TMPDIR:-/tmp}/ama-checks-XXXXXX")
+    for check in check test keys smoke units smoke-machine dashboard-units live; do
+      (
+        start=$SECONDS
+        if just "$check" >"$logs/$check.log" 2>&1; then
+          echo "ok    $check ($((SECONDS - start)) s)"
+          rm "$logs/$check.log"
+        else
+          echo "FAIL  $check ($((SECONDS - start)) s): $logs/$check.log"
+        fi
+      ) &
+    done
+    wait
+    rmdir "$logs" 2>/dev/null || { echo "Some checks failed."; exit 1; }
+
 # Fix formatting and the lint findings that biome can fix safely.
 fmt:
     biome check --write .
@@ -71,6 +90,11 @@ fmt:
 # A plain `--target bun` bundle finds the page's files only from inside dist/.
 build: install
     bun build src/main.ts --compile --production --outfile dist/ama
+
+# Update the harnesses (llm-agents) and the Claude Agent SDK, check them, and
+# put them live and into main (AGENTS.md, "Updating the harnesses").
+update-harnesses:
+    nix develop -c nix/update-harnesses.sh
 
 # Deploy the pushed main to this machine or the named NixOS hosts, after Robert says so.
 deploy *hosts: install

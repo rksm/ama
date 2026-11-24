@@ -14,6 +14,8 @@
 // A prompt's text is its script, one step per line or per ";":
 //
 //   work <ms>          a tool call that runs for that long
+//   hold <file>        a tool call that runs until the file exists, so that
+//                      a check ends the turn when it needs
 //   ask <kind> [<ms>]  asks a request of the kind choice, permission, plan,
 //                      form, or any other, and waits for its answer; with
 //                      <ms>, takes it back when no answer came by then
@@ -37,6 +39,7 @@
 // "state", it says whether a turn runs and which requests wait, as a new
 // logic asks a real harness at an attach.
 
+import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const { values } = parseArgs({
@@ -88,6 +91,10 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
   if (verb === "work") {
     send({ type: "call-start", id, tool: "Bash", title: `sleep ${arg}` });
     await wait(Number(arg), stop);
+    send({ type: "call-end", id });
+  } else if (verb === "hold") {
+    send({ type: "call-start", id, tool: "Bash", title: `hold ${arg}` });
+    while (!existsSync(arg as string) && !stop.aborted) await wait(50, stop);
     send({ type: "call-end", id });
   } else if (verb === "ask") {
     send({

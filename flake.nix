@@ -2,9 +2,14 @@
   description = "all-my-agents: runs coding agents on several machines, with a live web dashboard and the CLI ama";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  # The harnesses that the runners start: Claude Code, Codex, Pi, and
+  # Antigravity. The checks passed with this lock's versions, and Robert's
+  # NixOS configs follow it (just update-harnesses). It keeps its own nixpkgs,
+  # so each package is the one that numtide's cache holds.
+  inputs.llm-agents.url = "github:numtide/llm-agents.nix";
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, ... }:
     let
       forAllSystems = nixpkgs.lib.genAttrs [
         "x86_64-linux"

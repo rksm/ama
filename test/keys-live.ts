@@ -29,6 +29,7 @@ import {
   isOpen,
   js,
   load,
+  PAGE_TIMERS,
   press,
   rootIn,
   SCROLLER,
@@ -63,8 +64,8 @@ let port = 0;
 let server: Bun.Subprocess | undefined;
 /** What the proxy saw, in order: "page <path>" for a page load, and "prompt answered". */
 const seen: string[] = [];
-/** The proxy holds the next prompt for 3 s before it passes it on. */
-let holdPrompt = false;
+/** The proxy holds the next prompt until this promise settles. */
+let held: Promise<void> | null = null;
 
 function freePort(): number {
   const probe = Bun.serve({
@@ -174,9 +175,10 @@ const proxy = Bun.serve({
       seen.push(`page ${url.pathname}`);
     const prompt = req.method === "POST" && url.pathname.endsWith("/prompt");
     const body = req.method === "GET" ? undefined : await req.arrayBuffer();
-    if (prompt && holdPrompt) {
-      holdPrompt = false;
-      await Bun.sleep(3_000);
+    if (prompt && held) {
+      const hold = held;
+      held = null;
+      await hold;
     }
     // As for tailscale serve's tailnet name, the server takes the proxy's
     // requests as its own.
@@ -393,7 +395,7 @@ async function loadOlder(): Promise<number> {
 const DOWN = `document.querySelector("#mode-line .down")?.textContent === "reconnecting…"`;
 const isDown = () => js<boolean>(DOWN);
 
-test("the overview stays across a restart behind a proxy that answers 502, and says the server is down only after 3 s", async () => {
+test("the overview stays across a restart behind a proxy that answers 502, and says the server is down only after a while", async () => {
   await load(`${origin}/`);
   await until(`document.querySelectorAll("#rows tr[data-key]").length >= 2`);
   await untilPageOpen("frame");
@@ -402,14 +404,14 @@ test("the overview stays across a restart behind a proxy that answers 502, and s
 
   // Chrome closes the stream at the first 502. The page opens a new one.
   await stopServer();
-  await Bun.sleep(1_000);
+  await Bun.sleep(PAGE_TIMERS.streamDown / 2);
   expect(await isDown()).toBe(false);
   await startServer();
   await untilPageOpen("frame");
   expect(await isDown()).toBe(false);
 
   await stopServer();
-  await Bun.sleep(3_500);
+  await Bun.sleep(PAGE_TIMERS.streamDown + 500);
   expect(await isDown()).toBe(true);
   await startServer();
   await until(`!(${DOWN})`);
@@ -587,12 +589,16 @@ test("the overview keeps an open palette with its typed words and its active ent
 
 test("a page waits for a send to end before it takes new code", async () => {
   await loadConversation(plainPage, 0);
-  holdPrompt = true;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  held = promise;
   seen.length = 0;
   await type("say slowly");
   await press("RET");
   const version = changeScript("conversation.ts");
   await restart();
+  // The page hears of the new code while the proxy holds its prompt.
+  await untilPageOpen("frame", true);
+  resolve();
   await waitFor(async () => (await codeVersion()) === version, "the new code");
   // The page loaded again only after the prompt's answer.
   const answered = seen.indexOf("prompt answered");
@@ -822,8 +828,8 @@ test("the streams of the pages before the frame name the frame's code and list n
     pages?.open.length ?? 0,
   );
   await js("for (const source of window.oldStreams) source.close()");
-  // A page waits 2 s without input before it reloads.
-  await Bun.sleep(3_000);
+  // A page waits for a pause without input before it reloads.
+  await Bun.sleep(PAGE_TIMERS.reloadPause + 1_000);
   expect(await js<boolean>("window.alive === true")).toBe(true);
 });
 

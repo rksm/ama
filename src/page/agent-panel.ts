@@ -79,6 +79,7 @@ import { addText, joinPrompts } from "./sent.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
 import { store } from "./store.ts";
+import { timerMs } from "./timers.ts";
 
 // OverType calls onRender after each redraw of its copy of the box's text,
 // but its types leave the option out.
@@ -478,7 +479,7 @@ export function postJson<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const sent = JSON.stringify({ id: crypto.randomUUID(), ...body });
-  const until = Date.now() + RESEND_MS;
+  const until = Date.now() + timerMs("resend", RESEND_MS);
   const again = () =>
     Date.now() < until && !signal?.aborted
       ? new Promise((resolve) => setTimeout(resolve, RESEND_EVERY_MS))

@@ -36,7 +36,7 @@ beforeAll(async () => {
   await startChrome(dir, server.url.origin);
   await load(server.url.href);
   await until("typeof window.register === 'function'");
-});
+}, 60_000);
 
 afterAll(async () => {
   await stopChrome();

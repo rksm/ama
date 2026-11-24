@@ -73,7 +73,7 @@ beforeAll(async () => {
   // stopChrome removes Chrome's folder.
   const dir = mkdtempSync(join(tmpdir(), "ama-agent-panel-"));
   await startChrome(dir, server.url.origin);
-});
+}, 60_000);
 
 afterAll(async () => {
   await stopChrome();

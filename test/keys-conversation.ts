@@ -26,7 +26,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type State, summaryKey } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -37,6 +37,7 @@ import {
   keysOf,
   load,
   openStreams,
+  PAGE_TIMERS,
   press,
   prevented,
   refreshes,
@@ -51,7 +52,12 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
+import {
+  fakeConfigProfile,
+  fakeSession,
+  WATCH_MS,
+  waitFor,
+} from "./fake-session.ts";
 
 const session = fakeSession("keys");
 /** The config folder of the agent's Claude. */
@@ -3030,18 +3036,29 @@ test("a click on a link leaves the keys with the page, so RET goes to the prompt
   })()`);
   const tabs = async () =>
     (
-      await cdp<{ targetInfos: { type: string }[] }>("Target.getTargets")
-    ).targetInfos.filter((t) => t.type === "page").length;
+      await cdp<{ targetInfos: { type: string; targetId: string }[] }>(
+        "Target.getTargets",
+      )
+    ).targetInfos
+      .filter((t) => t.type === "page")
+      .map((t) => t.targetId);
   const before = await tabs();
   const click = { x, y, button: "left", clickCount: 1 };
   await cdp("Input.dispatchMouseEvent", { ...click, type: "mousePressed" });
   await cdp("Input.dispatchMouseEvent", { ...click, type: "mouseReleased" });
-  await waitFor(async () => (await tabs()) > before, "the link's tab");
+  let opened: string[] = [];
+  await waitFor(async () => {
+    opened = (await tabs()).filter((id) => !before.includes(id));
+    return opened.length > 0;
+  }, "the link's tab");
   expect(await js<string>("document.activeElement.tagName")).toBe("BODY");
   await press("RET");
   expect(await isFocused("#dock textarea")).toBe(true);
   // The next checks start in the list.
   await press("ESC");
+  // Behind the link's tab, the page would draw about one frame a second.
+  for (const targetId of opened) await cdp("Target.closeTarget", { targetId });
+  await cdp("Page.bringToFront");
 });
 
 test("a code block's button shows on hover and copies the code", async () => {
@@ -3102,7 +3119,9 @@ test("new entries below show a marker while the page does not follow the bottom,
   await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
   await press("C-x h");
   await press("C-w");
-  await type("work 10000");
+  // A turn that holds until the check makes the file in the agent's folder.
+  const release = join("/tmp", `ama-hold-${session.name}`);
+  await type(`hold ${basename(release)}`);
   await press("C-c C-c");
   await waitFor(
     () =>
@@ -3129,11 +3148,15 @@ test("new entries below show a marker while the page does not follow the bottom,
   );
   await nextFrames();
   expect(await atBottom()).toBe(true);
-  await waitFor(
-    async () => (await queued()).length === 0,
-    "the agent with the queued prompt",
-    15_000,
-  );
+  writeFileSync(release, "");
+  try {
+    await waitFor(
+      async () => (await queued()).length === 0,
+      "the agent with the queued prompt",
+    );
+  } finally {
+    rmSync(release, { force: true });
+  }
   // A scroll that the browser makes by itself, as when the page shrank for
   // a moment, stops nothing: the next entry brings the page down again.
   await waitFor(atBottom, "the bottom", 5_000);
@@ -3439,8 +3462,8 @@ test("when the store only hides a worker, its conversation stays and says so, an
     await session.ama(["agent", "close", worker]);
     closed = true;
     // The store never lists a hidden worker, not even as closed. The server's
-    // watch reads the record every 500 ms.
-    await Bun.sleep(2_000);
+    // watch reads the record every WATCH_MS.
+    await Bun.sleep(5 * Number(WATCH_MS));
     await js("window.sameBuffer = document.querySelector('.buffer')");
     expect(await setSubAgents(true)).toBe(true);
     await until(
@@ -3486,13 +3509,14 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
   );
   try {
     // The page opens without the focus, as a tab behind another window
-    // after a live reload: it marks nothing, also after 3 s.
+    // after a live reload: it marks nothing, also after its look for the
+    // focus ended.
     await cdp("Page.navigate", { url: new URL("/not-a-page", base).href });
     await endTurn();
     await load(ompPage);
-    await Bun.sleep(3_500);
+    await Bun.sleep(PAGE_TIMERS.openFocus + 500);
     expect(await unread()).toBe(true);
-    // After 3 s, a focus without an event marks nothing, and a key marks.
+    // After that, a focus without an event marks nothing, and a key marks.
     await focus(true);
     await Bun.sleep(500);
     expect(await unread()).toBe(true);
@@ -3503,7 +3527,7 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
     await focus(false);
     await endTurn();
     await load(ompPage);
-    await Bun.sleep(1_000);
+    await Bun.sleep(PAGE_TIMERS.openFocus / 4);
     expect(await unread()).toBe(true);
     await focus(true);
     await waitFor(async () => (await unread()) === false, "read at the focus");

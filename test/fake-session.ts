@@ -5,7 +5,8 @@
 // The session is ama-test-<pid>-<n>, and its state and runtime folders sit
 // in the session's temp dir, so a check never sees Robert's agents. The
 // dashboard's machine client runs ama with the server's environment, so
-// start() points AMA_STATE_DIR and AMA_RUNTIME_DIR of this process there.
+// start() points AMA_STATE_DIR and AMA_RUNTIME_DIR of this process there,
+// and sets AMA_WATCH_MS.
 // stop() kills the unit of each agent in the session's folder by its name:
 // the agents that the check started, and those that its dashboard started.
 
@@ -42,6 +43,9 @@ export async function waitFor(
   }
   throw new Error(`timed out waiting for ${what}`);
 }
+
+/** How often the watch of a check's session looks at its folder (src/runner/watch.ts), instead of every 500 ms. */
+export const WATCH_MS = "100";
 
 /** Counts the sessions of this process, so each one has its own name. */
 let sessions = 0;
@@ -91,6 +95,7 @@ export function fakeSession(recipe: string) {
   const env = {
     AMA_STATE_DIR: join(dir, "ama-state"),
     AMA_RUNTIME_DIR: join(dir, "ama-run"),
+    AMA_WATCH_MS: WATCH_MS,
   };
   const paths = sessionPaths(name, env);
 

@@ -8,7 +8,6 @@ This file is the record of the change that made the app run agents itself, witho
 * What is still open
 
 - E5, last box :: Robert names a machine for a test of a logout and of a NixOS switch while an agent runs.
-- S5.3, last box :: Robert reads the new Pi questionnaire in =S5.3/= and says whether it goes into =/etc/nixos=. Until then, Pi's choice questions do not work for a runner's agent.
 - S7.9, fourth box :: Robert says whether the use since the move from Herdr counts as the day of real use with each harness.
 - S7.12, last two boxes :: tuxedo and the Intel Mac still need their switch, and tuxedo its own hook files removed, once each is online.
 - S8.1 :: Nobody tested a logout or a reboot of a Mac with a running agent. The Intel Mac gets no ~ama~, since the package builds for Apple silicon only.
@@ -566,13 +565,13 @@ This phase runs with the fake harness, so it needs no adapter.
 - [X] The package's Pi extension with the rewind command, loaded with ~-e~, and ~rewind~ through it.
 - [X] ~switch~ through the runner's restart of the harness.
 
-*** DOING S5.3 The questionnaire outside this repo [1/2]
+*** DONE S5.3 The questionnaire outside this repo [2/2]
 - Needs: E7
-- Who: Claude worker cl-s53, 2026-11-18
-- Result: 9d71973. The new questionnaire is =docs/runtime/S5.3/questionnaire.ts.txt=, with its diff and a note next to it. It asks through ~select~ and ~input~ when Pi has no terminal, and behaves as before in the terminal. It ran on a copy in the terminal, in RPC mode, and through the runner. Robert has not seen the diff yet, and nothing is installed.
+- Who: Claude worker cl-s53, 2026-11-18; Claude worker pi-questionnaire-1, 2026-11-24
+- Result: 9d71973, a33a641. The new questionnaire is =docs/runtime/S5.3/questionnaire.ts.txt=, with its diff and a note next to it. It asks through ~select~ and ~input~ when Pi has no terminal, and behaves as before in the terminal. It ran on a copy in the terminal, in RPC mode, and through the runner. On 2026-11-24 the same checks passed on Pi 1.6.0, whose example is the same file as 1.5.2's, so the diff and the fixture stay. =docs/runtime/S5.3/pi.nix.diff= is the change to =/etc/nixos/shared/home/pi.nix=, and =S5.3.org= says how to install it. Robert has not seen the diff yet, and nothing is installed.
 - Features: F40
 - [X] A questionnaire extension that asks through ~select~ and ~input~ when Pi has no terminal. It lives in =docs/runtime/S5.3/= until Robert puts it into =/etc/nixos/shared/home/=.
-- [ ] Show Robert the diff. Deploy only after he confirms.
+- [X] Show Robert the diff. Deploy only after he confirms. Robert said to install it on 2026-11-24: =/etc/nixos= 55260b6 takes it from =shared/home/pi-extensions/questionnaire.ts=, and storm is switched. agent-1, tuxedo, and airy get it with their next switch.
 
 *** DONE S5.4 Fixtures and the live pass [3/3]
 - Needs: S5.2, S5.3
@@ -883,7 +882,7 @@ The dashboard took over Herdr's data model and put the runners' records into it.
 - ~herdr-dashboard~ keeps changing :: The cherry-picks ended at fda2d8a on 2026-11-19, and the two projects no longer share their backend code. A later feature of ~herdr-dashboard~ gets ported by hand.
 - The protocols change :: An SDK update or a Codex release can change a message. The adapters' fixtures and the matrix's version table catch it, as the screen fixtures do today. A message changes less often than a screen.
 - Codex's experimental API :: The question tool needs it, and OpenAI can change it without notice. The adapter uses nothing else from it.
-- Pi's limits :: Pi's own questionnaire needs the terminal until S5.3 changes it. Pi tells the client nothing when a dialog goes away, so a request can stay on the page a moment too long.
+- Pi's limits :: Pi's own questionnaire needed the terminal until S5.3 changed it, which storm has since 2026-11-24. Pi tells the client nothing when a dialog goes away, so a request can stay on the page a moment too long.
 - A long-lived runner and the Nix store :: A garbage collection cannot remove a running runner's code: Nix counts a running executable as a root (E5). A harness that runs scripts through an interpreter, as Pi does, has no such root. Nobody checked whether that hurts.
 - One conversation, two writers :: The runner refuses a conversation that another open agent holds, but two starts in the same instant can both pass that check. Nothing stops a terminal from continuing a conversation that a runner holds. The hand-off closes the agent first.
 - The checks need a unit :: The smoke check and the browser checks start fake agents as systemd units on Linux and as launchd jobs on macOS (S8.1). ~just live~ runs on Linux only.

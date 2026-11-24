@@ -16,10 +16,11 @@ import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
 import { killUnit } from "../src/runner/units.ts";
+import { WATCH_MS } from "./fake-session.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
-/** How long the watch may take to see that a runner died: it checks every 30 s. */
-const DEATH_MS = 40_000;
+/** How often the watch checks that the runners live, here (src/runner/watch.ts). */
+const LIVES_MS = 2_000;
 
 const root = await mkdtemp(join(tmpdir(), "ama-smoke-"));
 const folder = join(root, "folder");
@@ -30,6 +31,8 @@ const machine = [
   `HOME=${root}`,
   `AMA_STATE_DIR=${join(root, "state")}`,
   `AMA_RUNTIME_DIR=${join(root, "run")}`,
+  `AMA_LIVES_MS=${LIVES_MS}`,
+  `AMA_WATCH_MS=${WATCH_MS}`,
 ];
 // The caller's own agent variables would make a parent or pick a session.
 const callerEnv = Object.fromEntries(
@@ -207,7 +210,7 @@ test("fake agents run as units, and the watch follows them", async () => {
   const died = await until(
     agentLine("a1", (a) => a.closed?.reason === "the runner died"),
     0,
-    DEATH_MS,
+    LIVES_MS + 10_000,
   );
   const diedAt = Date.now();
   expect(await readRecord(agentDir(paths, "a1"))).toMatchObject({
@@ -229,7 +232,7 @@ test("fake agents run as units, and the watch follows them", async () => {
     open.at,
   );
   // Past the watch's next check whether the runners live.
-  await Bun.sleep(Math.max(0, diedAt + 31_000 - Date.now()));
+  await Bun.sleep(Math.max(0, diedAt + LIVES_MS + 1_000 - Date.now()));
   const later = lines.slice(after.at + 1).filter(agentLine("a1", () => true));
   expect(later.filter((line) => line.agent.closed)).toEqual([]);
   await ama(["agent", "prompt", "a1", "hello"]);

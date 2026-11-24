@@ -767,6 +767,10 @@ async function startAma(args: string[], dir: string, ms: number) {
     },
     stdout: "pipe",
     stderr: "pipe",
+    // In a process group of its own, which the check ends with the commands
+    // that a server started: they outlive a server that fails at its start,
+    // and Bun writes its cache into HOME as they end.
+    detached: true,
   });
   const code = await Promise.race([
     proc.exited,
@@ -824,7 +828,11 @@ test("a bare ama starts no server, and a second server fails on a taken port", a
     expect(state.status).toBe(200);
   } finally {
     for (const proc of started) {
-      proc.kill();
+      try {
+        process.kill(-proc.pid, "SIGKILL");
+      } catch {
+        // The group ended.
+      }
       await proc.exited;
     }
     await rm(dir, { recursive: true, force: true });

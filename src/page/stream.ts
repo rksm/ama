@@ -16,6 +16,7 @@
 import type { PageCode } from "../server/page-streams.ts";
 import { evaluate } from "./eval.ts";
 import { runningScript, takeCode } from "./reload.ts";
+import { timerMs } from "./timers.ts";
 
 const DOWN_MS = 3_000;
 /** The page's ID for ama live eval, which each of its streams names until the page loads again. */
@@ -71,7 +72,10 @@ export function openStream(
       void evaluate((event as MessageEvent<string>).data, on.live);
     });
     opened.onerror = () => {
-      down ??= setTimeout(() => on.state(false), DOWN_MS);
+      down ??= setTimeout(
+        () => on.state(false),
+        timerMs("streamDown", DOWN_MS),
+      );
       if (opened.readyState === EventSource.CLOSED && !closed)
         setTimeout(open, REOPEN_MS);
     };
