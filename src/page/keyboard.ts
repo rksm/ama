@@ -2378,10 +2378,9 @@ document.addEventListener("keydown", (e) => {
       search.blur();
       return;
     }
-    // C-c copies selected text, and C-x cuts it in a text field. Only
-    // without a selection do they start C-c C-c and C-x h.
+    // C-c copies selected text. Only without a selection does it start
+    // C-c C-c. C-x is always a prefix, as in Emacs: C-w kills the text.
     if (name === "C-c" && hasSelectedText()) return;
-    const field = isTextField(document.activeElement);
     // With an active mark, C-g drops the region first, as in Emacs, also
     // where the panel binds it to edit.
     if (markActive() && quits(name)) {
@@ -2389,8 +2388,6 @@ document.addEventListener("keydown", (e) => {
       sharedCommands.cancel(false);
       return;
     }
-    // With an active mark, C-x starts C-x C-x.
-    if (name === "C-x" && field && hasSelectedText() && !markActive()) return;
     // A focused button, link, or checkbox, in the list or the panel, keeps
     // these keys, so the keyboard can still press it and move on from it.
     // A text field is no such control: in the panel, RET sends. Neither

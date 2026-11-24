@@ -1396,13 +1396,12 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   );
   expect(await lineMoves()).toEqual([7, 10, 7, 2, 0, 14]);
   await js("Selection.prototype.modify = window.modify");
-  // With selected text, C-x stays with the browser. Only Linux cuts with it.
+  // C-x stays a prefix with selected text, and cuts nothing. C-w kills it.
   await press("C-x h");
-  expect(await prevented("C-x")).toBe(false);
-  if (process.platform === "darwin") {
-    expect(await value()).toBe("abcd\nab\nabcdef");
-    await press("C-d");
-  }
+  expect(await prevented("C-x")).toBe(true);
+  await press("h");
+  expect(await value()).toBe("abcd\nab\nabcdef");
+  await press("C-w");
   expect(await value()).toBe("");
   // M-@ selects to the end of the word, M-l the line with its line break,
   // and M-h the paragraph, from a blank line the next one. Pressed again,
