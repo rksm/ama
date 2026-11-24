@@ -25,7 +25,7 @@ Robert's real agents run in his `ama` sessions on storm and agent-1, and his `al
 - A live check with a real harness runs in a scratch folder, with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `PI_CODING_AGENT_DIR` set to copies of the configs, and only when your task asks for one. Claude saves a model switch as its default for new sessions, and a fork, a resume, an edit, or a rewind writes conversations into the config folder.
 - Stop only what you started. Keep the PID or the unit name of everything you start, and stop exactly those. Never use `pkill -f` or a name pattern: other agents' runs use the same names.
 - Use absolute paths in every `rm`, and remove the scratch folders that you made.
-- Run each check once, not in a loop and not side by side with another check. The disk of storm ran full on 2026-11-18 from repeated browser checks.
+- Run each check once, not in a loop. The disk of storm ran full on 2026-11-18 from repeated browser checks. Checks may run side by side: each uses a session, folders, ports, units, and a Chrome profile of its own, and `just install` waits for its turn on a lock.
 - Use agent-1 or another remote machine only when Robert says so.
 - Tests and checks give the dashboard stand-ins in `startDashboard`'s options, so that nothing runs on Robert's desktop or reaches a model:
   - `askProgram`: to answer an agent's models and commands, the server runs the agent's program (`claude`, `codex app-server`, or `pi --mode rpc`) on its machine, without a prompt (`src/server/programs.ts`), only when Robert opens the model switch or a prompt box gets the focus. `listSessions` stands in the same way for the list of a Codex agent's conversations (`src/server/sessions.ts`).
@@ -63,6 +63,7 @@ Your rules:
 Run all commands in the nix dev shell. Direnv loads it, or prefix a command with `nix develop -c`. The shell provides bun, just, `tsc` (TypeScript 7), and biome. `claude`, `codex`, `pi`, and `ssh` come from the system on purpose, so that they match Robert's logins and his SSH config. `google-chrome` for `just keys` comes from the system too, since it is large.
 
 - Run `just check` (types, lint, formatting) and `just test` before each commit.
+- Run `just checks` to run all the checks below side by side, with `just check` and `just test`. It prints each one's result and time, and keeps the log of each that failed.
 - Run `just units` after changes to the machine commands or the runner's units (`src/runner/`). It runs `ama agent` and `ama workspace` with real units and the fake harness: systemd user units on Linux, and launchd jobs on macOS.
 - Run `just smoke-machine` after changes to the machine layer: the runner, the record, the watch, or the machine client. It prompts, answers, kills, resumes, and watches fake agents as real units, through a stand-in for SSH.
 - Run `just dashboard-units` after changes to how the server reads and drives a machine (`src/server/machine.ts`, `records.ts`, `requests.ts`, `resume.ts`, `workspaces.ts`, `reboot.ts`). It runs a dashboard on a session of fake agents as real units.

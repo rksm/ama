@@ -63,6 +63,25 @@ check: install
     tsc --noEmit
     biome check --error-on-warnings .
 
+# Each check's output goes to a log, which stays when the check fails.
+# Run all the checks side by side, and print each one's result and time.
+checks: install
+    #!/usr/bin/env bash
+    logs=$(mktemp -d "${TMPDIR:-/tmp}/ama-checks-XXXXXX")
+    for check in check test keys smoke units smoke-machine dashboard-units live; do
+      (
+        start=$SECONDS
+        if just "$check" >"$logs/$check.log" 2>&1; then
+          echo "ok    $check ($((SECONDS - start)) s)"
+          rm "$logs/$check.log"
+        else
+          echo "FAIL  $check ($((SECONDS - start)) s): $logs/$check.log"
+        fi
+      ) &
+    done
+    wait
+    rmdir "$logs" 2>/dev/null || { echo "Some checks failed."; exit 1; }
+
 # Fix formatting and the lint findings that biome can fix safely.
 fmt:
     biome check --write .
