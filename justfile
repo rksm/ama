@@ -91,6 +91,11 @@ fmt:
 build: install
     bun build src/main.ts --compile --production --outfile dist/ama
 
+# Update the harnesses (llm-agents) and the Claude Agent SDK, check them, and
+# put them live and into main (AGENTS.md, "Updating the harnesses").
+update-harnesses:
+    nix develop -c nix/update-harnesses.sh
+
 # Deploy the pushed main to this machine or the named NixOS hosts, after Robert says so.
 deploy *hosts: install
     nix/deploy.sh {{ hosts }}

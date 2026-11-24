@@ -86,6 +86,14 @@ Tools belong in `flake.nix`. `package.json` holds only libraries and type packag
 - Its section "Versions last checked" names the version of each harness that the parsers match. After you check features against a newer version, update that harness's version and date.
 - Before you work on a harness's features, compare its installed version (`claude --version`, `codex --version`, `pi --version`, `grok --version`) with the table. When the installed version is newer, or the table's date is more than a month old, tell Robert and offer to recheck that harness's rows.
 
+### Updating the harnesses
+
+This flake's input `llm-agents` (numtide's `llm-agents.nix`) pins the versions of the harnesses that the runners start: Claude Code, Codex, Pi, and Antigravity. Robert's NixOS configs, in `/etc/nixos` and `/etc/nixos/macos`, follow it, so every machine runs the versions that passed here. The Claude Agent SDK in `package.json` is the release whose `claudeCodeVersion` names that Claude Code.
+
+- `just update-harnesses` (`nix/update-harnesses.sh`) moves `llm-agents` to its newest commit whose packages numtide's cache holds for `x86_64-linux` and `aarch64-darwin`, and the SDK to the release of that Claude Code. In a worktree of its own, `<repo>.update-harnesses`, it commits the update and runs the gate: `just check`, `just test`, and `nix build`, and also `just checks` when `live` holds work that `main` lacks. Then it applies the update and merges `live` into `main`. Robert's `just update-ai` in `/etc/nixos` runs it first.
+- When the gate fails, the worktree stays. Fix the code there as this file asks, commit, and run `just update-harnesses` again, which goes on in that worktree. The recipe, and an agent that fixes its gate, apply and merge without asking.
+- Keep `llm-agents` free of a `follows` of `nixpkgs`: only then is each package the one that numtide's cache holds, and no machine builds a harness itself.
+
 ## Layout
 
 - `src/main.ts`: the entry point. `ama serve` reads the server flags and their environment variables and starts the server, which fails on a port that another process holds. A bare `ama` starts nothing and exits with 2. Flags without a command still start the server, as the service units from before `ama serve` do. The commands `agents`, `refresh`, `closed`, and `label` run the CLI in `src/cli.ts`.
