@@ -1068,6 +1068,7 @@ A meta agent is an agent with three things: a worktree of the app's repo, the pr
 
 - The action "Start meta agent" makes a worktree at the live branch's head and starts an agent in it with the profile ~meta~. =config.yaml= names the app's repo and the profile, which can be any harness.
 - =AGENTS.md='s section "Changing the running app" holds a meta agent's rules, and every harness reads it. It has a meta agent read the app's skill ~live~ through ~ama skill live~: the components, the live commands, the gate, and the tests. Other agents in the repo then need not read those, and the text matches the code that runs live. It also has a meta agent list the other meta agents at its start, with ~ama agents --show all --label meta~.
+- When a meta agent closes on request, the server removes its worktree and its branch ~meta-<id>~, if the worktree holds no changes and the branch ~live~ holds each of its commits. Otherwise both stay. A meta agent that closed in another way, such as by a restart of the machine, keeps them, since its resume needs the folder (=src/server/meta.ts=).
 - A meta agent may run a NixOS switch on storm by itself when its change needs one. The switch builds the package from the pushed ~main~, so the meta agent merges first, also by itself. ~just deploy~ commits =flake.lock= in =/etc/nixos= and does not push it.
 
 Several meta agents work side by side. The apply's lock puts their commits in an order, and each apply rebases onto the commit before.
