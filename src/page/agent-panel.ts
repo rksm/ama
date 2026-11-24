@@ -642,10 +642,11 @@ export interface AgentPanel {
    */
   searchPrompts(): void;
   /**
-   * Steps through the prompts that searchPrompts lists, as a shell's ↑ and
-   * ↓ do: 1 to the one sent before, at the box's start, and -1 to the one
-   * sent after, at its end, and from the newest to the box's text before
-   * the first step. Returns PASS elsewhere, so the key moves the cursor.
+   * Steps through the prompts of the agent's conversation that the page
+   * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
+   * start, and -1 to the one sent after, at its end, and from the newest to
+   * the box's text before the first step. Returns PASS elsewhere, so the
+   * key moves the cursor.
    */
   stepSentPrompts(step: 1 | -1): typeof PASS | undefined;
   /**
@@ -1250,6 +1251,8 @@ export function createAgentPanel(options: {
     `${padding}px ${(touch ? 56 : 34) + (touch ? 48 : 26) * (stop ? 2 : 1)}px ${padding}px ${padding + 2}px`;
   /** The newest page of the agent's conversation, on the overview, which loads none of its own. */
   let pageEntries: readonly Entry[] = [];
+  /** The entries of the agent's conversation that the panel knows. */
+  const conversationEntries = () => options.entries?.() ?? pageEntries;
   /** The load of that page. Another agent's ends it, so stepping with M-n leaves no reads behind. */
   let pageLoad = new AbortController();
   /** While the box takes a draft that another panel stored, which it does not store again. */
@@ -1271,7 +1274,7 @@ export function createAgentPanel(options: {
       showAttachments(value);
     },
     agent: () => agent,
-    entries: () => options.entries?.() ?? pageEntries,
+    entries: conversationEntries,
     completion: options.completion,
     // The lines of prompt-min-height, or the two buttons on top of each
     // other, 6 px from the box's edges and 4 px apart (style.css).
@@ -1993,7 +1996,15 @@ export function createAgentPanel(options: {
     );
     let history: PromptHistory;
     try {
-      history = await readPrompts(agent, all);
+      const url = agentUrl(
+        agent.machine,
+        agent.pane,
+        all ? "prompts?all" : "prompts",
+      );
+      const res = await fetch(url);
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+      history = reply;
     } catch (err) {
       const why = errorMessage(err);
       return echo(`Reading the prompts failed: ${why}`);
@@ -2024,23 +2035,11 @@ export function createAgentPanel(options: {
     );
   }
 
-  async function readPrompts(
-    { machine, pane }: { machine: string; pane: string },
-    all: boolean,
-  ): Promise<PromptHistory> {
-    const res = await fetch(
-      agentUrl(machine, pane, all ? "prompts?all" : "prompts"),
-    );
-    const reply = await res.json();
-    if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
-    return reply;
-  }
-
   /**
-   * The walk of ↑ and ↓ through the prompts sent before (stepSentPrompts):
-   * its agent, the prompts, newest first, the one that the box shows, or -1
-   * for the draft, the box's text when the walk began. A send, the walk's
-   * way back to the draft, and another agent end it.
+   * The walk of ↑ and ↓ through the prompts of the agent's conversation
+   * (stepSentPrompts): its agent, the prompts, newest first, the one that
+   * the box shows, or -1 for the draft, the box's text when the walk began.
+   * A send, the walk's way back to the draft, and another agent end it.
    */
   let walk: {
     key: string;
@@ -2048,27 +2047,27 @@ export function createAgentPanel(options: {
     at: number;
     draft: string;
   } | null = null;
-  /** The prompts of a new walk are on their way. */
-  let walkLoading = false;
 
-  async function stepSentPrompts(step: 1 | -1): Promise<void> {
+  function stepSentPrompts(step: 1 | -1): void {
     const key = agentKey();
     if (walk?.key !== key) {
-      if (!agent || walkLoading) return;
-      const draft = promptBox.value;
-      walkLoading = true;
-      try {
-        const { prompts } = await readPrompts(agent, false);
-        walk = { key, prompts: prompts.map((p) => p.text), at: -1, draft };
-      } catch (err) {
-        return echo(`Reading the prompts failed: ${errorMessage(err)}`);
-      } finally {
-        walkLoading = false;
-      }
-      if (agentKey() !== key) return;
+      // The prompts that the page loaded, each text once, at its newest.
+      const prompts = conversationEntries()
+        .flatMap((e) => (e.kind === "prompt" ? [e] : []))
+        .sort((a, b) => b.at - a.at || b.n - a.n)
+        .map((e) => e.text);
+      walk = {
+        key,
+        prompts: [...new Set(prompts)],
+        at: -1,
+        draft: promptBox.value,
+      };
     }
     const at = walk.at + step;
-    if (at >= walk.prompts.length) return echo("No older prompt");
+    if (at >= walk.prompts.length) {
+      echo("No older prompt");
+      return;
+    }
     walk.at = at;
     replaceText(walk.prompts[at] ?? walk.draft);
     if (at < 0) walk = null;
@@ -2376,7 +2375,7 @@ export function createAgentPanel(options: {
         (step === -1 && walk?.key !== agentKey())
       )
         return PASS;
-      void stepSentPrompts(step);
+      stepSentPrompts(step);
       return undefined;
     },
     insertSnippet: () => void text.insertSnippet(),

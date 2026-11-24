@@ -3706,7 +3706,7 @@ test("l labels the agent in the palette, and the mode line shows its labels", as
   await until(`document.getElementById("labels").textContent === ""`);
 });
 
-test("M-r lists the prompts of the agent's folder, M-r again those of all folders, RET puts one in the box, and ↑ and ↓ step through them", async () => {
+test("M-r lists the prompts of the agent's folder, M-r again those of all folders, RET puts one in the box, and ↑ and ↓ step through the conversation's prompts", async () => {
   // The agent's folder is the test's own, so no prompt of Robert's is in it.
   const folder = join(session.dir, "project");
   mkdirSync(join(folder, "sub"), { recursive: true });
@@ -3819,40 +3819,34 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   await js(`document.execCommand("undo")`);
   expect(await prompt()).toBe("draft");
 
-  // ↑ at the box's start steps back through the same prompts, ↓ at its
-  // end forward, and past the newest the draft comes back. Elsewhere in
-  // the box, the keys only move the cursor.
+  // ↑ at the box's start steps back through the conversation's prompts,
+  // not those of the folder that M-r lists, ↓ at its end forward, and past
+  // the newest the draft comes back. Elsewhere in the box, the keys only
+  // move the cursor.
   const cursorAt = (at: "start" | "end") =>
     js(
       `{ const b = document.querySelector("${box}"); const at = ${at === "start" ? 0 : "b.value.length"}; b.setSelectionRange(at, at) }`,
     );
-  const shows = (text: string) =>
-    waitFor(async () => (await prompt()) === text, text, 30_000);
   await cursorAt("end");
   await press("<down>");
   expect(await prompt()).toBe("draft");
   await cursorAt("start");
   await press("<up>");
-  await shows("Second prompt");
+  expect(await prompt()).toBe("Second prompt");
   // Its cursor is at the end, so ↑ moves it first.
   await press("<up>");
   expect(await prompt()).toBe("Second prompt");
   await cursorAt("start");
   await press("<up>");
-  await shows("In a subfolder");
-  await cursorAt("start");
-  await press("<up>");
-  await shows(`First prompt ${marker}`);
+  expect(await prompt()).toBe(`First prompt ${marker}`);
   await cursorAt("start");
   await press("<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
   await cursorAt("end");
   await press("<down>");
-  await shows("In a subfolder");
+  expect(await prompt()).toBe("Second prompt");
   await press("<down>");
-  await shows("Second prompt");
-  await press("<down>");
-  await shows("draft");
+  expect(await prompt()).toBe("draft");
   // The walk ended, so ↓ starts none.
   await press("<down>");
   expect(await prompt()).toBe("draft");

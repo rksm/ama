@@ -340,8 +340,8 @@ export const SEARCH_PROMPTS = {
 } as const;
 
 /**
- * Steps through the same prompts in the prompt box, as a shell's ↑ and ↓
- * do: ↑ at the box's start puts the prompt sent before in place of the
+ * Steps through the prompts of the agent's conversation in the prompt box,
+ * as a shell's ↑ and ↓ do: ↑ at the box's start puts the prompt sent before in place of the
  * box's text, and ↓ at its end the one sent after, and at last the text
  * that the box held before the first ↑. Elsewhere in the box, the keys
  * move the cursor. The panel of the overview and of the conversation page
