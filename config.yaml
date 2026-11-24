@@ -44,7 +44,8 @@ conversation:
   block-viewer: desktop
   # Whether the prompt box takes the focus when a conversation opens: true
   # or false. With false, the conversation's blocks have the keys, and RET
-  # or s-n goes to the box. A touch screen never focuses the box.
+  # or s-n goes to the box. The page of an agent that the overview just
+  # started focuses the box either way. A touch screen never focuses it.
   focus-prompt: true
 
 # The AI summaries, which a Refresh asks for. Each Codex call reads these

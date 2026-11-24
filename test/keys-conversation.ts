@@ -969,6 +969,20 @@ test("with config.yaml's conversation.focus-prompt false, the conversation opens
     await press("s-n");
     expect(await isFocused("#dock textarea")).toBe(true);
     await press("ESC");
+    // The page of an agent that the overview just started (openStarted in
+    // main.ts) gives the box the focus anyway, and drops the hash.
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await cdp("Page.navigate", { url: `${page}#started` });
+    await waitFor(async () => (await blocks()).length >= 6, "the blocks");
+    await waitFor(
+      () => js<boolean>(`!document.getElementById("dock").hidden`),
+      "the panel",
+    );
+    await nextFrames();
+    expect(await isFocused("#dock textarea")).toBe(true);
+    expect(await js<string>("location.hash")).toBe("");
+    await press("ESC");
   } finally {
     await Bun.write(file, saved);
   }
