@@ -26,7 +26,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type State, summaryKey } from "../src/server/state.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -3119,7 +3119,9 @@ test("new entries below show a marker while the page does not follow the bottom,
   await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
   await press("C-x h");
   await press("C-w");
-  await type("work 10000");
+  // A turn that holds until the check makes the file in the agent's folder.
+  const release = join("/tmp", `ama-hold-${session.name}`);
+  await type(`hold ${basename(release)}`);
   await press("C-c C-c");
   await waitFor(
     () =>
@@ -3146,11 +3148,15 @@ test("new entries below show a marker while the page does not follow the bottom,
   );
   await nextFrames();
   expect(await atBottom()).toBe(true);
-  await waitFor(
-    async () => (await queued()).length === 0,
-    "the agent with the queued prompt",
-    15_000,
-  );
+  writeFileSync(release, "");
+  try {
+    await waitFor(
+      async () => (await queued()).length === 0,
+      "the agent with the queued prompt",
+    );
+  } finally {
+    rmSync(release, { force: true });
+  }
   // A scroll that the browser makes by itself, as when the page shrank for
   // a moment, stops nothing: the next entry brings the page down again.
   await waitFor(atBottom, "the bottom", 5_000);
