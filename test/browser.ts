@@ -32,6 +32,7 @@ export function startTestDashboard(
     stateDir: join(session.dir, "state"),
     // The defaults, unless a check writes this file.
     configFile: join(session.dir, "config.yaml"),
+    pollMs: 100,
     // A stand-in, so that no check opens Robert's editor.
     editor: "sed -i s/draft/edited/",
     // A stand-in, so that no check opens a browser. It writes down each URL.

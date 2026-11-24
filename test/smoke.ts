@@ -94,6 +94,7 @@ beforeAll(async () => {
     concurrency: 2,
     stateDir: STATE_DIR,
     configFile: CONFIG_FILE,
+    pollMs: 100,
   });
   const response = await fetch(new URL("api/events", dashboard.url), {
     signal: sse.signal,
