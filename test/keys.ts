@@ -436,6 +436,30 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await isOpen("palette")).toBe(false);
 });
 
+test("the palette marks what the typed words match in each entry, and RET still runs the active one", async () => {
+  await press("M-x");
+  await type("group by status");
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll('#palette-list li[aria-selected="true"] .label mark')].map((m) => m.textContent)`,
+    ),
+  ).toEqual(["Group", "by", "status"]);
+  // Every entry shows the words it matches, and the list has no sections.
+  expect(
+    await js<boolean>(
+      `[...document.querySelectorAll("#palette-list li")].every((li) => li.querySelector("mark"))`,
+    ),
+  ).toBe(true);
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#palette-list .section").length`,
+    ),
+  ).toBe(0);
+  await press("RET");
+  expect(await isOpen("palette")).toBe(false);
+  await until(`location.search.includes("group=status")`);
+});
+
 test("s-R opens the last list of M-x or M-j again with its typed words and entry, and C-u s-R picks one of them", async () => {
   const labels = () =>
     js<string[]>(

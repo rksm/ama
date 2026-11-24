@@ -1842,12 +1842,42 @@ export function keepSelection(
 // ---------------------------------------------------------------------------
 // The palette
 
+/** The words of the palette's typed text, in lower case. */
+const typedWords = (typed: string) =>
+  typed.toLowerCase().split(/\s+/).filter(Boolean);
+
 /** Whether a palette entry stays for the typed text: it contains every typed word, ignoring case. */
 export function matchesWords(entry: string, typed: string): boolean {
   const text = entry.toLowerCase();
-  return typed
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((word) => text.includes(word));
+  return typedWords(typed).every((word) => text.includes(word));
+}
+
+/**
+ * `text` cut into runs, each with whether it is part of a typed word, so
+ * that the palette marks what matches, as Helm does. Every place of every
+ * word counts, ignoring case.
+ */
+export function matchRuns(
+  text: string,
+  typed: string,
+): { text: string; match: boolean }[] {
+  const lower = text.toLowerCase();
+  const hit: boolean[] = new Array(text.length).fill(false);
+  // A character whose lower case has another length would shift the places.
+  if (lower.length === text.length)
+    for (const word of typedWords(typed))
+      for (
+        let at = lower.indexOf(word);
+        at >= 0;
+        at = lower.indexOf(word, at + 1)
+      )
+        hit.fill(true, at, at + word.length);
+  const runs: { text: string; match: boolean }[] = [];
+  let start = 0;
+  for (let i = 1; i <= text.length; i++)
+    if (i === text.length || hit[i] !== hit[start]) {
+      runs.push({ text: text.slice(start, i), match: hit[start] ?? false });
+      start = i;
+    }
+  return runs;
 }
