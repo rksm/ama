@@ -87,9 +87,8 @@ cd "$dir"
 [ -z "$(git status --porcelain)" ] ||
   { echo "Commit or drop the changes in $dir, then run just update-harnesses again."; exit 1; }
 
-# The gate. The other checks run the fake harness, which a version cannot change.
-# lessismore: no check runs a real harness yet. Revisit with the live checks
-# of the harnesses.
+# The gate. The live checks run the real harnesses at the new versions. The
+# other checks run the fake harness, which a version cannot change.
 fail() {
   echo "$1 failed in $dir. Read AGENTS.md and 'ama skill live' there, fix it in"
   echo "that worktree, commit, and run just update-harnesses again."
@@ -98,6 +97,7 @@ fail() {
 just check || fail "just check"
 just test || fail "just test"
 nix build --no-link .#default || fail "nix build"
+just live-harnesses || fail "just live-harnesses"
 
 # The merge carries all of live. Work of others on it that main lacks needs
 # every check first (AGENTS.md).
