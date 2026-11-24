@@ -1922,6 +1922,15 @@ a.work:focus-visible {
     width: 27ch;
     min-width: 27ch;
   }
+  /* The work takes a fixed share of the table, and the next step the rest.
+     Without it, the table shares the room out by each column's longest
+     line, so one long next step, question, or error anywhere on the page
+     squeezed every agent's work to its longest word. */
+  @container (width > 1050px) {
+    :is(#agents, #closed) td.work {
+      width: 27%;
+    }
+  }
   /* Where the agents are cards, the top lines take too much of the screen to stick. */
   @container (max-width: 1050px) {
     .top {

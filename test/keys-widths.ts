@@ -8,8 +8,9 @@
 // page at widths from 360 to 1920 px, and asserts that the page is no wider
 // than its window. A second agent in the workspace makes the overview show
 // the labels on the first agent's row, not in the heading. It also checks
-// the overview's one-line rows and short header in a narrow window. It
-// stops only its own units.
+// the overview's one-line rows and short header in a narrow window, and
+// that at full width the second agent's long refresh error leaves the work
+// column its share of the table. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -53,6 +54,8 @@ const MODEL = "claude-opus-5-5-with-a-model-name-longer-than-any";
 /** A second agent, which needs Robert: its summary's work and next step. */
 const WORK = "Plans the storage of the new service, with its tables.";
 const NEXT = "Waits for Robert to pick the database for the new service.";
+/** A refresh's error, as long as Codex's output can make it. */
+const LONG_ERROR = `codex exited 1: ${"the stream ended before the turn completed, so the request ran again. ".repeat(15)}`;
 const WIDTHS = [
   360, 390, 420, 480, 520, 600, 700, 800, 900, 901, 1024, 1170, 1280, 1440,
   1600, 1920,
@@ -161,6 +164,7 @@ beforeAll(async () => {
     runMs: 1000,
   });
   store.changeLabels(summaryKey("local", second), ["urgent"], []);
+  store.setError(summaryKey("local", second), LONG_ERROR);
   await session.reportAgent(pane, "fake", "blocked");
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
@@ -276,6 +280,22 @@ test("in a narrow window, each agent takes one line under a header of two lines,
     expect(
       await js<number>(`${rowOf(waits)}.querySelector(".labels").offsetWidth`),
     ).toBe(0);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("at full width, one long error leaves every agent's work its share of the table", async () => {
+  await load(new URL("/", base).href);
+  await until(`!!${rowOf(pane)} && !!${rowOf(waits)}?.querySelector(".error")`);
+  try {
+    await setWidth(1600);
+    const { work, table } = await js<{ work: number; table: number }>(`({
+      work: ${rowOf(pane)}.querySelector("td.work").offsetWidth,
+      table: document.getElementById("agents").offsetWidth,
+    })`);
+    // Without its share, the work shrinks to its longest word.
+    expect(work / table).toBeGreaterThan(0.25);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
