@@ -63,6 +63,18 @@ export function sshPrefix(sshTarget: string): string[] {
   ];
 }
 
+/** The targets of config.yaml's machines. A machine's label is its ID. */
+export function machineTargets(
+  machines: { label: string; ssh: string; session: string }[],
+): Target[] {
+  return machines.map((m) => ({
+    id: m.label,
+    label: m.label,
+    session: m.session,
+    ssh: sshPrefix(m.ssh),
+  }));
+}
+
 /** Another machine's SSH target, which sshPrefix puts last. Null for this machine. */
 export function sshTarget(target: Target): string | null {
   return target.ssh?.at(-1) ?? null;

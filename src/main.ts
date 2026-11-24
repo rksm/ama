@@ -17,7 +17,7 @@ import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
-import { sshPrefix, type Target } from "./server/machine.ts";
+import { machineTargets, type Target } from "./server/machine.ts";
 import { startDashboard } from "./server/server.ts";
 import { errorMessage } from "./shared/errors.ts";
 
@@ -85,16 +85,12 @@ if (tailnetHost || tailnetUser) {
   tailnet = { host: tailnetHost, user: tailnetUser };
 }
 
-// The machines of config.yaml, read once: a change needs a restart. A broken
-// config must not take this machine's agents down with it.
+// The machines of config.yaml at the start. The server follows a change of
+// the list (startDashboard). A broken config must not take this machine's
+// agents down with it.
 let machines: Target[] = [];
 try {
-  machines = readConfig(configFile).machines.map((m) => ({
-    id: m.label,
-    label: m.label,
-    session: m.session,
-    ssh: sshPrefix(m.ssh),
-  }));
+  machines = machineTargets(readConfig(configFile).machines);
 } catch (err) {
   console.error(
     `${configFile}: ${errorMessage(err)}; following only this machine`,

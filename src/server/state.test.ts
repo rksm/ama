@@ -50,6 +50,20 @@ test("a snapshot fills the target's workspaces in order and its agents", () => {
   expect(changes.map((c) => c.type)).toEqual(["target", "agents"]);
 });
 
+test("a machine that config.yaml adds or drops comes and goes with its agents", () => {
+  const { store, changes } = storeWithLog();
+  store.changeTargets([], [{ id: "airy", label: "airy" }]);
+  store.applySnapshot("airy", snapshot);
+  expect(store.state().targets.map((t) => [t.id, t.agents.length])).toEqual([
+    ["local", 0],
+    ["airy", 2],
+  ]);
+  store.changeTargets(["airy"], []);
+  expect(store.state().targets.map((t) => t.id)).toEqual(["local"]);
+  // Each change sends the pages the whole state, which they take in place of theirs.
+  expect(changes.filter((c) => c.type === "state")).toHaveLength(2);
+});
+
 test("the same agents again push nothing", () => {
   const { store, changes } = storeWithLog();
   store.applySnapshot("local", snapshot);

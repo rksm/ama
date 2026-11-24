@@ -201,7 +201,7 @@ export interface Config {
    * agent's summary picks labels for it, and the labels that it never picks.
    */
   labels: { rules: LabelRule[]; ai: boolean; aiExclude: string[] };
-  /** The machines besides this one. The server reads them at its start. */
+  /** The machines besides this one. The server follows a change of the list. */
   machines: MachineConfig[];
   /** The profiles by name. */
   profiles: Record<string, ProfileConfig>;

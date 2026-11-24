@@ -5,8 +5,8 @@
 // hold the facts behind it.
 
 import { EventEmitter } from "node:events";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { cp, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import type {
   CanUseTool,
@@ -647,10 +647,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
    * Goes back to before a prompt: restores the files first, if asked, then
    * resumes the conversation at the prompt's parent in a new query (E9).
    * The transcript shows the rewind only once the next turn hangs off the
-   * prompt's parent, so until then the record keeps it (`rewound`).
+   * prompt's parent, so until then the record keeps it (`rewound`). A resume
+   * loads only what follows the last compaction, so to go back to before a
+   * compaction, the agent goes on in a copy of the conversation that ends at
+   * the prompt's parent.
    */
   async function rewind(promptId: string, files: boolean) {
-    const { at } = await rewindPoint(configDir, current, promptId);
+    const { at, cut } = await rewindPoint(configDir, current, promptId);
     if (files) {
       const result = await live.q.rewindFiles(promptId);
       if (!result.canRewind) {
@@ -669,16 +672,24 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       onEvent({ type: "conversation", conversation: conversation(current) });
       return;
     }
-    const attempt = open(await rewindAt(promptId));
+    const old = current;
+    if (cut !== null) current = await writeCut(configDir, old, cut, at);
+    const attempt = open(
+      cut === null ? await rewindAt(promptId) : { resume: current },
+    );
     try {
       await attempt.ready;
       live = owner = attempt;
       const file = await transcriptFile(configDir, current);
-      rewound = { prompt: promptId, bytes: file ? Bun.file(file).size : 0 };
+      rewound =
+        cut === null
+          ? { prompt: promptId, bytes: file ? Bun.file(file).size : 0 }
+          : null;
       onEvent({ type: "conversation", conversation: conversation(current) });
     } catch (err) {
       // Claude refuses the same rewind for good, so the agent goes on
       // where it was (the SDK's typings of resumeDropsTurn).
+      current = old;
       live = owner = open({ resume: current });
       await live.ready.catch(() => {});
       throw new Error(`Claude refused the rewind: ${errorMessage(err)}`);
@@ -841,33 +852,101 @@ async function wentOn(file: string, bytes: number): Promise<boolean> {
 /**
  * Where a rewind to a prompt resumes: the prompt's parent in the transcript,
  * or null for the first prompt, and whether the prompt's turn is the last
- * one, which no prompt of Robert's follows.
+ * one, which no prompt of Robert's follows. When a compaction follows the
+ * prompt, `cut` holds the transcript's file and its text before the
+ * prompt's line.
  */
 async function rewindPoint(
   configDir: string,
   id: string,
   promptId: string,
-): Promise<{ at: string | null; last: boolean }> {
+): Promise<{
+  at: string | null;
+  last: boolean;
+  cut: { file: string; text: string } | null;
+}> {
   const file = await transcriptFile(configDir, id);
   if (file === null) {
     throw new Error(`no transcript of the conversation ${id} in ${configDir}`);
   }
   const text = await readFile(file, "utf8");
   let at: string | null | undefined;
+  let last = true;
+  let compacted = false;
+  let promptStart = 0;
+  let start = 0;
   for (const line of text.split("\n")) {
+    const lineStart = start;
+    start += line.length + 1;
     if (!line.includes('"type":"user"')) continue;
-    const entry = JSON.parse(line);
+    // Claude at times cuts a line short and writes the next one onto it.
+    // Such a line is no prompt of the conversation, so the search skips it.
+    let entry: {
+      type?: unknown;
+      uuid?: unknown;
+      parentUuid?: string | null;
+      origin?: { kind?: unknown };
+      isCompactSummary?: unknown;
+    };
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
     if (entry.type !== "user") continue;
     if (at === undefined) {
-      if (entry.uuid === promptId) at = entry.parentUuid ?? null;
+      if (entry.uuid === promptId) {
+        at = entry.parentUuid ?? null;
+        promptStart = lineStart;
+      }
+    } else if (entry.isCompactSummary === true) {
+      compacted = true;
     } else if (entry.origin?.kind === "human") {
-      return { at, last: false };
+      last = false;
     }
   }
   if (at === undefined) {
     throw new Error(`the conversation ${id} has no prompt ${promptId}`);
   }
-  return { at, last: true };
+  const cut = compacted ? { file, text: text.slice(0, promptStart) } : null;
+  return { at, last, cut };
+}
+
+/**
+ * Writes the copy of a conversation that ends at the entry `at`, as a new
+ * session next to the transcript, and returns its ID. `cut` is the
+ * transcript before the prompt that the rewind goes back to. Claude resumes
+ * the leaf that the newest last-prompt line names, and the cut's newest one
+ * names an older leaf, so a last-prompt line that names `at` ends the copy
+ * (checked live on 2026-11-24). The file history goes along, as for an
+ * edit's copy, so a later rewind can restore files.
+ */
+async function writeCut(
+  configDir: string,
+  id: string,
+  cut: { file: string; text: string },
+  at: string,
+): Promise<string> {
+  const copy = crypto.randomUUID();
+  const leaf = {
+    type: "last-prompt",
+    lastPrompt: "",
+    leafUuid: at,
+    sessionId: copy,
+  };
+  const history = join(configDir, "file-history", id);
+  // A conversation in which Claude changed no file has no history.
+  await cp(history, join(configDir, "file-history", copy), {
+    recursive: true,
+  }).catch((err) => {
+    if (err?.code !== "ENOENT") throw err;
+  });
+  const target = join(dirname(cut.file), `${copy}.jsonl`);
+  await writeFile(`${target}.part`, `${cut.text}${JSON.stringify(leaf)}\n`, {
+    mode: 0o600,
+  });
+  await rename(`${target}.part`, target);
+  return copy;
 }
 
 /** The prompt as content blocks: its images, then its text. */

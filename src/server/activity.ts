@@ -64,7 +64,6 @@ export function trackActivity(
   ) => Promise<ModelSetting> = readModel,
   pollMs = TASKS_POLL_MS,
 ): () => void {
-  const byId = new Map(targets.map((t) => [t.id, t]));
   /** The key, conversation, and status count of each agent at its last read. */
   const seen = new Map<
     string,
@@ -125,7 +124,7 @@ export function trackActivity(
 
   const unlisten = store.listen((change) => {
     if (change.type !== "agents") return;
-    const target = byId.get(change.target);
+    const target = targets.find((t) => t.id === change.target);
     if (!target) return;
     for (const pane of change.remove) seen.delete(`${target.id} ${pane}`);
     for (const { record } of change.upsert) {
@@ -149,7 +148,7 @@ export function trackActivity(
   });
   const timer = setInterval(() => {
     for (const info of store.state().targets) {
-      const target = byId.get(info.id);
+      const target = targets.find((t) => t.id === info.id);
       if (!target || info.status !== "online") continue;
       for (const { record } of info.agents) {
         const pane = `${target.id} ${record.id}`;

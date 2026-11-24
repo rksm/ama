@@ -122,6 +122,11 @@ export function followMachine(
   let tooOld: string | null = null;
   /** The reason of each record that the watch cannot read, by agent ID. */
   const unreadable = new Map<string, string>();
+  /**
+   * Set by stop. A line of the watch or a listing that comes after it no
+   * longer reaches the store, which may have dropped the machine meanwhile.
+   */
+  let stopped = false;
   const apply = () =>
     store.applySnapshot(target.id, machineSnapshot(records, workspaces));
   const showProblems = () => {
@@ -157,6 +162,7 @@ export function followMachine(
     let output: string;
     try {
       output = await client.run(["agent", "closed", "--since", since]);
+      if (stopped) return;
     } catch (err) {
       // The next connect tries again.
       console.error(`ama agent closed on ${target.label}: ${err}`);
@@ -183,6 +189,7 @@ export function followMachine(
   const client = connectMachine(
     target,
     (event) => {
+      if (stopped) return;
       switch (event.type) {
         case "snapshot":
           records.clear();
@@ -242,6 +249,11 @@ export function followMachine(
     },
     options,
   );
+  const stop = client.stop.bind(client);
+  client.stop = () => {
+    stopped = true;
+    stop();
+  };
   return client;
 }
 

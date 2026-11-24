@@ -1226,6 +1226,22 @@ test("a rewind over later turns resumes without naming the prompt", async () => 
   expect(again?.some((a) => a.startsWith("--resume-drops-turn"))).toBe(false);
 });
 
+test("a rewind skips a transcript line that Claude cut short", async () => {
+  await transcript(52);
+  const file = join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`);
+  // As in a real transcript: a user line cut short, with the next line on it.
+  const cut =
+    '{"type":"user","message":{"content":"<summary{"type":"assistant"}';
+  await writeFile(file, `${cut}\n${await readFile(file, "utf8")}`);
+  const { adapter } = await startRewound(
+    await recorded("rewind", [[1, 1]]),
+    await recorded("rewind", [[1, 11]]),
+  );
+  await adapter.rewind(BRAVO, false);
+  const [, again] = await starts();
+  expect(again).toContain(`--resume-session-at=${ALPHA_END}`);
+});
+
 test("a rewind to the first prompt starts a new conversation", async () => {
   await transcript(42);
   const { adapter, events } = await startRewound(
@@ -1303,6 +1319,42 @@ test("a rewind to a prompt that the conversation lacks fails, and Claude runs on
     `the conversation ${REWOUND} has no prompt no-such-prompt`,
   );
   expect(await starts()).toHaveLength(1);
+});
+
+test("a rewind to a prompt before a compaction resumes a copy that ends at the prompt's parent", async () => {
+  await transcript(42);
+  const folder = join(root, "config/projects/-tmp-project");
+  const file = join(folder, `${REWOUND}.jsonl`);
+  const before = await readFile(file, "utf8");
+  await appendFile(
+    file,
+    '{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued"}}\n',
+  );
+  const { adapter, events } = await startRewound(
+    await recorded("rewind", [[1, 1]]),
+    await recorded("rewind", [[1, 11]]),
+  );
+  await adapter.rewind(CHARLIE, false);
+  const event = events.at(-1);
+  if (event?.type !== "conversation") throw new Error("no conversation event");
+  const copy = event.conversation.value;
+  expect(event.conversation).toEqual(claudeConversation(copy));
+  const [, again] = await starts();
+  expect(again).toContain(`--resume=${copy}`);
+  expect(again?.some((a) => a.startsWith("--resume-session-at"))).toBe(false);
+  // The lines before CHARLIE's, and the leaf that Claude resumes.
+  const lines = (await readFile(join(folder, `${copy}.jsonl`), "utf8")).split(
+    "\n",
+  );
+  const charlie = before.split("\n").findIndex((l) => l.includes(CHARLIE));
+  expect(lines.slice(0, charlie)).toEqual(before.split("\n").slice(0, charlie));
+  expect(JSON.parse(lines[charlie] ?? "")).toEqual({
+    type: "last-prompt",
+    lastPrompt: "",
+    leafUuid: BRAVO_END,
+    sessionId: copy,
+  });
+  expect(lines.slice(charlie + 1)).toEqual([""]);
 });
 
 test("an attach gets a pending permission back from Claude, and the new logic answers it", async () => {
