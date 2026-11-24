@@ -7,7 +7,7 @@ This file is the record of the change that made the app run agents itself, witho
 
 * What is still open
 
-- E5, last box :: Robert names a machine for a test of a logout and of a NixOS switch while an agent runs.
+- E5, last box :: the logout passed on tuxedo on 2026-11-24. Left: a NixOS switch that re-executes systemd while an agent runs. Robert names when and where.
 - S7.9, fourth box :: Robert says whether the use since the move from Herdr counts as the day of real use with each harness.
 - S7.12, last two boxes :: tuxedo and the Intel Mac still need their switch, and tuxedo its own hook files removed, once each is online.
 - S8.1 :: Nobody tested a logout or a reboot of a Mac with a running agent. The Intel Mac gets no ~ama~, since the package builds for Apple silicon only.
@@ -173,6 +173,7 @@ Each experiment runs in a scratch folder with copied configs and its own session
 - [X] Check that a busy stand-in still accepts a connection, and that a killed one refuses it.
 - [X] Delete the stand-in's store path with ~nix-store --delete~ while it runs, then let it start a child. Decide whether a running agent needs a garbage collection root.
 - [ ] Ask Robert on which machine to try a logout and a NixOS switch that restarts the user's systemd. Do not try them on storm's desktop without his word.
+  - 2026-11-24, on tuxedo, on Robert's word: the logout passed. A real Claude agent (Haiku) ran as a runner unit in a scratch session. Every login session of robert ended: the GNOME desktop, the SSH sessions, and the dashboard's watch. With lingering on, the user manager, the unit, its holder, its logic, and its Claude kept their PIDs, the runtime folder stayed, and a prompt after the logout got its reply. The dashboard's service stopped with ~graphical-session.target~, as expected, and started again with the next login (the display manager's autologin). The NixOS switch that re-executes systemd is still to try.
 
 *** DONE E6 Codex over its protocol [6/6]
 - Needs: nothing

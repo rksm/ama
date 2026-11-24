@@ -20,9 +20,10 @@ import {
   type,
   until,
 } from "./browser.ts";
+import { CHECK_MS } from "./fake-session.ts";
 import page from "./fixtures/agent-panel.html";
 
-setDefaultTimeout(15_000);
+setDefaultTimeout(CHECK_MS);
 
 /** The prompts that reached the stand-in of the agent's prompt route. */
 const prompts: { text: string }[] = [];

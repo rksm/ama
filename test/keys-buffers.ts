@@ -30,11 +30,11 @@ import {
   type,
   until,
 } from "./browser.ts";
-import { fakeSession, waitFor } from "./fake-session.ts";
+import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
 
-setDefaultTimeout(20_000);
+setDefaultTimeout(CHECK_MS);
 
 const PI_SESSION = join(
   import.meta.dir,

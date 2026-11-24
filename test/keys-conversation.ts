@@ -53,6 +53,7 @@ import {
   untilClipboard,
 } from "./browser.ts";
 import {
+  CHECK_MS,
   fakeConfigProfile,
   fakeSession,
   WATCH_MS,
@@ -69,7 +70,7 @@ const SUBAGENTS = join(TRANSCRIPT_DIR, sessionId, "subagents");
 /** The prompt search's Pi sessions. */
 const PI_DIR = join(session.dir, "pi");
 
-setDefaultTimeout(15_000);
+setDefaultTimeout(CHECK_MS);
 
 // ---------------------------------------------------------------------------
 // The transcript, as Claude writes it

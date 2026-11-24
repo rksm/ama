@@ -9,7 +9,7 @@ An agent's record names its harness in `harness`, and the code branches on it in
 
 ## Versions last checked
 
-The harnesses that run are those that `flake.lock` pins, through the input `llm-agents` (AGENTS.md, "Updating the harnesses"). The adapters, their protocol fixtures, and the transcript parsers match these versions. A newer version can change a protocol or a format without notice. The fixtures hold the protocol lines of these versions, `src/runner/fixtures/<harness>/`, and the transcript lines, `src/conversation/fixtures/<harness>/`.
+The harnesses that run are those that `flake.lock` pins, through the input `llm-agents` (AGENTS.md, "Updating the harnesses"). An update moves the pin only after `just live-harnesses` passed with the new versions: a reply and its transcript, a permission request (Claude Code and Codex), a stop, and a resume. The adapters, their protocol fixtures, and the transcript parsers match these versions. A newer version can change a protocol or a format without notice. The fixtures hold the protocol lines of these versions, `src/runner/fixtures/<harness>/`, and the transcript lines, `src/conversation/fixtures/<harness>/`.
 
 | Harness     | Kind     | Checked against                                       | Date       |
 |-------------|----------|-------------------------------------------------------|------------|

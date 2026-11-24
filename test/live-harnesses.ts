@@ -1,0 +1,287 @@
+// The live checks of the harnesses. Each real harness that the runners
+// start, at the version that flake.lock pins (the input llm-agents), runs a
+// few tiny turns through `ama agent`, as a systemd user unit: a reply and its
+// transcript, a permission request, a stop, and a resume that keeps the
+// conversation. Only a real harness shows a change of its protocol or of its
+// transcript, so `just update-harnesses` runs these before an update goes
+// live (AGENTS.md, "Updating the harnesses").
+//
+// Each harness runs through Robert's own wrapper of it, which holds his
+// proxy settings, with the pinned binary in place of the installed one, and
+// with a config folder of its own. The turns go to cheap models and cost a
+// few cents. Run it with `just live-harnesses`. Its name keeps it out of
+// `just test`.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { readTranscript } from "../src/ai/transcript.ts";
+import type { AgentRecord } from "../src/runner/record.ts";
+import { killUnit, SELF } from "../src/runner/units.ts";
+import { agentOf } from "../src/server/records.ts";
+
+type Env = Record<string, string>;
+type Harness = "claude" | "codex" | "pi";
+
+/** Each harness's package in llm-agents, its cheap model, and the permission mode that asks. */
+const HARNESSES: Record<
+  Harness,
+  { pkg: string; model: string[]; asks: string | null }
+> = {
+  claude: {
+    pkg: "claude-code",
+    model: ["--model", "haiku", "--effort", "low"],
+    asks: "default",
+  },
+  codex: {
+    pkg: "codex",
+    model: ["--model", "gpt-6-luna", "--effort", "low"],
+    asks: "read-only",
+  },
+  // Pi's settings name its model, and Pi has no permission modes.
+  pi: { pkg: "pi", model: [], asks: null },
+};
+
+const REPO = new URL("..", import.meta.url).pathname;
+const session = `ama-test-${process.pid}-1`;
+let root: string;
+let env: Env;
+/** The IDs of the agents that this run started, whose units it kills. */
+const started: string[] = [];
+
+beforeAll(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "ama-live-harnesses-")));
+  // The caller's own agent variables would make a parent or pick a session.
+  const own = Object.entries(process.env).filter(
+    ([key]) => !/^(AMA_|HERDR_)/.test(key),
+  );
+  env = {
+    ...(Object.fromEntries(own) as Env),
+    AMA_STATE_DIR: join(root, "state"),
+    AMA_RUNTIME_DIR: join(root, "run"),
+    AMA_SESSION: session,
+    // No file: never Robert's config.yaml.
+    AMA_CONFIG: join(root, "config.yaml"),
+    AMA_WATCH_MS: "100",
+  };
+  await mkdir(join(root, "folder"));
+  await ama([
+    "workspace",
+    "create",
+    "--id",
+    "w1",
+    "--name",
+    "live",
+    "--folder",
+    join(root, "folder"),
+  ]);
+});
+
+afterAll(async () => {
+  for (const id of started) await killUnit(session, id, env).catch(() => {});
+  await rm(root, { recursive: true, force: true });
+});
+
+/** Runs ama in the check's session and returns its output. */
+async function ama(args: string[], stdin = ""): Promise<string> {
+  const child = Bun.spawn([...SELF, ...args], {
+    env,
+    stdin: new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  // wait ends with 3 while the agent still works.
+  if (code !== 0 && !(args[1] === "wait" && code === 3)) {
+    throw new Error(`ama ${args.join(" ")}: ${err.trim()}`);
+  }
+  return out;
+}
+
+const record = async (id: string) =>
+  JSON.parse(await ama(["agent", "get", id])) as AgentRecord;
+
+/** The path of the binary that flake.lock pins for a harness. */
+async function pinned(pkg: string): Promise<string> {
+  const build = Bun.spawn(
+    [
+      "nix",
+      "build",
+      "--no-link",
+      "--print-out-paths",
+      "--inputs-from",
+      REPO,
+      `llm-agents#${pkg}`,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [out, err, code] = await Promise.all([
+    new Response(build.stdout).text(),
+    new Response(build.stderr).text(),
+    build.exited,
+  ]);
+  if (code !== 0) throw new Error(`nix build llm-agents#${pkg}: ${err}`);
+  return out.trim();
+}
+
+/**
+ * The command that runs the pinned binary as Robert runs the installed one:
+ * a copy of his wrapper with the pinned binary in its exec line, or the
+ * pinned binary itself where the installed command is no such wrapper.
+ */
+async function command(harness: Harness, dir: string): Promise<string> {
+  const binary = join(await pinned(HARNESSES[harness].pkg), "bin", harness);
+  const installed = Bun.which(harness);
+  if (!installed) return binary;
+  const script = await readFile(await realpath(installed), "utf8").catch(
+    () => "",
+  );
+  const exec = /^(exec (?:-a "\$0" )?)"\/nix\/store\/[^"]+"/m;
+  if (!script.startsWith("#!") || !exec.test(script)) return binary;
+  const wrapper = join(dir, harness);
+  await writeFile(wrapper, script.replace(exec, `$1"${binary}"`));
+  await chmod(wrapper, 0o755);
+  return wrapper;
+}
+
+/** A config folder of the harness's own, with only what a turn needs. */
+async function configFolder(harness: Harness, dir: string): Promise<Env> {
+  const folder = join(dir, "config");
+  await mkdir(folder);
+  if (harness === "claude") return { CLAUDE_CONFIG_DIR: folder };
+  if (harness === "codex") {
+    // The wrapper names the provider; the folder only keeps the threads.
+    await writeFile(join(folder, "config.toml"), "");
+    return { CODEX_HOME: folder };
+  }
+  // Pi's login and models, and its default model, without the extensions
+  // and the packages of Robert's settings.
+  const pi = join(homedir(), ".pi", "agent");
+  for (const file of ["auth.json", "models-store.json"]) {
+    await copyFile(join(pi, file), join(folder, file)).catch(() => {});
+  }
+  const settings = JSON.parse(
+    await readFile(join(pi, "settings.json"), "utf8"),
+  );
+  await writeFile(
+    join(folder, "settings.json"),
+    JSON.stringify({
+      defaultProvider: settings.defaultProvider,
+      defaultModel: settings.defaultModel,
+    }),
+  );
+  return { PI_CODING_AGENT_DIR: folder };
+}
+
+/** Waits until the agent's turn is over or it waits on a request, and returns its record. */
+async function settle(id: string, seconds = 120): Promise<AgentRecord> {
+  await ama(["agent", "wait", id, "--timeout", String(seconds)]);
+  return record(id);
+}
+
+/** Answers the agent's oldest request with its option that allows. */
+async function allow(id: string, request: AgentRecord["requests"][number]) {
+  const options = request.question.questions[0]?.options ?? [];
+  const at = options.findIndex((o) => /^(allow|yes)/i.test(o.label));
+  expect(at).toBeGreaterThanOrEqual(0);
+  await ama(["agent", "answer", id, String(at + 1)]);
+}
+
+for (const harness of Object.keys(HARNESSES) as Harness[]) {
+  test.concurrent(`${harness}: a reply and its transcript, a permission request, a stop, and a resume that keeps the conversation`, async () => {
+    const id = `live-${harness}`;
+    const dir = join(root, harness);
+    const folder = join(dir, "folder");
+    await mkdir(folder, { recursive: true });
+    const profile = {
+      harness,
+      name: harness,
+      command: await command(harness, dir),
+      args: [],
+      env: await configFolder(harness, dir),
+    };
+    const { asks, model } = HARNESSES[harness];
+    started.push(id);
+    await ama(
+      [
+        "agent",
+        "start",
+        "--id",
+        id,
+        "--profile",
+        "-",
+        "--folder",
+        folder,
+        "--workspace",
+        "w1",
+        ...model,
+        ...(asks ? ["--permission-mode", asks] : []),
+      ],
+      JSON.stringify(profile),
+    );
+
+    // A reply, and the transcript that the dashboard reads for it.
+    await ama(["agent", "prompt", id, "Reply with exactly one word: pong"]);
+    let now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+    const { excerpt } = await readTranscript(agentOf(now), null);
+    expect(excerpt).toContain("Reply with exactly one word: pong");
+    expect(excerpt?.toLowerCase()).toContain("pong");
+
+    // A command that writes asks first, and runs once allowed.
+    if (asks) {
+      await ama(
+        ["agent", "prompt", id],
+        "Run the shell command `touch live-check.txt` in the current folder. Do nothing else.",
+      );
+      now = await settle(id);
+      expect(now.requests.length).toBeGreaterThan(0);
+      for (let i = 0; i < 3 && now.requests[0]; i++) {
+        await allow(id, now.requests[0]);
+        now = await settle(id);
+      }
+      expect(now.activity).toBe("idle");
+      expect(await Bun.file(join(folder, "live-check.txt")).exists()).toBe(
+        true,
+      );
+    }
+
+    // A stop ends a long reply.
+    await ama(
+      ["agent", "prompt", id],
+      "Write the numbers from 1 to 3000, one per line, and nothing else.",
+    );
+    now = await settle(id, 3);
+    if (now.activity === "working") {
+      await ama(["agent", "stop", id]);
+      now = await settle(id, 30);
+    }
+    expect(now.activity).toBe("idle");
+
+    // A resume keeps the conversation.
+    await ama(["agent", "close", id]);
+    await ama(["agent", "resume", id]);
+    await ama(
+      ["agent", "prompt", id],
+      "Which one word did you reply with to my first message? Reply with that word only.",
+    );
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+    await ama(["agent", "close", id]);
+  }, 600_000);
+}

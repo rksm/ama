@@ -48,6 +48,12 @@ dashboard-units: install
 live: install
     bun test ./test/live.ts
 
+# Run the live checks of the harnesses: each real harness at the version that
+# flake.lock pins, through Robert's wrapper of it, as a real unit in folders of
+# its own. Its turns go to cheap models and cost a few cents.
+live-harnesses: install
+    bun test ./test/live-harnesses.ts
+
 # Press the pages' keys in headless Chrome, against fake agents as real units
 # (test/fake-session.ts), each file in a session and folders of its own. It runs
 # every check in test/keys*.ts, or with ARGS what bun test picks from them. Name
