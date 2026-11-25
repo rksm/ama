@@ -53,6 +53,7 @@ import type {
   ManualStatus,
   State,
 } from "../server/state.ts";
+import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
@@ -81,6 +82,7 @@ import {
 } from "./agent-panel.ts";
 import { renderAnsi } from "./ansi.ts";
 import {
+  type ArtifactBlock,
   blocks,
   type CallBlock,
   copyText,
@@ -88,6 +90,7 @@ import {
   dropped,
   type EntryBlock,
   entriesOf,
+  type ItemBlock,
   keyOf,
   localRewind,
   rewindLabel,
@@ -1991,7 +1994,7 @@ export function openConversation(
       /** The open editor's block got a new node. */
       let mountLater = false;
       const place = (
-        block: CallBlock | EntryBlock,
+        block: ItemBlock,
         run: HTMLElement | null,
         open = true,
       ) => {
@@ -2129,7 +2132,7 @@ export function openConversation(
     }
 
     /** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
-    function isLocal(items: (CallBlock | EntryBlock)[]): boolean {
+    function isLocal(items: ItemBlock[]): boolean {
       const first = items[0] && entriesOf(items[0])[0];
       if (!local || !first) return false;
       const range = rewindRanges(loaded()).find(
@@ -2159,9 +2162,13 @@ export function openConversation(
       return node;
     }
 
-    function buildNode(block: CallBlock | EntryBlock): HTMLElement {
+    function buildNode(block: ItemBlock): HTMLElement {
       const node =
-        block.kind === "call" ? callNode(block) : entryNode(block.entry);
+        block.kind === "call"
+          ? callNode(block)
+          : block.kind === "artifact"
+            ? artifactNode(block)
+            : entryNode(block.entry);
       node.classList.add("entry");
       node.dataset.key = block.key;
       return node;
@@ -2230,6 +2237,37 @@ export function openConversation(
       summary.title = "What the prompt told Clippy about the tab";
       node.append(summary, el("pre", "", text));
       return [node];
+    }
+
+    /**
+     * A page that the agent showed with ama show, in a frame that the
+     * server's policy sandboxes (src/server/artifacts.ts). The frame's script
+     * posts its page's height (see the message listener below).
+     */
+    function artifactNode({ artifact, result }: ArtifactBlock): HTMLElement {
+      const host = closedId === null ? machine : (closedEntry?.machine ?? "");
+      const url = artifactUrl(host, artifact);
+      const node = el("div", "artifact");
+      const open = el("a", "", "Open");
+      open.href = url;
+      open.target = "_blank";
+      open.rel = "noopener";
+      open.title = "Open the page in a tab of its own";
+      const bar = el("div", "artifact-bar");
+      bar.append(el("span", "title", artifact.title), open);
+      const iframe = el("iframe");
+      iframe.src = url;
+      iframe.title = artifact.title;
+      // The server's policy sandboxes the page too. This holds also for an
+      // answer without it.
+      iframe.setAttribute(
+        "sandbox",
+        "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads",
+      );
+      iframe.referrerPolicy = "no-referrer";
+      iframe.loading = "lazy";
+      node.append(head(null, result.time), bar, iframe);
+      return node;
     }
 
     function entryNode(entry: EntryBlock["entry"]): HTMLElement {
@@ -2883,6 +2921,28 @@ export function openConversation(
     follow.observe(root.querySelector("main") as HTMLElement);
     follow.observe(byId("dock"));
     signal.addEventListener("abort", () => follow.disconnect());
+
+    // An artifact's frame posts its page's height, and an ESC that its page
+    // did not take (FRAME_SCRIPT in src/shared/artifacts.ts). Only a frame of
+    // this view counts, and its page can make up no more than a height and
+    // a step out of the frame. The CSS caps the height.
+    window.addEventListener(
+      "message",
+      (event) => {
+        const frame = [
+          ...root.querySelectorAll<HTMLIFrameElement>(".artifact iframe"),
+        ].find((f) => f.contentWindow === event.source);
+        const data = event.data as Partial<FrameMessage> | null;
+        if (!frame || typeof data !== "object" || data === null) return;
+        if (data.amaArtifact === "height" && Number.isFinite(data.height)) {
+          frame.style.height = `${Math.max(16, Math.ceil(data.height ?? 0))}px`;
+        } else if (data.amaArtifact === "escape") {
+          frame.blur();
+          select(frame.closest<HTMLElement>("[data-key]")?.dataset.key);
+        }
+      },
+      { signal },
+    );
 
     // The line above the prompt box hides while a phone's on-screen keyboard is
     // open (conversation.css), which leaves the visual viewport shorter than the

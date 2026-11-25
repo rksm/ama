@@ -22,6 +22,7 @@ import {
   viewJson,
 } from "../view/view.ts";
 import { trackActivity } from "./activity.ts";
+import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
   checkAction,
@@ -636,6 +637,9 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         openLink(req, store, opener, browser),
+      "/api/artifacts/:machine/:agent/:id": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        serveArtifact(req, req.params, targets, machines),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),

@@ -412,13 +412,15 @@
     font-weight: 600;
     color: var(--text);
   }
-  /* A prompt's and a reply's head stand in the gutter, next to the column, with its marks under them. */
+  /* A prompt's, a reply's, and an artifact's head stand in the gutter, next to the column, with its marks under them. */
   .prompt,
-  .reply {
+  .reply,
+  .artifact {
     position: relative;
   }
   .prompt > .head,
-  .reply > .head {
+  .reply > .head,
+  .artifact > .head {
     position: absolute;
     left: max(
       var(--gutter-start),
@@ -436,7 +438,7 @@
   .head .harness::before {
     content: var(--harness);
   }
-  :where(:scope.narrow) :is(.prompt, .reply) > .head {
+  :where(:scope.narrow) :is(.prompt, .reply, .artifact) > .head {
     position: static;
     width: auto;
   }
@@ -558,6 +560,41 @@
     text-align: center;
     color: var(--dim);
     font-size: 13px;
+  }
+
+  /*
+   * A page that the agent showed with ama show (artifactNode): its title and
+   * Open, and its frame, which takes its page's height, up to most of the
+   * window, and then scrolls inside.
+   */
+  .artifact {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .artifact-bar {
+    display: flex;
+    align-items: baseline;
+    gap: 1.5ch;
+    font-size: 14px;
+    line-height: 25px;
+  }
+  .artifact-bar .title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  /* An outline takes no room, so the frame's height is its page's. */
+  .artifact iframe {
+    display: block;
+    width: 100%;
+    height: 160px;
+    max-height: 80cqh;
+    border: none;
+    outline: 1px solid var(--edge);
+    border-radius: 3px;
+    margin: 4px 0 8px;
   }
 
   .large {
