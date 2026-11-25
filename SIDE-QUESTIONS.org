@@ -62,8 +62,8 @@ Found in the installed binaries on 2026-11-24: Claude Code 2.1.331 with the Agen
 
 * Steps
 
-- [ ] S1. Experiments, one per harness, in a scratch folder with copied configs: Claude's ~askSideQuestion~ during a turn, Codex's ephemeral fork during a turn, and Pi's ways A and B. Each notes the files that the harness writes and what the main conversation shows afterwards. Results go to ~docs/side-questions/~.
-- [ ] S2. ~side~ in the adapter interface, the three adapters, and the fake harness, each with a fixture of its protocol lines.
+- [X] S1. Experiments, one per harness, in a scratch folder with copied configs: Claude's ~askSideQuestion~ during a turn, Codex's ephemeral fork during a turn, and Pi's ways A and B. Each notes the files that the harness writes and what the main conversation shows afterwards. Results go to ~docs/side-questions/~.
+- [X] S2. ~side~ in the adapter interface, the three adapters, and the fake harness, each with a fixture of its protocol lines.
 - [ ] S3. The runner's request ~side~ and ~ama agent side~, and their check in ~just smoke-machine~.
 - [ ] S4. The server's route, and its check in ~just dashboard-units~.
 - [ ] S5. Mockups of the answer box for Robert, and then the page: ~/btw~, the palette command, and the answer box, with a check in ~just keys~.

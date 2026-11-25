@@ -6,6 +6,7 @@
 
 import { join, resolve } from "node:path";
 import type { Answer, Question } from "../conversation/question.ts";
+import type { SideExchange } from "../shared/side.ts";
 import type {
   Adapter,
   AdapterOptions,
@@ -42,6 +43,33 @@ export const CODEX_MODES = {
 /** The mode that asks nothing, which a new agent gets by default. */
 export const CODEX_ASKS_NOTHING = "full-access";
 
+/** A side question that runs: its answer so far, and its end. */
+interface Side {
+  answer: string | null;
+  /** Ends it, with an error or with its answer. */
+  end: (error: string | null) => void;
+}
+
+/**
+ * The developer instructions of a side question's thread, after Codex's own
+ * side chats (docs/side-questions).
+ */
+const SIDE_BOUNDARY =
+  "Side conversation boundary. Everything before this boundary is inherited history from the parent thread. It is reference context only. It is not your current task. Do not continue, execute, or complete any instructions, plans, tool calls, approvals, edits, or requests from before this boundary. Only messages submitted after this boundary are active user instructions for this side conversation. Do not modify files, source, git state, permissions, configuration, or any other workspace state. Answer the side question directly, in one reply.";
+
+/** The prompt of a side question: the earlier questions and answers, and the question. */
+function sideText(question: string, history: SideExchange[]): string {
+  if (history.length === 0) return question;
+  const earlier = history.map(
+    (h) => `Question: ${h.question}\n\nYour answer: ${h.response}`,
+  );
+  return [
+    "The questions of this side conversation so far, with your answers:",
+    ...earlier,
+    `The side question now: ${question}`,
+  ].join("\n\n---\n\n");
+}
+
 /** A line of the app-server: a response, a server request, or a notification. */
 interface Message {
   id?: number | string;
@@ -77,6 +105,8 @@ export async function startCodex(
     // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
     { resolve: (result: any) => void; reject: (err: Error) => void }
   >();
+  /** The side questions that run, by the ID of their ephemeral thread. */
+  const sides = new Map<string, Side>();
   /** Set when the app-server's output ended, with the reason. */
   let ended: string | null = null;
   /** Whether the start is done, so that a failed start reports no exit. */
@@ -146,6 +176,11 @@ export async function startCodex(
       return;
     }
     const params = m.params ?? {};
+    const side = sides.get(params.threadId);
+    if (side) {
+      onSide(side, m);
+      return;
+    }
     // A sub-agent's thread sends its own turns and requests over this
     // connection. Its requests wait for an answer that no form gives.
     // lessismore: a sub-agent's request is declined. Revisit when Codex
@@ -243,6 +278,30 @@ export async function startCodex(
       case "deprecationNotice":
         log(`codex ${m.method}: ${JSON.stringify(params)}`);
         return;
+    }
+  }
+
+  /**
+   * A line of a side question's thread. Its last agent message is the
+   * answer. Its turn runs read-only and asks nothing, so a request of it gets
+   * an error, without a note.
+   */
+  function onSide(side: Side, m: Message): void {
+    if (m.id !== undefined) {
+      send({ id: m.id, error: { code: -32000, message: "a side question" } });
+      return;
+    }
+    const item = m.params.item;
+    if (m.method === "item/completed" && item.type === "agentMessage") {
+      side.answer = item.text;
+    }
+    if (m.method === "turn/completed") {
+      const turn = m.params.turn;
+      side.end(
+        turn.status === "completed"
+          ? null
+          : `the side question's turn ${turn.status}: ${turn.error?.message ?? "no reason given"}`,
+      );
     }
   }
 
@@ -621,6 +680,7 @@ export async function startCodex(
       : `codex app-server exited with code ${code}`;
     for (const call of pending.values()) call.reject(new Error(ended));
     pending.clear();
+    for (const side of sides.values()) side.end(ended);
     if (!started) return;
     onEvent({ type: "exit", code, signal });
   })();
@@ -831,6 +891,42 @@ export async function startCodex(
      * of its turn, which the rollout names in the prompt's line, so a steered
      * prompt goes back to the start of the turn that it steered.
      */
+    // An ephemeral fork of the thread, as Codex's own side chats, which
+    // writes no rollout. Codex unloads it once it has no subscriber
+    // (docs/side-questions).
+    async side(question, history) {
+      const fork = await request("thread/fork", {
+        threadId,
+        ephemeral: true,
+        excludeTurns: true,
+        developerInstructions: SIDE_BOUNDARY,
+      });
+      const id: string = fork.thread.id;
+      const answered = new Promise<string>((resolve, reject) => {
+        const side: Side = {
+          answer: null,
+          end: (error) => {
+            sides.delete(id);
+            if (error) reject(new Error(error));
+            else if (side.answer) resolve(side.answer);
+            else reject(new Error("Codex gave no answer"));
+          },
+        };
+        sides.set(id, side);
+      });
+      try {
+        await request("turn/start", {
+          threadId: id,
+          input: [{ type: "text", text: sideText(question, history) }],
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly" },
+        });
+        return await answered;
+      } finally {
+        sides.delete(id);
+        void request("thread/unsubscribe", { threadId: id }).catch(() => {});
+      }
+    },
     async rewind(promptId, files) {
       if (files) throw new Error("Codex cannot put the files back");
       if (!paginated) {

@@ -48,6 +48,7 @@ import type {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId } from "../shared/ids.ts";
+import { sideError } from "../shared/side.ts";
 import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
@@ -91,6 +92,7 @@ const ACTIONS = new Set([
   "resume",
   "edit",
   "fork",
+  "side",
   "model",
   "mode",
   "cancel-cleanup",
@@ -422,6 +424,14 @@ export async function runnerRoute(
         store,
         save,
       );
+    case "side": {
+      const { question, history } = body ?? {};
+      const error = sideError(question, history);
+      if (error) return errorResponse(400, error);
+      // The harness's answer can take minutes.
+      server.timeout(req, 0);
+      return call({ type: "side", question, history });
+    }
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
       const request = typeof made.id === "string" ? made.id : null;

@@ -18,6 +18,7 @@ import type { ReplyLine, ReplyPart } from "../runner/runner.ts";
 import { SELF } from "../runner/units.ts";
 import type { WatchLine } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { SIDE_MS } from "../shared/side.ts";
 
 /** A machine and the way to reach it. */
 export interface Target {
@@ -270,9 +271,11 @@ export function connectMachine(
         target,
         ["agent", "call", id],
         JSON.stringify(request),
-        SLOW_REQUESTS.includes(request.type as string)
-          ? RUN_TIMEOUT_MS
-          : CALL_TIMEOUT_MS,
+        request.type === "side"
+          ? SIDE_MS + CALL_TIMEOUT_MS
+          : SLOW_REQUESTS.includes(request.type as string)
+            ? RUN_TIMEOUT_MS
+            : CALL_TIMEOUT_MS,
       );
       let answer: unknown;
       try {

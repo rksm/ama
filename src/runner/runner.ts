@@ -24,6 +24,7 @@ import {
 import { liveMain, runningCode } from "../live/code.ts";
 import { evaluate, importAnswer } from "../live/eval.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -899,6 +900,20 @@ export async function startRunner(
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
     // The connection stays, with a ReplyLine for each change (follow).
     stream: { fields: [], run: async () => ok({ stream: true }) },
+    // Changes nothing, so it runs also during a turn, and again on a repeat.
+    side: {
+      fields: ["question", "history"],
+      run: async (r) => {
+        const error = sideError(r.question, r.history);
+        if (error) return refuse("bad_request", error);
+        if (!adapter) return refuse("busy", "the harness is starting");
+        const answer = await inTime(
+          adapter.side(r.question as string, r.history as SideExchange[]),
+          SIDE_MS,
+        );
+        return ok({ answer });
+      },
+    },
     prompt: {
       fields: ["text", "mode", "images"],
       run: async (r) => {
@@ -1180,6 +1195,11 @@ export async function startRunner(
       return refuse("unknown_request", `${type} takes no field ${unknown}`);
     }
     if (type === "get" || type === "stream") return handler.run(request);
+    if (type === "side") {
+      return handler
+        .run(request)
+        .catch((err) => refuse("failed", errorMessage(err)));
+    }
     // Every other request changes something, so it runs once per ID. An
     // eval runs again, and keeps no answer, which could hold a key.
     const { id, at } = request;
@@ -1352,11 +1372,11 @@ const heldBy = (holder: AgentRecord) =>
   `the agent "${holder.name}" (${holder.session}:${holder.id}) holds the conversation ${holder.conversation?.value}`;
 
 /** The harness's call, or a failure after HARNESS_LIMIT_MS. */
-function inTime(call: Promise<void>): Promise<void> {
+function inTime<T>(call: Promise<T>, ms = HARNESS_LIMIT_MS): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new Error("the harness gave no answer in 10 s")),
-      HARNESS_LIMIT_MS,
+      () => reject(new Error(`the harness gave no answer in ${ms / 1000} s`)),
+      ms,
     );
     call.then(resolve, reject).finally(() => clearTimeout(timer));
   });

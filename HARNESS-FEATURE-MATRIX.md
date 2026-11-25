@@ -58,6 +58,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | How full the context is                    | yes     | partial     | yes     | `getContextUsage()`; `thread/tokenUsage/updated`; `readContext` in `pi.ts` |
 | Rewind to a prompt                         | yes     | yes         | yes     | `resumeSessionAt`; `thread/revert`; the extension `EXTENSION` in `pi.ts` |
 | Restore files on a rewind                  | yes     | n/a         | n/a     | `rewindFiles()` in `claude.ts`; the others refuse it                     |
+| Side question                              | yes     | yes         | yes     | `side` of each adapter: Claude's `askSideQuestion` (`/btw`); an ephemeral, read-only `thread/fork`; the extension's `/ama-side` in `pi.ts`, which a Pi from before it lacks (docs/side-questions) |
 | Resume another conversation (switch)       | yes     | yes         | yes     | the runner's `switch`, which starts the harness again on it              |
 | Hand-off to a terminal and back            | yes     | not checked | not checked | the resume command of the closed agent, then `ama agent resume`          |
 

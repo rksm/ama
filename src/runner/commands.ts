@@ -113,6 +113,13 @@ export const USAGE = `Usage:
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue for the turn's
       end, or with --steer goes into the running turn.
+  ama agent side ID [--history FILE] [QUESTION...]
+      Asks the agent a side question, QUESTION or stdin without it, and
+      prints the answer. The harness answers from a copy of the
+      conversation, without changing files, and drops the copy: the
+      conversation does not keep the question, and a running turn goes on.
+      FILE holds the earlier questions and answers of the same side chat as
+      JSON: [{"question": Q, "response": A}, ...].
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
   ama agent save ID NAME
@@ -357,6 +364,24 @@ const AGENT_COMMANDS: Record<string, Command> = {
         images: (values.image ?? []).map((file) => resolve(file)),
       }),
     );
+  },
+
+  async side(args, env) {
+    const { values, positionals } = parse(args, {
+      history: { type: "string" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [id, ...words] = positionals;
+    if (id === undefined) throw new UsageError("give the agent's ID");
+    const question =
+      words.length > 0 ? words.join(" ") : await Bun.stdin.text();
+    const history = values.history
+      ? JSON.parse(await Bun.file(values.history).text())
+      : [];
+    const answer = await send(paths, id, { type: "side", question, history });
+    if (!answer.ok) return printAnswer(answer);
+    console.log(answer.answer);
+    return 0;
   },
 
   async stop(args, env) {
