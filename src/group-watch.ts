@@ -278,16 +278,20 @@ async function look(
   // A summary from before the agent's last turn says nothing of it, but a
   // status set by hand holds until the next summary, as on the page. The
   // record's count names the turn, also across a restart of the server.
+  const need = `status ${listed.seq}`;
   if (
     listed.status === "needs_you" &&
     (listed.manualStatus === "needs_you" ||
       // Right after a restart, the server knows no last activity yet, and
-      // cannot tell a summary from before the agent's last activity.
-      (!listed.outdated && listed.lastActivity !== null))
+      // cannot tell a summary from before the agent's last activity. A need
+      // that the watch told for this turn holds meanwhile.
+      (!listed.outdated &&
+        (listed.lastActivity !== null ||
+          JSON.stringify(told.event) === JSON.stringify({ need }))))
   )
     return {
       kind: "needs-you",
-      need: `status ${listed.seq}`,
+      need,
       asks: listed.next ? `says: ${listed.next}` : "shows Needs you",
     };
   // A summary that may say Needs you can still come, or the server cannot

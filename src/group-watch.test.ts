@@ -643,3 +643,29 @@ test("right after a restart, without a last activity, a summary's Needs you wait
     "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
   ]);
 });
+
+test("a need that the watch told holds while the last activity stays unknown after a restart", async () => {
+  const asks = (lastActivity: string | null) =>
+    agent("storm:a", {
+      status: "needs_you",
+      next: "Pick.",
+      seq: 4,
+      lastActivity,
+    });
+  const waits = Math.ceil(SUMMARY_WAIT_MS / POLL_MS) + 2;
+  const lines = await run(
+    ["storm:a"],
+    [
+      view([asks("2026-11-25T10:00:00.000Z")]),
+      // The server restarted, and its read of the transcript failed.
+      ...Array.from({ length: waits }, () => view([asks(null)])),
+      view([agent("storm:a", { seq: 6 })]),
+      view([agent("storm:a", { seq: 6 })]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Needs you: [agent a](ama:storm:a) says: Pick.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
+  ]);
+});
