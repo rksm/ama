@@ -61,6 +61,8 @@ export interface Told {
   unreachable: boolean;
   /** A watch saw the agent, so a lookup that finds none means a close. */
   known: boolean;
+  /** The watch told the Needs you set by hand that stands now. */
+  mark: boolean;
 }
 
 /** What one poll shows of an agent. */
@@ -68,12 +70,17 @@ type Look =
   /** Its machine connects, as after a restart of the dashboard: the view knows nothing yet. */
   | { kind: "unknown" }
   | { kind: "unreachable"; why: string }
-  | { kind: "needs-you"; need: string; asks: string }
+  | ({ kind: "needs-you"; need: string; asks: string } & Listed)
+  /** Robert set Needs you by hand, which holds until the next summary. */
+  | ({ kind: "marked" } & Listed)
   /** A turn runs, a prompt waits in the queue, or a task in the background. */
-  | { kind: "busy" }
+  | ({ kind: "busy" } & Listed)
   /** Idle with nothing left: `ready` once a summary that may say Needs you can no longer come. */
-  | { kind: "idle"; seq: number; ready: boolean }
+  | ({ kind: "idle"; seq: number; ready: boolean } & Listed)
   | { kind: "closed" };
+
+/** A look of an agent that the view lists: whether a Needs you set by hand stands. */
+type Listed = { marked: boolean };
 
 /** A watched agent, by its dashboard name, "<machine label>:<agent ID>". */
 interface Watched {
@@ -201,7 +208,12 @@ function resolve(names: readonly string[], view: AgentsJson): Watched[] {
       machine: machine.label,
       id,
       title: agent?.name ?? id,
-      told: { event: null, unreachable: false, known: agent !== undefined },
+      told: {
+        event: null,
+        unreachable: false,
+        known: agent !== undefined,
+        mark: false,
+      },
       idle: null,
       ended: false,
     });
@@ -264,26 +276,24 @@ async function look(
     }
     return { kind: "closed" };
   }
+  const marked =
+    listed.status === "needs_you" && listed.manualStatus === "needs_you";
   if (listed.question)
     return {
       kind: "needs-you",
       need: `request ${listed.question.callId}`,
       asks: `asks: ${askText(listed.question)}`,
+      marked,
     };
   if (
     listed.state !== "idle" ||
     listed.queued > 0 ||
     listed.background.length > 0
   )
-    return { kind: "busy" };
-  // A status set by hand holds until the next summary, as on the page, over
-  // the agent's turns, so it is one need.
-  if (listed.status === "needs_you" && listed.manualStatus === "needs_you")
-    return {
-      kind: "needs-you",
-      need: "set by hand",
-      asks: "shows Needs you, set by hand",
-    };
+    return { kind: "busy", marked };
+  // A status set by hand holds until the next summary, as on the page, also
+  // over the agent's turns.
+  if (marked) return { kind: "marked", marked };
   // A summary from before the agent's last turn says nothing of it. The
   // record's count names the turn, also across a restart of the server.
   const need = `status ${listed.seq}`;
@@ -300,6 +310,7 @@ async function look(
       kind: "needs-you",
       need,
       asks: listed.next ? `says: ${listed.next}` : "shows Needs you",
+      marked,
     };
   // A summary that may say Needs you can still come, or the server cannot
   // tell yet whether the one it has says so.
@@ -313,6 +324,7 @@ async function look(
   const since = agent.idle?.seq === listed.seq ? agent.idle.since : io.now();
   return {
     kind: "idle",
+    marked,
     seq: listed.seq,
     ready: !summaryComes || io.now() - since >= SUMMARY_WAIT_MS,
   };
@@ -334,10 +346,17 @@ function tell(agent: Watched, seen: Look, now: number): string | null {
     // The machine lists the agent, as after a resume.
     told.known = true;
     if (told.event === "closed") told.event = null;
+    if (!seen.marked) told.mark = false;
   }
   let event: Told["event"];
   let line: string;
   if (seen.kind === "busy") return null;
+  if (seen.kind === "marked") {
+    // A mark is told once while it stands, apart from the other events.
+    if (told.mark) return null;
+    told.mark = true;
+    return `Needs you: ${link(agent)} shows Needs you, set by hand`;
+  }
   if (seen.kind === "needs-you") {
     event = { need: seen.need };
     line = `Needs you: ${link(agent)} ${seen.asks}`;

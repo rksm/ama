@@ -318,7 +318,12 @@ test("the memory of a watch is a file of the runtime folder, by the agent that w
     const memory = fileMemory(env);
     const other = fileMemory({ ...env, AMA_AGENT: "other" });
     const states = {
-      "storm:a": { event: { finished: 3 }, unreachable: false, known: true },
+      "storm:a": {
+        event: { finished: 3 },
+        unreachable: false,
+        known: true,
+        mark: false,
+      },
     };
     expect(await memory.recall(["storm:a", "storm:b"])).toEqual({});
     await memory.remember(["storm:a", "storm:b"], states);
@@ -682,8 +687,8 @@ test("a told close holds while its machine is away, and a resume undoes it", asy
     [
       view([agent("storm:a", { state: "working" }), b({ state: "working" })]),
       view([b({ state: "working" })]),
-      // b's machine is away: a's close holds.
-      view([], [online("storm"), offline]),
+      // Both machines are away: a's close holds.
+      view([], [{ ...online("storm"), status: "offline" }, offline]),
       // Robert resumes a, and then storm cannot read its record.
       view([agent("storm:a", { state: "working" }), b({ state: "working" })]),
       view([b()], [unreadable, online("agent-1")]),
@@ -724,6 +729,38 @@ test("a Needs you set by hand alerts once, over the agent's turns, until a summa
     ],
   );
   expect(lines).toEqual([
+    "Needs you: [agent a](ama:storm:a) shows Needs you, set by hand",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
+  ]);
+});
+
+test("a mark set by hand prints once while it stands, also around a request, and a new mark prints again", async () => {
+  const marked = (patch: Partial<AgentJson> = {}) =>
+    agent("storm:a", {
+      status: "needs_you",
+      manualStatus: "needs_you",
+      outdated: true,
+      ...patch,
+    });
+  const lines = await run(
+    ["storm:a"],
+    [
+      view([marked({ seq: 5 })]),
+      view([
+        marked({ seq: 6, state: "blocked", question: asking("r1", "Run it?") }),
+      ]),
+      view([marked({ seq: 8 })]),
+      // A summary clears the mark while a turn runs, and Robert sets a new one.
+      view([agent("storm:a", { seq: 9, state: "working", status: "done" })]),
+      view([marked({ seq: 10 })]),
+      view([agent("storm:a", { seq: 10, status: "done" })]),
+      view([agent("storm:a", { seq: 10, status: "done" })]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Needs you: [agent a](ama:storm:a) shows Needs you, set by hand",
+    "Needs you: [agent a](ama:storm:a) asks: Run it? (Yes / No)",
     "Needs you: [agent a](ama:storm:a) shows Needs you, set by hand",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
