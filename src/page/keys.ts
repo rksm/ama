@@ -458,6 +458,18 @@ export const COMPLETE_WORD = {
 } as const;
 
 /**
+ * The file completion in the prompt box (completion.ts): complete-file lists
+ * the files in the agent's working directory that fit the path at the
+ * cursor, and a pick puts in the path. The panel of the overview and of the
+ * conversation page bind it.
+ */
+export const COMPLETE_FILE = {
+  name: "complete-file",
+  label: "List the agent's files and put in the picked path",
+  keys: ["C-c C-f"],
+} as const;
+
+/**
  * Copilot's suggestion in the prompt box (copilot.ts), with the names of
  * Emacs's copilot-mode. The accept commands and the next and previous ones
  * leave their keys to the box while no suggestion shows, so → still moves
@@ -689,6 +701,7 @@ export const WRITING = {
       keys: ["C-g"],
     },
     COMPLETE_WORD,
+    COMPLETE_FILE,
     ...COPILOT,
     INSERT_SNIPPET,
     NEW_SNIPPET,

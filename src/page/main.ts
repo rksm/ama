@@ -2853,6 +2853,7 @@ export function openOverview(
       "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
       "take-out-queued": () => agentPanel.takeOutQueued(),
       "complete-word": () => agentPanel.completeWord(),
+      "complete-file": () => agentPanel.completeFile(),
       ...agentPanel.copilot,
       "insert-snippet": () => agentPanel.insertSnippet(),
       "new-snippet": () => agentPanel.newSnippet(),

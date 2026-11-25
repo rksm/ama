@@ -14,8 +14,9 @@
 // C-M-s stages the box's text: it goes onto a stack per agent in
 // localStorage, and the box empties. C-M-p takes the newest back, and so
 // does a send that leaves the box empty. A line under the box counts them.
-// A "/" or "$" in the box completes the agent's commands, and an "@" the
-// files in its working directory. complete-word lists the words of the
+// A "/" or "$" in the box completes the agent's commands, and complete-file
+// the path at the cursor from the files in its working directory.
+// complete-word lists the words of the
 // conversation's newest prompts and replies (completion.ts). After a pause
 // in the typing, Copilot's suggestion shows at the cursor in a pale color,
 // and the copilot commands put it in (copilot.ts). TAB after a snippet's key expands the snippet, and
@@ -689,6 +690,8 @@ export interface AgentPanel {
   shiftLines(direction: "in" | "out"): typeof PASS | undefined;
   /** Lists the words of the conversation that complete the word at the cursor in the prompt box. */
   completeWord(): void;
+  /** Lists the agent's files that complete the path at the cursor in the prompt box. */
+  completeFile(): void;
   /** Pushes the box's text onto the agent's stack of staged prompts and empties the box. */
   stagePrompt(): void;
   /**
@@ -755,6 +758,8 @@ export interface TextEditor {
   shiftLines(direction: "in" | "out"): typeof PASS | undefined;
   /** Lists the words of the conversation that complete the word at the cursor. */
   completeWord(): void;
+  /** Lists the agent's files that complete the path at the cursor. */
+  completeFile(): void;
   /** What the copilot commands do (COPILOT in keys.ts). Without a suggestion, a command that needs one returns PASS. */
   copilotCommands: Record<
     (typeof COPILOT)[number]["name"],
@@ -1101,6 +1106,10 @@ export function createTextEditor(options: {
         echo("The word list is off in config.yaml's completion section");
       else completion.listWords();
       // The list takes the place of a suggestion.
+      copilot.draw();
+    },
+    completeFile() {
+      completion.listFiles();
       copilot.draw();
     },
     copilotCommands: {
@@ -2541,6 +2550,7 @@ export function createAgentPanel(options: {
     shiftLines: text.shiftLines,
     newSnippet: text.newSnippet,
     completeWord: text.completeWord,
+    completeFile: text.completeFile,
     stagePrompt() {
       const wait = stagingWait();
       if (wait) return echo(wait, wait === EDITING);

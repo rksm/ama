@@ -3,7 +3,7 @@
 // the opening of a file with config.yaml's file-opener. A summary's files
 // come checked from src/ai/summary.ts. C-g on a conversation block opens the
 // block's text as a file with config.yaml's conversation.block-viewer. The
-// prompt box's completion of "@" lists the files in the agent's working
+// prompt box's complete-file lists the files in the agent's working
 // directory, and the Start dialog's folder field the folders under the home
 // folder.
 
@@ -132,12 +132,12 @@ const MAX_LISTED = 50_000;
 /**
  * GET /api/agents/<machine>/<pane>/files: the files in the agent's working
  * directory and below it, and their folders, as paths relative to it, for
- * the completion of "@" in the prompt box. A folder's path ends with "/" and
+ * complete-file in the prompt box. A folder's path ends with "/" and
  * comes before its files. In a git repository, git lists the files and
  * leaves out those that .gitignore names. Elsewhere, find lists them and
  * leaves out hidden ones. With `?folder=/…/`, an absolute path, it lists
  * only what that folder holds, hidden files too, as absolute paths, for an
- * "@" word that starts with "/". The folder may also start with "~/" or with
+ * path that starts with "/". The folder may also start with "~/" or with
  * an environment variable, as "$HOME/", and its paths keep that start. With
  * `?folder=$`, it lists the environment variables that name a file or a
  * folder, as "$NAME" and "$NAME/".
