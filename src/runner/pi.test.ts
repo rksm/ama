@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { Adapter, AdapterEvent, AdapterOptions } from "./adapter.ts";
 import { holderHere } from "./held.ts";
 import { startPi } from "./pi.ts";
+import { INSTRUCTIONS } from "./skills.ts";
 
 const REPLAY = new URL("replay-harness.ts", import.meta.url).pathname;
 const fixture = (name: string) =>
@@ -90,7 +91,7 @@ test("a new session: image, steer, skill, interrupt, and a stop in a turn", asyn
   const pi = await start(fixture("new-session"));
 
   const own = args(pi.logs);
-  expect(own.slice(0, 11)).toEqual([
+  expect(own.slice(0, 13)).toEqual([
     "--mode",
     "rpc",
     "--approve",
@@ -99,13 +100,16 @@ test("a new session: image, steer, skill, interrupt, and a stop in a turn", asyn
     // The app's own skills.
     "--skill",
     join(root, "plugin", "skills"),
+    // What every agent of ama gets.
+    "--append-system-prompt",
+    INSTRUCTIONS,
     "--model",
     "openrouter/z-ai/glm-5.3-flash",
     "--thinking",
     "low",
   ]);
-  expect(own[11]).toBe("--session-id");
-  expect(own[12]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(own[13]).toBe("--session-id");
+  expect(own[14]).toMatch(/^[0-9a-f-]{36}$/);
   expect(await Bun.file(join(root, "pi-extension.ts")).text()).toContain(
     'registerCommand("ama-rewind"',
   );

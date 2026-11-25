@@ -107,6 +107,7 @@ import { copyLines } from "./copilot.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
+  followAgent,
   go,
   inActiveWindow,
   killBufferOf,
@@ -3996,6 +3997,7 @@ export function openConversation(
         fileMachine(),
         signal,
         "The loaded conversation has no link or file",
+        (name) => void followAgent(view, name),
       );
       // After openLinks, whose echo would hide it.
       if (failed) echo(failed);

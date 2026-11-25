@@ -3,7 +3,10 @@
 // The machine and the pane must name an agent that the page lists.
 
 import { runScript, shellQuote } from "../conversation/read.ts";
-import { findMachine } from "../view/view.ts";
+import { isName } from "../runner/paths.ts";
+import { conversationAddress, findMachine } from "../view/view.ts";
+import { errorResponse } from "./checks.ts";
+import type { ClosedList } from "./closed.ts";
 import type { Target } from "./machine.ts";
 import type { AgentView, Store } from "./state.ts";
 
@@ -39,6 +42,43 @@ export function findAgent(
   const target = findMachine(targets, path.machine);
   const agent = target && store.agent(target.id, path.pane);
   return target && agent ? { target, agent } : undefined;
+}
+
+/**
+ * GET /api/agents/<machine>/<agent>/address: the page that shows the agent
+ * that an agent link names (src/page/agent-links.ts), as {address}: its
+ * conversation while its machine lists it, also while the store hides it,
+ * or else its entry on the Recently closed page. The named machine comes
+ * first, then the others: an agent's ID is unique in practice, and the agent
+ * that wrote the link may not know its machine's name here.
+ */
+export function agentAddress(
+  path: { machine: string; pane: string },
+  store: Store,
+  closed: ClosedList,
+  targets: Target[],
+): Response {
+  const id = path.pane;
+  if (!isName(id)) return errorResponse(400, "bad agent ID");
+  const named = findMachine(targets, path.machine);
+  const order = named
+    ? [named, ...targets.filter((t) => t !== named)]
+    : targets;
+  const open = order.find(
+    (t) => store.agent(t.id, id) || store.hides(t.id, id),
+  );
+  if (open) {
+    return Response.json({ address: conversationAddress(open.label, id) });
+  }
+  for (const target of order) {
+    const entry = closed.ofMachine(target.id).find((e) => e.record.id === id);
+    if (entry) {
+      return Response.json({
+        address: `/closed/${encodeURIComponent(entry.id)}`,
+      });
+    }
+  }
+  return errorResponse(404, `no agent ${id} on any machine`);
 }
 
 /** A name from a dialog's field, such as a new tab's, or none. */

@@ -1,9 +1,9 @@
 // Markdown for the conversation page: markdown-it with highlight.js, set up
 // once. A transcript holds text from web pages and tool output that an
 // attacker can shape, so the output must not run script or load anything:
-// raw HTML stays text, links take only http, https, and mailto, and a
-// Markdown image becomes a link to its URL instead of an <img>. highlight.js
-// escapes the code it colors.
+// raw HTML stays text, links take only http, https, and mailto, and the
+// agent links of agent-links.ts, and a Markdown image becomes a link to its
+// URL instead of an <img>. highlight.js escapes the code it colors.
 
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
@@ -22,6 +22,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import MarkdownIt from "markdown-it";
 import type { Link } from "../ai/summary.ts";
+import { agentHref, agentName } from "./agent-links.ts";
 import { iconButton } from "./html.ts";
 
 for (const [name, language] of Object.entries({
@@ -43,8 +44,10 @@ for (const [name, language] of Object.entries({
   hljs.registerLanguage(name, language);
 }
 
-/** The only links the page makes. */
+/** The links to other sites, which open in a tab of their own. */
 const isWebLink = (url: string) => /^(https?|mailto):/i.test(url);
+/** The only links the page makes: web links and agent links. */
+const isLink = (url: string) => isWebLink(url) || agentName(url) !== null;
 
 function setUp(breaks: boolean) {
   const md = new MarkdownIt({
@@ -123,6 +126,14 @@ function setUp(breaks: boolean) {
   md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
     const token = tokens[idx];
     const href = String(token?.attrGet("href") ?? "");
+    const agent = agentName(href);
+    if (agent !== null) {
+      // No target: the frame shows the agent's page in the link's window.
+      token?.attrSet("href", agentHref(agent));
+      token?.attrSet("data-agent", agent);
+      token?.attrSet("title", agent);
+      return self.renderToken(tokens, idx, options);
+    }
     if (!isWebLink(href)) return `<span ${titleOf(href)}>`;
     token?.attrSet("target", "_blank");
     token?.attrSet("rel", "noopener noreferrer");
@@ -131,7 +142,8 @@ function setUp(breaks: boolean) {
   md.renderer.rules.link_close = (tokens, idx, options, _env, self) => {
     // Links do not nest, so the nearest link_open before this one opened it.
     const open = tokens.slice(0, idx).findLast((t) => t.type === "link_open");
-    return isWebLink(String(open?.attrGet("href") ?? ""))
+    return open?.attrGet("data-agent") ||
+      isWebLink(String(open?.attrGet("href") ?? ""))
       ? self.renderToken(tokens, idx, options)
       : "</span>";
   };
@@ -216,7 +228,7 @@ export function paths(text: string): string[] {
       if (token.type === "link_open") {
         inLink = true;
         const href = String(token.attrGet("href") ?? "");
-        if (!isWebLink(href)) found.push(replies.normalizeLinkText(href));
+        if (!isLink(href)) found.push(replies.normalizeLinkText(href));
       } else if (token.type === "link_close") {
         inLink = false;
       } else if (inLink) {

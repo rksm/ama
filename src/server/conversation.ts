@@ -195,6 +195,9 @@ export async function handleConversationRequest(
     if (status && status !== "online") {
       return new Response(RETRY_LATER, { headers: STREAM_HEADERS });
     }
+    // A sub-agent that the store hides, as a worker that an agent link
+    // names, says so, as when it hides while its page is open.
+    const hidden = !!target && store.hides(target.id, path.pane);
     const gone: LiveMessage = {
       type: "agent",
       agent: null,
@@ -202,6 +205,7 @@ export async function handleConversationRequest(
       workspace: null,
       name: null,
       labels: [],
+      ...(hidden && { hidden }),
     };
     return new Response(RETRY_LATER + event(gone), {
       headers: STREAM_HEADERS,
