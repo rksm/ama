@@ -71,8 +71,10 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
+import { blockLink, blockOfHash } from "./agent-links.ts";
 import {
   act,
+  addToDraft,
   agentUrl,
   createAgentPanel,
   createTextEditor,
@@ -96,6 +98,7 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
+import { conversationAgent } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
@@ -111,6 +114,7 @@ import {
   go,
   inActiveWindow,
   killBufferOf,
+  pickAgent,
   remount,
   setAddress,
   tabView,
@@ -139,6 +143,7 @@ import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
+import { quoteText } from "./quote.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   moveAgent,
@@ -1277,8 +1282,10 @@ export function openConversation(
     root.classList.toggle("box", boxed);
     root.innerHTML = MARKUP;
     bindReferences(root);
-    // A reload or a copied link would count as a start again.
-    if (address.hash) setAddress(root, address.pathname + address.search);
+    // A reload or a copied link would count as a start again, and would go
+    // to the linked block again (goToBlock).
+    if (start.address.hash)
+      setAddress(root, start.address.pathname + start.address.search);
     /** The buffer's root, which scrolls (scroller.ts). Its classes and variables lay the page out (conversation.css). */
     const view = root;
     // In a window narrower than the frame of the gutter, the column, and the
@@ -1392,6 +1399,19 @@ export function openConversation(
         "--harness",
         JSON.stringify(shown.harness ?? "agent"),
       );
+      // A quote from this view's blocks names its agent, also a quote into
+      // another window's agent (quoteFrom). A subagent's blocks have no
+      // agent link of their own, so its quotes link its agent alone.
+      root.dataset.quoteSource = [
+        shown.workspace,
+        subagentId === null ? shown.name : `${shown.name} (subagent)`,
+      ]
+        .filter((part) => part)
+        .join(" · ");
+      root.dataset.quoteAgent = closedEntry
+        ? `${closedEntry.machine}:${closedEntry.agentId}`
+        : `${machine}:${pane}`;
+      root.toggleAttribute("data-quote-subagent", subagentId !== null);
 
       const status = byId<HTMLButtonElement>("status");
       // Clippy gets no summary, so its box shows only its state, and sets no status.
@@ -2172,7 +2192,30 @@ export function openConversation(
             : entryNode(block.entry);
       node.classList.add("entry");
       node.dataset.key = block.key;
+      node.dataset.what = blockWhat(block);
       return node;
+    }
+
+    /** What a block is, for the line of a quote (quote.ts), such as "reply at 12:34". */
+    function blockWhat(block: ItemBlock): string {
+      const [kind, time] =
+        block.kind === "call"
+          ? [
+              `${block.call?.tool ?? "tool"} call`,
+              (block.call ?? block.result)?.time,
+            ]
+          : block.kind === "artifact"
+            ? ["page", block.result.time]
+            : [
+                block.entry.kind === "context" || block.entry.kind === "divider"
+                  ? block.entry.label
+                  : block.entry.kind === "large"
+                    ? "transcript line"
+                    : block.entry.kind,
+                block.entry.time,
+              ];
+      const ms = time ? Date.parse(time) : Number.NaN;
+      return Number.isNaN(ms) ? kind : `${kind} at ${clock(ms)}`;
     }
 
     function callNode({ id, call, result }: CallBlock): HTMLElement {
@@ -3196,6 +3239,84 @@ export function openConversation(
     }
 
     // ---------------------------------------------------------------------------
+    // Quote into prompt (quote.ts)
+    //
+    // > quotes the text that Robert selected inside one block, also in
+    // another window's conversation, or else this view's selected block, into
+    // this agent's prompt box. C-u > and quote-into-other-prompt put the quote
+    // into the draft of an open agent that Robert picks in the buffer menu, and
+    // so does > on a page without a prompt box. Nothing gets sent. Each view
+    // names its agent on its root (renderHeader), and each block what it is
+    // (blockWhat), so a selection in another window quotes from there.
+
+    /** The quote of the selected text or block, or null once the echo area said why there is none. */
+    async function quoteFrom(): Promise<string | null> {
+      const selection = document.getSelection();
+      const selected =
+        selection?.rangeCount && !selection.isCollapsed
+          ? selection.toString()
+          : "";
+      let block: HTMLElement | null;
+      let text: string | null = selected;
+      let what: string | undefined;
+      if (selected.trim()) {
+        const range = (selection as Selection).getRangeAt(0);
+        const blockOf = (node: Node) =>
+          (node instanceof Element
+            ? node
+            : node.parentElement
+          )?.closest<HTMLElement>(".buffer .entry[data-key]") ?? null;
+        block = blockOf(range.startContainer);
+        if (!block || block !== blockOf(range.endContainer)) {
+          echo("Select text inside one block to quote it");
+          return null;
+        }
+        what = block.dataset.what;
+      } else {
+        block = selectedBlock();
+        text = await selectedText();
+        if (text === null || !block) return null;
+        // A run's header has no key for good, so its quote links its first block.
+        if (block.dataset.header !== undefined) {
+          const header = block;
+          what = header.firstElementChild?.textContent ?? "tool calls";
+          const first = [...runs].find(([, run]) => run === header)?.[0];
+          block = (first && nodes.get(first)?.node) || null;
+          if (!block) return null;
+        } else what = block.dataset.what;
+      }
+      const page = block.closest<HTMLElement>(".buffer");
+      const agent = page?.dataset.quoteAgent;
+      if (!page || !agent || !block.dataset.key) {
+        echo("The page does not know its agent yet");
+        return null;
+      }
+      const subagent = page.dataset.quoteSubagent !== undefined;
+      return quoteText({
+        source: page.dataset.quoteSource || agent,
+        link: blockLink(agent, subagent ? undefined : block.dataset.key),
+        what: what || "block",
+        text,
+      });
+    }
+
+    async function quote(other: boolean): Promise<void> {
+      const text = await quoteFrom();
+      if (text === null || signal.aborted) return;
+      /** This agent's draft key (agentKey in agent-panel.ts), or null for a page without a prompt box. */
+      const own = readOnly || gone ? null : `${machine}/${pane}`;
+      if (own && !other) return agentPanel.quote(text);
+      pickAgent("Quote into the prompt of", (address) => {
+        const agent = conversationAgent(address);
+        if (!agent) return;
+        const key = `${agent.machine}/${agent.id}`;
+        if (key === own) return agentPanel.quote(text);
+        addToDraft(key, text);
+        echo(`Quoted into the prompt of ${agent.id}`);
+      });
+    }
+
+    // ---------------------------------------------------------------------------
     // The block editor
     //
     // e opens the selected prompt or reply in a text field in place of its
@@ -4100,6 +4221,8 @@ export function openConversation(
         else agentPanel.stop();
       },
       "edit-block": openEditor,
+      "quote-into-prompt": (arg) => void quote(arg),
+      "quote-into-other-prompt": () => void quote(true),
       "save-edit": () => void saveEdit(),
       "cancel-edit": closeEditor,
       rewind: () => {
@@ -4290,12 +4413,51 @@ export function openConversation(
       bindKeys(change.config.keys.conversation, change.config.keys.palette);
       showSendHints();
     };
+    /**
+     * Goes to the block that the address's #block= named (agent-links.ts),
+     * as a click on a quote's link does, once the view restored its place.
+     * Older pages load until one holds the block.
+     * lessismore: a block far back in a long transcript loads every page
+     * after it, one by one. Revisit when such a link takes long in use.
+     */
+    async function goToBlock(key: string): Promise<void> {
+      await restoredState.promise;
+      const at = Number(key.split(" ")[0]);
+      const started = epoch;
+      const going = () => started === epoch && !signal.aborted;
+      while (
+        !entries.has(key) &&
+        before !== null &&
+        at < before &&
+        !olderError &&
+        !gone &&
+        going()
+      ) {
+        if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
+        else await loadOlder();
+      }
+      if (!going()) return;
+      const header = runs.get(key);
+      if (header && nodes.get(key)?.node.hidden) {
+        setFolds([runKey(header, key)], true);
+        update();
+      }
+      const node = nodes.get(key)?.node;
+      if (!node) return echo("The conversation does not hold the quoted block");
+      hold(() => select(key, true));
+      if (node.hidden)
+        echo("The quoted block is hidden: t t, t T, or t c shows it");
+    }
+
     const shows = { root, render, changed };
     views.add(shows);
     signal.addEventListener("abort", () => views.delete(shows));
     // A view that comes after the first page, as a split's new window does,
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");
-    return { snapshot, restored: restoreView() };
+    const restored = restoreView();
+    const linked = blockOfHash(start.address.hash);
+    if (linked) void restored.then(() => goToBlock(linked));
+    return { snapshot, restored };
   }
 }

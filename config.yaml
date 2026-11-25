@@ -568,6 +568,8 @@ keys:
     copy-block: [w w]
     copy-block-part: [w b]
     view-block: [C-g]
+    quote-into-prompt: [">"]
+    quote-into-other-prompt: []
     show-summary: [t s]
     show-context: [t c]
     show-tools: [t t]

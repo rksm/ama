@@ -1,0 +1,350 @@
+// Browser check of Quote into prompt (BRIEF.org, "Agent conversation page"),
+// in headless Chrome. Run it with `just keys`.
+//
+// It starts a session of fake agents (test/fake-session.ts): "source", whose
+// Claude conversation the check writes, with more prompts than the newest
+// page holds, an Edit with its diff, and a last reply; "target", which takes
+// quotes; and "old", which closes with a conversation of its own. > quotes
+// the selected block or the selected text into the prompt box, C-u > into a
+// picked agent's draft, also across windows, and a quote's block link opens
+// the conversation at its block, also on an older page and for a closed
+// agent. Nothing gets sent. It stops only its own units.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { ClosedAgentsJson } from "../src/view/closed.ts";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  focused,
+  js,
+  load,
+  press,
+  rootIn,
+  selected,
+  splitWindow,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+} from "./browser.ts";
+import {
+  CHECK_MS,
+  fakeConfigProfile,
+  fakeSession,
+  waitFor,
+} from "./fake-session.ts";
+
+const session = fakeSession("quote");
+const CLAUDE_DIR = join(session.dir, "claude");
+const sourceSession = crypto.randomUUID();
+const oldSession = crypto.randomUUID();
+
+setDefaultTimeout(CHECK_MS);
+
+const line = (record: object) =>
+  `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;
+const prompt = (text: string) =>
+  line({ type: "user", message: { role: "user", content: text } });
+const reply = (text: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+    },
+  });
+
+/** 70 turns, more than the newest page's 100 entries, then an Edit and a last reply. */
+const SOURCE = [
+  ...Array.from(
+    { length: 70 },
+    (_, i) => prompt(`Question ${i}`) + reply(`Answer ${i}`),
+  ),
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id: "edit-1",
+          name: "Edit",
+          input: { file_path: "/tmp/a.ts", old_string: "a", new_string: "b" },
+        },
+      ],
+    },
+  }),
+  line({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "edit-1", content: "ok" }],
+    },
+    toolUseResult: {
+      structuredPatch: [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 1,
+          newLines: 2,
+          lines: ["-  old line  ", "+    new line", "   same"],
+        },
+      ],
+    },
+  }),
+  reply("The fix is in."),
+].join("");
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+let source = "";
+let target = "";
+let closedPage = "";
+
+beforeAll(async () => {
+  session.start();
+  const workspace = await session.workspace("quote", "quote", "/tmp");
+  source = await session.agent("source", workspace, {
+    folder: "/tmp",
+    continue: sourceSession,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  target = await session.agent("target", workspace);
+  await session.agent("old", workspace, {
+    folder: "/tmp",
+    continue: oldSession,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  const transcripts = join(CLAUDE_DIR, "projects", "-tmp");
+  mkdirSync(transcripts, { recursive: true });
+  await Bun.write(join(transcripts, `${sourceSession}.jsonl`), SOURCE);
+  await Bun.write(
+    join(transcripts, `${oldSession}.jsonl`),
+    prompt("Old question") + reply("Old answer"),
+  );
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `clippy-profile: fake\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
+  );
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    const agents = view.groups.flatMap((g) => g.agents);
+    return ["source", "old"].every(
+      (id) => agents.find((a) => a.agentId === id)?.session?.agent === "claude",
+    );
+  }, "the agents");
+  await session.ama(["agent", "close", "old"]);
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/closed", base));
+    const { entries } = (await res.json()) as ClosedAgentsJson;
+    const entry = entries.find((e) => e.name === "old");
+    closedPage = entry?.conversation ?? "";
+    return closedPage !== "";
+  }, "the closed agent");
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+/** The prompt box of the window `id`, as a JS expression. */
+const box = (id = "1") => `${rootIn(id)}.querySelector("#dock textarea")`;
+/** The block of the window `id` whose text holds `words`, as a JS expression. */
+const blockWith = (words: string, id = "1") =>
+  `[...${rootIn(id)}.querySelectorAll("#entries > .entry")].findLast((b) => b.textContent.includes(${JSON.stringify(words)}))`;
+/** Selects the text of `node` in the page, from `start` to `end`, both JS expressions of [node, offset]. */
+const selectText = (start: string, end: string) =>
+  js(`(() => {
+    const range = document.createRange();
+    range.setStart(...${start});
+    range.setEnd(...${end});
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  })()`);
+/** The link of a quote of the block with this key. */
+const linkOf = (agent: string, key: string) =>
+  `(ama:local:${agent}#${key.replace(" ", ".")})`;
+
+/** Opens the conversation of `agent`, once its prompt box has the focus, and for source its last reply shows. */
+async function open(agent: string) {
+  await load(new URL(`/agents/local/${agent}`, base).href);
+  if (agent === source) await until(`!!${blockWith("The fix is in.")}`);
+  await until(`document.activeElement === ${box()}`);
+}
+
+test("> quotes the selected block after the draft into this agent's prompt box, and sends nothing", async () => {
+  await open(source);
+  await type("My draft");
+  await press("ESC");
+  const [key] = await selected();
+  expect(await js<string>(`${blockWith("The fix is in.")}.dataset.key`)).toBe(
+    key ?? "",
+  );
+  await press(">");
+  await until(`document.activeElement === ${box()}`);
+  const value = await js<string>(`${box()}.value`);
+  expect(value).toStartWith(
+    `My draft\n\nFrom [quote · source]${linkOf(source, key ?? "")}, reply at `,
+  );
+  expect(value).toEndWith(":\n\n```\nThe fix is in.\n```\n\n");
+  expect(
+    await js<boolean>(
+      `${box()}.selectionStart === ${box()}.value.length && ${box()}.selectionEnd === ${box()}.value.length`,
+    ),
+  ).toBe(true);
+  // A send would empty the box.
+  await new Promise((done) => setTimeout(done, 500));
+  expect(await js<string>(`${box()}.value`)).toBe(value);
+});
+
+test("a selection of diff lines quotes those lines, with their spaces, linked to the Edit's block", async () => {
+  await open(source);
+  await press("ESC");
+  const call = blockWith("Edit");
+  await js(`${call}.querySelector("summary").click()`);
+  await until(`!!${call}.querySelector("pre.diff")`);
+  const span = (i: number) => `${call}.querySelectorAll("pre.diff span")[${i}]`;
+  await selectText(
+    `[${span(1)}.firstChild, 0]`,
+    `[${span(2)}.firstChild, ${span(2)}.textContent.length]`,
+  );
+  await js(`document.activeElement.blur()`);
+  const key = await js<string>(`${call}.dataset.key`);
+  await press(">");
+  await until(`${box()}.value !== ""`);
+  const value = await js<string>(`${box()}.value`);
+  expect(value).toStartWith(
+    `From [quote · source]${linkOf(source, key)}, Edit call at `,
+  );
+  expect(value).toEndWith(":\n\n```\n-  old line  \n+    new line\n```\n\n");
+});
+
+test("a selection across two blocks quotes nothing and says why", async () => {
+  await open(source);
+  await press("ESC");
+  await selectText(
+    `[${blockWith("Answer 68")}.querySelector(".markdown p").firstChild, 0]`,
+    `[${blockWith("Answer 69")}.querySelector(".markdown p").firstChild, 3]`,
+  );
+  await press(">");
+  await waitFor(
+    async () =>
+      (await text("#echo")) === "Select text inside one block to quote it",
+    "the echo",
+  );
+  expect(await js<string>(`${box()}.value`)).toBe("");
+});
+
+/** Shows source in window 1 and target in a second window, with the keys on window 1's blocks. */
+async function twoWindows(): Promise<string> {
+  await open(target);
+  const other = await splitWindow();
+  await press("ESC");
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  await type("source");
+  await press("RET");
+  await until(`!!${blockWith("The fix is in.")}`);
+  await until(`!!${box(other)}`);
+  await js(`document.activeElement.blur()`);
+  return other;
+}
+
+test("C-u > puts the quote into the draft of the agent picked in the buffer menu, which the other window's box shows", async () => {
+  const other = await twoWindows();
+  await press("C-u >");
+  await until(`document.getElementById("palette").open`);
+  await type("target");
+  await press("RET");
+  await waitFor(
+    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
+    "the echo",
+  );
+  const draft = await js<string>(
+    `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
+  );
+  expect(draft).toContain("```\nThe fix is in.\n```");
+  await until(`${box(other)}.value === ${JSON.stringify(draft)}`);
+  expect(await js<string>(`${box()}.value`)).toBe("");
+});
+
+test("text selected in another window goes into the prompt of the active window's agent", async () => {
+  const other = await twoWindows();
+  const answer = blockWith("Answer 69");
+  await selectText(
+    `[${answer}.querySelector(".markdown p").firstChild, 0]`,
+    `[${answer}.querySelector(".markdown p").firstChild, 6]`,
+  );
+  const key = await js<string>(`${answer}.dataset.key`);
+  await press("C-x o");
+  await press(">");
+  await until(`${box(other)}.value !== ""`);
+  const value = await js<string>(`${box(other)}.value`);
+  expect(value).toStartWith(
+    `From [quote · source]${linkOf(source, key)}, reply at `,
+  );
+  expect(value).toEndWith(":\n\n```\nAnswer\n```\n\n");
+  expect(await js<boolean>(`document.activeElement === ${box(other)}`)).toBe(
+    true,
+  );
+});
+
+test("a block link opens the conversation at its block, after the older pages that hold it", async () => {
+  await load(new URL(`/agents/local/${source}#block=0.0`, base).href);
+  await waitFor(
+    async () => (await selected()).includes("0 0"),
+    "the first prompt selected",
+  );
+  expect(await js<string>(`${blockWith("Question 0")}.dataset.key`)).toBe(
+    "0 0",
+  );
+  expect(await js<string>("location.hash")).toBe("");
+  expect(
+    await js<boolean>(`(() => {
+      const r = document.querySelector('#entries > [data-key="0 0"]').getBoundingClientRect();
+      return r.bottom > 0 && r.top < innerHeight;
+    })()`),
+  ).toBe(true);
+});
+
+test("a closed agent's page quotes into a picked agent's draft, and the quote's link opens the closed page at the block", async () => {
+  await load(new URL(closedPage, base).href);
+  await until(`!!${blockWith("Old answer")}`);
+  await js(`document.activeElement.blur()`);
+  const key = await js<string>(`${blockWith("Old answer")}.dataset.key`);
+  await press(">");
+  await until(`document.getElementById("palette").open`);
+  await type("target");
+  await press("RET");
+  await waitFor(
+    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
+    "the echo",
+  );
+  const draft = await js<string>(
+    `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
+  );
+  expect(draft).toStartWith(
+    `From [quote · old]${linkOf("old", key)}, reply at `,
+  );
+  // The link finds the agent on the Recently closed page.
+  const res = await fetch(new URL("api/agents/local/old/address", base));
+  expect(((await res.json()) as { address: string }).address).toBe(closedPage);
+  await load(
+    new URL(`${closedPage}#block=${key.replace(" ", ".")}`, base).href,
+  );
+  await waitFor(
+    async () => (await selected()).includes(key),
+    "the block selected",
+  );
+  expect(await focused()).not.toBe("palette-input");
+});

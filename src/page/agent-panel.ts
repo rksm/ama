@@ -435,6 +435,29 @@ async function changeAttachments(
   return next;
 }
 
+/**
+ * Puts text after the draft of the agent `key` (a panel's agentKey: the
+ * machine's label and the agent's ID), as a stop, a rewind, and a quote do,
+ * also for an agent that no panel shows. While the prompt is open in
+ * $EDITOR, the text waits for the editor's text. Every panel of the agent
+ * but `from` takes the new draft (CHANGES_CHANNEL). Returns the new draft,
+ * or undefined while the editor has it.
+ */
+export function addToDraft(
+  key: string,
+  text: string,
+  from = "page",
+): string | undefined {
+  const moved = editing.get(key);
+  if (moved !== undefined) {
+    editing.set(key, addText(moved, text));
+    return undefined;
+  }
+  const next = addText(loadDraft(key), text);
+  if (saveDraft(key, next)) tell({ from, part: "draft", key });
+  return next;
+}
+
 export function agentUrl(machine: string, pane: string, action: string) {
   return `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(pane)}/${action}`;
 }
@@ -660,6 +683,12 @@ export interface AgentPanel {
   searchPrompts(): void;
   /** Inserts the names and machine-qualified IDs of the conversations picked in the palette. */
   insertConversation(): void;
+  /**
+   * Puts a quote (quote.ts) after the draft, and the cursor after it in the
+   * prompt box, which takes the focus, so Robert writes on below it. Sends
+   * nothing. Says in the echo area when the box does not show it now.
+   */
+  quote(text: string): void;
   /**
    * Steps through the prompts of the agent's conversation that the page
    * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
@@ -1703,19 +1732,10 @@ export function createAgentPanel(options: {
     sendingChanged(key);
   }
 
-  /**
-   * Puts text after an agent's draft, also when the panel shows another
-   * agent. While the prompt is open in the editor, the text waits for it.
-   */
+  /** Puts text after an agent's draft (addToDraft), also when the panel shows another agent. */
   function putText(key: string, text: string): void {
-    const moved = editing.get(key);
-    if (moved !== undefined) {
-      editing.set(key, addText(moved, text));
-      return;
-    }
-    const next = addText(loadDraft(key), text);
-    storeDraft(key, next);
-    if (agentKey() === key) editor.setValue(next);
+    const next = addToDraft(key, text, self);
+    if (next !== undefined && agentKey() === key) editor.setValue(next);
   }
 
   /**
@@ -2525,6 +2545,19 @@ export function createAgentPanel(options: {
             echo(`Could not list closed conversations: ${errorMessage(err)}`);
         },
       );
+    },
+    quote(quoted) {
+      if (!agent) return;
+      const key = agentKey();
+      putText(key, quoted);
+      if (editing.has(key)) return echo(EDITING, true);
+      if (promptForm.hidden)
+        return echo("Quoted into the draft. The agent waits on an answer.");
+      // The draft stays unselected, so typing goes after the quote.
+      selectDraft = false;
+      promptBox.focus();
+      const end = promptBox.value.length;
+      promptBox.setSelectionRange(end, end);
     },
     stepSentPrompts(step) {
       const { value, selectionStart, selectionEnd } = promptBox;

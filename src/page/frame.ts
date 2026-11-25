@@ -794,6 +794,20 @@ function switchToBufferOtherWindow(): void {
   );
 }
 
+/**
+ * Lists the open agents in the buffer menu, the agents of the windows in
+ * Recent, and calls `pick` with the address of the agent's conversation
+ * that Robert picks, as a quote into another agent's prompt does (quote.ts).
+ */
+export function pickAgent(
+  placeholder: string,
+  pick: (address: string) => void,
+): void {
+  const open = () =>
+    openBufferMenu(placeholder, tab.recent, shownBuffers(), pick, open, true);
+  open();
+}
+
 /** The window commands that change what a window shows (WINDOWS.org, "Keys"). */
 const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "switch-to-buffer": switchToBuffer,

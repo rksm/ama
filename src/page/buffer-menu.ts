@@ -7,7 +7,9 @@
 // buffers shown before, and the others go into their kind's section. The
 // frame opens it for C-x b and C-x 4 b, and shows the pick. It opens at
 // once, and the closed agents join it when the server lists them. s-R
-// opens it again, with the tab's buffers then.
+// opens it again, with the tab's buffers then. A quote into another agent's
+// prompt (quote.ts) picks the agent from the same menu, with only its open
+// agents.
 
 import { errorMessage } from "../shared/errors.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
@@ -49,7 +51,8 @@ const KIND_SECTION: Record<BufferKind, string> = {
  * Opens the buffer menu, and calls `pick` with the address of the buffer
  * that Robert picks. `recent` is the tab's recent order, and `shown` the
  * buffers that a window shows. `resume` opens the menu again for
- * resume-list, as the frame's command does.
+ * resume-list, as the frame's command does. With `agentsOnly`, it lists only
+ * the open agents.
  */
 export function openBufferMenu(
   placeholder: string,
@@ -57,20 +60,25 @@ export function openBufferMenu(
   shown: ReadonlySet<string>,
   pick: (address: string) => void,
   resume: () => void,
+  agentsOnly = false,
 ): void {
   const now = Date.now();
   const page = { text: "Page" };
-  const entries = new Map<string, ShownEntry>([
-    ["/", { label: "Overview", detail: "All agents", chip: page }],
-    [
-      "/closed",
-      {
-        label: "Recently closed",
-        detail: "The agents that closed",
-        chip: page,
-      },
-    ],
-  ]);
+  const entries = new Map<string, ShownEntry>(
+    agentsOnly
+      ? []
+      : [
+          ["/", { label: "Overview", detail: "All agents", chip: page }],
+          [
+            "/closed",
+            {
+              label: "Recently closed",
+              detail: "The agents that closed",
+              chip: page,
+            },
+          ],
+        ],
+  );
 
   // The open agents in the overview's default order, of every status. The
   // store holds no sub-agent while "Show sub-agents" is off, since the
@@ -100,7 +108,7 @@ export function openBufferMenu(
   }
 
   // A subagent's conversation, named after its agent.
-  for (const address of recent) {
+  for (const address of agentsOnly ? [] : recent) {
     if (bufferKind(address) !== "subagent") continue;
     const [agent, id] = address.split("/subagents/");
     const parent = entries.get(agent ?? "");
@@ -121,7 +129,9 @@ export function openBufferMenu(
       : KIND_SECTION[bufferKind(address) ?? "overview"];
   const closed: string[] = [];
   const list = () => {
-    const ranked = rankBuffers({ recent, shown, open, closed });
+    const ranked = rankBuffers({ recent, shown, open, closed }).filter(
+      (address) => !agentsOnly || entries.has(address),
+    );
     return SECTIONS.flatMap((section) =>
       ranked
         .filter((address) => sectionOf(address) === section)
@@ -137,6 +147,7 @@ export function openBufferMenu(
   // the open, so a closed agent, which comes late, gives the first entry.
   // Revisit when Robert resumes onto closed agents.
   const menu = openPalette(list(), placeholder, { resume });
+  if (agentsOnly) return;
   closedSince(now).then(
     (agents) => {
       for (const agent of agents) {
