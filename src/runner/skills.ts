@@ -5,7 +5,9 @@
 // harness's life. Each adapter names the folder to its harness: Claude Code
 // takes it as a plugin, Codex as an extra root of skills, and Pi as a skill
 // on its command line. `live` says how a meta agent changes the running app.
-// It stays out of the plugin, and only `ama skill live` prints it.
+// It stays out of the plugin, and only `ama skill live` prints it. `clippy`
+// holds Clippy's instructions, which the server writes into Clippy's folder
+// (src/server/clippy.ts).
 //
 // A skill of the same name among the user's own does not go away: Claude
 // Code and Codex list both, and Pi keeps the user's and drops this one. So
@@ -14,11 +16,12 @@
 
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 
 /** The app's skills by name, each as its SKILL.md. `ama skill NAME` prints one. */
-export const SKILLS: Record<string, string> = { spawn, live };
+export const SKILLS: Record<string, string> = { spawn, live, clippy };
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
 const PLUGIN = "ama";

@@ -14,6 +14,7 @@ import type { ConversationRef, RequestView } from "../runner/record.ts";
 import type {
   AgentView,
   Cleanup,
+  Clippy,
   ManualStatus,
   Progress,
   State,
@@ -585,10 +586,19 @@ const GROUP: Record<
   machine: (row) => ({ id: row.target.id, label: row.target.label }),
 };
 
+/** Whether the agent `agent` of the machine `target` is Clippy. */
+export const isClippy = (
+  clippy: Clippy | null,
+  target: string,
+  agent: string,
+): boolean => clippy?.target === target && clippy.agent === agent;
+
 export function buildView(state: State, filters: Filters, now: number): View {
   const rows: Row[] = [];
   for (const { agents, ...target } of state.targets) {
     for (const agent of agents) {
+      // Clippy shows only in its box (CLIPPY.org).
+      if (isClippy(state.clippy, target.id, agent.record.id)) continue;
       const workspace = target.workspaces.find(
         (w) => w.id === agent.record.workspaceId,
       );

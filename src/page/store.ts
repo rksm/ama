@@ -8,6 +8,7 @@ import type { Config } from "../server/config.ts";
 import type {
   AgentView,
   Change,
+  Clippy,
   Settings,
   State,
   TargetInfo,
@@ -33,6 +34,8 @@ export const store = {
     string,
     { info: TargetInfo; agents: Map<string, AgentView> }
   >(),
+  /** Which agent is Clippy, also while it does not run (CLIPPY.org). */
+  clippy: null as Clippy | null,
   /** config.yaml as the server sent it last, or null before. */
   config: null as Config | null,
   /** Why the server refused config.yaml, if it did. */
@@ -52,6 +55,7 @@ export function storeState(): State {
       ...info,
       agents: [...agents.values()],
     })),
+    clippy: store.clippy,
   };
 }
 
@@ -62,6 +66,7 @@ export function apply(change: Change): void {
     store.staleDays = change.state.staleDays;
     const { showSubAgents, autoSummaries } = change.state;
     store.settings = { showSubAgents, autoSummaries };
+    store.clippy = change.state.clippy;
     store.targets.clear();
     for (const { agents, ...info } of change.state.targets) {
       store.targets.set(info.id, {
@@ -94,6 +99,8 @@ export function apply(change: Change): void {
     });
     showEmacsSelection(config.emacsSelection);
     showKeyHints(config.keyHints);
+  } else if (change.type === "clippy") {
+    store.clippy = change.clippy;
   } else if (change.type === "snippets") {
     store.snippetProblems = change.problems;
   } else {

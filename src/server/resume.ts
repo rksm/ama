@@ -119,7 +119,7 @@ export async function forkRunner(
  * conversation page finds it. An agent that closed at once has no page, so
  * the answer then names none.
  */
-async function started(
+export async function started(
   store: Store,
   target: Target,
   workspace: string,

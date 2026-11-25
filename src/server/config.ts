@@ -194,6 +194,8 @@ export interface Config {
   keys: Record<KeySection, KeyConfig>;
   /** The profile that RET starts in a text field of the Start dialog (see src/page/main.ts). */
   defaultAgent: string;
+  /** The profile that Clippy starts with (see src/server/clippy.ts). */
+  clippyProfile: string;
   /**
    * The model and the effort that each new agent starts with. Null leaves
    * the program's own. A resume and a fork start with those of their
@@ -247,6 +249,7 @@ export const DEFAULT_CONFIG: Config = {
   completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
   defaultAgent: "claude",
+  clippyProfile: "claude",
   agentModels: {
     claude: { model: null, effort: null },
     codex: { model: null, effort: null },
@@ -315,6 +318,9 @@ export function parseConfig(text: string): Config {
     } else if (key === "default-agent") {
       // Checked against the profiles below, which may come later in the file.
       config.defaultAgent = value;
+    } else if (key === "clippy-profile") {
+      // Checked against the profiles below, as default-agent is.
+      config.clippyProfile = value;
     } else if (key === "agent-models") {
       config.agentModels = parseAgentModels(value, problems);
     } else if (key === "labels") {
@@ -346,6 +352,14 @@ export function parseConfig(text: string): Config {
   )
     problems.push(
       `default-agent must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.defaultAgent)}`,
+    );
+  const clippyProfile: unknown = config.clippyProfile;
+  if (
+    typeof clippyProfile !== "string" ||
+    !Object.hasOwn(config.profiles, clippyProfile)
+  )
+    problems.push(
+      `clippy-profile must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.clippyProfile)}`,
     );
   if (config.metaRepo !== null && !Object.hasOwn(config.profiles, "meta"))
     problems.push(

@@ -5,6 +5,7 @@ import { record } from "../server/fixtures/record.ts";
 import { agentOf, type RecordView } from "../server/records.ts";
 import type { AgentView, State, TargetView } from "../server/state.ts";
 import {
+  ALL_STATUSES,
   buildView,
   contextLabel,
   contextTitle,
@@ -143,6 +144,7 @@ function state(): State {
         agent("w1:p1", {}, { lastActivity: NOW - 2 * HOUR }),
       ]),
     ],
+    clippy: null,
   };
 }
 
@@ -150,6 +152,18 @@ const ids = (filters: Partial<Filters>) =>
   buildView(state(), { ...DEFAULT_FILTERS, ...filters }, NOW).shown.map(
     (r) => `${r.target.label}:${r.agent.record.id}`,
   );
+
+test("the view leaves Clippy out: no row, no count, and no group of its own", () => {
+  const all = { ...DEFAULT_FILTERS, statuses: ALL_STATUSES };
+  const clippy = { target: "local", agent: "w2:p1" };
+  const view = buildView({ ...state(), clippy }, all, NOW);
+  const names = view.rows.map((r) => `${r.target.label}:${r.agent.record.id}`);
+  expect(names).not.toContain("storm:w2:p1");
+  // An agent of the same ID on another machine is not Clippy.
+  expect(names).toContain("agent-1:w1:p1");
+  expect(view.groups.map((g) => g.key)).not.toContain("workspace local w2");
+  expect(buildView(state(), all, NOW).rows.length).toBe(view.rows.length + 1);
+});
 
 test("Herdr's blocked and working win over the AI status", () => {
   expect(statusOf(agent("w1:p1", { status: "blocked" }))).toBe("blocked");
@@ -193,6 +207,7 @@ test("a silence wins over every status, and only status=silenced shows the agent
     staleDays: 7,
     showSubAgents: false,
     autoSummaries: false,
+    clippy: null,
     targets: [
       target("local", "storm", [
         agent("w1:p1", {}, { silenced: true }),

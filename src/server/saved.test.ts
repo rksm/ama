@@ -183,3 +183,18 @@ test("the auto switch and the pending cleanups load, without the cleanups of the
     });
   });
 });
+
+test("Clippy's mark loads, and a mark of the wrong shape counts as none", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "summaries.json");
+    const { summaries } = saved("now");
+    const clippy = { target: "local", agent: "clippy-k7m2x" };
+    await Bun.write(file, JSON.stringify({ summaries, lines: {}, clippy }));
+    expect((await loadSaved(file)).clippy).toEqual(clippy);
+    await Bun.write(
+      file,
+      JSON.stringify({ summaries, lines: {}, clippy: { agent: 3 } }),
+    );
+    expect((await loadSaved(file)).clippy).toBeUndefined();
+  });
+});

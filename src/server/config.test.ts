@@ -341,6 +341,19 @@ test("the completion section sets the switches and the numbers", () => {
   );
 });
 
+test("clippy-profile names the profile that Clippy starts with", () => {
+  expect(DEFAULT_CONFIG.clippyProfile).toBe("claude");
+  expect(parseConfig("clippy-profile: pi\n").clippyProfile).toBe("pi");
+  expect(
+    parseConfig(
+      "clippy-profile: helper\nprofiles:\n  helper: {harness: codex}\n",
+    ).clippyProfile,
+  ).toBe("helper");
+  expect(() => parseConfig("clippy-profile: nobody\n")).toThrow(
+    'clippy-profile must name a profile: claude, codex, pi, not "nobody"',
+  );
+});
+
 test("default-agent names the profile that RET starts, and agent-models each new agent's model and effort", () => {
   expect(DEFAULT_CONFIG.defaultAgent).toBe("claude");
   expect(parseConfig("default-agent: codex\n").defaultAgent).toBe("codex");

@@ -19,6 +19,7 @@
 // the page's r key. It works from the store's changes, so it never sees hidden
 // sub-agents.
 
+import { isClippy } from "../view/view.ts";
 import type { AgentStatus } from "./records.ts";
 import type { Refresher } from "./refresh.ts";
 import type { Store } from "./state.ts";
@@ -57,6 +58,8 @@ export function startAutoSummaries(
 
   /** Summarizes the agent after the delay, unless a summary already waits. */
   function schedule(targetId: string, paneId: string): void {
+    // Clippy gets no summary (CLIPPY.org).
+    if (isClippy(store.clippy(), targetId, paneId)) return;
     const key = `${targetId} ${paneId}`;
     if (agentTimers.has(key)) return;
     const { delay } = store.getConfig().autoSummaries;

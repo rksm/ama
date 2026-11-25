@@ -96,6 +96,18 @@ export interface Saved {
   autoSummaries?: boolean;
   /** The pending close-and-cleanups (cleanup.ts). */
   cleanups?: SavedCleanup[];
+  /** The agent that the server started as Clippy last (clippy.ts). Files from before Clippy have none. */
+  clippy?: Clippy | null;
+}
+
+/**
+ * Which agent is Clippy: its machine's target ID and its agent ID. The
+ * server keeps the agent that it started as Clippy (clippy.ts), until a
+ * promote. Clippy runs while the store lists that agent.
+ */
+export interface Clippy {
+  target: string;
+  agent: string;
 }
 
 export interface WorkspaceView {
@@ -240,6 +252,7 @@ export interface Settings {
 export interface State extends Settings {
   staleDays: number;
   targets: TargetView[];
+  clippy: Clippy | null;
 }
 
 /** A message on the SSE stream. */
@@ -247,6 +260,8 @@ export type Change =
   | { type: "state"; state: State }
   | { type: "target"; target: TargetInfo }
   | ({ type: "settings" } & Settings)
+  /** Which agent is Clippy now, after a start or a promote. */
+  | { type: "clippy"; clippy: Clippy | null }
   /** config.yaml's settings, and why the file was last refused. The stream sends it after the state. */
   | { type: "config"; config: Config; error: string | null }
   /** The problems of the snippet files that the server skipped (snippets.ts). The stream sends it after the config. */
@@ -273,6 +288,7 @@ export class Store {
   private readonly targets = new Map<string, TargetEntry>();
   private readonly listeners = new Set<(change: Change) => void>();
   private settings: Settings = { showSubAgents: false, autoSummaries: false };
+  private clippyMark: Clippy | null;
   private config: Config = DEFAULT_CONFIG;
   private configError: string | null = null;
   private snippets: Snippets = { snippets: [], problems: [] };
@@ -319,6 +335,7 @@ export class Store {
     this.silences = new Map(Object.entries(saved.silences));
     this.storedLabels = new Map(Object.entries(saved.labels));
     this.removedLabels = new Map(Object.entries(saved.removedLabels));
+    this.clippyMark = saved.clippy ?? null;
     for (const { id, label } of targets) this.addEntry(id, label);
   }
 
@@ -357,7 +374,12 @@ export class Store {
       ...t.info,
       agents: [...t.agents.values()],
     }));
-    return { staleDays: this.staleDays, ...this.settings, targets };
+    return {
+      staleDays: this.staleDays,
+      ...this.settings,
+      targets,
+      clippy: this.clippyMark,
+    };
   }
 
   agent(targetId: string, paneId: string): AgentView | undefined {
@@ -402,6 +424,7 @@ export class Store {
       silences: Object.fromEntries(this.silences),
       labels: Object.fromEntries(this.storedLabels),
       removedLabels: Object.fromEntries(this.removedLabels),
+      clippy: this.clippyMark,
     };
   }
 
@@ -732,6 +755,18 @@ export class Store {
 
   getSettings(): Settings {
     return this.settings;
+  }
+
+  /** Which agent is Clippy, also while it does not run. */
+  clippy(): Clippy | null {
+    return this.clippyMark;
+  }
+
+  /** Marks the agent as Clippy, or with null no agent. The caller saves. */
+  setClippy(clippy: Clippy | null): void {
+    if (Bun.deepEquals(clippy, this.clippyMark)) return;
+    this.clippyMark = clippy;
+    this.emit({ type: "clippy", clippy });
   }
 
   /** Changes the settings that `patch` names. */

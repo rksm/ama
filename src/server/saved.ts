@@ -8,6 +8,7 @@ import { STATUSES } from "../ai/summary.ts";
 import { labelError } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type {
+  Clippy,
   ManualStatus,
   Saved,
   Silence,
@@ -54,6 +55,7 @@ export function loadSaved(file: string): Promise<Saved> {
       ...(Array.isArray(saved.cleanups) && {
         cleanups: saved.cleanups.filter(isSavedCleanup),
       }),
+      ...(isClippy(saved.clippy) && { clippy: saved.clippy }),
     };
   });
 }
@@ -178,6 +180,11 @@ export function isTime(value: unknown): value is number {
 function isSilence(value: unknown): value is Silence {
   const v = value as Silence | null;
   return isTime(v?.at) && Number.isInteger(v.stateChangeSeq);
+}
+
+function isClippy(value: unknown): value is Clippy {
+  const v = value as Clippy | null;
+  return typeof v?.target === "string" && typeof v.agent === "string";
 }
 
 function isLabels(value: unknown): value is string[] {

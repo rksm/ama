@@ -262,6 +262,12 @@ completion:
 # the profiles below. Its button comes first there.
 default-agent: claude
 
+# The profile that Clippy starts with: the one agent that answers about the
+# app and acts in it for you, in a box over the windows (CLIPPY.org). The
+# command clippy (C-c c) starts it. It can be any profile of the profiles
+# below.
+clippy-profile: claude
+
 # The profiles that new agents start with. Each has a name, its key here,
 # and these keys:
 # - harness: claude, codex, pi, or fake, the stand-in of the tests.
