@@ -9,12 +9,12 @@
 //
 // A link may also name a block of the agent's conversation, after a "#": the
 // byte offset of the block's transcript line, its place in the line, and the
-// stamp of the line, as ama:storm:quiet-otter-k7m2x#81234.0.1kx9f2. A quote
+// stamp of the line, as ama:storm:quiet-otter-k7m2x#81234.0.mif3k2l9. A quote
 // into a prompt writes such a link (quote.ts). The conversation page opens at
-// the block that the hash #block=81234.0.1kx9f2 names, also on a closed
+// the block that the hash #block=81234.0.mif3k2l9 names, also on a closed
 // agent's page. An offset names a line only in one transcript: after Claude's
 // /clear, a harness switch, or a Codex rewind that reuses offsets, another
-// line can sit there. So the stamp, a hash of the line's time, has to match
+// line can sit there. So the stamp, the line's time, has to match
 // too, and the page says that the block is gone where it does not.
 //
 // markdown.ts makes such a link an <a>, and the frame follows a click on it
@@ -26,7 +26,7 @@ import { splitName } from "../view/view.ts";
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 /** A block's part of an agent link, after the "#": the offset of its line, its place in the line, and the line's stamp. */
-const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,7})$/;
+const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,9})$/;
 
 /**
  * The dashboard's name of the agent that an agent link names, as
@@ -41,18 +41,14 @@ export function agentName(url: string): string | null {
 }
 
 /**
- * The stamp of a transcript line: a hash (FNV-1a) of its time, in base 36,
- * or "0" for a line without a time, which any line then matches.
- * lessismore: a line without a time, or a large line whose time comes after
- * the reader's first 600 bytes (largeItem), stamps no line apart. Revisit
- * when a link to such a line lands on another one in use.
+ * The stamp of a transcript line: its time in milliseconds, in base 36, or
+ * "0" for a line without a time, which any line then matches.
+ * lessismore: a line without a time stamps no line apart. Revisit when a
+ * link to such a line lands on another one in use.
  */
 function stamp(time: string | null): string {
-  if (!time) return "0";
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < time.length; i++)
-    hash = Math.imul(hash ^ time.charCodeAt(i), 0x01000193) >>> 0;
-  return hash.toString(36);
+  const ms = time ? Date.parse(time) : Number.NaN;
+  return Number.isNaN(ms) ? "0" : ms.toString(36);
 }
 
 /** The block's part of a link to the block that starts with `entry`, which a page keeps on the block's node. */
@@ -77,7 +73,7 @@ export function blockOfHash(hash: string): {
   same: (entry: { time: string | null }) => boolean;
 } | null {
   const [, at, n, mark] =
-    hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,7})$/) ?? [];
+    hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,9})$/) ?? [];
   if (at === undefined) return null;
   return {
     key: `${at} ${n}`,

@@ -64,12 +64,36 @@ const LONG = Array.from({ length: 300 }, (_, i) => `line ${i} of the log`).join(
   "\n",
 );
 
-/** 70 turns, more than the newest page's 100 entries, then an Edit, a Bash call with a long output, and a last reply. */
+/** 70 turns, more than the newest page's 100 entries. */
+const TURNS = Array.from(
+  { length: 70 },
+  (_, i) => prompt(`Question ${i}`) + reply(`Answer ${i}`),
+).join("");
+
+/**
+ * A reply over 1 MB with a call in the same line, which the reader cuts, so
+ * the page shows the line as one placeholder until it loads in full.
+ */
+const BIG = line({
+  type: "assistant",
+  message: {
+    role: "assistant",
+    content: [
+      { type: "text", text: "x".repeat(1_100_000) },
+      {
+        type: "tool_use",
+        id: "big-1",
+        name: "Read",
+        input: { file_path: "/tmp/b" },
+      },
+    ],
+  },
+});
+
+/** TURNS, BIG, then an Edit, a Bash call with a long output, and a last reply. */
 const SOURCE = [
-  ...Array.from(
-    { length: 70 },
-    (_, i) => prompt(`Question ${i}`) + reply(`Answer ${i}`),
-  ),
+  TURNS,
+  BIG,
   line({
     type: "assistant",
     message: {
@@ -432,6 +456,21 @@ test("a block link opens the conversation at its block, after the older pages th
       return r.bottom > 0 && r.top < innerHeight;
     })()`),
   ).toBe(true);
+});
+
+test("a link to the call in a line over 1 MB loads the line and selects the call", async () => {
+  const at = Buffer.byteLength(TURNS);
+  const time = (JSON.parse(BIG) as { timestamp: string }).timestamp;
+  await load(
+    new URL(
+      `/agents/local/${source}#block=${blockPart({ at, n: 1, time })}`,
+      base,
+    ).href,
+  );
+  await waitFor(
+    async () => (await selected()).includes(`${at} 1`),
+    "the call of the large line selected",
+  );
 });
 
 test("a link to another line at the same offset, as after /clear, says that the block is gone and selects nothing there", async () => {

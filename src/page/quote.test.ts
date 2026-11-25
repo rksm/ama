@@ -13,12 +13,12 @@ test("a quote names its agent, links its block, and keeps its text exact in a fe
   expect(
     quoteText({
       source: "demo · porter [old]",
-      link: blockLink("storm:porter-k7m2x", "81234.0.1kx9f2"),
+      link: blockLink("storm:porter-k7m2x", "81234.0.mif3k2l9"),
       what: "Edit call at 12:34",
       text: "\n-  old line  \n+  new ``` line\n\n",
     }),
   ).toBe(
-    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0.1kx9f2), Edit call at 12:34:\n\n````\n\n-  old line  \n+  new ``` line\n\n\n````\n\n",
+    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0.mif3k2l9), Edit call at 12:34:\n\n````\n\n-  old line  \n+  new ``` line\n\n\n````\n\n",
   );
 });
 
@@ -45,7 +45,7 @@ test("the fence keeps the selected text exact, as Markdown reads it back", () =>
 test("a block link names its agent and opens the conversation at the block", () => {
   const time = "2026-11-25T12:34:56.789Z";
   const part = blockPart({ at: 81234, n: 2, time });
-  expect(part).toMatch(/^81234\.2\.[0-9a-z]{1,7}$/);
+  expect(part).toMatch(/^81234\.2\.[0-9a-z]{1,9}$/);
   const name = agentName(blockLink("storm:porter-k7m2x", part));
   expect(name).toBe(`storm:porter-k7m2x#${part}`);
   expect(agentHref(name ?? "")).toBe(

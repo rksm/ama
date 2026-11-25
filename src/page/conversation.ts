@@ -2195,13 +2195,17 @@ export function openConversation(
       node.dataset.key = block.key;
       node.dataset.what = blockWhat(block);
       // A quote's link names the block's first entry, and its line's stamp.
-      node.dataset.block = blockPart(
+      // A large line's time is the reader's guess (largeItem), so it stamps
+      // nothing.
+      const first =
         block.kind === "entry"
-          ? block.entry
+          ? block.entry.kind === "large"
+            ? { ...block.entry, time: null }
+            : block.entry
           : block.kind === "artifact"
             ? block.result
-            : (block.call ?? block.result ?? { at: 0, n: 0, time: null }),
-      );
+            : (block.call ?? block.result);
+      if (first) node.dataset.block = blockPart(first);
       return node;
     }
 
@@ -4481,6 +4485,10 @@ export function openConversation(
         if (loadingOlder) await new Promise((done) => setTimeout(done, 50));
         else await loadOlder();
       }
+      // A line over 1 MB shows as one entry, which holds neither its later
+      // items nor its time, until it loads in full.
+      if (entries.get(`${at} 0`)?.kind === "large" && going())
+        await loadLine(at);
       if (!going()) return;
       // Another line at the same offset, as after Claude's /clear, is not the
       // quoted block (agent-links.ts).
