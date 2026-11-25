@@ -13,6 +13,9 @@
 // link (quote.ts). Transcripts only grow, so the offset names the block for
 // good, and the conversation page opens at the block that the hash
 // #block=81234.0 names, also on a closed agent's page.
+// lessismore: the link names no session, so after the agent's conversation
+// moved to another file, as by Claude's /clear, it selects the block at the
+// same offset there, if one is. Revisit when such a link lands wrong in use.
 //
 // markdown.ts makes such a link an <a>, and the frame follows a click on it
 // (frame.ts), as o does (conversation.ts). No DOM code here.

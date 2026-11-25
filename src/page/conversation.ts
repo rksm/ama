@@ -78,6 +78,7 @@ import {
   agentUrl,
   createAgentPanel,
   createTextEditor,
+  draftKey,
   type Prompt,
   postJson,
   type TextEditor,
@@ -3252,55 +3253,64 @@ export function openConversation(
     /** The quote of the selected text or block, or null once the echo area said why there is none. */
     async function quoteFrom(): Promise<string | null> {
       const selection = document.getSelection();
-      const selected =
+      const range =
         selection?.rangeCount && !selection.isCollapsed
-          ? selection.toString()
-          : "";
-      let block: HTMLElement | null;
-      let text: string | null = selected;
-      let what: string | undefined;
+          ? selection.getRangeAt(0)
+          : null;
       // Any selected text counts, also spaces alone, which stay as selected.
-      if (selected) {
-        const range = (selection as Selection).getRangeAt(0);
-        const blockOf = (node: Node) =>
-          (node instanceof Element
-            ? node
-            : node.parentElement
-          )?.closest<HTMLElement>(".buffer .entry[data-key]") ?? null;
-        block = blockOf(range.startContainer);
-        if (!block || block !== blockOf(range.endContainer)) {
+      const selected = range ? String(selection) : "";
+      let block: HTMLElement | null | undefined;
+      let what: string | undefined;
+      if (range && selected) {
+        const start = range.startContainer;
+        block = (
+          start instanceof Element ? start : start.parentElement
+        )?.closest<HTMLElement>(".buffer .entry[data-key]");
+        // A triple-click selects up to the start of the next block, which
+        // adds none of its text, so only text after the block refuses.
+        const after = range.cloneRange();
+        if (block) after.setStartAfter(block);
+        if (!block || after.toString()) {
           echo("Select text inside one block to quote it");
           return null;
         }
         what = block.dataset.what;
       } else {
         block = selectedBlock();
-        text = await selectedText();
-        if (text === null || !block) return null;
+        if (!block) {
+          echo("No block selected");
+          return null;
+        }
         // A run's header has no key for good, so its quote links its first block.
         if (block.dataset.header !== undefined) {
           const header = block;
           what = header.firstElementChild?.textContent ?? "tool calls";
           const first = [...runs].find(([, run]) => run === header)?.[0];
-          block = (first && nodes.get(first)?.node) || null;
-          if (!block) return null;
+          block = first ? nodes.get(first)?.node : null;
         } else what = block.dataset.what;
       }
-      const page = block.closest<HTMLElement>(".buffer");
+      const page = block?.closest<HTMLElement>(".buffer");
       const agent = page?.dataset.quoteAgent;
-      if (!page || !agent || !block.dataset.key) {
+      if (!block?.dataset.key || !page || !agent) {
         echo("The page does not know its agent yet");
         return null;
       }
+      // An artifact's key goes on after its result's line and place, which
+      // the link names (blocks.ts).
+      const key = block.dataset.key.split(" ").slice(0, 2).join(" ");
       // lessismore: an agent link names an agent, and the server finds only
       // an agent's page (agentAddress in src/server/actions.ts). A subagent's
       // page exists only while its agent is open, and a closed agent's
       // subagents have no page. So a subagent's quote links its agent,
       // without a block. Revisit when quotes from subagents need their block.
       const subagent = page.dataset.quoteSubagent !== undefined;
+      const source = page.dataset.quoteSource || agent;
+      // Last, since the load of a clipped text builds the block's node again.
+      const text = selected || (await selectedText());
+      if (text === null) return null;
       return quoteText({
-        source: page.dataset.quoteSource || agent,
-        link: blockLink(agent, subagent ? undefined : block.dataset.key),
+        source,
+        link: blockLink(agent, subagent ? undefined : key),
         what: what || "block",
         text,
       });
@@ -3309,13 +3319,13 @@ export function openConversation(
     async function quote(other: boolean): Promise<void> {
       const text = await quoteFrom();
       if (text === null || signal.aborted) return;
-      /** This agent's draft key (agentKey in agent-panel.ts), or null for a page without a prompt box. */
-      const own = readOnly || gone ? null : `${machine}/${pane}`;
+      /** This agent's draft, or null for a page without a prompt box. */
+      const own = readOnly || gone ? null : draftKey(machine, pane);
       if (own && !other) return agentPanel.quote(text);
       pickAgent("Quote into the prompt of", (address) => {
         const agent = conversationAgent(address);
-        if (!agent) return;
-        const key = `${agent.machine}/${agent.id}`;
+        if (!agent || signal.aborted) return;
+        const key = draftKey(agent.machine, agent.id);
         if (key === own) return agentPanel.quote(text);
         addToDraft(key, text);
         echo(`Quoted into the prompt of ${agent.id}`);
@@ -4443,14 +4453,21 @@ export function openConversation(
         else await loadOlder();
       }
       if (!going()) return;
-      const header = runs.get(key);
-      if (header && nodes.get(key)?.node.hidden) {
-        setFolds([runKey(header, key)], true);
+      // A result shows in its call's block, under the call's key, once the
+      // call loaded.
+      const shown = [...nodes].find(([, { shows }]) =>
+        shows.some((entry) => keyOf(entry) === key),
+      )?.[0];
+      if (shown === undefined)
+        return echo("The conversation does not hold the quoted block");
+      const header = runs.get(shown);
+      if (header && nodes.get(shown)?.node.hidden) {
+        setFolds([runKey(header, shown)], true);
         update();
       }
-      const node = nodes.get(key)?.node;
-      if (!node) return echo("The conversation does not hold the quoted block");
-      hold(() => select(key, true));
+      const node = nodes.get(shown)?.node;
+      if (!node) return;
+      hold(() => select(shown, true));
       if (node.hidden)
         echo("The quoted block is hidden: t t, t T, or t c shows it");
     }

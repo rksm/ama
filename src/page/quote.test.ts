@@ -12,7 +12,7 @@ test("a quote names its agent, links its block, and keeps its text exact in a fe
       text: "\n-  old line  \n+  new ``` line\n\n",
     }),
   ).toBe(
-    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0), Edit call at 12:34:\n\n````\n\n-  old line  \n+  new ``` line\n\n````\n\n",
+    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0), Edit call at 12:34:\n\n````\n\n-  old line  \n+  new ``` line\n\n\n````\n\n",
   );
 });
 
@@ -31,8 +31,8 @@ test("the fence keeps the selected text exact, as Markdown reads it back", () =>
       text,
     });
     const fence = md.parse(quoted, {}).find((t) => t.type === "fence");
-    // A fence's content ends in a line break, which a text without one gets.
-    expect(fence?.content).toBe(text.endsWith("\n") ? text : `${text}\n`);
+    // A fence's content ends in its last line's break.
+    expect(fence?.content).toBe(`${text}\n`);
   }
 });
 

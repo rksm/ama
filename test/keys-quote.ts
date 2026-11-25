@@ -16,6 +16,7 @@ import { join } from "node:path";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
+  cdp,
   focused,
   js,
   load,
@@ -58,7 +59,12 @@ const reply = (text: string) =>
     },
   });
 
-/** 70 turns, more than the newest page's 100 entries, then an Edit and a last reply. */
+/** An output longer than the 4,000 characters that the page shows of it. */
+const LONG = Array.from({ length: 300 }, (_, i) => `line ${i} of the log`).join(
+  "\n",
+);
+
+/** 70 turns, more than the newest page's 100 entries, then an Edit, a Bash call with a long output, and a last reply. */
 const SOURCE = [
   ...Array.from(
     { length: 70 },
@@ -94,6 +100,29 @@ const SOURCE = [
           lines: ["-  old line  ", "+    new line", "   same"],
         },
       ],
+    },
+  }),
+  // A reply between the two calls keeps each a block of its own, not a run.
+  reply("Now the log."),
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id: "bash-1",
+          name: "Bash",
+          input: { command: "cat log" },
+        },
+      ],
+    },
+  }),
+  line({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "bash-1", content: LONG }],
     },
   }),
   reply("The fix is in."),
@@ -205,6 +234,58 @@ test("> quotes the selected block after the draft into this agent's prompt box, 
   // A send would empty the box.
   await new Promise((done) => setTimeout(done, 500));
   expect(await js<string>(`${box()}.value`)).toBe(value);
+  // Undo takes the quote back.
+  await press("C-z");
+  await until(`${box()}.value === "My draft"`);
+});
+
+test("> on a block whose output the page clips quotes the whole output", async () => {
+  await open(source);
+  await press("ESC");
+  const call = blockWith("cat log");
+  const key = await js<string>(`${call}.dataset.key`);
+  await js(`${call}.querySelector("summary").click()`);
+  await js(`getSelection().removeAllRanges(); document.activeElement.blur()`);
+  expect(await selected()).toEqual([key]);
+  await press(">");
+  await until(`${box()}.value !== ""`);
+  const value = await js<string>(`${box()}.value`);
+  expect(value).toStartWith(
+    `From [quote · source]${linkOf(source, key)}, Bash call at `,
+  );
+  expect(value).toContain(`\n${LONG}\n`);
+});
+
+test("a triple-click on a reply quotes its text, though the selection reaches the next block", async () => {
+  await open(source);
+  await press("ESC");
+  const answer = blockWith("Answer 68");
+  const key = await js<string>(`${answer}.dataset.key`);
+  const [x, y] = await js<[number, number]>(`(() => {
+    const p = ${answer}.querySelector(".markdown p");
+    p.scrollIntoView({ block: "center" });
+    const r = p.getBoundingClientRect();
+    return [r.left + 10, r.top + r.height / 2];
+  })()`);
+  for (const clickCount of [1, 2, 3]) {
+    for (const type of ["mousePressed", "mouseReleased"])
+      await cdp("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button: "left",
+        clickCount,
+      });
+  }
+  expect(await js<string>("String(getSelection())")).toStartWith("Answer 68");
+  await js(`document.activeElement.blur()`);
+  await press(">");
+  await until(`${box()}.value !== ""`);
+  const value = await js<string>(`${box()}.value`);
+  expect(value).toStartWith(
+    `From [quote · source]${linkOf(source, key)}, reply at `,
+  );
+  expect(value).toContain("```\nAnswer 68");
 });
 
 test("a selection of diff lines quotes those lines, with their spaces, linked to the Edit's block", async () => {
@@ -226,7 +307,7 @@ test("a selection of diff lines quotes those lines, with their spaces, linked to
   expect(value).toStartWith(
     `From [quote · source]${linkOf(source, key)}, Edit call at `,
   );
-  expect(value).toEndWith(":\n\n```\n-  old line  \n+    new line\n```\n\n");
+  expect(value).toEndWith(":\n\n```\n-  old line  \n+    new line\n\n```\n\n");
 });
 
 test("a selection of spaces alone quotes the spaces, not the whole block", async () => {
