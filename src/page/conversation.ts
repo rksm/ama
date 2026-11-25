@@ -146,6 +146,7 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedShowThinking,
   savedShowTools,
   showSavedColumn,
 } from "./start.ts";
@@ -838,10 +839,17 @@ export function openConversation(
     update();
   }
 
-  /** Whether tool calls, runs of them, and thinking show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. */
+  /** Whether tool calls and runs of them show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. */
   let showTools = savedShowTools();
   function toggleTools(): void {
     showTools = !showTools;
+    update();
+  }
+
+  /** Whether thinking shows (see render): t T and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. */
+  let showThinking = savedShowThinking();
+  function toggleThinking(): void {
+    showThinking = !showThinking;
     update();
   }
 
@@ -1578,7 +1586,8 @@ export function openConversation(
           { label: "View", className: "part", disabled: true, run: () => {} },
           toggle("show-summary", "Show summary", summaryShown),
           toggle("show-context", "Show context", showContext),
-          toggle("show-tools", "Show tool calls and thinking", showTools),
+          toggle("show-tools", "Show tool calls", showTools),
+          toggle("show-thinking", "Show thinking", showThinking),
           command(
             "toggle-fold-all",
             container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
@@ -1977,11 +1986,13 @@ export function openConversation(
         else delete node.dataset.group;
         const context =
           block.kind === "entry" && block.entry.kind === "context";
-        const tool =
-          block.kind === "call" ||
-          (block.kind === "entry" && block.entry.kind === "thinking");
+        const thinking =
+          block.kind === "entry" && block.entry.kind === "thinking";
         node.hidden =
-          !open || (context && !showContext) || (tool && !showTools);
+          !open ||
+          (context && !showContext) ||
+          (block.kind === "call" && !showTools) ||
+          (thinking && !showThinking);
         order.add(node);
       };
       for (const block of blocks(sorted)) {
@@ -2015,7 +2026,7 @@ export function openConversation(
         );
         toggle.setAttribute("aria-expanded", String(open));
         // Without tools, a run's header goes, and what else it holds, such
-        // as context, shows as if outside the run. The header stays in the
+        // as thinking, shows as if outside the run. The header stays in the
         // order, so it keeps its folds for when the tools show again.
         const hideRun = block.kind === "run" && !showTools;
         header.hidden = hideRun;
@@ -3910,6 +3921,7 @@ export function openConversation(
       },
       "show-context": toggleContext,
       "show-tools": toggleTools,
+      "show-thinking": toggleThinking,
       "refresh-summary": () => void refreshSummary(),
 
       // A closed or gone agent and a subagent have no panel, so RET does nothing there.

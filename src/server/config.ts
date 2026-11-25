@@ -143,8 +143,10 @@ export interface Config {
     blockViewer: string;
     /** Whether the prompt box takes the focus when a conversation opens. */
     focusPrompt: boolean;
-    /** Whether a conversation opens with its tool calls and thinking shown (t t switches them). */
+    /** Whether a conversation opens with its tool calls shown (t t switches them). */
     showTools: boolean;
+    /** Whether a conversation opens with its thinking shown (t T switches it). */
+    showThinking: boolean;
   };
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
@@ -226,6 +228,7 @@ export const DEFAULT_CONFIG: Config = {
     blockViewer: "desktop",
     focusPrompt: true,
     showTools: true,
+    showThinking: true,
   },
   summaries: {
     provider: "codex",
@@ -431,6 +434,9 @@ function parseConversation(
     } else if (key === "show-tools") {
       if (typeof v === "boolean") conversation.showTools = v;
       else problems.push("conversation.show-tools must be true or false");
+    } else if (key === "show-thinking") {
+      if (typeof v === "boolean") conversation.showThinking = v;
+      else problems.push("conversation.show-thinking must be true or false");
     } else {
       problems.push(`unknown key "conversation.${key}"`);
     }

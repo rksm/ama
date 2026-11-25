@@ -47,9 +47,12 @@ conversation:
   # or s-n goes to the box. The page of an agent that the overview just
   # started focuses the box either way. A touch screen never focuses it.
   focus-prompt: true
-  # Whether a conversation opens with its tool calls, their runs, and
-  # thinking shown: true or false. t t shows or hides them on the page.
+  # Whether a conversation opens with its tool calls and their runs shown:
+  # true or false. t t shows or hides them on the page.
   show-tools: true
+  # Whether a conversation opens with its thinking shown: true or false.
+  # t T shows or hides it on the page.
+  show-thinking: true
 
 # The AI summaries, which a Refresh asks for. Each Codex call reads these
 # settings as they are right then.
@@ -557,6 +560,7 @@ keys:
     show-summary: [t s]
     show-context: [t c]
     show-tools: [t t]
+    show-thinking: [t T]
     prompt: [RET]
     back: [q]
     subagents: [s]

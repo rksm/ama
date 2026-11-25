@@ -327,7 +327,8 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "View",
     "✓Show summaryt s",
     "Show contextt c",
-    "✓Show tool calls and thinkingt t",
+    "✓Show tool callst t",
+    "✓Show thinkingt T",
     "Expand allS-TAB",
   ]);
   await js(`navigator.clipboard.writeText("")`);
@@ -592,13 +593,39 @@ test("t c shows the context, and the selection stays", async () => {
   expect(await blocks()).toHaveLength(6);
 });
 
-test("t t hides the tool calls, their runs, and thinking, and shows them again", async () => {
+test("t t hides the tool calls and their runs, and shows them again", async () => {
   const all = await blocks();
   await press("t t");
   // The prompts and the replies stay: the call t1 and the run of t2 and t3 go.
   expect(await blocks()).toEqual([all[0], all[2], all[3], all[5]]);
   await press("t t");
   expect(await blocks()).toEqual(all);
+});
+
+test("t T hides the thinking, and shows it again", async () => {
+  const saved = await Bun.file(transcript).text();
+  try {
+    appendFileSync(
+      transcript,
+      line({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "A thought.", signature: "s" },
+          ],
+        },
+      }) + reply("After the thought."),
+    );
+    await waitFor(async () => (await blocks()).length === 8, "the thinking");
+    const all = await blocks();
+    await press("t T");
+    expect(await blocks()).toEqual(all.filter((_, i) => i !== 6));
+    await press("t T");
+    expect(await blocks()).toEqual(all);
+  } finally {
+    await Bun.write(transcript, saved);
+  }
 });
 
 test("with config.yaml's conversation.show-tools false, a conversation opens without its tool calls, and t t shows them", async () => {

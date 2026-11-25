@@ -31,7 +31,7 @@ test("config.yaml sets the overview's max-width in pixels, or none for the full 
 
 const conversation = (text: string) => parseConfig(text).conversation;
 
-test("the conversation section sets the page's max-width, its column and margin in pixels, the prompt box's heights, the block viewer, the prompt's focus, and whether tools show", () => {
+test("the conversation section sets the page's max-width, its column and margin in pixels, the prompt box's heights, the block viewer, the prompt's focus, and whether tools and thinking show", () => {
   expect(DEFAULT_CONFIG.conversation).toEqual({
     maxWidth: 1100,
     column: { width: 680, margin: 124 },
@@ -39,6 +39,7 @@ test("the conversation section sets the page's max-width, its column and margin 
     blockViewer: "desktop",
     focusPrompt: true,
     showTools: true,
+    showThinking: true,
   });
   // A missing key keeps its default, also inside the column.
   expect(
@@ -51,6 +52,7 @@ test("the conversation section sets the page's max-width, its column and margin 
         "  block-viewer: emacsclient -n",
         "  focus-prompt: false",
         "  show-tools: false",
+        "  show-thinking: false",
       ].join("\n"),
     ),
   ).toEqual({
@@ -60,6 +62,7 @@ test("the conversation section sets the page's max-width, its column and margin 
     blockViewer: "emacsclient -n",
     focusPrompt: false,
     showTools: false,
+    showThinking: false,
   });
   expect(conversation("conversation:\n").focusPrompt).toBe(true);
   expect(
