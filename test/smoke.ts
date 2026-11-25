@@ -811,9 +811,6 @@ test("ama watch tells a request once, waits for a background task, and ends once
   expect(lines.filter((l) => l.startsWith("Needs you:"))).toEqual([
     `Needs you: ${link("asker", "asks")} asks: Which color? (Red / Blue)`,
   ]);
-  expect(lines[0]).toBe(
-    `Watching 2 agents: ${link("background", "bg")}, ${link("asker", "asks")}.`,
-  );
   expect(lines.at(-1)).toBe(
     `Done: all 2 watched agents ended: ${link("background", "bg")} finished, ${link("asker", "asks")} finished.`,
   );

@@ -2,8 +2,12 @@
 // smoke test runs `ama watch` against a dashboard of fake agents.
 
 import { expect, test } from "bun:test";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DOWN_MS,
+  fileMemory,
   POLL_MS,
   SUMMARY_WAIT_MS,
   WatchError,
@@ -63,7 +67,10 @@ const asking = (callId: string, question: string): AgentJson["question"] =>
 async function run(
   names: string[],
   views: (AgentsJson | Error)[],
-  addresses: Record<string, string | null> = {},
+  /** Each agent's answers of GET …/address, one per lookup, the last one for good. An Error stands for a dashboard that fails. */
+  addresses: Record<string, (string | null | Error)[]> = {},
+  /** The file of fileMemory, which a later run of the same group reads. */
+  memory = new Map<string, string>(),
 ) {
   const lines: string[] = [];
   let clock = 0;
@@ -75,7 +82,10 @@ async function run(
       return next;
     },
     async address(machine, id) {
-      return addresses[`${machine}:${id}`] ?? null;
+      const answers = addresses[`${machine}:${id}`] ?? [null];
+      const answer = answers.length > 1 ? answers.shift() : answers[0];
+      if (answer instanceof Error) throw answer;
+      return answer ?? null;
     },
     print: (line) => lines.push(line),
     async sleep(ms) {
@@ -84,6 +94,14 @@ async function run(
       clock += ms;
     },
     now: () => clock,
+    async recall(group) {
+      return JSON.parse(memory.get([...group].sort().join(" ")) ?? "{}");
+    },
+    async remember(group, states) {
+      const key = [...group].sort().join(" ");
+      if (states) memory.set(key, JSON.stringify(states));
+      else memory.delete(key);
+    },
   };
   await watchGroup(names, io);
   return lines;
@@ -118,7 +136,6 @@ test("the watch tells each new request once, waits for the background and the qu
     ],
   );
   expect(lines).toEqual([
-    "Watching 2 agents: [agent a](ama:storm:a), [agent b](ama:storm:b).",
     "Needs you: [agent b](ama:storm:b) asks: Merge? (Yes / No)",
     "Needs you: [agent b](ama:storm:b) asks: Push? (Yes / No)",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 2 done).",
@@ -158,7 +175,6 @@ test("an idle agent that the dashboard shows as Needs you, by its current summar
     ],
   );
   expect(lines).toEqual([
-    "Watching 3 agents: [agent a](ama:storm:a), [agent b](ama:storm:b), [agent c](ama:storm:c).",
     "Needs you: [agent a](ama:storm:a) says: Waiting for Robert to pick option A or B.",
     "Needs you: [agent c](ama:storm:c) says: Waiting for Robert to pick option A or B.",
     "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 3 done).",
@@ -186,7 +202,6 @@ test("while the auto switch is on, an idle agent waits for the summary of its tu
     ],
   );
   expect(lines).toEqual([
-    "Watching 2 agents: [agent a](ama:storm:a), [agent b](ama:storm:b).",
     "Needs you: [agent b](ama:storm:b) says: Pick one.",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 2 done).",
     "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (2 of 2 done).",
@@ -209,10 +224,9 @@ test("an offline machine makes its agents unreachable until it is back, and an a
       view([agent("agent-1:a", { state: "working" })]),
       view([]),
     ],
-    { "agent-1:a": "/closed/c1" },
+    { "agent-1:a": ["/closed/c1"] },
   );
   expect(lines).toEqual([
-    "Watching 1 agent: [agent a](ama:agent-1:a).",
     "Unreachable: [agent a](ama:agent-1:a): agent-1 is offline: ssh failed.",
     "Reachable again: [agent a](ama:agent-1:a) works.",
     "Closed: [agent a](ama:agent-1:a) (1 of 1 done).",
@@ -235,12 +249,91 @@ test("a dashboard that does not answer for a while says so once, and again when 
     ],
   );
   expect(lines).toEqual([
-    "Watching 1 agent: [agent a](ama:storm:a).",
     "The dashboard does not answer: The dashboard at http://127.0.0.1:4781 does not answer: refused The watch tries again.",
     "The dashboard answers again.",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 1 done).",
     "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
   ]);
+});
+
+test("a lookup that fails between two views leaves the group as it was", async () => {
+  const lines = await run(
+    ["storm:a", "storm:b"],
+    [
+      view([agent("storm:a", { state: "working" }), agent("storm:b")]),
+      // a leaves the list, and the dashboard fails at its lookup.
+      view([agent("storm:b")]),
+      view([agent("storm:a", { state: "working" }), agent("storm:b")]),
+      view([agent("storm:b")]),
+    ],
+    { "storm:a": [new Error("refused"), "/closed/c1"] },
+  );
+  expect(lines).toEqual([
+    // b's second look came only with the third view.
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 2 done).",
+    "Closed: [agent a](ama:storm:a) (2 of 2 done).",
+    "Done: all 2 watched agents ended: [agent a](ama:storm:a) closed, [agent b](ama:storm:b) finished.",
+  ]);
+});
+
+test("a watch that starts again, as after a monitor's timeout, tells only what changed since the last one", async () => {
+  const memory = new Map<string, string>();
+  const asks = (id: string) =>
+    agent("storm:a", { state: "blocked", question: asking(id, "Merge?") });
+  const ends = (views: AgentsJson[]) =>
+    run(["storm:a", "storm:b"], views, {}, memory).catch(
+      (err: Error) => err.message,
+    );
+  const working = agent("storm:b", { state: "working" });
+  // The first watch tells the request, and its monitor ends.
+  expect(await ends([view([asks("r1"), working])])).toBe(
+    "the watch did not end",
+  );
+  expect(memory.size).toBe(1);
+  // The next one tells nothing of it, but of the next request.
+  const lines = await run(
+    ["storm:b", "storm:a"],
+    [
+      view([asks("r1"), working]),
+      view([asks("r2"), working]),
+      view([agent("storm:a"), agent("storm:b")]),
+      view([agent("storm:a"), agent("storm:b")]),
+    ],
+    {},
+    memory,
+  );
+  expect(lines).toEqual([
+    "Needs you: [agent a](ama:storm:a) asks: Merge? (Yes / No)",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 2 done).",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (2 of 2 done).",
+    "Done: all 2 watched agents ended: [agent b](ama:storm:b) finished, [agent a](ama:storm:a) finished.",
+  ]);
+  // The group ended, so a new watch of it starts afresh.
+  expect(memory.size).toBe(0);
+});
+
+test("the memory of a watch is a file of the runtime folder, by the agent that watches and the group", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-watch-"));
+  try {
+    const env = { AMA_RUNTIME_DIR: dir, AMA_SESSION: "s", AMA_AGENT: "clippy" };
+    const memory = fileMemory(env);
+    const other = fileMemory({ ...env, AMA_AGENT: "other" });
+    const states = { "storm:a": { kind: "finished" } } as const;
+    expect(await memory.recall(["storm:a", "storm:b"])).toEqual({});
+    await memory.remember(["storm:a", "storm:b"], states);
+    expect(await memory.recall(["storm:b", "storm:a"])).toEqual(states);
+    expect(await memory.recall(["storm:a"])).toEqual({});
+    expect(await other.recall(["storm:a", "storm:b"])).toEqual({});
+    await memory.remember(["storm:a", "storm:b"], null);
+    expect(await readdir(join(dir, "watch"))).toEqual([]);
+    // A watch outside an agent keeps nothing.
+    const none = fileMemory({ AMA_RUNTIME_DIR: dir });
+    await none.remember(["storm:a"], states);
+    expect(await none.recall(["storm:a"])).toEqual({});
+    expect(await readdir(join(dir, "watch"))).toEqual([]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a name that fits no agent fails before the watch starts", async () => {
@@ -257,6 +350,6 @@ test("a name that fits no agent fails before the watch starts", async () => {
   expect(await fails(["tuxedo:a"])).toBe('no machine "tuxedo"');
   expect(await fails(["storm:nope"])).toBe("no agent storm:nope");
   expect(
-    await fails(["storm:worker"], { "storm:worker": "/agents/storm/worker" }),
+    await fails(["storm:worker"], { "storm:worker": ["/agents/storm/worker"] }),
   ).toContain("is a sub-agent");
 });

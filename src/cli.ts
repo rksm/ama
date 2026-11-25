@@ -8,7 +8,7 @@
 // and the server checks them.
 
 import { parseArgs } from "node:util";
-import { WatchError, watchGroup } from "./group-watch.ts";
+import { fileMemory, WatchError, watchGroup } from "./group-watch.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import {
   type AgentJson,
@@ -353,6 +353,7 @@ export async function runCli(
           print: (line) => console.log(line),
           sleep: (ms) => Bun.sleep(ms),
           now: () => Date.now(),
+          ...fileMemory(env),
         });
       } catch (err) {
         // A name that fits no agent is a bad argument.

@@ -3,8 +3,14 @@
 // "The group watch"). Each line that it prints is one event: an agent that
 // needs Robert, ends its turn, closes, or cannot be seen. A state that
 // stays prints nothing again. Once every agent of the group finished or
-// closed, it prints one line for the whole group and ends. The watch keeps
-// nothing: it ends with the process that runs it.
+// closed, it prints one line for the whole group and ends.
+//
+// A monitor ends after a while, Claude Code's after 30 minutes at most, and
+// the agent starts the watch again. So that the new watch tells no state
+// twice, the watch keeps the states that it told in a file of the runtime
+// folder, by the agent that runs it and the group (fileMemory), and a
+// watch of the same group by the same agent starts from them. The file
+// goes when the group ends, and with the runtime folder at the latest.
 //
 // The runner's facts come first: a request that waits for an answer, a
 // turn that runs, a prompt in the queue, and what the harness runs in the
@@ -15,6 +21,10 @@
 // and while the "auto" switch is on, once its summary came or a while
 // passed.
 
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { runtimeDir } from "./runner/paths.ts";
 import {
   type AgentJson,
   type AgentsJson,
@@ -64,6 +74,13 @@ export interface WatchIo {
   print(line: string): void;
   sleep(ms: number): Promise<void>;
   now(): number;
+  /** The states that an earlier watch of the group told, by agent. */
+  recall(group: readonly string[]): Promise<Record<string, Seen>>;
+  /** Keeps the states that the watch told, or forgets them with null. */
+  remember(
+    group: readonly string[],
+    states: Record<string, Seen> | null,
+  ): Promise<void>;
 }
 
 /** A bad name, which exits with 2. */
@@ -80,39 +97,25 @@ export async function watchGroup(
 ): Promise<void> {
   const first = await io.view();
   const group = await resolve(names, first, io);
-  io.print(
-    `Watching ${group.length === 1 ? "1 agent" : `${group.length} agents`}: ${group.map(link).join(", ")}.`,
-  );
-  let view: AgentsJson | null = first;
+  const groupNames = group.map((a) => a.name);
+  const told = await io.recall(groupNames);
+  for (const agent of group) agent.seen = told[agent.name] ?? null;
+  let kept = JSON.stringify(told);
+  /** The view of the next poll, which the first poll already has. */
+  let given: AgentsJson | null = first;
   let downSince: number | null = null;
   let toldDown = false;
-  for (;;) {
-    if (view) {
-      for (const agent of group) {
-        const seen = await observe(agent, view, io);
-        const line = change(agent, seen, group);
-        agent.seen = seen;
-        if (line) io.print(line);
-      }
-      if (group.every((a) => isDone(a.seen))) {
-        const all =
-          group.length === 1
-            ? "the watched agent"
-            : `all ${group.length} watched agents`;
-        io.print(
-          `Done: ${all} ended: ${group.map((a) => `${link(a)} ${a.seen?.kind}`).join(", ")}.`,
-        );
-        return;
-      }
-    }
-    await io.sleep(POLL_MS);
+  for (; ; given = null) {
+    if (given === null) await io.sleep(POLL_MS);
+    // A poll counts only as a whole: when the view or a lookup of an agent
+    // that left it fails, every agent keeps its state, as across a restart
+    // of the server.
+    let seen: Seen[];
     try {
-      view = await io.view();
-      if (toldDown) io.print("The dashboard answers again.");
-      downSince = null;
-      toldDown = false;
+      const view = given ?? (await io.view());
+      seen = [];
+      for (const agent of group) seen.push(await observe(agent, view, io));
     } catch (err) {
-      view = null;
       downSince ??= io.now();
       if (!toldDown && io.now() - downSince >= DOWN_MS) {
         io.print(
@@ -120,6 +123,34 @@ export async function watchGroup(
         );
         toldDown = true;
       }
+      continue;
+    }
+    if (toldDown) io.print("The dashboard answers again.");
+    downSince = null;
+    toldDown = false;
+    for (const [i, agent] of group.entries()) {
+      const now = seen[i] as Seen;
+      const line = change(agent, now, group);
+      agent.seen = now;
+      if (line) io.print(line);
+    }
+    const states = Object.fromEntries(
+      group.flatMap((a) => (a.seen ? [[a.name, a.seen] as const] : [])),
+    );
+    if (JSON.stringify(states) !== kept) {
+      await io.remember(groupNames, states);
+      kept = JSON.stringify(states);
+    }
+    if (group.every((a) => isDone(a.seen))) {
+      const all =
+        group.length === 1
+          ? "the watched agent"
+          : `all ${group.length} watched agents`;
+      io.print(
+        `Done: ${all} ended: ${group.map((a) => `${link(a)} ${a.seen?.kind}`).join(", ")}.`,
+      );
+      await io.remember(groupNames, null);
+      return;
     }
   }
 }
@@ -279,4 +310,42 @@ function agentsOf(view: AgentsJson): Map<string, AgentJson> {
   return new Map(
     view.groups.flatMap((g) => g.agents).map((a) => [a.id, a] as const),
   );
+}
+
+/**
+ * The states of a group's watch in a file of the runtime folder, by the
+ * session and the agent that run the watch, and the group's names. A watch
+ * outside an agent, as from Robert's shell, keeps nothing.
+ */
+export function fileMemory(
+  env: Record<string, string | undefined>,
+): Pick<WatchIo, "recall" | "remember"> {
+  const file = (group: readonly string[]) => {
+    const { AMA_SESSION: session, AMA_AGENT: agent } = env;
+    if (!session || !agent) return null;
+    const names = createHash("sha256")
+      .update([...group].sort().join("\n"))
+      .digest("hex")
+      .slice(0, 16);
+    return join(runtimeDir(env), "watch", `${session}-${agent}-${names}.json`);
+  };
+  return {
+    async recall(group) {
+      const path = file(group);
+      if (!path) return {};
+      try {
+        return JSON.parse(await readFile(path, "utf8"));
+      } catch {
+        // No earlier watch, or a file that the watch cannot read: tell all.
+        return {};
+      }
+    },
+    async remember(group, states) {
+      const path = file(group);
+      if (!path) return;
+      if (states === null) return rm(path, { force: true });
+      await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
+      await writeFile(path, JSON.stringify(states));
+    },
+  };
 }
