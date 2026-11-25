@@ -67,6 +67,8 @@
 // the frame's document.
 
 import type { Change } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { agentAddress } from "./agent-links.ts";
 import { openBufferMenu } from "./buffer-menu.ts";
 import {
   addressIn,
@@ -269,6 +271,33 @@ const windowOf = (element: Element): string | undefined =>
 
 const activeWindow = () =>
   windows(layout).find((window) => window.id === active);
+
+/**
+ * The window where a link in `element` shows its page: the element's own,
+ * or the layout's last active window for a link in Clippy's box, which
+ * opens beside the box (CLIPPY.org, "Links to the app's pages").
+ */
+const linkWindow = (element: Element): string => {
+  const own = windowOf(element);
+  return own && own !== BOX ? own : active;
+};
+
+/**
+ * Shows the page of the agent that an agent link names (agent-links.ts),
+ * where a link in `element` shows its page, once the server said where the
+ * agent is now. The echo area says why when it found none.
+ */
+export async function followAgent(
+  element: Element,
+  name: string,
+): Promise<void> {
+  try {
+    const address = await agentAddress(name);
+    show(linkWindow(element), addressOf(new URL(address, location.href)));
+  } catch (err) {
+    echo(`Cannot open ${name}: ${errorMessage(err)}`);
+  }
+}
 
 /** The buffer that the window `id` shows. */
 const bufferIn = (id: string) => opened.get(shown.get(id)?.name ?? "")?.buffer;
@@ -942,9 +971,11 @@ addEventListener("popstate", () => {
   setWindows([stepped]);
 });
 
-// A plain click on a link to a buffer shows the buffer here. A click with a
-// modifier key or another button, a link with a target or a download, and a
-// link to an address that is no buffer keep the browser's behavior.
+// A plain click on a link to a buffer shows the buffer here, or for a link
+// in Clippy's box in the layout (linkWindow), and an agent link's buffer
+// once the server named it (followAgent). A click with a modifier key or
+// another button, a link with a target or a download, and a link to an
+// address that is no buffer keep the browser's behavior.
 document.addEventListener("click", (e) => {
   const link = e.target instanceof Element && e.target.closest("a[href]");
   if (
@@ -961,8 +992,8 @@ document.addEventListener("click", (e) => {
   )
     return;
   e.preventDefault();
-  const id = windowOf(link) ?? active;
-  show(id, addressOf(new URL(link.href)));
+  if (link.dataset.agent) void followAgent(link, link.dataset.agent);
+  else show(linkWindow(link), addressOf(new URL(link.href)));
 });
 
 /** The layout that sessionStorage keeps, with only addresses of buffers, or one window on `start`. */

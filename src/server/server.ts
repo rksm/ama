@@ -21,6 +21,7 @@ import {
   unknownNames,
   viewJson,
 } from "../view/view.ts";
+import { agentAddress } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
@@ -508,6 +509,11 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
       // Bun picks these routes over the one above for /reply, /commands, /files, /words, /models, /sessions, and /status.
+      "/api/agents/:machine/:pane/address": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (req.method === "GET"
+          ? agentAddress(req.params, store, closed, targets)
+          : errorResponse(405, "use GET")),
       "/api/agents/:machine/:pane/reply": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

@@ -19,6 +19,25 @@ test("links take only http, https, and mailto, and open in a new tab", () => {
   );
 });
 
+test("an agent link opens the agent's page in the dashboard, without a tab of its own", () => {
+  expect(reply("Ask [the reviewer](ama:quiet-otter-k7m2x).")).toBe(
+    '<p data-line="0">Ask <a href="/agents/local/quiet-otter-k7m2x" data-agent="quiet-otter-k7m2x" title="quiet-otter-k7m2x">the reviewer</a>.</p>\n',
+  );
+  // A name with its machine, as ama agents prints it.
+  expect(reply("[w](ama:agent-1:quiet-otter-k7m2x)")).toContain(
+    '<a href="/agents/agent-1/quiet-otter-k7m2x" data-agent="agent-1:quiet-otter-k7m2x"',
+  );
+  // An ID that no agent can have stays text.
+  expect(reply("[w](ama:../../api/state)")).not.toContain("<a");
+  expect(links("[w](ama:quiet-otter-k7m2x)")).toEqual([
+    { label: "w", url: "ama:quiet-otter-k7m2x" },
+  ]);
+  // o checks no agent link as a file.
+  expect(paths("[w](ama:quiet-otter-k7m2x) and [f](notes.md)")).toEqual([
+    "notes.md",
+  ]);
+});
+
 test("a link to anything else shows its text, with the address as its title", () => {
   expect(
     reply("See [readings.csv](/home/sample/data/readings%20old.csv)."),

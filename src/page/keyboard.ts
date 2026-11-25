@@ -11,7 +11,9 @@
 // click, as config.yaml's open-links says. See BRIEF.org, "Keyboard".
 
 import type { Link } from "../ai/summary.ts";
+import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
+import { agentAddress, agentName } from "./agent-links.ts";
 import type { Place } from "./buffers.ts";
 import { esc, iconButton } from "./html.ts";
 import {
@@ -323,7 +325,10 @@ async function editSnippets(): Promise<void> {
  * several, the palette picks them, its open-in-browser (C-RET) opens them
  * with the desktop's default browser instead, and its copy-entry (M-w)
  * copies the links or the paths. `none` is the echo when there is none.
- * The list closes when the calling buffer's `signal` aborts.
+ * The list closes when the calling buffer's `signal` aborts. A page that
+ * passes `openAgent` also lists the agent links among the links
+ * (agent-links.ts): open shows the agent's page through it, open-in-browser
+ * shows that page in a tab of its own, and copy copies the agent's name.
  */
 export function openLinks(
   links: Link[],
@@ -332,8 +337,29 @@ export function openLinks(
   machine: string,
   signal: AbortSignal,
   none = "The summary has no link or file",
+  openAgent?: (name: string) => void,
 ): void {
+  const agentEntries = (link: Link) => {
+    const name = agentName(link.url);
+    if (name === null || !openAgent) return [];
+    return [
+      {
+        // A link whose text is the agent's ID names it once.
+        label: [link.url, name].includes(link.label)
+          ? name
+          : `${link.label}: ${name}`,
+        text: name,
+        open: () => openAgent(name),
+        browse: () =>
+          void agentAddress(name).then(
+            (address) => window.open(address, "_blank", "noopener"),
+            (err) => echo(`Cannot open ${name}: ${errorMessage(err)}`),
+          ),
+      },
+    ];
+  };
   const entries = [
+    ...links.flatMap(agentEntries),
     ...webLinks(links).map((l) => ({
       // A bare address is its own label.
       label: l.label === l.url ? l.url : `${l.label}: ${l.url}`,
@@ -395,7 +421,8 @@ export function openLinks(
       ],
       // The same links and files, also after the selection moved, as Helm resumes.
       {
-        resume: () => openLinks(links, files, cwd, machine, signal, none),
+        resume: () =>
+          openLinks(links, files, cwd, machine, signal, none, openAgent),
         signal,
       },
     );

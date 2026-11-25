@@ -1,0 +1,235 @@
+// Browser check of the agent links of a conversation (BRIEF.org, "Agent
+// links"), in headless Chrome. Run it with `just keys`.
+//
+// It starts a session of fake agents (test/fake-session.ts): one whose
+// Claude conversation, which the check writes, links four agents, an open
+// one, a closed one, a sub-agent that the dashboard hides, and one that
+// never was. A click on a link shows the agent's page in the link's window,
+// o lists the links and opens one, and a link in Clippy's box opens in the
+// layout's window. It stops only its own units.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import type { ClosedAgentsJson } from "../src/view/closed.ts";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  isOpen,
+  js,
+  load,
+  press,
+  rootIn,
+  splitWindow,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  until,
+} from "./browser.ts";
+import {
+  CHECK_MS,
+  fakeConfigProfile,
+  fakeSession,
+  waitFor,
+} from "./fake-session.ts";
+
+const session = fakeSession("links");
+const CLAUDE_DIR = join(session.dir, "claude");
+const sessionId = crypto.randomUUID();
+
+setDefaultTimeout(CHECK_MS);
+
+const line = (record: object) =>
+  `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;
+
+/** The reply that links the four agents, as an agent of ama writes it. */
+const REPLY = [
+  "The [helper](ama:helper) runs,",
+  "[the one that finished](ama:done) closed,",
+  "[the worker](ama:local:worker) is a sub-agent,",
+  "and [nobody](ama:nobody) never was.",
+].join(" ");
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+let talker = "";
+/** The closed agent's page. */
+let closedPage = "";
+
+beforeAll(async () => {
+  session.start();
+  const workspace = await session.workspace("links", "links", "/tmp");
+  talker = await session.agent("talker", workspace, {
+    folder: "/tmp",
+    continue: sessionId,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  await session.agent("helper", workspace);
+  await session.agent("done", workspace);
+  await session.agent("worker", workspace, { parent: talker });
+  const transcripts = join(CLAUDE_DIR, "projects", "-tmp");
+  mkdirSync(transcripts, { recursive: true });
+  await Bun.write(
+    join(transcripts, `${sessionId}.jsonl`),
+    line({
+      type: "user",
+      message: { role: "user", content: "Who works on what?" },
+    }) +
+      line({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: REPLY }],
+          stop_reason: "end_turn",
+        },
+      }),
+  );
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `clippy-profile: fake\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
+  );
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    const agents = view.groups.flatMap((g) => g.agents);
+    return (
+      agents.find((a) => a.agentId === talker)?.session?.agent === "claude" &&
+      agents.some((a) => a.agentId === "done")
+    );
+  }, "the agents");
+  await session.ama(["agent", "close", "done"]);
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/closed", base));
+    const { entries } = (await res.json()) as ClosedAgentsJson;
+    const entry = entries.find((e) => e.name === "done");
+    closedPage = entry ? `/closed/${encodeURIComponent(entry.id)}` : "";
+    return closedPage !== "";
+  }, "the closed agent");
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+/** The agent link with this text, in the window `id`, as a JS expression. */
+const link = (label: string, id = "1") =>
+  `[...${rootIn(id)}.querySelectorAll("#entries a[data-agent]")].find((a) => a.textContent === ${JSON.stringify(label)})`;
+/** The address that the window `id` shows, from the layout that the tab keeps. */
+const shown = (id: string) =>
+  js<string | undefined>(
+    `(() => { const find = (node) => node.children ? node.children.map((c) => find(c.node)).find(Boolean) : node.id === ${JSON.stringify(id)} ? node.address : undefined; return find(JSON.parse(sessionStorage.getItem("ama-layout") ?? "null") ?? {}); })()`,
+  );
+
+/** Opens the talker's conversation in one window, with its links, and gives the keys to its blocks. */
+async function openTalker() {
+  await load(new URL(`/agents/local/${talker}`, base).href);
+  await until(`!!${link("helper")}`);
+  await js(`document.activeElement.blur()`);
+}
+
+test("a click on an agent link shows the agent's conversation in the same window", async () => {
+  await openTalker();
+  expect(await js<string>(`${link("helper")}.getAttribute("href")`)).toBe(
+    "/agents/local/helper",
+  );
+  await js(`${link("helper")}.click()`);
+  await until(`location.pathname === "/agents/local/helper"`);
+  expect(
+    await js<number>(`document.querySelectorAll(".windows > .window").length`),
+  ).toBe(1);
+});
+
+test("a closed agent's link shows its page on the Recently closed page, and a hidden sub-agent's says that it hides", async () => {
+  await openTalker();
+  await js(`${link("the one that finished")}.click()`);
+  await until(`location.pathname === ${JSON.stringify(closedPage)}`);
+  await openTalker();
+  await js(`${link("the worker")}.click()`);
+  await until(`location.pathname === "/agents/local/worker"`);
+  await waitFor(
+    async () =>
+      (await text(".buffer"))?.includes(
+        'The dashboard hides this agent while "Show sub-agents" is off',
+      ) ?? false,
+    "the note of a hidden agent",
+  );
+});
+
+test("a link to no agent stays where it is and says why", async () => {
+  await openTalker();
+  await js(`${link("nobody")}.click()`);
+  await waitFor(
+    async () =>
+      (await text("#echo")) ===
+      "Cannot open nobody: no agent nobody on any machine",
+    "the echo",
+  );
+  expect(await js<string>("location.pathname")).toBe(`/agents/local/${talker}`);
+});
+
+test("with two windows, a link shows the agent in its own window", async () => {
+  await openTalker();
+  const other = await splitWindow();
+  await until(`!!${link("helper", other)}`);
+  await js(`${link("helper", other)}.click()`);
+  await waitFor(
+    async () => (await shown(other)) === "/agents/local/helper",
+    "the helper in the other window",
+  );
+  expect(await shown("1")).toBe(`/agents/local/${talker}`);
+});
+
+test("o lists the agent links first and opens the one picked here", async () => {
+  await openTalker();
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    ),
+  ).toEqual([
+    "nobody",
+    "the worker: local:worker",
+    "the one that finished: done",
+    "helper",
+    realpathSync("/tmp"),
+  ]);
+  await press("C-g");
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  await press("<down>");
+  await press("<down>");
+  await press("<down>");
+  await press("RET");
+  await until(`location.pathname === "/agents/local/helper"`);
+  expect(await isOpen("palette")).toBe(false);
+});
+
+test("a link in Clippy's box shows the agent in the layout's window, and the box stays", async () => {
+  await openTalker();
+  await press("C-c c");
+  await until(
+    `!!document.querySelector('.window[data-window="clippy"] .buffer')`,
+  );
+  // A link of Clippy's reply, which the fake Clippy cannot write.
+  await js(`(() => {
+    const a = document.createElement("a");
+    a.href = "/agents/local/helper";
+    a.dataset.agent = "helper";
+    a.id = "clippy-link";
+    document.querySelector('.window[data-window="clippy"] .buffer').append(a);
+    a.click();
+  })()`);
+  await until(`location.pathname === "/agents/local/helper"`);
+  expect(await shown("1")).toBe("/agents/local/helper");
+  expect(
+    await js<boolean>(
+      `document.querySelector(".clippy-box")?.checkVisibility() === true`,
+    ),
+  ).toBe(true);
+});
