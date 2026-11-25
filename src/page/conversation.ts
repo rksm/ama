@@ -3138,11 +3138,11 @@ export function openConversation(
 
     /** The selected block's node, if it shows. */
     /**
-     * The entries of the selected block: a call's or an entry's, or for a run's
-     * header, those of the run. Context counts only while it shows.
+     * The entries of the selected block, or of the block with the key `key`:
+     * a call's or an entry's, or for a run's header, those of the run.
+     * Context counts only while it shows.
      */
-    function selectedEntries(): Entry[] | null {
-      const key = selectedItem()?.key;
+    function selectedEntries(key = selectedItem()?.key): Entry[] | null {
       if (key === undefined) return null;
       const items = nodes.has(key)
         ? [key]
@@ -3155,12 +3155,15 @@ export function openConversation(
     }
 
     /**
-     * The selected block's text (see copyText), or null once the echo area said
-     * why there is none. The page holds long texts other than prompts and
-     * replies clipped, so it first loads their lines in full, as "Show all" does.
+     * The selected block's text (see copyText), or the text of the block with
+     * the key `key`, or null once the echo area said why there is none. The
+     * page holds long texts other than prompts and replies clipped, so it
+     * first loads their lines in full, as "Show all" does.
      */
-    async function selectedText(): Promise<string | null> {
-      let shown = selectedEntries();
+    async function selectedText(
+      key = selectedItem()?.key,
+    ): Promise<string | null> {
+      let shown = selectedEntries(key);
       if (!shown) {
         echo("No block selected");
         return null;
@@ -3172,7 +3175,7 @@ export function openConversation(
           !(await Promise.all(lines.map((at) => loadLine(at)))).every(Boolean)
         )
           return null;
-        shown = selectedEntries() ?? [];
+        shown = selectedEntries(key) ?? [];
       }
       const text = copyText(shown);
       if (!text) echo("The block has no text");
@@ -3261,6 +3264,8 @@ export function openConversation(
       const selected = range ? String(selection) : "";
       let block: HTMLElement | null | undefined;
       let what: string | undefined;
+      /** The selected block's key, for its whole text. */
+      let from: string | undefined;
       if (range && selected) {
         const start = range.startContainer;
         block = (
@@ -3277,6 +3282,8 @@ export function openConversation(
         what = block.dataset.what;
       } else {
         block = selectedBlock();
+        // The selection can move while a clipped text loads.
+        from = block?.dataset.key;
         if (!block) {
           echo("No block selected");
           return null;
@@ -3306,7 +3313,7 @@ export function openConversation(
       const subagent = page.dataset.quoteSubagent !== undefined;
       const source = page.dataset.quoteSource || agent;
       // Last, since the load of a clipped text builds the block's node again.
-      const text = selected || (await selectedText());
+      const text = selected || (await selectedText(from));
       if (text === null) return null;
       return quoteText({
         source,
@@ -4455,9 +4462,12 @@ export function openConversation(
       if (!going()) return;
       // A result shows in its call's block, under the call's key, once the
       // call loaded.
-      const shown = [...nodes].find(([, { shows }]) =>
+      // An artifact's block shows its result too, also while the call hides.
+      const showing = [...nodes].filter(([, { shows }]) =>
         shows.some((entry) => keyOf(entry) === key),
-      )?.[0];
+      );
+      const shown = (showing.find(([, { node }]) => !node.hidden) ??
+        showing[0])?.[0];
       if (shown === undefined)
         return echo("The conversation does not hold the quoted block");
       const header = runs.get(shown);

@@ -74,8 +74,9 @@ export function placeholderNumbers(text: string): number[] {
  * placeholders numbered from 1 per kind, so that [Image #k] marks the k-th
  * image and [File #k] the k-th file. A placeholder that names no attachment
  * stays as it is.
- * lessismore: such a typed placeholder, say [Image #1], can then name a
- * sent image. Revisit when a prompt quotes placeholders.
+ * lessismore: such a typed or quoted placeholder, say [Image #1], can then
+ * name a sent image, also inside a quote's fence (src/page/quote.ts).
+ * Revisit when a quote sends an image twice in use.
  */
 export function placeAttachments(
   text: string,

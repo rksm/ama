@@ -17,7 +17,6 @@ import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
-  focused,
   js,
   load,
   press,
@@ -277,7 +276,14 @@ test("a triple-click on a reply quotes its text, though the selection reaches th
         clickCount,
       });
   }
-  expect(await js<string>("String(getSelection())")).toStartWith("Answer 68");
+  // The selection reaches into the next block, without its text.
+  expect(
+    await js<boolean>(
+      `!${answer}.contains(getSelection().getRangeAt(0).endContainer)`,
+    ),
+  ).toBe(true);
+  const quoted = await js<string>("String(getSelection())");
+  expect(quoted).toStartWith("Answer 68");
   await js(`document.activeElement.blur()`);
   await press(">");
   await until(`${box()}.value !== ""`);
@@ -285,7 +291,7 @@ test("a triple-click on a reply quotes its text, though the selection reaches th
   expect(value).toStartWith(
     `From [quote · source]${linkOf(source, key)}, reply at `,
   );
-  expect(value).toContain("```\nAnswer 68");
+  expect(value).toEndWith(`:\n\n\`\`\`\n${quoted}\n\`\`\`\n\n`);
 });
 
 test("a selection of diff lines quotes those lines, with their spaces, linked to the Edit's block", async () => {
@@ -417,7 +423,10 @@ test("a closed agent's page quotes into a picked agent's draft, and the quote's 
   await load(new URL(closedPage, base).href);
   await until(`!!${blockWith("Old answer")}`);
   await js(`document.activeElement.blur()`);
-  const key = await js<string>(`${blockWith("Old answer")}.dataset.key`);
+  // The prompt before the last reply, which the page does not select by itself.
+  await press("p");
+  const key = await js<string>(`${blockWith("Old question")}.dataset.key`);
+  expect(await selected()).toEqual([key]);
   await press(">");
   await until(`document.getElementById("palette").open`);
   await type("target");
@@ -430,17 +439,23 @@ test("a closed agent's page quotes into a picked agent's draft, and the quote's 
     `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
   );
   expect(draft).toStartWith(
-    `From [quote · old]${linkOf("old", key)}, reply at `,
+    `From [quote · old]${linkOf("old", key)}, prompt at `,
   );
-  // The link finds the agent on the Recently closed page.
-  const res = await fetch(new URL("api/agents/local/old/address", base));
-  expect(((await res.json()) as { address: string }).address).toBe(closedPage);
-  await load(
-    new URL(`${closedPage}#block=${key.replace(" ", ".")}`, base).href,
-  );
+  // A click on the quote's link, as markdown.ts renders it in a sent
+  // prompt, from another agent's page.
+  const name = draft.match(/\(ama:([^)]+)\)/)?.[1] ?? "";
+  await open(source);
+  await js(`(() => {
+    const a = document.createElement("a");
+    a.href = "/";
+    a.dataset.agent = ${JSON.stringify(name)};
+    ${rootIn("1")}.append(a);
+    a.click();
+  })()`);
+  await until(`location.pathname === ${JSON.stringify(closedPage)}`);
   await waitFor(
     async () => (await selected()).includes(key),
-    "the block selected",
+    "the quoted prompt selected",
   );
-  expect(await focused()).not.toBe("palette-input");
+  expect(await js<string>("location.hash")).toBe("");
 });
