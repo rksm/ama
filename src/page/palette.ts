@@ -182,6 +182,12 @@ let resuming: Resumable | undefined;
 let earlier: { typed: string; active?: ShownEntry } | undefined;
 /** Ends the one listener that closes the palette when the signal of the list that shows aborts. */
 let closing: AbortController | undefined;
+/**
+ * The text that Robert selected on the page when the palette opened, which
+ * its field takes away. The close puts it back, so a command such as
+ * quote-into-other-prompt acts on it, as its key does.
+ */
+let pageSelection: Range | undefined;
 
 /** The list that openPalette opened, for updatePalette. */
 export type PaletteList = object;
@@ -286,7 +292,14 @@ function open(next: List, start: number): void {
   if (!paletteDialog.open) input.value = was?.typed ?? "";
   input.placeholder = next.placeholder;
   showMatching();
-  if (!paletteDialog.open) paletteDialog.showModal();
+  if (!paletteDialog.open) {
+    const selection = document.getSelection();
+    pageSelection =
+      selection?.rangeCount && !selection.isCollapsed
+        ? selection.getRangeAt(0).cloneRange()
+        : undefined;
+    paletteDialog.showModal();
+  }
   activate(was ? indexOf(was.active) : start);
 }
 
@@ -559,6 +572,13 @@ export function closePalette(only?: string): void {
     back.blur();
     back.focus();
   }
+  // Only while no field has the focus: a range there would take the cursor.
+  const selection = document.getSelection();
+  if (pageSelection && selection && document.activeElement === document.body) {
+    selection.removeAllRanges();
+    selection.addRange(pageSelection);
+  }
+  pageSelection = undefined;
 }
 
 /** One page of the list: the entries in view, less one, which stays in view. */

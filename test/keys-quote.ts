@@ -442,6 +442,36 @@ const firstPart = () =>
     ).timestamp,
   });
 
+test("quote-into-other-prompt from M-x quotes the text selected before the palette opened", async () => {
+  await open(source);
+  await press("ESC");
+  const answer = blockWith("Answer 69");
+  await selectText(
+    `[${answer}.querySelector(".markdown p").firstChild, 0]`,
+    `[${answer}.querySelector(".markdown p").firstChild, 6]`,
+  );
+  const key = await js<string>(`${answer}.dataset.key`);
+  const link = await linkOf(source, key);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("into another open");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Quote into the prompt of"`,
+  );
+  await type("target");
+  await press("RET");
+  await waitFor(
+    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
+    "the echo",
+  );
+  const draft = await js<string>(
+    `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
+  );
+  expect(draft).toStartWith(`From [quote · source]${link}, reply at `);
+  expect(draft).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
+});
+
 test("a block link opens the conversation at its block, after the older pages that hold it", async () => {
   await load(
     new URL(`/agents/local/${source}#block=${firstPart()}`, base).href,
