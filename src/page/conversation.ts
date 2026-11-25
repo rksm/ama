@@ -2569,6 +2569,28 @@ export function openConversation(
         : "RET";
     }
 
+    /**
+     * Opens the Fork dialog for the page's live agent: with its open side
+     * chat as the fork's first prompt, when it has one with an answer.
+     */
+    function forkAgent(): void {
+      const message = gone ? null : agentMessage;
+      if (readOnly || !message?.agent) {
+        echo("Only a live agent's page forks its agent");
+        return;
+      }
+      askFork(
+        root,
+        lastingNotice,
+        signal,
+        machine,
+        message.agent.record,
+        message.name,
+        `In workspace "${message.workspace}" on ${message.machine}.`,
+        agentPanel.sideFork(),
+      );
+    }
+
     const agentPanel = createAgentPanel({
       notice,
       root,
@@ -2589,6 +2611,7 @@ export function openConversation(
       entries: loaded,
       recommendButton: true,
       side: true,
+      forkSide: () => forkAgent(),
       resume: (machine, pane, program) =>
         openResume(lastingNotice, signal, machine, pane, program),
       signal,
@@ -3969,21 +3992,7 @@ export function openConversation(
             agent.record.harness,
           );
       },
-      fork: () => {
-        const message = gone ? null : agentMessage;
-        if (readOnly || !message?.agent)
-          echo("Only a live agent's page forks its agent");
-        else
-          askFork(
-            root,
-            lastingNotice,
-            signal,
-            machine,
-            message.agent.record,
-            message.name,
-            `In workspace "${message.workspace}" on ${message.machine}.`,
-          );
-      },
+      fork: forkAgent,
       restart: () =>
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),

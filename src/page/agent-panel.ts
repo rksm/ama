@@ -81,6 +81,7 @@ import {
   closeSide,
   createSideBox,
   sideAsking,
+  sideForkPrompt,
   sideOpen,
   sideQuestion,
   toggleSide,
@@ -708,6 +709,12 @@ export interface AgentPanel {
   toggleSide(): void;
   /** Ends the agent's side chat. */
   closeSide(): void;
+  /**
+   * The first prompt of a fork that keeps the agent's open side chat, and
+   * the end of the chat once the fork took it, or null when the side chat is
+   * not open or holds no answer.
+   */
+  sideFork(): { prompt: string; close: () => void } | null;
 }
 
 /**
@@ -1149,6 +1156,8 @@ export function createAgentPanel(options: {
    * above it, whose open chat the box asks (side.ts).
    */
   side?: boolean;
+  /** Forks the agent, as the page's F does, for the side chat's Keep as fork. */
+  forkSide?: () => void;
   /**
    * Opens the dashboard's list of the agent's conversations in place of
    * sending /resume alone (openResume in resume.ts). Returns false for a
@@ -1233,7 +1242,11 @@ export function createAgentPanel(options: {
   });
   promptForm.before(questionForm.node);
   const sideBox = options.side
-    ? createSideBox({ changed: showSideMode, signal: options.signal })
+    ? createSideBox({
+        changed: showSideMode,
+        fork: options.forkSide,
+        signal: options.signal,
+      })
     : null;
   if (sideBox) promptForm.before(sideBox.node);
   /** The agent's turn count, as the last update named it, for the side chat. */
@@ -2489,6 +2502,12 @@ export function createAgentPanel(options: {
     },
     closeSide() {
       if (sideBox && agent) closeSide(agentKey());
+    },
+    sideFork() {
+      if (!sideBox || !agent) return null;
+      const key = agentKey();
+      const prompt = sideForkPrompt(key);
+      return prompt === null ? null : { prompt, close: () => closeSide(key) };
     },
   };
 }

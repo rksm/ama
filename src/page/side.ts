@@ -132,6 +132,29 @@ export function sideQuestion(typed: string, open: boolean): string | null {
   return open ? typed.trim() : null;
 }
 
+/**
+ * The first prompt of a fork that keeps the agent's open side chat, or null
+ * when the chat is not open or holds no answer yet. The fork's conversation
+ * holds the side questions only through it.
+ */
+export function sideForkPrompt(key: string): string | null {
+  const chat = chatOf(key);
+  if (!chat || chat.aside || chat.exchanges.length === 0) return null;
+  return forkPrompt(chat.exchanges);
+}
+
+/** The first prompt of a fork that keeps these side questions and answers. */
+export function forkPrompt(exchanges: SideExchange[]): string {
+  const asked = exchanges.map(
+    (e) => `Question: ${e.question}\n\nYour answer: ${e.response}`,
+  );
+  return [
+    "Before this fork, I asked you side questions about this conversation, which the conversation does not hold. This fork goes on from them. Here they are, with your answers:",
+    ...asked,
+    "Take them as part of this conversation. Say in one or two sentences where they leave us, and wait for my next prompt.",
+  ].join("\n\n---\n\n");
+}
+
 export interface SideBox {
   node: HTMLElement;
   /** Shows the agent's side chat, or none. */
@@ -147,6 +170,8 @@ export interface SideBox {
  */
 export function createSideBox(options: {
   changed: () => void;
+  /** Forks the agent with the open side chat, as the page's F does (Keep as fork). */
+  fork?: () => void;
   signal?: AbortSignal;
 }): SideBox {
   const node = document.createElement("section");
@@ -167,7 +192,12 @@ export function createSideBox(options: {
     }
     const went = turns - chat.turns;
     const count = chat.exchanges.length;
-    const close = button("side-close", "close", "✕", "Close the side question");
+    const close = button(
+      "side-close",
+      "close",
+      "✕",
+      "Close the side question (C-c B)",
+    );
     close.setAttribute("aria-label", "Close the side question");
     if (chat.aside) {
       const line = button(
@@ -202,7 +232,18 @@ export function createSideBox(options: {
       " ",
       el("span", "muted", "not kept in the conversation"),
     );
-    const parts: Node[] = [el("div", "side-head", "", [title, close])];
+    const keep =
+      options.fork && count > 0
+        ? [
+            button(
+              "side-fork",
+              "fork",
+              "Keep as fork",
+              "Fork the agent with the side questions as its first prompt (F)",
+            ),
+          ]
+        : [];
+    const parts: Node[] = [el("div", "side-head", "", [title, ...keep, close])];
     chat.exchanges.forEach((exchange, i) => {
       if (i > 0) parts.push(document.createElement("hr"));
       const answer = el("div", "side-a markdown");
@@ -246,6 +287,7 @@ export function createSideBox(options: {
         ?.getAttribute("data-side");
       if (!key || !action) return;
       if (action === "close") closeSide(key);
+      else if (action === "fork") options.fork?.();
       else toggleSide(key, turns);
     },
     { signal: options.signal },
@@ -291,7 +333,7 @@ function el(
 /** A button of the box, which data-side names for the box's click. */
 function button(
   className: string,
-  action: "toggle" | "close",
+  action: "toggle" | "close" | "fork",
   text: string,
   title: string,
 ): HTMLButtonElement {

@@ -903,8 +903,12 @@
   .side-box .side-close {
     color: var(--dim);
   }
-  .side-box .side-close:hover {
+  .side-box .side-close:hover,
+  .side-box .side-fork:hover {
     color: var(--text);
+  }
+  .side-box .side-fork {
+    color: var(--focus);
   }
   .side-q {
     padding: 8px 10px 2px;

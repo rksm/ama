@@ -12,7 +12,7 @@ Each harness answers with its own means, in the agent's runner ("native fast pat
 * Decisions
 
 - Native in each harness, not a forked agent and not a summary on the server. Robert's pick of 2026-11-24.
-- Only the plain side question for now. Robert's pick of 2026-11-24. Not in this change: keeping a side question as a fork, fork from an earlier block, sending the answer back into the prompt box, a fork from a summary, and a model of its own for side questions.
+- Only the plain side question for now. Robert's pick of 2026-11-24. Keeping a side chat as a fork came after all, on his word of 2026-11-25 (S7). Not in this change: fork from an earlier block, sending the answer back into the prompt box, a fork from a summary, and a model of its own for side questions.
 - The CLI gets ~ama agent side ID QUESTION~ too, for agents and scripts. Robert's word of 2026-11-25.
 - The page asks side questions on the conversation page only, not on the overview. Robert's word of 2026-11-25.
 - Mockups of the page come before the page's code. Robert's word of 2026-11-25.
@@ -68,3 +68,4 @@ Found in the installed binaries on 2026-11-24: Claude Code 2.1.331 with the Agen
 - [X] S4. The server's route, with its check in =src/server/requests.test.ts=.
 - [X] S5. Mockups of the answer box for Robert, and then the page: ~/btw~, the palette command, and the answer box, with a check in ~just keys~.
 - [X] S6. BRIEF.org, HARNESS-FEATURE-MATRIX.md, the keys in ~config.yaml~, and one run of ~just live-harnesses~ with a side question per harness.
+- [X] S7. Robert's word of 2026-11-25: keep a side chat as a fork. "Keep as fork" and =F= while the side chat is open fork the agent with the side chat as the fork's first prompt (~POST fork~'s ~prompt~), and =C-c B= closes the side chat. The plain side question of the decisions above left this out at first.

@@ -570,7 +570,7 @@ keys:
     rewind: [r]
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
-    close-side-question: []
+    close-side-question: [C-c B]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
     save-edit: [C-c C-c]

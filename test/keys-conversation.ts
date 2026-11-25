@@ -1473,6 +1473,56 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   ).toBe(true);
 });
 
+test("F with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
+  const answers = () => count("#dock .side-a");
+  const sideShown = () =>
+    js<boolean>(`!document.querySelector("#dock .side-box").hidden`);
+  // C-c B ends a side chat.
+  await press("RET");
+  await type("/btw First?");
+  await press("RET");
+  await waitFor(async () => (await answers()) === 1, "the answer");
+  await press("C-c B");
+  expect(await sideShown()).toBe(false);
+
+  await type("/btw Why the cap?");
+  await press("RET");
+  await waitFor(async () => (await answers()) === 1, "the answer");
+  expect(await text("#dock .side-fork")).toBe("Keep as fork");
+  await press("ESC");
+  await press("F");
+  await until(`document.getElementById("fork-dialog").open`);
+  expect(await text("#fork-title")).toBe(
+    "Fork this agent with the side questions",
+  );
+  expect(await js<boolean>(`document.getElementById("fork-side").hidden`)).toBe(
+    false,
+  );
+  expect(await js<string>(`document.getElementById("fork-tab").value`)).toBe(
+    "chat side",
+  );
+  await press("RET");
+  await waitFor(
+    () => js<boolean>(`location.href !== ${JSON.stringify(page)}`),
+    "the conversation page of the fork",
+    30_000,
+  );
+  const fork = decodeURIComponent(
+    (await js<string>("location.pathname")).split("/")[3] ?? "",
+  );
+  // The side chat went to the fork, as its first prompt.
+  expect(
+    await js<string | null>(
+      `sessionStorage.getItem(${JSON.stringify(`ama-side:local/${pane}`)})`,
+    ),
+  ).toBeNull();
+  await waitFor(async () => {
+    const record = JSON.parse(await session.ama(["agent", "get", fork]));
+    return record.turns === 1;
+  }, "the fork's first turn");
+  await session.ama(["agent", "close", fork]);
+}, 45_000);
+
 test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);

@@ -1336,7 +1336,7 @@ export const CONVERSATION = [
       {
         name: "close-side-question",
         label: "Close the side question, with its answers",
-        keys: [],
+        keys: ["C-c B"],
       },
       {
         name: "scroll-down",
