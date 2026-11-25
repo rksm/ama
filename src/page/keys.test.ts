@@ -412,16 +412,34 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, ["C-c"], "C-c", PANEL)).toMatchObject({
       command: "send",
     });
-    // C-c in the list starts only C-c C-k, which stops in the panel too.
+    // C-c in the list starts C-c C-k, which stops in the panel too, and C-c f.
     expect(lookup(OVERVIEW, [], "C-c", LIST)).toEqual({
       type: "prefix",
-      next: [{ key: "C-k", label: "Stop the agent's turn" }],
+      next: [
+        { key: "C-k", label: "Stop the agent's turn" },
+        {
+          key: "f",
+          label:
+            "Fork the agent into a new agent of its workspace, with the open side question, if any",
+        },
+      ],
     });
     expect(lookup(OVERVIEW, ["C-c"], "C-k", PANEL)).toMatchObject({
       command: "stop",
     });
     expect(lookup(OVERVIEW, [], "s-RET", PANEL)).toMatchObject({
       command: "send",
+    });
+  });
+
+  test("in a text field, a key that types its character runs no command, also of a section that applies there", () => {
+    // fork sits in the conversation page's list and panel sections.
+    expect(lookup(CONVERSATION, [], "F", LIST)).toMatchObject({
+      command: "fork",
+    });
+    expect(lookup(CONVERSATION, [], "F", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(CONVERSATION, ["C-c"], "f", PANEL)).toMatchObject({
+      command: "fork",
     });
   });
 

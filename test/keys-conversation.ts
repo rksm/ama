@@ -1473,7 +1473,7 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   ).toBe(true);
 });
 
-test("F with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
+test("C-c f, as F, with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
   const answers = () => count("#dock .side-a");
   const sideShown = () =>
     js<boolean>(`!document.querySelector("#dock .side-box").hidden`);
@@ -1489,8 +1489,8 @@ test("F with an open side chat forks with its questions as the first prompt and 
   await press("RET");
   await waitFor(async () => (await answers()) === 1, "the answer");
   expect(await text("#dock .side-fork")).toBe("Keep as fork");
-  await press("ESC");
-  await press("F");
+  // C-c f forks from the prompt box, where F types (as in "First?" above).
+  await press("C-c f");
   await until(`document.getElementById("fork-dialog").open`);
   expect(await text("#fork-title")).toBe(
     "Fork this agent with the side questions",

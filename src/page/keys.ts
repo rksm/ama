@@ -96,7 +96,10 @@ export function typedChar(name: string): string | undefined {
  * "everywhere": also in other text fields. Modal dialogs handle their own
  * keys, and leave the others to "text" in a text field. A sequence that
  * starts with C-x applies in every context, whatever its section, as
- * Emacs's C-x map is global (see GLOBAL).
+ * Emacs's C-x map is global (see GLOBAL). In a text field, a sequence whose
+ * first key types its character, such as "F", never applies: the key types.
+ * So a command can sit in the panel's section with keys of the list, as
+ * fork's F and C-c f do, and only C-c f runs it there.
  */
 export type Context =
   | "list"
@@ -115,7 +118,10 @@ const applies = (
   context: Context,
   sequence: string,
   contexts: readonly Context[],
-) => contexts.includes(context) || GLOBAL.test(sequence);
+) =>
+  GLOBAL.test(sequence) ||
+  (contexts.includes(context) &&
+    !(contexts.includes("text") && typesText(sequence.split(" ")[0] ?? "")));
 
 export interface Section {
   title: string;
@@ -561,8 +567,9 @@ export const RESUME = {
  */
 export const FORK = {
   name: "fork",
-  label: "Fork the agent into a new agent of its workspace",
-  keys: ["F"],
+  label:
+    "Fork the agent into a new agent of its workspace, with the open side question, if any",
+  keys: ["F", "C-c f"],
 } as const;
 
 /**
@@ -1346,6 +1353,7 @@ export const CONVERSATION = [
         label: "Close the side question, with its answers",
         keys: ["C-c B"],
       },
+      FORK,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -1668,6 +1676,13 @@ export function keyProblems(table: Table): string[] {
     .flatMap((s) => s.commands)
     .filter((c) => c.name === "cancel")
     .flatMap((c) => c.keys);
+  // A command of a list section takes its typing keys there, and they do
+  // not apply in its text field sections (applies).
+  const inList = new Set(
+    table
+      .filter((s) => s.context === "list")
+      .flatMap((s) => s.commands.map((c) => c.name)),
+  );
   for (const { context, commands } of table) {
     for (const { name, keys } of commands) {
       for (const sequence of keys) {
@@ -1683,7 +1698,7 @@ export function keyProblems(table: Table): string[] {
           found.add(
             `"${sequence}" (${name}) is a chord, which works only in text fields`,
           );
-        if (context !== "list" && typesText(first))
+        if (context !== "list" && typesText(first) && !inList.has(name))
           found.add(
             `"${sequence}" (${name}) applies in text fields, so it must not start with a key that types a character`,
           );
