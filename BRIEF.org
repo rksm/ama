@@ -1067,7 +1067,7 @@ A holder takes no evaluation, since it has no logic to look into.
 A meta agent is an agent with three things: a worktree of the app's repo, the profile ~meta~, and instructions.
 
 - The action "Start meta agent" makes a worktree at the live branch's head and starts an agent in it with the profile ~meta~. =config.yaml= names the app's repo and the profile, which can be any harness.
-- =AGENTS.md='s section "Changing the running app" holds a meta agent's rules, and every harness reads it. It has a meta agent read the app's skill ~live~ through ~ama skill live~: the components, the live commands, the gate, and the tests. Other agents in the repo then need not read those, and the text matches the code that runs live. It also has a meta agent list the other meta agents at its start, with ~ama agents --show all --label meta~.
+- =AGENTS.md='s section "Changing the running app" holds a meta agent's rules, and every harness reads it. It has a meta agent read the app's skill ~live~ through ~ama skill live~: the components, the live commands, the gate, and the tests. Other agents in the repo then need not read those, and the text matches the code that runs live. It also has a meta agent list the other meta agents at its start, with ~ama agents --show all --label ama~.
 - When a meta agent closes on request, the server removes its worktree and its branch ~meta-<id>~, if the worktree holds no changes and the branch ~live~ holds each of its commits. Otherwise both stay. A meta agent that closed in another way, such as by a restart of the machine, keeps them, since its resume needs the folder (=src/server/meta.ts=).
 - A meta agent may run a NixOS switch on storm by itself when its change needs one. The switch builds the package from the pushed ~main~, so the meta agent merges first, also by itself. ~just deploy~ commits =flake.lock= in =/etc/nixos= and does not push it.
 
@@ -1628,7 +1628,7 @@ Robert sorts agents and workspaces with labels, such as =ama=, =urgent=, or =in-
 
 Rules:
 - =config.yaml='s ~labels.rules~ lists rules. Each rule has a ~label~ and a ~folder~, a ~workspace~, or both, and gives its label to every agent that it matches. A rule with both must match both.
-- A built-in rule gives the label ~meta~ to every meta agent: an agent with the profile ~meta~, as "Start meta agent" starts it. Another gives the label ~worker~ to every agent that another agent started, which the page lists only while "Show sub-agents" is on. A worker that a meta agent started has the profile ~meta~ too, and is no meta agent. Each counts as a rule's label in all that follows, and no summary picks either.
+- A built-in rule gives the label ~ama~ to every meta agent: an agent with the profile ~meta~, as "Start meta agent" starts it. Another gives the label ~worker~ to every agent that another agent started, which the page lists only while "Show sub-agents" is on. A worker that a meta agent started has the profile ~meta~ too, and is no meta agent. Each counts as a rule's label in all that follows, and no summary picks either.
 - ~folder~ matches when the agent's working directory is that folder or lies under it. A folder that starts with =~= counts from the home folder on any machine, as the page shows a working directory. =*= stands for any text within one folder name, so =~/projects/*/ama= matches =~/projects/ai/ama/src=.
 - ~workspace~ matches the whole name of the agent's workspace, without regard to case. =*= stands for any text, as in =infra*=.
 - The server computes a rule's labels and stores none of them. They follow the agent's folder, the workspace's name, and each change of =config.yaml= at once.
@@ -1637,7 +1637,7 @@ Rules:
 
 AI labels:
 - Each agent summary (see [[*AI summaries]]) also picks labels for its agent. Codex gets the list of labels to pick from, and the server keeps only labels of that list. So the AI makes no label.
-- The list holds every label that a listed agent carries, without the labels in =config.yaml='s ~labels.ai-exclude~, such as priority labels, without ~meta~ and ~worker~, and without the labels that Robert took off this agent. With an empty list, the prompt and the schema ask for no labels.
+- The list holds every label that a listed agent carries, without the labels in =config.yaml='s ~labels.ai-exclude~, such as priority labels, without ~ama~ and ~worker~, and without the labels that Robert took off this agent. With an empty list, the prompt and the schema ask for no labels.
 - ~labels.ai: false~ turns the AI labels off: the next summary of each agent picks none. Labels from earlier summaries stay until then.
 - The server stores the AI's labels with the summary, and each summary sets them anew. An outdated summary's labels still count. A summary of another conversation than the agent's counts as none, and so do its labels.
 - A row shows a label that only the AI gave with a dashed border, and the picker says "from the AI". ~GET /api/agents~ lists them as ~aiLabels~.

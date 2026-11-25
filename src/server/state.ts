@@ -26,7 +26,7 @@ import type {
 import type { Snippets } from "./snippets.ts";
 
 /** The labels that the store gives by what an agent's record says (Store.ruleLabels). */
-const OWN_LABELS = ["meta", "worker"];
+const OWN_LABELS = ["ama", "worker"];
 
 export type TargetStatus = "connecting" | "online" | "offline";
 
@@ -128,7 +128,7 @@ export interface AgentView {
   silenced: boolean;
   /** The agent's own labels, set by hand. Its workspace's labels come on top: labelsOf in view.ts. */
   labels: string[];
-  /** The labels that config.yaml's rules give the agent, and meta to a meta agent. Nobody removes them by hand. */
+  /** The labels that config.yaml's rules give the agent, and ama to a meta agent. Nobody removes them by hand. */
   ruleLabels: string[];
   /** The labels that the agent's summary gave it and that Robert did not take off. */
   aiLabels: string[];
@@ -926,7 +926,7 @@ export class Store {
   /**
    * The labels of config.yaml's rules, and the store's own (OWN_LABELS):
    * worker for an agent that another agent started, which the page lists
-   * only with the sub-agents, and meta for a meta agent, which "Start meta
+   * only with the sub-agents, and ama for a meta agent, which "Start meta
    * agent" starts with the profile meta (meta.ts).
    */
   private ruleLabels(targetId: string, record: RecordView): string[] {
@@ -940,7 +940,7 @@ export class Store {
     );
     // A worker that a meta agent started has its profile, and is none.
     if (record.runner.parent !== null) labels.push("worker");
-    else if (record.runner.profile === "meta") labels.push("meta");
+    else if (record.runner.profile === "meta") labels.push("ama");
     return [...new Set(labels)].sort();
   }
 
