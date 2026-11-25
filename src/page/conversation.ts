@@ -3175,7 +3175,18 @@ export function openConversation(
           !(await Promise.all(lines.map((at) => loadLine(at)))).every(Boolean)
         )
           return null;
-        shown = selectedEntries(key) ?? [];
+        // The load can move a line's entries into other blocks, so the text
+        // takes the full entries in place of the cut ones: the one of the
+        // same key, or all of a large line's.
+        const lineOf = (at: number) =>
+          [...entries.values()]
+            .filter((e) => e.at === at)
+            .sort((a, b) => a.n - b.n);
+        shown = shown
+          .flatMap((e) =>
+            e.kind === "large" ? lineOf(e.at) : [entries.get(keyOf(e)) ?? e],
+          )
+          .filter((entry) => entry.kind !== "context" || showContext);
       }
       const text = copyText(shown);
       if (!text) echo("The block has no text");
@@ -3193,9 +3204,11 @@ export function openConversation(
      * The list starts on the whole text, so RET copies it.
      */
     async function copyBlockPart(): Promise<void> {
-      const text = await selectedText();
+      // The selection can move while a clipped text loads.
+      const key = selectedItem()?.key;
+      const text = await selectedText(key);
       if (text === null) return;
-      const parts = (selectedEntries() ?? []).flatMap((entry) =>
+      const parts = (selectedEntries(key) ?? []).flatMap((entry) =>
         entry.kind === "prompt" || entry.kind === "reply"
           ? markdown.sections(entry.text)
           : [],
