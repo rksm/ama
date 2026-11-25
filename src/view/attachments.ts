@@ -50,9 +50,8 @@ export function isImage(url: string): boolean {
  * text never holds. A placeholder inside is quoted text, which names no
  * attachment of the draft.
  */
-const QUOTE = /^(`{3,})quote\n[\s\S]*?\n\1$/gm;
-/** The info string of a quote's fence, which QUOTE matches. */
 export const QUOTE_INFO = "quote";
+const QUOTE = new RegExp(`^(\`{3,})${QUOTE_INFO}\n[\\s\\S]*?\n\\1$`, "gm");
 
 /**
  * The text cut at its placeholders: the text before the first, the first,

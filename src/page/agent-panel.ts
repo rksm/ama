@@ -441,25 +441,26 @@ async function changeAttachments(
 
 /**
  * Puts text after the draft of the agent `key` (draftKey), as a stop, a
- * rewind, and a quote do,
- * also for an agent that no panel shows. While the prompt is open in
- * $EDITOR, the text waits for the editor's text. Every panel of the agent
- * but `from` takes the new draft (CHANGES_CHANNEL). Returns the new draft,
- * or undefined while the editor has it.
+ * rewind, and a quote do, also for an agent that no panel shows. While the
+ * prompt is open in $EDITOR, the text waits for the editor's text. Every
+ * panel of the agent but `from` takes the new draft (CHANGES_CHANNEL).
+ * Returns the new draft and whether the browser stored it, or undefined
+ * while the editor has it.
  */
 export function addToDraft(
   key: string,
   text: string,
   from = "page",
-): string | undefined {
+): { draft: string; stored: boolean } | undefined {
   const moved = editing.get(key);
   if (moved !== undefined) {
     editing.set(key, addText(moved, text));
     return undefined;
   }
-  const next = addText(loadDraft(key), text);
-  if (saveDraft(key, next)) tell({ from, part: "draft", key });
-  return next;
+  const draft = addText(loadDraft(key), text);
+  const stored = saveDraft(key, draft);
+  if (stored) tell({ from, part: "draft", key });
+  return { draft, stored };
 }
 
 export function agentUrl(machine: string, pane: string, action: string) {
@@ -1739,7 +1740,7 @@ export function createAgentPanel(options: {
   /** Puts text after an agent's draft (addToDraft), also when the panel shows another agent. */
   function putText(key: string, text: string): void {
     const next = addToDraft(key, text, self);
-    if (next !== undefined && agentKey() === key) editor.setValue(next);
+    if (next && agentKey() === key) editor.setValue(next.draft);
   }
 
   /**

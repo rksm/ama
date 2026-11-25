@@ -3365,8 +3365,12 @@ export function openConversation(
         if (!agent || signal.aborted) return;
         const key = draftKey(agent.machine, agent.id);
         if (key === own) return agentPanel.quote(text);
-        addToDraft(key, text);
-        echo(`Quoted into the prompt of ${agent.id}`);
+        // Without storage, no panel learns of the draft, which holds the quote.
+        if (addToDraft(key, text)?.stored === false)
+          lastingNotice(
+            `Could not quote into the prompt of ${agent.id}: the browser stores no draft`,
+          );
+        else echo(`Quoted into the prompt of ${agent.id}`);
       });
     }
 
@@ -4498,7 +4502,8 @@ export function openConversation(
       if (
         entries.get(`${at} 0`)?.kind === "large" &&
         going() &&
-        !(await loadLine(at))
+        !(await loadLine(at)) &&
+        going()
       )
         return;
       if (signal.aborted) return;
