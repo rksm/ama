@@ -1127,6 +1127,9 @@ export function createTextEditor(options: {
   };
 }
 
+/** The empty prompt box's text, unless the panel names another. */
+const PLACEHOLDER = "Prompt for this agent.";
+
 export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
@@ -1158,6 +1161,8 @@ export function createAgentPanel(options: {
   entries?: () => readonly Entry[];
   /** Shows the button for recommendReply() above Send. */
   recommendButton?: boolean;
+  /** The empty prompt box's text, by default "Prompt for this agent." */
+  placeholder?: string;
   /**
    * Asks side questions: /btw in the prompt box, and the side chat's box
    * above it, whose open chat the box asks (side.ts).
@@ -1310,7 +1315,7 @@ export function createAgentPanel(options: {
   const text = createTextEditor({
     parent: part("div.prompt-editor"),
     label: "Prompt",
-    placeholder: "Prompt for this agent.",
+    placeholder: options.placeholder ?? PLACEHOLDER,
     padding: paddingFor(false),
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
@@ -1348,7 +1353,7 @@ export function createAgentPanel(options: {
     const side = agent !== null && sideOpen(agentKey());
     const placeholder = side
       ? "Side question about the conversation, not kept in it. C-c b sets it aside."
-      : "Prompt for this agent.";
+      : (options.placeholder ?? PLACEHOLDER);
     promptBox.placeholder = placeholder;
     const shown = node.querySelector(".overtype-placeholder");
     if (shown) shown.textContent = placeholder;

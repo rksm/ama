@@ -210,8 +210,9 @@ export const EVERYWHERE = {
 } as const satisfies Section;
 
 /**
- * The frame's window commands, as in Emacs (WINDOWS.org, "Keys"). The frame
- * runs them (frame.ts), on every page and also in text fields.
+ * The frame's window commands, as in Emacs (WINDOWS.org, "Keys"), and those
+ * of Clippy's box (CLIPPY.org). The frame runs them (frame.ts), on every page
+ * and also in text fields.
  */
 export const WINDOWS = {
   title: "Windows",
@@ -294,6 +295,23 @@ export const WINDOWS = {
       label:
         "Kill the buffer: each window that shows it shows its previous one",
       keys: ["C-x k"],
+    },
+    // Clippy's box is a window of the frame too (src/page/clippy.ts).
+    {
+      name: "clippy",
+      label: "Open Clippy, start it first if it does not run, or minimize it",
+      keys: ["C-c c"],
+    },
+    {
+      name: "clippy-close",
+      label: "Close Clippy: its agent ends, and its box and pill go",
+      keys: [],
+    },
+    {
+      name: "clippy-promote",
+      label:
+        "Promote Clippy to an ordinary agent with a name: it runs on in the overview",
+      keys: [],
     },
   ],
 } as const satisfies Section;

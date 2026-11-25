@@ -1157,6 +1157,40 @@
     /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
     font-style: inherit !important;
   }
+  /*
+   * Clippy's box (clippy.ts): the mode line is the box's bar, with minimize
+   * and close at its end, and a drag of its free room moves the box. The box
+   * has no way back, folder, summary, or keys' hints, and the name stands
+   * without its workspace and labels.
+   */
+  :scope:not(.box) .box-only,
+  :scope.box
+    :is(
+      #back,
+      #commands,
+      #folder,
+      #subagents-button,
+      #workspace,
+      #labels,
+      .header-line
+    ),
+  :scope.box #dock .hints {
+    display: none;
+  }
+  /* The box's status shows Clippy's state and sets nothing, but stays in the bar. */
+  :scope.box .page-head #status:disabled {
+    order: 0;
+    flex-basis: auto;
+    border-top: 0;
+    border-left: 1px solid var(--ml-sep);
+  }
+  :scope.box .page-head > .mode-line {
+    cursor: grab;
+  }
+  :scope.box .box-only {
+    min-width: 30px;
+    justify-content: center;
+  }
 }
 
 @keyframes pulse {

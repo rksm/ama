@@ -156,6 +156,13 @@ import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
 import { timerMs } from "./timers.ts";
 
+// In Clippy's box, the address has the argument ?box (clippy.ts), and the
+// view is compact: its mode line is the box's bar, with minimize and close,
+// and the way back, the folder, the summary, and the keys' hints go
+// (conversation.css). The model and the context stay in the bar, also in a
+// narrow box, and the tab's title follows the layout's window. The buffer
+// starts with its tool calls folded.
+//
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
 // page with the next live reload.
@@ -182,6 +189,9 @@ const MARKUP = `
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
       <button type="button" class="segment folder" id="folder" hidden><span class="path clip" id="folder-path"></span><span class="path" id="folder-short"></span></button>
+      <!-- In Clippy's box only (clippy.ts): the mode line is the box's bar. -->
+      <button type="button" class="segment box-only" data-command="clippy" title="Minimize Clippy (C-c c)" aria-label="Minimize Clippy">–</button>
+      <button type="button" class="segment box-only" data-command="clippy-close" title="Close Clippy: its agent ends" aria-label="Close Clippy">✕</button>
     </div>
   </nav>
   <!-- The header line: the summary, with its time in the gutter, which refreshes it. t s hides it. -->
@@ -839,15 +849,15 @@ export function openConversation(
     update();
   }
 
-  /** Whether tool calls and runs of them show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. */
-  let showTools = savedShowTools();
+  /** Whether tool calls and runs of them show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. Clippy's box starts without them. */
+  let showTools = !address.searchParams.has("box") && savedShowTools();
   function toggleTools(): void {
     showTools = !showTools;
     update();
   }
 
-  /** Whether thinking shows (see render): t T and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. */
-  let showThinking = savedShowThinking();
+  /** Whether thinking shows (see render): t T and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. Clippy's box starts without it. */
+  let showThinking = !address.searchParams.has("box") && savedShowThinking();
   function toggleThinking(): void {
     showThinking = !showThinking;
     update();
@@ -1255,6 +1265,9 @@ export function openConversation(
     start: ViewStart,
   ): ViewHandle {
     root.classList.add("conversation");
+    /** Whether the view is Clippy's box (see the markup's comment). */
+    const boxed = start.address.searchParams.has("box");
+    root.classList.toggle("box", boxed);
     root.innerHTML = MARKUP;
     bindReferences(root);
     // A reload or a copied link would count as a start again.
@@ -1307,7 +1320,7 @@ export function openConversation(
           line.classList.toggle(`fit-${step}`, i < count);
       };
       const fits = () =>
-        view.offsetWidth <= 480 ||
+        (!boxed && view.offsetWidth <= 480) ||
         (facts.offsetTop === where.offsetTop &&
           where.scrollWidth <= where.clientWidth + 1);
       line.classList.remove("two-lines");
@@ -1355,7 +1368,8 @@ export function openConversation(
       if (closedId !== null && !closedEntry) return;
       const shown = shownAgent();
       const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
-      if (!signal.aborted && inActiveWindow(root)) showTitle(headerTitle());
+      if (!signal.aborted && !boxed && inActiveWindow(root))
+        showTitle(headerTitle());
       // The mode line may shorten these (.clip), so their titles say them in full.
       const workspace = shown.workspace ? `${shown.workspace} /` : "";
       const labels = shown.labels.length ? `:${shown.labels.join(":")}:` : "";
@@ -1373,15 +1387,30 @@ export function openConversation(
       );
 
       const status = byId<HTMLButtonElement>("status");
-      status.disabled = !agent;
-      status.title = shown.status.title;
+      // Clippy gets no summary, so its box shows only its state, and sets no status.
+      status.disabled = !agent || boxed;
+      status.title = boxed ? "Clippy's state" : shown.status.title;
       status.replaceChildren(
-        el("span", `square ${shown.status.kind}`),
-        el("span", "word", shown.status.word),
-        ...(shown.status.detail
-          ? [el("span", "muted agent-state", shown.status.detail)]
-          : []),
-        ...(agent ? [el("span", "drop", "▾")] : []),
+        ...(boxed && agent
+          ? [
+              el(
+                "span",
+                `square ${agent.record.status === "idle" ? "s-unsummarized" : `s-${agent.record.status}`}`,
+              ),
+              el(
+                "span",
+                "word",
+                stateLabel(agent.record.status, agent.record.unread),
+              ),
+            ]
+          : [
+              el("span", `square ${shown.status.kind}`),
+              el("span", "word", shown.status.word),
+              ...(shown.status.detail
+                ? [el("span", "muted agent-state", shown.status.detail)]
+                : []),
+              ...(agent ? [el("span", "drop", "▾")] : []),
+            ]),
       );
 
       const model = byId<HTMLButtonElement>("model");
@@ -2610,6 +2639,7 @@ export function openConversation(
       completion: savedCompletion,
       entries: loaded,
       recommendButton: true,
+      ...(boxed && { placeholder: "Ask Clippy. It sees your windows." }),
       side: true,
       forkSide: () => forkAgent(),
       resume: (machine, pane, program) =>
@@ -2637,7 +2667,7 @@ export function openConversation(
     function placeFacts(): void {
       const facts = [byId("model"), byId("context"), byId("subagents-button")];
       const line = byId("dock-line");
-      const below = view.offsetWidth <= 480 && !byId("dock").hidden;
+      const below = !boxed && view.offsetWidth <= 480 && !byId("dock").hidden;
       // A move takes the focus from a segment, so they move only when their place changes.
       if (below === line.contains(facts[0] ?? null)) return;
       if (below) line.append(...facts);

@@ -169,6 +169,128 @@ html {
     height: 100%;
   }
 }
+/* Clippy's box (clippy.ts): a window over the layout, at its place from the
+   bottom right corner, which clippy.ts sets. Its left and top edges and the
+   corner between them resize it. On a narrow screen, the open box takes the
+   screen, as the active window does. */
+.window.clippy-box {
+  left: auto;
+  top: auto;
+  right: var(--box-right);
+  bottom: var(--box-bottom);
+  width: var(--box-width);
+  height: var(--box-height);
+  z-index: 5;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow:
+    0 14px 44px light-dark(rgb(20 32 46 / 0.28), rgb(0 0 0 / 0.6)),
+    0 2px 6px light-dark(rgb(20 32 46 / 0.12), rgb(0 0 0 / 0.4));
+}
+.clippy-box > .box-content {
+  height: 100%;
+}
+.box-edge {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+.box-edge.left {
+  left: 0;
+  top: 12px;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.box-edge.top {
+  top: 0;
+  left: 12px;
+  right: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.box-edge.corner {
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+@media (max-width: 700px) {
+  .window.clippy-box {
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  .box-edge {
+    display: none;
+  }
+}
+/* The minimized box: Clippy's state in a pill over the windows, which a
+   drag moves and a click opens (clippy.ts). */
+.clippy-pill {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  align-items: stretch;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 17px;
+  overflow: hidden;
+  background: var(--ml);
+  color: var(--ml-text);
+  font: 14px / 32px var(--mono);
+  box-shadow: 0 8px 24px light-dark(rgb(20 32 46 / 0.25), rgb(0 0 0 / 0.55));
+  cursor: pointer;
+  touch-action: none;
+}
+.clippy-pill[hidden] {
+  display: none;
+}
+.clippy-pill > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+}
+.clippy-pill > span + span {
+  border-left: 1px solid var(--ml-sep);
+}
+.clippy-pill svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.clippy-pill .pill-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 7px;
+  display: inline-block;
+  background: var(--dim);
+}
+.clippy-pill .pill-state.working::before {
+  background: var(--working);
+}
+.clippy-pill .pill-state.blocked::before {
+  background: var(--blocked);
+}
+.clippy-pill .pill-state:is(.blocked, .unread) {
+  font-weight: 700;
+}
+.clippy-pill .pill-state.unread::before {
+  background: var(--selected-bar);
+}
 /* A divider between two windows, which a drag moves (frame.ts). Its line
    is 1 px, and the drag takes 3 px more on either side of it. It stays
    under the frame's own overlays, such as the echo area. */

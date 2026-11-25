@@ -156,12 +156,15 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const STREAM_HEADERS = { "Content-Type": "text/event-stream", ...NO_STORE };
 
 /**
- * Ends each live stream that ends on purpose. The browser then waits 5 s
+ * Ends each live stream that ends on purpose. The browser then waits 2 s
  * before it connects again, so a page that waits for a transcript reads at
- * most every 5 s. A stream starts with the short retry of every page stream
- * (page-streams.ts), so a page comes back right after a restart.
+ * most every 2 s. That is less than the 3 s after which a page says that
+ * its stream is down (src/page/stream.ts), so a new agent's page, such as
+ * Clippy's box, does not say "reconnecting…" until its first prompt. A
+ * stream starts with the short retry of every page stream (page-streams.ts),
+ * so a page comes back right after a restart.
  */
-const RETRY_LATER = "retry: 5000\n";
+const RETRY_LATER = "retry: 2000\n";
 
 /**
  * The event ID that names no place: the reconnect gets a fresh page. An

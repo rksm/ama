@@ -417,7 +417,8 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, ["C-c"], "C-c", PANEL)).toMatchObject({
       command: "send",
     });
-    // C-c in the list starts C-c C-k, which stops in the panel too, and C-c f.
+    // C-c in the list starts C-c C-k, which stops in the panel too, C-c f,
+    // and C-c c, which opens Clippy everywhere.
     expect(lookup(OVERVIEW, [], "C-c", LIST)).toEqual({
       type: "prefix",
       next: [
@@ -426,6 +427,11 @@ describe("lookup", () => {
           key: "f",
           label:
             "Fork the agent into a new agent of its workspace, with the open side question, if any",
+        },
+        {
+          key: "c",
+          label:
+            "Open Clippy, start it first if it does not run, or minimize it",
         },
       ],
     });

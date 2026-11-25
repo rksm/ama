@@ -201,27 +201,27 @@ How the work runs:
 - A meta agent works in its worktree and applies each step on its own after its checks, as the skill ~live~ says. UI steps apply only after Robert's word on their screenshots.
 - =AGENTS.md='s ground rules hold: test servers and browser checks run on fake agents, with a session, a state folder, a config, and a port of their own. Clippy's own rules come from its skill: the ground rules bind the agents that work on this repo, not Clippy.
 
-** TODO 1: Clippy, the agent [0/6]
+** DONE 1: Clippy, the agent [6/6]
 - Needs: nothing
-- Who:
-- Result:
-- [ ] ~POST /api/clippy~ in =src/server/clippy.ts=: the workspace ~clippy~, the folder in the state folder with =AGENTS.md= and =CLAUDE.md=, the profile of ~clippy-profile~, and the mark in the saved state. A second start finds the running Clippy, and one start runs at a time.
-- [ ] ~POST /api/clippy/promote~ drops the mark.
-- [ ] ~clippy-profile~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file".
-- [ ] The skill ~clippy~, first version, and ~ama skill clippy~.
-- [ ] ~State.clippy~ and the change ~clippy~. =view.ts=, =auto.ts=, and =buffer-menu.ts= leave Clippy out. ~/api/state~ keeps it.
-- [ ] Unit tests of the view and of the start, and ~just smoke~ with a fake Clippy.
+- Who: meta agent ama-noble-lynx-as39n, 2026-11-25
+- Result: afb2389. The server keeps Clippy's mark in =summaries.json=, so the ID can be anything: ~agentId("Clippy")~. Promote only drops the mark. ~just check~, the unit tests next to the changes, the whole ~just test~ (969), and the new smoke check passed.
+- [X] ~POST /api/clippy~ in =src/server/clippy.ts=: the workspace ~clippy~, the folder in the state folder with =AGENTS.md= and =CLAUDE.md=, the profile of ~clippy-profile~, and the mark in the saved state. A second start finds the running Clippy, and one start runs at a time.
+- [X] ~POST /api/clippy/promote~ drops the mark.
+- [X] ~clippy-profile~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file".
+- [X] The skill ~clippy~, first version, and ~ama skill clippy~.
+- [X] ~State.clippy~ and the change ~clippy~. =view.ts=, =auto.ts=, and =buffer-menu.ts= leave Clippy out. ~/api/state~ keeps it.
+- [X] Unit tests of the view and of the start, and ~just smoke~ with a fake Clippy.
 
-** TODO 2: The box [0/7]
+** DOING 2: The box [6/7]
 - Needs: 1
-- Who:
-- Result:
-- [ ] The floating window ~clippy~ in =frame.ts=: open, minimized, and gone. Its state per tab in =sessionStorage=, its place and size per browser in =localStorage=, and its view in the reload snapshot.
-- [ ] The compact view of the conversation page: its mode line as the bar, with minimize and close. No header line, key hints, back arrow, or folder. Tool calls start folded.
-- [ ] Move by the bar, resize by the left and top edges, within the limits.
-- [ ] Keys and focus: the box as the active window, the way back to the layout, window commands on the layout, links into the layout's window, the address bar and the history unchanged.
-- [ ] The commands ~clippy~, ~clippy-close~, and ~clippy-promote~, in =keys.ts= and =config.yaml=, and the start of a new Clippy.
-- [ ] The pill with Clippy's state, which a drag moves, and the phone's full screen.
+- Who: meta agent ama-noble-lynx-as39n, 2026-11-25
+- Result: The box's view runs the conversation page with ~?box~, its mode line as the bar. The frame keeps the layout's active window, and ~boxActive~ says when the box has the keys. A new agent's live stream ended with a retry of 5 s, above the page's 3 s, so every new agent's page said "reconnecting…" until its first prompt: the retry is 2 s now. =test/keys-clippy.ts= passes (6 checks).
+- [X] The floating window ~clippy~ in =frame.ts=: open, minimized, and gone. Its state per tab in =sessionStorage=, its place and size per browser in =localStorage=, and its view in the reload snapshot.
+- [X] The compact view of the conversation page: its mode line as the bar, with minimize and close. No header line, key hints, back arrow, or folder. Tool calls start folded.
+- [X] Move by the bar, resize by the left and top edges, within the limits.
+- [X] Keys and focus: the box as the active window, the way back to the layout, window commands on the layout, links into the layout's window, the address bar and the history unchanged.
+- [X] The commands ~clippy~, ~clippy-close~, and ~clippy-promote~, in =keys.ts= and =config.yaml=, and the start of a new Clippy.
+- [X] The pill with Clippy's state, which a drag moves, and the phone's full screen.
 - [ ] =test/keys-clippy.ts= in ~just keys~: open, minimize, close, promote, move the box and the pill, resize, a reload, a send, the model menu, and a question. =test/keys-widths.ts= with the box open.
 
 ** TODO 3: The view block [0/4]
