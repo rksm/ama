@@ -25,6 +25,16 @@ import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 /** The app's skills by name, each as its SKILL.md. `ama skill NAME` prints one. */
 export const SKILLS: Record<string, string> = { spawn, show, live, clippy };
 
+/**
+ * What every agent's harness gets on top of its own system prompt, since an
+ * agent needs it without a skill that it would have to pick: how it links
+ * another agent of ama (src/page/agent-links.ts). Claude Code appends it to
+ * its system prompt, Codex takes it as developer instructions, and Pi with
+ * --append-system-prompt. A harness reads it at its start, so a running
+ * agent gets a change with its next Restart.
+ */
+export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent that \`ama agents\` lists, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). A name that \`ama agents\` prints with its machine stays whole, as in [the reviewer](ama:storm:quiet-otter-k7m2x). A click on the link shows that agent's conversation.`;
+
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
 const PLUGIN = "ama";
 

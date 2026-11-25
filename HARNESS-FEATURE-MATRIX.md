@@ -43,6 +43,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | A sub-agent names its parent               | yes     | not checked | not checked | `AMA_AGENT` in the harness's environment, `--parent` of `ama agent start` |
 | The app's skill `spawn`                    | yes     | yes         | yes     | `src/runner/skills.ts`; Claude: a plugin, `ama:spawn`; Codex: `skills/extraRoots/set`, `ama:spawn`; Pi: `--skill`, `skill:spawn` |
 | The app's skill `show`                     | yes     | yes         | yes     | as `spawn`: `ama:show`, `ama:show`, `skill:show`                         |
+| The app's instructions on top of the system prompt | yes | yes     | yes     | `INSTRUCTIONS` in `src/runner/skills.ts`; Claude: the preset's `append`; Codex: `developerInstructions` of `thread/start`, `thread/resume`, and `thread/fork`; Pi: `--append-system-prompt` |
 | Fork into a new agent                      | yes     | yes         | yes     | Claude's `forkSession`, Codex's `thread/fork`, Pi's `--fork`             |
 | Prompt with text                           | yes     | yes         | yes     | Claude's `send`, Codex's `turn/start`, `sendPrompt` in `pi.ts`           |
 | Images in a prompt                         | yes     | yes         | yes     | image blocks; a `localImage` item per image; `readImage` in `pi.ts`      |
@@ -150,9 +151,11 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Model and effort                               | yes    | yes   | yes | `FORMATS` in `src/conversation/model.ts`, the record             |
 | A closed agent's conversation, read-only       | yes    | yes   | yes | `/closed/<id>`, `src/server/closed.ts`                           |
 | Artifacts: pages and pictures of `ama show`    | yes    | yes   | yes | the marker in a shell result: `artifactsIn` in `src/shared/artifacts.ts`, `blocks.ts` |
+| Agent links in replies                         | yes    | yes   | yes | the app's instructions; `src/page/agent-links.ts`, `markdown.ts` |
 
 - The reply while the harness writes it: the runner streams the text of the running message, and the page shows it until a reply entry of the same message arrives (`BRIEF.org`, "The streamed reply"). A Claude agent streams only once it started with `--include-partial-messages`, which a start, a resume, a Restart, a rewind, and a switch with this code give it. A Codex thread from before 0.147 names no item, so it streams nothing, and neither does an async question.
 - Artifacts: each harness found the skill `show` and ran `ama show` in a live run on 2026-11-25, with Claude Code 2.1.331, Codex 0.171.0, and Pi 1.6.0. Claude Code ran the skill through its Skill tool, and Codex and Pi read its file. The marker comes back in Claude's Bash result, Codex's `CommandExecution`, and Pi's bash result, which the parsers already read, so no parser changed (`BRIEF.org`, "Artifacts").
+- Agent links: with the app's instructions, Claude Code 2.1.331, Codex 0.171.0, and Pi 1.6.0 each linked an agent that their prompt named as `[name](ama:ID)`, unasked, in a live run on 2026-11-25, and `just live-harnesses` passed with the instructions in place (`BRIEF.org`, "Agent links").
 - Rewinds: the page folds what a rewind dropped, "Rewound · 1 prompt, 1 reply". For Claude, the transcript records a rewind only with the next prompt, so until then the page keeps its own fold.
 - The "sent" marks: a prompt that the page sent shows below the entries until the transcript records it. The comparison leaves out the attachments' paths, also those in a runner agent's `files/` folder, and a prompt that leaves the queue for the box loses its mark (`src/page/sent.ts`).
 

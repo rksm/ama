@@ -16,7 +16,7 @@ import type {
 } from "./adapter.ts";
 import { formQuestions } from "./mcp-form.ts";
 import type { ToolCall } from "./record.ts";
-import { skillsDir } from "./skills.ts";
+import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
 /**
  * The permission modes of a Codex agent: Codex's own three presets, and its
@@ -729,8 +729,13 @@ export async function startCodex(
             cwd,
             model: model ?? undefined,
             excludeTurns: true,
+            developerInstructions: INSTRUCTIONS,
           })
-        : await request("thread/start", { cwd, model: model ?? undefined });
+        : await request("thread/start", {
+            cwd,
+            model: model ?? undefined,
+            developerInstructions: INSTRUCTIONS,
+          });
     threadId = opened.thread.id;
     own = {
       model: opened.model,
