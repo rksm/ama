@@ -192,6 +192,7 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x →" (next-buffer)',
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
       '"C-x" (refresh) starts "C-x i" (insert-conversation)',
+      '"C-x" (refresh) starts "C-x C-f" (complete-file)',
       '"C-x" (refresh) starts "C-x h" (select-all)',
       '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
     ]);
@@ -368,6 +369,10 @@ describe("lookup", () => {
         { key: "n w", label: "Widen: all machines and workspaces, no search" },
         { key: "i", label: "Insert conversation references into the prompt" },
         // The text fields' C-x keys are global too, and do nothing here.
+        {
+          key: "C-f",
+          label: "List the agent's files and put in the picked path",
+        },
         { key: "h", label: "Select all text" },
         {
           key: "C-x",

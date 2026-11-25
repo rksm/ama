@@ -1,8 +1,10 @@
 // The completion in the prompt box (BRIEF.org, "Agent actions"). A word at
 // the start of the prompt or after a space shows a list above the box: a "/",
-// or a "$" for Codex's skills, the agent's matching commands, and an "@" the
-// matching files and folders in the agent's working directory, as Claude
-// Code's own "@" does. complete-word shows the same list for any word, as
+// or a "$" for Codex's skills, the agent's matching commands. complete-file
+// shows the same list of the files and folders in the agent's working
+// directory that match the path at the cursor, and a pick puts in the path,
+// with an "@" in front where the typed path has one, for Claude Code's
+// mention of the file. complete-word shows the list for any word, as
 // Emacs's company does: the words of the conversation's newest prompts and
 // replies and of the draft that fit the word at the cursor, and after an
 // open backtick the symbols, the texts of their inline code. The other
@@ -18,11 +20,10 @@
 // The server asks the agent's program for its commands (programs.ts), which
 // can take a few seconds, so they load once the box has the focus, and stay.
 // The agent adds and deletes files as it works, so the files load each time
-// the list opens on an "@" (files.ts). An "@" word that starts with "/",
-// "~/", or an environment variable, such as "@/et" or "@$HOME/pr", lists
-// what its folder holds, here "/" or "$HOME/", and loads again for each
-// folder that the word names. "@$" lists the variables that name files and
-// folders.
+// complete-file opens the list (files.ts). A path that starts with "/",
+// "~/", or an environment variable, such as "/et" or "$HOME/pr", lists what
+// its folder holds, here "/" or "$HOME/", and loads again for each folder
+// that the path names. "$" lists the variables that name files and folders.
 //
 // The Start dialog's folder field shows the same list of the folders under
 // the home folder (completeFolders).
@@ -30,7 +31,7 @@
 import type { Entry as ConversationEntry } from "../conversation/entries.ts";
 import type { SnippetFields } from "./snippets.ts";
 
-/** An entry of the list, such as "/compact", "@src/main.ts", or a word. */
+/** An entry of the list, such as "/compact", "src/main.ts", or a word. */
 export interface Entry {
   name: string;
   description: string;
@@ -93,26 +94,29 @@ export const DEFAULT_COMPLETION: CompletionSettings = {
 /** The most entries that the list shows. More letters find the others. */
 const MAX_SHOWN = 200;
 
-/**
- * The word to complete around the cursor: "/…", "$…", or "@…", at the start
- * of the prompt or after a space. An "@" may also follow a backtick, as in
- * "`@src", and then the word ends before the next backtick.
- */
+/** The command to complete around the cursor: "/…" or "$…", at the start of the prompt or after a space. */
 export function completionWord(
   text: string,
   cursor: number,
 ): { start: number; end: number; word: string } | null {
-  const before = text.slice(0, cursor);
-  const found = /(?:^|\s)(`@[^\s`]*|[/$@]\S*)$/.exec(before)?.[1];
-  if (found === undefined) return null;
-  const quoted = found.startsWith("`");
-  const word = quoted ? found.slice(1) : found;
-  const rest = (quoted ? /^[^\s`]*/ : /^\S*/).exec(text.slice(cursor))?.[0];
-  return {
-    start: cursor - word.length,
-    end: cursor + (rest ?? "").length,
-    word,
-  };
+  const word = /(?:^|\s)([/$]\S*)$/.exec(text.slice(0, cursor))?.[1];
+  if (word === undefined) return null;
+  const rest = /^\S*/.exec(text.slice(cursor))?.[0] ?? "";
+  return { start: cursor - word.length, end: cursor + rest.length, word };
+}
+
+/**
+ * The path to complete around the cursor (complete-file): the text up to a
+ * space or a backtick on either side, such as "src/ma", "@~/pro", or "" after
+ * a space.
+ */
+export function pathAt(
+  text: string,
+  cursor: number,
+): { start: number; end: number; word: string } {
+  const word = /[^\s`]*$/.exec(text.slice(0, cursor))?.[0] ?? "";
+  const rest = /^[^\s`]*/.exec(text.slice(cursor))?.[0] ?? "";
+  return { start: cursor - word.length, end: cursor + rest.length, word };
 }
 
 /**
@@ -219,7 +223,7 @@ export function recentMessages(
  * with what the folder holds. A word goes in as listed, with a capital first
  * letter where Robert typed one, as at the start of a sentence. A symbol gets
  * its closing backtick, unless `next`, the character after the word, is one,
- * and so does a file `quoted` in a backtick, as "`@src/main.ts`". A snippet
+ * and so does a file `quoted` in a backtick, as "`src/main.ts`". A snippet
  * field's value goes in as listed.
  */
 export function pickText(
@@ -245,18 +249,19 @@ export function pickText(
 }
 
 /**
- * A file's entry: "@" and its path, which Claude Code reads as the file. A
- * path with a space goes in quotes, which Claude Code reads too.
+ * A file's entry: its path. A path with a space goes in quotes, which Claude
+ * Code reads too, after an "@".
  */
 export function fileEntry(path: string): Entry {
-  return { name: /\s/.test(path) ? `@"${path}"` : `@${path}`, description: "" };
+  return { name: /\s/.test(path) ? `"${path}"` : path, description: "" };
 }
 
 /**
  * The entries that start with a sigil, such as "/", and match the typed
  * letters after it, fuzzily: their names hold the letters in order, in any
  * case, such as "/delcl" for "/delegate-to-claude" and "@srvfil" for
- * "@src/server/files.ts". Words have no sigil. The best come first: those
+ * "@src/server/files.ts". Words have no sigil, and files have one only when
+ * the typed path starts with "@". The best come first: those
  * whose last part holds the letters, as a file's own name does, before those
  * whose folders do, then by rank, then those in fewer folders. A folder that
  * the word already names gives way to what it holds.
@@ -323,6 +328,8 @@ export interface Completion {
   update(): void;
   /** Lists the words or the symbols that fit the word at the cursor (complete-word). */
   listWords(): void;
+  /** Lists the files that fit the path at the cursor (complete-file). */
+  listFiles(): void;
 }
 
 /** Entries that load from the server, once they arrived, or why they did not. */
@@ -390,10 +397,11 @@ export function createCompletion(options: {
   let shown: Entry[] = [];
   let selected = 0;
   /**
-   * Where the word starts that complete-word opened the list on, or null.
-   * The list stays while the cursor is in that word.
+   * The list that complete-word or complete-file opened, with where the word
+   * starts that it opened on, or null. The list stays while the cursor is in
+   * that word.
    */
-  let wordsFrom: number | null = null;
+  let opened: { list: "words" | "files"; start: number } | null = null;
   const ownUses = usesOf(options.messages);
   const otherUses = usesOf(options.others);
 
@@ -425,7 +433,7 @@ export function createCompletion(options: {
   function close(): void {
     node.hidden = true;
     shown = [];
-    wordsFrom = null;
+    opened = null;
     forget(files);
   }
 
@@ -448,12 +456,15 @@ export function createCompletion(options: {
       return { start: choice.start, end: choice.end, word, source: "choices" };
     }
     if (cursor !== box.selectionEnd) return null;
+    if (opened?.list === "files") {
+      const path = pathAt(box.value, cursor);
+      return path.start === opened.start ? { ...path, source: "files" } : null;
+    }
     const found = completionWord(box.value, cursor);
-    if (found)
-      return { ...found, source: found.word[0] === "@" ? "files" : "commands" };
-    if (wordsFrom === null) return null;
+    if (found) return { ...found, source: "commands" };
+    if (opened === null) return null;
     const word = wordAt(box.value, cursor);
-    if (word.start !== wordsFrom) return null;
+    if (word.start !== opened.start) return null;
     return {
       start: word.start,
       end: word.end,
@@ -475,10 +486,13 @@ export function createCompletion(options: {
     let first = 0;
     if (spot.source === "commands" || spot.source === "files") {
       const from = spot.source === "files" ? files : commands;
+      let sigil = spot.word.slice(0, 1);
       if (from === files) {
-        // A word such as "@/et", "@~/pr", or "@$HOME/pr" lists its folder,
-        // and "@$HO" the variables, as the folder "$".
-        const path = spot.word.slice(1);
+        // A typed "@" stays in front of each file, for Claude Code.
+        sigil = spot.word.startsWith("@") ? "@" : "";
+        // A path such as "/et", "~/pr", or "$HOME/pr" lists its folder, and
+        // "$HO" the variables, as the folder "$".
+        const path = spot.word.slice(sigil.length);
         const folder = /^(?:\/|~\/|\$)/.test(path)
           ? path.slice(0, path.lastIndexOf("/") + 1) || "$"
           : "";
@@ -486,8 +500,12 @@ export function createCompletion(options: {
         filesFolder = folder;
       }
       fetchEntries(from);
-      all = from.entries
-        ? matching(from.entries, spot.word.slice(0, 1), spot.word.slice(1))
+      const entries =
+        from === files
+          ? from.entries?.map((e) => ({ ...e, name: sigil + e.name }))
+          : from.entries;
+      all = entries
+        ? matching(entries, sigil, spot.word.slice(sigil.length))
         : [];
       // Until the entries arrive, the list says why it is empty.
       const waiting = !from.entries && (from.loading || from.failure);
@@ -546,11 +564,12 @@ export function createCompletion(options: {
       return;
     }
     const next = box.value[spot.end];
-    // A file's "@" may follow a backtick (completionWord).
+    // A path may follow a backtick (pathAt).
     const quoted = box.value[spot.start - 1] === "`";
     const text = pickText(spot.source, spot.word, entry.name, next, quoted);
-    // The list of words closes after a pick, though the word goes on.
-    wordsFrom = null;
+    // The list of words closes after a pick, though the word goes on. The
+    // list of files goes on after a folder, and a file's space ends its path.
+    if (opened?.list === "words") opened = null;
     box.setSelectionRange(spot.start, spot.end);
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on, and that updates the list.
@@ -616,8 +635,19 @@ export function createCompletion(options: {
     },
     listWords() {
       if (document.activeElement !== box) return;
-      // On a command's or a file's word, update shows that list again.
-      wordsFrom = wordAt(box.value, box.selectionStart).start;
+      // On a command's word, update shows that list again.
+      opened = {
+        list: "words",
+        start: wordAt(box.value, box.selectionStart).start,
+      };
+      update();
+    },
+    listFiles() {
+      if (document.activeElement !== box) return;
+      opened = {
+        list: "files",
+        start: pathAt(box.value, box.selectionStart).start,
+      };
       update();
     },
   };
@@ -632,9 +662,9 @@ interface Folders {
 /**
  * Adds the completion of folders to the Start dialog's folder field: once
  * Robert types, a list under the field shows the folders under the home
- * folder that the field's text matches, fuzzily, as "@" matches files. A
- * typed path in the home folder matches as "~/…", and one outside it gets
- * no list. The server lists 5 levels of folders, without hidden ones, and
+ * folder that the field's text matches, fuzzily, as complete-file matches
+ * files. A typed path in the home folder matches as "~/…", and one outside
+ * it gets no list. The server lists 5 levels of folders, without hidden ones, and
  * without node_modules and target. The list keeps the keys of
  * the prompt box's list. TAB puts the folder in the field, and the list
  * goes on with what it holds. RET puts it in and closes the list, so Robert

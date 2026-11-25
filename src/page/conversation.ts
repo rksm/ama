@@ -4162,6 +4162,8 @@ export function openConversation(
       "take-out-queued": () => agentPanel.takeOutQueued(),
       "complete-word": () =>
         (focusedEditor()?.text ?? agentPanel).completeWord(),
+      "complete-file": () =>
+        (focusedEditor()?.text ?? agentPanel).completeFile(),
       ...(Object.fromEntries(
         COPILOT.map(({ name }) => [
           name,

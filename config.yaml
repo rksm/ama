@@ -454,6 +454,7 @@ keys:
     immediate-send-on: []
     immediate-send-off: []
     complete-word: [C-M-i, M-/]
+    complete-file: [C-x C-f]
     copilot-accept-completion: [→]
     copilot-accept-completion-by-word: [C-M-→]
     copilot-accept-completion-by-line: [C-c q l]

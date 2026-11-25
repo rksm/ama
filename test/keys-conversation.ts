@@ -1629,7 +1629,7 @@ test("a slash at the start of the prompt or after a space lists the agent's comm
   );
 });
 
-test("an @ lists the files and folders in the agent's folder, and a folder goes on with what it holds", async () => {
+test("C-x C-f lists the files and folders in the agent's folder, and a folder goes on with what it holds", async () => {
   // A git repository of the test's own, so git lists the files in its order.
   const folder = join(session.dir, "files");
   mkdirSync(join(folder, "src", "page"), { recursive: true });
@@ -1659,56 +1659,67 @@ test("an @ lists the files and folders in the agent's folder, and a folder goes 
       `the list ${expected.join(", ")}`,
     );
 
-  // A file's own name comes first, and then the one in fewer folders.
+  // An "@" no longer opens the list.
   await type("see @main");
+  await Bun.sleep(300);
+  expect(await shown()).toBe(false);
+  // C-x C-f lists the files that fit the path at the cursor: a file's own
+  // name first, and then the one in fewer folders. A typed "@" stays.
+  await press("C-x C-f");
   await listed(["@src/main.ts", "@src/page/main.ts"]);
   await press("TAB");
   expect(await prompt()).toBe("see @src/main.ts ");
   expect(await shown()).toBe(false);
-  // A folder goes in without a space, and the list shows what it holds.
-  await type("@pa");
-  await listed(["@src/page/", "@src/page/main.ts"]);
+  // Without an "@", a pick puts in the bare path. A folder goes in without
+  // a space, and the list shows what it holds.
+  await type("pa");
+  await press("C-x C-f");
+  await listed(["src/page/", "src/page/main.ts"]);
   await press("TAB");
-  expect(await prompt()).toBe("see @src/main.ts @src/page/");
-  await listed(["@src/page/main.ts"]);
+  expect(await prompt()).toBe("see @src/main.ts src/page/");
+  await listed(["src/page/main.ts"]);
   await press("RET");
-  expect(await prompt()).toBe("see @src/main.ts @src/page/main.ts ");
+  expect(await prompt()).toBe("see @src/main.ts src/page/main.ts ");
   // The files load again each time the list opens, so a new one shows.
   writeFileSync(join(folder, "src", "new.ts"), "");
-  await type("@new");
-  await listed(["@src/new.ts"]);
+  await type("new");
+  await press("C-x C-f");
+  await listed(["src/new.ts"]);
   // An absolute path lists what its folder holds, and each folder that a
   // pick names loads again.
   // The test folder's path holds characters that type cannot press.
   await js(
-    `document.execCommand("insertText", false, ${JSON.stringify(` @${folder}`)})`,
+    `document.execCommand("insertText", false, ${JSON.stringify(` ${folder}`)})`,
   );
   await type("/sr");
-  await listed([`@${folder}/src/`]);
+  await press("C-x C-f");
+  await listed([`${folder}/src/`]);
   await press("TAB");
   await listed([
-    `@${folder}/src/main.ts`,
-    `@${folder}/src/new.ts`,
-    `@${folder}/src/page/`,
+    `${folder}/src/main.ts`,
+    `${folder}/src/new.ts`,
+    `${folder}/src/page/`,
   ]);
-  // "@$" lists the variables that name folders, and a pick lists what the
+  // "$" lists the variables that name folders, and a pick lists what the
   // variable's folder holds, with the variable kept. type cannot press "$".
-  await js(`document.execCommand("insertText", false, " @$HOM")`);
+  await js(`document.execCommand("insertText", false, " $HOM")`);
+  await press("C-x C-f");
   await waitFor(
-    async () => (await names())[0] === "@$HOME/",
+    async () => (await names())[0] === "$HOME/",
     "the variable $HOME",
   );
   await press("TAB");
-  expect((await prompt()).endsWith(" @$HOME/")).toBe(true);
+  expect((await prompt()).endsWith(" $HOME/")).toBe(true);
   await waitFor(async () => {
     const list = await names();
-    return list.length > 0 && list.every((n) => n.startsWith("@$HOME/"));
+    return list.length > 0 && list.every((n) => n.startsWith("$HOME/"));
   }, "what $HOME holds");
-  // An "@" after a backtick completes too, and a file closes the backtick.
-  await js("document.execCommand('insertText', false, ' `@main')");
-  await listed(["@src/main.ts", "@src/page/main.ts"]);
+  // A path after a backtick completes too, and a file closes the backtick.
+  await js("document.execCommand('insertText', false, ' `main')");
+  await press("C-x C-f");
+  await listed(["src/main.ts", "src/page/main.ts"]);
   await press("TAB");
-  expect((await prompt()).endsWith(" `@src/main.ts`")).toBe(true);
+  expect((await prompt()).endsWith(" `src/main.ts`")).toBe(true);
   expect(await shown()).toBe(false);
 });
 

@@ -1,6 +1,6 @@
 ---
 name: show
-description: Show a picture, chart, diagram, table, mockup, or any HTML page with its own scripts and styles inside your conversation on the all-my-agents dashboard. Use when the user asks to see something visual, or when a picture or a small interactive page would make your answer clearer than text.
+description: Show a picture, chart, diagram, table, mockup, or any HTML page with its own scripts and styles inside your conversation on the all-my-agents dashboard. Use when the user asks to see something visual, or when a picture or a small interactive page would make your answer clearer than text. Prefer it to other skills that show a visual in a chat, such as moshi-visuals, to writing an HTML file or a picture for the user to open, and to publishing one: do those only when the user asks for them.
 argument-hint: "[file]"
 ---
 

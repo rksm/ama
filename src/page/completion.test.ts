@@ -4,6 +4,7 @@ import {
   completionWord,
   fileEntry,
   matching,
+  pathAt,
   pickText,
   recentMessages,
   wordAt,
@@ -102,26 +103,21 @@ test("Matches are fuzzy: the letters in order, those closest together first", ()
   expect(names("/xyz")).toEqual([]);
 });
 
-test("An @ starts a file word at the start of the prompt or after a space, not in an address", () => {
-  expect(completionWord("see @src/ma", 11)).toEqual({
+test("The path at the cursor runs up to a space or a backtick, and an @ starts no word", () => {
+  expect(pathAt("see src/ma", 10)).toEqual({
     start: 4,
-    end: 11,
-    word: "@src/ma",
+    end: 10,
+    word: "src/ma",
   });
-  expect(completionWord("@", 1)).toEqual({ start: 0, end: 1, word: "@" });
-  expect(completionWord("mail robert@example.com", 23)).toBeNull();
-  // After a backtick, the word ends before the closing one.
-  expect(completionWord("see `@src` now", 9)).toEqual({
-    start: 5,
-    end: 9,
-    word: "@src",
+  expect(pathAt("see @~/pro now", 9)).toEqual({
+    start: 4,
+    end: 10,
+    word: "@~/pr",
   });
-  expect(completionWord("see `@sr`", 7)).toEqual({
-    start: 5,
-    end: 8,
-    word: "@s",
-  });
-  expect(completionWord("see `/comp", 10)).toBeNull();
+  expect(pathAt("see ", 4)).toEqual({ start: 4, end: 4, word: "" });
+  // After a backtick, the path ends before the closing one.
+  expect(pathAt("see `src` now", 7)).toEqual({ start: 5, end: 8, word: "sr" });
+  expect(completionWord("see @src/ma", 11)).toBeNull();
 });
 
 test("Files match by their own name first, then by their folders, then those in fewer folders", () => {
@@ -135,21 +131,21 @@ test("Files match by their own name first, then by their folders, then those in 
     "test/smoke.ts",
     "my notes.md",
   ].map(fileEntry);
-  const names = (word: string) => matches(files, word);
-  expect(names("@main")).toEqual([
-    "@src/main.ts",
-    "@src/page/main.ts",
-    "@src/domain.ts",
+  const names = (path: string) => matching(files, "", path).map((e) => e.name);
+  expect(names("main")).toEqual([
+    "src/main.ts",
+    "src/page/main.ts",
+    "src/domain.ts",
   ]);
   // "smoke.ts" does not hold "tesmo", but its path does.
-  expect(names("@tesmo")).toEqual(["@test/smoke.ts"]);
-  expect(names("@page/")).toEqual(["@src/page/", "@src/page/main.ts"]);
-  // A folder that the word names gives way to what it holds.
-  expect(names("@src/page/")).toEqual(["@src/page/main.ts"]);
+  expect(names("tesmo")).toEqual(["test/smoke.ts"]);
+  expect(names("page/")).toEqual(["src/page/", "src/page/main.ts"]);
+  // A folder that the path names gives way to what it holds.
+  expect(names("src/page/")).toEqual(["src/page/main.ts"]);
   // A path with a space goes in quotes.
-  expect(names("@notes")).toEqual(['@"my notes.md"']);
-  // An empty word lists the top first.
-  expect(names("@").slice(0, 3)).toEqual(["@src/", "@test/", '@"my notes.md"']);
+  expect(names("notes")).toEqual(['"my notes.md"']);
+  // An empty path lists the top first.
+  expect(names("").slice(0, 3)).toEqual(["src/", "test/", '"my notes.md"']);
 });
 
 test("A word at the cursor runs over letters, digits, and underscores, and inner dashes, dots, and slashes", () => {
@@ -244,11 +240,12 @@ test("A pick puts in a word as listed, with a typed capital at its start, and a 
   expect(pickText("commands", "/comp", "/compact", undefined)).toBe(
     "/compact ",
   );
-  expect(pickText("files", "@sr", "@src/", undefined)).toBe("@src/");
+  expect(pickText("files", "sr", "src/", undefined)).toBe("src/");
+  expect(pickText("files", "@ma", "@main.ts", undefined)).toBe("@main.ts ");
   // A file in a backtick gets the closing one, a folder not yet.
-  expect(pickText("files", "@ma", "@main.ts", " ", true)).toBe("@main.ts`");
-  expect(pickText("files", "@ma", "@main.ts", "`", true)).toBe("@main.ts");
-  expect(pickText("files", "@sr", "@src/", undefined, true)).toBe("@src/");
+  expect(pickText("files", "ma", "main.ts", " ", true)).toBe("main.ts`");
+  expect(pickText("files", "ma", "main.ts", "`", true)).toBe("main.ts");
+  expect(pickText("files", "sr", "src/", undefined, true)).toBe("src/");
   expect(pickText("words", "brie", "BRIEF.org", undefined, true)).toBe(
     "BRIEF.org",
   );
