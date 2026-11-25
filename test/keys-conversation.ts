@@ -303,8 +303,8 @@ test("the mode line names the machine and the working directory, and a click or 
   await untilClipboard(cwd);
 });
 
-test("w p copies the pane ID, and w s the session ID", async () => {
-  await press("w p");
+test("w i copies the agent's ID, and w s the session ID", async () => {
+  await press("w i");
   await untilClipboard(pane);
   await press("w s");
   await untilClipboard(sessionId);
@@ -320,7 +320,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     ),
   ).toEqual([
     "Labels…l",
-    "Copy the agent's IDw p",
+    "Copy the agent's IDw i",
     "Copy the session IDw s",
     "Copy the folderw d",
     "Refresh the summaryg",
@@ -4325,7 +4325,7 @@ test("a buffer's sticky echo goes with the buffer, and another text stays", asyn
     `document.getElementById("echo").textContent === "Reading the prompts…"`,
   );
   await press("ESC");
-  await press("w p");
+  await press("w i");
   await until(
     `document.getElementById("echo").textContent.startsWith("Copied")`,
   );

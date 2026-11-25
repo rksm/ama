@@ -715,7 +715,7 @@ tr.selected td:first-child {
 .keys-elsewhere {
   --selected-bar: var(--dim);
 }
-/* The pane ID copies itself on click. It still reads as text. */
+/* The agent's ID copies itself on click. It still reads as text. */
 button.copy {
   font: inherit;
   color: inherit;

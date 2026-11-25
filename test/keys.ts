@@ -877,9 +877,9 @@ test("1 to 5 switch the presets, and t d and the mode line's count toggle Done",
   expect(await shown()).toBe("show:all ▾");
 });
 
-test("w p copies the pane ID", async () => {
+test("w i copies the agent's ID", async () => {
   await select(agentKey(pane.idle));
-  await press("w p");
+  await press("w i");
   await untilClipboard(pane.idle);
 });
 
@@ -896,7 +896,7 @@ test("w d and a click on the folder copy the working directory", async () => {
   await untilClipboard(realpathSync("/tmp"));
 });
 
-test("w p copies the pane ID of the row that holds the focus", async () => {
+test("w i copies the agent's ID of the row that holds the focus", async () => {
   // Each group holds two agents, so the second agent row follows the first.
   const [first, second] = await agentPanes();
   if (!first || !second) throw new Error("too few agents");
@@ -910,7 +910,7 @@ test("w p copies the pane ID of the row that holds the focus", async () => {
   }
   expect(await focusedRow()).toBe(agentKey(second));
   await js(`navigator.clipboard.writeText("")`);
-  await press("w p");
+  await press("w i");
   await untilClipboard(second);
 });
 
@@ -930,10 +930,10 @@ test("a focused row button keeps RET and TAB", async () => {
 });
 
 async function focusedButtonKeepsKeys() {
-  const button = `document.querySelector('${rowOf(pane.idle)} [data-act="copy-pane"]')`;
+  const button = `document.querySelector('${rowOf(pane.idle)} [data-act="copy-agent-id"]')`;
   await js(`${button}.focus()`);
   await js(`navigator.clipboard.writeText("")`);
-  // RET presses the button, which copies the pane ID.
+  // RET presses the button, which copies the agent's ID.
   expect(await prevented("RET")).toBe(false);
   await untilClipboard(pane.idle);
   expect(await prevented("TAB")).toBe(false);

@@ -1346,7 +1346,7 @@ In the list:
 | =R= | resume another conversation of a Claude or Codex agent, from a list in the palette |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
 | =C-c C-k= | stop the agent's turn in its agent panel, which opens |
-| =w= then =p=, =s=, or =d= | copy the agent's ID, the session ID, or the working directory |
+| =w= then =i=, =s=, or =d= | copy the agent's ID, the session ID, or the working directory |
 | =o= | open the summary's link or file, or the working directory (see [[*Files]]). With several, pick one in the palette |
 | =RET= | open the agent's conversation page |
 | =C-o= | show the agent's conversation in the other window, and keep the row selected |
@@ -1539,7 +1539,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =S-↓=, =S-↑= | scroll the conversation a few lines down or up, as the wheel does: the focus and the selection stay. Also in the panel and the other text fields |
 | =TAB= | fold or unfold the selected block |
 | =S-TAB= | Collapse all, or Expand all when all blocks are folded |
-| =w= then =w=, =b=, =p=, =s=, or =d= | copy the selected block's text, a part of it, the agent's ID, the session ID, or the working directory. A closed agent's page has no =w p= |
+| =w= then =w=, =b=, =i=, =s=, or =d= | copy the selected block's text, a part of it, the agent's ID, the session ID, or the working directory. A closed agent's page has no =w i= |
 | =C-g= | open the selected block's text read-only with ~conversation.block-viewer~, on the server's machine |
 | =t= then =s= | Show the summary on or off: the whole header line. Every conversation page keeps the choice |
 | =t= then =c= | Show context on or off |
@@ -1906,7 +1906,7 @@ Content:
 - Prompts and replies show whole. Other text above 4,000 characters, such as a tool's output, shows its first and last 2,000, with a button that loads the whole entry.
 - A mode line at the top. Each segment is a button that opens or does what it names:
   - =◀=, the back link of =q=. Its tooltip names where it goes: "All agents", "Recently closed" on a closed agent's page, and "Parent agent" on a subagent's.
-  - The agent's workspace and its name in Ama Sans semibold, with its labels as =:a:b:=. Its menu lists the workspace, the agent's ID, the machine, the working directory, and the labels, and offers Labels (=l=), copies of the agent's ID, the session ID, and the folder (=w p=, =w s=, =w d=), and Refresh the summary (=g=). Its View part holds Show summary (=t s=) and Show context (=t c=), each with a check mark while on, and Expand all or Collapse all (=S-TAB=), the only place of these toggles besides their keys. A closed agent's and a subagent's menu have no refresh.
+  - The agent's workspace and its name in Ama Sans semibold, with its labels as =:a:b:=. Its menu lists the workspace, the agent's ID, the machine, the working directory, and the labels, and offers Labels (=l=), copies of the agent's ID, the session ID, and the folder (=w i=, =w s=, =w d=), and Refresh the summary (=g=). Its View part holds Show summary (=t s=) and Show context (=t c=), each with a check mark while on, and Expand all or Collapse all (=S-TAB=), the only place of these toggles besides their keys. A closed agent's and a subagent's menu have no refresh.
   - The merged status with a square in its color, then the agent's state and a pending close-and-cleanup, as on the overview, such as "Done idle". The state does not repeat Blocked and Working. Its menu is the overview's status menu: Needs you, In progress, Done, and Silence, with the note that a status set by hand lasts until the next summary and ends a silence, and Stop while the agent works. Mark unread is not in it, since the page marks its agent read at the next key or click. A closed agent shows "Closed" with when and why it closed, a gone agent "Gone", and a subagent "Subagent" with whether it finished. Those have no menu.
   - The model and effort that the record names, or "model". Its menu switches the model and then its effort (see [[*Agent actions]]). =m= lists the same choices in the palette, where typing filters them.
   - How full the context is: the word "context", a gauge, the percentage, and "122k of 200k", with the counts and the exact counts in the tooltip.

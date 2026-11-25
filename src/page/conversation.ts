@@ -1576,7 +1576,7 @@ export function openConversation(
         byId("name"),
         [
           command("edit-labels", "Labels…", readOnly || gone),
-          command("copy-pane", "Copy the agent's ID", closedId !== null),
+          command("copy-agent-id", "Copy the agent's ID", closedId !== null),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
           // A closed agent and a subagent have no refresh.
@@ -3366,7 +3366,7 @@ export function openConversation(
         : (agentMessage?.agent?.record.cwd ?? null);
     }
 
-    /** Copies a short value, such as the pane ID, and names it in the echo area. */
+    /** Copies a short value, such as the agent's ID, and names it in the echo area. */
     async function copyValue(value: string, what: string): Promise<void> {
       try {
         await navigator.clipboard.writeText(value);
@@ -3918,7 +3918,7 @@ export function openConversation(
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
       // A subagent's page copies its agent's ID.
-      "copy-pane": () => {
+      "copy-agent-id": () => {
         if (closedId !== null)
           echo("A closed agent's page has no agent ID to copy");
         else void copyValue(pane, "agent's ID");

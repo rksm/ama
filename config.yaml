@@ -397,7 +397,7 @@ keys:
     rename-agent: []
     move-agent: []
     permission-mode: []
-    copy-pane: [w p]
+    copy-agent-id: [w i]
     copy-session: [w s]
     copy-folder: [w d]
     open-link: [o]

@@ -997,7 +997,7 @@ export const OVERVIEW = [
         label: "Resume all that the restart closed",
         keys: [],
       },
-      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
+      { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -1203,7 +1203,7 @@ export const CONVERSATION = [
         label: "Copy the block, or a code block, quote, or table of it",
         keys: ["w b"],
       },
-      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
+      { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
