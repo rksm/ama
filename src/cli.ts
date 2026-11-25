@@ -8,7 +8,12 @@
 // and the server checks them.
 
 import { parseArgs } from "node:util";
-import { fileMemory, WatchError, watchGroup } from "./group-watch.ts";
+import {
+  fileMemory,
+  nameError,
+  WatchError,
+  watchGroup,
+} from "./group-watch.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import {
   type AgentJson,
@@ -88,7 +93,8 @@ export const USAGE = `Usage:
       on an answer, ends its turn with nothing queued or in the background,
       closes, or cannot be seen. A state that stays prints no new line.
       Once every agent finished or closed, it prints one line for the group
-      and exits with 0.
+      and exits with 0. A name that fits no agent exits with 2, once the
+      agent's machine is online.
   ama show FILE [--title TITLE]
       Shows an HTML page or a picture inside the conversation of the agent
       that runs it, below the command. The page gets each local file that
@@ -209,6 +215,9 @@ export function parseCommand(
   if (name === "watch") {
     const other = Object.keys(values).find((key) => key !== "url");
     if (other) throw new Failure(`watch takes only --url, not --${other}`, 2);
+    if (!extra.length) throw new Failure("watch takes one or more agents", 2);
+    const bad = extra.map(nameError).find(Boolean);
+    if (bad) throw new Failure(bad, 2);
     command.watch = extra;
     return command;
   }

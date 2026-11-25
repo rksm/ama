@@ -136,6 +136,11 @@ test("bad arguments fail with exit code 2", () => {
       ["watch", "storm:a", "--format", "json"],
       "watch takes only --url, not --format",
     ],
+    [["watch"], "watch takes one or more agents"],
+    [
+      ["watch", "storm:a", "a"],
+      'watch takes MACHINE:ID, such as storm:quiet-otter-k7m2x, not "a"',
+    ],
   ] as [string[], string][]) {
     expect(() => parseCommand(args, {})).toThrow(message);
   }
@@ -207,6 +212,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   state: "idle",
   question: null,
   queued: 0,
+  seq: 0,
   background: [],
   context: null,
   tasks: null,

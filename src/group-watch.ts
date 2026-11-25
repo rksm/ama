@@ -1,16 +1,13 @@
 // `ama watch`: watches a group of agents through the dashboard, for an
 // agent's background monitor, such as Claude Code's Monitor (CLIPPY.org,
 // "The group watch"). Each line that it prints is one event: an agent that
-// needs Robert, ends its turn, closes, or cannot be seen. A state that
-// stays prints nothing again. Once every agent of the group finished or
-// closed, it prints one line for the whole group and ends.
+// needs Robert, finishes, closes, or cannot be seen. Once every agent of the
+// group finished or closed, it prints one line for the whole group and ends.
 //
-// A monitor ends after a while, Claude Code's after 30 minutes at most, and
-// the agent starts the watch again. So that the new watch tells no state
-// twice, the watch keeps the states that it told in a file of the runtime
-// folder, by the agent that runs it and the group (fileMemory), and a
-// watch of the same group by the same agent starts from them. The file
-// goes when the group ends, and with the runtime folder at the latest.
+// Each agent keeps what the watch told about it apart from what the watch
+// sees now. A line prints only when what it sees differs from what it told,
+// so a state that stays prints nothing again, also after an outage of the
+// dashboard or of the agent's machine.
 //
 // The runner's facts come first: a request that waits for an answer, a
 // turn that runs, a prompt in the queue, and what the harness runs in the
@@ -20,13 +17,20 @@
 // finished, as for `ama agent wait`, once a second poll still sees it so,
 // and while the "auto" switch is on, once its summary came or a while
 // passed.
+//
+// A monitor ends after a while, Claude Code's after 30 minutes at most, and
+// the agent starts the watch again. So the watch keeps what it told in a
+// file of the runtime folder, by the agent that runs it and the group
+// (fileMemory), and a new watch of the same group starts from it. Only what
+// the watch told goes there: the new watch looks at each agent afresh. The
+// file goes when the group ends, and with the runtime folder at the latest.
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { runtimeDir } from "./runner/paths.ts";
+import { writeWhole } from "./runner/record.ts";
 import {
-  type AgentJson,
   type AgentsJson,
   askText,
   findMachine,
@@ -44,17 +48,28 @@ export const SUMMARY_WAIT_MS = 3 * 60_000;
 /** How long the dashboard may fail to answer before the watch says so, as across a restart of the server. */
 export const DOWN_MS = 30_000;
 
-/** An agent's state, as the watch tells it apart. */
-export type Seen =
-  | { kind: "working" }
-  | { kind: "background"; tasks: string[] }
-  /** `need` tells one need from the next: a request's ID, or the turn's end that the status is about. */
+/** What the watch told about an agent, which the memory keeps. */
+export interface Told {
+  /**
+   * The last event: a need by its key, so that the next need prints, or the
+   * agent's end. Null before the first, and once the agent works again.
+   */
+  event: { need: string } | "finished" | "closed" | null;
+  /** The watch told that it cannot see the agent, and has not seen it since. */
+  unreachable: boolean;
+}
+
+/** What one poll shows of an agent. */
+type Look =
+  /** Its machine connects, as after a restart of the dashboard: the view knows nothing yet. */
+  | { kind: "unknown" }
+  | { kind: "unreachable"; why: string }
   | { kind: "needs-you"; need: string; asks: string }
-  /** Idle with nothing left, seen first at `since`: a later poll tells whether it finished. */
-  | { kind: "idle"; since: number }
-  | { kind: "finished" }
-  | { kind: "closed" }
-  | { kind: "unreachable"; why: string };
+  /** A turn runs, a prompt waits in the queue, or a task in the background. */
+  | { kind: "busy" }
+  /** Idle with nothing left: `ready` once a summary that may say Needs you can no longer come. */
+  | { kind: "idle"; ready: boolean }
+  | { kind: "closed" };
 
 /** A watched agent, by its dashboard name, "<machine label>:<agent ID>". */
 interface Watched {
@@ -63,7 +78,13 @@ interface Watched {
   id: string;
   /** The agent's name for its link, or its ID. */
   title: string;
-  seen: Seen | null;
+  /** This watch or an earlier one saw the agent, so a lookup that finds none means a close. */
+  known: boolean;
+  told: Told;
+  /** Since when this watch sees the agent idle with nothing left, or null. */
+  idleSince: number | null;
+  /** This watch saw the agent end: closed, or idle at a second look with no summary to come. */
+  ended: boolean;
 }
 
 export interface WatchIo {
@@ -74,48 +95,58 @@ export interface WatchIo {
   print(line: string): void;
   sleep(ms: number): Promise<void>;
   now(): number;
-  /** The states that an earlier watch of the group told, by agent. */
-  recall(group: readonly string[]): Promise<Record<string, Seen>>;
-  /** Keeps the states that the watch told, or forgets them with null. */
+  /** What an earlier watch of the group told, by agent. */
+  recall(group: readonly string[]): Promise<Record<string, Told>>;
+  /** Keeps what the watch told, or forgets it with null. */
   remember(
     group: readonly string[],
-    states: Record<string, Seen> | null,
+    told: Record<string, Told> | null,
   ): Promise<void>;
 }
 
-/** A bad name, which exits with 2. */
+/** A name that fits no agent, which exits with 2. */
 export class WatchError extends Error {}
+
+/** Why a name of `ama watch` cannot name an agent, or null. The dashboard checks the rest. */
+export function nameError(name: string): string | null {
+  return splitName(name)
+    ? null
+    : `watch takes MACHINE:ID, such as storm:quiet-otter-k7m2x, not "${name}"`;
+}
 
 /**
  * Watches the agents of `names`, each "<machine>:<agent ID>", until all of
- * them finished or closed. Throws a WatchError for a name that names no
- * agent, and the dashboard's error when its first view fails.
+ * them finished or closed. Throws a WatchError for a name that fits no
+ * agent, as soon as the dashboard can tell.
  */
 export async function watchGroup(
   names: readonly string[],
   io: WatchIo,
 ): Promise<void> {
-  const first = await io.view();
-  const group = await resolve(names, first, io);
-  const groupNames = group.map((a) => a.name);
-  const told = await io.recall(groupNames);
-  for (const agent of group) agent.seen = told[agent.name] ?? null;
-  let kept = JSON.stringify(told);
-  /** The view of the next poll, which the first poll already has. */
-  let given: AgentsJson | null = first;
+  let group: Watched[] | null = null;
+  let kept = "";
   let downSince: number | null = null;
   let toldDown = false;
-  for (; ; given = null) {
-    if (given === null) await io.sleep(POLL_MS);
-    // A poll counts only as a whole: when the view or a lookup of an agent
-    // that left it fails, every agent keeps its state, as across a restart
-    // of the server.
-    let seen: Seen[];
+  for (let first = true; ; first = false) {
+    if (!first) await io.sleep(POLL_MS);
+    // A poll counts only as a whole: when the view or a lookup fails,
+    // every agent keeps its state, as across a restart of the server.
+    let looks: Look[];
     try {
-      const view = given ?? (await io.view());
-      seen = [];
-      for (const agent of group) seen.push(await observe(agent, view, io));
+      const view = await io.view();
+      if (!group) {
+        group = resolve(names, view);
+        const told = await io.recall(group.map((a) => a.name));
+        for (const agent of group) {
+          const before = told[agent.name];
+          if (before) Object.assign(agent, { told: before, known: true });
+        }
+        kept = JSON.stringify(told);
+      }
+      looks = [];
+      for (const agent of group) looks.push(await look(agent, view, io));
     } catch (err) {
+      if (err instanceof WatchError) throw err;
       downSince ??= io.now();
       if (!toldDown && io.now() - downSince >= DOWN_MS) {
         io.print(
@@ -125,29 +156,30 @@ export async function watchGroup(
       }
       continue;
     }
-    if (toldDown) io.print("The dashboard answers again.");
     downSince = null;
     toldDown = false;
-    for (const [i, agent] of group.entries()) {
-      const now = seen[i] as Seen;
-      const line = change(agent, now, group);
-      agent.seen = now;
+    const agents = group;
+    const progress = () => {
+      const ended = agents.filter((a) => a.ended).length;
+      return `${ended} of ${agents.length} done`;
+    };
+    for (const [i, agent] of agents.entries()) {
+      const line = tell(agent, looks[i] as Look, io.now(), progress);
       if (line) io.print(line);
     }
-    const states = Object.fromEntries(
-      group.flatMap((a) => (a.seen ? [[a.name, a.seen] as const] : [])),
-    );
-    if (JSON.stringify(states) !== kept) {
-      await io.remember(groupNames, states);
-      kept = JSON.stringify(states);
+    const groupNames = agents.map((a) => a.name);
+    const told = Object.fromEntries(agents.map((a) => [a.name, a.told]));
+    if (JSON.stringify(told) !== kept) {
+      await io.remember(groupNames, told);
+      kept = JSON.stringify(told);
     }
-    if (group.every((a) => isDone(a.seen))) {
+    if (agents.every((a) => a.ended)) {
       const all =
-        group.length === 1
+        agents.length === 1
           ? "the watched agent"
-          : `all ${group.length} watched agents`;
+          : `all ${agents.length} watched agents`;
       io.print(
-        `Done: ${all} ended: ${group.map((a) => `${link(a)} ${a.seen?.kind}`).join(", ")}.`,
+        `Done: ${all} ended: ${agents.map((a) => `${link(a)} ${a.told.event}`).join(", ")}.`,
       );
       await io.remember(groupNames, null);
       return;
@@ -155,53 +187,39 @@ export async function watchGroup(
   }
 }
 
-/** The group's agents under their dashboard names, or a WatchError for the first name that fits no agent. */
-async function resolve(
-  names: readonly string[],
-  view: AgentsJson,
-  io: WatchIo,
-): Promise<Watched[]> {
-  if (!names.length) throw new WatchError("watch takes one or more agents");
+/** The group's agents under their dashboard names. */
+function resolve(names: readonly string[], view: AgentsJson): Watched[] {
+  const listed = agentsOf(view);
   const group: Watched[] = [];
   for (const given of names) {
-    const [machineName, id] = splitName(given) ?? [];
-    if (!machineName || !id)
-      throw new WatchError(
-        `watch takes MACHINE:ID, such as storm:quiet-otter-k7m2x, not "${given}"`,
-      );
+    const [machineName = "", id = ""] = splitName(given) ?? [];
     const machine = findMachine(view.machines, machineName);
     if (!machine) throw new WatchError(`no machine "${machineName}"`);
     const name = `${machine.label}:${id}`;
     if (group.some((a) => a.name === name)) continue;
-    const listed = agentsOf(view).get(name);
-    // An agent that the dashboard does not list may have closed, or be a
-    // sub-agent that it hides. While its machine is offline, nobody knows.
-    if (!listed && machine.status === "online") {
-      const address = await io.address(machine.label, id);
-      if (address === null) throw new WatchError(`no agent ${name}`);
-      if (!address.startsWith("/closed/"))
-        throw new WatchError(
-          `${name} is a sub-agent, which the dashboard hides while "Show sub-agents" is off`,
-        );
-    }
+    const agent = listed.get(name);
     group.push({
       name,
       machine: machine.label,
       id,
-      title: listed?.name ?? id,
-      seen: null,
+      title: agent?.name ?? id,
+      known: agent !== undefined,
+      told: { event: null, unreachable: false },
+      idleSince: null,
+      ended: false,
     });
   }
   return group;
 }
 
-/** What the view says about the agent now. */
-async function observe(
+/** What the view says about the agent now. Throws a WatchError for an agent that no machine has, nor ever had. */
+async function look(
   agent: Watched,
   view: AgentsJson,
   io: WatchIo,
-): Promise<Seen> {
+): Promise<Look> {
   const machine = view.machines.find((m) => m.label === agent.machine);
+  if (machine?.status === "connecting") return { kind: "unknown" };
   if (machine?.status !== "online") {
     // The dashboard keeps an offline machine's last records, which may no
     // longer be true.
@@ -212,108 +230,125 @@ async function observe(
   }
   const listed = agentsOf(view).get(agent.name);
   if (!listed) {
-    if (agent.seen?.kind === "closed") return agent.seen;
+    if (agent.told.event === "closed") return { kind: "closed" };
+    // A record that the machine cannot read leaves the list too, and the
+    // machine names it in its error.
+    if (machine.error)
+      return {
+        kind: "unreachable",
+        why: `${agent.machine} reports: ${machine.error}`,
+      };
     // A closed worker leaves no entry on the Recently closed page, so only
     // an agent that its machine still lists is open.
     const address = await io.address(agent.machine, agent.id);
-    return address?.startsWith("/agents/")
-      ? {
-          kind: "unreachable",
-          why: `the dashboard hides it as a sub-agent while "Show sub-agents" is off`,
-        }
-      : { kind: "closed" };
+    if (address?.startsWith("/agents/")) {
+      if (!agent.known)
+        throw new WatchError(
+          `${agent.name} is a sub-agent, which the dashboard hides while "Show sub-agents" is off`,
+        );
+      return {
+        kind: "unreachable",
+        why: `the dashboard hides it as a sub-agent while "Show sub-agents" is off`,
+      };
+    }
+    if (address === null && !agent.known)
+      throw new WatchError(`no agent ${agent.name}`);
+    agent.known = true;
+    return { kind: "closed" };
   }
+  agent.known = true;
   if (listed.question)
     return {
       kind: "needs-you",
       need: `request ${listed.question.callId}`,
       asks: `asks: ${askText(listed.question)}`,
     };
-  if (listed.state !== "idle" || listed.queued > 0) return { kind: "working" };
-  if (listed.background.length)
-    return { kind: "background", tasks: listed.background };
+  if (
+    listed.state !== "idle" ||
+    listed.queued > 0 ||
+    listed.background.length > 0
+  )
+    return { kind: "busy" };
   // A summary from before the agent's last turn says nothing of it, but a
-  // status set by hand holds until the next summary, as on the page.
+  // status set by hand holds until the next summary, as on the page. The
+  // record's count names the turn, also across a restart of the server.
   if (
     listed.status === "needs_you" &&
     (listed.manualStatus === "needs_you" || !listed.outdated)
   )
     return {
       kind: "needs-you",
-      need: `turn ${listed.lastActivity}`,
+      need: `status ${listed.seq}`,
       asks: listed.next ? `says: ${listed.next}` : "shows Needs you",
     };
-  const before = agent.seen;
-  const since = before?.kind === "idle" ? before.since : io.now();
-  // The summary of the turn may still say that the agent needs Robert.
   const summaryComes =
     listed.progress !== null ||
     (view.autoSummaries &&
       listed.error === null &&
       (listed.outdated || listed.summarizedAt === null));
-  // Claude can name a background task as ended a moment before the turn
-  // that its notice starts, so an idle agent finishes at the second look.
-  const finished =
-    before?.kind === "finished" ||
-    (before?.kind === "idle" &&
-      (!summaryComes || io.now() - since >= SUMMARY_WAIT_MS));
-  return finished ? { kind: "finished" } : { kind: "idle", since };
+  const since = agent.idleSince ?? io.now();
+  return {
+    kind: "idle",
+    ready: !summaryComes || io.now() - since >= SUMMARY_WAIT_MS,
+  };
 }
 
-/** The line for the agent's change to `seen`, or null when Robert need not hear of it. */
-function change(
+/** Takes what the poll shows of the agent, and returns the line that tells Robert of a change, or null. */
+function tell(
   agent: Watched,
-  seen: Seen,
-  group: readonly Watched[],
+  seen: Look,
+  now: number,
+  progress: () => string,
 ): string | null {
-  const before = agent.seen;
-  if (before?.kind === seen.kind) {
-    return seen.kind === "needs-you" &&
-      before.kind === "needs-you" &&
-      seen.need !== before.need
-      ? `Needs you: ${link(agent)} ${seen.asks}`
-      : null;
+  if (seen.kind === "unknown") return null;
+  const told = agent.told;
+  if (seen.kind !== "idle") agent.idleSince = null;
+  agent.ended = seen.kind === "closed";
+  if (seen.kind === "unreachable") {
+    if (told.unreachable) return null;
+    told.unreachable = true;
+    return `Unreachable: ${link(agent)}: ${seen.why}.`;
   }
-  const done = () => {
-    const count = group.filter((a) =>
-      isDone(a === agent ? seen : a.seen),
-    ).length;
-    return `${count} of ${group.length} done`;
-  };
+  told.unreachable = false;
   switch (seen.kind) {
     case "needs-you":
+      if (typeof told.event === "object" && told.event?.need === seen.need)
+        return null;
+      told.event = { need: seen.need };
       return `Needs you: ${link(agent)} ${seen.asks}`;
-    case "finished":
-      return `Finished: ${link(agent)} ended its turn, with nothing queued or in the background (${done()}).`;
-    case "closed":
-      return `Closed: ${link(agent)} (${done()}).`;
-    case "unreachable":
-      return `Unreachable: ${link(agent)}: ${seen.why}.`;
-    case "working":
-    case "background":
-      return before?.kind === "unreachable"
-        ? `Reachable again: ${link(agent)} ${seen.kind === "working" ? "works" : "waits on its background tasks"}.`
-        : null;
-    case "idle":
+    case "busy":
+      // The next end is a new one, and prints again.
+      told.event = null;
       return null;
+    case "closed":
+      if (told.event === "closed") return null;
+      told.event = "closed";
+      return `Closed: ${link(agent)} (${progress()}).`;
+    case "idle": {
+      // Claude can name a background task as ended a moment before the
+      // turn that its notice starts, so an idle agent ends at the second
+      // look.
+      agent.ended = agent.idleSince !== null && seen.ready;
+      agent.idleSince ??= now;
+      if (!agent.ended || told.event === "finished") return null;
+      told.event = "finished";
+      return `Finished: ${link(agent)} ended its turn, with nothing queued or in the background (${progress()}).`;
+    }
   }
 }
-
-const isDone = (seen: Seen | null) =>
-  seen?.kind === "finished" || seen?.kind === "closed";
 
 /** The agent as an agent link, which the dashboard follows (BRIEF.org, "Agent links"). */
 const link = (agent: Watched) =>
   `[${agent.title.replace(/[[\]]/g, "")}](ama:${agent.name})`;
 
-function agentsOf(view: AgentsJson): Map<string, AgentJson> {
+function agentsOf(view: AgentsJson) {
   return new Map(
     view.groups.flatMap((g) => g.agents).map((a) => [a.id, a] as const),
   );
 }
 
 /**
- * The states of a group's watch in a file of the runtime folder, by the
+ * What a group's watch told, in a file of the runtime folder, by the
  * session and the agent that run the watch, and the group's names. A watch
  * outside an agent, as from Robert's shell, keeps nothing.
  */
@@ -340,12 +375,13 @@ export function fileMemory(
         return {};
       }
     },
-    async remember(group, states) {
+    async remember(group, told) {
       const path = file(group);
       if (!path) return;
-      if (states === null) return rm(path, { force: true });
+      if (told === null) return rm(path, { force: true });
       await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
-      await writeFile(path, JSON.stringify(states));
+      // The monitor can kill the watch in the middle of a write.
+      await writeWhole(path, told);
     },
   };
 }

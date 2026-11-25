@@ -542,6 +542,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     state: "idle",
     question: null,
     queued: 0,
+    seq: 1,
     background: [],
     context: null,
     tasks: null,

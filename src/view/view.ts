@@ -804,8 +804,10 @@ export interface AgentJson {
   state: string;
   /** The oldest request of the agent's record, which a blocked agent waits on, or null. */
   question: PendingQuestion | RequestView | null;
-  /** How many prompts wait in the queue for the turn's end. */
+  /** How many prompts wait in the queue for the turn's end, without those that the runner holds. */
   queued: number;
+  /** The record's count of turns' starts and ends and of changes of the requests, which only grows. */
+  seq: number;
   /** What the harness runs in the background, from the agent's record, whose end starts a turn of its own. Only Claude reports it. */
   background: string[];
   /** How full the model's context was after its newest call, from the agent's record. */
@@ -1020,6 +1022,7 @@ function agentJson(row: Row): AgentJson {
     state: record.status,
     question: row.agent.question,
     queued: record.runner.queue.filter((prompt) => !prompt.held).length,
+    seq: record.seq,
     background: record.runner.background,
     context: row.agent.context,
     tasks: row.agent.tasks,
