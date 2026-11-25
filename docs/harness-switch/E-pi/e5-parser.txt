@@ -1,0 +1,35 @@
+== e5-rewind-after.jsonl: 15 items
+{"kind":"prompt","text":"We are naming the new build pipeline. Its codename is MARMALADE-7. Ple","absorbed":false,"images":0,"time":"2026-11-20T09:00:07.000Z","id":"1a2b0001"}
+{"kind":"reply","text":"Noted. I will use that codename for the pipeline from now on.","final":true,"time":"2026-11-20T09:00:14.000Z","id":"1795165214000"}
+{"kind":"prompt","text":"Here is a picture of the colour that we picked for its logo.","absorbed":false,"images":1,"time":"2026-11-20T09:00:21.000Z","id":"1a2b0003"}
+{"kind":"reply","text":"Thanks, I have the picture.","final":true,"time":"2026-11-20T09:00:28.000Z","id":"1795165228000"}
+{"kind":"prompt","text":"Now check the checksum file of the last release.","absorbed":false,"images":0,"time":"2026-11-20T09:00:35.000Z","id":"1a2b0005"}
+{"kind":"reply","text":"I will read the checksum file.","final":true,"time":"2026-11-20T09:00:42.000Z","id":"1795165242000"}
+{"kind":"call","id":"toolu_01QmXk7Vb3sLdWq9","tool":"Read","title":"","input":"{\n  \"file_path\": \"/srv/release/CHECKSUM\"\n}","time":"2026-11-20T09:00:42.000Z"}
+{"kind":"result","id":"toolu_01QmXk7Vb3sLdWq9","output":"     1\tsha256 9f3e-QUILL-2041  pipeline.tar.gz\n","error":false,"diff":null,"images":0,"time":"2026-11-20T09:00:49.000Z"}
+{"kind":"reply","text":"The checksum file holds one sha256 entry, for pipeline.tar.gz.","final":true,"time":"2026-11-20T09:00:56.000Z","id":"1795165256000"}
+{"kind":"usage","tokens":1400,"window":null,"model":"claude/claude-opus-5-5","time":"2026-11-20T09:00:56.000Z"}
+{"kind":"context","label":"ama-harness-switch","text":"The conversation above ran in Claude Code with the model claude-opus-5","time":"2026-11-20T09:01:03.000Z"}
+{"kind":"prompt","text":"Without tools, in one line: the codename from my first message, and th","absorbed":false,"images":0,"time":"2026-11-25T16:54:25.950Z","id":"0a4a5aac"}
+{"kind":"thinking","text":"User pasted what looks like a task involving recalling details from a ","time":"2026-11-25T16:54:28.231Z"}
+{"kind":"reply","text":"The codename is MARMALADE-7, and the logo colour: picture.","final":true,"time":"2026-11-25T16:54:28.231Z","id":"1795625665956"}
+{"kind":"usage","tokens":6421,"window":null,"model":"openrouter/z-ai/glm-5.3-flash","time":"2026-11-25T16:54:28.231Z"}
+== e5-fork-after.jsonl: 18 items
+{"kind":"prompt","text":"We are naming the new build pipeline. Its codename is MARMALADE-7. Ple","absorbed":false,"images":0,"time":"2026-11-20T09:00:07.000Z","id":"1a2b0001"}
+{"kind":"reply","text":"Noted. I will use that codename for the pipeline from now on.","final":true,"time":"2026-11-20T09:00:14.000Z","id":"1795165214000"}
+{"kind":"prompt","text":"Here is a picture of the colour that we picked for its logo.","absorbed":false,"images":1,"time":"2026-11-20T09:00:21.000Z","id":"1a2b0003"}
+{"kind":"reply","text":"Thanks, I have the picture.","final":true,"time":"2026-11-20T09:00:28.000Z","id":"1795165228000"}
+{"kind":"prompt","text":"Now check the checksum file of the last release.","absorbed":false,"images":0,"time":"2026-11-20T09:00:35.000Z","id":"1a2b0005"}
+{"kind":"reply","text":"I will read the checksum file.","final":true,"time":"2026-11-20T09:00:42.000Z","id":"1795165242000"}
+{"kind":"call","id":"toolu_01QmXk7Vb3sLdWq9","tool":"Read","title":"","input":"{\n  \"file_path\": \"/srv/release/CHECKSUM\"\n}","time":"2026-11-20T09:00:42.000Z"}
+{"kind":"result","id":"toolu_01QmXk7Vb3sLdWq9","output":"     1\tsha256 9f3e-QUILL-2041  pipeline.tar.gz\n","error":false,"diff":null,"images":0,"time":"2026-11-20T09:00:49.000Z"}
+{"kind":"reply","text":"The checksum file holds one sha256 entry, for pipeline.tar.gz.","final":true,"time":"2026-11-20T09:00:56.000Z","id":"1795165256000"}
+{"kind":"usage","tokens":1400,"window":null,"model":"claude/claude-opus-5-5","time":"2026-11-20T09:00:56.000Z"}
+{"kind":"context","label":"ama-harness-switch","text":"The conversation above ran in Claude Code with the model claude-opus-5","time":"2026-11-20T09:01:03.000Z"}
+{"kind":"prompt","text":"Without tools, in one line: the codename from my first message, and th","absorbed":false,"images":0,"time":"2026-11-25T16:54:25.950Z","id":"0a4a5aac"}
+{"kind":"thinking","text":"User pasted what looks like a task involving recalling details from a ","time":"2026-11-25T16:54:28.231Z"}
+{"kind":"reply","text":"The codename is MARMALADE-7, and the logo colour: picture.","final":true,"time":"2026-11-25T16:54:28.231Z","id":"1795625665956"}
+{"kind":"usage","tokens":6421,"window":null,"model":"openrouter/z-ai/glm-5.3-flash","time":"2026-11-25T16:54:28.231Z"}
+{"kind":"prompt","text":"Without tools, in one line: the sha256 value that the Read tool return","absorbed":false,"images":0,"time":"2026-11-25T16:54:28.491Z","id":"ca852589"}
+{"kind":"reply","text":"9f3e-QUILL-2041","final":true,"time":"2026-11-25T16:54:29.096Z","id":"1795625668496"}
+{"kind":"usage","tokens":6452,"window":null,"model":"openrouter/z-ai/glm-5.3-flash","time":"2026-11-25T16:54:29.096Z"}

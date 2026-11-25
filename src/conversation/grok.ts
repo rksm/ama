@@ -112,6 +112,7 @@ export function grokItems(line: unknown, _previous: unknown): Item[] {
             typeof input.command === "string"
               ? input.command
               : JSON.stringify(input, null, 2),
+          arguments: u.rawInput,
           time,
         },
       ];

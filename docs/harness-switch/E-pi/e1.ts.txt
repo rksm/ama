@@ -1,0 +1,49 @@
+// E1 and E2: a written session with a foreign provider, a tool call of a tool
+// that Pi lacks, an image, and the marker. Pi loads it with --session, and its
+// model names a word of an early prompt, of a tool result, and the picture.
+// Run: bun e1.ts <case>, with the cases below.
+import { copyFileSync } from "node:fs";
+import { AGENT, PROJ, Pi, S, summary } from "./rpc-driver.ts";
+import { MARKER_TEXT, Session, call, png, sessionPath, text } from "./write-session.ts";
+
+// - full: every field, a zero usage on each assistant message and 1,400 on the last
+// - lastonly: as full, without usage on the other assistant messages. It ran
+//   as the first run of full, under full's session ID, and wrote e2-lastonly-*.
+// - nousage: no usage at all
+// - zero: as full, with a zero usage on the last assistant message too
+// - minimal: only the fields that Pi needs
+// - haiku: full, with Claude Haiku 5.5 through OpenRouter in Anthropic's format
+const which = process.argv[2] as "full" | "lastonly" | "nousage" | "zero" | "minimal" | "haiku";
+const ids = { full: "5e1f0a01-0000-4000-8000-0000000000e1", lastonly: "5e1f0a01-0000-4000-8000-0000000000e1", nousage: "5e1f0a01-0000-4000-8000-0000000000e2", minimal: "5e1f0a01-0000-4000-8000-0000000000e3", haiku: "5e1f0a01-0000-4000-8000-0000000000e4", zero: "5e1f0a01-0000-4000-8000-0000000000e5" };
+const log = which === "lastonly" ? "e2-lastonly" : `e1-${which}`;
+const id = ids[which];
+const s = new Session(id, PROJ, {
+  fields: which === "minimal" ? "minimal" : "full",
+  usage: which === "nousage" ? null : which === "zero" ? 0 : 1400,
+  others: which === "nousage" || which === "lastonly" ? "none" : "zero",
+  from: { provider: "claude", api: "claude-code", model: "claude-opus-5-5" },
+});
+s.user("We are naming the new build pipeline. Its codename is MARMALADE-7. Please remember it.");
+s.assistant([text("Noted. I will use that codename for the pipeline from now on.")]);
+s.user([text("Here is a picture of the colour that we picked for its logo."), png(64, 64, [30, 170, 40])]);
+s.assistant([text("Thanks, I have the picture.")]);
+s.user("Now check the checksum file of the last release.");
+s.assistant([text("I will read the checksum file."), call("toolu_01QmXk7Vb3sLdWq9", "Read", { file_path: "/srv/release/CHECKSUM" })], true);
+s.toolResult("toolu_01QmXk7Vb3sLdWq9", "Read", "     1\tsha256 9f3e-QUILL-2041  pipeline.tar.gz\n");
+s.assistant([text("The checksum file holds one sha256 entry, for pipeline.tar.gz.")]);
+s.marker("hs-0c7d41e2", MARKER_TEXT);
+const path = sessionPath(AGENT, PROJ, id);
+s.write(path);
+copyFileSync(path, `${S}/out/${log}-written.jsonl`);
+
+const pi = new Pi(`${S}/out/${log}-rpc.jsonl`, ["--model", which === "haiku" ? "openrouter/anthropic/claude-haiku-5.5" : "openrouter/z-ai/glm-5.3-flash", "--thinking", which === "haiku" ? "low" : "off", "--session", path]);
+const state = await pi.send({ type: "get_state" });
+console.log("state", JSON.stringify(state.data).slice(0, 600));
+const msgs = await pi.send({ type: "get_messages" });
+console.log("messages", msgs.success, msgs.error ?? (msgs.data?.messages ?? []).map((m: any) => m.role).join(","));
+const lines = await pi.turn("Answer in three short lines, from the conversation so far and without tools: 1. the codename from my first message, 2. the sha256 value that the Read tool returned, 3. the colour of the picture that I sent.");
+console.log(JSON.stringify(summary(lines), null, 1));
+const stats = await pi.send({ type: "get_session_stats" });
+console.log("stats", JSON.stringify(stats.data ?? stats.error));
+console.log("exit", await pi.close());
+copyFileSync(path, `${S}/out/${log}-after.jsonl`);

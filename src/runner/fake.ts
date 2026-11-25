@@ -17,9 +17,12 @@ export const FAKE_HARNESS = new URL("fake-harness.ts", import.meta.url)
 
 export async function startFake(options: AdapterOptions): Promise<Adapter> {
   const { from, onEvent, log, attach } = options;
-  const own = from
-    ? [from.fork ? "--fork" : "--conversation", from.conversation.value]
-    : [];
+  // A history starts a new conversation, so that the runner's tests can
+  // switch a fake agent.
+  const own =
+    from && "conversation" in from
+      ? [from.fork ? "--fork" : "--conversation", from.conversation.value]
+      : [];
   const fixed = [options.command, ...options.args];
   const child = options.spawn({
     argv: [...fixed, ...own],

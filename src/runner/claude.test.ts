@@ -7,7 +7,9 @@ import {
   appendFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -15,10 +17,13 @@ import {
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { claudeProject } from "../conversation/claude-writer.ts";
+import { markerText } from "../conversation/marker.ts";
 import type {
   Adapter,
   AdapterEvent,
   AdapterOptions,
+  History,
   Prompt,
 } from "./adapter.ts";
 import { startClaude } from "./claude.ts";
@@ -1522,5 +1527,184 @@ test("a side question asks Claude's /btw with the history, and no answer fails",
   // The recording holds no more answers, so the fake answers with nothing.
   await expect(adapter.side("And now?", [])).rejects.toThrow(
     "Claude gave no answer",
+  );
+});
+
+/** A history of a Codex stint, and its marker, for a start from it. */
+const switched: History = {
+  items: [
+    {
+      harness: "codex",
+      model: "gpt-6.2-sol",
+      time: "2026-11-25T10:00:00.000Z",
+      kind: "prompt",
+      text: "The release codename is TIDEWALKER. Read notes.txt.",
+      images: [],
+    },
+    {
+      harness: "codex",
+      model: "gpt-6.2-sol",
+      time: "2026-11-25T10:00:01.000Z",
+      kind: "call",
+      id: "call_Xq81aa",
+      tool: "exec_command",
+      arguments: { cmd: "cat notes.txt" },
+      output: "notes: the build server is named HOLLOWPINE",
+      error: false,
+      images: [],
+    },
+    {
+      harness: "codex",
+      model: "gpt-6.2-sol",
+      time: "2026-11-25T10:00:02.000Z",
+      kind: "reply",
+      text: "The build server is HOLLOWPINE.",
+      final: true,
+    },
+  ],
+  marker: {
+    id: "hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+    text: markerText(
+      "hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+      { harness: "codex", model: "gpt-6.2-sol" },
+      { harness: "claude", model: "claude-haiku-5-5" },
+    ),
+  },
+};
+
+/** The records of the transcript that a start from a history wrote. */
+async function historyLines(id: string): Promise<Record<string, unknown>[]> {
+  const project = claudeProject(await realpath(root)) as string;
+  const file = join(root, "config", "projects", project, `${id}.jsonl`);
+  return (await readFile(file, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+// The lines of fixtures/claude/history.jsonl are the SDK's messages of the
+// resume of a written transcript (docs/harness-switch/E-claude/
+// sdk-resume-written.jsonl), after Claude's answer to the initialize.
+test("a start from a history writes the transcript, and resumes it at the marker", async () => {
+  const { adapter, events } = await start(join(FIXTURES, "history.jsonl"), {
+    history: switched,
+  });
+  const all = await args();
+  const id = all
+    .find((a) => a.startsWith("--resume="))
+    ?.slice("--resume=".length) as string;
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(events[0]).toEqual({
+    type: "conversation",
+    conversation: claudeConversation(id),
+  });
+  // A broken chain resumes without an error, and the model then knows
+  // nothing (E-claude.org, finding 1).
+  const records = await historyLines(id);
+  for (const [i, record] of records.entries()) {
+    expect(record.parentUuid).toBe(i === 0 ? null : records[i - 1]?.uuid);
+    expect(record.sessionId).toBe(id);
+  }
+  const marker = records.at(-1);
+  expect(marker).toMatchObject({
+    isMeta: true,
+    message: { content: switched.marker.text },
+  });
+  expect(all).toContain(`--resume-session-at=${marker?.uuid}`);
+  expect(all.some((a) => a.startsWith("--session-id"))).toBe(false);
+  // No part file stays behind.
+  const project = claudeProject(await realpath(root)) as string;
+  expect(await readdir(join(root, "config", "projects", project))).toEqual([
+    `${id}.jsonl`,
+  ]);
+  // The resumed Claude takes the first prompt.
+  await adapter.prompt(text("What is the build server?"));
+  await until(() => count(events, "turn-end") === 1);
+});
+
+/**
+ * Starts from the history, stops, and goes on with its conversation after
+ * `more`, the lines that `lines` makes of the marker's uuid. Each start of
+ * Claude after it replays the rewind's run.
+ */
+async function afterSwitch(more: (marker: string) => object[]) {
+  await start(join(FIXTURES, "history.jsonl"), { history: switched });
+  const id = (await args())
+    .find((a) => a.startsWith("--resume="))
+    ?.slice("--resume=".length) as string;
+  for (const adapter of adapters.splice(0)) await adapter.stop();
+  const marker = (await historyLines(id)).at(-1)?.uuid as string;
+  const project = claudeProject(await realpath(root)) as string;
+  await appendFile(
+    join(root, "config", "projects", project, `${id}.jsonl`),
+    more(marker)
+      .map((line) => `${JSON.stringify(line)}\n`)
+      .join(""),
+  );
+  await rm(join(root, "fake.log"));
+  const { adapter } = await start(
+    [
+      await recorded("rewind", [[1, 1]]),
+      await recorded("rewind", [[1, 11]]),
+    ].join(":"),
+    { conversation: claudeConversation(id), fork: false },
+  );
+  return { adapter, marker };
+}
+
+const synthetic = (uuid: string, parentUuid: string) => ({
+  type: "assistant",
+  uuid,
+  parentUuid,
+  message: {
+    role: "assistant",
+    model: "<synthetic>",
+    content: [{ type: "text", text: "No response requested." }],
+  },
+});
+const ownPrompt = (uuid: string, parentUuid: string) => ({
+  type: "user",
+  uuid,
+  parentUuid,
+  origin: { kind: "human" },
+  message: { role: "user", content: "What is the build server?" },
+});
+
+test("a rewind to the first prompt after a switch resumes at the marker, past Claude's synthetic line, and unguarded", async () => {
+  // As after a plain resume, such as a Restart, before the first prompt.
+  const { adapter, marker } = await afterSwitch((marker) => [
+    synthetic("5a1e0000-0000-4000-8000-000000000001", marker),
+    ownPrompt(
+      "5a1e0000-0000-4000-8000-000000000002",
+      "5a1e0000-0000-4000-8000-000000000001",
+    ),
+  ]);
+  await adapter.rewind("5a1e0000-0000-4000-8000-000000000002", false);
+  const [, again] = await starts();
+  expect(again).toContain(`--resume-session-at=${marker}`);
+  // No run showed whether the guard takes the synthetic line.
+  expect(again?.some((a) => a.startsWith("--resume-drops-turn"))).toBe(false);
+});
+
+test("a synthetic line whose parent is no marker stays the point of a rewind", async () => {
+  // As after an API error in the first turn.
+  const { adapter } = await afterSwitch((marker) => [
+    ownPrompt("5a1e0000-0000-4000-8000-000000000001", marker),
+    synthetic(
+      "5a1e0000-0000-4000-8000-000000000002",
+      "5a1e0000-0000-4000-8000-000000000001",
+    ),
+    ownPrompt(
+      "5a1e0000-0000-4000-8000-000000000003",
+      "5a1e0000-0000-4000-8000-000000000002",
+    ),
+  ]);
+  await adapter.rewind("5a1e0000-0000-4000-8000-000000000003", false);
+  const [, again] = await starts();
+  expect(again).toContain(
+    "--resume-session-at=5a1e0000-0000-4000-8000-000000000002",
+  );
+  expect(again).toContain(
+    "--resume-drops-turn=5a1e0000-0000-4000-8000-000000000003",
   );
 });

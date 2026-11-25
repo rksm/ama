@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { codexItems } from "./codex.ts";
-import { image } from "./entries.ts";
+import { forPage, image } from "./entries.ts";
 
 const fixtures = join(import.meta.dir, "fixtures", "codex");
 
@@ -26,7 +26,7 @@ const child = lines("child.jsonl");
 function items(rollout: Record<string, unknown>[], label: string) {
   const i = rollout.findIndex((l) => l.fixture === label);
   if (i === -1) throw new Error(`no fixture line ${label}`);
-  return codexItems(rollout[i], rollout[i - 1]);
+  return codexItems(rollout[i], rollout[i - 1]).map(forPage);
 }
 
 const PNG =
@@ -552,4 +552,26 @@ test("a token count: the last call's tokens in the model's window, and none befo
     },
   ]);
   expect(codexItems(count(null), undefined)).toEqual([]);
+});
+
+test("a call keeps its tool's arguments as the rollout holds them", () => {
+  const raw = (rollout: Record<string, unknown>[], label: string) =>
+    codexItems(
+      rollout.find((l) => l.fixture === label),
+      undefined,
+    )[0];
+  expect(raw(paginated, "command")).toMatchObject({
+    arguments: {
+      command: ["/bin/bash", "-lc", "rg -n badge src"],
+      cwd: "/home/dev/shop",
+    },
+  });
+  expect(raw(legacy, "shell-call")).toMatchObject({
+    arguments: {
+      cmd: "npm run lint",
+      workdir: "/home/dev/shop",
+      yield_time_ms: 10000,
+      max_output_tokens: 4000,
+    },
+  });
 });

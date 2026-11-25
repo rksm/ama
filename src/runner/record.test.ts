@@ -123,3 +123,57 @@ test("an open agent needs a Restart when its runner has no holder, or says why",
   };
   expect(restartReason({ ...open, run, closed })).toBeNull();
 });
+
+test("a conversation's marker and earlier stints read back, and malformed ones say so", async () => {
+  const conversation = {
+    source: "claude",
+    agent: "claude",
+    kind: "id" as const,
+    value: "0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+    configDir: "/home/u/.claude",
+  };
+  const stint = {
+    conversation: { ...conversation, agent: "codex", source: "codex" },
+    marker: null,
+    start: 0,
+    end: 4096,
+    profile: "codex",
+    model: "gpt-6.2-sol",
+    switchedAt: 1795000000000,
+  };
+  const record = {
+    ...newRecord(),
+    conversation: {
+      ...conversation,
+      marker: "hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+      earlier: [stint],
+    },
+  };
+  await writeRecord(dir, record);
+  expect(await readRecord(dir)).toEqual(record);
+
+  const bad = [
+    { marker: 7 },
+    { marker: "" },
+    { marker: "hs" },
+    { earlier: [{ ...stint, marker: "hs-1" }] },
+    { earlier: {} },
+    { earlier: [{ ...stint, end: -1 }] },
+    { earlier: [{ ...stint, start: 5000 }] },
+    { earlier: [{ ...stint, marker: undefined }] },
+    // A stint has no chain of its own.
+    { earlier: [{ ...stint, conversation: { ...conversation, earlier: [] } }] },
+  ];
+  for (const fields of bad) {
+    await writeFile(
+      join(dir, "agent.json"),
+      JSON.stringify({
+        ...newRecord(),
+        conversation: { ...conversation, ...fields },
+      }),
+    );
+    await expect(readRecord(dir)).rejects.toThrow(
+      "has bad fields: conversation",
+    );
+  }
+});

@@ -5,7 +5,15 @@
 // hold the facts behind it.
 
 import { EventEmitter } from "node:events";
-import { cp, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import type {
@@ -23,6 +31,8 @@ import type {
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeLines, claudeProject } from "../conversation/claude-writer.ts";
+import { readMarker } from "../conversation/marker.ts";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
@@ -31,6 +41,7 @@ import type {
   AdapterEvent,
   AdapterOptions,
   HarnessRequest,
+  History,
   Prompt,
   Settings,
 } from "./adapter.ts";
@@ -57,10 +68,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   // Loaded here, since loading it takes about 40 ms, and every ama command
   // imports this module, but only a Claude agent's runner needs the SDK.
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
-  const { from, env, log, attach } = options;
+  const { env, log, attach } = options;
+  const history =
+    options.from && "history" in options.from ? options.from.history : null;
+  const from =
+    options.from && "conversation" in options.from ? options.from : null;
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
-  // A new conversation and a fork get their ID from here, so that the record
-  // names it before the first prompt.
+  // A new conversation, a fork, and a history get their ID from here, so
+  // that the record names it before the first prompt.
   let current =
     from && !from.fork ? from.conversation.value : crypto.randomUUID();
   /** The rewind that no turn followed yet, which the record keeps for a resume. */
@@ -570,8 +585,25 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     onEvent({ type: "activity", activity: "idle" });
   }
 
-  /** Starts Claude on a new conversation, or resumes one, or forks one. */
+  /**
+   * Starts Claude on a new conversation, or resumes one, or forks one, or
+   * starts one from a history.
+   */
   async function begin(): Promise<Run> {
+    if (history) {
+      // At the marker's line, Claude adds no <synthetic> line after it
+      // (E-claude.org, finding 3).
+      const marker = await writeHistory(
+        configDir,
+        options.cwd,
+        current,
+        history,
+      );
+      const run = open({ resume: current, resumeSessionAt: marker });
+      owner = run;
+      await run.ready;
+      return run;
+    }
     const file = await transcriptFile(configDir, current);
     // A rewind holds only while the conversation did not go on elsewhere,
     // as in a terminal after a hand-off.
@@ -705,13 +737,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
   /** Where a query resumes to go back to before the prompt. */
   async function rewindAt(promptId: string): Promise<Partial<Options>> {
-    const { at, last } = await rewindPoint(configDir, current, promptId);
+    const { at, guarded } = await rewindPoint(configDir, current, promptId);
     return {
       resume: current,
       ...(at !== null && { resumeSessionAt: at }),
       // The guard takes exactly one turn, and refuses when that turn took
       // in more than its prompt, such as a task notification (E9).
-      ...(last && { resumeDropsTurn: promptId }),
+      ...(guarded && { resumeDropsTurn: promptId }),
     };
   }
 
@@ -877,8 +909,11 @@ async function wentOn(file: string, bytes: number): Promise<boolean> {
 
 /**
  * Where a rewind to a prompt resumes: the prompt's parent in the transcript,
- * or null for the first prompt, and whether the prompt's turn is the last
- * one, which no prompt of Robert's follows. When a compaction follows the
+ * or null for the first prompt, or the marker of a harness switch for the
+ * first prompt after it. `guarded` says whether the resume can name the
+ * turn that it drops (resumeDropsTurn): the prompt's turn is the last one,
+ * which no prompt of Robert's follows, and the resume drops nothing else,
+ * such as a <synthetic> line after the marker. When a compaction follows the
  * prompt, `cut` holds the transcript's file and its text before the
  * prompt's line.
  */
@@ -888,7 +923,7 @@ async function rewindPoint(
   promptId: string,
 ): Promise<{
   at: string | null;
-  last: boolean;
+  guarded: boolean;
   cut: { file: string; text: string } | null;
 }> {
   const file = await transcriptFile(configDir, id);
@@ -897,7 +932,7 @@ async function rewindPoint(
   }
   const text = await readFile(file, "utf8");
   let at: string | null | undefined;
-  let last = true;
+  let guarded = true;
   let compacted = false;
   let promptStart = 0;
   let start = 0;
@@ -928,14 +963,57 @@ async function rewindPoint(
     } else if (entry.isCompactSummary === true) {
       compacted = true;
     } else if (entry.origin?.kind === "human") {
-      last = false;
+      guarded = false;
     }
   }
   if (at === undefined) {
     throw new Error(`the conversation ${id} has no prompt ${promptId}`);
   }
+  // A plain resume of a transcript that ends with the marker adds a
+  // <synthetic> line after it, which the next prompt hangs off, and Claude
+  // refuses to resume at that line. It resumes at the marker (E-claude.org,
+  // finding 3). Claude writes <synthetic> lines for API errors too, so the
+  // marker decides. The guard of resumeDropsTurn refuses a dropped entry
+  // that is no part of the turn, and no run showed whether it takes the
+  // <synthetic> line, so this rewind names no turn.
+  const synthetic = at === null ? null : lineOf(text, at);
+  if (synthetic?.message?.model === "<synthetic>" && synthetic.parentUuid) {
+    const marker = lineOf(text, synthetic.parentUuid);
+    const content = marker?.message?.content;
+    if (
+      marker?.isMeta === true &&
+      typeof content === "string" &&
+      readMarker(content)
+    ) {
+      at = synthetic.parentUuid;
+      guarded = false;
+    }
+  }
   const cut = compacted ? { file, text: text.slice(0, promptStart) } : null;
-  return { at, last, cut };
+  return { at, guarded, cut };
+}
+
+/** The transcript's line whose uuid is `uuid`, or null. */
+function lineOf(
+  text: string,
+  uuid: string,
+): {
+  parentUuid?: string | null;
+  isMeta?: unknown;
+  message?: { model?: unknown; content?: unknown };
+} | null {
+  const found = text.indexOf(`"uuid":"${uuid}"`);
+  if (found === -1) return null;
+  const end = text.indexOf("\n", found);
+  const line = text.slice(
+    text.lastIndexOf("\n", found) + 1,
+    end === -1 ? undefined : end,
+  );
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -973,6 +1051,40 @@ async function writeCut(
   });
   await rename(`${target}.part`, target);
   return copy;
+}
+
+/**
+ * Writes the transcript of a harness switch's history as the conversation
+ * `id`, in the project folder of `cwd`, where Claude looks for it, and
+ * returns the uuid of the marker's line, its last. The folder's name comes
+ * from the real path, which Claude's process sees as its working directory.
+ */
+async function writeHistory(
+  configDir: string,
+  cwd: string,
+  id: string,
+  history: History,
+): Promise<string> {
+  const path = await realpath(cwd);
+  const project = claudeProject(path);
+  if (!project) {
+    throw new Error(
+      `Claude Code takes no history in a folder with so long a path: ${path}`,
+    );
+  }
+  const lines = claudeLines({
+    items: history.items,
+    marker: history.marker.text,
+    sessionId: id,
+    cwd: path,
+    time: new Date().toISOString(),
+  });
+  const folder = join(configDir, "projects", project);
+  await mkdir(folder, { recursive: true });
+  const target = join(folder, `${id}.jsonl`);
+  await writeFile(`${target}.part`, `${lines.join("\n")}\n`, { mode: 0o600 });
+  await rename(`${target}.part`, target);
+  return JSON.parse(lines.at(-1) ?? "{}").uuid;
 }
 
 /** The prompt as content blocks: its images, then its text. */

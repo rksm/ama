@@ -5,7 +5,9 @@
 // the protocol as Codex 0.169.1 speaks it.
 
 import { join, resolve } from "node:path";
+import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
+import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
 import type {
   Adapter,
@@ -89,7 +91,11 @@ export async function startCodex(
   options: AdapterOptions,
   turnEndWait = 2000,
 ): Promise<Adapter> {
-  const { from, onEvent, log, cwd, attach } = options;
+  const { onEvent, log, cwd, attach } = options;
+  const history =
+    options.from && "history" in options.from ? options.from.history : null;
+  const from =
+    options.from && "conversation" in options.from ? options.from : null;
   let { permissionMode } = options;
   checkMode(permissionMode);
   const argv = [options.command, ...options.args, "app-server"];
@@ -744,6 +750,15 @@ export async function startCodex(
       sandboxPolicy: opened.sandbox,
     };
     paginated = opened.thread.historyMode === "paginated";
+    if (history) {
+      // A harness switch: the history goes in before anything else reaches
+      // the new thread (HARNESS-SWITCH.org, "The door of each harness").
+      await request("thread/inject_items", {
+        threadId,
+        items: codexItems(history.items, history.marker.text),
+      });
+      await rolloutHolds(opened.thread.path, history.marker.id);
+    }
     if (attach) await goOn(attach, opened.thread.status);
   } catch (err) {
     // At an attach, the next logic goes on with the app-server.
@@ -959,6 +974,44 @@ export async function startCodex(
       clearTimeout(timer);
     },
   };
+}
+
+/**
+ * Resolves once the rollout at `path` holds `text`, and rejects after
+ * `wait` ms with the reason. No answer or notification says when Codex has
+ * written the injected items: thread/inject_items answers with an empty
+ * result, and nothing follows it
+ * (docs/harness-switch/E-codex/inject-and-turn.jsonl). In that run, the
+ * rollout's lines up to the marker carry times from during the call, but a
+ * time does not prove that the bytes were on disk. The record names the
+ * thread once the start is done, so a close right after it must find the
+ * history in the rollout, where a resume reads it and the page finds the
+ * marker.
+ * lessismore: Codex 0.171.0's binary says that a thread "is not materialized
+ * yet" before its first user message. If Codex writes no rollout before the
+ * first turn in some case, every such start fails here. Revisit when H2.3's
+ * live check runs this start.
+ */
+export async function rolloutHolds(
+  path: string | null,
+  text: string,
+  wait = 10_000,
+): Promise<void> {
+  if (!path) throw new Error("Codex names no rollout for the new thread");
+  const end = Date.now() + wait;
+  let reason = "";
+  while (Date.now() < end) {
+    try {
+      if ((await Bun.file(path).text()).includes(text)) return;
+      reason = "the rollout holds no marker";
+    } catch (err) {
+      reason = errorMessage(err);
+    }
+    await Bun.sleep(50);
+  }
+  throw new Error(
+    `Codex did not write the history into its rollout ${path} within ${wait / 1000} s: ${reason}`,
+  );
 }
 
 /** Throws for a name that is no permission mode of Codex. */

@@ -1,0 +1,141 @@
+// A small Pi RPC driver for H0.4, after docs/runtime/E7/rpc-driver.ts.txt.
+// It starts the pinned Pi with the flags of startPi in src/runner/pi.ts and
+// logs every protocol line with its time in ms since the start.
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+
+export const S = "/run/user/1000/h0-pi-1358594";
+export const PROJ = `${S}/proj`;
+export const AGENT = `${S}/agent`;
+const PI = readFileSync(`${S}/PI`, "utf8").trim();
+// As startPi: --mode rpc --approve -e <extension> --skill <dir>, then piArgs.
+export const OWN = ["--mode", "rpc", "--approve", "-e", `${AGENT}/pi-extension.ts`, "--skill", `${S}/agentdir/plugin/skills`];
+
+type Line = Record<string, any>;
+
+function clip(v: unknown): unknown {
+  if (typeof v === "string") return v.length > 1500 ? `${v.slice(0, 1500)}…[cut ${v.length}]` : v;
+  if (Array.isArray(v)) return v.map(clip);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clip(x)]));
+  return v;
+}
+
+export class Pi {
+  lines: Line[] = [];
+  t0 = performance.now();
+  exit: Promise<number>;
+  private next = 0;
+  private waiters: { from: number; pred: (l: Line) => boolean; resolve: (l: Line) => void }[] = [];
+  private proc: ReturnType<typeof Bun.spawn>;
+
+  constructor(public log: string, extra: string[], cwd = PROJ) {
+    writeFileSync(log, "");
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (!/^(HERDR|AMA_)/.test(k) && v !== undefined) env[k] = v;
+    env.PI_CODING_AGENT_DIR = AGENT;
+    const argv = [PI, ...OWN, ...extra];
+    this.proc = Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    this.write("start", { argv: ["pi", ...OWN, ...extra], pid: this.proc.pid });
+    this.exit = this.proc.exited;
+    this.read(this.proc.stdout as ReadableStream<Uint8Array>, "out");
+    this.read(this.proc.stderr as ReadableStream<Uint8Array>, "err");
+  }
+
+  get pid() { return this.proc.pid; }
+  ms() { return Math.round(performance.now() - this.t0); }
+  mark() { return this.lines.length; }
+
+  private write(dir: string, msg: unknown) {
+    appendFileSync(this.log, `${JSON.stringify({ t: this.ms(), dir, msg: clip(msg) })}\n`);
+  }
+
+  private async read(stream: ReadableStream<Uint8Array>, dir: "out" | "err") {
+    const dec = new TextDecoder();
+    let buf = "";
+    for await (const chunk of stream) {
+      buf += dec.decode(chunk, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const text = buf.slice(0, i).replace(/\r$/, "");
+        buf = buf.slice(i + 1);
+        if (dir === "err") { this.write("err", text); continue; }
+        let line: Line;
+        try { line = JSON.parse(text); } catch { this.write("bad", text); continue; }
+        // The deltas make the log long and say nothing new: the final message has the text.
+        this.lines.push(line);
+        if (line.type !== "message_update") this.write("out", line);
+        this.wake();
+      }
+    }
+  }
+
+  private wake() {
+    this.waiters = this.waiters.filter((w) => {
+      for (let i = w.from; i < this.lines.length; i++) {
+        if (w.pred(this.lines[i])) { w.resolve(this.lines[i]); return false; }
+      }
+      return true;
+    });
+  }
+
+  waitFor(pred: (l: Line) => boolean, from = 0, timeout = 180_000): Promise<Line> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`timeout waiting at ${this.ms()} ms`)), timeout);
+      this.waiters.push({ from, pred, resolve: (l) => { clearTimeout(timer); resolve(l); } });
+      this.wake();
+    });
+  }
+
+  raw(msg: Line) {
+    this.write("in", msg);
+    (this.proc.stdin as any).write(`${JSON.stringify(msg)}\n`);
+    (this.proc.stdin as any).flush();
+  }
+
+  async send(msg: Line, timeout = 180_000): Promise<Line> {
+    const id = `c${++this.next}`;
+    const from = this.mark();
+    this.raw({ id, ...msg });
+    return this.waitFor((l) => l.type === "response" && l.id === id, from, timeout);
+  }
+
+  /** Sends a prompt and waits for agent_settled. Returns the lines of the turn. */
+  async turn(message: string, timeout = 300_000): Promise<Line[]> {
+    const from = this.mark();
+    const r = await this.send({ type: "prompt", message, streamingBehavior: "followUp" });
+    if (!r.success) throw new Error(`prompt refused: ${r.error}`);
+    if (r.data?.disposition === "handled") return this.lines.slice(from);
+    await this.waitFor((l) => l.type === "agent_settled", from, timeout);
+    return this.lines.slice(from);
+  }
+
+  note(text: string) { this.write("note", text); }
+
+  async close(): Promise<{ code: number; ms: number }> {
+    const t = performance.now();
+    this.write("in", "<close stdin>");
+    (this.proc.stdin as any).end();
+    const timer = setTimeout(() => this.proc.kill("SIGKILL"), 15_000);
+    const code = await this.exit;
+    clearTimeout(timer);
+    const ms = Math.round(performance.now() - t);
+    this.write("exit", { code, ms });
+    return { code, ms };
+  }
+}
+
+/** The assistant messages that ended in a turn's lines. */
+export function replies(lines: Line[]) {
+  return lines.filter((l) => l.type === "message_end" && l.message?.role === "assistant").map((l) => l.message);
+}
+
+/** What a turn did: the tool calls, the texts, the usage, and errors. */
+export function summary(lines: Line[]) {
+  const ms = replies(lines);
+  return {
+    calls: lines.filter((l) => l.type === "tool_execution_start").map((l) => ({ tool: l.toolName, args: l.args })),
+    toolErrors: lines.filter((l) => l.type === "tool_execution_end" && l.isError).map((l) => ({ tool: l.toolName, result: JSON.stringify(l.result).slice(0, 300) })),
+    texts: ms.flatMap((m: any) => m.content.filter((c: any) => c.type === "text").map((c: any) => c.text)),
+    usage: ms.map((m: any) => ({ model: `${m.provider}/${m.model}`, stop: m.stopReason, err: m.errorMessage, input: m.usage?.input, output: m.usage?.output, cacheRead: m.usage?.cacheRead, total: m.usage?.totalTokens, cost: m.usage?.cost?.total })),
+    compactions: lines.filter((l) => /^compaction_/.test(l.type)).map((l) => ({ type: l.type, reason: l.reason, aborted: l.aborted, willRetry: l.willRetry, err: l.errorMessage, tokensBefore: l.result?.tokensBefore, summary: l.result?.summary?.slice(0, 400) })),
+  };
+}

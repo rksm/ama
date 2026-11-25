@@ -5,6 +5,7 @@
 // so an abandoned branch stays where Pi wrote it, inside a rewind fold.
 
 import { type Image, type Item, image } from "./entries.ts";
+import { markerDivider, PI_MARKER_TYPE } from "./marker.ts";
 
 type Block = {
   type?: string;
@@ -40,6 +41,8 @@ type Message = {
   command?: string;
   output?: string;
   exitCode?: number;
+  /** A command run with `!!`, which Pi keeps from the model. */
+  excludeFromContext?: boolean;
   // custom
   customType?: string;
 };
@@ -85,8 +88,13 @@ export function piItems(line: unknown, _previous: unknown): Item[] {
     // An extension's message to the model. Pi's own view hides it when
     // `display` is false, but the page hides all context unless asked, so
     // it shows each one as context.
+    // The marker of a harness switch is one too (marker.ts).
     case "custom_message":
-      items.push(context(l.customType, l.content, time));
+      items.push(
+        (l.customType === PI_MARKER_TYPE &&
+          markerDivider(textOf(l.content), time)) ||
+          context(l.customType, l.content, time),
+      );
       break;
     // The rest make no entries: the session header, model, thinking level,
     // and name changes, context edits, and `custom` lines, which hold an
@@ -211,7 +219,10 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
     // call and its result share the line's ID.
     case "bashExecution":
       return [
-        call(id, "bash", { command: m.command ?? "" }, time),
+        {
+          ...call(id, "bash", { command: m.command ?? "" }, time),
+          byUser: m.excludeFromContext ? "hidden" : "seen",
+        },
         {
           kind: "result",
           id,
@@ -231,21 +242,27 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
   }
 }
 
-/** The title names the command or the file a call works on. */
+/**
+ * The title names the command or the file a call works on. A call of
+ * another harness, from a harness switch, can name its file as Claude
+ * Code's do, `file_path`.
+ */
 function call(
   id: string,
   tool: string,
   args: Record<string, unknown>,
   time: string | null,
-): Item {
+): Extract<Item, { kind: "call" }> {
   const command = typeof args.command === "string" ? args.command : null;
-  const path = typeof args.path === "string" ? args.path : null;
+  const file = args.path ?? args.file_path;
+  const path = typeof file === "string" ? file : null;
   return {
     kind: "call",
     id,
     tool,
     title: (command ?? path ?? "").split("\n")[0] ?? "",
     input: command ?? JSON.stringify(args, null, 2),
+    arguments: args,
     time,
   };
 }

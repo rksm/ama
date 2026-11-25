@@ -7,6 +7,7 @@
 // session's, holds the same lines, each marked isSidechain.
 
 import { type Image, type Item, image } from "./entries.ts";
+import { markerDivider } from "./marker.ts";
 
 type Content = string | Block[];
 
@@ -198,6 +199,8 @@ function userItems(e: Line, time: string | null): Item[] {
         tool: "!",
         title: input.split("\n")[0] ?? "",
         input,
+        arguments: input,
+        byUser: "seen",
         time,
       },
     ];
@@ -242,8 +245,12 @@ function userItems(e: Line, time: string | null): Item[] {
     }
   }
   if (!text && images.length === 0) return items;
+  // The marker of a harness switch is an isMeta line (marker.ts).
+  const marker = e.isMeta ? markerDivider(text, time) : null;
   if (e.isCompactSummary) {
     items.push({ kind: "divider", label: "Compacted", text, time });
+  } else if (marker) {
+    items.push(marker);
   } else if (text.startsWith("[Request interrupted")) {
     items.push({ kind: "divider", label: "Interrupted", text: "", time });
   } else if (
@@ -400,6 +407,7 @@ function callItem(
     title: title?.trim().split("\n")[0] ?? "",
     input:
       typeof readable === "string" ? readable : JSON.stringify(input, null, 2),
+    arguments: input,
     time,
   };
 }

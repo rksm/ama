@@ -70,6 +70,7 @@ test("a call names its tool and what it works on", () => {
         null,
         2,
       ),
+      arguments: { target_file: "/tmp/demo/src/cli.rs", limit: 200 },
       time: time(5),
     },
     {
@@ -78,6 +79,10 @@ test("a call names its tool and what it works on", () => {
       tool: "run_terminal_command",
       title: "cargo test",
       input: "cargo test\ncargo clippy",
+      arguments: {
+        command: "cargo test\ncargo clippy",
+        description: "Run the tests",
+      },
       time: time(12),
     },
   ]);

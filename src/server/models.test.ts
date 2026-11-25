@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { DEFAULT_PROFILES, type ProfileConfig } from "../runner/profiles.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
-import { answerModels } from "./models.ts";
-import type { ModelChoice, ProgramAsker } from "./programs.ts";
+import { answerModels, pickedProfile } from "./models.ts";
+import type { ModelChoice, ProgramAsker, ProgramRun } from "./programs.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { Store } from "./state.ts";
 
@@ -41,21 +43,59 @@ function setup(agents: Partial<RecordView>[]) {
     { id: "plain", model: "plain", efforts: [], defaultEffort: null },
   ];
   const listed: string[] = [];
-  const ask: ProgramAsker = async (program, target, cwd) => {
+  const runs: ProgramRun[] = [];
+  const ask: ProgramAsker = async (program, target, cwd, run) => {
     listed.push(`${target.id} ${program} ${cwd}`);
+    runs.push(run);
     return { models, commands: [] };
   };
   const server = { timeout() {} };
-  const get = (pane: string) =>
+  const get = (pane: string, query = "") =>
     answerModels(
-      new Request("http://127.0.0.1/"),
+      new Request(`http://127.0.0.1/${query}`),
       server,
       { machine: "storm", pane },
       store,
       [local],
       ask,
     );
-  return { get, listed };
+  return { get, listed, runs, store, ask };
+}
+
+/** config.yaml's default profiles, and three of its own after them. */
+const PROFILES: Record<string, ProfileConfig> = {
+  ...DEFAULT_PROFILES,
+  "claude-work": {
+    harness: "claude",
+    command: "claude-work",
+    args: ["--flag"],
+    env: { CLAUDE_CONFIG_DIR: "/home/sample/.claude-work" },
+    permissionMode: null,
+  },
+  "pi-router": {
+    harness: "pi",
+    command: "pi",
+    args: [],
+    env: { PI_CODING_AGENT_DIR: "/home/sample/.pi-router" },
+    permissionMode: null,
+  },
+  meta: { ...(DEFAULT_PROFILES.claude as ProfileConfig) },
+};
+
+/** A runner's Claude agent with the profile `profile`, in a store with PROFILES. */
+function withProfiles(profile = "claude") {
+  const runner = agentOf(
+    record({
+      harness: "claude",
+      profile: { name: profile, command: "claude", args: [], env: {} },
+      cwd: "/home/sample/project",
+      model: "opus",
+      context: { tokens: 5, window: 1_000_000 },
+    }),
+  );
+  const found = setup([{ ...runner, id: "w1:p1" }]);
+  found.store.setConfig({ ...DEFAULT_CONFIG, profiles: PROFILES }, null);
+  return found;
 }
 
 test("GET models answers the program's models", async () => {
@@ -86,4 +126,195 @@ test("Only Claude, Codex, and Pi have a model switch", async () => {
   expect((await get("w1:p1")).status).toBe(409);
   expect((await get("w1:p9")).status).toBe(404);
   expect(listed).toEqual([]);
+});
+
+test("GET models names the other profiles, also one of the agent's own harness, and each model's window", async () => {
+  const { get } = withProfiles();
+  const answer = await (await get("w1:p1")).json();
+  expect(answer.profiles).toEqual([
+    { name: "codex", harness: "codex" },
+    { name: "pi", harness: "pi" },
+    { name: "claude-work", harness: "claude" },
+    { name: "pi-router", harness: "pi" },
+  ]);
+  // The record named "opus" with its window. No record named "plain".
+  expect(
+    answer.models.map((m: { id: string; window: number | null }) => [
+      m.id,
+      m.window,
+    ]),
+  ).toEqual([
+    ["opus", 1_000_000],
+    ["plain", null],
+  ]);
+});
+
+test("GET models of another profile asks its program with its command, arguments, and variables, in the agent's folder", async () => {
+  const { get, listed, runs, store } = withProfiles();
+  // A Pi agent's record named the window of Pi's "plain".
+  store.recordClosedRunner(
+    "local",
+    agentOf(
+      record({
+        id: "w1:p2",
+        harness: "pi",
+        model: "plain",
+        context: { tokens: 5, window: 1_048_576 },
+        closed: { at: 1000, by: "exit", reason: "", turn: false, call: null },
+      }),
+    ),
+    "alpha",
+  );
+  const res = await get("w1:p1", "?profile=pi-router");
+  expect(res.status).toBe(200);
+  const answer = await res.json();
+  expect(Object.keys(answer)).toEqual(["program", "models"]);
+  expect(answer.program).toBe("pi");
+  // A Pi model's window comes from Pi's records, not from Claude's.
+  expect(answer.models[0]).toEqual({
+    id: "opus",
+    model: "claude-opus-5-5",
+    efforts: ["low", "high"],
+    defaultEffort: null,
+    window: null,
+  });
+  expect(answer.models[1].window).toBe(1_048_576);
+  expect(listed).toEqual(["local pi /home/sample/project"]);
+  // Its own config folder, not the agent's.
+  expect(runs).toEqual([
+    {
+      command: "pi",
+      args: [],
+      env: { PI_CODING_AGENT_DIR: "/home/sample/.pi-router" },
+    },
+  ]);
+});
+
+test("GET models of the agent's own profile answers as without it, and of an unknown one 400", async () => {
+  const { get, listed } = withProfiles();
+  const own = await (await get("w1:p1", "?profile=claude")).json();
+  expect(own.program).toBe("claude");
+  expect(own.profiles).toHaveLength(4);
+  expect((await get("w1:p1", "?profile=gone")).status).toBe(400);
+  expect((await get("w1:p1", "?profile=")).status).toBe(400);
+  expect(listed).toEqual(["local claude /home/sample/project"]);
+});
+
+test("pickedProfile answers the profile, the model, and the effort that its program offers, or the error", async () => {
+  const { store, ask, runs } = withProfiles();
+  const agent = store.agent("local", "w1:p1");
+  if (!agent) throw new Error("no agent");
+  const pick = async (body: object) => {
+    const picked = await pickedProfile(body, local, agent, store, ask);
+    return picked instanceof Response
+      ? `${picked.status} ${(await picked.json()).error}`
+      : picked;
+  };
+  expect(
+    await pick({ profile: "claude-work", model: "opus", effort: "high" }),
+  ).toEqual({
+    name: "claude-work",
+    profile: {
+      harness: "claude",
+      command: "claude-work",
+      args: ["--flag"],
+      env: { CLAUDE_CONFIG_DIR: "/home/sample/.claude-work" },
+      permissionMode: null,
+    },
+    model: "opus",
+    effort: "high",
+  });
+  expect(runs.at(-1)).toEqual({
+    command: "claude-work",
+    args: ["--flag"],
+    env: { CLAUDE_CONFIG_DIR: "/home/sample/.claude-work" },
+  });
+  expect(await pick({ profile: "codex", model: "plain" })).toMatchObject({
+    name: "codex",
+    model: "plain",
+    effort: null,
+  });
+  expect(await pick({ profile: "claude", model: "opus", effort: "high" })).toBe(
+    "400 the agent runs with this profile: switch its model instead",
+  );
+  expect(await pick({ profile: "gone", model: "opus" })).toBe(
+    "400 profile must be one of claude, codex, pi, claude-work, pi-router, meta",
+  );
+  expect(await pick({ profile: "codex" })).toBe(
+    "400 model must be the ID of a model",
+  );
+  expect(await pick({ profile: "codex", model: "sonnet" })).toBe(
+    "400 codex offers no model sonnet",
+  );
+  expect(await pick({ profile: "codex", model: "opus", effort: "max" })).toBe(
+    "400 the effort of opus must be one of low, high",
+  );
+  expect(await pick({ profile: "codex", model: "plain", effort: "low" })).toBe(
+    "400 plain takes no effort",
+  );
+});
+
+test("GET models of another profile answers 502 when its program fails", async () => {
+  const { store } = withProfiles();
+  const res = await answerModels(
+    new Request("http://127.0.0.1/?profile=codex"),
+    { timeout() {} },
+    { machine: "storm", pane: "w1:p1" },
+    store,
+    [local],
+    async () => {
+      throw new Error("codex ended without its answer");
+    },
+  );
+  expect(res.status).toBe(502);
+  expect((await res.json()).error).toBe("codex ended without its answer");
+});
+
+test("A harness switch leaves the profile meta alone: no agent moves onto it, and a meta agent keeps it", async () => {
+  const plain = withProfiles();
+  const listedNames = async (found: ReturnType<typeof withProfiles>) =>
+    (await (await found.get("w1:p1")).json()).profiles.map(
+      (p: { name: string }) => p.name,
+    );
+  expect(await listedNames(plain)).not.toContain("meta");
+  const onto = await plain.get("w1:p1", "?profile=meta");
+  expect(onto.status).toBe(400);
+  expect((await onto.json()).error).toBe(
+    "a harness switch does not move an agent onto the profile meta",
+  );
+  const agent = plain.store.agent("local", "w1:p1");
+  if (!agent) throw new Error("no agent");
+  const picked = await pickedProfile(
+    { profile: "meta", model: "opus", effort: "high" },
+    local,
+    agent,
+    plain.store,
+    plain.ask,
+  );
+  expect(picked).toBeInstanceOf(Response);
+  expect((await (picked as Response).json()).error).toBe(
+    "a harness switch does not move an agent onto the profile meta",
+  );
+
+  const meta = withProfiles("meta");
+  expect(await listedNames(meta)).toEqual([]);
+  // Its own profile still lists its own program's models.
+  expect((await meta.get("w1:p1", "?profile=meta")).status).toBe(200);
+  const metaAgent = meta.store.agent("local", "w1:p1");
+  if (!metaAgent) throw new Error("no agent");
+  for (const profile of ["claude", "codex", "meta"]) {
+    const away = await pickedProfile(
+      { profile, model: "opus", effort: "high" },
+      local,
+      metaAgent,
+      meta.store,
+      meta.ask,
+    );
+    expect((await (away as Response).json()).error).toBe(
+      "a meta agent keeps its profile meta: a harness switch does not move it",
+    );
+  }
+  // No program was asked for a switch that cannot happen.
+  expect(plain.runs).toHaveLength(1);
+  expect(meta.runs).toHaveLength(2);
 });

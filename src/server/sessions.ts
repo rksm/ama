@@ -12,6 +12,7 @@
 // app-server lists a folder's threads (thread/list), as Codex's own picker
 // does. See BRIEF.org, "Facts about the agents' programs".
 
+import { claudeProject } from "../conversation/claude-writer.ts";
 import {
   configFolder,
   parseLines,
@@ -149,18 +150,6 @@ export function listSessions(
 const ENDS = 256 * 1024;
 /** A prompt line longer than this, such as one with an image, gives no prompt. */
 const LINE_BYTES = 32 * 1024;
-
-/**
- * Claude's name for a folder's sessions folder: each character other than a
- * letter or a digit becomes "-".
- * lessismore: Claude cuts a name longer than 200 characters and adds a hash
- * of the path, so such a folder lists no sessions. Revisit when Robert works
- * in one.
- */
-export function claudeProject(cwd: string): string | null {
-  const name = cwd.replace(/[^a-zA-Z0-9]/g, "-");
-  return name.length <= 200 ? name : null;
-}
 
 async function listClaude(
   ssh: Ssh,

@@ -4,16 +4,18 @@
 // holds the protocol's facts.
 
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { piMessageId } from "../conversation/pi.ts";
+import { piSessionLines } from "../conversation/pi-writer.ts";
 import type { Answer } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
   AdapterOptions,
   HarnessRequest,
+  History,
   Prompt,
   Settings,
 } from "./adapter.ts";
@@ -96,15 +98,20 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     INSTRUCTIONS,
   ];
   const fixed = [options.command, ...options.args, ...own];
+  const configDir =
+    options.env.PI_CODING_AGENT_DIR ||
+    join(options.env.HOME || homedir(), ".pi", "agent");
+  const from = options.from;
+  const written =
+    from && "history" in from
+      ? await writeHistory(from.history, options, configDir)
+      : null;
   const child = options.spawn({
-    argv: [...fixed, ...piArgs(options)],
+    argv: [...fixed, ...piArgs(options, written)],
     cwd: options.cwd,
     env: options.env,
     fixed,
   });
-  const configDir =
-    options.env.PI_CODING_AGENT_DIR ||
-    join(options.env.HOME || homedir(), ".pi", "agent");
 
   // The IDs of this logic's commands. Pi answers whichever logic is
   // attached, so an answer to an earlier logic's command must find none
@@ -427,6 +434,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     if (attach) throw err;
     child.kill("SIGTERM");
     await ended;
+    if (written) await rm(written, { force: true });
     const { code, signal } = await child.exited;
     throw new Error(
       `pi did not start (exit code ${code}, signal ${signal}): ${errorMessage(err)}`,
@@ -562,13 +570,23 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   };
 }
 
-/** The arguments of the conversation, the model, and the thinking level. */
-function piArgs({ from, model, effort }: AdapterOptions): string[] {
+/**
+ * The arguments of the conversation, the model, and the thinking level.
+ * `written` is the session file that writeHistory wrote for a start from a
+ * history, which Pi opens as any other.
+ */
+function piArgs(
+  { model, effort, from }: AdapterOptions,
+  written: string | null,
+): string[] {
   const args: string[] = [];
   // Without the flags, a resumed session gets the settings' default (E7).
   if (model) args.push("--model", model);
   if (effort) args.push("--thinking", effort);
-  if (!from) return [...args, "--session-id", crypto.randomUUID()];
+  if (written) return [...args, "--session", written];
+  if (!from || !("conversation" in from)) {
+    return [...args, "--session-id", crypto.randomUUID()];
+  }
   const { kind, value } = from.conversation;
   if (kind === "path" && isAbsolute(value) && existsSync(value)) {
     // --fork copies the whole session into a new file at once.
@@ -585,6 +603,54 @@ function piArgs({ from, model, effort }: AdapterOptions): string[] {
     throw new Error(`the Pi session file ${value} is not there`);
   }
   return [...args, "--session-id", id];
+}
+
+/**
+ * Writes a harness switch's history as a new session file (pi-writer.ts),
+ * where Pi puts a session of the agent's folder by default, and gives its
+ * path. A start that fails removes it, since Pi lists it otherwise.
+ * lessismore: Pi's own folder can also come from --session-dir,
+ * PI_CODING_AGENT_SESSION_DIR, or sessionDir in its settings, and then Pi's
+ * list of the folder's sessions misses this file, which --session opens
+ * all the same. Revisit when a profile sets one.
+ */
+async function writeHistory(
+  history: History,
+  options: AdapterOptions,
+  configDir: string,
+): Promise<string> {
+  // Pi's session IDs are UUIDv7, and its file names start with the time.
+  // Pi names the folder after its working folder's real path (getcwd).
+  const cwd = await realpath(options.cwd);
+  const id = Bun.randomUUIDv7();
+  const time = Date.now();
+  const folder = join(
+    configDir,
+    "sessions",
+    `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`,
+  );
+  const file = join(
+    folder,
+    `${new Date(time).toISOString().replace(/[:.]/g, "-")}_${id}.jsonl`,
+  );
+  const lines = piSessionLines(history.items, history.marker.text, {
+    id,
+    cwd,
+    time,
+    model: options.model,
+  });
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  // Pi lists the folder's .jsonl files, so a half-written file must not end
+  // in .jsonl.
+  const temporary = `${file}.tmp`;
+  try {
+    await writeFile(temporary, `${lines.join("\n")}\n`, { mode: 0o600 });
+    await rename(temporary, file);
+  } catch (err) {
+    await rm(temporary, { force: true });
+    throw err;
+  }
+  return file;
 }
 
 /** An image file as Pi's image content. */

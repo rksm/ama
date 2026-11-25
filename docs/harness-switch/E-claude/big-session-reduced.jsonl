@@ -1,0 +1,19 @@
+{"type":"user","uuid":"2022f78c-55e1-4524-85c4-9e787125f568","content":"The first word is AMBERLOCH. Then read part one of the log."}
+{"type":"assistant","uuid":"3b0d8b75-a8bf-45ad-9cff-9a8e5d5cfef8","parentUuid":"2022f78c-55e1-4524-85c4-9e787125f568","model":"gpt-6.2-sol","content":[{"type":"tool_use","id":"call_big1","name":"exec_command","input":{"cmd":"cat log1.txt"}}]}
+{"type":"user","uuid":"70345a53-a16f-4c90-a230-4aaad67c4499","parentUuid":"3b0d8b75-a8bf-45ad-9cff-9a8e5d5cfef8","content":[{"type":"tool_result","tool_use_id":"call_big1","content":"<1780022 characters of made-up filler>"}]}
+{"type":"assistant","uuid":"a9ebf45b-4845-457e-b489-46de8ba7af82","parentUuid":"70345a53-a16f-4c90-a230-4aaad67c4499","model":"gpt-6.2-sol","content":[{"type":"text","text":"Read part one."}]}
+{"type":"user","uuid":"0445a594-16bd-4f2a-81a0-1d4bbb5a7b19","parentUuid":"a9ebf45b-4845-457e-b489-46de8ba7af82","content":"The middle word is FERNVALE. Read part two."}
+{"type":"assistant","uuid":"7000aedb-47ad-4599-b272-302994aad592","parentUuid":"0445a594-16bd-4f2a-81a0-1d4bbb5a7b19","model":"gpt-6.2-sol","content":[{"type":"tool_use","id":"call_big2","name":"exec_command","input":{"cmd":"cat log2.txt"}}]}
+{"type":"user","uuid":"72f046eb-e861-4404-a341-115c8e4e56f2","parentUuid":"7000aedb-47ad-4599-b272-302994aad592","content":[{"type":"tool_result","tool_use_id":"call_big2","content":"<1370048 characters of made-up filler>"}]}
+{"type":"assistant","uuid":"111f1aeb-2f81-4dfe-9695-6370d3b4e3ef","parentUuid":"72f046eb-e861-4404-a341-115c8e4e56f2","model":"gpt-6.2-sol","content":[{"type":"text","text":"Read part two."}]}
+{"type":"user","uuid":"8601bfc6-3a86-42a5-862b-9541e086ed0e","parentUuid":"111f1aeb-2f81-4dfe-9695-6370d3b4e3ef","content":"The last word is GLIMMERTON."}
+{"type":"assistant","uuid":"a3383873-458a-4193-b37f-e4c258e8f1d5","parentUuid":"8601bfc6-3a86-42a5-862b-9541e086ed0e","model":"gpt-6.2-sol","content":[{"type":"text","text":"Noted."}]}
+{"type":"user","uuid":"eb6de829-9cc9-479b-a7e4-cf829b66f8a8","parentUuid":"a3383873-458a-4193-b37f-e4c258e8f1d5","isMeta":true,"content":"<harness-switch id=\"hs-big00001\">\nThe conversation above ran in Codex with the model gpt-6.2-sol. Its tool calls, such as exec_command, were Codex tools and are not your tools.\n</harness-switch>"}
+{"type":"assistant","uuid":"b6206edc-bf64-4aa4-ad83-d27eca3da9b1","parentUuid":"eb6de829-9cc9-479b-a7e4-cf829b66f8a8","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}
+{"type":"user","uuid":"3c04b55d-d3c9-4c23-99a3-ac6e0540d078","parentUuid":"b6206edc-bf64-4aa4-ad83-d27eca3da9b1","origin":{"kind":"human"},"content":"Without tools, one line: which first, middle, and last words did I give you?"}
+{"type":"last-prompt","leafUuid":"666382a3-da7d-4d4f-ad3c-b46b695f3278"}
+{"type":"system","subtype":"compact_boundary","uuid":"23cc6f4a-c32f-4a02-b975-df1751986eda"}
+{"type":"user","uuid":"19fbb6fd-6ea1-4938-b5c5-16e1898be1f0","parentUuid":"98ee9a1e-69cd-404e-af3f-accbd7544c4a","isCompactSummary":true,"content":"This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n<system-reminder>\n<tools-used-before-summary>exec_command</tools-used-before-summary>\n</system-reminder>\nSummary:\n1. Primary Request and Intent:\n  "}
+{"type":"last-prompt","leafUuid":"c6d0f7bb-7648-4a7e-aacf-8fce736325b7"}
+{"type":"assistant","uuid":"7f619cff-5e83-4e15-b3ba-41fcb23a23c7","parentUuid":"c6d0f7bb-7648-4a7e-aacf-8fce736325b7","model":"claude-haiku-5-5","content":[{"type":"text","text":"First word: AMBERLOCH. Middle word: FERNVALE. Last word: GLIMMERTON."}]}
+{"type":"last-prompt","leafUuid":"4a2f1494-a16d-42a8-8fd0-c584cf5359f6"}
