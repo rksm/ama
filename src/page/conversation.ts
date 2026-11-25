@@ -146,6 +146,7 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedShowTools,
   showSavedColumn,
 } from "./start.ts";
 import { store } from "./store.ts";
@@ -837,8 +838,8 @@ export function openConversation(
     update();
   }
 
-  /** Whether tool calls, runs of them, and thinking show (see render): t t and the name's menu switch it, and each load starts with them. */
-  let showTools = true;
+  /** Whether tool calls, runs of them, and thinking show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. */
+  let showTools = savedShowTools();
   function toggleTools(): void {
     showTools = !showTools;
     update();

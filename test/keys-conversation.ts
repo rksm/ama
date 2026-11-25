@@ -601,6 +601,33 @@ test("t t hides the tool calls, their runs, and thinking, and shows them again",
   expect(await blocks()).toEqual(all);
 });
 
+test("with config.yaml's conversation.show-tools false, a conversation opens without its tool calls, and t t shows them", async () => {
+  const all = await blocks();
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const showTools = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation?.showTools`,
+    );
+  await Bun.write(file, `${saved}conversation:\n  show-tools: false\n`);
+  try {
+    await waitFor(async () => (await showTools()) === false, "the setting");
+    // load clears the saved view, so the page opens without it.
+    const detour = new URL("/not-a-page", page).href;
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await cdp("Page.navigate", { url: page });
+    await waitFor(async () => (await blocks()).length === 4, "the blocks");
+    expect(await blocks()).toEqual([all[0], all[2], all[3], all[5]]);
+    await leavePromptBox();
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+  } finally {
+    await Bun.write(file, saved);
+  }
+  await waitFor(async () => (await showTools()) === true, "the setting back");
+});
+
 test("g and the summary's time ask for a new summary, also without new activity, and the time shows its progress", async () => {
   refreshes.length = 0;
   const request = {

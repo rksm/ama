@@ -143,6 +143,8 @@ export interface Config {
     blockViewer: string;
     /** Whether the prompt box takes the focus when a conversation opens. */
     focusPrompt: boolean;
+    /** Whether a conversation opens with its tool calls and thinking shown (t t switches them). */
+    showTools: boolean;
   };
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
@@ -223,6 +225,7 @@ export const DEFAULT_CONFIG: Config = {
     promptHeight: DEFAULT_PROMPT_HEIGHT,
     blockViewer: "desktop",
     focusPrompt: true,
+    showTools: true,
   },
   summaries: {
     provider: "codex",
@@ -425,6 +428,9 @@ function parseConversation(
     } else if (key === "focus-prompt") {
       if (typeof v === "boolean") conversation.focusPrompt = v;
       else problems.push("conversation.focus-prompt must be true or false");
+    } else if (key === "show-tools") {
+      if (typeof v === "boolean") conversation.showTools = v;
+      else problems.push("conversation.show-tools must be true or false");
     } else {
       problems.push(`unknown key "conversation.${key}"`);
     }

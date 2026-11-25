@@ -127,12 +127,18 @@ export function savedFocusPrompt(): boolean {
   return savedConversation().focusPrompt !== false;
 }
 
+/** config.yaml's conversation.show-tools, as the frame saw it last: whether a conversation opens with its tool calls and thinking shown. On by default. */
+export function savedShowTools(): boolean {
+  return savedConversation().showTools !== false;
+}
+
 /** config.yaml's conversation section in the saved view. An older page may have saved none. */
 function savedConversation(): {
   maxWidth?: unknown;
   column?: unknown;
   promptHeight?: unknown;
   focusPrompt?: unknown;
+  showTools?: unknown;
 } {
   const saved = savedView().conversation;
   return typeof saved === "object" && saved !== null ? saved : {};
