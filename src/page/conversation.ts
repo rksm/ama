@@ -3259,7 +3259,8 @@ export function openConversation(
       let block: HTMLElement | null;
       let text: string | null = selected;
       let what: string | undefined;
-      if (selected.trim()) {
+      // Any selected text counts, also spaces alone, which stay as selected.
+      if (selected) {
         const range = (selection as Selection).getRangeAt(0);
         const blockOf = (node: Node) =>
           (node instanceof Element
@@ -3291,6 +3292,11 @@ export function openConversation(
         echo("The page does not know its agent yet");
         return null;
       }
+      // lessismore: an agent link names an agent, and the server finds only
+      // an agent's page (agentAddress in src/server/actions.ts). A subagent's
+      // page exists only while its agent is open, and a closed agent's
+      // subagents have no page. So a subagent's quote links its agent,
+      // without a block. Revisit when quotes from subagents need their block.
       const subagent = page.dataset.quoteSubagent !== undefined;
       return quoteText({
         source: page.dataset.quoteSource || agent,

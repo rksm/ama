@@ -229,6 +229,21 @@ test("a selection of diff lines quotes those lines, with their spaces, linked to
   expect(value).toEndWith(":\n\n```\n-  old line  \n+    new line\n```\n\n");
 });
 
+test("a selection of spaces alone quotes the spaces, not the whole block", async () => {
+  await open(source);
+  await press("ESC");
+  const call = blockWith("Edit");
+  await js(`${call}.querySelector("summary").click()`);
+  await until(`!!${call}.querySelector("pre.diff")`);
+  // The two spaces at the end of "-  old line  ".
+  const old = `${call}.querySelectorAll("pre.diff span")[1].firstChild`;
+  await selectText(`[${old}, 11]`, `[${old}, 13]`);
+  await js(`document.activeElement.blur()`);
+  await press(">");
+  await until(`${box()}.value !== ""`);
+  expect(await js<string>(`${box()}.value`)).toEndWith(":\n\n```\n  \n```\n\n");
+});
+
 test("a selection across two blocks quotes nothing and says why", async () => {
   await open(source);
   await press("ESC");
