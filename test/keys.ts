@@ -3201,6 +3201,60 @@ test("ama live eval page/<id> runs a module against the live object of the overv
   }
 });
 
+test("restart-all restarts the agents that offer Restart, and asks first when one of them works", async () => {
+  if (!dashboard) throw new Error("no dashboard");
+  const { store } = dashboard;
+  const agentOf = async (id: string) => {
+    const agent = (await targetState()).agents.find((a) => a.record.id === id);
+    if (!agent) throw new Error(`no agent ${id}`);
+    return agent;
+  };
+  const pid = async (id: string) => (await agentOf(id)).record.runner.run?.pid;
+  const offer = async (id: string, reason: string | null) =>
+    store.offerRestart("local", (await agentOf(id)).record, reason);
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  await session.reportAgent(pane.other, "omp", "working");
+  await until(`!!document.querySelector('${rowOf(pane.other)} .s-working')`);
+  const [idleBefore, otherBefore] = [
+    await pid(pane.idle),
+    await pid(pane.other),
+  ];
+  try {
+    await offer(pane.idle, "Test needs a Restart.");
+    await offer(pane.other, "Test needs a Restart.");
+    await until(
+      `document.querySelectorAll('#rows [data-act="restart"]').length === 2`,
+    );
+    await press("M-x");
+    await type("restart every agent");
+    await press("RET");
+    await until(
+      `document.getElementById("palette-input").placeholder.startsWith("1 of the 2 agents")`,
+    );
+    const shown = await entries();
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toContain("Restart all 2, also the working ones");
+    expect(shown[0]).toContain(`cuts the turns of ${pane.other}`);
+    expect(shown[1]).toContain("Restart only the 1 that do not work");
+    await press("C-n");
+    await press("RET");
+    await until(
+      `document.getElementById("echo").textContent === "Restarted 1 agent"`,
+    );
+    await waitFor(
+      async () => (await pid(pane.idle)) !== idleBefore,
+      "the idle agent's new runner",
+    );
+    expect(await pid(pane.other)).toBe(otherBefore);
+  } finally {
+    await offer(pane.other, null);
+    await session.reportAgent(pane.other, "omp", "idle");
+  }
+});
+
 test("K asks before it cleans up and closes an agent, and n cancels", async () => {
   await select(agentKey(pane.closable));
   await press("K");

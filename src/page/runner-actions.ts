@@ -1,13 +1,13 @@
 // The commands of a runner's agent that the overview and the conversation
 // page share: Restart, the agent's name and workspace, and its permission
 // mode. The overview
-// also renames and moves a workspace, and resumes the agents that a reboot
-// closed. Each asks in the palette and sends one request; the live state
+// also renames and moves a workspace, restarts every agent that needs a
+// Restart, and resumes the agents that a reboot closed. Each asks in the palette and sends one request; the live state
 // then shows the change. A failure shows in the notice that the calling
 // page passes. BRIEF.org, "Closed agents, Resume, Restart, and a
 // reboot" and "The machine commands", is the design.
 
-import type { AgentView, WorkspaceView } from "../server/state.ts";
+import type { AgentView, TargetInfo, WorkspaceView } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentUrl, post, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
@@ -37,6 +37,76 @@ export async function restartAgent(
   echo(error ? "" : "Restarted", false, signal);
   if (error) notice(`Restart failed: ${error}`);
 }
+
+/**
+ * Restarts every agent whose row offers Restart, on each online machine, all
+ * at once. A Restart cuts a turn, so when some of them work, the palette
+ * first asks whether to restart those too.
+ */
+export function restartAllThatNeedIt(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  targets: Iterable<{ info: TargetInfo; agents: Map<string, AgentView> }>,
+): void {
+  const due = [...targets]
+    .filter((t) => t.info.status === "online")
+    .flatMap(({ info, agents }) =>
+      [...agents.values()]
+        .filter((agent) => agent.restart)
+        .map((agent) => ({ machine: info.id, agent })),
+    );
+  if (!due.length) {
+    echo("No agent needs a Restart");
+    return;
+  }
+  const working = due.filter((d) => d.agent.record.status === "working");
+  const restart = async (list: typeof due) => {
+    echo(`Restarting ${agents(list.length)}…`, true, signal);
+    const failed = await Promise.all(
+      list.map(async ({ machine, agent }) => {
+        const key = `${machine}/${agent.record.id}`;
+        if (restarting.has(key)) return undefined;
+        restarting.add(key);
+        const error = await post(
+          agentUrl(machine, agent.record.id, "restart"),
+          {},
+        );
+        restarting.delete(key);
+        return error && `${agent.record.name ?? agent.record.id}: ${error}`;
+      }),
+    ).then((errors) => errors.filter((e) => e !== undefined));
+    echo(`Restarted ${agents(list.length - failed.length)}`, false, signal);
+    if (failed.length) notice(`Restart failed: ${failed.join("; ")}`);
+  };
+  if (!working.length) {
+    void restart(due);
+    return;
+  }
+  const names = working.map((d) => d.agent.record.name ?? d.agent.record.id);
+  const idle = due.filter((d) => !working.includes(d));
+  openPalette(
+    [
+      {
+        label: `Restart all ${due.length}, also the working ones`,
+        detail: `cuts the turns of ${names.join(", ")}`,
+        run: () => void restart(due),
+      },
+      ...(idle.length
+        ? [
+            {
+              label: `Restart only the ${idle.length} that do not work`,
+              detail: "the working ones keep their old runner",
+              run: () => void restart(idle),
+            },
+          ]
+        : []),
+    ],
+    `${working.length} of the ${agents(due.length)} that need a Restart work on a turn`,
+    { signal },
+  );
+}
+
+const agents = (n: number) => `${n} ${n === 1 ? "agent" : "agents"}`;
 
 /**
  * Resumes on every machine the agents that its last reboot closed and that

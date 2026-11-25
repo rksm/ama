@@ -975,6 +975,11 @@ export const OVERVIEW = [
         keys: [],
       },
       {
+        name: "restart-all",
+        label: "Restart every agent that needs a Restart",
+        keys: [],
+      },
+      {
         name: "resume-after-restart",
         label: "Resume all that the restart closed",
         keys: [],
