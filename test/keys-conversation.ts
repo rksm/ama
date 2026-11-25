@@ -3830,21 +3830,25 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   await cursorAt("end");
   await press("<down>");
   expect(await prompt()).toBe("draft");
+  const cursor = () =>
+    js<number>(`document.querySelector("${box}").selectionStart`);
+  // A prompt that ↑ brings has the cursor at its start, so the next ↑ goes
+  // on at once, and one that ↓ brings at its end.
   await cursorAt("start");
   await press("<up>");
   expect(await prompt()).toBe("Second prompt");
-  // Its cursor is at the end, so ↑ moves it first.
-  await press("<up>");
-  expect(await prompt()).toBe("Second prompt");
-  await cursorAt("start");
+  expect(await cursor()).toBe(0);
   await press("<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  await cursorAt("start");
   await press("<up>");
+  expect(await prompt()).toBe(`First prompt ${marker}`);
+  // Elsewhere in the box, ↓ only moves the cursor.
+  await press("<down>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
   await cursorAt("end");
   await press("<down>");
   expect(await prompt()).toBe("Second prompt");
+  expect(await cursor()).toBe("Second prompt".length);
   await press("<down>");
   expect(await prompt()).toBe("draft");
   // The walk ended, so ↓ starts none.

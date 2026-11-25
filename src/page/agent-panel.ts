@@ -2069,7 +2069,13 @@ export function createAgentPanel(options: {
       return;
     }
     walk.at = at;
+    // The cursor ends at the end, where the next ↓ goes on. The next ↑
+    // goes on from the start.
     replaceText(walk.prompts[at] ?? walk.draft);
+    if (step === 1) {
+      promptBox.setSelectionRange(0, 0);
+      promptBox.scrollTop = 0;
+    }
     if (at < 0) walk = null;
   }
 
