@@ -2577,6 +2577,7 @@ export function openConversation(
       completion: savedCompletion,
       entries: loaded,
       recommendButton: true,
+      side: true,
       resume: (machine, pane, program) =>
         openResume(lastingNotice, signal, machine, pane, program),
       signal,
@@ -4002,6 +4003,8 @@ export function openConversation(
         else if (!agentPanel.edit()) cancel();
       },
       "generate-recommended-reply": () => agentPanel.recommendReply(),
+      "side-question": () => agentPanel.toggleSide(),
+      "close-side-question": () => agentPanel.closeSide(),
       "search-prompts": () => agentPanel.searchPrompts(),
       "previous-sent-prompt": () => agentPanel.stepSentPrompts(1),
       "next-sent-prompt": () => agentPanel.stepSentPrompts(-1),

@@ -1327,6 +1327,17 @@ export const CONVERSATION = [
       TAKE_OUT,
       ...IMMEDIATE_SEND,
       {
+        name: "side-question",
+        label:
+          "Open the side question, whose answers stay out of the conversation, or set it aside",
+        keys: ["C-c b"],
+      },
+      {
+        name: "close-side-question",
+        label: "Close the side question, with its answers",
+        keys: [],
+      },
+      {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
         keys: ["PgDn"],

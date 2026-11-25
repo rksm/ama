@@ -866,6 +866,110 @@
     margin: 6px 0 0;
   }
 
+  /* The side chat above the prompt box (side.ts): its questions and answers, which stay out of the conversation, or one line while it is set aside. */
+  .side-box {
+    margin-bottom: 6px;
+    max-height: 38cqh;
+    overflow-y: auto;
+    background: var(--hdr);
+    border: 1px solid var(--dim);
+    border-left: 3px solid var(--focus);
+    border-radius: 3px;
+  }
+  .side-box button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .side-head {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 8px;
+    font-size: 13px;
+    background: var(--hdr);
+    border-bottom: 1px solid var(--rule);
+  }
+  .side-head .side-title {
+    flex: 1;
+    text-align: left;
+  }
+  .side-box .muted,
+  .side-box .side-close {
+    color: var(--dim);
+  }
+  .side-box .side-close:hover {
+    color: var(--text);
+  }
+  .side-q {
+    padding: 8px 10px 2px;
+    font-family: var(--prose);
+    font-weight: 600;
+    white-space: pre-wrap;
+  }
+  .side-a {
+    padding: 2px 10px 8px;
+    font-family: var(--prose);
+  }
+  .side-note {
+    margin: 0;
+    padding: 2px 10px 8px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .side-note.error {
+    color: var(--blocked);
+  }
+  .side-box hr {
+    margin: 4px 10px;
+    border: 0;
+    border-top: 1px dashed var(--rule);
+  }
+  .side-box.aside {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 8px;
+    overflow: hidden;
+    font-size: 13px;
+  }
+  .side-box[hidden] {
+    display: none;
+  }
+  .side-line {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    text-align: left;
+    color: var(--dim);
+  }
+  .side-line b {
+    color: var(--text);
+  }
+  .side-line .last {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--prose);
+    color: var(--text);
+  }
+  .side-line .went {
+    color: var(--focus);
+  }
+  /* The prompt box asks the open side chat. */
+  .side-mode .prompt-box {
+    border-color: var(--focus);
+  }
+
   /* Code colors from the theme's status colors, so they follow light and dark. */
   .hljs-keyword,
   .hljs-literal,

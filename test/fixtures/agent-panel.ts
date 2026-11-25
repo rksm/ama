@@ -76,7 +76,7 @@ page.make = (pane = "p") => {
   });
   document.querySelector(".buffer")?.append(panel.node);
   panel.open({ machine: "m", pane });
-  panel.update("idle", null, "fake", { queue: [], rev: 0 });
+  panel.update("idle", null, "fake", { queue: [], rev: 0, turns: 0 });
   page.panels.push(Object.assign(panel, { ended }));
   return i;
 };

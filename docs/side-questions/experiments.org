@@ -1,7 +1,7 @@
 #+TITLE: Side questions: the experiments
 #+DATE: [2026-11-25 Wed]
 
-S1 of SIDE-QUESTIONS.org. Each experiment ran once, in a scratch folder under ~$XDG_RUNTIME_DIR~, with a config folder of its own and a cheap model: Claude Code 2.1.331 through the Agent SDK 0.3.331, Codex 0.171.0 (~codex app-server~, ~gpt-6-luna~), and Pi 1.6.0 (~pi --mode rpc~, ~z-ai/glm-5.3-flash~). Each first told the agent "my favourite colour is teal" in a turn that ran a command, and asked during the turn what the colour was and what the agent did, and then a follow-up about the first side question.
+S1 of steps.org. Each experiment ran once, in a scratch folder under ~$XDG_RUNTIME_DIR~, with a config folder of its own and a cheap model: Claude Code 2.1.331 through the Agent SDK 0.3.331, Codex 0.171.0 (~codex app-server~, ~gpt-6-luna~), and Pi 1.6.0 (~pi --mode rpc~, ~z-ai/glm-5.3-flash~). Each first told the agent "my favourite colour is teal" in a turn that ran a command, and asked during the turn what the colour was and what the agent did, and then a follow-up about the first side question.
 
 * Claude Code
 - ~Query.askSideQuestion(question, { history })~ answered in 1.5 to 3 s, during a turn and while a background task ran. The answer knew the colour and what the agent did.

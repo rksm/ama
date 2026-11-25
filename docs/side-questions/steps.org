@@ -1,7 +1,7 @@
 #+TITLE: Side questions
 #+DATE: [2026-11-24 Tue]
 
-Robert wants to ask an agent a quick question about its conversation, and get an answer that does not stay in the conversation. Claude Code's ~/btw~ does this. This file is the plan of that change. At its end, the design folds into BRIEF.org and the steps move to ~docs/~.
+Robert wants to ask an agent a quick question about its conversation, and get an answer that does not stay in the conversation. Claude Code's ~/btw~ does this. This file was the plan of that change, and is now its record: BRIEF.org holds the design (F39, "Side question" in "Agent actions", and the adapters' notes), and =experiments.org= the experiments of S1.
 
 * The idea
 
@@ -64,7 +64,7 @@ Found in the installed binaries on 2026-11-24: Claude Code 2.1.331 with the Agen
 
 - [X] S1. Experiments, one per harness, in a scratch folder with copied configs: Claude's ~askSideQuestion~ during a turn, Codex's ephemeral fork during a turn, and Pi's ways A and B. Each notes the files that the harness writes and what the main conversation shows afterwards. Results go to ~docs/side-questions/~.
 - [X] S2. ~side~ in the adapter interface, the three adapters, and the fake harness, each with a fixture of its protocol lines.
-- [ ] S3. The runner's request ~side~ and ~ama agent side~, and their check in ~just smoke-machine~.
-- [ ] S4. The server's route, and its check in ~just dashboard-units~.
-- [ ] S5. Mockups of the answer box for Robert, and then the page: ~/btw~, the palette command, and the answer box, with a check in ~just keys~.
-- [ ] S6. BRIEF.org, HARNESS-FEATURE-MATRIX.md, the keys in ~config.yaml~, and one run of ~just live-harnesses~ with a side question per harness.
+- [X] S3. The runner's request ~side~ and ~ama agent side~, with their check in =src/runner/runner.test.ts=, and a side question per harness in ~just live-harnesses~.
+- [X] S4. The server's route, with its check in =src/server/requests.test.ts=.
+- [X] S5. Mockups of the answer box for Robert, and then the page: ~/btw~, the palette command, and the answer box, with a check in ~just keys~.
+- [X] S6. BRIEF.org, HARNESS-FEATURE-MATRIX.md, the keys in ~config.yaml~, and one run of ~just live-harnesses~ with a side question per harness.

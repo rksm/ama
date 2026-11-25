@@ -565,6 +565,8 @@ keys:
     edit-block: [e]
     rewind: [r]
     generate-recommended-reply: [C-c C-r]
+    side-question: [C-c b]
+    close-side-question: []
     scroll-down: [PgDn]
     scroll-up: [PgUp]
     save-edit: [C-c C-c]

@@ -1,6 +1,6 @@
 // A side question: a question about an agent's conversation, which its
 // harness answers from a copy of the conversation and then drops
-// (SIDE-QUESTIONS.org). The page keeps the side chat, and each question
+// (BRIEF.org, "Side question" in "Agent actions"). The page keeps the side chat, and each question
 // sends the earlier questions and answers along, so nothing runs between
 // them.
 

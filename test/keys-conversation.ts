@@ -1402,6 +1402,50 @@ test("the prompt box keeps its text over a reload and selects it, and a sent pro
   expect(await js<string>(`document.querySelector("${box}").value`)).toBe("");
 });
 
+test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat aside and opens it again, and it lasts over a reload", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const answers = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock .side-a")].map((a) => a.textContent.trim())`,
+    );
+  const aside = () =>
+    js<boolean>(`document.querySelector("#dock .side-box").matches(".aside")`);
+  await press("RET");
+  await type("/btw Why the cap?");
+  await press("RET");
+  await waitFor(async () => (await answers()).length === 1, "the answer");
+  expect(await answers()).toEqual(["Side answer 1: Why the cap?"]);
+  expect(await prompt()).toBe("");
+  // The open chat takes the next question, with the first as its history.
+  await type("And the reset?");
+  await press("RET");
+  await waitFor(async () => (await answers()).length === 2, "the follow-up");
+  expect((await answers())[1]).toBe("Side answer 2: And the reset?");
+  expect(await text("#dock .side-box .side-head")).toContain("Side question");
+  // Set aside: one line, and the box sends prompts again.
+  await press("C-c b");
+  expect(await aside()).toBe(true);
+  expect(await text("#dock .side-line")).toContain("2 asked");
+  expect(await js<string>(`document.querySelector("${box}").placeholder`)).toBe(
+    "Prompt for this agent.",
+  );
+  await reload();
+  expect(await aside()).toBe(true);
+  await press("RET");
+  await press("C-c b");
+  expect(await aside()).toBe(false);
+  expect(await answers()).toHaveLength(2);
+  // A /btw adds to the open chat, and the close button ends it.
+  await type("/btw Third?");
+  await press("RET");
+  await waitFor(async () => (await answers()).length === 3, "the third");
+  await js(`document.querySelector("#dock .side-close").click()`);
+  expect(
+    await js<boolean>(`document.querySelector("#dock .side-box").hidden`),
+  ).toBe(true);
+});
+
 test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);

@@ -76,6 +76,15 @@ import { openPalette, paletteDialog } from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { type Field, saveOnReload, takePart, withoutReload } from "./reload.ts";
 import { addText, joinPrompts } from "./sent.ts";
+import {
+  askSide,
+  closeSide,
+  createSideBox,
+  sideAsking,
+  sideOpen,
+  sideQuestion,
+  toggleSide,
+} from "./side.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
 import { store } from "./store.ts";
@@ -586,7 +595,7 @@ export interface AgentPanel {
     status: AgentStatus | null,
     question: PendingQuestion | RequestView | null,
     program: string | undefined,
-    runner: Pick<RunnerFields, "queue" | "rev"> | undefined,
+    runner: Pick<RunnerFields, "queue" | "rev" | "turns"> | undefined,
   ): void;
   /** Puts the focus in the question form while the agent is blocked, else in the prompt box. */
   focus(): void;
@@ -692,6 +701,13 @@ export interface AgentPanel {
   >;
   /** Sets the prompt box's height limits. */
   setHeight(height: PromptHeight): void;
+  /**
+   * Opens the agent's side chat, a new one when it has none, or sets it
+   * aside (side.ts). Only a panel with `side` has one.
+   */
+  toggleSide(): void;
+  /** Ends the agent's side chat. */
+  closeSide(): void;
 }
 
 /**
@@ -1129,6 +1145,11 @@ export function createAgentPanel(options: {
   /** Shows the button for recommendReply() above Send. */
   recommendButton?: boolean;
   /**
+   * Asks side questions: /btw in the prompt box, and the side chat's box
+   * above it, whose open chat the box asks (side.ts).
+   */
+  side?: boolean;
+  /**
    * Opens the dashboard's list of the agent's conversations in place of
    * sending /resume alone (openResume in resume.ts). Returns false for a
    * program without one, which then gets /resume as typed.
@@ -1211,6 +1232,12 @@ export function createAgentPanel(options: {
     },
   });
   promptForm.before(questionForm.node);
+  const sideBox = options.side
+    ? createSideBox({ changed: showSideMode, signal: options.signal })
+    : null;
+  if (sideBox) promptForm.before(sideBox.node);
+  /** The agent's turn count, as the last update named it, for the side chat. */
+  let turns = 0;
 
   /** The agent the panel shows, with its last state and program. */
   let agent: {
@@ -1295,6 +1322,18 @@ export function createAgentPanel(options: {
     owner: agentKey,
   });
   const { editor, box: promptBox } = text;
+
+  /** Says in the prompt box whether it asks the open side chat. */
+  function showSideMode(): void {
+    const side = agent !== null && sideOpen(agentKey());
+    const placeholder = side
+      ? "Side question about the conversation, not kept in it. C-c b sets it aside."
+      : "Prompt for this agent.";
+    promptBox.placeholder = placeholder;
+    const shown = node.querySelector(".overtype-placeholder");
+    if (shown) shown.textContent = placeholder;
+    promptForm.classList.toggle("side-mode", side);
+  }
   part("div.prompt-box").before(text.completion.node);
   // A click places the caret after this, so only a focus by key or by the
   // page selects the draft.
@@ -2152,6 +2191,21 @@ export function createAgentPanel(options: {
     const { machine, pane } = agent;
     const typed = promptBox.value;
     if (!typed.trim()) return;
+    const question = sideBox ? sideQuestion(typed, sideOpen(key)) : null;
+    if (question !== null) {
+      if (question && sideAsking(key)) {
+        return echo("The side question's last question waits for its answer");
+      }
+      storeDraft(key, "");
+      editor.setValue("");
+      if (!question) {
+        if (!sideOpen(key)) toggleSide(key, turns);
+        return;
+      }
+      return void askSide(key, question, turns, (body) =>
+        postJson(agentUrl(machine, pane, "side"), body),
+      );
+    }
     // The harness's own picker has no screen to show on.
     if (
       typed.trim() === "/resume" &&
@@ -2279,6 +2333,7 @@ export function createAgentPanel(options: {
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
       showStaged();
+      sideBox?.show(agent ? agentKey() : null);
       pageEntries = [];
       pageLoad.abort();
       text.reset();
@@ -2292,6 +2347,8 @@ export function createAgentPanel(options: {
     update(status, question, program, runner) {
       if (!agent) return;
       queueRev = runner?.rev ?? 0;
+      turns = runner?.turns ?? 0;
+      sideBox?.setTurns(turns);
       showQueue(runner?.queue ?? []);
       followQueue();
       const blocked = status === "blocked";
@@ -2426,6 +2483,12 @@ export function createAgentPanel(options: {
     setHeight(next) {
       height = next;
       text.fit();
+    },
+    toggleSide() {
+      if (sideBox && agent) toggleSide(agentKey(), turns);
+    },
+    closeSide() {
+      if (sideBox && agent) closeSide(agentKey());
     },
   };
 }
