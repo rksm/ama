@@ -135,6 +135,7 @@ export function followMachine(
   const showProblems = () => {
     const problems = [
       ...(tooOld ? [tooOld] : []),
+      // `ama watch` finds an unreadable record by this text (src/group-watch.ts).
       ...[...unreadable].map(
         ([id, reason]) =>
           `cannot read the record of the agent ${id}: ${reason}`,

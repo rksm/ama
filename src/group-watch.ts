@@ -33,6 +33,7 @@ import { writeWhole } from "./runner/record.ts";
 import {
   type AgentsJson,
   askText,
+  conversationAddress,
   findMachine,
   splitName,
 } from "./view/view.ts";
@@ -82,8 +83,8 @@ interface Watched {
   /** The agent's name for its link, or its ID. */
   title: string;
   told: Told;
-  /** Since when this watch sees the agent idle with nothing left, or null. */
-  idleSince: number | null;
+  /** Since when this watch sees the agent idle with nothing left, after which turn, or null. */
+  idle: { since: number; seq: number } | null;
   /** This watch saw the agent end: closed, or idle at a second look with no summary to come. */
   ended: boolean;
 }
@@ -201,7 +202,7 @@ function resolve(names: readonly string[], view: AgentsJson): Watched[] {
       id,
       title: agent?.name ?? id,
       told: { event: null, unreachable: false, known: agent !== undefined },
-      idleSince: null,
+      idle: null,
       ended: false,
     });
   }
@@ -228,8 +229,12 @@ async function look(
   const told = agent.told;
   if (!listed) {
     if (told.event === "closed") return { kind: "closed" };
-    const address = await io.address(agent.machine, agent.id);
-    if (address?.startsWith("/agents/")) {
+    const found = await io.address(agent.machine, agent.id);
+    // The route also finds an agent of the same ID on another machine.
+    const open = conversationAddress(agent.machine, agent.id);
+    const address =
+      found?.startsWith("/agents/") && found !== open ? null : found;
+    if (address === open) {
       if (!told.known)
         throw new WatchError(
           `${agent.name} is a sub-agent, which the dashboard hides while "Show sub-agents" is off`,
@@ -275,19 +280,26 @@ async function look(
   // record's count names the turn, also across a restart of the server.
   if (
     listed.status === "needs_you" &&
-    (listed.manualStatus === "needs_you" || !listed.outdated)
+    (listed.manualStatus === "needs_you" ||
+      // Right after a restart, the server knows no last activity yet, and
+      // cannot tell a summary from before the agent's last activity.
+      (!listed.outdated && listed.lastActivity !== null))
   )
     return {
       kind: "needs-you",
       need: `status ${listed.seq}`,
       asks: listed.next ? `says: ${listed.next}` : "shows Needs you",
     };
+  // A summary that may say Needs you can still come, or the server cannot
+  // tell yet whether the one it has says so.
   const summaryComes =
     listed.progress !== null ||
+    (listed.status === "needs_you" && listed.lastActivity === null) ||
     (view.autoSummaries &&
       listed.error === null &&
       (listed.outdated || listed.summarizedAt === null));
-  const since = agent.idleSince ?? io.now();
+  // A turn that no poll saw starts a new idle spell.
+  const since = agent.idle?.seq === listed.seq ? agent.idle.since : io.now();
   return {
     kind: "idle",
     seq: listed.seq,
@@ -298,7 +310,7 @@ async function look(
 /** Takes what the poll shows of the agent, and returns the line that tells Robert of a change, or null. */
 function tell(agent: Watched, seen: Look, now: number): string | null {
   const told = agent.told;
-  if (seen.kind !== "idle") agent.idleSince = null;
+  if (seen.kind !== "idle") agent.idle = null;
   agent.ended = seen.kind === "closed";
   if (seen.kind === "unknown") return null;
   if (seen.kind === "unreachable") {
@@ -319,8 +331,9 @@ function tell(agent: Watched, seen: Look, now: number): string | null {
   } else {
     // Claude can name a background task as ended a moment before the turn
     // that its notice starts, so an idle agent ends at the second look.
-    agent.ended = agent.idleSince !== null && seen.ready;
-    agent.idleSince ??= now;
+    agent.ended = agent.idle?.seq === seen.seq && seen.ready;
+    if (agent.idle?.seq !== seen.seq)
+      agent.idle = { since: now, seq: seen.seq };
     if (!agent.ended) return null;
     event = { finished: seen.seq };
     line = `Finished: ${link(agent)} ended its turn, with nothing queued or in the background.`;

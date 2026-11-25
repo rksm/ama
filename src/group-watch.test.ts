@@ -27,6 +27,7 @@ const agent = (id: string, patch: Partial<AgentJson> = {}) =>
     state: "idle",
     question: null,
     queued: 0,
+    seq: 1,
     background: [],
     next: null,
     lastActivity: "2026-11-25T10:00:00.000Z",
@@ -581,5 +582,64 @@ test("an agent whose machine connects has not ended, so the group waits for it",
     "Finished: [agent b](ama:agent-1:b) ended its turn, with nothing queued or in the background.",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:agent-1:b) finished.",
+  ]);
+});
+
+test("a turn that no poll saw starts a new idle spell, which waits for its summary again", async () => {
+  const on = (agents: AgentJson[]) => view(agents, [online("storm")], true);
+  const b = (patch: Partial<AgentJson> = {}) => agent("storm:b", patch);
+  const waits = Math.ceil(SUMMARY_WAIT_MS / POLL_MS) + 1;
+  const lines = await run(
+    ["storm:a", "storm:b"],
+    [
+      ...Array.from({ length: waits }, () =>
+        on([agent("storm:a", { seq: 2 }), b({ state: "working" })]),
+      ),
+      // a ran a turn between two polls, and its summary has not come yet.
+      on([agent("storm:a", { seq: 4, outdated: true }), b()]),
+      on([agent("storm:a", { seq: 4, outdated: true }), b()]),
+      on([
+        agent("storm:a", { seq: 4, status: "needs_you", next: "Pick one." }),
+        b(),
+      ]),
+      on([agent("storm:a", { seq: 6 }), b()]),
+      on([agent("storm:a", { seq: 6 }), b()]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
+    "Needs you: [agent a](ama:storm:a) says: Pick one.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished.",
+  ]);
+});
+
+test("an agent of the same ID on another machine is no hidden sub-agent here", async () => {
+  expect(
+    await run(["storm:x"], [view([])], {
+      "storm:x": ["/agents/agent-1/x"],
+    }).catch((err: Error) => err.message),
+  ).toBe("no agent storm:x");
+});
+
+test("right after a restart, without a last activity, a summary's Needs you waits to count, and holds no end", async () => {
+  const asks = (lastActivity: string | null) =>
+    agent("storm:a", { status: "needs_you", next: "Pick one.", lastActivity });
+  const lines = await run(
+    ["storm:a"],
+    [
+      view([asks(null)]),
+      view([asks(null)]),
+      view([asks(null)]),
+      view([asks("2026-11-25T10:00:00.000Z")]),
+      view([agent("storm:a", { seq: 3 })]),
+      view([agent("storm:a", { seq: 3 })]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Needs you: [agent a](ama:storm:a) says: Pick one.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
   ]);
 });
