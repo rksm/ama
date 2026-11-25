@@ -1215,6 +1215,11 @@ export const CONVERSATION = [
         keys: ["t s"],
       },
       { name: "show-context", label: "Show context on or off", keys: ["t c"] },
+      {
+        name: "show-tools",
+        label: "Show tool calls and thinking on or off",
+        keys: ["t t"],
+      },
     ],
   },
   {

@@ -837,6 +837,13 @@ export function openConversation(
     update();
   }
 
+  /** Whether tool calls, runs of them, and thinking show (see render): t t and the name's menu switch it, and each load starts with them. */
+  let showTools = true;
+  function toggleTools(): void {
+    showTools = !showTools;
+    update();
+  }
+
   /**
    * Loads one transcript line in full and puts its entries in place of the
    * clipped ones. With `previous`, the line before it, which holds a Codex
@@ -1570,6 +1577,7 @@ export function openConversation(
           { label: "View", className: "part", disabled: true, run: () => {} },
           toggle("show-summary", "Show summary", summaryShown),
           toggle("show-context", "Show context", showContext),
+          toggle("show-tools", "Show tool calls and thinking", showTools),
           command(
             "toggle-fold-all",
             container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
@@ -1968,7 +1976,11 @@ export function openConversation(
         else delete node.dataset.group;
         const context =
           block.kind === "entry" && block.entry.kind === "context";
-        node.hidden = !open || (context && !showContext);
+        const tool =
+          block.kind === "call" ||
+          (block.kind === "entry" && block.entry.kind === "thinking");
+        node.hidden =
+          !open || (context && !showContext) || (tool && !showTools);
         order.add(node);
       };
       for (const block of blocks(sorted)) {
@@ -2001,10 +2013,15 @@ export function openConversation(
           opened.has(runKey(header, item.key)),
         );
         toggle.setAttribute("aria-expanded", String(open));
+        // Without tools, a run's header goes, and what else it holds, such
+        // as context, shows as if outside the run. The header stays in the
+        // order, so it keeps its folds for when the tools show again.
+        const hideRun = block.kind === "run" && !showTools;
+        header.hidden = hideRun;
         order.add(header);
         for (const item of block.items) {
           nextRuns.set(item.key, header);
-          place(item, header, open);
+          place(item, hideRun ? null : header, open || hideRun);
         }
       }
       const end = cutOffNode();
@@ -3890,6 +3907,7 @@ export function openConversation(
           );
       },
       "show-context": toggleContext,
+      "show-tools": toggleTools,
       "refresh-summary": () => void refreshSummary(),
 
       // A closed or gone agent and a subagent have no panel, so RET does nothing there.

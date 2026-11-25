@@ -327,6 +327,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "View",
     "✓Show summaryt s",
     "Show contextt c",
+    "✓Show tool calls and thinkingt t",
     "Expand allS-TAB",
   ]);
   await js(`navigator.clipboard.writeText("")`);
@@ -589,6 +590,15 @@ test("t c shows the context, and the selection stays", async () => {
   expect(await selected()).toEqual(before);
   await press("t c");
   expect(await blocks()).toHaveLength(6);
+});
+
+test("t t hides the tool calls, their runs, and thinking, and shows them again", async () => {
+  const all = await blocks();
+  await press("t t");
+  // The prompts and the replies stay: the call t1 and the run of t2 and t3 go.
+  expect(await blocks()).toEqual([all[0], all[2], all[3], all[5]]);
+  await press("t t");
+  expect(await blocks()).toEqual(all);
 });
 
 test("g and the summary's time ask for a new summary, also without new activity, and the time shows its progress", async () => {

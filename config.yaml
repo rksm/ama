@@ -553,6 +553,7 @@ keys:
     view-block: [C-g]
     show-summary: [t s]
     show-context: [t c]
+    show-tools: [t t]
     prompt: [RET]
     back: [q]
     subagents: [s]
