@@ -1594,7 +1594,7 @@ The selected item is an entry.
 | =/=, =C-s= | go to the search field and select its text |
 | =r= | summarize the agent again from its transcript |
 | =R= | resume the agent under its ID and open its conversation |
-| =w= then =r= or =d= | copy the resume command or the working directory |
+| =w= then =r=, =s=, or =d= | copy the resume command, the session ID, or the working directory |
 | =v=, =RET= | open the conversation, read-only |
 | =C-o= | show the conversation in the other window, and keep the entry selected |
 | =o= | open the summary's link or file, or the working directory. With several, pick one in the palette |

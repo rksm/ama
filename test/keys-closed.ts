@@ -391,17 +391,21 @@ test("the machine segment's menu filters by machine, and the chip line's Command
   await press("ESC");
 });
 
-test("w r copies the resume command, or says that the entry has none, and w d the working directory", async () => {
+test("w r copies the resume command, w s the session ID, or each says that the entry has none, and w d the working directory", async () => {
   const [entry] = (await closedJson()).entries;
   expect(entry?.resume).toContain("pi --session");
   await press("n");
   await press("w r");
   await untilClipboard(entry?.resume ?? "");
+  await press("w s");
+  await untilClipboard(PI_SESSION);
   await press("w d");
   await untilClipboard(entry?.cwd ?? "");
   await press("n");
   await press("w r");
   expect(await text("#echo")).toBe("This agent has no resume command");
+  await press("w s");
+  expect(await text("#echo")).toBe("This agent has no session");
 });
 
 test("r says why it cannot summarize an entry without a transcript", async () => {

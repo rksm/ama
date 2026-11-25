@@ -660,6 +660,11 @@ export function openClosed(
           if (button && e.resume) copy(e.resume, "resume command", button);
           else sayMissing(e, "resume command");
         }),
+      "copy-session": () =>
+        withEntry((e) => {
+          if (e.session) copy(e.session.value, "session ID");
+          else echo("This agent has no session");
+        }),
       "show-log": () =>
         withEntry((e) => {
           if (e.log) void showLog(e);

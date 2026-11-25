@@ -1446,6 +1446,7 @@ export const CLOSED = [
       { name: "refresh", label: "Refresh the agent's summary", keys: ["r"] },
       { name: "resume", label: "Resume the agent", keys: ["R"] },
       { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
+      { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "show-log",
         label: "Show the end of the runner's log",
