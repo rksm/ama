@@ -1,0 +1,111 @@
+// One live check: Claude Code's Monitor wakes an idle Clippy with the lines
+// of `ama watch`. Test dashboard on fake agents, scratch Claude config.
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
+const REPO = "/home/sample/projects/ai/all-my-agents.clippy-group-watch";
+const { fakeSession, waitFor } = await import(`${REPO}/test/fake-session.ts`);
+const { startDashboard } = await import(`${REPO}/src/server/server.ts`);
+
+const PORT = 4791;
+const root = mkdtempSync(join(process.env.XDG_RUNTIME_DIR!, "ama-clippy-live-"));
+const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
+log("root", root);
+const session = fakeSession("clippy-live");
+const stateDir = join(root, "state");
+const claudeDir = join(root, "claude");
+const bin = join(root, "bin");
+mkdirSync(claudeDir, { recursive: true });
+mkdirSync(bin, { recursive: true });
+writeFileSync(join(bin, "ama"), `#!/bin/sh\nexec ${process.execPath} ${REPO}/src/main.ts "$@"\n`);
+chmodSync(join(bin, "ama"), 0o755);
+const clippyFolder = join(stateDir, "clippy");
+writeFileSync(join(claudeDir, "settings.json"), JSON.stringify({}));
+writeFileSync(join(claudeDir, ".claude.json"), JSON.stringify({
+  hasCompletedOnboarding: true,
+  projects: { [clippyFolder]: { hasTrustDialogAccepted: true } },
+}));
+const configFile = join(root, "config.yaml");
+writeFileSync(configFile, `clippy-profile: clippy
+agent-models:
+  claude:
+    model: sonnet
+    effort: low
+profiles:
+  clippy:
+    harness: claude
+    command: claude
+    args: []
+    env:
+      CLAUDE_CONFIG_DIR: ${claudeDir}
+      AMA_URL: http://127.0.0.1:${PORT}
+      PATH: ${bin}:${process.env.PATH}
+    permission-mode: bypassPermissions
+`);
+
+let dashboard: any;
+let clippy = "";
+try {
+  await session.start();
+  await session.workspace("w", "watched", "/tmp");
+  await session.agent("slow", "w", { name: "slow worker" });
+  dashboard = await startDashboard({
+    targets: [session.target], port: PORT, staleDays: 7, concurrency: 1,
+    stateDir, configFile, pollMs: 200,
+  });
+  const base = dashboard.url as URL;
+  const record = async (id: string) => JSON.parse(await session.ama(["agent", "get", id]));
+  const res = await fetch(new URL("api/clippy", base), {
+    method: "POST", headers: { Origin: base.origin, "Content-Type": "application/json" }, body: "{}",
+  });
+  const started = await res.json();
+  log("clippy start", res.status, JSON.stringify(started));
+  clippy = started.agentId;
+  await session.prompt("slow", "work 75000; ask choice");
+  await waitFor(async () => (await record("slow")).activity === "working", "slow works", 20_000);
+
+  await session.ama(["agent", "prompt", clippy,
+    "Watch the agent local:slow for me, as your instructions say, and tell me when it needs me or when it is done. " +
+    "Also tell me in one line: does your Monitor tool take a `persistent` parameter, and what is the largest timeout_ms that it allows?"]);
+  const idleAfter = async (turns: number, label: string, ms: number) => {
+    await waitFor(async () => {
+      const r = await record(clippy);
+      return r.turns >= turns && r.activity === "idle" && r.requests.length === 0;
+    }, label, ms);
+    const r = await record(clippy);
+    log(label, "turns", r.turns, "background", JSON.stringify(r.background), "slow", (await record("slow")).activity, (await record("slow")).requests.length);
+    log("reply:", await session.ama(["agent", "read", clippy]));
+    return r;
+  };
+  const first = await idleAfter(1, "turn 1 done", 180_000);
+  // The fake asks after 75 s: the watch prints Needs you, which must wake Clippy.
+  await waitFor(async () => (await record("slow")).requests.length > 0, "slow asks", 120_000);
+  log("slow asks");
+  const second = await idleAfter(first.turns + 1, "woke on Needs you", 180_000);
+  await session.ama(["agent", "answer", "slow", "1"]);
+  log("answered slow");
+  await idleAfter(second.turns + 1, "woke on Done", 180_000);
+  // Let a batched second event, if any, come in.
+  await Bun.sleep(15_000);
+  const last = await record(clippy);
+  log("final turns", last.turns, "background", JSON.stringify(last.background));
+  log("final reply:", await session.ama(["agent", "read", clippy, "--turns", "5"]));
+} catch (err) {
+  log("FAILED", (err as Error).message);
+} finally {
+  // Clippy's transcript, for the evidence.
+  try {
+    const projects = join(claudeDir, "projects");
+    for (const dir of readdirSync(projects)) for (const f of readdirSync(join(projects, dir))) {
+      if (!f.endsWith(".jsonl")) continue;
+      const out = join(process.env.XDG_RUNTIME_DIR!, "ama-clippy-live-scripts", "clippy-transcript.jsonl");
+      writeFileSync(out, readFileSync(join(projects, dir, f)));
+      log("transcript copied to", out);
+    }
+  } catch (e) { log("no transcript", (e as Error).message); }
+  try { log("clippy log tail:\n" + (await session.log(clippy)).split("\n").slice(-30).join("\n")); } catch {}
+  if (clippy) await session.ama(["agent", "close", clippy]).catch((e: Error) => log("close", e.message));
+  await dashboard?.stop();
+  await session.stop();
+  rmSync(root, { recursive: true, force: true });
+  log("cleaned up", root);
+}
