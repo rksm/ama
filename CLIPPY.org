@@ -173,12 +173,12 @@ Robert asks Clippy to watch some agents, such as "tell me when these reviewers a
 - ~Needs you:~ a request waits for Robert's answer. An idle agent needs him too when the dashboard shows it as Needs you: by hand, or by a summary that is not outdated, as when its reply asks which option to take. The line names the question or the summary's next step.
 - ~Finished:~ the agent is idle, with no prompt in the queue and nothing in the background, at a second look, as for ~ama agent wait~. While the "auto" switch is on, it also waits for the summary of its turn, for at most 3 minutes, since that summary may say Needs you.
 - ~Closed:~ the machine is online and no longer lists the agent, which the watch saw before.
-- ~Unreachable:~ the agent's machine is offline or reports an error, as for a record that it cannot read, or the dashboard hides the agent as a sub-agent. Then the dashboard's last state of the agent may be wrong, so the agent has neither finished nor closed.
+- ~Unreachable:~ the agent's machine is offline or cannot read the agent's record, or the dashboard hides the agent as a sub-agent. Then the dashboard's last state of the agent may be wrong, so the agent has neither finished nor closed.
 - ~Done:~ every agent finished or closed. The command prints this one line with the agents' links and exits. Clippy then gives Robert one summary.
 
 The runner's facts come first: a request, a turn that runs, a queued prompt, and the record's background tasks. The AI's status counts only for an idle agent with none of these.
 
-Each agent keeps what the watch told about it, apart from what the watch sees now, and a line prints only when the two differ. A need prints once: a request by its ID, and a status by the record's count of turns and requests (~seq~), which a restart of the server keeps. When the agent works again, the next end prints again. A machine that connects, as after a restart of the server, changes nothing. So an outage of the server or of a machine tells no state twice.
+Each agent keeps what the watch told about it, apart from what the watch sees now, and a line prints only when the two differ. A need prints once: a request by its ID, and a status by the record's count of turns and requests (~seq~), which a restart of the server keeps. An end prints once per turn, by the same count, also for a turn that no poll saw. A machine that connects, as after a restart of the server, changes nothing. So an outage of the server or of a machine tells no state twice.
 
 A name that fits no agent, or names a sub-agent that the dashboard hides, fails with exit code 2, as soon as the agent's machine is online. A failed poll changes no state: when the view or a lookup of an agent that left it fails, every agent keeps its state, also at the first poll, and after 30 s without an answer the command says so once.
 

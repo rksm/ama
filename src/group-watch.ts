@@ -51,12 +51,15 @@ export const DOWN_MS = 30_000;
 /** What the watch told about an agent, which the memory keeps. */
 export interface Told {
   /**
-   * The last event: a need by its key, so that the next need prints, or the
-   * agent's end. Null before the first, and once the agent works again.
+   * The last event, null before the first: a need by its key, an end of a
+   * turn by the record's seq, or the close. So the next need and the next
+   * end print, also when no poll saw the turn between them.
    */
-  event: { need: string } | "finished" | "closed" | null;
+  event: { need: string } | { finished: number } | "closed" | null;
   /** The watch told that it cannot see the agent, and has not seen it since. */
   unreachable: boolean;
+  /** A watch saw the agent, so a lookup that finds none means a close. */
+  known: boolean;
 }
 
 /** What one poll shows of an agent. */
@@ -68,7 +71,7 @@ type Look =
   /** A turn runs, a prompt waits in the queue, or a task in the background. */
   | { kind: "busy" }
   /** Idle with nothing left: `ready` once a summary that may say Needs you can no longer come. */
-  | { kind: "idle"; ready: boolean }
+  | { kind: "idle"; seq: number; ready: boolean }
   | { kind: "closed" };
 
 /** A watched agent, by its dashboard name, "<machine label>:<agent ID>". */
@@ -78,8 +81,6 @@ interface Watched {
   id: string;
   /** The agent's name for its link, or its ID. */
   title: string;
-  /** This watch or an earlier one saw the agent, so a lookup that finds none means a close. */
-  known: boolean;
   told: Told;
   /** Since when this watch sees the agent idle with nothing left, or null. */
   idleSince: number | null;
@@ -139,7 +140,7 @@ export async function watchGroup(
         const told = await io.recall(group.map((a) => a.name));
         for (const agent of group) {
           const before = told[agent.name];
-          if (before) Object.assign(agent, { told: before, known: true });
+          if (before) agent.told = before;
         }
         kept = JSON.stringify(told);
       }
@@ -159,12 +160,8 @@ export async function watchGroup(
     downSince = null;
     toldDown = false;
     const agents = group;
-    const progress = () => {
-      const ended = agents.filter((a) => a.ended).length;
-      return `${ended} of ${agents.length} done`;
-    };
     for (const [i, agent] of agents.entries()) {
-      const line = tell(agent, looks[i] as Look, io.now(), progress);
+      const line = tell(agent, looks[i] as Look, io.now());
       if (line) io.print(line);
     }
     const groupNames = agents.map((a) => a.name);
@@ -179,7 +176,7 @@ export async function watchGroup(
           ? "the watched agent"
           : `all ${agents.length} watched agents`;
       io.print(
-        `Done: ${all} ended: ${agents.map((a) => `${link(a)} ${a.told.event}`).join(", ")}.`,
+        `Done: ${all} ended: ${agents.map((a) => `${link(a)} ${a.told.event === "closed" ? "closed" : "finished"}`).join(", ")}.`,
       );
       await io.remember(groupNames, null);
       return;
@@ -203,8 +200,7 @@ function resolve(names: readonly string[], view: AgentsJson): Watched[] {
       machine: machine.label,
       id,
       title: agent?.name ?? id,
-      known: agent !== undefined,
-      told: { event: null, unreachable: false },
+      told: { event: null, unreachable: false, known: agent !== undefined },
       idleSince: null,
       ended: false,
     });
@@ -229,20 +225,12 @@ async function look(
     };
   }
   const listed = agentsOf(view).get(agent.name);
+  const told = agent.told;
   if (!listed) {
-    if (agent.told.event === "closed") return { kind: "closed" };
-    // A record that the machine cannot read leaves the list too, and the
-    // machine names it in its error.
-    if (machine.error)
-      return {
-        kind: "unreachable",
-        why: `${agent.machine} reports: ${machine.error}`,
-      };
-    // A closed worker leaves no entry on the Recently closed page, so only
-    // an agent that its machine still lists is open.
+    if (told.event === "closed") return { kind: "closed" };
     const address = await io.address(agent.machine, agent.id);
     if (address?.startsWith("/agents/")) {
-      if (!agent.known)
+      if (!told.known)
         throw new WatchError(
           `${agent.name} is a sub-agent, which the dashboard hides while "Show sub-agents" is off`,
         );
@@ -251,12 +239,25 @@ async function look(
         why: `the dashboard hides it as a sub-agent while "Show sub-agents" is off`,
       };
     }
-    if (address === null && !agent.known)
-      throw new WatchError(`no agent ${agent.name}`);
-    agent.known = true;
+    if (address === null) {
+      // A record that the machine cannot read leaves the list too, and the
+      // machine's error names it (followMachine in src/server/records.ts).
+      if (
+        machine.error?.includes(
+          `cannot read the record of the agent ${agent.id}:`,
+        )
+      )
+        return {
+          kind: "unreachable",
+          why: `${agent.machine} reports: ${machine.error}`,
+        };
+      // A closed worker leaves no entry on the Recently closed page, so
+      // only an agent that a watch saw closed.
+      if (!told.known) throw new WatchError(`no agent ${agent.name}`);
+    }
     return { kind: "closed" };
   }
-  agent.known = true;
+  told.known = true;
   if (listed.question)
     return {
       kind: "needs-you",
@@ -289,52 +290,44 @@ async function look(
   const since = agent.idleSince ?? io.now();
   return {
     kind: "idle",
+    seq: listed.seq,
     ready: !summaryComes || io.now() - since >= SUMMARY_WAIT_MS,
   };
 }
 
 /** Takes what the poll shows of the agent, and returns the line that tells Robert of a change, or null. */
-function tell(
-  agent: Watched,
-  seen: Look,
-  now: number,
-  progress: () => string,
-): string | null {
-  if (seen.kind === "unknown") return null;
+function tell(agent: Watched, seen: Look, now: number): string | null {
   const told = agent.told;
   if (seen.kind !== "idle") agent.idleSince = null;
   agent.ended = seen.kind === "closed";
+  if (seen.kind === "unknown") return null;
   if (seen.kind === "unreachable") {
     if (told.unreachable) return null;
     told.unreachable = true;
     return `Unreachable: ${link(agent)}: ${seen.why}.`;
   }
   told.unreachable = false;
-  switch (seen.kind) {
-    case "needs-you":
-      if (typeof told.event === "object" && told.event?.need === seen.need)
-        return null;
-      told.event = { need: seen.need };
-      return `Needs you: ${link(agent)} ${seen.asks}`;
-    case "busy":
-      // The next end is a new one, and prints again.
-      told.event = null;
-      return null;
-    case "closed":
-      if (told.event === "closed") return null;
-      told.event = "closed";
-      return `Closed: ${link(agent)} (${progress()}).`;
-    case "idle": {
-      // Claude can name a background task as ended a moment before the
-      // turn that its notice starts, so an idle agent ends at the second
-      // look.
-      agent.ended = agent.idleSince !== null && seen.ready;
-      agent.idleSince ??= now;
-      if (!agent.ended || told.event === "finished") return null;
-      told.event = "finished";
-      return `Finished: ${link(agent)} ended its turn, with nothing queued or in the background (${progress()}).`;
-    }
+  let event: Told["event"];
+  let line: string;
+  if (seen.kind === "busy") return null;
+  if (seen.kind === "needs-you") {
+    event = { need: seen.need };
+    line = `Needs you: ${link(agent)} ${seen.asks}`;
+  } else if (seen.kind === "closed") {
+    event = "closed";
+    line = `Closed: ${link(agent)}.`;
+  } else {
+    // Claude can name a background task as ended a moment before the turn
+    // that its notice starts, so an idle agent ends at the second look.
+    agent.ended = agent.idleSince !== null && seen.ready;
+    agent.idleSince ??= now;
+    if (!agent.ended) return null;
+    event = { finished: seen.seq };
+    line = `Finished: ${link(agent)} ended its turn, with nothing queued or in the background.`;
   }
+  if (JSON.stringify(event) === JSON.stringify(told.event)) return null;
+  told.event = event;
+  return line;
 }
 
 /** The agent as an agent link, which the dashboard follows (BRIEF.org, "Agent links"). */

@@ -138,8 +138,8 @@ test("the watch tells each new request once, waits for the background and the qu
   expect(lines).toEqual([
     "Needs you: [agent b](ama:storm:b) asks: Merge? (Yes / No)",
     "Needs you: [agent b](ama:storm:b) asks: Push? (Yes / No)",
-    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 2 done).",
-    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (2 of 2 done).",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
     "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished.",
   ]);
 });
@@ -177,9 +177,9 @@ test("an idle agent that the dashboard shows as Needs you, by its current summar
   expect(lines).toEqual([
     "Needs you: [agent a](ama:storm:a) says: Waiting for Robert to pick option A or B.",
     "Needs you: [agent c](ama:storm:c) says: Waiting for Robert to pick option A or B.",
-    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 3 done).",
-    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (2 of 3 done).",
-    "Finished: [agent c](ama:storm:c) ended its turn, with nothing queued or in the background (3 of 3 done).",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent c](ama:storm:c) ended its turn, with nothing queued or in the background.",
     "Done: all 3 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished, [agent c](ama:storm:c) finished.",
   ]);
 });
@@ -203,8 +203,8 @@ test("while the auto switch is on, an idle agent waits for the summary of its tu
   );
   expect(lines).toEqual([
     "Needs you: [agent b](ama:storm:b) says: Pick one.",
-    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 2 done).",
-    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (2 of 2 done).",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
     "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished.",
   ]);
 });
@@ -228,7 +228,7 @@ test("an offline machine makes its agents unreachable until it is back, and an a
   );
   expect(lines).toEqual([
     "Unreachable: [agent a](ama:agent-1:a): agent-1 is offline: ssh failed.",
-    "Closed: [agent a](ama:agent-1:a) (1 of 1 done).",
+    "Closed: [agent a](ama:agent-1:a).",
     "Done: the watched agent ended: [agent a](ama:agent-1:a) closed.",
   ]);
 });
@@ -249,7 +249,7 @@ test("a dashboard that does not answer for a while says so once, and again when 
   );
   expect(lines).toEqual([
     "The dashboard does not answer: The dashboard at http://127.0.0.1:4781 does not answer: refused The watch tries again.",
-    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 1 done).",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
   ]);
 });
@@ -268,8 +268,8 @@ test("a lookup that fails between two views leaves the group as it was", async (
   );
   expect(lines).toEqual([
     // b's second look came only with the third view.
-    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 2 done).",
-    "Closed: [agent a](ama:storm:a) (2 of 2 done).",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
+    "Closed: [agent a](ama:storm:a).",
     "Done: all 2 watched agents ended: [agent a](ama:storm:a) closed, [agent b](ama:storm:b) finished.",
   ]);
 });
@@ -302,8 +302,8 @@ test("a watch that starts again, as after a monitor's timeout, tells only what c
   );
   expect(lines).toEqual([
     "Needs you: [agent a](ama:storm:a) asks: Merge? (Yes / No)",
-    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 2 done).",
-    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (2 of 2 done).",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: all 2 watched agents ended: [agent b](ama:storm:b) finished, [agent a](ama:storm:a) finished.",
   ]);
   // The group ended, so a new watch of it starts afresh.
@@ -317,7 +317,7 @@ test("the memory of a watch is a file of the runtime folder, by the agent that w
     const memory = fileMemory(env);
     const other = fileMemory({ ...env, AMA_AGENT: "other" });
     const states = {
-      "storm:a": { event: "finished" as const, unreachable: false },
+      "storm:a": { event: { finished: 3 }, unreachable: false, known: true },
     };
     expect(await memory.recall(["storm:a", "storm:b"])).toEqual({});
     await memory.remember(["storm:a", "storm:b"], states);
@@ -403,9 +403,9 @@ test("a restart of the dashboard, with its machines connecting and the last acti
   );
   expect(lines).toEqual([
     "Needs you: [agent a](ama:storm:a) says: Pick A or B.",
-    "Finished: [agent c](ama:storm:c) ended its turn, with nothing queued or in the background (1 of 3 done).",
-    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (2 of 3 done).",
-    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (3 of 3 done).",
+    "Finished: [agent c](ama:storm:c) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: all 3 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished, [agent c](ama:storm:c) finished.",
   ]);
 });
@@ -435,13 +435,13 @@ test("an offline spell around a request tells it once, and an unreadable record 
       view([asks]),
       view([]),
     ],
-    { "agent-1:a": ["/closed/c1"] },
+    { "agent-1:a": [null, null, "/closed/c1"] },
   );
   expect(lines).toEqual([
     "Needs you: [agent a](ama:agent-1:a) asks: Merge? (Yes / No)",
     "Unreachable: [agent a](ama:agent-1:a): agent-1 is offline: ssh failed.",
     "Unreachable: [agent a](ama:agent-1:a): agent-1 reports: cannot read the record of the agent a: bad JSON.",
-    "Closed: [agent a](ama:agent-1:a) (1 of 1 done).",
+    "Closed: [agent a](ama:agent-1:a).",
     "Done: the watched agent ended: [agent a](ama:agent-1:a) closed.",
   ]);
 });
@@ -479,9 +479,107 @@ test("a watch that starts again after a turn that no watch saw waits for that tu
     memory,
   );
   expect(lines).toEqual([
-    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 2 done).",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
     "Needs you: [agent a](ama:storm:a) says: Pick one.",
-    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (2 of 2 done).",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished.",
+  ]);
+});
+
+test("a machine's error about another agent hides no close, and a typo there still fails", async () => {
+  const broken: MachineJson = {
+    ...online("storm"),
+    error: "cannot read the record of the agent old-one: bad JSON",
+  };
+  const lines = await run(
+    ["storm:a"],
+    [
+      view([agent("storm:a", { state: "working" })], [broken]),
+      view([], [broken]),
+    ],
+    { "storm:a": ["/closed/c1"] },
+  );
+  expect(lines).toEqual([
+    "Closed: [agent a](ama:storm:a).",
+    "Done: the watched agent ended: [agent a](ama:storm:a) closed.",
+  ]);
+  const tooOld: MachineJson = {
+    ...online("storm"),
+    error: "ama on storm is too old",
+  };
+  expect(
+    await run(["storm:typo"], [view([], [tooOld])]).catch(
+      (err: Error) => err.message,
+    ),
+  ).toBe("no agent storm:typo");
+});
+
+test("a name that no watch saw stays unknown across a restart of the monitor", async () => {
+  const memory = new Map<string, string>();
+  const asleep: MachineJson = { ...online("airy"), status: "offline" };
+  const first = await run(
+    ["storm:a", "airy:typo"],
+    [view([agent("storm:a", { state: "working" })], [online("storm"), asleep])],
+    {},
+    memory,
+  ).catch((err: Error) => err.message);
+  expect(first).toBe("the watch did not end");
+  const again = await run(
+    ["storm:a", "airy:typo"],
+    [view([agent("storm:a")], [online("storm"), online("airy")])],
+    {},
+    memory,
+  ).catch((err: Error) => err.message);
+  expect(again).toBe("no agent airy:typo");
+});
+
+test("an end after a turn that no poll saw prints again, and a background change alone repeats no need", async () => {
+  const asks = (patch: Partial<AgentJson> = {}) =>
+    agent("storm:b", {
+      status: "needs_you",
+      next: "Pick one.",
+      seq: 4,
+      ...patch,
+    });
+  const lines = await run(
+    ["storm:a", "storm:b"],
+    [
+      view([agent("storm:a", { seq: 2 }), asks()]),
+      view([agent("storm:a", { seq: 2 }), asks({ background: ["Watch CI"] })]),
+      // a ran a turn between two polls.
+      view([agent("storm:a", { seq: 4 }), asks()]),
+      view([agent("storm:a", { seq: 4 }), agent("storm:b", { seq: 6 })]),
+      view([agent("storm:a", { seq: 4 }), agent("storm:b", { seq: 6 })]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Needs you: [agent b](ama:storm:b) says: Pick one.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
+    "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished.",
+  ]);
+});
+
+test("an agent whose machine connects has not ended, so the group waits for it", async () => {
+  const connecting: MachineJson = { ...online("storm"), status: "connecting" };
+  const b = (patch: Partial<AgentJson> = {}) => agent("agent-1:b", patch);
+  const lines = await run(
+    ["storm:a", "agent-1:b"],
+    [
+      view([agent("storm:a"), b({ state: "working" })]),
+      view([agent("storm:a"), b({ state: "working" })]),
+      view([b()], [connecting, online("agent-1")]),
+      view([b()], [connecting, online("agent-1")]),
+      view([agent("storm:a", { state: "working" }), b()]),
+      view([agent("storm:a", { seq: 3 }), b()]),
+      view([agent("storm:a", { seq: 3 }), b()]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent b](ama:agent-1:b) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:agent-1:b) finished.",
   ]);
 });

@@ -58,7 +58,7 @@ When Robert asks you to watch agents, such as "tell me when these are done", run
 - `Needs you:` an agent waits on an answer. Tell Robert at once, in one line, with the agent's link and what it asks. Answer it only on his word.
 - `Finished:` an agent ended its turn, with nothing queued and nothing in the background. Read its last reply with `ama agent read ID`, with the agent's ID without its machine, and with `--machine LABEL` for an agent of another machine. When the reply asks Robert something or reports a failure, tell him at once. Otherwise say nothing.
 - `Closed:` an agent closed. `ama agent get ID`, with the same ID and flag, says why. Tell Robert when it closed by an error, and say nothing otherwise.
-- `Unreachable:` you cannot see the agent's state, since its machine is offline or reports an error, or the dashboard hides it. Tell Robert once.
+- `Unreachable:` you cannot see the agent's state, since its machine is offline or cannot read its record, or the dashboard hides it. Tell Robert once.
 - `The dashboard does not answer:` the watch tries again by itself. Tell Robert once.
 - `Done:` every agent finished or closed, and the watch ended. Now give Robert one short summary: a line per agent with its link and what it did, from its last reply or its `work` in `ama agents --format json`.
 
