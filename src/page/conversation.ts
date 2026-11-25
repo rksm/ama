@@ -4498,9 +4498,12 @@ export function openConversation(
       // A result shows in its call's block, under the call's key, once the
       // call loaded.
       // An artifact's block shows its result too, also while the call hides.
-      const showing = [...nodes].filter(([, { shows }]) =>
-        shows.some((entry) => keyOf(entry) === key),
-      );
+      // An entry that no block shows, as the rewind that a large line can
+      // start with, gives its place to the line's block.
+      const showingOf = (has: (entry: Entry) => boolean) =>
+        [...nodes].filter(([, { shows }]) => shows.some(has));
+      let showing = showingOf((entry) => keyOf(entry) === key);
+      if (!showing.length) showing = showingOf((entry) => entry.at === at);
       const shown = (showing.find(([, { node }]) => !node.hidden) ??
         showing[0])?.[0];
       if (shown === undefined)
