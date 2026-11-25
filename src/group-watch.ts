@@ -152,7 +152,7 @@ export async function watchGroup(
       downSince ??= io.now();
       if (!toldDown && io.now() - downSince >= DOWN_MS) {
         io.print(
-          `The dashboard does not answer: ${(err as Error).message.split("\n")[0]} The watch tries again.`,
+          `${(err as Error).message.split("\n")[0]?.replace(/\.$/, "")}. The watch tries again.`,
         );
         toldDown = true;
       }
@@ -215,6 +215,11 @@ async function look(
   view: AgentsJson,
   io: WatchIo,
 ): Promise<Look> {
+  const listed = agentsOf(view).get(agent.name);
+  const told = agent.told;
+  // A close holds until a poll sees the agent again, as after a resume,
+  // also while its machine is away.
+  if (!listed && told.event === "closed") return { kind: "closed" };
   const machine = view.machines.find((m) => m.label === agent.machine);
   if (machine?.status === "connecting") return { kind: "unknown" };
   if (machine?.status !== "online") {
@@ -225,10 +230,7 @@ async function look(
       why: `${agent.machine} is ${machine ? machine.status : "gone from the dashboard"}${machine?.error ? `: ${machine.error}` : ""}`,
     };
   }
-  const listed = agentsOf(view).get(agent.name);
-  const told = agent.told;
   if (!listed) {
-    if (told.event === "closed") return { kind: "closed" };
     const found = await io.address(agent.machine, agent.id);
     // The route also finds an agent of the same ID on another machine.
     const open = conversationAddress(agent.machine, agent.id);
@@ -262,7 +264,6 @@ async function look(
     }
     return { kind: "closed" };
   }
-  told.known = true;
   if (listed.question)
     return {
       kind: "needs-you",
@@ -275,19 +276,25 @@ async function look(
     listed.background.length > 0
   )
     return { kind: "busy" };
-  // A summary from before the agent's last turn says nothing of it, but a
-  // status set by hand holds until the next summary, as on the page. The
+  // A status set by hand holds until the next summary, as on the page, over
+  // the agent's turns, so it is one need.
+  if (listed.status === "needs_you" && listed.manualStatus === "needs_you")
+    return {
+      kind: "needs-you",
+      need: "set by hand",
+      asks: "shows Needs you, set by hand",
+    };
+  // A summary from before the agent's last turn says nothing of it. The
   // record's count names the turn, also across a restart of the server.
   const need = `status ${listed.seq}`;
   if (
     listed.status === "needs_you" &&
-    (listed.manualStatus === "needs_you" ||
-      // Right after a restart, the server knows no last activity yet, and
-      // cannot tell a summary from before the agent's last activity. A need
-      // that the watch told for this turn holds meanwhile.
-      (!listed.outdated &&
-        (listed.lastActivity !== null ||
-          JSON.stringify(told.event) === JSON.stringify({ need }))))
+    !listed.outdated &&
+    // Right after a restart, the server knows no last activity yet, and
+    // cannot tell a summary from before the agent's last activity. A need
+    // that the watch told for this turn holds meanwhile.
+    (listed.lastActivity !== null ||
+      JSON.stringify(told.event) === JSON.stringify({ need }))
   )
     return {
       kind: "needs-you",
@@ -323,6 +330,11 @@ function tell(agent: Watched, seen: Look, now: number): string | null {
     return `Unreachable: ${link(agent)}: ${seen.why}.`;
   }
   told.unreachable = false;
+  if (seen.kind !== "closed") {
+    // The machine lists the agent, as after a resume.
+    told.known = true;
+    if (told.event === "closed") told.event = null;
+  }
   let event: Told["event"];
   let line: string;
   if (seen.kind === "busy") return null;

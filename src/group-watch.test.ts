@@ -177,7 +177,7 @@ test("an idle agent that the dashboard shows as Needs you, by its current summar
   );
   expect(lines).toEqual([
     "Needs you: [agent a](ama:storm:a) says: Waiting for Robert to pick option A or B.",
-    "Needs you: [agent c](ama:storm:c) says: Waiting for Robert to pick option A or B.",
+    "Needs you: [agent c](ama:storm:c) shows Needs you, set by hand",
     "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background.",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Finished: [agent c](ama:storm:c) ended its turn, with nothing queued or in the background.",
@@ -234,7 +234,7 @@ test("an offline machine makes its agents unreachable until it is back, and an a
   ]);
 });
 
-test("a dashboard that does not answer for a while says so once, and again when it answers", async () => {
+test("a dashboard that does not answer for a while says so once", async () => {
   const down = new Error(
     "The dashboard at http://127.0.0.1:4781 does not answer: refused\nStart it",
   );
@@ -249,7 +249,7 @@ test("a dashboard that does not answer for a while says so once, and again when 
     ],
   );
   expect(lines).toEqual([
-    "The dashboard does not answer: The dashboard at http://127.0.0.1:4781 does not answer: refused The watch tries again.",
+    "The dashboard at http://127.0.0.1:4781 does not answer: refused. The watch tries again.",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
   ]);
@@ -665,6 +665,66 @@ test("a need that the watch told holds while the last activity stays unknown aft
   );
   expect(lines).toEqual([
     "Needs you: [agent a](ama:storm:a) says: Pick.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
+  ]);
+});
+
+test("a told close holds while its machine is away, and a resume undoes it", async () => {
+  const offline: MachineJson = { ...online("agent-1"), status: "offline" };
+  const unreadable: MachineJson = {
+    ...online("storm"),
+    error: "cannot read the record of the agent a: bad JSON",
+  };
+  const b = (patch: Partial<AgentJson> = {}) => agent("agent-1:b", patch);
+  const lines = await run(
+    ["storm:a", "agent-1:b"],
+    [
+      view([agent("storm:a", { state: "working" }), b({ state: "working" })]),
+      view([b({ state: "working" })]),
+      // b's machine is away: a's close holds.
+      view([], [online("storm"), offline]),
+      // Robert resumes a, and then storm cannot read its record.
+      view([agent("storm:a", { state: "working" }), b({ state: "working" })]),
+      view([b()], [unreadable, online("agent-1")]),
+      view([b()], [unreadable, online("agent-1")]),
+      view([agent("storm:a", { seq: 3 }), b()]),
+      view([agent("storm:a", { seq: 3 }), b()]),
+    ],
+    { "storm:a": ["/closed/c1", null] },
+  );
+  expect(lines).toEqual([
+    "Closed: [agent a](ama:storm:a).",
+    "Unreachable: [agent b](ama:agent-1:b): agent-1 is offline.",
+    "Unreachable: [agent a](ama:storm:a): storm reports: cannot read the record of the agent a: bad JSON.",
+    "Finished: [agent b](ama:agent-1:b) ended its turn, with nothing queued or in the background.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
+    "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:agent-1:b) finished.",
+  ]);
+});
+
+test("a Needs you set by hand alerts once, over the agent's turns, until a summary clears it", async () => {
+  const marked = (patch: Partial<AgentJson> = {}) =>
+    agent("storm:a", {
+      status: "needs_you",
+      manualStatus: "needs_you",
+      next: "Nothing left, the PR merged.",
+      outdated: true,
+      ...patch,
+    });
+  const lines = await run(
+    ["storm:a"],
+    [
+      view([marked({ seq: 5 })]),
+      view([marked({ seq: 6, state: "working" })]),
+      view([marked({ seq: 7 })]),
+      // The next summary clears the mark.
+      view([agent("storm:a", { seq: 7, status: "done" })]),
+      view([agent("storm:a", { seq: 7, status: "done" })]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Needs you: [agent a](ama:storm:a) shows Needs you, set by hand",
     "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background.",
     "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
   ]);
