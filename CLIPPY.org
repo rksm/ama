@@ -150,6 +150,8 @@ The way there:
 
 =src/page/markdown.ts= shows a link whose target is not a web link as plain text. It will link an address of one of the app's pages, such as =/agents/local/upload-retry= or =/?label=hyper=. A click shows it in the window of the reply, or for the box in the layout's last active window. So Clippy can link the agents that it names. This holds for every conversation.
 
+Since 2026-11-25, every agent, Clippy too, links an agent that it names as =[name](ama:ID)= (BRIEF.org, "Agent links"), and a click on such a link in the box shows the agent's page in the layout's last active window. A link to the address of another page, such as =/?label=hyper=, still shows as text.
+
 ** The skill ~clippy~
 
 =src/runner/skills/clippy/SKILL.md=, which ~ama skill clippy~ prints and the start writes as Clippy's =AGENTS.md=. It says:
@@ -252,7 +254,7 @@ How the work runs:
 ** TODO 6: Links to the app's pages [0/2]
 - Needs: 2
 - Who:
-- Result:
+- Result: The agents' part came with the agent links of 2026-11-25 (branch ~agent-links~): =[name](ama:ID)=, which the frame follows, from the box into the layout's last active window, and =test/keys-agent-links.ts=. The addresses of the other pages remain.
 - [ ] =markdown.ts= links the addresses of the app's pages, and a click shows the page in a window of the layout.
 - [ ] Unit tests in =markdown.test.ts=, and a browser check of the click.
 
