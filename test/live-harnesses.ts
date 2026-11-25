@@ -242,11 +242,13 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     expect(excerpt).toContain("Reply with exactly one word: pong");
     expect(excerpt?.toLowerCase()).toContain("pong");
 
-    // A command that writes asks first, and runs once allowed.
+    // A command that writes asks first, and runs once allowed. Codex's cheap
+    // model often stops when its read-only sandbox blocks the command, instead
+    // of asking to run it outside, so the prompt asks for that outright.
     if (asks) {
       await ama(
         ["agent", "prompt", id],
-        "Run the shell command `touch live-check.txt` in the current folder. Do nothing else.",
+        "Run the shell command `touch live-check.txt` in the current folder, outside the sandbox with escalated permissions. Do nothing else.",
       );
       now = await settle(id);
       expect(now.requests.length).toBeGreaterThan(0);

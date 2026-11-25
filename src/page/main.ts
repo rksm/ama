@@ -55,6 +55,7 @@ import {
   type Sort,
   STATUS,
   type Status,
+  shortAge,
   shortFolder,
   shortSession,
   statusOf,
@@ -594,7 +595,7 @@ export function openOverview(
         const ago =
           row.date === null
             ? ""
-            : `<span title="${esc(when(row.date))}">${shortAge(row.date)}</span>`;
+            : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
         return `<tr class="${classes} compact${unread ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
@@ -713,11 +714,6 @@ export function openOverview(
         below = `${line && open ? `<div class="ws-line">${fmt(line)}</div>` : ""}${shown?.error ? `<div class="error">Refresh failed: ${esc(shown.error)}</div>` : ""}`;
       }
       return `<tr class="group${open ? "" : " folded"}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}${inline}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;
-    }
-
-    /** An age without "ago", such as "3 h" or "now", for the compact view. */
-    function shortAge(ms: number): string {
-      return age(ms, Date.now()).replace(" ago", "").replace("just now", "now");
     }
 
     function conversationUrl(row: Row): string {
@@ -886,7 +882,7 @@ export function openOverview(
       // very narrow window drops its words (overview.css).
       const both =
         busy ||
-        `<span class="word">auto </span>${auto}${newest === null ? "" : ` <span class="dim">${shortAge(newest)}</span>`}`;
+        `<span class="word">auto </span>${auto}${newest === null ? "" : ` <span class="dim">${shortAge(newest, Date.now())}</span>`}`;
       const refreshKey = keyOf("refresh-all");
       const connection = store.down
         ? `<span class="segment down" role="status">reconnecting…</span>`
@@ -2845,6 +2841,8 @@ export function openOverview(
         if (!agentPanel.edit()) cancel();
       },
       "search-prompts": () => agentPanel.searchPrompts(),
+      "previous-sent-prompt": () => agentPanel.stepSentPrompts(1),
+      "next-sent-prompt": () => agentPanel.stepSentPrompts(-1),
       "stage-prompt": () => agentPanel.stagePrompt(),
       "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
       "take-out-queued": () => agentPanel.takeOutQueued(),

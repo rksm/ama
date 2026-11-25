@@ -1,6 +1,8 @@
 // The command palette: a modal dialog with a field and a list of entries.
-// Typed words narrow the list (see matchesWords), and keys pick the entry to
-// run. M-x fills it with the page's commands and settings (keyboard.ts), the
+// Typed words narrow the list (see matchesWords), and mark what they match
+// in each entry (matchRuns), and keys pick the entry to run. A list can put
+// its entries in sections, as Helm's helm-multi-files does, and the
+// sections with matching entries stay while the words narrow the list. M-x fills it with the page's commands and settings (keyboard.ts), the
 // overview's "o" with the links of an agent's summary, the conversation
 // page's "m" with the agent's models and efforts, the prompt box's M-r
 // with the prompts sent before and its insert-snippet with the snippets
@@ -20,6 +22,7 @@ import {
   type KeyConfig,
   lookup,
   matchesWords,
+  matchRuns,
   PALETTE,
   type Table,
   withKeys,
@@ -35,6 +38,23 @@ export interface ShownEntry {
    * conversation's first prompt. Typed words match it too.
    */
   detail?: string;
+  /**
+   * The heading of the entry's section. A list gives its entries section by
+   * section, and the palette heads each run of entries of one section.
+   */
+  section?: string;
+  /**
+   * A word before the label, such as a buffer's status, in the color of
+   * style.css's class s-<status>. With a chip, the label and the detail keep
+   * to one line each. Typed words match it too.
+   */
+  chip?: { text: string; status?: string };
+  /** Muted text at the end of the label's line, such as a buffer's machine and age. Typed words match it too. */
+  aside?: string;
+  /** A word in an outline after the label, such as "shown". */
+  tag?: string;
+  /** The label reads bold, with a dot after it, as an unread agent's does. */
+  unread?: boolean;
   /**
    * Shows the entry as a switch that is on or off, as the label pickers do,
    * or "excluded", as a label of the filter by label can be.
@@ -123,6 +143,8 @@ document.body.append(paletteDialog);
 const input = paletteDialog.querySelector("input") as HTMLInputElement;
 const list = paletteDialog.querySelector("ul") as HTMLUListElement;
 const more = paletteDialog.querySelector("p") as HTMLParagraphElement;
+/** The list's items of the entries in `matching`, in its order. A section's items sit in their group. */
+let items: HTMLLIElement[] = [];
 
 // lessismore: the list shows the first SHOWN matches, and more words find
 // the others. Building thousands of entries, such as the prompts of all
@@ -355,46 +377,115 @@ function resume(record: Resumable): void {
   record.resume();
 }
 
+/** The text that typed words match in an entry: what it shows, or its `match`. */
+const matchText = (entry: ShownEntry) =>
+  entry.match ??
+  [entry.chip?.text, entry.label, entry.aside, entry.detail]
+    .filter(Boolean)
+    .join(" ");
+
+/** An element with `text`, whose parts that the typed words match are marked. */
+function withMatches<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text: string,
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  element.append(
+    ...matchRuns(text, input.value).map(({ text, match }) => {
+      if (!match) return text;
+      const mark = document.createElement("mark");
+      mark.textContent = text;
+      return mark;
+    }),
+  );
+  return element;
+}
+
 function showMatching(): void {
   const all = shown.entries.filter((entry) =>
-    matchesWords(
-      entry.match ?? `${entry.label} ${entry.detail ?? ""}`,
-      input.value,
-    ),
+    matchesWords(matchText(entry), input.value),
   );
   const typed = shown.forTyped?.(input.value);
   matching = [...all.slice(0, SHOWN), ...(typed ? [typed] : [])];
   more.hidden = all.length <= SHOWN;
   more.textContent = `${all.length - SHOWN} more entries. Type more words to find them.`;
-  list.replaceChildren(
-    ...matching.map((entry, i) => {
-      const li = document.createElement("li");
-      li.id = `palette-${i}`;
-      li.setAttribute("role", "option");
-      if (entry.checked !== undefined)
-        li.setAttribute("aria-checked", String(entry.checked !== false));
-      if (entry.checked === "excluded") li.dataset.excluded = "";
-      const label = document.createElement("span");
-      label.className = "label";
-      label.textContent = entry.label;
-      li.append(label);
-      if (entry.detail) {
-        const detail = document.createElement("small");
-        detail.textContent = entry.detail;
-        label.append(detail);
-      }
-      if (entry.keys) {
-        const kbd = document.createElement("kbd");
-        kbd.textContent = entry.keys;
-        li.append(kbd);
-      }
-      li.addEventListener("click", () => {
-        active = i;
-        runAction(shown.actions[0]);
-      });
-      return li;
-    }),
-  );
+  items = matching.map((entry, i) => {
+    const li = document.createElement("li");
+    li.id = `palette-${i}`;
+    li.setAttribute("role", "option");
+    if (entry.checked !== undefined)
+      li.setAttribute("aria-checked", String(entry.checked !== false));
+    if (entry.checked === "excluded") li.dataset.excluded = "";
+    if (entry.chip) {
+      const chip = document.createElement("span");
+      chip.className = entry.chip.status
+        ? `chip s-${entry.chip.status}`
+        : "chip";
+      chip.textContent = entry.chip.text;
+      li.append(chip);
+    }
+    const label = document.createElement("span");
+    label.className = "label";
+    label.append(withMatches("span", entry.label));
+    if (entry.unread) {
+      li.classList.add("unread");
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.title = "unread";
+      dot.textContent = " ●";
+      label.append(dot);
+    }
+    if (entry.tag) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = entry.tag;
+      label.append(tag);
+    }
+    if (entry.detail) label.append(withMatches("small", entry.detail));
+    li.append(label);
+    if (entry.aside) {
+      const aside = withMatches("span", entry.aside);
+      aside.className = "aside";
+      li.append(aside);
+    }
+    if (entry.keys) {
+      const kbd = document.createElement("kbd");
+      kbd.textContent = entry.keys;
+      li.append(kbd);
+    }
+    li.addEventListener("click", () => {
+      active = i;
+      runAction(shown.actions[0]);
+    });
+    return li;
+  });
+  // Each run of entries of one section goes into a group under its heading.
+  const children: HTMLLIElement[] = [];
+  let group: HTMLUListElement | undefined;
+  for (const [i, li] of items.entries()) {
+    const section = matching[i]?.section;
+    if (section === undefined) {
+      group = undefined;
+      children.push(li);
+      continue;
+    }
+    if (section !== matching[i - 1]?.section || !group) {
+      const box = document.createElement("li");
+      box.className = "section";
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-labelledby", `palette-section-${i}`);
+      const heading = document.createElement("div");
+      heading.id = `palette-section-${i}`;
+      heading.className = "heading";
+      heading.textContent = section;
+      group = document.createElement("ul");
+      group.setAttribute("role", "presentation");
+      box.append(heading, group);
+      children.push(box);
+    }
+    group.append(li);
+  }
+  list.replaceChildren(...children);
   showMarks();
   if (current) current.typed = input.value;
   activate(0);
@@ -404,16 +495,16 @@ input.addEventListener("input", showMatching);
 /** Shows which of the listed entries are marked. */
 function showMarks(): void {
   for (const [i, entry] of matching.entries())
-    list.children[i]?.toggleAttribute("data-marked", shown.marked.has(entry));
+    items[i]?.toggleAttribute("data-marked", shown.marked.has(entry));
 }
 
 /** Makes the entry at `index` the active one. It stops at the ends of the list. */
 function activate(index: number): void {
   active = Math.max(0, Math.min(matching.length - 1, index));
   if (current) current.active = matching[active];
-  for (const [i, li] of [...list.children].entries())
+  for (const [i, li] of items.entries())
     li.setAttribute("aria-selected", String(i === active));
-  const li = list.children[active];
+  const li = items[active];
   li?.scrollIntoView({ block: "nearest" });
   if (li) input.setAttribute("aria-activedescendant", li.id);
   else input.removeAttribute("aria-activedescendant");
@@ -452,7 +543,7 @@ export function closePalette(only?: string): void {
 /** One page of the list: the entries in view, less one, which stays in view. */
 function page(): number {
   const { top, bottom } = list.getBoundingClientRect();
-  const inView = [...list.children].filter((li) => {
+  const inView = items.filter((li) => {
     const box = li.getBoundingClientRect();
     return box.bottom > top && box.top < bottom;
   }).length;

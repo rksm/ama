@@ -3,8 +3,10 @@
 // It lists the overview, the Recently closed page, every open agent, the
 // agents closed in the last 7 days, and each Claude subagent that a window
 // of the tab showed while its agent is open, in buffers.ts's rankBuffers
-// order. The frame opens it for C-x b and C-x 4 b, and shows the pick. It
-// opens at once, and the closed agents join it when the server lists them.
+// order, and in sections, as Helm's helm-multi-files: Recent holds the
+// buffers shown before, and the others go into their kind's section. The
+// frame opens it for C-x b and C-x 4 b, and shows the pick. It opens at
+// once, and the closed agents join it when the server lists them.
 
 import { errorMessage } from "../shared/errors.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
@@ -13,16 +15,34 @@ import {
   buildView,
   conversationAddress,
   DEFAULT_FILTERS,
+  isUnread,
   STATUS,
+  shortAge,
 } from "../view/view.ts";
-import { bufferKind, closedRecently, rankBuffers } from "./buffers.ts";
+import {
+  type BufferKind,
+  bufferKind,
+  closedRecently,
+  conversationAgent,
+  rankBuffers,
+} from "./buffers.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette, type ShownEntry, updatePalette } from "./palette.ts";
 import { storeState } from "./store.ts";
 
 /** An entry's line: what a "·" joins of `parts` that are there. */
-const line = (...parts: (string | null | undefined)[]) =>
+const line = (...parts: (string | false | null | undefined)[]) =>
   parts.filter(Boolean).join(" · ");
+
+/** The sections in their order: Recent, and then one per kind of buffer. */
+const SECTIONS = ["Recent", "Agents", "Pages", "Closed", "Subagents"];
+const KIND_SECTION: Record<BufferKind, string> = {
+  agent: "Agents",
+  overview: "Pages",
+  "recently-closed": "Pages",
+  "closed-agent": "Closed",
+  subagent: "Subagents",
+};
 
 /**
  * Opens the buffer menu, and calls `pick` with the address of the buffer
@@ -36,9 +56,17 @@ export function openBufferMenu(
   pick: (address: string) => void,
 ): void {
   const now = Date.now();
+  const page = { text: "Page" };
   const entries = new Map<string, ShownEntry>([
-    ["/", { label: "Overview", detail: "All agents" }],
-    ["/closed", { label: "Recently closed", detail: "The agents that closed" }],
+    ["/", { label: "Overview", detail: "All agents", chip: page }],
+    [
+      "/closed",
+      {
+        label: "Recently closed",
+        detail: "The agents that closed",
+        chip: page,
+      },
+    ],
   ]);
 
   // The open agents in the overview's default order, of every status. The
@@ -58,11 +86,13 @@ export function openBufferMenu(
     open.push(address);
     entries.set(address, {
       label: line(row.workspaceLabel, record.name || record.id),
-      detail: line(
-        STATUS[row.status].label,
+      chip: { text: STATUS[row.status].label, status: row.status },
+      unread: isUnread(row.agent),
+      aside: line(
         row.target.label,
-        row.agent.summary?.summary?.work,
+        row.date !== null && shortAge(row.date, now),
       ),
+      detail: row.agent.summary?.summary?.work,
     });
   }
 
@@ -72,15 +102,34 @@ export function openBufferMenu(
     const [agent, id] = address.split("/subagents/");
     const parent = entries.get(agent ?? "");
     if (parent)
-      entries.set(address, { label: line(parent.label, `subagent ${id}`) });
+      entries.set(address, {
+        label: line(parent.label, `subagent ${id}`),
+        chip: { text: "Subagent" },
+        aside: conversationAgent(address)?.machine,
+      });
   }
 
+  // A buffer shown before is in Recent, and the buffers that a window shows
+  // go last there, as rankBuffers puts them.
+  const before = new Set([...recent, ...shown]);
+  const sectionOf = (address: string) =>
+    before.has(address)
+      ? "Recent"
+      : KIND_SECTION[bufferKind(address) ?? "overview"];
   const closed: string[] = [];
-  const list = () =>
-    rankBuffers({ recent, shown, open, closed }).map((address) => ({
-      ...(entries.get(address) ?? { label: address }),
-      run: () => pick(address),
-    }));
+  const list = () => {
+    const ranked = rankBuffers({ recent, shown, open, closed });
+    return SECTIONS.flatMap((section) =>
+      ranked
+        .filter((address) => sectionOf(address) === section)
+        .map((address) => ({
+          ...(entries.get(address) ?? { label: address }),
+          section,
+          tag: shown.has(address) ? "shown" : undefined,
+          run: () => pick(address),
+        })),
+    );
+  };
   const menu = openPalette(list(), placeholder);
   closedSince(now).then(
     (agents) => {
@@ -89,7 +138,9 @@ export function openBufferMenu(
         closed.push(agent.conversation);
         entries.set(agent.conversation, {
           label: line(agent.workspaceLabel, agent.name || agent.id),
-          detail: line("Closed", agent.machine, agent.work),
+          chip: { text: "Closed" },
+          aside: line(agent.machine, shortAge(Date.parse(agent.closedAt), now)),
+          detail: agent.work ?? undefined,
         });
       }
       updatePalette(menu, list());

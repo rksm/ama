@@ -11,6 +11,7 @@ import {
   keyProblems,
   lookup,
   matchesWords,
+  matchRuns,
   move,
   OVERVIEW,
   type ShownRow,
@@ -595,4 +596,19 @@ test("a palette entry stays when it contains every typed word", () => {
     false,
   );
   expect(matchesWords("Theme: Dark", "  ")).toBe(true);
+});
+
+test("the palette marks every place of every typed word, ignoring case", () => {
+  const marked = (text: string, typed: string) =>
+    matchRuns(text, typed)
+      .map((run) => (run.match ? `[${run.text}]` : run.text))
+      .join("");
+  expect(marked("review Reviews", "rev")).toBe("[rev]iew [Rev]iews");
+  // Overlapping and touching words make one run.
+  expect(marked("abcd", "abc bcd")).toBe("[abcd]");
+  expect(marked("storm · dashboard", "dash STORM")).toBe(
+    "[storm] · [dash]board",
+  );
+  expect(marked("Theme: Dark", "")).toBe("Theme: Dark");
+  expect(matchRuns("", "rev")).toEqual([]);
 });

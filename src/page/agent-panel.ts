@@ -642,6 +642,14 @@ export interface AgentPanel {
    */
   searchPrompts(): void;
   /**
+   * Steps through the prompts of the agent's conversation that the page
+   * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
+   * start, and -1 to the one sent after, at its end, and from the newest to
+   * the box's text before the first step. Returns PASS elsewhere, so the
+   * key moves the cursor.
+   */
+  stepSentPrompts(step: 1 | -1): typeof PASS | undefined;
+  /**
    * Lists the snippets in the palette. The picked one goes in at the cursor
    * of the prompt box, in place of selected text, with its first field
    * selected (snippets.ts).
@@ -1243,6 +1251,8 @@ export function createAgentPanel(options: {
     `${padding}px ${(touch ? 56 : 34) + (touch ? 48 : 26) * (stop ? 2 : 1)}px ${padding}px ${padding + 2}px`;
   /** The newest page of the agent's conversation, on the overview, which loads none of its own. */
   let pageEntries: readonly Entry[] = [];
+  /** The entries of the agent's conversation that the panel knows. */
+  const conversationEntries = () => options.entries?.() ?? pageEntries;
   /** The load of that page. Another agent's ends it, so stepping with M-n leaves no reads behind. */
   let pageLoad = new AbortController();
   /** While the box takes a draft that another panel stored, which it does not store again. */
@@ -1264,7 +1274,7 @@ export function createAgentPanel(options: {
       showAttachments(value);
     },
     agent: () => agent,
-    entries: () => options.entries?.() ?? pageEntries,
+    entries: conversationEntries,
     completion: options.completion,
     // The lines of prompt-min-height, or the two buttons on top of each
     // other, 6 px from the box's edges and 4 px apart (style.css).
@@ -2025,6 +2035,44 @@ export function createAgentPanel(options: {
     );
   }
 
+  /**
+   * The walk of ↑ and ↓ through the prompts of the agent's conversation
+   * (stepSentPrompts): its agent, the prompts, newest first, the one that
+   * the box shows, or -1 for the draft, the box's text when the walk began.
+   * A send, the walk's way back to the draft, and another agent end it.
+   */
+  let walk: {
+    key: string;
+    prompts: string[];
+    at: number;
+    draft: string;
+  } | null = null;
+
+  function stepSentPrompts(step: 1 | -1): void {
+    const key = agentKey();
+    if (walk?.key !== key) {
+      // The prompts that the page loaded, each text once, at its newest.
+      const prompts = conversationEntries()
+        .flatMap((e) => (e.kind === "prompt" ? [e] : []))
+        .sort((a, b) => b.at - a.at || b.n - a.n)
+        .map((e) => e.text);
+      walk = {
+        key,
+        prompts: [...new Set(prompts)],
+        at: -1,
+        draft: promptBox.value,
+      };
+    }
+    const at = walk.at + step;
+    if (at >= walk.prompts.length) {
+      echo("No older prompt");
+      return;
+    }
+    walk.at = at;
+    replaceText(walk.prompts[at] ?? walk.draft);
+    if (at < 0) walk = null;
+  }
+
   /** Puts `text` in place of the box's text, as an edit, so undo brings the old text back. */
   function replaceText(text: string): void {
     if (promptForm.hidden || editing.has(agentKey())) return;
@@ -2170,6 +2218,7 @@ export function createAgentPanel(options: {
       if (promptBox.value === typed) editor.setValue("");
       markSent(true);
     }
+    if (!error && walk?.key === key) walk = null;
     // The newest staged prompt comes next, unless Robert typed meanwhile.
     if (!error && !loadDraft(key)) popStaged(key);
     if (!error)
@@ -2313,6 +2362,21 @@ export function createAgentPanel(options: {
       if (promptForm.hidden) echo("The agent takes no prompt now");
       else if (editing.has(agentKey())) echo(EDITING, true);
       else void searchPrompts(false);
+    },
+    stepSentPrompts(step) {
+      const { value, selectionStart, selectionEnd } = promptBox;
+      const edge = step === 1 ? 0 : value.length;
+      const atEdge = selectionStart === edge && selectionEnd === edge;
+      if (
+        document.activeElement !== promptBox ||
+        promptForm.hidden ||
+        editing.has(agentKey()) ||
+        !atEdge ||
+        (step === -1 && walk?.key !== agentKey())
+      )
+        return PASS;
+      stepSentPrompts(step);
+      return undefined;
     },
     insertSnippet: () => void text.insertSnippet(),
     insertDate() {
