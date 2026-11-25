@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { liveCommand } from "./live/commands.ts";
 import { serveEval, serverSocket } from "./live/eval.ts";
+import { showCommand } from "./runner/artifacts.ts";
 import { machineCommand } from "./runner/commands.ts";
 import {
   dashboardStateDir,
@@ -30,6 +31,9 @@ if (args[0] === "agent" || args[0] === "workspace") {
 }
 if (args[0] === "live") {
   process.exit(await liveCommand(args.slice(1), process.env));
+}
+if (args[0] === "show") {
+  process.exit(await showCommand(args.slice(1), process.env));
 }
 if (args[0] === "skill") {
   const text = Object.hasOwn(SKILLS, args[1] ?? "") && SKILLS[args[1] ?? ""];

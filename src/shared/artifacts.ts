@@ -1,0 +1,80 @@
+// An artifact: an HTML page, or a picture as one, that an agent shows inside
+// its conversation with `ama show` (src/runner/artifacts.ts, BRIEF.org,
+// "Artifacts"). The command saves the page in the agent's folder on its
+// machine and prints a marker line, which the transcript keeps in the
+// command's output. The conversation page finds the marker there and shows
+// the page in a sandboxed frame, at the place of the command.
+//
+// The page, the server, and the runner share this file, so it uses no Bun,
+// Node, or DOM APIs.
+
+/** An artifact that a marker names: the agent whose folder holds it, its ID, and its title. */
+export interface ArtifactRef {
+  agent: string;
+  id: string;
+  title: string;
+}
+
+/** An artifact's ID: the start of the SHA-256 of its page, so one page has one ID. */
+export const ARTIFACT_ID = /^[0-9a-f]{16}$/;
+
+/** The marker that ama show prints as its last line, one per artifact. */
+const MARKER =
+  /^ama-artifact: ([a-z0-9][a-z0-9-]{0,31})\/([0-9a-f]{16})(?: (.*))?$/gm;
+
+export function markerLine(ref: ArtifactRef): string {
+  return `ama-artifact: ${ref.agent}/${ref.id} ${ref.title}`;
+}
+
+/** The artifacts that a command's output names, in their order. */
+export function artifactsIn(output: string): ArtifactRef[] {
+  return [...output.matchAll(MARKER)].map((m) => ({
+    agent: m[1] ?? "",
+    id: m[2] ?? "",
+    title: m[3]?.trim() ?? "",
+  }));
+}
+
+/** Where the server serves an artifact of an agent on the machine (src/server/artifacts.ts). */
+export function artifactUrl(machine: string, ref: ArtifactRef): string {
+  return `/api/artifacts/${[machine, ref.agent, ref.id].map(encodeURIComponent).join("/")}`;
+}
+
+/**
+ * What an artifact's frame tells the conversation page: the height of its
+ * page, so that the frame fits it, and an ESC that the page did not take, so
+ * that the keys go back to the conversation.
+ */
+export type FrameMessage =
+  | { amaArtifact: "height"; height: number }
+  | { amaArtifact: "escape" };
+
+/**
+ * What the server adds at the end of each artifact's page. The script posts
+ * FrameMessages to the conversation page, and the base element opens links
+ * in a new tab: the conversation's frame may not show another site.
+ */
+export const FRAME_SCRIPT = `<base target="_blank">
+<script>
+(() => {
+  const html = document.documentElement;
+  const post = () =>
+    parent.postMessage(
+      {
+        amaArtifact: "height",
+        height: Math.ceil(
+          Math.max(html.getBoundingClientRect().height, document.body?.scrollHeight ?? 0),
+        ),
+      },
+      "*",
+    );
+  const sizes = new ResizeObserver(post);
+  sizes.observe(html);
+  if (document.body) sizes.observe(document.body);
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented)
+      parent.postMessage({ amaArtifact: "escape" }, "*");
+  });
+})();
+</script>
+`;
