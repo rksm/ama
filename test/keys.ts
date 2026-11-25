@@ -509,6 +509,44 @@ test("s-R opens the last list of M-x or M-j again with its typed words and entry
   await press("C-g");
 });
 
+test("s-R in an open list brings back how it was left, also after the buffer menu of s-t opened since, which s-R resumes too", async () => {
+  const field = () =>
+    js<string[]>(
+      `[document.getElementById("palette-input").value, document.getElementById("palette-input").placeholder]`,
+    );
+  const activeLabel = () =>
+    js<string | null>(
+      `document.querySelector('#palette-list li[aria-selected="true"] .label')?.firstChild.textContent ?? null`,
+    );
+  // A list that opens for the first time has no earlier state.
+  await press("M-x");
+  await type("unsilence");
+  await press("s-R");
+  expect(await field()).toEqual(["unsilence", "M-x"]);
+  await press("C-g");
+
+  await press("M-x");
+  await type("group");
+  await press("C-n");
+  const picked = await activeLabel();
+  await press("C-g");
+  await press("s-t");
+  await type("overview");
+  await press("C-g");
+  // s-R resumes the buffer menu, the latest list.
+  await press("s-R");
+  expect(await field()).toEqual(["overview", "Switch to buffer"]);
+  expect(await activeLabel()).toBe("Overview");
+  await press("C-g");
+
+  await press("M-x");
+  expect(await field()).toEqual(["", "M-x"]);
+  await press("s-R");
+  expect(await field()).toEqual(["group", "M-x"]);
+  expect(await activeLabel()).toBe(picked);
+  await press("C-g");
+});
+
 test("a resumable list leaves no abort listener on its buffer's signal", async () => {
   // Counts the abort listeners that stay until their signal aborts: those
   // without a signal of their own to remove them.
@@ -3198,6 +3236,60 @@ test("ama live eval page/<id> runs a module against the live object of the overv
   } finally {
     stop();
     await load(base);
+  }
+});
+
+test("restart-all restarts the agents that offer Restart, and asks first when one of them works", async () => {
+  if (!dashboard) throw new Error("no dashboard");
+  const { store } = dashboard;
+  const agentOf = async (id: string) => {
+    const agent = (await targetState()).agents.find((a) => a.record.id === id);
+    if (!agent) throw new Error(`no agent ${id}`);
+    return agent;
+  };
+  const pid = async (id: string) => (await agentOf(id)).record.runner.run?.pid;
+  const offer = async (id: string, reason: string | null) =>
+    store.offerRestart("local", (await agentOf(id)).record, reason);
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  await session.reportAgent(pane.other, "omp", "working");
+  await until(`!!document.querySelector('${rowOf(pane.other)} .s-working')`);
+  const [idleBefore, otherBefore] = [
+    await pid(pane.idle),
+    await pid(pane.other),
+  ];
+  try {
+    await offer(pane.idle, "Test needs a Restart.");
+    await offer(pane.other, "Test needs a Restart.");
+    await until(
+      `document.querySelectorAll('#rows [data-act="restart"]').length === 2`,
+    );
+    await press("M-x");
+    await type("restart every agent");
+    await press("RET");
+    await until(
+      `document.getElementById("palette-input").placeholder.startsWith("1 of the 2 agents")`,
+    );
+    const shown = await entries();
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toContain("Restart all 2, also the working ones");
+    expect(shown[0]).toContain(`cuts the turns of ${pane.other}`);
+    expect(shown[1]).toContain("Restart only the 1 that do not work");
+    await press("C-n");
+    await press("RET");
+    await until(
+      `document.getElementById("echo").textContent === "Restarted 1 agent"`,
+    );
+    await waitFor(
+      async () => (await pid(pane.idle)) !== idleBefore,
+      "the idle agent's new runner",
+    );
+    expect(await pid(pane.other)).toBe(otherBefore);
+  } finally {
+    await offer(pane.other, null);
+    await session.reportAgent(pane.other, "omp", "idle");
   }
 });
 

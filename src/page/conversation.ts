@@ -98,6 +98,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { copyLines } from "./copilot.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
@@ -3113,6 +3114,11 @@ export function openConversation(
         parent: part(".prompt-editor"),
         label: `Edit the ${entry.kind}`,
         placeholder: "",
+        // The text sets as the block's does (conversation.css), with the
+        // frame's padding outside the text, so it stands where the block's text
+        // stood, as wide.
+        padding: "0",
+        minHeight: () => 0,
         // A closed agent has no pane, and a subagent's commands are its agent's.
         agent: () => (closedId === null ? { machine, pane } : null),
         entries: loaded,
@@ -3133,11 +3139,57 @@ export function openConversation(
       box.prepend(text.completion.node);
       text.editor.setValue(entry.text);
       text.box.readOnly = refusal !== null;
+      // The page keeps what it showed: the line of the text at the reading
+      // area's top stays in place. The anchor is the block that holds it, or
+      // the text's start, and the line where it starts (markdown.ts).
+      const area = readingArea();
+      const rendered = nodes
+        .get(key)
+        ?.node.querySelector<HTMLElement>(":scope > .markdown");
+      let anchor = rendered && {
+        line: 0,
+        y: rendered.getBoundingClientRect().top,
+      };
+      for (const part of rendered?.querySelectorAll<HTMLElement>(
+        "[data-line]",
+      ) ?? []) {
+        const y = part.getBoundingClientRect().top;
+        if (y > area.top) break;
+        anchor = { line: Number(part.dataset.line), y };
+      }
       blockEditor = { key, entry, box, text, refusal, busy: null };
-      mountEditor();
+      let caret = 0;
+      hold(() => {
+        mountEditor();
+        if (!anchor) return;
+        // A text taller than the editor scrolls inside it, so that the
+        // editor starts at the area's top at the highest, as far as its
+        // height lets it. The page then moves the anchor's line back to
+        // where its block stood.
+        const lines = copyLines(text.editor.preview);
+        const top = text.box.getBoundingClientRect().top;
+        const line = lines[anchor.line]?.element.getBoundingClientRect().top;
+        const offset = (line ?? top) - top;
+        text.box.scrollTop = Math.max(top, area.top) + offset - anchor.y;
+        text.editor.preview.scrollTop = text.box.scrollTop;
+        view.scrollTop += top + offset - anchor.y - text.box.scrollTop;
+        // The cursor starts on the first line in view, so the first key does
+        // not scroll away.
+        const visible = Math.max(
+          area.top,
+          text.box.getBoundingClientRect().top,
+        );
+        const first = lines.findIndex(
+          (line) => line.element.getBoundingClientRect().top >= visible - 1,
+        );
+        for (const line of text.box.value
+          .split("\n")
+          .slice(0, Math.max(first, 0)))
+          caret += line.length + 1;
+      });
       // A restore in a window that is not active takes no focus (frame.ts).
-      if (inActiveWindow(root)) text.box.focus();
-      text.box.setSelectionRange(0, 0);
+      if (inActiveWindow(root)) text.box.focus({ preventScroll: true });
+      text.box.setSelectionRange(caret, caret);
     }
 
     /** Puts the open editor into its block's node, also after a render built the node again. */

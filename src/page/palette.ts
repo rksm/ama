@@ -13,7 +13,8 @@
 // as copy-entry runs its own at once. Robert can mark entries of such a
 // list, and an action then runs on the marked entries. resume-list (s-R)
 // opens a list again as Robert left it, as Helm's helm-resume does, when its
-// opener passed `resume`. This module adds the dialog to the page, so no
+// opener passed `resume`. s-R in an open list (resume-state) brings back
+// how Robert left that list, also after other lists opened since. This module adds the dialog to the page, so no
 // page holds its markup. Its keys are the PALETTE table of keys.ts, with
 // config.yaml's keys.
 
@@ -88,7 +89,7 @@ export interface PaletteAction<E> {
 interface ListOptions {
   /** The index of the entry that starts active. */
   start?: number;
-  /** Runs on toggle-all-folders: the prompt search's switch between the agent's folder and all folders. */
+  /** Runs on show-actions in a list without actions: the prompt search's switch between the agent's folder and all folders. */
   toggle?: () => void;
   /** Makes an entry from the typed text, such as "Create <name>". It goes after the matching entries. */
   forTyped?: (typed: string) => PaletteEntry | undefined;
@@ -163,8 +164,10 @@ let shown: List = {
 let matching: ShownEntry[] = [];
 /** The index of the active entry in `matching`. RET runs it. */
 let active = 0;
-/** While the palette lists the actions (TAB): the list that TAB goes back to, with its typed text and active entry. */
-let back: { list: List; typed: string; active: number } | undefined;
+/** While the palette lists the actions (TAB): the list that TAB goes back to, with its typed text, active entry, and earlier state. */
+let back:
+  | { list: List; typed: string; active: number; earlier: typeof earlier }
+  | undefined;
 /** The keys of a sequence so far, such as C-x of C-x h. */
 let pending: string[] = [];
 /** The lists that resume-list can open again, the latest first, one per placeholder. */
@@ -175,6 +178,8 @@ const RESUMABLE = 10;
 let current: Resumable | undefined;
 /** The record that resume-list opens again, until the next list opens. */
 let resuming: Resumable | undefined;
+/** How Robert left the open list the time before, which resume-state brings back. */
+let earlier: { typed: string; active?: ShownEntry } | undefined;
 /** Ends the one listener that closes the palette when the signal of the list that shows aborts. */
 let closing: AbortController | undefined;
 
@@ -268,6 +273,8 @@ function open(next: List, start: number): void {
   const was =
     resuming?.placeholder === next.placeholder ? { ...resuming } : undefined;
   resuming = undefined;
+  const known = resumable.find((r) => r.placeholder === next.placeholder);
+  earlier = known && { typed: known.typed, active: known.active };
   current = next.resume
     ? remember(
         next.placeholder,
@@ -369,6 +376,19 @@ export function paletteState(): PaletteState {
 /** Lets the next list that opens with the state's name show its typed words and active entry, as resume-list does. */
 export function resumeOnOpen(state: PaletteState): void {
   resuming = { ...state, resume: () => {} };
+}
+
+/**
+ * resume-state: brings back the words typed in the open list and its active
+ * entry, as Robert left the list the time before. A list that keeps no
+ * state, or that opens for the first time, stays as it is.
+ */
+function resumeState(): void {
+  if (!current || !earlier) return;
+  const { typed, active: was } = earlier;
+  input.value = typed;
+  showMatching();
+  activate(indexOf(was));
 }
 
 /** Opens the list of `record` again. Its opener may first wait for the server, as the prompt search does. */
@@ -589,8 +609,9 @@ function runAction(action: PaletteAction<ShownEntry> | undefined): void {
  */
 function toggleActions(): void {
   if (back) {
-    const { list: was, typed, active: at } = back;
+    const { list: was, typed, active: at, earlier: before } = back;
     open(was, 0);
+    earlier = before;
     input.value = typed;
     showMatching();
     activate(at);
@@ -608,7 +629,7 @@ function toggleActions(): void {
       i === 0 ? keysOf("run-entry") : action.command && keysOf(action.command),
     run: () => action.run(entries),
   }));
-  const was = { list: shown, typed: input.value, active };
+  const was = { list: shown, typed: input.value, active, earlier };
   input.value = "";
   openPalette(actions, `Actions on ${label}`, { signal: shown.signal });
   back = was;
@@ -644,7 +665,9 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
   "first-entry": () => activate(0),
   "last-entry": () => activate(matching.length - 1),
   "run-entry": () => runAction(shown.actions[0]),
-  "show-actions": toggleActions,
+  // A list without actions, such as the prompt search, may switch instead.
+  "show-actions": () =>
+    shown.acting || back ? toggleActions() : shown.toggle?.(),
   "mark-entry": markEntry,
   "mark-all-entries": markAllEntries,
   "open-in-browser": () =>
@@ -654,7 +677,7 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
   "exclude-entry": () =>
     runAction(shown.actions.find((a) => a.command === "exclude-entry")),
   "close-palette": quit,
-  "toggle-all-folders": () => shown.toggle?.(),
+  "resume-state": resumeState,
 };
 
 /**

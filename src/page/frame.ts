@@ -625,25 +625,38 @@ function pickedAddress(id: string, name: string): string {
   );
 }
 
+/** C-x b: the buffer menu, whose pick the active window shows. */
+function switchToBuffer(): void {
+  openBufferMenu(
+    "Switch to buffer",
+    tab.recent,
+    shownBuffers(),
+    (name) => show(active, pickedAddress(active, name)),
+    switchToBuffer,
+  );
+}
+
+/** C-x 4 b: the buffer menu, whose pick the other window shows. */
+function switchToBufferOtherWindow(): void {
+  openBufferMenu(
+    "Switch to buffer in the other window",
+    tab.recent,
+    shownBuffers(),
+    (name) => {
+      // The show adds the history entry of the window that becomes active.
+      leave();
+      active = otherWindowOf(active);
+      show(active, pickedAddress(active, name));
+      activate(active);
+    },
+    switchToBufferOtherWindow,
+  );
+}
+
 /** The window commands that change what a window shows (WINDOWS.org, "Keys"). */
 const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
-  "switch-to-buffer": () =>
-    openBufferMenu("Switch to buffer", tab.recent, shownBuffers(), (name) =>
-      show(active, pickedAddress(active, name)),
-    ),
-  "switch-to-buffer-other-window": () =>
-    openBufferMenu(
-      "Switch to buffer in the other window",
-      tab.recent,
-      shownBuffers(),
-      (name) => {
-        // The show adds the history entry of the window that becomes active.
-        leave();
-        active = otherWindowOf(active);
-        show(active, pickedAddress(active, name));
-        activate(active);
-      },
-    ),
+  "switch-to-buffer": switchToBuffer,
+  "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "previous-buffer": () => {
     const window = activeWindow();
     if (window?.back.length) setWindows([previousBuffer(window)]);

@@ -2728,6 +2728,44 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   }
 });
 
+test("e keeps the page in place: the block's text in its font, its line at the reading area's top stays there, and the cursor starts on it", async () => {
+  const editor = `document.querySelector(".block-editor textarea")`;
+  const areaTop = `document.querySelector("header").getBoundingClientRect().bottom`;
+  const LINE = "Line 60.";
+  const shownLine = `[...document.querySelectorAll("#entries .selected > .markdown p")].find((p) => p.textContent === ${JSON.stringify(LINE)})`;
+  await selectBlock(REPLY);
+  await js(
+    `${SCROLLER}.scrollTop += ${shownLine}.getBoundingClientRect().top - ${areaTop}`,
+  );
+  const y = await js<number>(`${shownLine}.getBoundingClientRect().top`);
+  const font = await js<string>(
+    `(({ fontFamily, fontSize, lineHeight, fontWeight }) => [fontFamily, fontSize, lineHeight, fontWeight].join())(getComputedStyle(document.querySelector("#entries .selected > .markdown")))`,
+  );
+  await press("e");
+  await until(`document.activeElement === ${editor}`);
+  expect(
+    await js<string>(
+      `(({ fontFamily, fontSize, lineHeight, fontWeight }) => [fontFamily, fontSize, lineHeight, fontWeight].join())(getComputedStyle(${editor}))`,
+    ),
+  ).toBe(font);
+  // The reply is taller than the editor: the editor starts at the area's top and scrolls inside.
+  expect(await js<number>(`${editor}.getBoundingClientRect().top`)).toBeCloseTo(
+    await js<number>(areaTop),
+    0,
+  );
+  const editedLine = `[...document.querySelectorAll(".block-editor .overtype-preview div")].find((d) => d.textContent === ${JSON.stringify(LINE)})`;
+  expect(
+    Math.abs(
+      (await js<number>(`${editedLine}.getBoundingClientRect().top`)) - y,
+    ),
+  ).toBeLessThan(1);
+  expect(await js<number>(`${editor}.selectionStart`)).toBe(
+    await js<number>(`${editor}.value.indexOf(${JSON.stringify(LINE)})`),
+  );
+  await press("ESC");
+  await until(`${editor} === null`);
+});
+
 test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
   const PROMPT_BLOCK = 3;
   const DIALOG = "rewind-dialog";
@@ -3706,7 +3744,7 @@ test("l labels the agent in the palette, and the mode line shows its labels", as
   await until(`document.getElementById("labels").textContent === ""`);
 });
 
-test("M-r lists the prompts of the agent's folder, M-r again those of all folders, RET puts one in the box, and ↑ and ↓ step through the conversation's prompts", async () => {
+test("M-r lists the prompts of the agent's folder, TAB those of all folders, RET puts one in the box, and ↑ and ↓ step through the conversation's prompts", async () => {
   // The agent's folder is the test's own, so no prompt of Robert's is in it.
   const folder = join(session.dir, "project");
   mkdirSync(join(folder, "sub"), { recursive: true });
@@ -3792,10 +3830,10 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   await press("M-<");
   expect(await active()).toBe("Second prompt");
 
-  // The typed words stay when M-r switches to all folders.
+  // The typed words stay when TAB switches to all folders.
   await type(marker);
   expect(await entries()).toEqual([[`First prompt ${marker}`, "2 h ago · pi"]]);
-  await press("M-r");
+  await press("TAB");
   await listed(
     `document.getElementById("palette-input").placeholder === "Prompts sent in all folders"`,
   );
@@ -3805,7 +3843,7 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   expect(await entries()).toEqual([
     [`First prompt ${marker}`, `2 h ago · pi · ${folder}`],
   ]);
-  await press("M-r");
+  await press("TAB");
   await listed(
     `document.getElementById("palette-input").placeholder === ${JSON.stringify(`Prompts sent in ${folder}`)}`,
   );
@@ -3830,21 +3868,25 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   await cursorAt("end");
   await press("<down>");
   expect(await prompt()).toBe("draft");
+  const cursor = () =>
+    js<number>(`document.querySelector("${box}").selectionStart`);
+  // A prompt that ↑ brings has the cursor at its start, so the next ↑ goes
+  // on at once, and one that ↓ brings at its end.
   await cursorAt("start");
   await press("<up>");
   expect(await prompt()).toBe("Second prompt");
-  // Its cursor is at the end, so ↑ moves it first.
-  await press("<up>");
-  expect(await prompt()).toBe("Second prompt");
-  await cursorAt("start");
+  expect(await cursor()).toBe(0);
   await press("<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  await cursorAt("start");
   await press("<up>");
+  expect(await prompt()).toBe(`First prompt ${marker}`);
+  // Elsewhere in the box, ↓ only moves the cursor.
+  await press("<down>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
   await cursorAt("end");
   await press("<down>");
   expect(await prompt()).toBe("Second prompt");
+  expect(await cursor()).toBe("Second prompt".length);
   await press("<down>");
   expect(await prompt()).toBe("draft");
   // The walk ended, so ↓ starts none.

@@ -511,6 +511,7 @@ keys:
     new-workspace: [A]
     rename-workspace: []
     move-workspace: []
+    restart-all: []
     resume-after-restart: []
     conversation: [RET]
     narrow: [C-x n s]
@@ -589,4 +590,4 @@ keys:
     copy-entry: [M-w]
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]
-    toggle-all-folders: [M-r]
+    resume-state: [s-R]

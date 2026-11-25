@@ -121,6 +121,7 @@ import {
   renameAgent,
   renameWorkspace,
   restartAgent,
+  restartAllThatNeedIt,
   resumeAfterRestart,
   switchMode,
 } from "./runner-actions.ts";
@@ -2754,6 +2755,8 @@ export function openOverview(
         withWorkspace((machine, w, all) =>
           moveWorkspace(notice, machine, w, all),
         ),
+      "restart-all": () =>
+        restartAllThatNeedIt(notice, signal, targets.values()),
       "resume-after-restart": () => resumeAfterRestart(notice),
       "close-and-cleanup": () =>
         withAgent((r) =>

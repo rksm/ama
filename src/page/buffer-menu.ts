@@ -6,7 +6,8 @@
 // order, and in sections, as Helm's helm-multi-files: Recent holds the
 // buffers shown before, and the others go into their kind's section. The
 // frame opens it for C-x b and C-x 4 b, and shows the pick. It opens at
-// once, and the closed agents join it when the server lists them.
+// once, and the closed agents join it when the server lists them. s-R
+// opens it again, with the tab's buffers then.
 
 import { errorMessage } from "../shared/errors.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
@@ -47,13 +48,15 @@ const KIND_SECTION: Record<BufferKind, string> = {
 /**
  * Opens the buffer menu, and calls `pick` with the address of the buffer
  * that Robert picks. `recent` is the tab's recent order, and `shown` the
- * buffers that a window shows.
+ * buffers that a window shows. `resume` opens the menu again for
+ * resume-list, as the frame's command does.
  */
 export function openBufferMenu(
   placeholder: string,
   recent: readonly string[],
   shown: ReadonlySet<string>,
   pick: (address: string) => void,
+  resume: () => void,
 ): void {
   const now = Date.now();
   const page = { text: "Page" };
@@ -130,7 +133,10 @@ export function openBufferMenu(
         })),
     );
   };
-  const menu = openPalette(list(), placeholder);
+  // lessismore: a resume finds its active entry only among the entries at
+  // the open, so a closed agent, which comes late, gives the first entry.
+  // Revisit when Robert resumes onto closed agents.
+  const menu = openPalette(list(), placeholder, { resume });
   closedSince(now).then(
     (agents) => {
       for (const agent of agents) {

@@ -975,6 +975,11 @@ export const OVERVIEW = [
         keys: [],
       },
       {
+        name: "restart-all",
+        label: "Restart every agent that needs a Restart",
+        keys: [],
+      },
+      {
         name: "resume-after-restart",
         label: "Resume all that the restart closed",
         keys: [],
@@ -1440,7 +1445,8 @@ export const PALETTE = [
       { name: "run-entry", label: "Run the entry", keys: ["RET"] },
       {
         name: "show-actions",
-        label: "List the entry's actions, or go back to the entries",
+        label:
+          "List the entry's actions, or go back to the entries. In the prompt search: the agent's folder, or all folders",
         keys: ["TAB"],
       },
       {
@@ -1476,9 +1482,9 @@ export const PALETTE = [
         keys: ["C-g", "ESC"],
       },
       {
-        name: "toggle-all-folders",
-        label: "In the prompt search: the agent's folder, or all folders",
-        keys: ["M-r"],
+        name: "resume-state",
+        label: "Bring back the list's typed words and entry from its last use",
+        keys: ["s-R"],
       },
     ],
   },
