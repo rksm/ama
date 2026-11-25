@@ -16,6 +16,7 @@ Each harness answers with its own means, in the agent's runner ("native fast pat
 - The CLI gets ~ama agent side ID QUESTION~ too, for agents and scripts. Robert's word of 2026-11-25.
 - The page asks side questions on the conversation page only, not on the overview. Robert's word of 2026-11-25.
 - Mockups of the page come before the page's code. Robert's word of 2026-11-25.
+- The answer shows in a box above the prompt box (mockup A of 2026-11-25). A side chat can be set aside into a one-line strip and opened again later. The page keeps one side chat per agent, for the browser tab, as it keeps the prompt box's draft. Robert's pick of 2026-11-25.
 - The side question reads and answers. It changes no files. Claude's side question has no tools. A Codex fork keeps its tools, so its instructions forbid changes, as Codex's own side chats do.
 
 * What the harnesses offer
@@ -53,7 +54,9 @@ Found in the installed binaries on 2026-11-24: Claude Code 2.1.331 with the Agen
 
 ** The page
 - In the prompt box, ~/btw QUESTION~ asks the side question instead of sending a prompt, as ~/resume~ alone opens the palette now. A command ~side-question~ in the palette, with a key, opens the same.
-- The answer shows in a box above the prompt box, with the question. A follow-up in that box asks again with the history. =ESC= or =C-g= closes the box, and the side chat ends with it.
+- The answer shows in a box above the prompt box, with the question. While the box is open, the prompt box asks follow-ups, which send the history along. =ESC= closes the box, and the side chat ends with it.
+- A key and a click on the box's head set the side chat aside: the box folds into one line above the prompt box, with the count of questions and the last question, and the prompt box sends prompts again. The same key or a click on the line opens it again. The line says when the conversation went on since the last answer, and the box marks how many turns. Nothing runs while a side chat is set aside: each question sends the history.
+- A ~/btw~ while a side chat is set aside adds to it.
 - The box belongs to the agent and not to one window, as the prompt box's text does (BRIEF.org, "Frame and buffers").
 - Open: whether the answer's text can stream in later.
 
