@@ -575,6 +575,7 @@ test("the server's errors and silence give clear messages and exit codes", async
 
 const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   id: "c1",
+  agentId: "porter-k7m2x",
   closedAt: new Date(2026, 10, 2, 9, 5).toISOString(),
   reason: "closed on request",
   log: null,

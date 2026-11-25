@@ -705,6 +705,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
   expect(answer.before).toBeNull();
   expect(answer.entries[0]).toEqual({
     id: kept.id,
+    agentId: kept.record.id,
     closedAt: new Date(kept.closedAt).toISOString(),
     reason: "closed on request",
     machine: "storm",

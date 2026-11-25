@@ -609,6 +609,7 @@ async function entriesJson(
     const gone = deleted.has(e.id);
     return {
       id: e.id,
+      agentId: record.id,
       closedAt: new Date(e.closedAt).toISOString(),
       // A runner that wrote shutdown, or that died before the machine's
       // last boot (units.ts), closed for the restart.
