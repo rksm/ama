@@ -36,6 +36,14 @@ test("a prompt's parts: text cut at the placeholders of its images, with a space
   ).toEqual([{ text: "/a.pdf Read  /b.txt , " }, { image: 0 }]);
 });
 
+test("a quote's placeholders stay text, and the image after the quote goes in its place", () => {
+  const quote = "From [a](ama:a), prompt:\n\n```quote\nSee [Image #1]\n```\n\n";
+  expect(promptParts(`${quote}Mine: [Image #1]`, 1, [])).toEqual([
+    { text: `${quote}Mine: ` },
+    { image: 0 },
+  ]);
+});
+
 test("a file's name keeps its last part, with safe characters only", () => {
   expect(fileName("Field report (final).pdf")).toBe("Field_report__final_.pdf");
   expect(fileName("../../etc/passwd")).toBe("passwd");

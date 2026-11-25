@@ -18,7 +18,7 @@ test("a quote names its agent, links its block, and keeps its text exact in a fe
       text: "\n-  old line  \n+  new ``` line\n\n",
     }),
   ).toBe(
-    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0.mif3k2l9), Edit call at 12:34:\n\n````\n\n-  old line  \n+  new ``` line\n\n\n````\n\n",
+    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0.mif3k2l9), Edit call at 12:34:\n\n````quote\n\n-  old line  \n+  new ``` line\n\n\n````\n\n",
   );
 });
 

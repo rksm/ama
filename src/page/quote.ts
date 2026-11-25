@@ -20,9 +20,11 @@ export interface Quote {
  * The quote as Markdown: a line that names the source agent and links the
  * block, and the text in a fence, which keeps it exact: its blank lines,
  * spaces, and indentation all stay, and only the fence's own line breaks
- * come in. The fence is longer than every run of backticks in the text. A
- * blank line ends the quote, so the cursor at its end starts Robert's own
- * words.
+ * come in. The fence is longer than every run of backticks in the text, and
+ * its info string "quote" keeps an attachment's placeholder in the text,
+ * such as [Image #1], from naming an attachment of the draft
+ * (splitPlaceholders in src/view/attachments.ts). A blank line ends the
+ * quote, so the cursor at its end starts Robert's own words.
  */
 export function quoteText({ source, link, what, text }: Quote): string {
   let longest = 2;
@@ -30,5 +32,5 @@ export function quoteText({ source, link, what, text }: Quote): string {
     longest = Math.max(longest, run[0].length);
   const fence = "`".repeat(longest + 1);
   const name = source.replace(/[[\]\\]/g, "\\$&");
-  return `From [${name}](${link}), ${what}:\n\n${fence}\n${text}\n${fence}\n\n`;
+  return `From [${name}](${link}), ${what}:\n\n${fence}quote\n${text}\n${fence}\n\n`;
 }

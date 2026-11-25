@@ -251,7 +251,7 @@ test("> quotes the selected block after the draft into this agent's prompt box, 
   expect(value).toStartWith(
     `My draft\n\nFrom [quote · source]${await linkOf(source, key ?? "")}, reply at `,
   );
-  expect(value).toEndWith(":\n\n```\nThe fix is in.\n```\n\n");
+  expect(value).toEndWith(":\n\n```quote\nThe fix is in.\n```\n\n");
   expect(
     await js<boolean>(
       `${box()}.selectionStart === ${box()}.value.length && ${box()}.selectionEnd === ${box()}.value.length`,
@@ -318,7 +318,7 @@ test("a triple-click on a reply quotes its text, though the selection reaches th
   expect(value).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, reply at `,
   );
-  expect(value).toEndWith(`:\n\n\`\`\`\n${quoted}\n\`\`\`\n\n`);
+  expect(value).toEndWith(`:\n\n\`\`\`quote\n${quoted}\n\`\`\`\n\n`);
 });
 
 test("a selection of diff lines quotes those lines, with their spaces, linked to the Edit's block", async () => {
@@ -340,7 +340,9 @@ test("a selection of diff lines quotes those lines, with their spaces, linked to
   expect(value).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, Edit call at `,
   );
-  expect(value).toEndWith(":\n\n```\n-  old line  \n+    new line\n\n```\n\n");
+  expect(value).toEndWith(
+    ":\n\n```quote\n-  old line  \n+    new line\n\n```\n\n",
+  );
 });
 
 test("a selection of spaces alone quotes the spaces, not the whole block", async () => {
@@ -355,7 +357,9 @@ test("a selection of spaces alone quotes the spaces, not the whole block", async
   await js(`document.activeElement.blur()`);
   await press(">");
   await until(`${box()}.value !== ""`);
-  expect(await js<string>(`${box()}.value`)).toEndWith(":\n\n```\n  \n```\n\n");
+  expect(await js<string>(`${box()}.value`)).toEndWith(
+    ":\n\n```quote\n  \n```\n\n",
+  );
 });
 
 test("a selection across two blocks quotes nothing and says why", async () => {
@@ -402,7 +406,7 @@ test("C-u > puts the quote into the draft of the agent picked in the buffer menu
   const draft = await js<string>(
     `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
   );
-  expect(draft).toContain("```\nThe fix is in.\n```");
+  expect(draft).toContain("```quote\nThe fix is in.\n```");
   await until(`${box(other)}.value === ${JSON.stringify(draft)}`);
   expect(await js<string>(`${box()}.value`)).toBe("");
 });
@@ -422,7 +426,7 @@ test("text selected in another window goes into the prompt of the active window'
   expect(value).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, reply at `,
   );
-  expect(value).toEndWith(":\n\n```\nAnswer\n```\n\n");
+  expect(value).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
   expect(await js<boolean>(`document.activeElement === ${box(other)}`)).toBe(
     true,
   );

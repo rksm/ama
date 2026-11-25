@@ -45,19 +45,40 @@ export function isImage(url: string): boolean {
 }
 
 /**
+ * A quote's fence (src/page/quote.ts): a line of three or more backticks
+ * and "quote", the quoted text, and a line of the same backticks, which the
+ * text never holds. A placeholder inside is quoted text, which names no
+ * attachment of the draft.
+ */
+const QUOTE = /^(`{3,})quote\n[\s\S]*?\n\1$/gm;
+
+/**
  * The text cut at its placeholders: the text before the first, the first,
  * the text after it, and so on. It starts and ends with text, which may be
  * empty. A number has no leading zero and at most six digits, so each
- * placeholder reads back as written.
+ * placeholder reads back as written. A quote's fence is text throughout.
  */
 export function splitPlaceholders(text: string): (string | Mark)[] {
-  const parts = text.split(/\[(Image|File) #([1-9]\d{0,5})\]/);
-  const split: (string | Mark)[] = [];
-  for (let i = 0; i < parts.length; i += 3) {
-    split.push(parts[i] ?? "");
-    const kind = parts[i + 1];
-    if (kind) split.push({ kind: kind as Kind, n: Number(parts[i + 2]) });
+  const split: (string | Mark)[] = [""];
+  const addText = (part: string) => {
+    split[split.length - 1] += part;
+  };
+  const addMarks = (part: string) => {
+    const parts = part.split(/\[(Image|File) #([1-9]\d{0,5})\]/);
+    addText(parts[0] ?? "");
+    for (let i = 1; i < parts.length; i += 3)
+      split.push(
+        { kind: parts[i] as Kind, n: Number(parts[i + 1]) },
+        parts[i + 2] ?? "",
+      );
+  };
+  let from = 0;
+  for (const quote of text.matchAll(QUOTE)) {
+    addMarks(text.slice(from, quote.index));
+    addText(quote[0]);
+    from = quote.index + quote[0].length;
   }
+  addMarks(text.slice(from));
   return split;
 }
 
@@ -74,9 +95,8 @@ export function placeholderNumbers(text: string): number[] {
  * placeholders numbered from 1 per kind, so that [Image #k] marks the k-th
  * image and [File #k] the k-th file. A placeholder that names no attachment
  * stays as it is.
- * lessismore: such a typed or quoted placeholder, say [Image #1], can then
- * name a sent image, also inside a quote's fence (src/page/quote.ts).
- * Revisit when a quote sends an image twice in use.
+ * lessismore: such a typed placeholder, say [Image #1], can then name a
+ * sent image. Revisit when a prompt quotes placeholders outside a quote.
  */
 export function placeAttachments(
   text: string,
