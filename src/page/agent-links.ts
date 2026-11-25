@@ -8,14 +8,14 @@
 // needs to know no machine's name in the dashboard.
 //
 // A link may also name a block of the agent's conversation, after a "#": the
-// byte offset of the block's transcript line and its place in the line, as
-// ama:storm:quiet-otter-k7m2x#81234.0. A quote into a prompt writes such a
-// link (quote.ts). Transcripts only grow, so the offset names the block for
-// good, and the conversation page opens at the block that the hash
-// #block=81234.0 names, also on a closed agent's page.
-// lessismore: the link names no session, so after the agent's conversation
-// moved to another file, as by Claude's /clear, it selects the block at the
-// same offset there, if one is. Revisit when such a link lands wrong in use.
+// byte offset of the block's transcript line, its place in the line, and the
+// stamp of the line, as ama:storm:quiet-otter-k7m2x#81234.0.1kx9f2. A quote
+// into a prompt writes such a link (quote.ts). The conversation page opens at
+// the block that the hash #block=81234.0.1kx9f2 names, also on a closed
+// agent's page. An offset names a line only in one transcript: after Claude's
+// /clear, a harness switch, or a Codex rewind that reuses offsets, another
+// line can sit there. So the stamp, a hash of the line's time, has to match
+// too, and the page says that the block is gone where it does not.
 //
 // markdown.ts makes such a link an <a>, and the frame follows a click on it
 // (frame.ts), as o does (conversation.ts). No DOM code here.
@@ -25,8 +25,8 @@ import { splitName } from "../view/view.ts";
 /** An agent's ID, as src/runner/paths.ts takes it. */
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-/** A block's part of an agent link, after the "#": the offset of its line and its place in the line. */
-const BLOCK = /^(\d+)\.(\d+)$/;
+/** A block's part of an agent link, after the "#": the offset of its line, its place in the line, and the line's stamp. */
+const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,7})$/;
 
 /**
  * The dashboard's name of the agent that an agent link names, as
@@ -40,15 +40,49 @@ export function agentName(url: string): string | null {
   return ID.test(id) ? url.slice("ama:".length) : null;
 }
 
-/** The agent link to the block with the page's key `key` (keyOf in blocks.ts) of agent `name`, or to the agent alone without a key. */
-export function blockLink(name: string, key?: string): string {
-  return `ama:${name}${key === undefined ? "" : `#${key.replace(" ", ".")}`}`;
+/**
+ * The stamp of a transcript line: a hash (FNV-1a) of its time, in base 36,
+ * or "0" for a line without a time, which any line then matches.
+ * lessismore: a line without a time, or a large line whose time comes after
+ * the reader's first 600 bytes (largeItem), stamps no line apart. Revisit
+ * when a link to such a line lands on another one in use.
+ */
+function stamp(time: string | null): string {
+  if (!time) return "0";
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < time.length; i++)
+    hash = Math.imul(hash ^ time.charCodeAt(i), 0x01000193) >>> 0;
+  return hash.toString(36);
 }
 
-/** The page's key of the block that a conversation's hash #block=<block> names, or null for another hash. */
-export function blockOfHash(hash: string): string | null {
-  const [, at, n] = hash.match(/^#block=(\d+)\.(\d+)$/) ?? [];
-  return at === undefined ? null : `${at} ${n}`;
+/** The block's part of a link to the block that starts with `entry`, which a page keeps on the block's node. */
+export const blockPart = (entry: {
+  at: number;
+  n: number;
+  time: string | null;
+}) => `${entry.at}.${entry.n}.${stamp(entry.time)}`;
+
+/** The agent link to a block of agent `name`, with its blockPart, or to the agent alone without one. */
+export function blockLink(name: string, part?: string): string {
+  return `ama:${name}${part === undefined ? "" : `#${part}`}`;
+}
+
+/**
+ * The block that a conversation's hash #block=<block part> names: the
+ * page's key of its entry (keyOf in blocks.ts), and whether `entry`, the
+ * page's entry of that key, is the same line. Null for another hash.
+ */
+export function blockOfHash(hash: string): {
+  key: string;
+  same: (entry: { time: string | null }) => boolean;
+} | null {
+  const [, at, n, mark] =
+    hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,7})$/) ?? [];
+  if (at === undefined) return null;
+  return {
+    key: `${at} ${n}`,
+    same: ({ time }) => mark === "0" || [mark, "0"].includes(stamp(time)),
+  };
 }
 
 /** The agent's name and the hash of its conversation page, #block=<block> or "". */

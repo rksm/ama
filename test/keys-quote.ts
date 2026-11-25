@@ -13,6 +13,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { blockPart } from "../src/page/agent-links.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -199,9 +200,11 @@ const selectText = (start: string, end: string) =>
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   })()`);
-/** The link of a quote of the block with this key. */
-const linkOf = (agent: string, key: string) =>
-  `(ama:local:${agent}#${key.replace(" ", ".")})`;
+/** The link of a quote of the block with this key in window 1, with its line's stamp. */
+const linkOf = async (agent: string, key: string) =>
+  `(ama:local:${agent}#${await js<string>(
+    `${rootIn("1")}.querySelector('#entries > [data-key=${JSON.stringify(key)}]').dataset.block`,
+  )})`;
 
 /** Opens the conversation of `agent`, once its prompt box has the focus, and for source its last reply shows. */
 async function open(agent: string) {
@@ -222,7 +225,7 @@ test("> quotes the selected block after the draft into this agent's prompt box, 
   await until(`document.activeElement === ${box()}`);
   const value = await js<string>(`${box()}.value`);
   expect(value).toStartWith(
-    `My draft\n\nFrom [quote · source]${linkOf(source, key ?? "")}, reply at `,
+    `My draft\n\nFrom [quote · source]${await linkOf(source, key ?? "")}, reply at `,
   );
   expect(value).toEndWith(":\n\n```\nThe fix is in.\n```\n\n");
   expect(
@@ -250,7 +253,7 @@ test("> on a block whose output the page clips quotes the whole output", async (
   await until(`${box()}.value !== ""`);
   const value = await js<string>(`${box()}.value`);
   expect(value).toStartWith(
-    `From [quote · source]${linkOf(source, key)}, Bash call at `,
+    `From [quote · source]${await linkOf(source, key)}, Bash call at `,
   );
   expect(value).toContain(`\n${LONG}\n`);
 });
@@ -289,7 +292,7 @@ test("a triple-click on a reply quotes its text, though the selection reaches th
   await until(`${box()}.value !== ""`);
   const value = await js<string>(`${box()}.value`);
   expect(value).toStartWith(
-    `From [quote · source]${linkOf(source, key)}, reply at `,
+    `From [quote · source]${await linkOf(source, key)}, reply at `,
   );
   expect(value).toEndWith(`:\n\n\`\`\`\n${quoted}\n\`\`\`\n\n`);
 });
@@ -311,7 +314,7 @@ test("a selection of diff lines quotes those lines, with their spaces, linked to
   await until(`${box()}.value !== ""`);
   const value = await js<string>(`${box()}.value`);
   expect(value).toStartWith(
-    `From [quote · source]${linkOf(source, key)}, Edit call at `,
+    `From [quote · source]${await linkOf(source, key)}, Edit call at `,
   );
   expect(value).toEndWith(":\n\n```\n-  old line  \n+    new line\n\n```\n\n");
 });
@@ -393,7 +396,7 @@ test("text selected in another window goes into the prompt of the active window'
   await until(`${box(other)}.value !== ""`);
   const value = await js<string>(`${box(other)}.value`);
   expect(value).toStartWith(
-    `From [quote · source]${linkOf(source, key)}, reply at `,
+    `From [quote · source]${await linkOf(source, key)}, reply at `,
   );
   expect(value).toEndWith(":\n\n```\nAnswer\n```\n\n");
   expect(await js<boolean>(`document.activeElement === ${box(other)}`)).toBe(
@@ -401,8 +404,20 @@ test("text selected in another window goes into the prompt of the active window'
   );
 });
 
+/** The first prompt's link part, from its line's time in the transcript. */
+const firstPart = () =>
+  blockPart({
+    at: 0,
+    n: 0,
+    time: (
+      JSON.parse(SOURCE.split("\n", 1)[0] ?? "{}") as { timestamp: string }
+    ).timestamp,
+  });
+
 test("a block link opens the conversation at its block, after the older pages that hold it", async () => {
-  await load(new URL(`/agents/local/${source}#block=0.0`, base).href);
+  await load(
+    new URL(`/agents/local/${source}#block=${firstPart()}`, base).href,
+  );
   await waitFor(
     async () => (await selected()).includes("0 0"),
     "the first prompt selected",
@@ -417,6 +432,22 @@ test("a block link opens the conversation at its block, after the older pages th
       return r.bottom > 0 && r.top < innerHeight;
     })()`),
   ).toBe(true);
+});
+
+test("a link to another line at the same offset, as after /clear, says that the block is gone and selects nothing there", async () => {
+  // The same offset and place, but the stamp of another line's time.
+  const other = blockPart({ at: 0, n: 0, time: "2000-01-01T00:00:00.000Z" });
+  expect(other).not.toBe(firstPart());
+  await load(new URL(`/agents/local/${source}#block=${other}`, base).href);
+  await waitFor(
+    async () =>
+      (await text("#echo")) ===
+      "The conversation no longer holds the quoted block",
+    "the echo",
+  );
+  // The older pages came, so the first prompt shows, but stays unselected.
+  expect(await js<boolean>(`!!${blockWith("Question 0")}`)).toBe(true);
+  expect(await selected()).not.toContain("0 0");
 });
 
 test("a closed agent's page quotes into a picked agent's draft, and the quote's link opens the closed page at the block", async () => {
@@ -439,7 +470,7 @@ test("a closed agent's page quotes into a picked agent's draft, and the quote's 
     `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
   );
   expect(draft).toStartWith(
-    `From [quote · old]${linkOf("old", key)}, prompt at `,
+    `From [quote · old]${await linkOf("old", key)}, prompt at `,
   );
   // A click on the quote's link, as markdown.ts renders it in a sent
   // prompt, from another agent's page.

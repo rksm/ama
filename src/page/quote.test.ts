@@ -1,18 +1,24 @@
 import { expect, test } from "bun:test";
 import MarkdownIt from "markdown-it";
-import { agentHref, agentName, blockLink, blockOfHash } from "./agent-links.ts";
+import {
+  agentHref,
+  agentName,
+  blockLink,
+  blockOfHash,
+  blockPart,
+} from "./agent-links.ts";
 import { quoteText } from "./quote.ts";
 
 test("a quote names its agent, links its block, and keeps its text exact in a fence", () => {
   expect(
     quoteText({
       source: "demo · porter [old]",
-      link: blockLink("storm:porter-k7m2x", "81234 0"),
+      link: blockLink("storm:porter-k7m2x", "81234.0.1kx9f2"),
       what: "Edit call at 12:34",
       text: "\n-  old line  \n+  new ``` line\n\n",
     }),
   ).toBe(
-    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0), Edit call at 12:34:\n\n````\n\n-  old line  \n+  new ``` line\n\n\n````\n\n",
+    "From [demo · porter \\[old\\]](ama:storm:porter-k7m2x#81234.0.1kx9f2), Edit call at 12:34:\n\n````\n\n-  old line  \n+  new ``` line\n\n\n````\n\n",
   );
 });
 
@@ -37,14 +43,32 @@ test("the fence keeps the selected text exact, as Markdown reads it back", () =>
 });
 
 test("a block link names its agent and opens the conversation at the block", () => {
-  const name = agentName(blockLink("storm:porter-k7m2x", "81234 2"));
-  expect(name).toBe("storm:porter-k7m2x#81234.2");
+  const time = "2026-11-25T12:34:56.789Z";
+  const part = blockPart({ at: 81234, n: 2, time });
+  expect(part).toMatch(/^81234\.2\.[0-9a-z]{1,7}$/);
+  const name = agentName(blockLink("storm:porter-k7m2x", part));
+  expect(name).toBe(`storm:porter-k7m2x#${part}`);
   expect(agentHref(name ?? "")).toBe(
-    "/agents/storm/porter-k7m2x#block=81234.2",
+    `/agents/storm/porter-k7m2x#block=${part}`,
   );
-  expect(blockOfHash("#block=81234.2")).toBe("81234 2");
+  expect(blockOfHash(`#block=${part}`)?.key).toBe("81234 2");
   expect(blockOfHash("#started")).toBeNull();
-  // A block part that names no block makes no agent link.
+  // A block part that names no block, or no line's stamp, makes no agent link.
   expect(agentName("ama:porter-k7m2x#top")).toBeNull();
+  expect(agentName("ama:porter-k7m2x#81234.2")).toBeNull();
   expect(agentName(blockLink("porter-k7m2x"))).toBe("porter-k7m2x");
+});
+
+test("a block link opens only the line that it quoted, not another line at the same offset", () => {
+  const time = "2026-11-25T12:34:56.789Z";
+  const link = blockOfHash(`#block=${blockPart({ at: 0, n: 0, time })}`);
+  expect(link?.same({ time })).toBe(true);
+  // The first line of a new conversation after Claude's /clear, at offset 0.
+  expect(link?.same({ time: "2026-11-25T13:00:01.002Z" })).toBe(false);
+  // A line without a time matches any link, and a link to one any line.
+  expect(link?.same({ time: null })).toBe(true);
+  const untimed = blockOfHash(
+    `#block=${blockPart({ at: 0, n: 0, time: null })}`,
+  );
+  expect(untimed?.same({ time })).toBe(true);
 });

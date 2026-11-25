@@ -71,7 +71,7 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { blockLink, blockOfHash } from "./agent-links.ts";
+import { blockLink, blockOfHash, blockPart } from "./agent-links.ts";
 import {
   act,
   addToDraft,
@@ -2194,6 +2194,14 @@ export function openConversation(
       node.classList.add("entry");
       node.dataset.key = block.key;
       node.dataset.what = blockWhat(block);
+      // A quote's link names the block's first entry, and its line's stamp.
+      node.dataset.block = blockPart(
+        block.kind === "entry"
+          ? block.entry
+          : block.kind === "artifact"
+            ? block.result
+            : (block.call ?? block.result ?? { at: 0, n: 0, time: null }),
+      );
       return node;
     }
 
@@ -3311,13 +3319,11 @@ export function openConversation(
       }
       const page = block?.closest<HTMLElement>(".buffer");
       const agent = page?.dataset.quoteAgent;
-      if (!block?.dataset.key || !page || !agent) {
+      const part = block?.dataset.block;
+      if (!part || !page || !agent) {
         echo("The page does not know its agent yet");
         return null;
       }
-      // An artifact's key goes on after its result's line and place, which
-      // the link names (blocks.ts).
-      const key = block.dataset.key.split(" ").slice(0, 2).join(" ");
       // lessismore: an agent link names an agent, and the server finds only
       // an agent's page (agentAddress in src/server/actions.ts). A subagent's
       // page exists only while its agent is open, and a closed agent's
@@ -3330,7 +3336,7 @@ export function openConversation(
       if (text === null) return null;
       return quoteText({
         source,
-        link: blockLink(agent, subagent ? undefined : key),
+        link: blockLink(agent, subagent ? undefined : part),
         what: what || "block",
         text,
       });
@@ -4456,7 +4462,10 @@ export function openConversation(
      * lessismore: a block far back in a long transcript loads every page
      * after it, one by one. Revisit when such a link takes long in use.
      */
-    async function goToBlock(key: string): Promise<void> {
+    async function goToBlock({
+      key,
+      same,
+    }: NonNullable<ReturnType<typeof blockOfHash>>): Promise<void> {
       await restoredState.promise;
       const at = Number(key.split(" ")[0]);
       const started = epoch;
@@ -4473,6 +4482,11 @@ export function openConversation(
         else await loadOlder();
       }
       if (!going()) return;
+      // Another line at the same offset, as after Claude's /clear, is not the
+      // quoted block (agent-links.ts).
+      const entry = entries.get(key);
+      if (!entry || !same(entry))
+        return echo("The conversation no longer holds the quoted block");
       // A result shows in its call's block, under the call's key, once the
       // call loaded.
       // An artifact's block shows its result too, also while the call hides.
@@ -4482,7 +4496,7 @@ export function openConversation(
       const shown = (showing.find(([, { node }]) => !node.hidden) ??
         showing[0])?.[0];
       if (shown === undefined)
-        return echo("The conversation does not hold the quoted block");
+        return echo("The conversation no longer holds the quoted block");
       const header = runs.get(shown);
       if (header && nodes.get(shown)?.node.hidden) {
         setFolds([runKey(header, shown)], true);
