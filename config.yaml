@@ -70,7 +70,7 @@ summaries:
   # work, status (needs_you, in_progress, or done), next, and links. After
   # them come, as a list item, the files field while open-files is on, and
   # then what the dashboard knows about the agent: its workspace, program,
-  # folder, state, first prompt, and recent messages.
+  # folder, state, what still runs for it, first prompt, and recent messages.
   # The workspace lines and the cleanup checks keep their own prompts.
   prompt: |
     You write the status of one coding agent for Robert's dashboard. Robert runs many coding agents at once. Answer from the text below only. Do not run commands.

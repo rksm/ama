@@ -246,6 +246,7 @@ test("a runner's agent takes its request, context, and model from its record", a
         rewind: null,
         proto: 1,
         needsRestart: null,
+        background: [],
       },
     });
   snapshot([runner(1, [{ id: "r1", kind: "choice", question, endsAt: null }])]);

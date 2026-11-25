@@ -403,6 +403,13 @@ export class Store {
     );
   }
 
+  /** The open agents that the agent started, also while the store hides them as sub-agents. */
+  workers(targetId: string, agentId: string): RecordView[] {
+    return this.entry(targetId).polled.filter(
+      (a) => a.runner.parent === agentId,
+    );
+  }
+
   /** All the agent's labels: its own and its workspace's. */
   agentLabels(targetId: string, agent: AgentView): string[] {
     const workspace = this.entry(targetId).info.workspaces.find(
