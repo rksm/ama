@@ -1520,7 +1520,7 @@ The other lists do not count, such as the label pickers and the models of =m=. T
 
 The palette shows the first 200 entries that match, and a line under them says how many more match. More words find those. On a touch screen, whose keyboard has no =M-x=, a round button at the top right of each page opens the palette. A phone shows it on no page, since each page has a Commands button of its own there. The button stays clear of the prompt box and the screen keyboard at the bottom. A desktop with a mouse does not show it.
 
-The echo area shows a waiting prefix and the keys that can follow it. For three seconds it also shows short replies, such as "Copied" or "No agent selected".
+The echo area shows a waiting prefix and the key sequences that can follow it, each to its end, such as =t 0= after =C-x=: one per line, in as many columns as fit in the window, with the keys right-aligned in a column of their own, the letters first, then the digits, the other keys, and the keys with a modifier. A long label ends in an ellipsis. For three seconds it also shows short replies, such as "Copied" or "No agent selected".
 
 *** The conversation page
 

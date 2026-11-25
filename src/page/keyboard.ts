@@ -167,10 +167,14 @@ export function placeEcho(): void {
  * reply after the signal aborted shows nowhere, and a sticky text goes when
  * the signal aborts while it still shows.
  */
-export function echo(text: string, stay = false, signal?: AbortSignal): void {
+export function echo(
+  text: string | Node,
+  stay = false,
+  signal?: AbortSignal,
+): void {
   if (signal?.aborted) return;
   placeEcho();
-  echoArea.textContent = text;
+  echoArea.replaceChildren(text);
   clearTimeout(echoTimer);
   sticky?.abort();
   if (!stay) echoTimer = setTimeout(() => (echoArea.textContent = ""), 3000);
@@ -178,6 +182,36 @@ export function echo(text: string, stay = false, signal?: AbortSignal): void {
     sticky = new AbortController();
     signal.addEventListener("abort", () => echo(""), { signal: sticky.signal });
   }
+}
+
+/**
+ * The waiting prefix and the key sequences that can follow it, one per line
+ * in columns, with the keys right-aligned in a column of their own. The
+ * letters come first, then the digits, the other keys, and the keys with a
+ * modifier, such as C-x.
+ */
+function prefixHelp(
+  keys: readonly string[],
+  next: readonly { key: string; label: string }[],
+): string | Node {
+  const prefix = `${keys.join(" ")}-`;
+  if (!next.length) return prefix;
+  const rank = (sequence: string) => {
+    const key = sequence.split(" ")[0] ?? "";
+    if (/^[a-z]$/i.test(key)) return 0;
+    if (/^\d$/.test(key)) return 1;
+    return /^[a-z]+-./i.test(key) ? 3 : 2;
+  };
+  const lines = [...next]
+    .sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key))
+    .map(
+      ({ key, label }) =>
+        `<li title="${esc(label)}"><span class="key">${esc(key)}</span> ${esc(label)}</li>`,
+    );
+  const box = document.createElement("div");
+  box.className = "prefix-help";
+  box.innerHTML = `<div>${esc(prefix)}</div><ul>${lines.join("")}</ul>`;
+  return box;
 }
 
 /**
@@ -2430,10 +2464,8 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   e.preventDefault();
-  if (found.type === "prefix") {
-    const next = found.next.map((n) => `${n.key} ${n.label}`);
-    echo([`${keys.join(" ")}-`, ...next].join("   "), true);
-  } else if (found.type === "quit") echo("Quit");
+  if (found.type === "prefix") echo(prefixHelp(keys, found.next), true);
+  else if (found.type === "quit") echo("Quit");
   else echo(`${keys.join(" ")} is undefined`);
 });
 

@@ -1540,6 +1540,32 @@ a.work:focus-visible {
 #echo:empty {
   display: none;
 }
+/* The keys that can follow a waiting prefix (prefixHelp in keyboard.ts)
+   take the window's width, in as many columns as fit. A long label ends
+   in an ellipsis, and its title and the help show it in full. */
+#echo:has(> .prefix-help) {
+  width: 100%;
+  white-space: normal;
+}
+#echo ul {
+  columns: 44ch;
+  column-gap: 4ch;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#echo li {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#echo .key {
+  display: inline-block;
+  min-width: 5ch;
+  text-align: right;
+  color: var(--working);
+  font-weight: 600;
+}
 
 /* The palette's button (keyboard.ts), for a touch screen, whose keyboard has
    no M-x. It stays at the top right, away from the prompt box and the screen

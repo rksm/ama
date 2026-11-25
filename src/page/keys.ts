@@ -1714,7 +1714,7 @@ export function keyProblems(table: Table): string[] {
 export type Lookup<C extends string> =
   /** Run the command. `arg` says whether the prefix argument C-u came first. */
   | { type: "run"; command: C; arg: boolean }
-  /** Wait for the next key. `next` lists the keys that can follow. */
+  /** Wait for the next key. `next` lists each key sequence that can follow, to its end, such as "t 0" after C-x. */
   | { type: "prefix"; next: { key: string; label: string }[] }
   /** C-g or ESC ended the pending keys. */
   | { type: "quit" }
@@ -1768,11 +1768,12 @@ export function lookup<T extends Table>(
   }
   if (command) return { type: "run", command, arg };
   const start = `${keys.join(" ")} `;
+  // The first binding of a sequence wins, as in commandOf.
   const next = new Map<string, string>();
   for (const b of bindings) {
-    if (!b.sequence.startsWith(start)) continue;
-    const [following = "", ...rest] = b.sequence.slice(start.length).split(" ");
-    next.set(following, rest.length ? "+prefix" : b.label);
+    const rest = b.sequence.slice(start.length);
+    if (b.sequence.startsWith(start) && !next.has(rest))
+      next.set(rest, b.label);
   }
   if (next.size) {
     return {

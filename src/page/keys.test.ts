@@ -360,11 +360,12 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "s", LIST)).toEqual({ type: "unbound" });
   });
 
-  test("a prefix waits, and lists the keys that can follow", () => {
+  test("a prefix waits, and lists the key sequences that can follow, to their ends", () => {
     expect(lookup(OVERVIEW, [], "C-x", LIST)).toEqual({
       type: "prefix",
       next: [
-        { key: "n", label: "+prefix" },
+        { key: "n s", label: "Narrow to the row's workspace" },
+        { key: "n w", label: "Widen: all machines and workspaces, no search" },
         { key: "i", label: "Insert conversation references into the prompt" },
         // The text fields' C-x keys are global too, and do nothing here.
         { key: "h", label: "Select all text" },
@@ -372,7 +373,7 @@ describe("lookup", () => {
           key: "C-x",
           label: "Swap the cursor and the mark, and select the region",
         },
-        { key: "t", label: "+prefix" },
+        { key: "t 0", label: "Close the tab or window" },
         { key: "3", label: "Split the window side by side" },
         { key: "2", label: "Split the window one above the other" },
         { key: "0", label: "Close the window" },
@@ -383,7 +384,11 @@ describe("lookup", () => {
           key: "b",
           label: "Pick a buffer for the window from the buffer menu",
         },
-        { key: "4", label: "+prefix" },
+        {
+          key: "4 b",
+          label:
+            "Pick a buffer for the other window, which a split makes if needed",
+        },
         { key: "←", label: "Show the window's previous buffer" },
         {
           key: "→",
