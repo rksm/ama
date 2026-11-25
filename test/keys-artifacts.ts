@@ -5,8 +5,9 @@
 // `ama show` as that agent on a probe page with a local picture. The agent
 // continues a Claude conversation whose transcript the check writes: a Bash
 // call of `ama show` with the command's real output. The probe's script
-// tries to read the dashboard, its storage, its API, and the network from
-// inside its frame, and posts what it got. The check also closes the agent
+// tries to read the dashboard, its storage, its API, and http and https
+// URLs from inside its frame, and posts what it got and what its policy
+// blocked. The check also closes the agent
 // and finds the artifact on the closed agent's page. It stops only its own
 // units.
 
@@ -61,7 +62,8 @@ const PROBE = `<!doctype html>
 <div style="height: 300px">Probe</div>
 <img id="pic" src="pic.png">
 <script>
-const probe = { origin: self.origin };
+const probe = { origin: self.origin, blocked: [] };
+document.addEventListener("securitypolicyviolation", (e) => probe.blocked.push(e.blockedURI));
 try { probe.parent = parent.document.title; } catch { probe.parent = "blocked"; }
 try { probe.storage = String(localStorage.length); } catch { probe.storage = "blocked"; }
 const loads = (src) => new Promise((done) => {
@@ -72,8 +74,9 @@ const loads = (src) => new Promise((done) => {
 });
 Promise.all([
   fetch("/api/state").then(() => "read", () => "blocked").then((v) => { probe.api = v; }),
-  fetch("https://example.com/").then(() => "read", () => "blocked").then((v) => { probe.network = v; }),
-  loads(location.protocol + "//" + location.host + "/icon.svg").then((v) => { probe.remote = v; }),
+  // The policy lets https load. No server listens there, so only the load fails.
+  loads("https://127.0.0.1:1/remote.png").then((v) => { probe.https = v; }),
+  loads(location.protocol + "//" + location.host + "/icon.svg").then((v) => { probe.http = v; }),
   loads(document.getElementById("pic").src).then((v) => { probe.picture = v; }),
 ]).then(() => setInterval(() => parent.postMessage({ probe }, "*"), 100));
 </script>
@@ -202,22 +205,28 @@ test("an artifact shows below its command, in a sandboxed frame that fits its pa
   );
 });
 
-test("the page's scripts run, and reach neither the dashboard, its storage, its API, nor the network", async () => {
+test("the page's scripts run, reach neither the dashboard, its storage, its API, nor http, and may load https", async () => {
   await loadArtifact(`/agents/local/${pane}`);
   await js(
     `addEventListener("message", (e) => { if (e.data?.probe) window.probe = e.data.probe; })`,
   );
-  await until("window.probe !== undefined");
-  expect(await js<object>("window.probe")).toEqual({
+  // The policy blocks the API's and the icon's http URLs.
+  await until("window.probe?.blocked.length >= 2");
+  const { blocked, ...probe } = await js<{ blocked: string[] }>("window.probe");
+  expect(probe).toEqual({
     origin: "null",
     parent: "blocked",
     storage: "blocked",
     api: "blocked",
-    network: "blocked",
-    remote: "blocked",
+    https: "blocked",
+    http: "blocked",
     // The picture from its folder is in the page.
     picture: 1,
   });
+  expect(blocked.length).toBe(2);
+  expect(blocked.every((url) => url.startsWith("http://127.0.0.1:"))).toBe(
+    true,
+  );
 });
 
 test("the artifact shows while the tool calls hide", async () => {

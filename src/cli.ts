@@ -74,9 +74,9 @@ export const USAGE = `Usage:
   ama show FILE [--title TITLE]
       Shows an HTML page or a picture inside the conversation of the agent
       that runs it, below the command. The page gets each local file that
-      it names, such as an image, a script, or a stylesheet, and loads
-      nothing from the network. Only an agent that ama runs can show one:
-      ama skill show says more.
+      it names, such as an image, a script, or a stylesheet, and may load
+      https URLs, but no http URL. Only an agent that ama runs can show
+      one: ama skill show says more.
 
   ama skill NAME
       Prints the text of one of the app's own skills, as the code that runs

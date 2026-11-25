@@ -48,6 +48,8 @@ test("a page gets the local files that it names, and keeps the rest", async () =
 <style>@font-face { font-family: x; src: url(font.woff2) }</style>
 <script src='app.js'></script>
 <script src="https://cdn.example.com/chart.js"></script>
+<link rel="stylesheet" href="//cdn.example.com/chart.css">
+<img src="http://example.com/old.png">
 </head><body>
 <img src=img/plot.png alt="plot">
 <img src="${join(dir, "img", "plot.png")}">
@@ -74,9 +76,12 @@ test("a page gets the local files that it names, and keeps the rest", async () =
   expect(html).toContain('src="data:image/gif;base64,R0lG"');
   expect(html).toContain("src='{{name}}.png'");
   expect(html).toContain('<img src="gone.png">');
+  // A remote URL loads when the page shows, over https only.
   expect(html).toContain('src="https://cdn.example.com/chart.js"');
+  expect(html).toContain('href="https://cdn.example.com/chart.css"');
+  expect(html).toContain('<img src="http://example.com/old.png">');
   expect(warnings).toEqual([
-    "https://cdn.example.com/chart.js does not load: an artifact loads nothing from the network. Download the file and name it instead.",
+    "http://example.com/old.png does not load: a page loads only https URLs. Use https, or download the file and name it instead.",
     "gone.png names no file, so it stays as it is",
   ]);
 });

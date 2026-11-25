@@ -1,11 +1,12 @@
 // `ama show FILE`: an agent shows an HTML page or a picture inside its
 // conversation (src/shared/artifacts.ts, BRIEF.org, "Artifacts"). The command
-// makes the file one page that needs nothing else: each local file that the
+// makes the file one page that needs no local file: each local file that the
 // page names, such as an image, a script, a stylesheet, or a font, goes into
 // it as a data URL. So the page shows on any machine, also after the files
-// moved, and loads nothing from the network, which its frame may not reach.
-// It saves the page in the agent's folder, which keeps it until a Forget,
-// and prints the marker that the conversation page finds in the output.
+// moved. A remote https URL stays, and the page loads it when it shows. The
+// command saves the page in the agent's folder, which keeps it until a
+// Forget, and prints the marker that the conversation page finds in the
+// output.
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -188,9 +189,10 @@ async function inlineCss(
 }
 
 /**
- * The data URL of the local file that a value names, or null for a value
- * that stays: a data URL, an anchor, a remote URL, which gets a warning, or
- * a path that names no file, which gets one too.
+ * The URL that takes a value's place: the data URL of the local file that
+ * it names, or https for a URL without a scheme. Null for a value that
+ * stays: a data URL, an anchor, an https URL, an http URL, which gets a
+ * warning, or a path that names no file, which gets one too.
  */
 async function localUrl(
   value: string,
@@ -200,9 +202,12 @@ async function localUrl(
   const given = value.trim();
   // Script code in an attribute, as in a template, names no file.
   if (!given || /[${}<>]/.test(given) || given.startsWith("#")) return null;
-  if (/^(https?:)?\/\//i.test(given)) {
+  // The page's own address is the dashboard's, often http, which its frame
+  // may not load from (src/server/artifacts.ts).
+  if (given.startsWith("//")) return `https:${given}`;
+  if (/^http:/i.test(given)) {
     warnings.push(
-      `${given} does not load: an artifact loads nothing from the network. Download the file and name it instead.`,
+      `${given} does not load: a page loads only https URLs. Use https, or download the file and name it instead.`,
     );
     return null;
   }

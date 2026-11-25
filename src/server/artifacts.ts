@@ -7,10 +7,11 @@
 //   in a tab of its own. So it cannot read the dashboard's pages, storage, or
 //   API answers: the server sends no CORS headers. Its requests carry the
 //   Origin "null", which checkAction refuses, so it changes nothing.
-// - The rest of the CSP lets it load nothing from the network, but its own
-//   data: and blob: URLs. So it reaches neither the internet nor a service on
-//   this machine or the tailnet, and a transcript cannot make the page load
-//   a remote URL (BRIEF.org, "Agent conversation page").
+// - The rest of the CSP lets it load its own data: and blob: URLs, and https
+//   URLs, such as a CDN's: Robert allowed remote URLs on 2026-11-25. Plain
+//   http stays out, so the page reaches no service on 127.0.0.1. An https
+//   request to the dashboard on the tailnet gets no readable answer and
+//   changes nothing, as above.
 // - Its scripts run, and so do its forms, which send nowhere.
 
 import { isName } from "../runner/paths.ts";
@@ -21,15 +22,9 @@ import type { MachineClient, Target } from "./machine.ts";
 
 const POLICY = [
   "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads",
-  "default-src 'none'",
-  "script-src 'unsafe-inline' 'unsafe-eval' data: blob:",
-  "style-src 'unsafe-inline' data: blob:",
-  "img-src data: blob:",
-  "font-src data:",
-  "media-src data: blob:",
-  "connect-src data: blob:",
-  "worker-src data: blob:",
-  "frame-src data: blob:",
+  "default-src data: blob: https:",
+  "script-src 'unsafe-inline' 'unsafe-eval' data: blob: https:",
+  "style-src 'unsafe-inline' data: blob: https:",
   "form-action 'none'",
   "base-uri 'none'",
   "frame-ancestors 'self'",

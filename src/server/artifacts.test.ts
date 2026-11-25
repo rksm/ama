@@ -22,7 +22,7 @@ function machineWith(page: string | null, runs: string[][] = []) {
 const get = (path = `/api/artifacts/storm/a/${ID}`) =>
   new Request(`http://127.0.0.1:4781${path}`);
 
-test("an artifact's page comes from its machine, sandboxed and without the network", async () => {
+test("an artifact's page comes from its machine, sandboxed, and loads only its own data and https URLs", async () => {
   const runs: string[][] = [];
   const res = await serveArtifact(
     get(),
@@ -39,10 +39,10 @@ test("an artifact's page comes from its machine, sandboxed and without the netwo
   // Never its own origin, and never the window's.
   expect(sandbox).not.toContain("allow-same-origin");
   expect(sandbox).not.toContain("allow-top-navigation");
-  expect(policy).toContain("default-src 'none'");
-  expect(policy).toContain("connect-src data: blob:");
+  expect(policy).toContain("default-src data: blob: https:");
   expect(policy).toContain("form-action 'none'");
-  expect(policy).not.toContain("http");
+  // Plain http would reach the services on 127.0.0.1.
+  expect(policy).not.toContain("http:");
   expect(res.headers.get("x-content-type-options")).toBe("nosniff");
 });
 
