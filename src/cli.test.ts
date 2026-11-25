@@ -132,9 +132,21 @@ test("bad arguments fail with exit code 2", () => {
       ["label", "add", "--agent", "storm:w1:p1", "--format", "json", "herdr"],
       "label takes only --agent, --workspace, and --url, not --format",
     ],
+    [
+      ["watch", "storm:a", "--format", "json"],
+      "watch takes only --url, not --format",
+    ],
   ] as [string[], string][]) {
     expect(() => parseCommand(args, {})).toThrow(message);
   }
+});
+
+test("watch takes the agents' names", () => {
+  const command = parseCommand(["watch", "storm:a", "agent-1:b"], {});
+  expect([command.name, command.watch]).toEqual([
+    "watch",
+    ["storm:a", "agent-1:b"],
+  ]);
 });
 
 test("closed passes on the machine and the search", () => {
@@ -194,6 +206,8 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   cleanup: null,
   state: "idle",
   question: null,
+  queued: 0,
+  background: [],
   context: null,
   tasks: null,
   unread: false,
@@ -245,6 +259,7 @@ const VIEW: AgentsJson = {
     group: "workspace",
   },
   subAgentsHidden: true,
+  autoSummaries: false,
   staleDays: 7,
   total: 3,
   shown: 2,

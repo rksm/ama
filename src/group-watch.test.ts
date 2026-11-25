@@ -1,0 +1,262 @@
+// The group watch on scripted views of the dashboard, one per poll. The
+// smoke test runs `ama watch` against a dashboard of fake agents.
+
+import { expect, test } from "bun:test";
+import {
+  DOWN_MS,
+  POLL_MS,
+  SUMMARY_WAIT_MS,
+  WatchError,
+  type WatchIo,
+  watchGroup,
+} from "./group-watch.ts";
+import type { AgentJson, AgentsJson, MachineJson } from "./view/view.ts";
+
+/** An agent of the view, with the fields that the watch reads. */
+const agent = (id: string, patch: Partial<AgentJson> = {}) =>
+  ({
+    id,
+    machine: id.split(":")[0],
+    name: `agent ${id.split(":")[1]}`,
+    status: "in_progress",
+    manualStatus: null,
+    state: "idle",
+    question: null,
+    queued: 0,
+    background: [],
+    next: null,
+    lastActivity: "2026-11-25T10:00:00.000Z",
+    summarizedAt: "2026-11-25T10:01:00.000Z",
+    outdated: false,
+    progress: null,
+    error: null,
+    ...patch,
+  }) as AgentJson;
+
+const online = (label: string): MachineJson => ({
+  id: label,
+  label,
+  status: "online",
+  error: null,
+  retryAt: null,
+});
+
+const view = (
+  agents: AgentJson[],
+  machines = [online("storm"), online("agent-1")],
+  autoSummaries = false,
+) =>
+  ({ machines, autoSummaries, groups: [{ agents }] }) as unknown as AgentsJson;
+
+const asking = (callId: string, question: string): AgentJson["question"] =>
+  ({
+    callId,
+    questions: [
+      {
+        question,
+        options: [{ label: "Yes" }, { label: "No" }],
+      },
+    ],
+  }) as unknown as AgentJson["question"];
+
+/** Runs the watch on the views, one per poll, and returns what it printed. A view that throws stands for a dashboard that fails. */
+async function run(
+  names: string[],
+  views: (AgentsJson | Error)[],
+  addresses: Record<string, string | null> = {},
+) {
+  const lines: string[] = [];
+  let clock = 0;
+  let poll = 0;
+  const io: WatchIo = {
+    async view() {
+      const next = views[poll++] as AgentsJson | Error;
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    async address(machine, id) {
+      return addresses[`${machine}:${id}`] ?? null;
+    },
+    print: (line) => lines.push(line),
+    async sleep(ms) {
+      // The watch takes a failed view for a dashboard that is down.
+      if (poll >= views.length) throw new Error("the watch did not end");
+      clock += ms;
+    },
+    now: () => clock,
+  };
+  await watchGroup(names, io);
+  return lines;
+}
+
+test("the watch tells each new request once, waits for the background and the queue, and ends with one line for the group", async () => {
+  const lines = await run(
+    ["storm:a", "storm:b"],
+    [
+      view([
+        agent("storm:a", { state: "working" }),
+        agent("storm:b", {
+          state: "blocked",
+          question: asking("r1", "Merge?"),
+        }),
+      ]),
+      view([
+        agent("storm:a", { background: ["Watch the CI run"] }),
+        agent("storm:b", {
+          state: "blocked",
+          question: asking("r1", "Merge?"),
+        }),
+      ]),
+      view([
+        agent("storm:a"),
+        agent("storm:b", { state: "blocked", question: asking("r2", "Push?") }),
+      ]),
+      // A prompt in the queue counts as work.
+      view([agent("storm:a"), agent("storm:b", { queued: 1 })]),
+      view([agent("storm:a"), agent("storm:b")]),
+      view([agent("storm:a"), agent("storm:b")]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Watching 2 agents: [agent a](ama:storm:a), [agent b](ama:storm:b).",
+    "Needs you: [agent b](ama:storm:b) asks: Merge? (Yes / No)",
+    "Needs you: [agent b](ama:storm:b) asks: Push? (Yes / No)",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 2 done).",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (2 of 2 done).",
+    "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished.",
+  ]);
+});
+
+test("an idle agent that the dashboard shows as Needs you, by its current summary or by hand, needs Robert and has not finished", async () => {
+  const asks = {
+    status: "needs_you",
+    next: "Waiting for Robert to pick option A or B.",
+  } as const;
+  const stale = { ...asks, outdated: true } as const;
+  const lines = await run(
+    ["storm:a", "storm:b", "storm:c"],
+    [
+      view([
+        agent("storm:a", asks),
+        // A summary from before the last turn says nothing of it.
+        agent("storm:b", stale),
+        agent("storm:c", { ...stale, manualStatus: "needs_you" }),
+      ]),
+      view([
+        agent("storm:a", asks),
+        agent("storm:b", stale),
+        agent("storm:c", { ...stale, manualStatus: "needs_you" }),
+      ]),
+      // Robert answers a and c, and they end their turns.
+      view([
+        agent("storm:a", { state: "working" }),
+        agent("storm:b", stale),
+        agent("storm:c", { state: "working" }),
+      ]),
+      view([agent("storm:a"), agent("storm:b"), agent("storm:c")]),
+      view([agent("storm:a"), agent("storm:b"), agent("storm:c")]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Watching 3 agents: [agent a](ama:storm:a), [agent b](ama:storm:b), [agent c](ama:storm:c).",
+    "Needs you: [agent a](ama:storm:a) says: Waiting for Robert to pick option A or B.",
+    "Needs you: [agent c](ama:storm:c) says: Waiting for Robert to pick option A or B.",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (1 of 3 done).",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (2 of 3 done).",
+    "Finished: [agent c](ama:storm:c) ended its turn, with nothing queued or in the background (3 of 3 done).",
+    "Done: all 3 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished, [agent c](ama:storm:c) finished.",
+  ]);
+});
+
+test("while the auto switch is on, an idle agent waits for the summary of its turn, but not for good", async () => {
+  const on = (agents: AgentJson[]) => view(agents, [online("storm")], true);
+  const stale = agent("storm:a", { outdated: true });
+  const asks = agent("storm:b", { status: "needs_you", next: "Pick one." });
+  const done = agent("storm:b", { status: "done" });
+  const waits = Math.ceil(SUMMARY_WAIT_MS / POLL_MS);
+  const lines = await run(
+    ["storm:a", "storm:b"],
+    [
+      on([stale, agent("storm:b", { outdated: true })]),
+      on([stale, agent("storm:b", { progress: "running" })]),
+      // The summary of b says that it asks Robert, and a's never comes.
+      ...Array.from({ length: waits }, () => on([stale, asks])),
+      on([stale, done]),
+      on([stale, done]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Watching 2 agents: [agent a](ama:storm:a), [agent b](ama:storm:b).",
+    "Needs you: [agent b](ama:storm:b) says: Pick one.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 2 done).",
+    "Finished: [agent b](ama:storm:b) ended its turn, with nothing queued or in the background (2 of 2 done).",
+    "Done: all 2 watched agents ended: [agent a](ama:storm:a) finished, [agent b](ama:storm:b) finished.",
+  ]);
+});
+
+test("an offline machine makes its agents unreachable until it is back, and an agent that leaves the list closed", async () => {
+  const offline: MachineJson = {
+    ...online("agent-1"),
+    status: "offline",
+    error: "ssh failed",
+  };
+  const lines = await run(
+    ["agent-1:a"],
+    [
+      view([agent("agent-1:a", { state: "working" })]),
+      view([agent("agent-1:a", { state: "working" })], [offline]),
+      view([agent("agent-1:a")], [offline]),
+      view([agent("agent-1:a", { state: "working" })]),
+      view([]),
+    ],
+    { "agent-1:a": "/closed/c1" },
+  );
+  expect(lines).toEqual([
+    "Watching 1 agent: [agent a](ama:agent-1:a).",
+    "Unreachable: [agent a](ama:agent-1:a): agent-1 is offline: ssh failed.",
+    "Reachable again: [agent a](ama:agent-1:a) works.",
+    "Closed: [agent a](ama:agent-1:a) (1 of 1 done).",
+    "Done: the watched agent ended: [agent a](ama:agent-1:a) closed.",
+  ]);
+});
+
+test("a dashboard that does not answer for a while says so once, and again when it answers", async () => {
+  const down = new Error(
+    "The dashboard at http://127.0.0.1:4781 does not answer: refused\nStart it",
+  );
+  const polls = Math.ceil(DOWN_MS / POLL_MS) + 2;
+  const lines = await run(
+    ["storm:a"],
+    [
+      view([agent("storm:a", { state: "working" })]),
+      ...Array.from({ length: polls }, () => down),
+      view([agent("storm:a")]),
+      view([agent("storm:a")]),
+    ],
+  );
+  expect(lines).toEqual([
+    "Watching 1 agent: [agent a](ama:storm:a).",
+    "The dashboard does not answer: The dashboard at http://127.0.0.1:4781 does not answer: refused The watch tries again.",
+    "The dashboard answers again.",
+    "Finished: [agent a](ama:storm:a) ended its turn, with nothing queued or in the background (1 of 1 done).",
+    "Done: the watched agent ended: [agent a](ama:storm:a) finished.",
+  ]);
+});
+
+test("a name that fits no agent fails before the watch starts", async () => {
+  const fails = (names: string[], addresses = {}) =>
+    run(names, [view([agent("storm:a")])], addresses).then(
+      () => "",
+      (err: Error) => {
+        expect(err).toBeInstanceOf(WatchError);
+        return err.message;
+      },
+    );
+  expect(await fails([])).toBe("watch takes one or more agents");
+  expect(await fails(["a"])).toContain("watch takes MACHINE:ID");
+  expect(await fails(["tuxedo:a"])).toBe('no machine "tuxedo"');
+  expect(await fails(["storm:nope"])).toBe("no agent storm:nope");
+  expect(
+    await fails(["storm:worker"], { "storm:worker": "/agents/storm/worker" }),
+  ).toContain("is a sub-agent");
+});

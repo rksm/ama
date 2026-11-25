@@ -727,6 +727,8 @@ export interface AgentsJson {
   filters: Filters;
   /** Hidden sub-agents are not tracked, so no view lists them. The page's "Show sub-agents" switch changes this. */
   subAgentsHidden: boolean;
+  /** The page's "auto" switch: an agent gets a summary after each turn. */
+  autoSummaries: boolean;
   staleDays: number;
   /** All agents, before the filters. */
   total: number;
@@ -802,6 +804,10 @@ export interface AgentJson {
   state: string;
   /** The oldest request of the agent's record, which a blocked agent waits on, or null. */
   question: PendingQuestion | RequestView | null;
+  /** How many prompts wait in the queue for the turn's end. */
+  queued: number;
+  /** What the harness runs in the background, from the agent's record, whose end starts a turn of its own. Only Claude reports it. */
+  background: string[];
   /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
@@ -825,6 +831,17 @@ export interface AgentJson {
   progress: Progress | null;
   /** Why the last refresh of the agent failed. */
   error: string | null;
+}
+
+/** What a blocked agent asks: each question with its options, as "Merge it? (Yes / No)". */
+export function askText(question: PendingQuestion | RequestView): string {
+  return question.questions
+    .map(({ question, options }) =>
+      options.length
+        ? `${question} (${options.map((o) => o.label).join(" / ")})`
+        : question,
+    )
+    .join(" ");
 }
 
 /** How full an agent's context is, such as "context 42%", or "context 197k tokens" without a known window. */
@@ -961,6 +978,7 @@ export function viewJson(
     query: filtersQuery(filters),
     filters,
     subAgentsHidden: !state.showSubAgents,
+    autoSummaries: state.autoSummaries,
     staleDays: state.staleDays,
     total: view.rows.length,
     shown: view.shown.length,
@@ -1001,6 +1019,8 @@ function agentJson(row: Row): AgentJson {
     cleanup: row.agent.cleanup,
     state: record.status,
     question: row.agent.question,
+    queued: record.runner.queue.filter((prompt) => !prompt.held).length,
+    background: record.runner.background,
     context: row.agent.context,
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),

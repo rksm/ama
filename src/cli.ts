@@ -1,17 +1,21 @@
 // The command-line client: `ama agents` prints the page's view,
 // `ama refresh` asks for new summaries first,
-// `ama closed` prints the recently closed agents, and
-// `ama label` changes labels. They talk to
+// `ama closed` prints the recently closed agents,
+// `ama label` changes labels, and `ama watch` watches a group of agents
+// (src/group-watch.ts). They talk to
 // the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
 
 import { parseArgs } from "node:util";
+import { WatchError, watchGroup } from "./group-watch.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import {
   type AgentJson,
   type AgentsJson,
+  ALL_STATUSES,
   age,
+  askText,
   contextLabel,
   PARAMS,
   STATUS,
@@ -24,7 +28,13 @@ import {
 export const DEFAULT_URL = "http://127.0.0.1:4781";
 
 /** The CLI's commands. Without one, the executable runs the server. */
-export const COMMANDS = ["agents", "refresh", "closed", "label"] as const;
+export const COMMANDS = [
+  "agents",
+  "refresh",
+  "closed",
+  "label",
+  "watch",
+] as const;
 
 export const USAGE = `Usage:
   ama serve [--session NAME] [--port N] [--concurrency N]
@@ -71,6 +81,14 @@ export const USAGE = `Usage:
   ama label delete NAME [--url URL]
       Renames a label, or takes it off, on every agent, workspace, and
       closed agent.
+
+  ama watch MACHINE:ID... [--url URL]
+      Watches the agents and prints one line for each event, for a
+      background monitor such as Claude Code's Monitor: an agent that waits
+      on an answer, ends its turn with nothing queued or in the background,
+      closes, or cannot be seen. A state that stays prints no new line.
+      Once every agent finished or closed, it prints one line for the group
+      and exits with 0.
   ama show FILE [--title TITLE]
       Shows an HTML page or a picture inside the conversation of the agent
       that runs it, below the command. The page gets each local file that
@@ -139,6 +157,8 @@ export interface Command {
   };
   /** The route and its body, for the command "label". */
   label?: { path: string; body: Record<string, unknown> };
+  /** The agents of the command "watch", as "<machine>:<agent ID>". */
+  watch?: string[];
 }
 
 export function parseCommand(
@@ -155,7 +175,7 @@ export function parseCommand(
   const [given, ...extra] = positionals;
   const name = COMMANDS.find((c) => c === given);
   if (!name) throw new Failure(`unknown command "${given}"`, 2);
-  if (extra.length && name !== "label")
+  if (extra.length && name !== "label" && name !== "watch")
     throw new Failure(`unexpected "${extra[0]}"`, 2);
 
   const format = values.format ?? "md";
@@ -184,6 +204,12 @@ export function parseCommand(
         2,
       );
     command.label = labelRequest(extra, values.agent, values.workspace);
+    return command;
+  }
+  if (name === "watch") {
+    const other = Object.keys(values).find((key) => key !== "url");
+    if (other) throw new Failure(`watch takes only --url, not --${other}`, 2);
+    command.watch = extra;
     return command;
   }
   if (name === "closed") {
@@ -316,6 +342,25 @@ export async function runCli(
       );
       return 0;
     }
+    if (command.watch) {
+      try {
+        await watchGroup(command.watch, {
+          view: async () =>
+            (await call(
+              new URL(`/api/agents?status=${ALL_STATUSES.join(",")}`, url),
+            )) as AgentsJson,
+          address: (machine, id) => agentAddress(url, machine, id),
+          print: (line) => console.log(line),
+          sleep: (ms) => Bun.sleep(ms),
+          now: () => Date.now(),
+        });
+      } catch (err) {
+        // A name that fits no agent is a bad argument.
+        if (err instanceof WatchError) throw new Failure(err.message, 2);
+        throw err;
+      }
+      return 0;
+    }
     if (command.name === "closed") {
       const closed = (await call(withQuery("/api/closed"))) as ClosedAgentsJson;
       console.log(
@@ -353,6 +398,22 @@ export async function runCli(
     console.error(err.message);
     if (err.exitCode === 2) console.error("Run ama --help for the usage.");
     return err.exitCode;
+  }
+}
+
+/** Where the dashboard shows the agent, or null when no machine has it. */
+async function agentAddress(
+  url: URL,
+  machine: string,
+  id: string,
+): Promise<string | null> {
+  const path = `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(id)}/address`;
+  try {
+    return ((await call(new URL(path, url))) as { address: string }).address;
+  } catch (err) {
+    // The route answers 404 for an agent that no machine has.
+    if (err instanceof Failure && err.exitCode === 2) return null;
+    throw err;
   }
 }
 
@@ -524,14 +585,7 @@ function activityCell(agent: AgentJson, now: number): string {
 function nextCell(agent: AgentJson): string {
   const parts = [agent.next ?? "not summarized"];
   // A blocked agent's question, each part with its options.
-  if (agent.question) {
-    const questions = agent.question.questions.map(({ question, options }) =>
-      options.length
-        ? `${question} (${options.map((o) => o.label).join(" / ")})`
-        : question,
-    );
-    parts.unshift(`Asks: ${questions.join(" ")}`);
-  }
+  if (agent.question) parts.unshift(`Asks: ${askText(agent.question)}`);
   const tasks = tasksLine(agent.tasks);
   if (tasks) parts.push(`(${tasks})`);
   for (const link of agent.links) parts.push(`[${link.label}](${link.url})`);

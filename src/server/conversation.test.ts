@@ -476,6 +476,7 @@ const runnerAgent = (activity: RunnerFields["activity"]): RecordView => ({
     rewind: null,
     proto: 1,
     needsRestart: null,
+    background: [],
   },
 });
 
