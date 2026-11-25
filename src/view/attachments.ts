@@ -51,6 +51,8 @@ export function isImage(url: string): boolean {
  * attachment of the draft.
  */
 const QUOTE = /^(`{3,})quote\n[\s\S]*?\n\1$/gm;
+/** The info string of a quote's fence, which QUOTE matches. */
+export const QUOTE_INFO = "quote";
 
 /**
  * The text cut at its placeholders: the text before the first, the first,

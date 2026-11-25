@@ -4494,8 +4494,13 @@ export function openConversation(
       }
       // A line over 1 MB shows as one entry, which holds neither its later
       // items nor its time, until it loads in full.
-      if (entries.get(`${at} 0`)?.kind === "large" && going())
-        await loadLine(at);
+      // A failed load says why in the notice.
+      if (
+        entries.get(`${at} 0`)?.kind === "large" &&
+        going() &&
+        !(await loadLine(at))
+      )
+        return;
       if (signal.aborted) return;
       // A new page, as at a reconnect, dropped the older pages.
       if (!going())

@@ -572,9 +572,13 @@ export function closePalette(only?: string): void {
     back.blur();
     back.focus();
   }
-  // Only while no field has the focus: a range there would take the cursor.
+  // Only while no text field has the focus: a range there would take its
+  // cursor.
   const selection = document.getSelection();
-  if (pageSelection && selection && document.activeElement === document.body) {
+  const field = document.activeElement?.matches(
+    "input, textarea, [contenteditable]",
+  );
+  if (pageSelection && selection && !field) {
     selection.removeAllRanges();
     selection.addRange(pageSelection);
   }

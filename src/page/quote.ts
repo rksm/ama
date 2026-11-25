@@ -5,6 +5,8 @@
 // on it in the sent prompt opens the source conversation at the block, also
 // after the source agent closed. No DOM code here.
 
+import { QUOTE_INFO } from "../view/attachments.ts";
+
 /** A quote: where it comes from, and its exact text. */
 export interface Quote {
   /** The source agent's name, as the link's text. */
@@ -32,5 +34,5 @@ export function quoteText({ source, link, what, text }: Quote): string {
     longest = Math.max(longest, run[0].length);
   const fence = "`".repeat(longest + 1);
   const name = source.replace(/[[\]\\]/g, "\\$&");
-  return `From [${name}](${link}), ${what}:\n\n${fence}quote\n${text}\n${fence}\n\n`;
+  return `From [${name}](${link}), ${what}:\n\n${fence}${QUOTE_INFO}\n${text}\n${fence}\n\n`;
 }

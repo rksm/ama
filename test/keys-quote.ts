@@ -472,6 +472,35 @@ test("quote-into-other-prompt from M-x quotes the text selected before the palet
   expect(draft).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
 });
 
+test("M-x also quotes the selected text while a call's header has the focus", async () => {
+  await open(source);
+  await press("ESC");
+  const call = blockWith("Edit");
+  await js(`${call}.querySelector("summary").click()`);
+  await until(`!!${call}.querySelector("pre.diff")`);
+  const line = `${call}.querySelectorAll("pre.diff span")[2].firstChild`;
+  await selectText(`[${line}, 0]`, `[${line}, 6]`);
+  await js(`${call}.querySelector("summary").focus()`);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("into another open");
+  await press("RET");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Quote into the prompt of"`,
+  );
+  await type("target");
+  await press("RET");
+  await waitFor(
+    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
+    "the echo",
+  );
+  expect(
+    await js<string>(
+      `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
+    ),
+  ).toEndWith(":\n\n```quote\n+    n\n```\n\n");
+});
+
 test("a block link into the conversation that the window shows keeps its buffer, with its open folds", async () => {
   await open(source);
   await press("ESC");
