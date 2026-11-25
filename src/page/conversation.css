@@ -664,7 +664,8 @@
     }
   }
   /* A prompt's text is a little heavier than a reply's. */
-  .prompt > .markdown {
+  .prompt > .markdown,
+  .prompt > .block-editor {
     font-weight: 500;
   }
   /* Blocks sit half a line apart. */
@@ -1017,6 +1018,36 @@
   }
   .editor-bar .muted {
     flex: 1;
+  }
+  /* Its text sets as the block's does, in prose with the block's line
+     height and weight, over the prompt box's Iosevka. The frame holds the
+     padding (conversation.ts gives OverType none) and stands out by it and
+     its border, so the text stands where the block's text stood, as wide. */
+  .block-editor .prompt-box {
+    margin: -7px -9px 0;
+    padding: 6px 8px;
+  }
+  .block-editor .overtype-wrapper {
+    /* biome-ignore lint/complexity/noImportantStyles: OverType sets its font on the element itself */
+    --instance-font-family: var(--prose) !important;
+  }
+  .block-editor .overtype-wrapper :is(.overtype-input, .overtype-preview) {
+    /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set both with !important */
+    line-height: inherit !important;
+    /* biome-ignore lint/complexity/noImportantStyles: as above */
+    font-weight: inherit !important;
+  }
+  /* Ama Sans's bold and italic letters are wider than its regular ones, and
+     OverType's copy of the text must stay in line with the textarea's. So
+     the copy keeps the regular letters, and a stroke marks bold text. */
+  .block-editor .overtype-preview :is(strong, .header, h1, h2, h3) {
+    /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+    font-weight: inherit !important;
+    -webkit-text-stroke: 0.04em currentColor;
+  }
+  .block-editor .overtype-preview em {
+    /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+    font-style: inherit !important;
   }
 }
 

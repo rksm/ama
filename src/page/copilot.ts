@@ -136,7 +136,7 @@ const MODE = "herdr-dashboard-copilot";
  * pre. OverType writes a non-breaking space for an indent and for an empty
  * line.
  */
-function copyLines(
+export function copyLines(
   preview: HTMLElement,
 ): { element: Element; start: number; text: string }[] {
   const plain = (text: string) => text.replaceAll(" ", " ");

@@ -2728,6 +2728,44 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   }
 });
 
+test("e keeps the page in place: the block's text in its font, its line at the reading area's top stays there, and the cursor starts on it", async () => {
+  const editor = `document.querySelector(".block-editor textarea")`;
+  const areaTop = `document.querySelector("header").getBoundingClientRect().bottom`;
+  const LINE = "Line 60.";
+  const shownLine = `[...document.querySelectorAll("#entries .selected > .markdown p")].find((p) => p.textContent === ${JSON.stringify(LINE)})`;
+  await selectBlock(REPLY);
+  await js(
+    `${SCROLLER}.scrollTop += ${shownLine}.getBoundingClientRect().top - ${areaTop}`,
+  );
+  const y = await js<number>(`${shownLine}.getBoundingClientRect().top`);
+  const font = await js<string>(
+    `(({ fontFamily, fontSize, lineHeight, fontWeight }) => [fontFamily, fontSize, lineHeight, fontWeight].join())(getComputedStyle(document.querySelector("#entries .selected > .markdown")))`,
+  );
+  await press("e");
+  await until(`document.activeElement === ${editor}`);
+  expect(
+    await js<string>(
+      `(({ fontFamily, fontSize, lineHeight, fontWeight }) => [fontFamily, fontSize, lineHeight, fontWeight].join())(getComputedStyle(${editor}))`,
+    ),
+  ).toBe(font);
+  // The reply is taller than the editor: the editor starts at the area's top and scrolls inside.
+  expect(await js<number>(`${editor}.getBoundingClientRect().top`)).toBeCloseTo(
+    await js<number>(areaTop),
+    0,
+  );
+  const editedLine = `[...document.querySelectorAll(".block-editor .overtype-preview div")].find((d) => d.textContent === ${JSON.stringify(LINE)})`;
+  expect(
+    Math.abs(
+      (await js<number>(`${editedLine}.getBoundingClientRect().top`)) - y,
+    ),
+  ).toBeLessThan(1);
+  expect(await js<number>(`${editor}.selectionStart`)).toBe(
+    await js<number>(`${editor}.value.indexOf(${JSON.stringify(LINE)})`),
+  );
+  await press("ESC");
+  await until(`${editor} === null`);
+});
+
 test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
   const PROMPT_BLOCK = 3;
   const DIALOG = "rewind-dialog";

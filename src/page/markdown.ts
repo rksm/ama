@@ -143,6 +143,13 @@ function setUp(breaks: boolean) {
     if (!isWebLink(src)) return `<span ${titleOf(src)}>${text}</span>`;
     return `<a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
   };
+  // Each block names the line of the text where it starts, so the block
+  // editor opens with the line that the reader sees in place (conversation.ts).
+  md.core.ruler.push("source_lines", (state) => {
+    for (const token of state.tokens)
+      if (token.map && token.nesting !== -1)
+        token.attrSet("data-line", String(token.map[0]));
+  });
   // Each code block gets a button that copies its code (conversation.ts).
   for (const rule of ["fence", "code_block"]) {
     const render = md.renderer.rules[rule];

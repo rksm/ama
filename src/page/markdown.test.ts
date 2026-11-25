@@ -23,7 +23,7 @@ test("a link to anything else shows its text, with the address as its title", ()
   expect(
     reply("See [readings.csv](/home/sample/data/readings%20old.csv)."),
   ).toBe(
-    '<p>See <span title="/home/sample/data/readings old.csv">readings.csv</span>.</p>\n',
+    '<p data-line="0">See <span title="/home/sample/data/readings old.csv">readings.csv</span>.</p>\n',
   );
   expect(reply('[a](javascript:alert("x"))')).toContain(
     '<span title="javascript:alert(&quot;x&quot;)">a</span>',
@@ -87,7 +87,7 @@ test("Org links and Markdown links with spaces in the address show their text, w
   const text =
     "See [`a()` fails](~/n/F.org::*=a= fails) and [[file:~/n/F.org::*Next][the next one]], [[~/n/G.org]], [[https://x.org/p][the page]], and `[[kept]]`.";
   expect(reply(text)).toBe(
-    '<p>See <span title="~/n/F.org::*=a= fails"><code>a()</code> fails</span> and <span title="~/n/F.org::*Next">the next one</span>, <span title="~/n/G.org">~/n/G.org</span>, <a href="https://x.org/p" target="_blank" rel="noopener noreferrer">the page</a>, and <code>[[kept]]</code>.</p>\n',
+    '<p data-line="0">See <span title="~/n/F.org::*=a= fails"><code>a()</code> fails</span> and <span title="~/n/F.org::*Next">the next one</span>, <span title="~/n/G.org">~/n/G.org</span>, <a href="https://x.org/p" target="_blank" rel="noopener noreferrer">the page</a>, and <code>[[kept]]</code>.</p>\n',
   );
   expect(paths(text)).toEqual([
     "~/n/F.org::*=a= fails",
@@ -135,4 +135,10 @@ test("sections are the code blocks, quotes, and tables, without fences and quote
     { label: "Table", text: "| a | b |\n|---|---|\n| 1 | 2 |" },
   ]);
   expect(sections("Just text, with `code`.")).toEqual([]);
+});
+
+test("each block names the line of the text where it starts, for the block editor", () => {
+  expect(reply("# A\n\nOne\ntwo\n\n- x\n- y\n\n```\ncode\n```")).toMatch(
+    /<h1 data-line="0">.*<p data-line="2">.*<ul data-line="5">\s*<li data-line="5">.*<li data-line="6">.*<code data-line="8">/s,
+  );
 });

@@ -119,7 +119,8 @@ const PAGE_THEME = {
     placeholder: "var(--dim)",
   },
 };
-// The box sets its text in Iosevka 16/25, or 16/24 on a touch screen. At
+// The box sets its text in Iosevka 16/25, or 16/24 on a touch screen (the
+// block editor in the block's prose, conversation.css). At
 // 16 px, iOS Safari does not zoom in when the box takes the focus. Iosevka's
 // letters keep their widths in every weight and in italic, so OverType's
 // bold and italic copy of the text stays in line with the textarea. A touch screen
