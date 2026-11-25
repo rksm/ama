@@ -590,4 +590,4 @@ keys:
     copy-entry: [M-w]
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]
-    toggle-all-folders: [M-r]
+    resume-state: [s-R]

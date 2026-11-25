@@ -3706,7 +3706,7 @@ test("l labels the agent in the palette, and the mode line shows its labels", as
   await until(`document.getElementById("labels").textContent === ""`);
 });
 
-test("M-r lists the prompts of the agent's folder, M-r again those of all folders, RET puts one in the box, and ↑ and ↓ step through the conversation's prompts", async () => {
+test("M-r lists the prompts of the agent's folder, TAB those of all folders, RET puts one in the box, and ↑ and ↓ step through the conversation's prompts", async () => {
   // The agent's folder is the test's own, so no prompt of Robert's is in it.
   const folder = join(session.dir, "project");
   mkdirSync(join(folder, "sub"), { recursive: true });
@@ -3792,10 +3792,10 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   await press("M-<");
   expect(await active()).toBe("Second prompt");
 
-  // The typed words stay when M-r switches to all folders.
+  // The typed words stay when TAB switches to all folders.
   await type(marker);
   expect(await entries()).toEqual([[`First prompt ${marker}`, "2 h ago · pi"]]);
-  await press("M-r");
+  await press("TAB");
   await listed(
     `document.getElementById("palette-input").placeholder === "Prompts sent in all folders"`,
   );
@@ -3805,7 +3805,7 @@ test("M-r lists the prompts of the agent's folder, M-r again those of all folder
   expect(await entries()).toEqual([
     [`First prompt ${marker}`, `2 h ago · pi · ${folder}`],
   ]);
-  await press("M-r");
+  await press("TAB");
   await listed(
     `document.getElementById("palette-input").placeholder === ${JSON.stringify(`Prompts sent in ${folder}`)}`,
   );
