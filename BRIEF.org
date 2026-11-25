@@ -1499,6 +1499,7 @@ The same palette lists, with the same keys:
 - the models of =m=
 - the labels of =l= and =t l=
 - the prompts of the prompt box's =M-r=
+- the open and closed conversations of the prompt box's =C-x i= (~insert-conversation~). Type words from a title or ID. =RET= inserts the selected conversation as ~Title (machine:agent-id)~ at the cursor, replacing selected text. Mark several with =C-SPC= and =RET= inserts them together. The picker reads the dashboard's records and leaves the conversations unread if they were unread.
 - the choices of ~move-agent~, ~move-workspace~, and ~permission-mode~
 
 Some lists have several actions, as in Emacs's Helm. The links and files of =o= have Open, Open in the browser, and Copy. The filter by label has actions too. In such a list, =RET= runs the first action. =TAB= (~show-actions~) lists the actions with the keys that run each from the entries, and =TAB= there goes back to the entries. =C-SPC= (~mark-entry~) marks the active entry, or takes its mark off, and goes to the next entry. =C-x h= (~mark-all-entries~) marks all the entries that the list shows. An action then runs on the marked entries, also on those that the typed words hide. Without marks, it runs on the active entry. While entries are marked, =C-g= and =ESC= take the marks off, and only then close the palette. =C-x= with text selected in the field still cuts it.
@@ -2024,6 +2025,7 @@ The state and the view:
 |--------+------+---------|
 | GET | ~/api/state~ | full state: targets, workspaces, agents, summaries, settings, and the code that the server runs ([[*The live commit, the snapshots, and the apply]]) |
 | GET | ~/api/agents~ | the page's view as JSON, for the filters in the query |
+| GET | ~/api/closed/references~ | the machine-qualified agent ID and title of each closed conversation in the dashboard's index, newest first |
 | GET | ~/api/events~ | Server-Sent Events with changes, and the frame's code, for the reload of a changed frame ([[*The pages across an apply]]) |
 | GET | ~/api/code~ | the stream of the code for a tab that still shows a page from before the frame, so that it reloads into the frame |
 | GET | ~/api/pages~ | the code that the server serves, and the open pages with their IDs, for ~ama live eval page/<id>~ |

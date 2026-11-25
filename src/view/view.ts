@@ -265,6 +265,18 @@ export const conversationAddress = (
 ): string =>
   `/agents/${encodeURIComponent(machineLabel)}/${encodeURIComponent(agentId)}`;
 
+/** The title and machine-qualified runner ID that the prompt picker inserts. */
+export function conversationReference(
+  machine: string,
+  record: AgentView["record"],
+  work?: string,
+) {
+  return {
+    id: `${machine}:${record.id}`,
+    title: record.name || work || record.id,
+  };
+}
+
 /** Splits "<machine>:<rest>" at the first colon. */
 export function splitName(name: string): [string, string] | undefined {
   const at = name.indexOf(":");

@@ -60,7 +60,7 @@ import {
   type Snippet,
   snippetNameProblem,
 } from "../view/snippets.ts";
-import { age, findMachine } from "../view/view.ts";
+import { age, conversationReference, findMachine } from "../view/view.ts";
 import {
   type Completion,
   type CompletionSettings,
@@ -72,7 +72,12 @@ import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
 import { markInsertion, PASS, echo as showEcho } from "./keyboard.ts";
 import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
-import { openPalette, paletteDialog } from "./palette.ts";
+import {
+  openActions,
+  openPalette,
+  paletteDialog,
+  updatePalette,
+} from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { type Field, saveOnReload, takePart, withoutReload } from "./reload.ts";
 import { addText, joinPrompts } from "./sent.ts";
@@ -652,6 +657,8 @@ export interface AgentPanel {
    * a shell's C-r does. The picked one takes the place of the box's text.
    */
   searchPrompts(): void;
+  /** Inserts the names and machine-qualified IDs of the conversations picked in the palette. */
+  insertConversation(): void;
   /**
    * Steps through the prompts of the agent's conversation that the page
    * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
@@ -2439,6 +2446,57 @@ export function createAgentPanel(options: {
       if (promptForm.hidden) echo("The agent takes no prompt now");
       else if (editing.has(agentKey())) echo(EDITING, true);
       else void searchPrompts(false);
+    },
+    insertConversation() {
+      if (!agent || promptForm.hidden)
+        return echo("The agent takes no prompt now");
+      const key = agentKey();
+      if (editing.has(key)) return echo(EDITING, true);
+      type Reference = ReturnType<typeof conversationReference>;
+      const entry = (section: string, ref: Reference) => ({
+        section,
+        label: ref.title,
+        detail: ref.id,
+      });
+      const open = [...store.targets.values()].flatMap(({ info, agents }) =>
+        [...agents.values()].map(({ record, summary }) =>
+          entry(
+            "Open",
+            conversationReference(info.label, record, summary?.summary.work),
+          ),
+        ),
+      );
+      selectDraft = false;
+      const menu = openActions(
+        open,
+        "Insert conversation references",
+        [
+          {
+            label: "Insert into prompt",
+            run(chosen) {
+              if (key !== agentKey() || promptForm.hidden || editing.has(key))
+                return;
+              promptBox.focus();
+              const refs = chosen.map(
+                (item) => `${item.label} (${item.detail})`,
+              );
+              document.execCommand("insertText", false, refs.join(", "));
+            },
+          },
+        ],
+        { signal: options.signal },
+      );
+      void getJson<Reference[]>("/api/closed/references", options.signal).then(
+        (closed) =>
+          updatePalette(menu, [
+            ...open,
+            ...closed.map((r) => entry("Closed", r)),
+          ]),
+        (err) => {
+          if (updatePalette(menu))
+            echo(`Could not list closed conversations: ${errorMessage(err)}`);
+        },
+      );
     },
     stepSentPrompts(step) {
       const { value, selectionStart, selectionEnd } = promptBox;

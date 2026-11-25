@@ -435,6 +435,7 @@ keys:
     newline: [C-j, S-RET]
     edit: [C-g]
     search-prompts: [M-r]
+    insert-conversation: [C-x i]
     previous-sent-prompt: [↑]
     next-sent-prompt: [↓]
     stage-prompt: [C-M-s]

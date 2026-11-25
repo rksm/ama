@@ -2844,6 +2844,7 @@ export function openOverview(
         if (!agentPanel.edit()) cancel();
       },
       "search-prompts": () => agentPanel.searchPrompts(),
+      "insert-conversation": () => agentPanel.insertConversation(),
       "previous-sent-prompt": () => agentPanel.stepSentPrompts(1),
       "next-sent-prompt": () => agentPanel.stepSentPrompts(-1),
       "stage-prompt": () => agentPanel.stagePrompt(),

@@ -97,7 +97,10 @@ const agents = { one: "", two: "", leaving: "" };
 beforeAll(async () => {
   await session.start();
   mkdirSync(join(session.dir, "state"));
-  const entries = [await closed("recent", 1), await closed("old", 8)];
+  const entries = [
+    await closed("recent", 1),
+    { ...(await closed("old", 8)), id: "archived-old" },
+  ];
   await Bun.write(
     join(session.dir, "state", "closed.json"),
     JSON.stringify(entries),
@@ -216,6 +219,32 @@ beforeEach(async () => {
 
 // ---------------------------------------------------------------------------
 // The buffer menu
+
+test("C-x i inserts marked open and closed conversations at the prompt selection", async () => {
+  await load(new URL(agents.one, base).href);
+  const box = 'document.querySelector("#dock textarea")';
+  await until(`document.activeElement === ${box}`);
+  await type("See THIS first");
+  await js(`${box}.setSelectionRange(4, 8)`);
+  await press("C-x i");
+  await waitFor(
+    async () => (await entries()).includes("old"),
+    "older closed conversations",
+  );
+  await type("local:two");
+  await press("C-SPC");
+  await press("C-a C-k");
+  await type("local:old");
+  await press("C-SPC RET");
+  await until(`document.activeElement === ${box}`);
+  expect(await js<string>(`${box}.value`)).toBe(
+    "See two (local:two), old (local:old) first",
+  );
+  await press("C-x i");
+  await type("local:one");
+  await press("RET");
+  expect(await js<string>(`${box}.value`)).toContain("one (local:one)");
+});
 
 test("C-x b and s-t list the buffers in sections, the ones shown before in Recent with the shown last, and show the pick in this window", async () => {
   await pick("C-x b", "buf one");

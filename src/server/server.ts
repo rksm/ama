@@ -614,6 +614,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
+      "/api/closed/references": {
+        GET: (req, server) =>
+          checkHost(req, server.port, tailnet) ??
+          Response.json(closed.references(targets)),
+      },
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??

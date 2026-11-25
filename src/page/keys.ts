@@ -339,6 +339,12 @@ export const SEARCH_PROMPTS = {
   keys: ["M-r"],
 } as const;
 
+const INSERT_CONVERSATION = {
+  name: "insert-conversation",
+  label: "Insert conversation references into the prompt",
+  keys: ["C-x i"],
+} as const;
+
 /**
  * Steps through the prompts of the agent's conversation in the prompt box,
  * as a shell's ↑ and ↓ do: ↑ at the box's start puts the prompt sent before in place of the
@@ -1102,6 +1108,7 @@ export const OVERVIEW = [
       STEER,
       STOP,
       SEARCH_PROMPTS,
+      INSERT_CONVERSATION,
       ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,
@@ -1323,6 +1330,7 @@ export const CONVERSATION = [
         keys: ["C-c C-r"],
       },
       SEARCH_PROMPTS,
+      INSERT_CONVERSATION,
       ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,

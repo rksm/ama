@@ -191,6 +191,7 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x ←" (previous-buffer)',
       '"C-x" (refresh) starts "C-x →" (next-buffer)',
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
+      '"C-x" (refresh) starts "C-x i" (insert-conversation)',
       '"C-x" (refresh) starts "C-x h" (select-all)',
       '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
     ]);
@@ -364,6 +365,7 @@ describe("lookup", () => {
       type: "prefix",
       next: [
         { key: "n", label: "+prefix" },
+        { key: "i", label: "Insert conversation references into the prompt" },
         // The text fields' C-x keys are global too, and do nothing here.
         { key: "h", label: "Select all text" },
         {
