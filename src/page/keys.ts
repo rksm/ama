@@ -466,7 +466,7 @@ export const COMPLETE_WORD = {
 export const COMPLETE_FILE = {
   name: "complete-file",
   label: "List the agent's files and put in the picked path",
-  keys: ["C-c C-f"],
+  keys: ["C-x C-f"],
 } as const;
 
 /**

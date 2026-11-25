@@ -167,7 +167,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Steer with `M-RET`                             | yes    | yes   | yes | `STEER` in `src/page/keys.ts`                                 |
 | Images and other files in a prompt             | yes    | yes   | yes | `requests.ts`, `src/view/attachments.ts`                      |
 | Complete commands in the prompt box            | yes    | yes   | yes | `claudeInfo`, `codexInfo`, `piInfo` in `src/server/programs.ts` |
-| Complete files with `C-c C-f`                  | yes    | yes   | yes | `listFiles` in `src/server/files.ts`                          |
+| Complete files with `C-x C-f`                  | yes    | yes   | yes | `listFiles` in `src/server/files.ts`                          |
 | Switch the model and effort (`m`)              | yes    | yes   | yes | `src/server/models.ts`, the runner's `set`                    |
 | Switch the permission mode                     | yes    | yes   | n/a | `PERMISSION_MODE` in `keys.ts`, the runner's `set`            |
 | Resume another conversation (`R`)              | yes    | yes   | no  | `src/server/sessions.ts`, `src/page/resume.ts`                |

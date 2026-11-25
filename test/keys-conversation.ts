@@ -1629,7 +1629,7 @@ test("a slash at the start of the prompt or after a space lists the agent's comm
   );
 });
 
-test("C-c C-f lists the files and folders in the agent's folder, and a folder goes on with what it holds", async () => {
+test("C-x C-f lists the files and folders in the agent's folder, and a folder goes on with what it holds", async () => {
   // A git repository of the test's own, so git lists the files in its order.
   const folder = join(session.dir, "files");
   mkdirSync(join(folder, "src", "page"), { recursive: true });
@@ -1663,9 +1663,9 @@ test("C-c C-f lists the files and folders in the agent's folder, and a folder go
   await type("see @main");
   await Bun.sleep(300);
   expect(await shown()).toBe(false);
-  // C-c C-f lists the files that fit the path at the cursor: a file's own
+  // C-x C-f lists the files that fit the path at the cursor: a file's own
   // name first, and then the one in fewer folders. A typed "@" stays.
-  await press("C-c C-f");
+  await press("C-x C-f");
   await listed(["@src/main.ts", "@src/page/main.ts"]);
   await press("TAB");
   expect(await prompt()).toBe("see @src/main.ts ");
@@ -1673,7 +1673,7 @@ test("C-c C-f lists the files and folders in the agent's folder, and a folder go
   // Without an "@", a pick puts in the bare path. A folder goes in without
   // a space, and the list shows what it holds.
   await type("pa");
-  await press("C-c C-f");
+  await press("C-x C-f");
   await listed(["src/page/", "src/page/main.ts"]);
   await press("TAB");
   expect(await prompt()).toBe("see @src/main.ts src/page/");
@@ -1683,7 +1683,7 @@ test("C-c C-f lists the files and folders in the agent's folder, and a folder go
   // The files load again each time the list opens, so a new one shows.
   writeFileSync(join(folder, "src", "new.ts"), "");
   await type("new");
-  await press("C-c C-f");
+  await press("C-x C-f");
   await listed(["src/new.ts"]);
   // An absolute path lists what its folder holds, and each folder that a
   // pick names loads again.
@@ -1692,7 +1692,7 @@ test("C-c C-f lists the files and folders in the agent's folder, and a folder go
     `document.execCommand("insertText", false, ${JSON.stringify(` ${folder}`)})`,
   );
   await type("/sr");
-  await press("C-c C-f");
+  await press("C-x C-f");
   await listed([`${folder}/src/`]);
   await press("TAB");
   await listed([
@@ -1703,7 +1703,7 @@ test("C-c C-f lists the files and folders in the agent's folder, and a folder go
   // "$" lists the variables that name folders, and a pick lists what the
   // variable's folder holds, with the variable kept. type cannot press "$".
   await js(`document.execCommand("insertText", false, " $HOM")`);
-  await press("C-c C-f");
+  await press("C-x C-f");
   await waitFor(
     async () => (await names())[0] === "$HOME/",
     "the variable $HOME",
@@ -1716,7 +1716,7 @@ test("C-c C-f lists the files and folders in the agent's folder, and a folder go
   }, "what $HOME holds");
   // A path after a backtick completes too, and a file closes the backtick.
   await js("document.execCommand('insertText', false, ' `main')");
-  await press("C-c C-f");
+  await press("C-x C-f");
   await listed(["src/main.ts", "src/page/main.ts"]);
   await press("TAB");
   expect((await prompt()).endsWith(" `src/main.ts`")).toBe(true);
