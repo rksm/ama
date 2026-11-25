@@ -2328,11 +2328,12 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   await press("M-x");
   await type("insert today");
   await press("RET");
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  expect(await prompt()).toBe(
-    `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+  // The page's own date: bun test runs in UTC, and Chrome in the machine's
+  // zone, so the two dates differ for an hour or more around midnight.
+  const today = await js<string>(
+    `(() => { const now = new Date(); const pad = (n) => String(n).padStart(2, "0"); return \`\${now.getFullYear()}-\${pad(now.getMonth() + 1)}-\${pad(now.getDate())}\`; })()`,
   );
+  expect(await prompt()).toBe(today);
   await clear();
   rmSync(dir, { recursive: true });
 });
