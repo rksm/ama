@@ -14,13 +14,12 @@
 // window: the store remembers it from the records (Store.modelWindow).
 
 import type { ModelSetting } from "../conversation/model.ts";
-import type { ProfileConfig } from "../runner/profiles.ts";
+import { META_PROFILE, type ProfileConfig } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import type { Target } from "./machine.ts";
-import { META_PROFILE } from "./meta.ts";
 import {
   type ModelChoice,
   type ProgramAsker,
@@ -42,8 +41,10 @@ export interface ProfileModels {
 export interface ModelsAnswer extends ProfileModels {
   current: ModelSetting;
   /**
-   * Each profile of config.yaml but the agent's own and meta, in the Start
-   * dialog's order: the default ones first. None for a meta agent.
+   * Each profile of config.yaml but the agent's own and meta, in the order
+   * of the config's profiles: the default ones first, also those that
+   * config.yaml replaces, then config.yaml's others in its order
+   * (parseProfiles in config.ts). None for a meta agent.
    */
   profiles: { name: string; harness: Harness }[];
 }
@@ -129,9 +130,10 @@ export async function pickedModel(
 
 /**
  * The profile of config.yaml, the model, and the effort that a harness
- * switch's body names, when that profile is not the agent's own and its
- * program offers the model with the effort, or the error answer. A meta
- * agent keeps its profile.
+ * switch's body names, when its program offers the model with the effort,
+ * or the error answer. A meta agent keeps its profile. The runner refuses
+ * the agent's own profile, after it answered a resend of a switch to it as
+ * the first time. The model's window is the store's, or null.
  */
 export async function pickedProfile(
   body: { profile?: unknown; model?: unknown; effort?: unknown } | undefined,
@@ -145,6 +147,7 @@ export async function pickedProfile(
       profile: ProfileConfig;
       model: string;
       effort: string | null;
+      window: number | null;
     }
   | Response
 > {
@@ -152,12 +155,6 @@ export async function pickedProfile(
     return errorResponse(
       400,
       `a meta agent keeps its profile ${META_PROFILE}: a harness switch does not move it`,
-    );
-  }
-  if (body?.profile === agent.record.runner.profile) {
-    return errorResponse(
-      400,
-      "the agent runs with this profile: switch its model instead",
     );
   }
   const other = profileNamed(body?.profile, store);
@@ -172,7 +169,10 @@ export async function pickedProfile(
     other.profile.harness,
     models,
   );
-  return picked instanceof Response ? picked : { ...other, ...picked };
+  if (picked instanceof Response) return picked;
+  const choice = models.find((m) => m.id === picked.model) as ModelChoice;
+  const window = store.modelWindow(other.profile.harness, choice);
+  return { ...other, ...picked, window };
 }
 
 /**

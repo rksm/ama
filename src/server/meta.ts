@@ -30,9 +30,6 @@ import type { MachineClient, Target } from "./machine.ts";
 import { startAgent } from "./start.ts";
 import type { Store } from "./state.ts";
 
-/** The profile of every meta agent, which a harness switch leaves alone. */
-export const META_PROFILE = "meta";
-
 /** The workspace of every meta agent. */
 const WORKSPACE = "ama meta";
 

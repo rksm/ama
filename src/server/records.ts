@@ -108,7 +108,10 @@ export interface RunnerFields {
   proto: number;
   /** Why a code change needs a Restart to reach the agent, or null (restartReason). */
   needsRestart: string | null;
-  /** What the harness runs in the background, as the record names it: Claude's background shells and subagents. */
+  /**
+   * What the harness runs in the background, as the record names it: Claude's
+   * background shells and subagents. A harness switch ends them.
+   */
   background: string[];
 }
 

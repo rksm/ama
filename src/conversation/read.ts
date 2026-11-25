@@ -41,7 +41,16 @@ export interface Page {
   end: number;
   /** Codex file identities in stream order, kept by the server when following this page. */
   chain?: string[];
+  /** After a harness switch, the conversation's stints, oldest first (chain.ts). */
+  stints?: StintStart[];
 }
+
+/**
+ * A stint of a conversation, for the page: where its own part starts in the
+ * page's transcript, its harness, and its model. An entry belongs to the
+ * last stint that starts at or before its offset.
+ */
+export type StintStart = { at: number; harness: string; model: string | null };
 
 export interface Follower {
   /**
@@ -69,6 +78,11 @@ export interface Follower {
 export type Agent = {
   conversation?: ConversationRef | null;
   subagent?: string;
+  /**
+   * Read only the bytes of the transcript from `start` to `end`, or to its
+   * end without `end`: one stint's own part of a chain (chain.ts).
+   */
+  own?: { start: number; end?: number };
 };
 
 /**
@@ -162,6 +176,8 @@ export type Source = {
   parse: Parse;
   format: string;
   chain?: string[];
+  /** Where reading stops, before the file's end: an earlier stint's own part ends there (Agent.own). */
+  end?: number;
 };
 
 /** Resolve a Codex history chain before reading it. Old files keep all their bytes. */
@@ -174,8 +190,17 @@ export async function source(
   const session = agent.conversation;
   if (!file || !session) return null;
   const format = session.agent;
+  const end = agent.own?.end;
+  if (end !== undefined && !isOffset(end)) return null;
   if (format !== "codex")
-    return { ...file, format, parts: [], base: 0, size: 0 };
+    return {
+      ...file,
+      format,
+      parts: [],
+      base: 0,
+      size: 0,
+      ...(end !== undefined && { end }),
+    };
   const parts: Part[] = [];
   let base = 0;
   const output = await runScript(
@@ -261,8 +286,8 @@ done`,
   }
   return {
     parts,
-    base,
-    size,
+    base: agent.own?.start ?? base,
+    size: Math.min(size, end ?? size),
     parse: file.parse,
     format,
     chain: parts.map((part) =>
@@ -275,7 +300,7 @@ done`,
 export function sourceScript(source: Source): string {
   if (source.find)
     return `${source.find}
-size=$(wc -c < "$f")
+size=$(wc -c < "$f")${source.end === undefined ? "" : `\n[ "$size" -le ${source.end} ] || size=${source.end}`}
 bytes() { tail -c +$(($1 + 1)) "$f" | head -c "$2"; }`;
   return `size=${source.size}
 base=${source.base}
@@ -1150,8 +1175,10 @@ export function transcript(
   const parse = session && PARSERS[session.agent];
   const find = session && findTranscript(session);
   if (!session || !parse || !find) return null;
-  const { subagent } = agent;
-  if (subagent === undefined) return { find: `${find}\nbase=0`, parse };
+  const { subagent, own } = agent;
+  if (own && !isOffset(own.start)) return null;
+  if (subagent === undefined)
+    return { find: `${find}\nbase=${own?.start ?? 0}`, parse };
   const findChild = findSubagent(session);
   if (!SUBAGENT_ID.test(subagent) || !findChild) return null;
   return {

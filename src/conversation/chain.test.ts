@@ -1,18 +1,30 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { appendFile, cp, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   activeEntries,
+  chainFollow,
+  chainLine,
+  chainPage,
+  newestOffset,
   type OwnPart,
   readChain,
   toPage,
   toStint,
 } from "./chain.ts";
-import { viewPrefix } from "./entries.ts";
+import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
 import { markerText } from "./marker.ts";
-import type { ConversationRef } from "./read.ts";
+import type { Agent, ConversationRef, Page, Ssh } from "./read.ts";
 
 // The fixtures in fixtures/chain are one conversation of three stints: it
 // began in Claude Code, switched to Codex, and then to Pi. Each later
@@ -79,13 +91,12 @@ function offsetOf(name: string, text: string): number {
   return bytes.lastIndexOf(10, bytes.indexOf(text)) + 1;
 }
 
-const part = (start: number, end: number, at: number, gone = false) =>
+const part = (start: number, end: number, at: number) =>
   ({
     conversation: { agent: "x", kind: "id", value: "v" },
     start,
     end,
     at,
-    gone,
   }) satisfies OwnPart;
 
 test("the page's offsets map to a stint's and back, over own parts of fixed sizes", () => {
@@ -106,9 +117,9 @@ test("the page's offsets map to a stint's and back, over own parts of fixed size
   expect(toPage(parts, 1, 39)).toBeNull();
   expect(toPage(parts, 1, 91)).toBeNull();
   expect(toPage(parts, 3, 0)).toBeNull();
-  // A gone stint holds no offset.
-  const gone = [part(0, 100, 0), part(0, 0, 100, true), part(10, 30, 100)];
-  expect(toStint(gone, 100)).toEqual({ stint: 2, at: 10 });
+  // An empty stint holds no offset.
+  const empty = [part(0, 100, 0), part(0, 0, 100), part(10, 30, 100)];
+  expect(toStint(empty, 100)).toEqual({ stint: 2, at: 10 });
 });
 
 test("a chain of three stints in mixed formats, here and over SSH", async () => {
@@ -120,19 +131,9 @@ test("a chain of three stints in mixed formats, here and over SSH", async () => 
   const piStart = offsetOf("pi.jsonl", M3);
   const piEnd = (await stat(ref.value)).size;
   const expected = [
-    { start: 0, end: claudeEnd, at: 0, gone: false },
-    {
-      start: codexStart,
-      end: codexEnd,
-      at: claudeEnd,
-      gone: false,
-    },
-    {
-      start: piStart,
-      end: piEnd,
-      at: claudeEnd + codexEnd - codexStart,
-      gone: false,
-    },
+    { start: 0, end: claudeEnd, at: 0 },
+    { start: codexStart, end: codexEnd, at: claudeEnd },
+    { start: piStart, end: piEnd, at: claudeEnd + codexEnd - codexStart },
   ];
   for (const ssh of [null, ["env", `HOME=${home}`]]) {
     expect(await readChain(ref, ssh)).toMatchObject(expected);
@@ -164,20 +165,15 @@ test("an earlier stint whose transcript is gone keeps its recorded range, and th
   const before = await readChain(ref, null);
   await rm(path("codex.jsonl"));
   const parts = await readChain(ref, null);
-  expect(parts.map((p) => p.at)).toEqual(before.map((p) => p.at));
+  expect(parts).toEqual(before);
   expect(parts[1]).toMatchObject({
     start: ref.earlier?.[1]?.start,
     end: ref.earlier?.[1]?.end,
-    gone: true,
   });
   expect(toStint(parts, parts[1]?.at ?? -1)?.stint).toBe(1);
   // The newest stint's own part is empty without its transcript.
   await rm(ref.value);
-  expect((await readChain(ref, null))[2]).toMatchObject({
-    start: 0,
-    end: 0,
-    gone: true,
-  });
+  expect((await readChain(ref, null))[2]).toMatchObject({ start: 0, end: 0 });
 });
 
 /** The active entries' kinds and texts, per stint, to compare at a glance. */
@@ -688,4 +684,410 @@ test("Codex's kept copies find the newest prompt of their text, also with an ima
       e.kind === "prompt" ? `${e.id} ${e.text}` : e.kind,
     ),
   ).toEqual(["divider", "t2 Go on.", "t3 Look at this."]);
+});
+
+/** An entry at a glance, for the page's reads. */
+const brief = (e: Entry) =>
+  e.kind === "prompt" || e.kind === "reply"
+    ? `${e.kind}: ${e.text}`
+    : e.kind === "divider"
+      ? `divider: ${e.label}`
+      : e.kind === "call"
+        ? `call: ${e.tool}`
+        : e.kind;
+
+/** Every page of the chain, from the newest back to the first, oldest entry first. */
+async function allPages(agent: Agent, ssh: Ssh = null) {
+  const pages: Page[] = [];
+  let page = await chainPage(agent, ssh, null);
+  while (page) {
+    pages.unshift(page);
+    if (page.before === null) break;
+    page = await chainPage(agent, ssh, page.before);
+  }
+  expect(pages[0]?.before ?? null).toBeNull();
+  // An older page ends with the newer page's first line again, inside one
+  // stint, and the page keeps an entry once by its place, as here.
+  const seen = new Set<string>();
+  const entries = pages
+    .toReversed()
+    .flatMap((p) => p.entries.toReversed())
+    .filter((e) => !seen.has(`${e.at} ${e.n}`) && !!seen.add(`${e.at} ${e.n}`))
+    .reverse();
+  return { pages, entries };
+}
+
+/** Each entry once: no two share their place, and the places grow. */
+function expectOnceInOrder(entries: Entry[]) {
+  const keys = entries.map((e) => [e.at, e.n] as const);
+  for (const [i, [at, n]] of keys.entries()) {
+    const [lastAt = -1, lastN = -1] = keys[i - 1] ?? [];
+    expect(at > lastAt || (at === lastAt && n > lastN)).toBe(true);
+  }
+}
+
+test("the pages of a chain of three stints give each own entry once, in order, and nothing of an imported part", async () => {
+  const { ref, path } = await chainFixture("pages");
+  // A resume of the Codex thread appended a reply after the stint's end.
+  await appendFile(
+    path("codex.jsonl"),
+    `${JSON.stringify({ timestamp: "2026-11-25T11:00:00.000Z", ordinal: 11, type: "event_msg", payload: { type: "item_completed", turn_id: "t9", item: { type: "AgentMessage", id: "i9", content: [{ type: "text", text: "After the switch." }], phase: "final_answer" } } })}\n`,
+  );
+  const earlier = (ref.earlier ?? []).map((s, i) => ({
+    ...s,
+    model: ["claude-opus-5-5", "gpt-6.2-sol"][i] ?? null,
+  }));
+  const agent = {
+    conversation: { ...ref, earlier },
+    runner: { model: "openrouter/xiaomi/mimo" },
+  };
+  for (const ssh of [null, ["env", `HOME=${home}`]]) {
+    const { pages, entries } = await allPages(agent, ssh);
+    const parts = await readChain(agent.conversation, ssh);
+    // Each page names the stints, with the record's model for the newest.
+    for (const page of pages)
+      expect(page.stints).toEqual([
+        { at: 0, harness: "claude", model: "claude-opus-5-5" },
+        { at: parts[1]?.at ?? -1, harness: "codex", model: "gpt-6.2-sol" },
+        {
+          at: parts[2]?.at ?? -1,
+          harness: "pi",
+          model: "openrouter/xiaomi/mimo",
+        },
+      ]);
+    // One page per stint, the newest last.
+    expect(pages.map((p) => p.before)).toEqual([
+      null,
+      parts[1]?.at ?? -1,
+      parts[2]?.at ?? -1,
+    ]);
+    expect(pages.map((p) => p.entries.map(brief))).toEqual([
+      [
+        "prompt: Find the flaky test.",
+        "reply: I will run the tests.",
+        "call: Bash",
+        "result",
+        "thinking",
+        "reply: The retry test fails.",
+        "prompt: Delete the test.",
+        "reply: Deleted.",
+        "rewind",
+        "prompt: Keep the test. Here is the screenshot.",
+        "reply: Got the screenshot.",
+      ],
+      [
+        "divider: Switched from Claude Code · claude-opus-5-5 to Codex · gpt-6.2-sol",
+        "prompt: Now fix it.",
+        "call: shell",
+        "result",
+        "reply: Fixed the retry delay.",
+        "divider: Compacted",
+        "prompt: Add a changelog line.",
+        "reply: Added.",
+        "divider: Interrupted",
+      ],
+      [
+        "divider: Switched from Codex · gpt-6.2-sol to Pi · openrouter/xiaomi/mimo",
+        "prompt: Is the changelog right?",
+        "call: read",
+        "result",
+        "reply: Yes, it names the fix.",
+      ],
+    ]);
+    expectOnceInOrder(entries);
+    // Each entry lies in its own stint's part of the page's transcript.
+    for (const [i, page] of pages.entries())
+      for (const e of page.entries) expect(toStint(parts, e.at)?.stint).toBe(i);
+    // The newest page ends where following starts: at the newest stint's end.
+    expect(pages[2]?.end).toBe(
+      (parts[2]?.at ?? 0) + (parts[2]?.end ?? 0) - (parts[2]?.start ?? 0),
+    );
+    // A single line reads by the page's offset, in every stint.
+    for (const e of entries.filter((e) => e.kind !== "rewind")) {
+      const line = await chainLine(agent, ssh, e.at);
+      expect(line?.find((l) => l.n === e.n)).toMatchObject({
+        kind: e.kind,
+        at: e.at,
+      });
+    }
+  }
+  // The Claude stint's rewind keeps its offsets: it is the first stint.
+  const rewind = (await allPages(agent)).entries.find(
+    (e) => e.kind === "rewind",
+  );
+  expect(rewind).toMatchObject({
+    after: offsetOf("claude.jsonl", '"uuid":"c4"'),
+  });
+  // An offset of an imported part, or past the chain, names no line.
+  const parts = await readChain(agent.conversation, null);
+  expect(await chainLine(agent, null, (parts[2]?.end ?? 0) + 1000)).toBeNull();
+});
+
+test("a stint of many pages pages back into the stint before, through each one's own part", async () => {
+  const dir = join(home, "many");
+  await mkdir(dir);
+  const line = (
+    uuid: string,
+    parent: string | null,
+    text: string,
+    meta = false,
+  ) =>
+    JSON.stringify({
+      type: "user",
+      uuid,
+      parentUuid: parent,
+      isSidechain: false,
+      ...(meta && { isMeta: true }),
+      sessionId: "5d9e3c1a-0000-4000-8000-00000000c1a0",
+      timestamp: "2026-11-25T10:00:00.000Z",
+      message: { role: "user", content: text },
+    });
+  const prompts = (prefix: string, count: number, parent: string | null) =>
+    Array.from({ length: count }, (_, i) =>
+      line(
+        `${prefix}${i}`,
+        i === 0 ? parent : `${prefix}${i - 1}`,
+        // 1 MB, a page's first window, holds about 50 of them.
+        `${prefix} ${i} ${"x".repeat(20_000)}`,
+      ),
+    );
+  const first = join(dir, "first.jsonl");
+  const second = join(dir, "second.jsonl");
+  await writeFile(first, `${prompts("a", 250, null).join("\n")}\n`);
+  const firstEnd = (await stat(first)).size;
+  // A later resume of the first stint's conversation wrote on after its end.
+  await appendFile(first, `${prompts("late", 3, "a249").join("\n")}\n`);
+  const marker = markerText(
+    M2,
+    { harness: "pi", model: null },
+    { harness: "claude", model: null },
+  );
+  await writeFile(
+    second,
+    `${[
+      ...prompts("imported", 3, null),
+      line("m", "imported2", marker, true),
+      ...prompts("b", 250, "m"),
+    ].join("\n")}\n`,
+  );
+  const conversation = (value: string) => ({
+    agent: "claude",
+    kind: "path",
+    value,
+  });
+  const agent: Agent = {
+    conversation: {
+      ...conversation(second),
+      marker: M2,
+      earlier: [
+        {
+          conversation: conversation(first),
+          marker: null,
+          start: 0,
+          end: firstEnd,
+          profile: "p",
+          model: null,
+          switchedAt: 0,
+        },
+      ],
+    },
+  };
+  const { pages, entries } = await allPages(agent);
+  // Each stint takes two pages.
+  expect(pages.length).toBe(4);
+  expectOnceInOrder(entries);
+  expect(entries.map((e) => brief(e).split(" ").slice(0, 3).join(" "))).toEqual(
+    [
+      ...Array.from({ length: 250 }, (_, i) => `prompt: a ${i}`),
+      "divider: Switched from",
+      ...Array.from({ length: 250 }, (_, i) => `prompt: b ${i}`),
+    ],
+  );
+});
+
+test("an earlier stint whose transcript is gone reads as one divider, and the stints around it as usual", async () => {
+  const { ref, path } = await chainFixture("gone-pages");
+  const earlier = (ref.earlier ?? []).map((s, i) => ({
+    ...s,
+    model: ["claude-opus-5-5", "gpt-6.2-sol"][i] ?? null,
+  }));
+  const agent = { conversation: { ...ref, earlier } };
+  const before = await allPages(agent);
+  await rm(path("codex.jsonl"));
+  const { pages, entries } = await allPages(agent);
+  expect(pages[1]?.entries).toEqual([
+    {
+      kind: "divider",
+      label: "Codex · gpt-6.2-sol: the transcript is deleted",
+      text: "",
+      time: null,
+      at: before.pages[1]?.entries[0]?.at ?? -1,
+      n: 0,
+    },
+  ]);
+  // The other stints keep their entries and their offsets.
+  expect([pages[0], pages[2]]).toEqual([before.pages[0], before.pages[2]]);
+  expectOnceInOrder(entries);
+  // A cursor that an earlier page gave inside the gone stint gets it too.
+  const inside = before.pages[1]?.entries[3]?.at ?? -1;
+  expect(await chainPage(agent, null, inside)).toEqual(pages[1] ?? null);
+  // A line of the gone stint names nothing.
+  expect(
+    await chainLine(agent, null, pages[1]?.entries[0]?.at ?? -1),
+  ).toBeNull();
+  // Without the newest stint's transcript, the chain reads as no transcript.
+  await rm(ref.value);
+  expect(await chainPage(agent, null, null)).toBeNull();
+});
+
+test("after an empty first stint, the next stint's page is the first", async () => {
+  const { ref } = await chainFixture("empty-first");
+  const [claude, codex] = ref.earlier ?? [];
+  if (!claude || !codex) throw new Error("the fixture has two earlier stints");
+  const agent = {
+    conversation: { ...ref, earlier: [{ ...claude, end: 0 }, codex] },
+  };
+  const { pages } = await allPages(agent);
+  expect(pages.map((p) => p.entries[0] && brief(p.entries[0]))).toEqual([
+    "divider: Switched from Claude Code · claude-opus-5-5 to Codex · gpt-6.2-sol",
+    "divider: Switched from Codex · gpt-6.2-sol to Pi · openrouter/xiaomi/mimo",
+  ]);
+});
+
+test("an earlier stint that cannot be read fails its own page and the switch, and no other read", async () => {
+  const { ref, path } = await chainFixture("unreadable");
+  // A rollout whose header is cut: the chain's lookup refuses it.
+  await writeFile(path("codex.jsonl"), '{"timestamp":\n');
+  const agent = { conversation: ref };
+  const newest = await chainPage(agent, null, null);
+  expect(newest?.entries.map(brief)[0]).toStartWith("divider: Switched from");
+  const parts = await readChain(ref, null);
+  await expect(chainPage(agent, null, parts[2]?.at ?? -1)).rejects.toThrow(
+    "header is not complete",
+  );
+  expect(await chainPage(agent, null, parts[1]?.at ?? -1)).toMatchObject({
+    before: null,
+  });
+  await expect(activeEntries(ref, null, null)).rejects.toThrow(
+    "header is not complete",
+  );
+  // A plain read of the newest stint, as for Rewind and Edit, reads no earlier stint.
+  expect(await newestOffset(agent, null, parts[2]?.at ?? -1)).toEqual({
+    at: parts[2]?.start ?? -1,
+  });
+});
+
+test("a newest stint without its marker reads whole", async () => {
+  const { ref } = await chainFixture("no-marker");
+  const { marker: _, ...newest } = ref;
+  const agent = { conversation: newest };
+  const { pages } = await allPages(agent);
+  expect(pages.at(-1)?.entries.map(brief)).toEqual([
+    "prompt: Add a changelog line.",
+    "reply: Added.",
+    "divider: Switched from Codex · gpt-6.2-sol to Pi · openrouter/xiaomi/mimo",
+    "prompt: Is the changelog right?",
+    "call: read",
+    "result",
+    "reply: Yes, it names the fix.",
+  ]);
+});
+
+test("the live follower reads the newest stint with the page's offsets", async () => {
+  const { ref } = await chainFixture("follow");
+  const agent = { conversation: ref };
+  const page = await chainPage(agent, null, null);
+  const parts = await readChain(ref, null);
+  const newest = parts[2] as OwnPart;
+  const got: { entries: Entry[]; end: number }[] = [];
+  const follower = chainFollow(agent, null, page?.end ?? -1, (entries, end) =>
+    got.push({ entries, end }),
+  );
+  const added = JSON.stringify({
+    id: "p8",
+    parentId: "p7",
+    timestamp: "2026-11-25T10:38:00.000Z",
+    type: "message",
+    message: {
+      role: "user",
+      content: [{ type: "text", text: "Thanks." }],
+      timestamp: 8,
+    },
+  });
+  // The follower starts its tail after a read of the chain.
+  await Bun.sleep(300);
+  await appendFile(ref.value, `${added}\n`);
+  for (let i = 0; i < 50 && !got.length; i++) await Bun.sleep(50);
+  follower.stop();
+  expect(got.map((g) => g.entries.map(brief))).toEqual([["prompt: Thanks."]]);
+  expect(got[0]?.entries[0]?.at).toBe(page?.end);
+  expect(got[0]?.end).toBe(
+    newest.at + newest.end - newest.start + Buffer.byteLength(added) + 1,
+  );
+  expect((await follower.ended).reason).toBe("stopped");
+  // A cursor in an earlier stint can never follow: the page starts over.
+  const old = chainFollow(agent, null, 0, () => {});
+  expect(await old.ended).toMatchObject({ fresh: true });
+});
+
+test("a Pi rewind back into the imported part folds the stint's own entries before it, and no earlier stint's", async () => {
+  const { ref } = await chainFixture("pi-rewind");
+  // A branch from the imported reply: Pi left the marker behind.
+  await appendFile(
+    ref.value,
+    `${JSON.stringify({ id: "p8", parentId: "p2", timestamp: "2026-11-25T10:38:00.000Z", type: "message", message: { role: "user", content: [{ type: "text", text: "Start over." }], timestamp: 8 } })}\n`,
+  );
+  const agent = { conversation: ref };
+  const { pages, entries } = await allPages(agent);
+  const parts = await readChain(ref, null);
+  const rewind = entries.findLast((e) => e.kind === "rewind");
+  expect(rewind).toMatchObject({ after: (parts[2]?.at ?? 0) - 1 });
+  const ranges = rewindRanges(entries);
+  const kept = entries.filter(
+    (e) => !ranges.some((r) => r.after < e.at && e.at < r.at),
+  );
+  // Only the Claude stint's own rewind folds an entry of the earlier stints.
+  const own = (stint: Page | undefined) =>
+    (stint?.entries ?? []).filter(
+      (e) =>
+        e.kind !== "rewind" &&
+        !ranges.some(
+          (r) => r.after < e.at && e.at < r.at && r.at <= (stint?.end ?? 0),
+        ),
+    );
+  const startOver = kept.filter((e) => brief(e) === "prompt: Start over.");
+  expect(kept.filter((e): boolean => e.kind !== "rewind")).toEqual([
+    ...own(pages[0]),
+    ...own(pages[1]),
+    ...startOver,
+  ]);
+  expect(startOver).toHaveLength(1);
+  expect(own(pages[0]).length).toBe((pages[0]?.entries.length ?? 0) - 3);
+  expect(own(pages[1])).toEqual(pages[1]?.entries ?? []);
+});
+
+test("Rewind and Edit find the newest stint's offset, and name the stint of an earlier entry", async () => {
+  const { ref } = await chainFixture("offsets");
+  const earlier = (ref.earlier ?? []).map((s, i) => ({
+    ...s,
+    model: ["claude-opus-5-5", "gpt-6.2-sol"][i] ?? null,
+  }));
+  const agent = { conversation: { ...ref, earlier } };
+  const parts = await readChain(agent.conversation, null);
+  const newest = parts[2] as OwnPart;
+  expect(await newestOffset(agent, null, 0)).toEqual({
+    ranIn: "Claude Code · claude-opus-5-5",
+  });
+  expect(await newestOffset(agent, null, parts[1]?.at ?? -1)).toEqual({
+    ranIn: "Codex · gpt-6.2-sol",
+  });
+  expect(await newestOffset(agent, null, newest.at + 10)).toEqual({
+    at: newest.start + 10,
+  });
+  expect(await newestOffset(agent, null, newest.at + 10_000)).toBeNull();
+  // A conversation without a chain keeps its offsets, without a read.
+  const plain = {
+    conversation: { agent: "pi", kind: "path", value: "/gone.jsonl" },
+  };
+  expect(await newestOffset(plain, null, 42)).toEqual({ at: 42 });
 });

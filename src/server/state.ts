@@ -68,6 +68,15 @@ export interface Cleanup {
   error: string | null;
 }
 
+/**
+ * A harness switch that waits for the agent's own compaction, to the
+ * profile that it names, or that failed after it with `error` (harness.ts).
+ */
+export interface PendingSwitch {
+  profile: string;
+  error: string | null;
+}
+
 /** A status that Robert sets by hand. The agent's next summary replaces it. */
 export type ManualStatus = AgentSummary["status"];
 
@@ -155,6 +164,8 @@ export interface AgentView {
   tasks: Tasks | null;
   /** A pending close-and-cleanup. */
   cleanup: Cleanup | null;
+  /** A harness switch that waits for the agent's compaction, or failed after it. */
+  harnessSwitch: PendingSwitch | null;
   /** Why the row offers Restart: the agent's runner is too old, or did not answer. */
   restart: string | null;
   /** The agent did something after its summary ran. */
@@ -313,6 +324,8 @@ export class Store {
   private readonly windows = new Map<string, number>();
   /** Pending close-and-cleanups, by summary key. cleanup.ts keeps them. */
   private readonly cleanups = new Map<string, Cleanup>();
+  /** Harness switches after a compaction, by summary key. harness.ts keeps them. */
+  private readonly switches = new Map<string, PendingSwitch>();
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
@@ -704,6 +717,12 @@ export class Store {
     this.rebuild(key);
   }
 
+  setSwitch(key: string, pending: PendingSwitch | null): void {
+    if (pending) this.switches.set(key, pending);
+    else this.switches.delete(key);
+    this.rebuild(key);
+  }
+
   setError(key: string, error: string): void {
     this.errors.set(key, error);
     this.rebuild(key);
@@ -1004,6 +1023,7 @@ export class Store {
       ...runnerUse(record, record.runner, this.models.get(key)),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
+      harnessSwitch: this.switches.get(key) ?? null,
       restart: this.restartOffer(key, record),
       outdated: isOutdated(summary, lastActivity, record.seq),
       progress: this.progress.get(key) ?? null,

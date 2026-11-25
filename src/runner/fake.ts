@@ -2,11 +2,15 @@
 // the fake's lines into the adapter's events, as the real adapters turn their
 // harness's protocol, and makes a question of each kind of request.
 
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { claudeLines } from "../conversation/claude-writer.ts";
 import type { Question } from "../conversation/question.ts";
 import type {
   Adapter,
   AdapterOptions,
   HarnessRequest,
+  History,
   Prompt,
 } from "./adapter.ts";
 import { type FormQuestions, formQuestions, type McpForm } from "./mcp-form.ts";
@@ -22,7 +26,9 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   const own =
     from && "conversation" in from
       ? [from.fork ? "--fork" : "--conversation", from.conversation.value]
-      : [];
+      : from
+        ? await writeHistory(from.history, options)
+        : [];
   const fixed = [options.command, ...options.args];
   const child = options.spawn({
     argv: [...fixed, ...own],
@@ -37,12 +43,14 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   /** The message that the fake writes now, whose start this logic saw. */
   let writing: string | null = null;
   let stated = () => {};
+  let ready = () => {};
+  let rewound = () => {};
 
   function onLine(line: Record<string, unknown>, at: number) {
     const id = String(line.id);
     switch (line.type) {
-      case "ready":
-        onEvent({
+      case "conversation":
+        return onEvent({
           type: "conversation",
           // The fake writes no transcript, but a check can name one.
           conversation: {
@@ -54,8 +62,13 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
             configDir: String(line.configDir),
           },
         });
+      case "ready":
+        onLine({ ...line, type: "conversation" }, at);
         onEvent({ type: "activity", activity: "idle" });
+        ready();
         return;
+      case "rewound":
+        return rewound();
       case "working":
         return onEvent({ type: "activity", activity: "working" });
       case "turn-end":
@@ -144,6 +157,11 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   void (async () => {
     for await (const line of child.stderr) log(`fake: ${line}`);
   })();
+  /** Waits for `done`, or throws when the fake ends first. */
+  const until = async (done: Promise<void>, what: string) => {
+    const ended = await Promise.race([done.then(() => null), child.exited]);
+    if (ended) throw new Error(`the fake ended before ${what}`);
+  };
   if (attach) {
     const state = new Promise<void>((resolve) => {
       stated = resolve;
@@ -151,6 +169,14 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     await write({ type: "state" });
     // A fake that ended while no logic ran says nothing.
     await Promise.race([state, child.exited]);
+  } else {
+    // As the real adapters, it names its conversation before it returns.
+    await until(
+      new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+      "it was ready",
+    );
   }
 
   // Each harness takes some image types only. The fake takes PNG, so that a
@@ -172,7 +198,11 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     rewind: async (promptId, files) => {
       // As Codex and Pi, the fake keeps no files to restore.
       if (files) throw new Error("the fake harness restores no files");
+      const done = new Promise<void>((resolve) => {
+        rewound = resolve;
+      });
       await write({ type: "rewind", prompt: promptId });
+      await until(done, "the rewind");
     },
     // The answer names the question and how many came before it.
     side: async (question, history) =>
@@ -185,6 +215,38 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
       clearTimeout(timer);
     },
   };
+}
+
+/**
+ * Writes a history as a Claude Code transcript when the profile's arguments
+ * name the format claude and a config folder, as a check names a transcript
+ * for the fake, so that the page can read a switched fake agent. Returns
+ * the fake's arguments for that conversation, or none for a new one.
+ */
+async function writeHistory(
+  history: History,
+  { args, cwd }: AdapterOptions,
+): Promise<string[]> {
+  const flag = (name: string) => args[args.indexOf(name) + 1];
+  const configDir = args.includes("--config-dir") && flag("--config-dir");
+  if (!args.includes("--agent") || flag("--agent") !== "claude" || !configDir)
+    return [];
+  const sessionId = crypto.randomUUID();
+  // Claude Code's project folder: the folder with a dash for each other character.
+  const folder = join(configDir, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+  await mkdir(folder, { recursive: true });
+  const lines = claudeLines({
+    items: history.items,
+    marker: history.marker.text,
+    sessionId,
+    cwd,
+    time: new Date().toISOString(),
+  });
+  await writeFile(
+    join(folder, `${sessionId}.jsonl`),
+    lines.map((line) => `${line}\n`).join(""),
+  );
+  return ["--conversation", sessionId];
 }
 
 const option = (label: string) => ({ label, description: "", preview: "" });

@@ -45,6 +45,12 @@ export interface AdapterOptions {
    * to start a new one from at a harness switch, or null for a new
    * conversation. The adapter names a new one, when its harness lets it,
    * so that the record names it before the first prompt.
+   *
+   * A start from a history names its conversation before it returns, and
+   * only once the harness holds the history: the runner then writes the
+   * switch into the record and answers it. Each start of a switch, also
+   * the one back on the old conversation, rejects when its process ends
+   * before the start is done, since the runner drops the exit meanwhile.
    */
   from:
     | { conversation: Conversation; fork: boolean }
@@ -67,16 +73,6 @@ export interface AdapterOptions {
 export interface History {
   items: readonly Received[];
   marker: { id: string; text: string };
-}
-
-/**
- * The conversation that a start continues or forks, or null for a new one,
- * for an adapter that takes no history yet.
- */
-export function noHistory(from: AdapterOptions["from"], harness: string) {
-  if (from && "history" in from)
-    throw new Error(`${harness} takes no history yet`);
-  return from;
 }
 
 export interface Attach {

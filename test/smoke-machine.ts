@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
 import { killUnit } from "../src/runner/units.ts";
@@ -240,6 +241,44 @@ test("fake agents run as units, and the watch follows them", async () => {
     agentLine("a1", (a) => a.turns === 2),
     after.at,
   );
+
+  // A harness switch between two fake profiles, which the watch follows.
+  const conversation = crypto.randomUUID();
+  await claudeTranscript(root, "fake-a", conversation);
+  const profile = (name: string) =>
+    JSON.stringify({ harness: "fake", ...claudeFake(root, name) });
+  started.push("a3");
+  await json(
+    [
+      "agent",
+      "start",
+      "--id",
+      "a3",
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      "w1",
+      "--continue",
+      conversation,
+    ],
+    profile("fake-a"),
+  );
+  expect(
+    await json(["agent", "harness", "a3", "--profile", "-"], profile("fake-b")),
+  ).toEqual({ ok: true });
+  await until(
+    agentLine(
+      "a3",
+      (a) =>
+        a.activity === "idle" &&
+        a.profile.name === "fake-b" &&
+        a.conversation?.earlier?.[0]?.conversation.value === conversation,
+    ),
+    after.at,
+  );
+  await ama(["agent", "close", "a3"]);
 
   // Close, forget, and the watch ends with its input.
   await ama(["agent", "close", "a1"]);

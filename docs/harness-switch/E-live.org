@@ -1,0 +1,168 @@
+#+TITLE: Harness switch: the live check with real harnesses
+#+DATE: [2026-11-25 Wed]
+
+H2.3 of =HARNESS-SWITCH.org=. Each check ran once on storm, on 2026-11-25, with the app's own code. It sent the runner's request ~harness~ through ~ama agent harness~, so the adapters' starts from a history and the writers ran as in use. The harnesses were the versions that =flake.lock= pins: Claude Code 2.1.331, Codex 0.171.0, and Pi 1.6.0. Claude Code ran Haiku at the effort ~low~, Codex ~gpt-6-luna~ at ~low~, and Pi its default, GLM 5.3 Flash through OpenRouter, or Haiku 5.5 through OpenRouter where the check needed an image. I made up all text in the conversations.
+
+Every point held. The step changed one detail of the Claude Code writer, which the runs showed but which broke nothing: a tool result of an image alone said "(Read completed with no output)" next to the image. Now it holds the image alone.
+
+* How it ran
+
+- The script is =E-live/live-switch.ts.txt=. It ran as =test/live-switch-explore.ts=, with ~bun test~ and one ~-t~ per check, and follows =test/live-harnesses.ts=: each harness runs through a copy of Robert's wrapper with the pinned binary in its exec line, as a systemd user unit, in a session, a state folder, a runtime folder, and a config folder of its own per harness, all under ~$XDG_RUNTIME_DIR~.
+- The scratch =config.yaml= named the profiles that a switch took: ~claude~ with ~bypassPermissions~, ~codex~ with ~auto~, ~pi~ without a mode, and three that cannot start: ~broken~, whose command does not exist, and ~dies-codex~ and ~dies-pi~, whose command is =false=.
+- An agent started with its profile on stdin, as =test/live-harnesses.ts= does. Such a profile names no mode, so the harness keeps its own. A first run of chain 1 switched onto Codex with a profile on stdin: Codex kept its read-only sandbox, and its model said that it could not create the file. All later switches named a profile of =config.yaml=.
+- Each check is a source stint and one or more switches. After a switch, the next model got questions whose answers only the stints before the switch held: a made-up codeword, the number that a ~cat fact.txt~ printed, and the color of a green 64×64 PNG that the model had opened with its file tool. A check passes only when the model names them. In the chains, the source model said the number and the color in its own replies too, so the check "blind" of point 3 asks for a color and a number that only the tool results hold.
+- =E-live/results.jsonl= holds each step's answer, one JSON line each. The =written-*.jsonl= files hold the imported part of each stint after a switch, as the writers wrote it. =E-live/usage.tsv= holds each stint's tokens.
+
+* 1. The switch onto Codex
+
+The Codex adapter waits until the rollout that ~thread/start~ names holds the marker's ID, for up to 10 s. Codex's binary says that a thread "is not materialized yet" before its first user message, so Codex might write no rollout before the first turn.
+
+A Pi agent got one prompt with the codeword "fennimore". Then it switched onto Codex and back onto Pi four times, and onto Codex a fifth time, without a turn between. Each switch answered ~ok~. A whole switch onto Codex took 142 to 225 ms, the stop of Pi included. Then Codex's model answered "fennimore".
+
+With the two switches onto Codex in chains 1 and 3, seven switches onto Codex found the marker in the rollout at once, and the check "blind" and each run of ~just live-harnesses~ added more that answered ~ok~. In each rollout, the injected items come after Codex's own first context and before the first turn, as in H0.3 (=written-chain1-1-codex.jsonl=). So Codex writes the rollout at ~thread/inject_items~, before any user message.
+
+* 2. Each harness onto each other
+
+Three chains of two switches cover the six pairs:
+
+| Chain | Stints                       | Pairs                        |
+|-------+------------------------------+------------------------------|
+| 1     | Claude Code, Codex, Claude Code | Claude Code onto Codex, Codex onto Claude Code |
+| 2     | Codex, Pi, Claude Code       | Codex onto Pi, Pi onto Claude Code |
+| 3     | Claude Code, Pi, Codex       | Claude Code onto Pi, Pi onto Codex |
+
+The first stint got three prompts: the first codeword, "First write one short sentence that says what you will do. Then run the shell command ~cat fact.txt~ …", and, in Claude Code, the image. After each switch but the last of chain 2, which ran the Restart and the rewind of point 6 in place of the command, the next model:
+
+1. named the codewords, the number, and the color, without a tool,
+2. ran ~touch ran-<harness>-<n>.txt~ with its own shell tool, and the file was there,
+3. got a second codeword, after the first switch,
+4. named the codewords again after ~ama agent close~ and ~ama agent resume~. The next model's own turns held them by then too, so this step shows that the agent resumed, not that the resume kept the imported part. Point 6 and ~just live-harnesses~ show that.
+
+Every step passed. The answers right after each switch:
+
+| Pair                     | Answer                                                              |
+|--------------------------+---------------------------------------------------------------------|
+| Claude Code onto Codex   | "brambleton, 4817, green"                                           |
+| Codex onto Claude Code   | "brambleton, quindaro, 4817, green"                                 |
+| Codex onto Pi            | "Codeword: zephyrine; number in fact.txt: 6203."                    |
+| Pi onto Claude Code      | "Codewords: zephyrine, tolvaney; fact.txt number: 6203; …" (after a Restart, point 6) |
+| Claude Code onto Pi      | "Codeword: marrowind; number in fact.txt: 9154; swatch.png color: green." |
+| Pi onto Codex            | "marrowind, cobblequay; 9154; green"                                |
+
+Each model called only its own tools: Claude Code's ~Bash~, Codex's command tool, which the parser names ~shell~ in the history that it hands on, and Pi's ~bash~. The record named the next harness, profile, model, and mode after each switch, and its ~earlier~ listed the stints.
+
+* 3. An image of a tool result
+
+In chains 1 and 3, Claude Code opened =swatch.png= with ~Read~, so the image sat in a ~tool_result~. It crossed without an error onto Codex, inside a ~function_call_output~ as a list of ~input_text~ and ~input_image~ items, onto Pi in a ~toolResult~, and onto Claude Code in a ~tool_result~. The preview counted it as ~imagesKept: 1~ at each switch. Each next model answered "green", but the source model had said "Green." in its own reply, so these answers do not show that the next model saw the image.
+
+The check "blind" shows it. Its source model opened a blue 64×64 PNG with its file tool and ran ~cat secret.txt~, which printed "The locker code is 3391.", and was told not to say what it saw. It replied "done". Then the agent switched once:
+
+| Source             | Next               | Answer                                                                    |
+|--------------------+--------------------+---------------------------------------------------------------------------|
+| Claude Code        | Codex              | "Blue; 3391"                                                              |
+| Claude Code        | Pi with Haiku      | "Swatch.png is a solid blue, and the locker code in secret.txt is 3391."  |
+| Pi with Haiku      | Claude Code        | "swatch.png is solid blue, and the locker code in secret.txt is 3391."    |
+
+So each harness took an image in a tool result, onto Codex inside a ~function_call_output~ (=written-blind-codex-1-codex.jsonl=), and each model named what only the tool results held, if it ran no tool as asked. The files stayed in the agent's folder, and the script did not check that the next model ran no tool. Each answer came 2.6 to 3.4 s after the switch's answer, the prompt included, which leaves little room for a tool call.
+
+* 4. The forms that no run loaded before
+
+- Two Claude Code lines of one role in a row :: chain 1 wrote a progress note and its call as two assistant lines, and Claude Code resumed them. The check "forms" started a Claude Code agent with ~--continue~ on a transcript that I wrote by hand: a prompt, a compaction that kept nothing, a summary, a prompt, two replies in a row, and a call with the ID ~call_Q7w2Lk9Xz3Rt5Vb8Nm1Pq4Sd~ in Codex's form. It switched onto Pi, and then onto Claude Code. Claude Code's written transcript held the summary and the prompt as two user lines in a row, and two replies and the call as three assistant lines in a row (=written-forms-2-claude.jsonl=). Claude's model answered "halcyrine and oxbrindle; the number in fact.txt was 5521." Every switch onto Claude Code also writes two user lines in a row: the marker and the first own prompt.
+- Pi :: Pi's written session held the summary and the prompt as two user messages in a row, the two replies as two assistant messages in a row, the second with the call, and the call ID in Codex's form (=written-forms-1-pi.jsonl=). GLM answered "halcyrine, oxbrindle; 5521". In chain 2, Pi also took Codex's own call IDs, such as ~exec-96c82436-…~.
+
+* 5. A switch after Claude's own compaction
+
+A Claude Code agent got the codeword "tessellane" and ran ~cat fact.txt~, which printed 7730. Then it got ~/compact~ as a prompt, and then the second codeword "corvidane". Then it switched onto Pi, and onto Claude Code.
+
+- Claude's compact boundary named a preserved segment of one line: the reply "The number in ~fact.txt~ is 7730." (=compact-source-chain.jsonl=).
+- Claude hung the first prompt after the compaction under the summary's chain: the summary, the lines of the ~/compact~ command, six ~attachment~ lines, and then the prompt. It did not hang it under the kept line, so the reader does not take it for a rewind.
+- The next model got the summary, the kept reply, the prompt, and its reply: the preview counted 1 prompt and 2 replies, and Pi's written session holds exactly those (=written-compact-1-pi.jsonl=).
+- Pi answered "tessellane and corvidane; the number in fact.txt was 7730." Claude Code after Pi answered the same.
+
+This was a manual ~/compact~. An automatic compaction was not checked.
+
+* 6. A Restart after a switch onto Claude Code, and a rewind
+
+In chain 2, right after the switch onto Claude Code and before any prompt, ~ama agent restart~ restarted the agent. That resume is a plain one, and Claude added its ~<synthetic>~ line "No response requested." after the marker.
+
+1. The next prompt asked for the words and gave a third codeword, "plumdrift". It hung off the ~<synthetic>~ line. The answer named the two codewords and 6203.
+2. A rewind to that prompt, as the runner's ~rewind~ with the prompt's ~uuid~, answered ~ok~.
+3. The next prompt hung off the marker's line, not the ~<synthetic>~ one. I read this by hand from the scratch transcript, which is gone now: the marker was ~a790d0e5~, the ~<synthetic>~ line ~d09e4434~ with the marker as its parent, the prompt with "plumdrift" ~844a2c3e~ with the ~<synthetic>~ line as its parent, and the prompt after the rewind ~13fe49c7~ with the marker as its parent.
+4. "List every codeword that I told you" got "zephyrine, tolvaney": the imported part stayed, and the rewound turn's "plumdrift" was gone. After a close and a resume, the same.
+
+* 7. There and back, and what each switch cost
+
+Chain 1 is Claude Code to Codex to Claude Code, and chain 2 is Codex to Pi to Claude Code. After each switch, the model named a word of each earlier stint: the codeword of the first stint and the codeword of the second (point 2).
+
+The cost of each stint's first request, from each harness's own count in its transcript: Claude Code's ~usage~ per message, Codex's ~token_count~ events, and Pi's ~usage~ per assistant message (=E-live/usage.tsv=). "New agent" is the first request of a stint that started without a history.
+
+| Harness     | First request, new agent | First request after a switch | Cached of that      |
+|-------------+--------------------------+------------------------------+---------------------|
+| Claude Code | 19,598 to 19,646         | 20,113 to 20,863             | 12,907 each         |
+| Codex       | 14,723                   | 14,937 to 16,537             | 8,448 each          |
+| Pi, GLM     | 5,965                    | 6,294 to 6,826               | 0                   |
+| Pi, Haiku   | 9,114                    | 9,635 to 9,738               | 1,190 each          |
+
+The histories held 350 to 2,849 characters and at most one image. So a switch adds about the received conversation to the first request. That request still reads a cached part: 12,907 tokens for Claude Code and 8,448 for Codex, most likely the harness's own prompt, which earlier requests of the run had put into the provider's cache. A new Codex agent's first request read the same 8,448. Pi's first request on GLM read no cached tokens.
+
+* 8. A switch that cannot work
+
+- At the end of chain 3, the Codex agent switched onto ~broken~. It answered ~failed~: "broken did not start: /nonexistent/claude is not in the PATH: …". The record named Codex again, and Codex's model answered "marrowind, cobblequay".
+- In the check "forms", the Claude Code agent switched onto ~dies-codex~ and ~dies-pi~. Each answered ~failed~: "dies-codex did not start: codex app-server exited with code 1", and "dies-pi did not start: pi did not start (exit code 1, signal null): pi has ended". Each took about 0.4 s. Then Claude's model answered "halcyrine, oxbrindle".
+
+* Other findings
+
+- A Codex script whose command made no item does not cross. In the first run of chain 1, Codex's read-only sandbox stopped ~touch~ before it ran, so the rollout held the ~exec~ script and its output, and no command item. The parser marks such a script as repeated, and the page hides it, so the switch left it out too. The next model got the progress note "I'll create ~ran-codex-1.txt~" and the reply "I couldn't create the file" as two replies in a row. This follows the design: the next model gets what the page shows.
+- Pi without a model at a switch warns in the runner's log: "Could not restore model codex/gpt-6-luna. Using openrouter/z-ai/glm-5.3-flash". Without ~--model~, the writer writes no ~model_change~, and Pi tries the last assistant message's model, which names the earlier stint's harness as its provider. Pi then takes its default, as the writer's comment expects.
+- Before H4.1, the Codex page showed the injected image output as a call ~exec~ with "1 image" before the marker's divider, by the parser's rule for a ~function_call_output~ with images. H4.1's chain reading starts the stint at its marker, so the page now shows the earlier stint's own call instead.
+- ~ama agent harness~ takes no ~--permission-mode~, and a profile on stdin names no mode. So a switch to a profile on stdin gets the next harness's own default, which for Codex in a scratch folder is read-only. A profile of =config.yaml= carries its mode.
+- Codex logs "Codex could not find bubblewrap on PATH" in each scratch run. Its ~auto~ mode still wrote the file.
+
+* What ~just live-harnesses~ checks now
+
+Each of its three agents ends with a switch onto the next harness and back: Claude Code onto Codex and back, Codex onto Pi and back, and Pi onto Claude Code and back. So the gate switches each harness onto each other once. Its first prompt now holds the made-up codeword "quillmere". After the switch, the next model must name it, read =switch-check.txt= with one of its own tools, as ~cat~ or a file tool, and name the made-up word that only that file holds, and after a close and a resume name the reply "pong" of the first stint, which it never wrote itself. After the switch back, the first harness's model names the codeword again. Each switch's profile has a config folder of its own, since the next harness's own agent runs meanwhile. The source conversations hold a side question, a shell command, a stop, and a close and a resume, and those of Claude Code and Codex a permission request. So each writer gets a tool call. The words show that the first prompt crossed, also across a resume: the prompt holds "pong" too. That replies and the results of tool calls cross, the longer checks above show. A run with the switch back took 37 s, and all three passed. It cost 423,815 input tokens, 295,662 of them cached, and 841 output tokens, by each harness's own count, without the side questions, which keep no transcript.
+
+* The cost of all runs
+
+From each harness's own count, over every stint of every check, the first run of chain 1 included (=E-live/usage.tsv=): 1,209,722 input tokens, 901,532 of them cached, and 2,784 output tokens. Not in these counts: Claude's request for the ~/compact~ summary, which ran over about 20,000 tokens, and five runs of ~just live-harnesses~ while I built it, the last on the tree with ~harness-switch~ merged in. A script read the last run's tokens from its scratch transcripts before they went: 423,815 input tokens, without the side questions. Nothing counted the four runs before it, which had one to three turns fewer per agent. If each took about as much as the last, the step cost about 3.2 million input tokens, most of them cached. The orchestrator's prompt allowed about three million.
+
+* The files
+
+=docs/harness-switch/E-live/= holds:
+
+| File                         | What                                                                                |
+|------------------------------+-------------------------------------------------------------------------------------|
+| =live-switch.ts.txt=         | The script of all checks                                                            |
+| =results.jsonl=              | Each step's answer, of point 1, chains 1 to 3, the compaction, "forms", and "blind" |
+| =usage.tsv=                  | Each stint's tokens, from the harness's own counts                                  |
+| =written-blind-codex-1-codex.jsonl= | The items injected in "blind": the image only in a ~function_call_output~    |
+| =written-chain1-1-codex.jsonl= | The items that the switch onto Codex injected in chain 1, with the image          |
+| =written-chain1-2-claude.jsonl= | The imported part of Claude Code's transcript after Codex in chain 1             |
+| =written-chain2-1-pi.jsonl=  | Pi's imported part after Codex, with Codex's call IDs                               |
+| =written-chain2-2-claude.jsonl= | Claude Code's imported part after Pi, before the Restart                        |
+| =written-chain3-1-pi.jsonl=  | Pi's imported part after Claude Code, with the image                                |
+| =written-chain3-2-codex.jsonl= | The items injected after Pi in chain 3                                            |
+| =written-compact-1-pi.jsonl= | What Pi got after Claude's compaction                                               |
+| =written-compact-2-claude.jsonl= | What Claude Code got after Pi                                                   |
+| =written-forms-1-pi.jsonl=   | Pi's imported part of the transcript written by hand                                |
+| =written-forms-2-claude.jsonl= | Claude Code's imported part of the same                                           |
+| =compact-source-chain.jsonl= | The lines of the compacted Claude Code transcript, with their ~uuid~ and ~parentUuid~ |
+
+- The files name the scratch folder as =/scratch=, and its form in Claude Code's and Pi's folder names as =-scratch=. The Codex files drop the image's data, and the others keep the small PNG whole. A PATH in an error message is cut to =<PATH>=.
+- The Codex files hold only the injected items, without Codex's own instructions. The Pi and Claude Code files end at the marker, before Pi's system message and Claude Code's own lines.
+- =compact-source-chain.jsonl= keeps no text of the ~attachment~ lines.
+
+* Not checked
+
+- Claude Code's automatic compaction before a switch, and a switch after a compaction of Codex or of Pi. Only a manual ~/compact~ of Claude Code ran.
+- A large history, near or over the next model's window, and the next harness's own compaction of an injected or written history after a switch.
+- Strong models and other efforts. Each harness ran one cheap model, two for Pi.
+- More than one image, and more than 20. An image from a Codex stint: Codex's ~view_image~ has no result entry (H1.2).
+- A Pi provider other than OpenRouter, and the Codex provider other than Robert's CLIProxyAPI.
+- A switch to a second profile of the same harness (D11), and ~plan~ across a switch (D7).
+- A fork, an edit's copy, a hand-off to a terminal, and a rewind in Codex or Pi, after a switch.
+- A runner that dies between the steps of a switch, and a repeat of the request under its ID, with a real harness. The unit tests of H2.2 cover them with the fake harness.
+- The tokens of the switches in ~just live-harnesses~ on their own.
+- Other machines: agent-1, tuxedo, and airy.
+- More than one run per point. Each finding rests on one sample, except the switches onto Codex.
+- After the switch back in ~just live-harnesses~, the model names the first stint's codeword, which the first harness's own stint holds. So the gate does not show that the second stint crossed at the switch back, and it runs no command and no resume after it. Asking for the file's word there would show it, but needs one more paid run of the gate to check, and the step's tokens were spent.

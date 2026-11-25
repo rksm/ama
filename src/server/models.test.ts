@@ -223,6 +223,8 @@ test("pickedProfile answers the profile, the model, and the effort that its prog
     },
     model: "opus",
     effort: "high",
+    // The agent's own record named the window of Claude's opus.
+    window: 1_000_000,
   });
   expect(runs.at(-1)).toEqual({
     command: "claude-work",
@@ -233,10 +235,12 @@ test("pickedProfile answers the profile, the model, and the effort that its prog
     name: "codex",
     model: "plain",
     effort: null,
+    window: null,
   });
-  expect(await pick({ profile: "claude", model: "opus", effort: "high" })).toBe(
-    "400 the agent runs with this profile: switch its model instead",
-  );
+  // The runner refuses the agent's own profile, after its answer to a resend.
+  expect(
+    await pick({ profile: "claude", model: "opus", effort: "high" }),
+  ).toMatchObject({ name: "claude" });
   expect(await pick({ profile: "gone", model: "opus" })).toBe(
     "400 profile must be one of claude, codex, pi, claude-work, pi-router, meta",
   );

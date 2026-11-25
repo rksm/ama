@@ -699,6 +699,14 @@ kbd {
   color: var(--dim);
   border-bottom: 1px solid var(--rule);
 }
+/* The heading of a section of a menu, such as the model switch's other profiles. */
+.menu-section {
+  margin: 4px 0 0;
+  padding: 6px 2ch 2px;
+  font-size: 13px;
+  color: var(--dim);
+  border-top: 1px solid var(--rule);
+}
 .menu-item {
   display: flex;
   align-items: baseline;
@@ -728,7 +736,7 @@ kbd {
 .menu-item .label {
   flex: 1;
 }
-/* The first item of a part of a menu, such as the View part of the conversation page's name menu. */
+/* The first item of a part of a menu, such as the status menu's cancel of a harness switch. */
 .menu-item.part {
   margin-top: 4px;
   border-top: 1px solid var(--rule);
@@ -1641,6 +1649,34 @@ a.work:focus-visible {
   color: var(--bg);
   background: var(--blocked);
   border-color: var(--blocked);
+}
+
+/* The choice of a confirmation, such as Rewind's Files and a harness switch's Compact first (switch-dialog.ts). */
+.confirm fieldset {
+  min-inline-size: 0;
+  border: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.confirm legend {
+  padding: 0;
+  font-weight: 600;
+}
+.confirm fieldset label {
+  display: block;
+  margin-top: 4px;
+}
+.confirm fieldset small {
+  display: block;
+  margin-left: 3ch;
+  color: var(--dim);
+}
+/* A confirmation keeps to the window, also with a long name. */
+.confirm {
+  overflow-wrap: anywhere;
+}
+.switch-large {
+  color: var(--blocked);
 }
 
 /* The echo area, at the bottom left as in Emacs. */

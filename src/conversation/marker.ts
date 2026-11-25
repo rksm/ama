@@ -33,6 +33,11 @@ export function harnessName(harness: string): string {
   return NAMES[harness] ?? harness;
 }
 
+/** A side for people, such as "Claude Code · claude-opus-5-5". */
+export function sideName(side: Side): string {
+  return [harnessName(side.harness), side.model].filter(Boolean).join(" · ");
+}
+
 /** A new marker ID. It holds no character that a search must escape. */
 export function newMarkerId(): string {
   return `hs-${crypto.randomUUID()}`;
@@ -83,11 +88,9 @@ function sideOf(text: string): Side {
 export function markerDivider(text: string, time: string | null): Item | null {
   const marker = readMarker(text.trim());
   if (!marker) return null;
-  const side = (s: Side) =>
-    [harnessName(s.harness), s.model].filter(Boolean).join(" · ");
   return {
     kind: "divider",
-    label: `Switched from ${side(marker.from)} to ${side(marker.to)}`,
+    label: `Switched from ${sideName(marker.from)} to ${sideName(marker.to)}`,
     text: marker.note,
     time,
   };

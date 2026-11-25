@@ -36,6 +36,8 @@ import {
   rewindRanges,
   viewPrefix,
 } from "../conversation/entries.ts";
+import { harnessName, sideName } from "../conversation/marker.ts";
+import type { StintStart } from "../conversation/read.ts";
 import type { Subagent } from "../conversation/subagents.ts";
 import type { BackgroundTask, Tasks } from "../conversation/tasks.ts";
 import type {
@@ -45,7 +47,7 @@ import type {
   SubagentList,
   TaskOutput,
 } from "../server/conversation.ts";
-import type { ModelsAnswer } from "../server/models.ts";
+import type { ModelsAnswer, ProfileModels } from "../server/models.ts";
 import type { ModelChoice } from "../server/programs.ts";
 import type {
   AgentView,
@@ -161,6 +163,7 @@ import { store } from "./store.ts";
 import { openStream } from "./stream.ts";
 import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
+import { askSwitch, switchDialogKey } from "./switch-dialog.ts";
 import { timerMs } from "./timers.ts";
 
 // In Clippy's box, the address has the argument ?box (clippy.ts), and the
@@ -244,7 +247,7 @@ const MARKUP = `
     <strong id="rewind-title">Rewind to this prompt?</strong>
     <p id="rewind-prompt" class="close-work"></p>
     <p id="rewind-drops"></p>
-    <fieldset id="rewind-files" class="rewind-files">
+    <fieldset id="rewind-files">
       <legend>Files</legend>
       <label><input type="radio" name="files" value="keep" checked /> Keep the files as they are</label>
       <label><input type="radio" name="files" value="restore" /> Also restore the files Claude edited since then</label>
@@ -395,6 +398,20 @@ export function openConversation(
   let transcript: boolean | undefined;
   /** Where the next older page ends, or null at the file's start. */
   let before: number | null = null;
+  /**
+   * After a harness switch, the conversation's stints, oldest first, as the
+   * live stream's page named them: where each one's own part starts, its
+   * harness, and its model. An older page names the same ones. Empty for a
+   * conversation without a chain.
+   */
+  let stints: StintStart[] = [];
+  /** The stint of the entry at `at`: the last one that starts at or before it. */
+  const stintOf = (at: number) => stints.findLast((s) => s.at <= at);
+  /** The stint of the entry at `at` when it is not the newest one: Rewind and Edit refuse its entries. */
+  const earlierStint = (at: number) => {
+    const stint = stintOf(at);
+    return stint === stints.at(-1) ? undefined : stint;
+  };
   let loadingOlder = false;
   let olderError: string | null = null;
 
@@ -426,7 +443,19 @@ export function openConversation(
     if (message.type === "page") {
       // A reconnect can send the same session's page again.
       if (session !== undefined && message.session !== session) {
-        notice("A new session started. The page shows it from here on.");
+        // A harness switch adds a stint to the chain, and the page shows all
+        // of the chain.
+        // lessismore: a new page without its transcript names no stints, so
+        // a switch whose next harness wrote no file yet reads as a new
+        // session. Revisit when that shows after a switch in use.
+        const next = message.page?.stints ?? [];
+        const to =
+          next.length > Math.max(stints.length, 1) ? next.at(-1) : undefined;
+        notice(
+          to
+            ? `Switched to ${sideName(to)}. The page shows the whole conversation.`
+            : "A new session started. The page shows it from here on.",
+        );
         local = null;
         // The old session's reply would lose the entry that hides it.
         streamedReply = null;
@@ -442,6 +471,7 @@ export function openConversation(
       opened.clear();
       transcript = message.page !== null;
       before = message.page?.before ?? null;
+      stints = message.page?.stints ?? [];
       loadingOlder = false;
       olderError = null;
       for (const entry of message.page?.entries ?? []) add(entry);
@@ -466,6 +496,12 @@ export function openConversation(
       if (startsSubagent(message.entries)) void loadSubagents();
     } else if (message.type === "agent") {
       const tasks = shownTasks();
+      // A switch that failed after its compaction says why until Robert
+      // dismisses it, here or in another tab (cancelSwitch).
+      const was = switchFailure(agentMessage?.agent?.harnessSwitch);
+      const is = switchFailure(message.agent?.harnessSwitch);
+      if (is && is !== was) lastingNotice(is);
+      else if (was && !is && noticeText === was) notice("");
       // An agent that the server does not list never had a view: keep the
       // message anyway, for the machine's label.
       if (message.agent || !agentMessage) agentMessage = message;
@@ -679,13 +715,24 @@ export function openConversation(
         : "";
     const details = state && state !== status ? [state] : [];
     if (agent?.cleanup && !gone) details.push(cleanupLabel(agent.cleanup));
+    const waiting = gone ? null : agent?.harnessSwitch;
+    if (waiting)
+      details.push(
+        waiting.error === null
+          ? `compacting for ${waiting.profile}`
+          : `switch to ${waiting.profile} failed`,
+      );
     const title = !agent
       ? ""
       : agent.cleanup
         ? `${CLEANUP_TITLE}${agent.cleanup.error ? `. Its last check failed: ${agent.cleanup.error}` : ""}`
-        : isUnread(agent)
-          ? UNREAD_TITLE
-          : "Set the status";
+        : waiting
+          ? waiting.error === null
+            ? `The agent compacts its conversation, and then moves to ${waiting.profile}. The status menu cancels the switch.`
+            : switchFailure(waiting)
+          : isUnread(agent)
+            ? UNREAD_TITLE
+            : "Set the status";
     return {
       machine: agentMessage?.machine ?? machine,
       workspace: agentMessage?.workspace ?? null,
@@ -712,6 +759,13 @@ export function openConversation(
       ),
       summarized: agent?.summary?.ranAt ?? null,
     };
+  }
+
+  /** Why a harness switch failed after its compaction, or "" for none. */
+  function switchFailure(s: AgentView["harnessSwitch"] | undefined): string {
+    return s?.error
+      ? `The switch to ${s.profile} failed after the compaction: ${s.error}`
+      : "";
   }
 
   /** The summary's work and next step, as Markdown that the summary may hold. */
@@ -911,6 +965,8 @@ export function openConversation(
       // distance from the bottom ("older"), after the live entries that wait
       // for the next frame went in below.
       update();
+      // An older page from a stint's start does not repeat the newer page's
+      // first line, where one inside a stint does: the keys keep each line once.
       for (const entry of page.entries) add(entry);
       before = page.before;
       loadingOlder = false;
@@ -1387,7 +1443,7 @@ export function openConversation(
       const title = byId("title");
       title.textContent = shown.name;
       title.title = [workspace, shown.name, labels].filter((p) => p).join(" ");
-      // The replies' gutter names the harness (see head).
+      // The replies' gutter names the harness, unless their stint names it (agentHead).
       view.style.setProperty(
         "--harness",
         JSON.stringify(shown.harness ?? "agent"),
@@ -1619,15 +1675,18 @@ export function openConversation(
           ...(readOnly
             ? []
             : [command("refresh-summary", "Refresh the summary", gone)]),
-          { label: "View", className: "part", disabled: true, run: () => {} },
-          toggle("show-summary", "Show summary", summaryShown),
-          toggle("show-context", "Show context", showContext),
-          toggle("show-tools", "Show tool calls", showTools),
-          toggle("show-thinking", "Show thinking", showThinking),
-          command(
-            "toggle-fold-all",
-            container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
-          ),
+          ...[
+            toggle("show-summary", "Show summary", summaryShown),
+            toggle("show-context", "Show context", showContext),
+            toggle("show-tools", "Show tool calls", showTools),
+            toggle("show-thinking", "Show thinking", showThinking),
+            command(
+              "toggle-fold-all",
+              container.querySelector(OPEN_BLOCK)
+                ? "Collapse all"
+                : "Expand all",
+            ),
+          ].map((item) => ({ ...item, section: "View" })),
         ],
         { note },
       );
@@ -1656,6 +1715,17 @@ export function openConversation(
           className: "s-blocked",
           title: "Stop the agent's turn",
           run: () => agentPanel.stop(),
+        });
+      const waiting = agent.harnessSwitch;
+      if (waiting)
+        items.push({
+          label:
+            waiting.error === null
+              ? `Cancel the switch to ${waiting.profile}`
+              : `Dismiss the failed switch to ${waiting.profile}`,
+          className: "part",
+          ...(waiting.error && { detail: waiting.error }),
+          run: () => void cancelSwitch(),
         });
       showMenu(byId("status"), items, {
         note: "A status set by hand lasts until the next summary, and ends a silence.",
@@ -2267,7 +2337,7 @@ export function openConversation(
       );
       iframe.referrerPolicy = "no-referrer";
       iframe.loading = "lazy";
-      node.append(head(null, result.time), bar, iframe);
+      node.append(agentHead(result.at, result.time), bar, iframe);
       return node;
     }
 
@@ -2286,7 +2356,13 @@ export function openConversation(
               ]
             : [];
           node.append(
-            head("you", entry.time, ...absorbed, rewindButton(entry.at)),
+            head(
+              "you",
+              entry.time,
+              ...absorbed,
+              // A rewind goes back only to a prompt since the newest switch.
+              ...(earlierStint(entry.at) ? [] : [rewindButton(entry.at)]),
+            ),
             ...viewDetails(entry.view),
             html("markdown", markdown.prompt(entry.text)),
             ...images(entry.images),
@@ -2298,7 +2374,7 @@ export function openConversation(
         case "reply": {
           // A reply that is not final is a progress note, such as Codex's commentary.
           const node = el("article", entry.final ? "reply" : "reply progress");
-          const top = head(null, entry.time);
+          const top = agentHead(entry.at, entry.time);
           if (!entry.final) top.title = "A progress note";
           node.append(
             top,
@@ -2325,11 +2401,32 @@ export function openConversation(
           );
         case "divider": {
           const node = el("div", "divider");
-          node.append(head(entry.label, entry.time));
+          const top = head(entry.label, entry.time);
+          // A harness switch's divider starts each later stint, and its text
+          // is the note that the next model got. On a phone, its label names
+          // only the side that the switch went to (conversation.css). The
+          // label's form comes from markerDivider in src/conversation/marker.ts.
+          const to = /^Switched from .+ to (.+)$/.exec(entry.label)?.[1];
+          if (to) {
+            top
+              .querySelector(".who")
+              ?.replaceChildren(
+                el("span", "long", entry.label),
+                el("span", "short", `→ ${to}`),
+              );
+          }
+          node.append(top);
           if (entry.text) {
             node.append(
-              details("divider-text", [key], ["Details"], (body) =>
-                body.append(el("div", "text", entry.text), ...showAll([entry])),
+              details(
+                "divider-text",
+                [key],
+                [to ? "What the next model got" : "Details"],
+                (body) =>
+                  body.append(
+                    el("div", "text", entry.text),
+                    ...showAll([entry]),
+                  ),
               ),
             );
           }
@@ -2369,6 +2466,24 @@ export function openConversation(
       }
       node.append(el("span", who === null ? "who harness" : "who", who ?? ""));
       node.append(...extra);
+      return node;
+    }
+
+    /**
+     * The head of the agent's entry at `at`. After a harness switch, its
+     * gutter names the program of the entry's stint, and its title the model.
+     * lessismore: right after a first switch, the agent's new program comes
+     * before the new page, so the old replies name it until the page comes.
+     * Revisit when that page is slow in use.
+     */
+    function agentHead(at: number, time: string | null): HTMLElement {
+      const node = head(null, time);
+      const stint = stintOf(at);
+      if (stint) {
+        node.style.setProperty("--harness", JSON.stringify(stint.harness));
+        const who = node.querySelector<HTMLElement>(".harness");
+        if (who) who.title = sideName(stint);
+      }
       return node;
     }
 
@@ -3238,6 +3353,9 @@ export function openConversation(
       if (!EDITS.includes(program))
         return "Only Claude, Codex, and Pi conversations can change";
       if (dropped(loaded(), at)) return "A rewind dropped this entry";
+      const earlier = earlierStint(at);
+      if (earlier)
+        return `This entry ran in ${sideName(earlier)}, before a harness switch: an edit changes only an entry since the newest switch`;
       // The model sees only the compaction's summary of what came before it.
       const compacted = loaded().some(
         (e) => e.kind === "divider" && e.label === "Compacted" && e.at > at,
@@ -3660,21 +3778,38 @@ export function openConversation(
     // where typing filters them, and a click on the segment in its menu. Either
     // picks a model, then one of its efforts, and the server types the program's
     // own slash commands. Each list starts on what the transcript names now.
+    // After the program's models come the other profiles of config.yaml: a
+    // pick of one lists its program's models and their efforts, and then the
+    // confirmation of a harness switch (switch-dialog.ts).
 
     /** Where the model switch lists its choices: the palette (m) or the segment's menu (a click). */
     type ListIn = "palette" | "menu";
 
+    /** A choice of the model switch's lists. */
+    interface Choice {
+      label: string;
+      /** The agent runs it now: the palette says so, and the menu checks it. */
+      current?: boolean;
+      /** The heading of its section, as the palette and the menu show it. */
+      section?: string;
+      /** The keys of the command that the choice names, such as the stop's. */
+      keys?: string;
+      run: () => void;
+    }
+
     /** Lists `items` in the palette or in the model segment's menu, the current one checked. */
     function listModelChoices(
       listIn: ListIn,
-      items: { label: string; current: boolean; run: () => void }[],
+      items: Choice[],
       note: string,
       start: number,
     ): void {
       if (listIn === "palette")
         openPalette(
-          items.map(({ label, current, run }) => ({
+          items.map(({ label, current, section, keys, run }) => ({
             label: current ? `${label} · current` : label,
+            section,
+            keys,
             run,
           })),
           note,
@@ -3683,13 +3818,126 @@ export function openConversation(
       else
         showMenu(
           byId("model"),
-          items.map(({ label, current, run }) => ({
+          items.map(({ label, current, section, keys, run }) => ({
             label,
             checked: current,
+            section,
+            key: keys,
             run,
           })),
           { note, start },
         );
+    }
+
+    /** The heading of the other profiles in the model switch's lists. */
+    const PROFILES = "Move the conversation to another profile";
+
+    /**
+     * The other profiles, after the program's models. While the agent works,
+     * or a switch waits for its compaction or failed after it, one line in
+     * their place says so.
+     */
+    function profileChoices(
+      listIn: ListIn,
+      profiles: ModelsAnswer["profiles"],
+    ): Choice[] {
+      const agent = agentMessage?.agent;
+      if (!profiles.length || !agent) return [];
+      const section = PROFILES;
+      const waiting = agent.harnessSwitch;
+      if (waiting)
+        return [
+          {
+            section,
+            label:
+              waiting.error === null
+                ? `Cancel the switch to ${waiting.profile}, which waits for the compaction`
+                : `Dismiss the failed switch to ${waiting.profile}`,
+            run: () => void cancelSwitch(),
+          },
+        ];
+      // A switch needs an idle agent with an empty queue (D8).
+      if (working() || agent.record.runner.queue.length > 0)
+        return [
+          {
+            section,
+            label:
+              "The agent works, or prompts wait in its queue: stop it first",
+            keys: commandKey("stop"),
+            run: () =>
+              echo(
+                "Stop the turn first: a switch needs an agent that waits for a prompt",
+              ),
+          },
+        ];
+      return profiles.map((profile) => ({
+        section,
+        label: `${profile.name} (${harnessName(profile.harness)})`,
+        run: () => void pickProfileModel(listIn, profile),
+      }));
+    }
+
+    /** Lists the models of another profile's program, and then their efforts, for a harness switch. */
+    async function pickProfileModel(
+      listIn: ListIn,
+      profile: ModelsAnswer["profiles"][number],
+    ): Promise<void> {
+      const program = harnessName(profile.harness);
+      echo(`Asking ${program} for its models…`);
+      let answer: ProfileModels;
+      try {
+        answer = await getJson<ProfileModels>(
+          api(`models?${new URLSearchParams({ profile: profile.name })}`),
+        );
+      } catch (err) {
+        if (signal.aborted) return;
+        return lastingNotice(`Listing the models failed: ${errorMessage(err)}`);
+      } finally {
+        echo("");
+      }
+      // The view can go while the program lists its models.
+      if (signal.aborted) return;
+      const agent = agentMessage?.agent;
+      const conversation = agent?.record.conversation?.value;
+      if (!agent || !conversation)
+        return echo("The agent has no conversation to move yet");
+      if (!answer.models.length) return echo(`${profile.name} lists no models`);
+      const confirm = (model: ModelChoice, effort: string | null) =>
+        void askSwitch(
+          {
+            machine,
+            pane,
+            conversation,
+            from: {
+              harness: agent.record.harness ?? "",
+              model: agent.model?.model ?? null,
+            },
+            profile,
+            model,
+            effort,
+          },
+          lastingNotice,
+          signal,
+        );
+      listModelChoices(
+        listIn,
+        answer.models.map((m) => ({
+          label: m.id === m.model ? m.id : `${m.id} (${m.model})`,
+          run: () => pickEffort(listIn, m, null, (e) => confirm(m, e)),
+        })),
+        `Move the conversation to ${profile.name} (${program}): pick a model`,
+        0,
+      );
+    }
+
+    /** Ends a harness switch that waits for its compaction, or drops a failed one's reason. */
+    async function cancelSwitch(): Promise<void> {
+      try {
+        await postJson(api("cancel-switch"), {});
+        echo("The agent stays where it is");
+      } catch (err) {
+        notice(`Cancelling the switch failed: ${errorMessage(err)}`);
+      }
     }
 
     async function pickModel(listIn: ListIn): Promise<void> {
@@ -3703,12 +3951,16 @@ export function openConversation(
       try {
         answer = await getJson<ModelsAnswer>(api("models"));
       } catch (err) {
-        return notice(`Listing the models failed: ${errorMessage(err)}`);
+        if (signal.aborted) return;
+        return lastingNotice(`Listing the models failed: ${errorMessage(err)}`);
       } finally {
         echo("");
       }
-      const { program, current, models } = answer;
-      if (!models.length) return echo(`${program} lists no models`);
+      // The view can go while the program lists its models.
+      if (signal.aborted) return;
+      const { program, current, models, profiles } = answer;
+      if (!models.length && !profiles.length)
+        return echo(`${program} lists no models`);
       // A runner's record names the ID that its switch took.
       const now = models.findIndex(
         (m) => m.model === current.model || m.id === current.model,
@@ -3720,20 +3972,27 @@ export function openConversation(
       }));
       listModelChoices(
         listIn,
-        items,
+        [...items, ...profileChoices(listIn, profiles)],
         `Switch ${program} to a model`,
         Math.max(0, now),
       );
     }
 
-    /** Picks an effort of the model, starting on the agent's effort now, or else on the model's default. */
+    /**
+     * Picks an effort of the model, starting on the agent's effort now, or
+     * else on the model's default, and then switches to it, or does `then`.
+     */
     function pickEffort(
       listIn: ListIn,
       model: ModelChoice,
       effort: string | null,
+      then = (picked: string | null) => void switchModel(model, picked),
     ): void {
       const { efforts, defaultEffort } = model;
-      if (!efforts.length) return void switchModel(model, null);
+      if (!efforts.length) {
+        then(null);
+        return;
+      }
       const start =
         [effort, defaultEffort]
           .map((e) => efforts.indexOf(e ?? ""))
@@ -3741,7 +4000,7 @@ export function openConversation(
       const items = efforts.map((e) => ({
         label: e === defaultEffort ? `${e} · default` : e,
         current: e === effort,
-        run: () => void switchModel(model, e),
+        run: () => then(e),
       }));
       listModelChoices(listIn, items, `Effort for ${model.id}`, start);
     }
@@ -3799,6 +4058,11 @@ export function openConversation(
       if (prompt?.kind !== "prompt")
         return echo("Select a prompt to rewind to");
       if (dropped(all, at)) return echo("A rewind dropped this prompt already");
+      const earlier = earlierStint(at);
+      if (earlier)
+        return echo(
+          `This prompt ran in ${sideName(earlier)}, before a harness switch: a rewind goes back only to a prompt since the newest switch`,
+        );
       // Such as a prompt on its way: Send, Stop, and a rewind wait for each other.
       const wait = agentPanel.rewindWait();
       if (wait) return echo(wait);
@@ -4218,11 +4482,15 @@ export function openConversation(
             return true;
           },
         }),
-        // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
-        // as ESC does. The Fork dialog: C-g cancels.
+        // The Rewind, Close, and Switch dialogs: y confirms, n and C-g
+        // cancel, as ESC does. The Fork dialog: C-g cancels.
         dialogKey: (name) => {
           if (!rewindDialog.open)
-            return forkDialogKey(name) || closeDialogKey(name);
+            return (
+              forkDialogKey(name) ||
+              closeDialogKey(name) ||
+              switchDialogKey(name)
+            );
           const answer =
             name === "y"
               ? "rewind"
@@ -4232,7 +4500,8 @@ export function openConversation(
           if (answer) rewindDialog.close(answer);
           return answer !== "";
         },
-        helpNote: "In the Rewind and Close dialogs, y confirms and n cancels.",
+        helpNote:
+          "In the Rewind, Close, and Switch dialogs, y confirms and n cancels.",
       },
       signal,
     );

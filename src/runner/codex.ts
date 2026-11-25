@@ -988,9 +988,9 @@ export async function startCodex(
  * history in the rollout, where a resume reads it and the page finds the
  * marker.
  * lessismore: Codex 0.171.0's binary says that a thread "is not materialized
- * yet" before its first user message. If Codex writes no rollout before the
- * first turn in some case, every such start fails here. Revisit when H2.3's
- * live check runs this start.
+ * yet" before its first user message, but in H2.3 every start found the
+ * marker at once (docs/harness-switch/E-live.org). Revisit when a start
+ * fails here.
  */
 export async function rolloutHolds(
   path: string | null,

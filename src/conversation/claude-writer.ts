@@ -139,14 +139,14 @@ export function claudeLines(conversation: {
           true,
         );
         // Claude Code itself writes an empty result so, and the API refuses
-        // an error without content.
-        const output = item.output.trim()
-          ? item.output
-          : `(${item.tool} completed with no output)`;
+        // an error without content. A result of images alone is its images;
+        // no run checked an error of that form.
         const content =
-          item.images.length === 0
-            ? output
-            : [...textBlock(output), ...item.images.map(imageBlock)];
+          item.images.length > 0
+            ? [...textBlock(item.output), ...item.images.map(imageBlock)]
+            : item.output.trim()
+              ? item.output
+              : `(${item.tool} completed with no output)`;
         user(
           [
             {

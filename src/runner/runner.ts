@@ -15,12 +15,18 @@ import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
+import { activeEntries, readChain } from "../conversation/chain.ts";
+import { markerText, newMarkerId } from "../conversation/marker.ts";
 import {
   fieldError,
   offersChat,
   type Question,
   type Answer as QuestionAnswer,
 } from "../conversation/question.ts";
+import {
+  receivedConversation,
+  switchEstimate,
+} from "../conversation/received.ts";
 import { liveMain, runningCode } from "../live/code.ts";
 import { evaluate, importAnswer } from "../live/eval.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -28,6 +34,7 @@ import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
 import type {
   Adapter,
   AdapterEvent,
+  AdapterOptions,
   Settings,
   StartAdapter,
 } from "./adapter.ts";
@@ -36,6 +43,7 @@ import { startCodex } from "./codex.ts";
 import { harnessSetup } from "./environment.ts";
 import { startFake } from "./fake.ts";
 import {
+  type HarnessProcess,
   type HolderLink,
   holderHere,
   linkToHolder,
@@ -50,14 +58,19 @@ import {
   socketFile,
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
+import { META_PROFILE, switchedMode } from "./profiles.ts";
 import {
   type Activity,
   type AgentRecord,
+  type Chain,
   type Closed,
   type Conversation,
+  chainOf,
+  HARNESSES,
   type Harness,
   isConversation,
   isObject,
+  isProfile,
   isTextList,
   isWorkspaceRef,
   PROTO,
@@ -65,6 +78,7 @@ import {
   type QueuedPrompt,
   type RunnerInfo,
   readRecord,
+  type Stint,
   shareable,
   type ToolCall,
   type WorkspaceRef,
@@ -117,11 +131,24 @@ const MAX_UNREAD = 8_000_000;
  */
 const HARNESS_LIMIT_MS = 10_000;
 
+/**
+ * How long each start of a harness switch may take after direnv, the next
+ * harness's and the old one's on the way back. The requests wait behind
+ * the switch meanwhile.
+ */
+const SWITCH_START_MS = 60_000;
+
 /** The files that `ama agent start` and `ama agent resume` write for the runner. */
 export const START = "start.json";
 export const RESUME = "resume.json";
 /** The runner's log in the agent's folder. */
 export const LOG = "runner.log";
+
+/** What a harness switch changes of the record: the harness and how it runs. */
+type Setup = Pick<
+  AgentRecord,
+  "harness" | "profile" | "model" | "effort" | "permissionMode"
+>;
 
 /** The file start.json in a new agent's folder, from `ama agent start`. */
 export interface StartParams {
@@ -307,6 +334,23 @@ export async function startRunner(
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
 
   let adapter: Adapter | null = null;
+  /** The process of the newest harness, which an end kills when its stop fails. */
+  let harnessProcess: HarnessProcess | null = null;
+  /**
+   * What a conversation that the harness names now gets besides its own
+   * fields (HARNESS-SWITCH.org, "The record"). During a start on a
+   * conversation, a fork, and a rewind: the chain of the conversation that
+   * it goes on from, so a copy keeps the chain. During a harness switch: the
+   * new chain, the next harness's setup, and the switch's request, whose
+   * answer goes into the same write. Null at other times: a conversation
+   * that the harness names then is the same one, which keeps its chain, or
+   * another one, as after Claude's /clear, which has none.
+   */
+  let naming: {
+    chain: Chain;
+    setup?: Setup;
+    request?: Record<string, unknown>;
+  } | null = null;
   /**
    * Counts the harness's starts. The events of an older harness, such as the
    * exit of the one that a switch stopped, go nowhere.
@@ -504,9 +548,25 @@ export async function startRunner(
         record.activity = "idle";
         calls.length = 0;
         break;
-      case "conversation":
-        record.conversation = event.conversation;
+      case "conversation": {
+        const named = event.conversation;
+        const chain = naming
+          ? naming.chain
+          : named.value === record.conversation?.value
+            ? chainOf(record.conversation)
+            : {};
+        if (naming?.setup) {
+          // The new harness runs nothing of the old one's, and its model
+          // has a window of its own.
+          Object.assign(record, naming.setup, {
+            context: null,
+            background: [],
+          });
+        }
+        if (naming?.request) remember(naming.request, ok());
+        record.conversation = { ...named, ...chain };
         break;
+      }
       case "request":
         // An attach can bring a request of the record again, which keeps
         // its ID, so that an answer to it still finds it.
@@ -676,20 +736,34 @@ export async function startRunner(
    * Starts the harness through its adapter, on a new or another
    * conversation, or attaches to the harness that the holder holds. An
    * attach takes the harness's environment as it runs: a new one would run
-   * direnv, which can take longer than the holder waits.
+   * direnv, which can take longer than the holder waits. A harness switch
+   * starts the next harness from a history, with its setup, and its
+   * conversation brings that setup into the record (naming). Each start of
+   * a switch, also the one back to the old harness, runs `switching`: the
+   * request waits for it, so it has a time limit, and it fails when its
+   * harness ends before it is ready.
    */
   async function startHarness(
-    from: StartParams["from"],
-    attach = false,
+    from: AdapterOptions["from"],
+    {
+      attach = false,
+      switching = false,
+      next = null,
+    }: {
+      attach?: boolean;
+      switching?: boolean;
+      next?: NonNullable<typeof naming> | null;
+    } = {},
   ): Promise<void> {
     const own = ++generation;
+    const as: Setup = next?.setup ?? record;
     const setup =
       attach && held
         ? { command: held.spec.argv[0] as string, env: held.spec.env }
         : await harnessSetup({
             cwd: record.cwd,
             unitEnv: env,
-            profile: record.profile,
+            profile: as.profile,
             agentEnv: {
               AMA_AGENT: record.id,
               AMA_SESSION: record.session,
@@ -698,13 +772,21 @@ export async function startRunner(
             log,
           });
     let taken = attach ? held : null;
-    /** Until the attach is done, which a failure leaves to the next logic. */
-    let attached = !attach;
+    /**
+     * Until the attach is done, which a failure leaves to the next logic,
+     * and until a switch's start is done: an exit then fails the start.
+     */
+    let attached = !attach && !switching;
+    /** The process of this start, which a switch's limit kills. */
+    let spawned: HarnessProcess | null = null;
     const spawn = (spec: HarnessSpec) => {
+      // An adapter that the limit gave up on starts no process.
+      if (own !== generation) throw new Error("the start was given up");
       if (!taken) {
         startsAnew = null;
         record.needsRestart = needsRestart();
-        return link.spawn(spec);
+        spawned = harnessProcess = link.spawn(spec);
+        return spawned;
       }
       startsAnew = startsOtherwise(taken.spec, spec);
       const process = taken.process;
@@ -716,21 +798,31 @@ export async function startRunner(
       const exited = new Promise<Exit>((resolve) => {
         gaveUp = () => resolve({ code: null, signal: "SIGKILL" });
       });
-      return {
+      harnessProcess = {
         ...process,
         exited: Promise.race([process.exited, exited]),
         end: () => (attached ? process.end() : gaveUp()),
         kill: (signal: string) => (attached ? process.kill(signal) : gaveUp()),
       };
+      return harnessProcess;
     };
-    const startAdapter = ADAPTERS[record.harness];
+    const startAdapter = ADAPTERS[as.harness];
     if (!startAdapter) {
-      throw new Error(`no adapter for the harness ${record.harness}`);
+      throw new Error(`no adapter for the harness ${as.harness}`);
     }
     log(
-      `${attach ? "attaching to" : "starting"} ${setup.command} ${record.profile.args.join(" ")}`,
+      `${attach ? "attaching to" : "starting"} ${setup.command} ${as.profile.args.join(" ")}`,
     );
-    const started = await startAdapter({
+    // Only while the adapter starts: it names its conversation by then. At
+    // an attach, it names the same one, unless the harness went on in
+    // another while no logic ran, which has no chain.
+    const named =
+      next ??
+      (!attach && from && "conversation" in from
+        ? { chain: chainOf(from.conversation) }
+        : null);
+    naming = named;
+    const starting = startAdapter({
       spawn,
       attach: attach
         ? {
@@ -739,14 +831,14 @@ export async function startRunner(
           }
         : null,
       command: setup.command,
-      args: record.profile.args,
+      args: as.profile.args,
       cwd: record.cwd,
       env: setup.env,
       dir,
       from,
-      model: record.model,
-      effort: record.effort,
-      permissionMode: record.permissionMode,
+      model: as.model,
+      effort: as.effort,
+      permissionMode: as.permissionMode,
       onEvent: (event) => {
         // The exit of a failed attach is the adapter's own, made up above.
         // A harness that ended meanwhile reaches the next logic's hello.
@@ -757,6 +849,27 @@ export async function startRunner(
       },
       log,
     });
+    let started: Adapter;
+    try {
+      started = switching
+        ? await inTime(starting, SWITCH_START_MS)
+        : await starting;
+    } catch (err) {
+      // Nothing of a switch's failed start goes on: no event, and no
+      // process. Its exit comes before the next start's spawn, since the
+      // holder gives an exit to its newest process. The adapter's late
+      // answer goes nowhere: a stop would reach the next process.
+      if (switching && own === generation) {
+        generation += 1;
+        const process = spawned as HarnessProcess | null;
+        process?.kill("SIGKILL");
+        await process?.exited;
+        starting.catch(() => {});
+      }
+      throw err;
+    } finally {
+      if (naming === named) naming = null;
+    }
     attached = true;
     // A close or a switch during the start found no adapter to stop.
     if (closing || own !== generation) await started.stop();
@@ -764,7 +877,23 @@ export async function startRunner(
     record.needsRestart = needsRestart();
     if (record.needsRestart) log(`needs a Restart: ${record.needsRestart}`);
     await saveAndLog();
-    if (attach) pump();
+    // An adapter names its conversation, and so goes idle, before it
+    // returns, so a prompt that came meanwhile goes now.
+    pump();
+  }
+
+  /**
+   * Ends a harness that the runner goes on without: its adapter's stop, or
+   * else a kill of its process, so that no two harnesses run.
+   */
+  async function endHarness(harness: Adapter): Promise<void> {
+    try {
+      await inTime(harness.stop());
+    } catch (err) {
+      log(`cannot stop the harness, so it gets killed: ${errorMessage(err)}`);
+      harnessProcess?.kill("SIGKILL");
+      await harnessProcess?.exited;
+    }
   }
 
   /** Closes the agent once: ends the harness, writes closed, and stops listening. */
@@ -1050,6 +1179,10 @@ export async function startRunner(
           if (!adapter) return refuse("busy", "the harness is starting");
           await adapter.set(harness);
         }
+        // The old model's window is not the new one's, until the next turn says.
+        if ("model" in harness && harness.model !== record.model) {
+          record.context = null;
+        }
         Object.assign(record, harness);
         if (typeof r.name === "string") record.name = r.name;
         if (isWorkspaceRef(r.workspace)) record.workspace = r.workspace;
@@ -1116,9 +1249,194 @@ export async function startRunner(
         }
         const refusal = refuseChange(r);
         if (refusal) return refusal;
-        // The harness may refuse, so the answer waits for it.
-        await (adapter as Adapter).rewind(r.prompt, r.files);
+        // The harness may refuse, so the answer waits for it. A copy that
+        // it goes on in, as Claude's cut behind a compaction, keeps the chain.
+        naming = { chain: chainOf(record.conversation) };
+        try {
+          await (adapter as Adapter).rewind(r.prompt, r.files);
+        } finally {
+          naming = null;
+        }
         return accept(r);
+      },
+    },
+    // HARNESS-SWITCH.org, "The runner's request". With preview, it changes
+    // nothing, and answers what the next model would get.
+    harness: {
+      fields: [
+        "conversation",
+        "profile",
+        "model",
+        "effort",
+        "permissionMode",
+        "preview",
+      ],
+      run: async (r) => {
+        const { profile } = r;
+        if (
+          !isObject(profile) ||
+          !HARNESSES.includes(profile.harness as Harness) ||
+          !isProfile(profile)
+        ) {
+          return refuse(
+            "bad_request",
+            "harness needs the next profile with its harness, name, command, args, and env",
+          );
+        }
+        for (const key of ["model", "effort", "permissionMode"]) {
+          if (key in r && r[key] !== null && typeof r[key] !== "string") {
+            return refuse("bad_request", `${key} is no text`);
+          }
+        }
+        if ("preview" in r && typeof r.preview !== "boolean") {
+          return refuse("bad_request", "preview is true or false");
+        }
+        if (profile.name === record.profile.name) {
+          return refuse(
+            "bad_request",
+            `the agent runs the profile ${profile.name} already`,
+          );
+        }
+        if (
+          META_PROFILE === profile.name ||
+          META_PROFILE === record.profile.name
+        ) {
+          return refuse(
+            "bad_request",
+            `a harness switch leaves the profile ${META_PROFILE} alone`,
+          );
+        }
+        // Again before the stop: a turn or a request can come while the
+        // transcripts are read.
+        const refusal = () =>
+          refuseChange(r) ??
+          (record.requests.length > 0
+            ? refuse("busy", "the agent waits on a request")
+            : // Claude Code writes a rewind only with the next prompt, and
+              // until then the transcript holds what it dropped.
+              record.conversation?.rewind
+              ? refuse(
+                  "rewound",
+                  "the agent went back to a prompt: send a prompt before the switch",
+                )
+              : null);
+        let refused = refusal();
+        if (refused) return refused;
+        // A turn or a request that came and went during the reads.
+        const seq = record.seq;
+        const own = record.conversation as Conversation;
+        // Without its file, the newest stint's own part is empty.
+        if (!(await readChain(own, null)).at(-1)?.end) {
+          return refuse(
+            "no_transcript",
+            `the conversation ${own.value} has no transcript`,
+          );
+        }
+        const { name, command, args, env: variables } = profile;
+        const next: Setup = {
+          harness: profile.harness as Harness,
+          profile: { name, command, args, env: variables },
+          model: (r.model as string | undefined) ?? null,
+          effort: (r.effort as string | undefined) ?? null,
+          permissionMode: switchedMode(
+            profile.harness as Harness,
+            record.permissionMode,
+            (r.permissionMode as string | undefined) ?? null,
+          ),
+        };
+        const { items, counts } = receivedConversation(
+          await activeEntries(own, record.model, null),
+        );
+        if (r.preview === true) {
+          return ok({ counts, estimate: switchEstimate(counts, next.harness) });
+        }
+        refused =
+          refusal() ??
+          (record.seq !== seq
+            ? refuse("busy", "the agent worked while the switch read it")
+            : null);
+        if (refused) return refused;
+        const id = newMarkerId();
+        const text = markerText(
+          id,
+          { harness: record.harness, model: record.model },
+          { harness: next.harness, model: next.model },
+        );
+        // The record names the old harness until the next one names its
+        // conversation, so a runner that dies meanwhile starts the old one.
+        const before = {
+          harness: record.harness,
+          profile: record.profile,
+          model: record.model,
+          effort: record.effort,
+          permissionMode: record.permissionMode,
+          context: record.context,
+          conversation: own,
+          // The stop ended what ran in the background.
+          background: [],
+        };
+        const old = adapter as Adapter;
+        adapter = null;
+        generation += 1;
+        setActivity("starting");
+        await saveAndLog();
+        await endHarness(old);
+        let failure: string | null = null;
+        try {
+          // The old transcript's size now that its harness ended.
+          const ended = (await readChain(own, null)).at(-1);
+          const { source, agent, kind, value, configDir } = own;
+          const stint: Stint = {
+            conversation: { source, agent, kind, value, configDir },
+            marker: own.marker ?? null,
+            start: ended?.start ?? 0,
+            end: ended?.end ?? 0,
+            profile: record.profile.name,
+            model: record.model,
+            switchedAt: Date.now(),
+          };
+          const earlier = [...(own.earlier ?? []), stint];
+          await startHarness(
+            { history: { items, marker: { id, text } } },
+            {
+              switching: true,
+              next: { chain: { marker: id, earlier }, setup: next, request: r },
+            },
+          );
+          if (record.conversation?.marker !== id) {
+            failure = `${next.profile.name} named no conversation`;
+          }
+        } catch (err) {
+          failure = errorMessage(err);
+        }
+        if (failure === null) return accept(r);
+        if (closing) return refuse("closed", "the agent closed");
+        // Back to the old harness, on the old conversation.
+        log(`the switch to ${next.profile.name} failed: ${failure}`);
+        // A harness that started without naming its conversation.
+        const started = adapter as Adapter | null;
+        adapter = null;
+        generation += 1;
+        Object.assign(record, before);
+        setActivity("starting");
+        if (started) await endHarness(started);
+        const answer = refuse(
+          "failed",
+          `${next.profile.name} did not start: ${failure}`,
+        );
+        try {
+          await startHarness(
+            { conversation: own, fork: false },
+            { switching: true },
+          );
+        } catch (err) {
+          remember(r, answer);
+          await close(
+            "error",
+            `${answer.message}, and ${record.profile.name} did not start again: ${errorMessage(err)}`,
+          );
+        }
+        return accept(r, answer);
       },
     },
     close: {
@@ -1195,7 +1513,7 @@ export async function startRunner(
       return refuse("unknown_request", `${type} takes no field ${unknown}`);
     }
     if (type === "get" || type === "stream") return handler.run(request);
-    if (type === "side") {
+    if (type === "side" || (type === "harness" && request.preview === true)) {
       return handler
         .run(request)
         .catch((err) => refuse("failed", errorMessage(err)));
@@ -1228,7 +1546,9 @@ export async function startRunner(
   // before on the same harness. Meanwhile the holder's socket keeps the
   // connections waiting.
   if (attaching && !held?.exit) {
-    await startHarness(own && { conversation: own, fork: false }, true);
+    await startHarness(own && { conversation: own, fork: false }, {
+      attach: true,
+    });
   }
   holdWrites = false;
   await save();

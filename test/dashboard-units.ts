@@ -12,11 +12,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
-import { PROTO } from "../src/runner/record.ts";
+import { type Conversation, PROTO } from "../src/runner/record.ts";
 import { START } from "../src/runner/runner.ts";
 import { killUnit, unitName, unitState } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
+import type { OlderPage } from "../src/server/conversation.ts";
+import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
@@ -80,6 +83,19 @@ const fake = JSON.stringify({
   args: [FAKE_HARNESS],
   env: {},
 });
+
+/**
+ * The fake profile `name` of a harness switch in config.yaml, whose
+ * conversations are Claude Code transcripts in its own config folder.
+ */
+function switchProfile(name: string): string {
+  const { command, args } = claudeFake(root, name);
+  return `  ${name}:
+    harness: fake
+    command: ${JSON.stringify(command)}
+    args: ${JSON.stringify(args)}
+`;
+}
 
 async function start(id: string, workspace: string, more: string[] = []) {
   started.push(id);
@@ -207,7 +223,7 @@ profiles:
   broken:
     harness: fake
     command: no-such-program-${process.pid}
-`,
+${["fake-a", "fake-b"].map(switchProfile).join("")}`,
   );
   dashboard = await openDashboard();
 
@@ -656,6 +672,143 @@ test("Fork starts a new agent on a copy of the agent's conversation, in its work
     source?.record.conversation?.value,
   );
 }, 60_000);
+
+test("a harness switch moves a fake agent to another profile through the routes, and back after its compaction", async () => {
+  const conversation = crypto.randomUUID();
+  await claudeTranscript(root, "fake-a", conversation);
+  started.push("switched");
+  await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      "switched",
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      "w1",
+      "--continue",
+      conversation,
+    ],
+    JSON.stringify({ harness: "fake", ...claudeFake(root, "fake-a") }),
+  );
+  await waitFor(
+    async () =>
+      (await agentView("switched"))?.record.conversation?.value ===
+      conversation,
+    "the agent's conversation",
+  );
+  const base = "api/agents/box/switched";
+  const plan = await get<SwitchPlan>(
+    `${base}/harness?profile=fake-b&model=quick&effort=high`,
+  );
+  expect(plan).toMatchObject({
+    counts: { prompts: 1, replies: 1, calls: 0 },
+    window: null,
+    tooLarge: false,
+    canCompact: true,
+    background: [],
+    // The fake harness has no permission modes.
+    permissionMode: null,
+    refused: null,
+  });
+  expect(plan.estimate).toBeGreaterThan(0);
+
+  const pick = { profile: "fake-b", model: "quick", effort: "high" };
+  const body = { ...pick, conversation, id: crypto.randomUUID() };
+  const res = await post(`${base}/harness`, body);
+  expect(await res.json()).toEqual({ ok: true });
+  await waitFor(
+    async () =>
+      (await agentView("switched"))?.record.runner.profile === "fake-b",
+    "the switch",
+  );
+  // A resend after the switch gets the first answer, and switches nothing more.
+  expect(await (await post(`${base}/harness`, body)).json()).toEqual({
+    ok: true,
+  });
+  const switched = (await agentView("switched"))?.record;
+  expect(switched?.runner).toMatchObject({ model: "quick", effort: "high" });
+  expect(
+    (switched?.conversation as Conversation | undefined)?.earlier?.map(
+      (s) => s.profile,
+    ),
+  ).toEqual(["fake-a"]);
+  // The page reads the chain: the newest stint starts at the switch's
+  // divider, and the first stint's prompt and reply come as the older page.
+  const chain = await wholeConversation(base);
+  expect(chain.pages).toBe(2);
+  expect(chain.entries.map((e) => e.kind)).toEqual([
+    "prompt",
+    "reply",
+    "divider",
+  ]);
+  expect(chain.entries[1]).toMatchObject({ text: "Teal." });
+  expect(chain.entries[2]).toMatchObject({
+    label: expect.stringMatching(/^Switched from /),
+  });
+  expect(chain.stints?.map((s) => s.model)).toEqual([null, "quick"]);
+  // The conversation that the page shows is no longer the agent's.
+  const old = await post(`${base}/harness`, {
+    ...pick,
+    profile: "fake-a",
+    conversation,
+  });
+  expect(old.status).toBe(409);
+
+  // Back with Compact first: the fake ends its /compact turn at once.
+  const now = switched?.conversation?.value;
+  const compact = await post(`${base}/harness`, {
+    profile: "fake-a",
+    model: "slow",
+    effort: null,
+    conversation: now,
+    compact: true,
+    id: crypto.randomUUID(),
+  });
+  expect(await compact.json()).toEqual({ ok: true, compacting: true });
+  await waitFor(async () => {
+    const view = await agentView("switched");
+    return view?.record.runner.profile === "fake-a" && !view.harnessSwitch;
+  }, "the switch after the compaction");
+  const back = (await agentView("switched"))?.record;
+  expect(
+    (back?.conversation as Conversation | undefined)?.earlier?.map(
+      (s) => s.profile,
+    ),
+  ).toEqual(["fake-a", "fake-b"]);
+  expect(back?.runner.turns).toBe(1);
+  expect(await ama(["agent", "log", "switched"])).toContain("got: /compact");
+  // A chain of three stints, each on a page of its own.
+  const three = await wholeConversation(base);
+  expect(three.pages).toBe(3);
+  expect(three.entries.map((e) => e.kind)).toEqual([
+    "prompt",
+    "reply",
+    "divider",
+    "divider",
+  ]);
+  expect(three.stints?.map((s) => s.model)).toEqual([null, "quick", "slow"]);
+}, 60_000);
+
+/**
+ * The agent's conversation as the page reads it, from the newest page back
+ * to its start, with the stints that the newest page names.
+ */
+async function wholeConversation(base: string) {
+  const newest = await get<OlderPage>(`${base}/conversation`);
+  const entries = [...newest.entries];
+  let pages = 1;
+  for (let before = newest.before; before !== null; pages++) {
+    if (pages > 10) throw new Error("the conversation has no start");
+    const page = await get<OlderPage>(`${base}/conversation?before=${before}`);
+    entries.unshift(...page.entries);
+    before = page.before;
+  }
+  return { entries, pages, stints: newest.stints };
+}
 
 test("the palette and resume-after-restart resume the agents that a reboot closed", async () => {
   // A faked boot ID, for the checks and for the dashboard's machine client,

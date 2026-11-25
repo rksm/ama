@@ -2,9 +2,14 @@
 // start, at the version that flake.lock pins (the input llm-agents), runs a
 // few tiny turns through `ama agent`, as a systemd user unit: a reply and its
 // transcript, a side question that stays out of it, a permission request, a
-// stop, and a resume that keeps the conversation. Only a real harness shows a change of its protocol or of its
-// transcript, so `just update-harnesses` runs these before an update goes
-// live (AGENTS.md, "Updating the harnesses").
+// stop, a resume that keeps the conversation, and a harness switch onto the
+// next harness and back. After the switch, the next model names a word from
+// before it, runs a command, and names a reply from before it after a
+// resume. Only a real harness shows a change of its protocol or of its
+// transcript, and a switch writes a history in each harness's own format,
+// so `just update-harnesses` runs these before an update goes live
+// (AGENTS.md, "Updating the harnesses"). docs/harness-switch/E-live.org
+// holds the longer checks of the switch.
 //
 // Each harness runs through Robert's own wrapper of it, which holds his
 // proxy settings, with the pinned binary in place of the installed one, and
@@ -51,12 +56,32 @@ const HARNESSES: Record<
   pi: { pkg: "pi", model: [], asks: null },
 };
 
+/** The harness that each harness's agent switches onto, so that each is the next one once. */
+const NEXT: Record<Harness, Harness> = {
+  claude: "codex",
+  codex: "pi",
+  pi: "claude",
+};
+
+/** A made-up word that only the conversation before the switch holds. */
+const WORD = "quillmere";
+/** A made-up word that only a file holds, which the next model reads. */
+const FILE_WORD = "brindlewick";
+
 const REPO = new URL("..", import.meta.url).pathname;
 const session = `ama-test-${process.pid}-1`;
 let root: string;
 let env: Env;
 /** The IDs of the agents that this run started, whose units it kills. */
 const started: string[] = [];
+/** Each harness's profile, which its agent starts with, on stdin. */
+const profiles = {} as Record<Harness, object>;
+/**
+ * The profile that each harness's agent switches onto: the next harness's,
+ * with a config folder of its own, since the next harness's agent runs in
+ * its folder meanwhile.
+ */
+const nextProfiles = {} as Record<Harness, object>;
 
 beforeAll(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "ama-live-harnesses-")));
@@ -84,7 +109,27 @@ beforeAll(async () => {
     "--folder",
     join(root, "folder"),
   ]);
-});
+  // An update of the harnesses fetches the new builds here.
+  for (const harness of Object.keys(HARNESSES) as Harness[]) {
+    const dir = join(root, harness);
+    await mkdir(dir);
+    profiles[harness] = {
+      harness,
+      name: harness,
+      command: await command(harness, dir),
+      args: [],
+      env: await configFolder(harness, dir),
+    };
+  }
+  for (const harness of Object.keys(HARNESSES) as Harness[]) {
+    const dir = join(root, harness, "next");
+    await mkdir(dir);
+    nextProfiles[harness] = {
+      ...profiles[NEXT[harness]],
+      env: await configFolder(NEXT[harness], dir),
+    };
+  }
+}, 600_000);
 
 afterAll(async () => {
   for (const id of started) await killUnit(session, id, env).catch(() => {});
@@ -106,7 +151,8 @@ async function ama(args: string[], stdin = ""): Promise<string> {
   ]);
   // wait ends with 3 while the agent still works.
   if (code !== 0 && !(args[1] === "wait" && code === 3)) {
-    throw new Error(`ama ${args.join(" ")}: ${err.trim()}`);
+    // A refused request prints the runner's answer on stdout.
+    throw new Error(`ama ${args.join(" ")}: ${err.trim()} ${out.trim()}`);
   }
   return out;
 }
@@ -201,18 +247,11 @@ async function allow(id: string, request: AgentRecord["requests"][number]) {
 }
 
 for (const harness of Object.keys(HARNESSES) as Harness[]) {
-  test.concurrent(`${harness}: a reply and its transcript, a side question, a permission request, a stop, and a resume that keeps the conversation`, async () => {
+  const next = NEXT[harness];
+  test.concurrent(`${harness}: a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, and a switch onto ${next} and back`, async () => {
     const id = `live-${harness}`;
-    const dir = join(root, harness);
-    const folder = join(dir, "folder");
-    await mkdir(folder, { recursive: true });
-    const profile = {
-      harness,
-      name: harness,
-      command: await command(harness, dir),
-      args: [],
-      env: await configFolder(harness, dir),
-    };
+    const folder = join(root, harness, "folder");
+    await mkdir(folder);
     const { asks, model } = HARNESSES[harness];
     started.push(id);
     await ama(
@@ -230,11 +269,14 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
         ...model,
         ...(asks ? ["--permission-mode", asks] : []),
       ],
-      JSON.stringify(profile),
+      JSON.stringify(profiles[harness]),
     );
 
     // A reply, and the transcript that the dashboard reads for it.
-    await ama(["agent", "prompt", id, "Reply with exactly one word: pong"]);
+    await ama(
+      ["agent", "prompt", id],
+      `Remember the made-up codeword ${WORD} for later. Reply with exactly one word: pong`,
+    );
     let now = await settle(id);
     expect(now.activity).toBe("idle");
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
@@ -251,25 +293,26 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     const after = await readTranscript(agentOf(await settle(id)), null);
     expect(after.excerpt).not.toContain("Which one word did you reply with?");
 
-    // A command that writes asks first, and runs once allowed. Codex's cheap
-    // model often stops when its read-only sandbox blocks the command, instead
-    // of asking to run it outside, so the prompt asks for that outright.
+    // A command that writes, so that the switch hands on a tool call. Where
+    // the harness asks first, it runs once allowed. Codex's cheap model often
+    // stops when its read-only sandbox blocks the command, instead of asking
+    // to run it outside, so the prompt asks for that outright.
+    await ama(
+      ["agent", "prompt", id],
+      asks
+        ? "Run the shell command `touch live-check.txt` in the current folder, outside the sandbox with escalated permissions. Do nothing else."
+        : "Run the shell command `touch live-check.txt` in the current folder. Do nothing else.",
+    );
+    now = await settle(id);
     if (asks) {
-      await ama(
-        ["agent", "prompt", id],
-        "Run the shell command `touch live-check.txt` in the current folder, outside the sandbox with escalated permissions. Do nothing else.",
-      );
-      now = await settle(id);
       expect(now.requests.length).toBeGreaterThan(0);
       for (let i = 0; i < 3 && now.requests[0]; i++) {
         await allow(id, now.requests[0]);
         now = await settle(id);
       }
-      expect(now.activity).toBe("idle");
-      expect(await Bun.file(join(folder, "live-check.txt")).exists()).toBe(
-        true,
-      );
     }
+    expect(now.activity).toBe("idle");
+    expect(await Bun.file(join(folder, "live-check.txt")).exists()).toBe(true);
 
     // A stop ends a long reply.
     await ama(
@@ -293,6 +336,62 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     now = await settle(id);
     expect(now.activity).toBe("idle");
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+
+    // A harness switch: the next harness starts from a history that the
+    // switch writes in its format. A broken history starts without an
+    // error, so only the next model can tell, by the word.
+    await ama(
+      ["agent", "harness", id, "--profile", "-", ...HARNESSES[next].model],
+      JSON.stringify(nextProfiles[harness]),
+    );
+    expect((await record(id)).harness).toBe(next);
+    await ama(
+      ["agent", "prompt", id],
+      "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+    );
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain(WORD);
+
+    // The next model reads a file with one of its own tools: only the file
+    // holds its word. A profile on stdin names no mode, so this command only reads.
+    await writeFile(join(folder, "switch-check.txt"), `${FILE_WORD}\n`);
+    await ama(
+      ["agent", "prompt", id],
+      "Run the shell command `cat switch-check.txt` in the current folder with your shell tool, and reply with the word that it prints only.",
+    );
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+      FILE_WORD,
+    );
+
+    // A resume keeps the written history: only that holds the reply "pong",
+    // which the next model never wrote.
+    await ama(["agent", "close", id]);
+    await ama(["agent", "resume", id]);
+    await ama(
+      ["agent", "prompt", id],
+      "Without running any tool: which one word did you reply with to my first message? Reply with that word only.",
+    );
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+
+    // And back onto the first harness, so that the three tests switch each
+    // harness onto each other once.
+    await ama(
+      ["agent", "harness", id, "--profile", "-", ...model],
+      JSON.stringify(profiles[harness]),
+    );
+    expect((await record(id)).harness).toBe(harness);
+    await ama(
+      ["agent", "prompt", id],
+      "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+    );
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain(WORD);
     await ama(["agent", "close", id]);
   }, 600_000);
 }

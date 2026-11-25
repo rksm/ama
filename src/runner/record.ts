@@ -147,6 +147,15 @@ export interface Stint extends ReaderStint {
   conversation: ConversationRef & { configDir: string };
 }
 
+/** A conversation's chain: its marker and its earlier stints. */
+export type Chain = Pick<Conversation, "marker" | "earlier">;
+
+/** The chain of a conversation, without the fields that it lacks. */
+export function chainOf(conversation: Chain | null | undefined): Chain {
+  const { marker, earlier } = conversation ?? {};
+  return { ...(marker && { marker }), ...(earlier && { earlier }) };
+}
+
 /**
  * A request's question, which the page's form shows. The fake harness of the
  * tests asks too, so its agent can be "fake" besides the three harnesses.

@@ -60,6 +60,7 @@ function agent(
     model: null,
     tasks: null,
     cleanup: null,
+    harnessSwitch: null,
     restart: null,
     outdated: false,
     progress: null,

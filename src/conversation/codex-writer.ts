@@ -57,11 +57,11 @@ export function codexItems(
         // An output has no field for an error, so a failed call's output
         // says so in its first word.
         const text = item.error ? `Error: ${item.output}` : item.output;
-        // lessismore: no run put an image into a function_call_output. The
-        // form is the one that Codex's FunctionCallOutputBody takes, a list
-        // of input_text and input_image items, as Codex's own rollouts hold
-        // for a tool's images. Revisit when the first live check with an
-        // image in a tool result refuses it.
+        // lessismore: one run, H2.3, put an image into a function_call_output,
+        // and Codex took it. The form is the one that Codex's
+        // FunctionCallOutputBody takes, a list of input_text and input_image
+        // items, as Codex's own rollouts hold for a tool's images. Revisit
+        // when Codex refuses such an output.
         const output =
           item.images.length === 0
             ? text

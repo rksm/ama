@@ -5,6 +5,7 @@
 import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
+import { chainFollow, chainLine, chainPage } from "../conversation/chain.ts";
 import { readPromptHistory } from "../conversation/history.ts";
 import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
@@ -64,6 +65,7 @@ import {
   openBlock,
   openFile,
 } from "./files.ts";
+import { Switcher } from "./harness.ts";
 import { openLink } from "./links.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { startMetaAgent } from "./meta.ts";
@@ -244,6 +246,7 @@ export async function startDashboard(options: DashboardOptions) {
   }
   const cleaner = new Cleaner(store, options.cleanup, machines, save);
   cleaner.restore(saved.cleanups ?? [], targets);
+  const switcher = new Switcher(store, machines);
   const pages = new PageStreams();
   await machinesKnown(store, READY_MS);
   const server = serve({
@@ -254,8 +257,15 @@ export async function startDashboard(options: DashboardOptions) {
     targets,
     machines,
     cleaner,
+    switcher,
     conversations: {
       ...transcripts,
+      // The page reads the whole chain of a conversation that switched harnesses.
+      newestPage: (agent, ssh, signal) => chainPage(agent, ssh, null, signal),
+      olderPage: (agent, ssh, before, signal) =>
+        chainPage(agent, ssh, before, signal),
+      lineEntries: chainLine,
+      follow: chainFollow,
       readModel,
       listSubagents,
       readPromptHistory,
@@ -302,6 +312,7 @@ export async function startDashboard(options: DashboardOptions) {
       refresher.stop();
       stopCopilot();
       cleaner.stop();
+      switcher.stop();
       stopTracking();
       stopConfig();
       stopSnippets();
@@ -344,6 +355,8 @@ export interface ServeOptions {
   machines?: Map<string, MachineClient>;
   /** The pending close-and-cleanups. */
   cleaner: Cleaner;
+  /** The harness switches that wait for a compaction. */
+  switcher: Switcher;
   /** The transcript reads of the conversation routes. */
   conversations: ConversationReader;
   /** Saves the store's summaries and statuses set by hand. */
@@ -380,6 +393,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     refresher,
     targets,
     cleaner,
+    switcher,
     conversations,
     save,
     closed,
@@ -409,6 +423,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       targets,
       machines,
       cleaner,
+      switcher,
       save,
       conversations,
       list,

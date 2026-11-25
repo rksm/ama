@@ -3,10 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
+import { DEFAULT_PROFILES } from "../runner/profiles.ts";
 import type { AgentRecord, Conversation } from "../runner/record.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
+import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
+import { Switcher } from "./harness.ts";
 import {
   type MachineClient,
   type RunnerAnswer,
@@ -36,12 +39,18 @@ const snapshot = (fields: Partial<AgentRecord>) => ({
 
 /**
  * A store with the agent, and a machine client that answers each call with
- * `answer`, or with what `answer` gives for the request's type. Each
- * cleanup check finds the cleanup done.
+ * `answer`, with what `answer` gives for the request's type, or with what
+ * it returns for the request. Each cleanup check finds the cleanup done.
  */
 function setup(
   fields: Partial<AgentRecord>,
-  answer: RunnerAnswer | Error | Record<string, RunnerAnswer | Error> = {
+  answer:
+    | RunnerAnswer
+    | Error
+    | Record<string, RunnerAnswer | Error>
+    | ((
+        request: Record<string, unknown>,
+      ) => RunnerAnswer | Promise<RunnerAnswer>) = {
     ok: true,
   },
   /** What the transcript holds at each offset. */
@@ -60,6 +69,7 @@ function setup(
     async call(id, request) {
       calls.push({ id, request });
       if (answer instanceof Error) throw answer;
+      if (typeof answer === "function") return answer(request);
       if (typeof answer.ok === "boolean") return answer as RunnerAnswer;
       const given = (answer as Record<string, RunnerAnswer | Error>)[
         request.type as string
@@ -100,23 +110,29 @@ function setup(
     classifyCleanup: async () => "CLEANUP_DONE",
   };
   const cleaner = new Cleaner(store, checks, machines);
+  const switcher = new Switcher(store, machines);
   const route = (action: string, body: unknown = {}, method = "POST") =>
     runnerRoute(
-      new Request("http://127.0.0.1/", {
-        method,
-        headers: {
-          host: "127.0.0.1",
-          origin: "http://127.0.0.1",
-          "content-type": "application/json",
+      // A GET's body goes into the query.
+      new Request(
+        `http://127.0.0.1/?${method === "GET" ? new URLSearchParams(body as Record<string, string>) : ""}`,
+        {
+          method,
+          headers: {
+            host: "127.0.0.1",
+            origin: "http://127.0.0.1",
+            "content-type": "application/json",
+          },
+          body: method === "GET" ? undefined : JSON.stringify(body),
         },
-        body: method === "GET" ? undefined : JSON.stringify(body),
-      }),
+      ),
       server,
       { machine: "box", pane: "a1", action },
       store,
       [local],
       machines,
       cleaner,
+      switcher,
       () => {},
       { lineEntries: async (_agent, _ssh, at) => lines.get(at) ?? null },
       async () => sessions,
@@ -199,6 +215,7 @@ test("an unknown action or agent answers 404, and the cleanup's wait ends with c
     [local],
     new Map(),
     new Cleaner(store),
+    new Switcher(store, new Map()),
     () => {},
     { lineEntries: async () => null },
     async () => [],
@@ -588,6 +605,22 @@ const claude = (value: string, configDir = "/config"): Conversation => ({
   configDir,
 });
 
+/** The chain of a conversation after a harness switch. */
+const CHAIN = {
+  marker: "hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+  earlier: [
+    {
+      conversation: claude("old"),
+      marker: null,
+      start: 0,
+      end: 9,
+      profile: "claude",
+      model: null,
+      switchedAt: 1,
+    },
+  ],
+};
+
 /** A prompt entry at the offset, with the harness's ID `id`. */
 const prompt = (at: number, id?: string): Entry[] => [
   {
@@ -706,7 +739,11 @@ test("each call of a request with the page's ID runs once per ID, also when the 
 
 test("a resume list's pick switches the agent onto the conversation, in its config folder", async () => {
   const listed = [{ id: "c2", title: null, prompt: "hi", updatedAt: 1 }];
-  const own = { ...claude("c1"), rewind: { prompt: "u1", bytes: 9 } };
+  const own = {
+    ...claude("c1"),
+    rewind: { prompt: "u1", bytes: 9 },
+    ...CHAIN,
+  };
   const { calls, route } = setup(
     { harness: "claude", conversation: own },
     { ok: true },
@@ -722,6 +759,9 @@ test("a resume list's pick switches the agent onto the conversation, in its conf
     to: claude("c2"),
   });
   expect(calls[0]?.request.to).not.toHaveProperty("rewind");
+  // Another conversation has no chain.
+  expect(calls[0]?.request.to).not.toHaveProperty("marker");
+  expect(calls[0]?.request.to).not.toHaveProperty("earlier");
   // Only a conversation that the list finds, since the harness cannot
   // start on another.
   expect((await route("resume", { session: "c3" }))?.status).toBe(400);
@@ -762,22 +802,435 @@ test("an edit writes its copy and switches the agent onto it", async () => {
   const at = Buffer.byteLength(text.split("\n")[0] ?? "") + 1;
   const { calls, route } = setup({
     harness: "claude",
-    conversation: claude(id, configDir),
+    conversation: { ...claude(id, configDir), ...CHAIN },
   });
-  const res = await route("edit", { session: id, at, n: 0, text: "Lime." });
+  // The page's offset: the earlier stint's own part of 9 bytes comes first,
+  // and the edit copies the line at its own offset in the newest stint.
+  const res = await route("edit", {
+    session: id,
+    at: 9 + at,
+    n: 0,
+    text: "Lime.",
+  });
   expect(res?.status).toBe(200);
   const { session } = await (res as Response).json();
   expect(session).not.toBe(id);
   expect(calls[0]?.request).toMatchObject({
     type: "switch",
     conversation: id,
-    to: claude(session, configDir),
+    // The copy keeps the chain.
+    to: { ...claude(session, configDir), ...CHAIN },
   });
   expect(await readFile(join(folder, `${session}.jsonl`), "utf8")).toContain(
     '"text":"Lime."',
   );
   // An edit made on the page of another conversation changes nothing.
-  const old = await route("edit", { session: "c0", at, n: 0, text: "x" });
+  const old = await route("edit", {
+    session: "c0",
+    at: 9 + at,
+    n: 0,
+    text: "x",
+  });
   expect(old?.status).toBe(409);
   expect(calls).toHaveLength(1);
+});
+
+// The harness switch
+
+/** A Claude agent on c1, with the opus window of its record, and a second Claude profile. */
+function switching(
+  answer: Parameters<typeof setup>[1],
+  fields: Partial<AgentRecord> = {},
+) {
+  const found = setup(
+    {
+      harness: "claude",
+      profile: { name: "claude", command: "claude", args: [], env: {} },
+      conversation: claude("c1"),
+      model: "opus",
+      context: { tokens: 5, window: 1000 },
+      ...fields,
+    },
+    answer,
+  );
+  found.store.setConfig(
+    {
+      ...DEFAULT_CONFIG,
+      profiles: {
+        ...DEFAULT_PROFILES,
+        "claude-work": {
+          harness: "claude",
+          command: "claude-work",
+          args: [],
+          env: { CLAUDE_CONFIG_DIR: "/work" },
+          permissionMode: "plan",
+        },
+      },
+    },
+    null,
+  );
+  return found;
+}
+
+/** The runner's request harness for claude-work's opus at high. */
+const TO_WORK = {
+  type: "harness",
+  conversation: "c1",
+  profile: {
+    harness: "claude",
+    name: "claude-work",
+    command: "claude-work",
+    args: [],
+    env: { CLAUDE_CONFIG_DIR: "/work" },
+  },
+  model: "opus",
+  effort: "high",
+  permissionMode: "plan",
+};
+const PICK = { profile: "claude-work", model: "opus", effort: "high" };
+const COUNTS = { prompts: 3, replies: 3, calls: 2 };
+
+test("GET harness answers the preview's counts and estimate, the next model's window, and what ends", async () => {
+  const { calls, route } = switching(
+    { ok: true, counts: COUNTS, estimate: 950 },
+    { background: ["a shell"] },
+  );
+  const res = await route("harness", PICK, "GET");
+  expect(await res.json()).toEqual({
+    counts: COUNTS,
+    estimate: 950,
+    window: 1000,
+    // Over 90% of the window.
+    tooLarge: true,
+    canCompact: true,
+    background: ["a shell"],
+    // claude-work's own mode (switchedMode).
+    permissionMode: "plan",
+    refused: null,
+  });
+  expect(calls[0]?.request).toMatchObject({ ...TO_WORK, preview: true });
+  // A pick that the profile's program does not offer never reaches the runner.
+  expect((await route("harness", { ...PICK, model: "x" }, "GET")).status).toBe(
+    400,
+  );
+  expect((await route("harness", { model: "opus" }, "GET")).status).toBe(400);
+  expect(calls).toHaveLength(1);
+});
+
+test("GET harness names the mode after the switch: plan stays plan where the next harness has it, and another mode takes the next profile's", async () => {
+  const toCodex = async (permissionMode: string) => {
+    const { route } = switching(
+      { ok: true, counts: COUNTS, estimate: 10 },
+      { permissionMode },
+    );
+    const res = await route("harness", { ...PICK, profile: "codex" }, "GET");
+    expect(res.status).toBe(200);
+    return (await res.json()).permissionMode;
+  };
+  expect(await toCodex("plan")).toBe("plan");
+  expect(await toCodex("auto")).toBe("full-access");
+});
+
+test("GET harness names the runner's refusal, and a Pi agent cannot compact first", async () => {
+  const busy = switching({
+    ok: false,
+    error: "busy",
+    message: "the agent is working",
+  });
+  expect(await (await busy.route("harness", PICK, "GET")).json()).toEqual({
+    counts: null,
+    estimate: null,
+    window: 1000,
+    tooLarge: false,
+    canCompact: true,
+    background: [],
+    permissionMode: "plan",
+    refused: "the agent is working",
+  });
+  const pi = switching(
+    { ok: true, counts: COUNTS, estimate: 10 },
+    {
+      harness: "pi",
+      profile: { name: "pi", command: "pi", args: [], env: {} },
+    },
+  );
+  const plan = await (
+    await pi.route("harness", { ...PICK, profile: "claude" }, "GET")
+  ).json();
+  expect(plan).toMatchObject({ canCompact: false, tooLarge: false });
+});
+
+test("POST harness switches under the page's ID, and passes a refusal on", async () => {
+  const { calls, route } = switching({ ok: true });
+  const id = crypto.randomUUID();
+  const res = await route("harness", { ...PICK, conversation: "c1", id });
+  expect(await res.json()).toEqual({ ok: true });
+  expect(calls[0]?.request).toMatchObject({ ...TO_WORK, id: `${id} harness` });
+  expect(calls[0]?.request).not.toHaveProperty("preview");
+
+  const moved = switching({
+    ok: false,
+    error: "conversation_changed",
+    message: "the conversation is c2 now",
+  });
+  const old = await moved.route("harness", { ...PICK, conversation: "c1" });
+  expect(old.status).toBe(409);
+  expect(await old.json()).toEqual({ error: "the conversation is c2 now" });
+});
+
+test("Compact first sends /compact, and switches once the compaction's turn has ended", async () => {
+  const { calls, route, store } = switching((request) =>
+    request.type === "get" ? { ok: true, record: { seq: 4 } } : { ok: true },
+  );
+  const id = crypto.randomUUID();
+  const body = { ...PICK, conversation: "c1", compact: true, id };
+  expect(await (await route("harness", body)).json()).toEqual({
+    ok: true,
+    compacting: true,
+  });
+  expect(calls.map((c) => c.request.type)).toEqual([
+    "harness",
+    "get",
+    "prompt",
+  ]);
+  expect(calls[0]?.request.preview).toBe(true);
+  expect(calls[2]?.request).toMatchObject({
+    id: `${id} prompt`,
+    text: "/compact",
+    mode: "queue",
+  });
+  const view = () => store.agent("local", "a1");
+  expect(view()?.harnessSwitch).toEqual({
+    profile: "claude-work",
+    error: null,
+  });
+  // The page's resend answers as the first time, and another switch waits.
+  expect(await (await route("harness", body)).json()).toEqual({
+    ok: true,
+    compacting: true,
+  });
+  const other = await route("harness", { ...PICK, conversation: "c1" });
+  expect(other.status).toBe(409);
+  expect(calls).toHaveLength(3);
+
+  const seen = (fields: Partial<AgentRecord>) =>
+    store.applySnapshot(
+      "local",
+      snapshot({
+        harness: "claude",
+        conversation: claude("c1"),
+        ...fields,
+      }),
+    );
+  // Its start, and a view that names the queued prompt, switch nothing.
+  seen({ seq: 5, activity: "working" });
+  seen({ seq: 6, queue: [{ id: "p", text: "x", images: [], held: false }] });
+  expect(calls).toHaveLength(3);
+  seen({ seq: 6 });
+  await until(() => calls.length === 4, "the switch");
+  expect(calls[3]?.request).toMatchObject({ ...TO_WORK, id: `${id} harness` });
+  expect(calls[3]?.request.at).toBeNumber();
+  expect(calls[3]?.request).not.toHaveProperty("preview");
+  await until(() => view()?.harnessSwitch === null, "the switch's end");
+});
+
+test("a switch that fails after the compaction leaves its reason until cancel-switch", async () => {
+  let switches = 0;
+  const { route, store } = switching((request) => {
+    if (request.type === "get") return { ok: true, record: { seq: 1 } };
+    if (request.type !== "harness" || request.preview) return { ok: true };
+    switches += 1;
+    return { ok: false, error: "failed", message: "claude-work did not start" };
+  });
+  const body = { ...PICK, conversation: "c1", compact: true };
+  expect((await route("harness", body)).status).toBe(200);
+  store.applySnapshot(
+    "local",
+    snapshot({ harness: "claude", conversation: claude("c1"), seq: 3 }),
+  );
+  const view = () => store.agent("local", "a1");
+  await until(() => !!view()?.harnessSwitch?.error, "the failed switch");
+  expect(view()?.harnessSwitch).toEqual({
+    profile: "claude-work",
+    error: "claude-work did not start",
+  });
+  // A later view sends nothing more.
+  store.applySnapshot(
+    "local",
+    snapshot({ harness: "claude", conversation: claude("c1"), seq: 5 }),
+  );
+  expect(switches).toBe(1);
+  expect((await route("cancel-switch")).status).toBe(200);
+  expect(view()?.harnessSwitch).toBeNull();
+});
+
+test("a stop, a dequeue of /compact, and a held /compact end the wait, and a refused /compact starts none", async () => {
+  const id = "page";
+  const body = { ...PICK, conversation: "c1", compact: true, id };
+  const answers = (request: Record<string, unknown>): RunnerAnswer =>
+    request.type === "get" ? { ok: true, record: { seq: 1 } } : { ok: true };
+  const compacting = async () => {
+    const found = switching(answers);
+    expect((await found.route("harness", body)).status).toBe(200);
+    const view = () => found.store.agent("local", "a1");
+    expect(view()?.harnessSwitch?.error).toBeNull();
+    return { ...found, view };
+  };
+
+  const stopped = await compacting();
+  expect((await stopped.route("stop", {})).status).toBe(200);
+  expect(stopped.view()?.harnessSwitch).toBeNull();
+
+  const dequeued = await compacting();
+  await dequeued.route("dequeue", { prompt: "other" });
+  expect(dequeued.view()?.harnessSwitch).not.toBeNull();
+  await dequeued.route("dequeue", { prompt: `${id} prompt` });
+  expect(dequeued.view()?.harnessSwitch).toBeNull();
+
+  const held = await compacting();
+  const prompt = { id: `${id} prompt`, text: "/compact", images: [] };
+  held.store.applySnapshot(
+    "local",
+    snapshot({
+      harness: "claude",
+      conversation: claude("c1"),
+      seq: 3,
+      queue: [{ ...prompt, held: true }],
+    }),
+  );
+  expect(held.view()?.harnessSwitch).toEqual({
+    profile: "claude-work",
+    error: "the harness did not take /compact",
+  });
+  expect(held.calls.filter((c) => c.request.type === "harness")).toHaveLength(
+    1,
+  );
+
+  const refused = switching((request) =>
+    request.type === "prompt"
+      ? { ok: false, error: "not_sent", message: "no" }
+      : answers(request),
+  );
+  expect((await refused.route("harness", body)).status).toBe(409);
+  expect(refused.store.agent("local", "a1")?.harnessSwitch).toBeNull();
+});
+
+test("Compact first holds the agent while it runs its checks and its prompt, and a stop then ends it", async () => {
+  // The first /compact answers once the test says so.
+  // Typed by a cast: TypeScript narrows a plain null to it for good.
+  let taken = null as ((answer: RunnerAnswer) => void) | null;
+  const { calls, route, store } = switching((request) => {
+    if (request.type === "get") return { ok: true, record: { seq: 1 } };
+    if (request.type !== "prompt" || taken) return { ok: true };
+    return new Promise((resolve) => {
+      taken = resolve;
+    });
+  });
+  const body = { ...PICK, conversation: "c1", compact: true, id: "first" };
+  const first = route("harness", body);
+  await until(() => calls.some((c) => c.request.type === "prompt"), "/compact");
+  // A second switch waits for the first, and the page's resend answers as the first.
+  const second = await route("harness", { ...body, id: "second" });
+  expect(second.status).toBe(409);
+  expect(await (await route("harness", body)).json()).toEqual({
+    ok: true,
+    compacting: true,
+  });
+  expect((await route("stop", {})).status).toBe(200);
+  taken?.({ ok: true });
+  expect((await first).status).toBe(409);
+  expect(store.agent("local", "a1")?.harnessSwitch).toBeNull();
+  // The agent is free again.
+  expect((await route("harness", { ...body, id: "third" })).status).toBe(200);
+});
+
+test("Compact first refuses a harness that cannot compact, and what the runner refuses", async () => {
+  const pi = switching(
+    { ok: true },
+    {
+      harness: "pi",
+      profile: { name: "pi", command: "pi", args: [], env: {} },
+    },
+  );
+  const body = {
+    ...PICK,
+    profile: "claude",
+    conversation: "c1",
+    compact: true,
+  };
+  expect((await pi.route("harness", body)).status).toBe(409);
+  expect(pi.calls).toEqual([]);
+  const busy = switching({ ok: false, error: "busy", message: "working" });
+  const res = await busy.route("harness", { ...body, profile: "claude-work" });
+  expect(res.status).toBe(409);
+  expect(busy.calls.map((c) => c.request.type)).toEqual(["harness"]);
+  expect(busy.store.agent("local", "a1")?.harnessSwitch).toBeNull();
+});
+
+test("Rewind and Edit refuse an entry of an earlier stint, and turn the page's offset into the newest stint's", async () => {
+  const id = "c3c3c3c3-fa57-4377-b535-8ea04c945b40";
+  const fixtures = join(import.meta.dir, "../conversation/fixtures");
+  const text = await readFile(join(fixtures, "claude/edit.jsonl"), "utf8");
+  const folder = join(configDir, "projects", "-chain");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, `${id}.jsonl`), text);
+  // The stint before ran in Codex, and its own part is 1,000 bytes long.
+  const codex = join(configDir, "codex.jsonl");
+  await writeFile(codex, await readFile(join(fixtures, "chain/codex.jsonl")));
+  const conversation: Conversation = {
+    ...claude(id, configDir),
+    marker: "hs-2a2a2a2a-0000-4000-8000-000000000002",
+    earlier: [
+      {
+        conversation: {
+          source: "ama:codex",
+          agent: "codex",
+          kind: "path",
+          value: codex,
+          configDir,
+        },
+        marker: null,
+        start: 0,
+        end: 1000,
+        profile: "codex",
+        model: "gpt-6.2-sol",
+        switchedAt: 1,
+      },
+    ],
+  };
+  const at = Buffer.byteLength(text.split("\n")[0] ?? "") + 1;
+  const { calls, route } = setup(
+    { harness: "claude", conversation },
+    { ok: true },
+    new Map([[1000 + at, prompt(1000 + at, "u1")]]),
+  );
+  for (const action of ["rewind", "edit"]) {
+    const res = await route(action, {
+      session: id,
+      at: 10,
+      n: 0,
+      text: "x",
+      files: false,
+    });
+    expect(res?.status).toBe(409);
+    expect((await (res as Response).json()).error).toStartWith(
+      `that ${action === "edit" ? "entry" : "prompt"} ran in Codex · gpt-6.2-sol, before a harness switch`,
+    );
+  }
+  expect(calls).toEqual([]);
+  const res = await route("edit", {
+    session: id,
+    at: 1000 + at,
+    n: 0,
+    text: "Lime.",
+  });
+  expect(res?.status).toBe(200);
+  const { session } = await (res as Response).json();
+  expect(await readFile(join(folder, `${session}.jsonl`), "utf8")).toContain(
+    '"text":"Lime."',
+  );
+  expect((await route("rewind", { at: 1000 + at, files: false }))?.status).toBe(
+    200,
+  );
+  expect(calls.map((c) => c.request.type)).toEqual(["switch", "rewind"]);
 });

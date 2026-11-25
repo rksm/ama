@@ -44,6 +44,7 @@ import {
   type Conversation,
   HARNESSES,
   type Harness,
+  isConversation,
   isObject,
   isProfile,
   type Profile,
@@ -123,6 +124,17 @@ export const USAGE = `Usage:
       JSON: [{"question": Q, "response": A}, ...].
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
+  ama agent harness ID --profile NAME|- [--model M] [--effort E] [--preview]
+      Switches the agent to another profile, and so to another harness or
+      account, with the model and the effort, or else the harness's own,
+      and the profile's permission mode. The agent keeps its ID, and the
+      next model gets the conversation since its newest compaction. It
+      needs an idle agent with an empty queue and no request waiting, and
+      after a rewind of Claude Code a prompt first. It leaves the profile
+      meta alone, and plan stays plan where the next harness has it. When
+      the next harness does not start, the agent goes on in the old one.
+      With --preview, it switches nothing, and prints what the next model
+      would get: the counts, and the estimate of its tokens.
   ama agent save ID NAME
       Saves stdin as the file NAME in a new folder of the agent's folder,
       for a prompt that names it, and prints the file's path.
@@ -262,7 +274,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     } as const;
     const flags = parse(args, options);
     noPositionals(flags.positionals);
-    const { values, profile } = await jsonOptions(flags.values, options);
+    const { values, objects } = await jsonOptions(flags.values, options);
     const standalone = flags.values.standalone === true;
     const { session, paths } = sessionOf(values, env);
     const id = values.id ?? agentId(values.name ?? "");
@@ -275,7 +287,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
         const params = await startParams(
           values,
           standalone,
-          profile,
+          objects,
           paths,
           env,
         );
@@ -392,6 +404,36 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { paths } = sessionOf(values, env);
     return printAnswer(
       await send(paths, oneId(positionals), { type: "interrupt" }),
+    );
+  },
+
+  async harness(args, env) {
+    const { values, positionals } = parse(args, {
+      profile: { type: "string" },
+      model: { type: "string" },
+      effort: { type: "string" },
+      preview: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    if (values.profile === undefined) {
+      throw new UsageError("harness needs --profile");
+    }
+    const { harness, profile, permissionMode } = await readProfile(
+      values.profile,
+      env,
+    );
+    const record = await recordOf(paths, id);
+    return printAnswer(
+      await send(paths, id, {
+        type: "harness",
+        conversation: record.conversation?.value ?? null,
+        profile: { harness, ...profile },
+        model: values.model ?? null,
+        effort: values.effort ?? null,
+        permissionMode,
+        ...(values.preview && { preview: true }),
+      }),
     );
   },
 
@@ -746,19 +788,30 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
 };
 
 /**
+ * The options of a start that the JSON can give as objects: the whole
+ * profile, as --profile - takes it, and the whole conversation to continue
+ * or to fork, as a record names it, so that its chain goes with it.
+ */
+const OBJECTS = ["profile", "continue", "fork"];
+
+/**
  * The command's options: its flags, or with --json the object on stdin,
- * keyed as the flags, over them. The dashboard's machine client takes this
+ * keyed as the flags, over them, with the options of OBJECTS that it gives
+ * as objects under `objects`. The dashboard's machine client takes this
  * form, since it passes only plain words through SSH, and a name or a
- * folder can hold any text. The profile of a start can be the whole
- * profile there, as --profile - takes it.
+ * folder can hold any text.
  */
 async function jsonOptions(
   flags: Record<string, string | boolean | undefined>,
   options: Record<string, { type: "string" | "boolean" }>,
-): Promise<{ values: Record<string, string | undefined>; profile: unknown }> {
+): Promise<{
+  values: Record<string, string | undefined>;
+  objects: Record<string, Record<string, unknown>>;
+}> {
   const { json, ...given } = flags;
   const values = given as Record<string, string | undefined>;
-  if (!json) return { values, profile: values.profile };
+  const objects: Record<string, Record<string, unknown>> = {};
+  if (!json) return { values, objects };
   let data: unknown;
   try {
     data = JSON.parse(await Bun.stdin.text());
@@ -770,28 +823,28 @@ async function jsonOptions(
     if (options[key]?.type !== "string") {
       throw new UsageError(`no option ${key}`);
     }
-    if (typeof value !== "string" && !(key === "profile" && isObject(value))) {
-      throw new UsageError(`the option ${key} is no text`);
-    }
+    if (typeof value === "string") values[key] = value;
+    else if (OBJECTS.includes(key) && isObject(value)) objects[key] = value;
+    else throw new UsageError(`the option ${key} is no text`);
   }
-  const { profile, ...texts } = data as Record<string, string>;
-  return {
-    values: { ...values, ...texts },
-    profile: profile ?? values.profile,
-  };
+  return { values, objects };
 }
 
 /** The start parameters of a new agent, from the flags. */
 async function startParams(
   values: Record<string, string | undefined>,
   standalone: boolean,
-  profileValue: unknown,
+  objects: Record<string, unknown>,
   paths: SessionPaths,
   env: Env,
 ): Promise<StartParams> {
-  if (values.continue !== undefined && values.fork !== undefined) {
+  const profileValue = objects.profile ?? values.profile;
+  const continued = objects.continue ?? values.continue;
+  const fork = objects.fork ?? values.fork;
+  if (continued !== undefined && fork !== undefined) {
     throw new UsageError("give --continue or --fork, not both");
   }
+  const from = continued ?? fork;
   // An agent that starts another passes itself on, without an argument: as
   // the parent, and for what the start leaves out. Without a profile, the
   // worker runs as the caller does: with the profile and the permission mode
@@ -808,7 +861,6 @@ async function startParams(
   const { harness, profile, permissionMode } = twin
     ? twin
     : await readProfile(profileValue, env);
-  const from = values.continue ?? values.fork;
   const own = twin && from === undefined && values.model === undefined;
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
@@ -835,7 +887,7 @@ async function startParams(
         ? null
         : {
             conversation: conversationOf(harness, from),
-            fork: values.fork !== undefined,
+            fork: fork !== undefined,
           },
   };
 }
@@ -892,18 +944,28 @@ async function readProfile(
 
 /**
  * The conversation to continue or to fork, as the CLI knows it: its ID, or a
- * Pi session file's path. The config folder stays empty until the adapter
- * names the conversation, and the runner's check of who holds a conversation
- * compares the IDs alone then.
+ * Pi session file's path, or the whole conversation as a record names it,
+ * of which it takes the value and the chain. The config folder stays empty
+ * until the adapter names the conversation, and the runner's check of who
+ * holds a conversation compares the IDs alone then.
  */
-function conversationOf(harness: Harness, value: string): Conversation {
-  return {
+function conversationOf(harness: Harness, given: unknown): Conversation {
+  const value = isObject(given) ? given.value : given;
+  if (typeof value !== "string") {
+    throw new UsageError("the conversation to continue or fork needs a value");
+  }
+  const conversation = {
     source: `ama:${harness}`,
     agent: harness,
-    kind: value.startsWith("/") ? "path" : "id",
+    kind: value.startsWith("/") ? ("path" as const) : ("id" as const),
     value,
     configDir: "",
+    ...(isObject(given) && { marker: given.marker, earlier: given.earlier }),
   };
+  if (!isConversation(conversation)) {
+    throw new UsageError("the conversation's marker or earlier stints are bad");
+  }
+  return conversation;
 }
 
 /** Resumes a closed agent, whose runner is gone, and returns its first state. */

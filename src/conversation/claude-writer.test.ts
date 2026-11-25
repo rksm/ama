@@ -269,6 +269,18 @@ test("an empty result says that the tool gave no output", () => {
   });
 });
 
+test("a result of an image alone holds only the image, also an error", () => {
+  for (const error of [false, true]) {
+    const [, result] = written({ ...read, output: "", images: [png], error });
+    expect(result.message.content[0]).toMatchObject({
+      content: [
+        { type: "image", source: expect.objectContaining({ type: "base64" }) },
+      ],
+      is_error: error,
+    });
+  }
+});
+
 test("Claude names a folder's sessions folder by its letters and digits", () => {
   expect(claudeProject("/home/sample/projects/ai/herdr-dashboard")).toBe(
     "-home-sample-projects-ai-herdr-dashboard",

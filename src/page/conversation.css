@@ -434,7 +434,7 @@
     font-size: 14px;
     line-height: 25px;
   }
-  /* The agent's replies name its harness, which the page learns from the agent's view (renderHeader). */
+  /* The agent's replies name its harness, which the page learns from the agent's view (renderHeader), or after a harness switch their stint's (agentHead). */
   .head .harness::before {
     content: var(--harness);
   }
@@ -555,6 +555,18 @@
     content: "";
     flex: 1;
     border-top: 1px solid var(--rule);
+  }
+  /* A harness switch's divider names both sides, and on a phone only the side that it went to (entryNode). */
+  .divider .short {
+    display: none;
+  }
+  @container (max-width: 480px) {
+    .divider .long {
+      display: none;
+    }
+    .divider .short {
+      display: inline;
+    }
   }
   #entries .divider summary {
     text-align: center;
@@ -1137,20 +1149,6 @@
   :scope:not([data-rewind]) .prompt .rewind {
     display: none;
   }
-  .rewind-files {
-    border: none;
-    margin: 0 0 8px;
-    padding: 0;
-  }
-  .rewind-files legend {
-    padding: 0;
-    font-weight: 600;
-  }
-  .rewind-files label {
-    display: block;
-    margin-top: 4px;
-  }
-
   /* The block editor of e, in place of a prompt's or a reply's text. Its text
      editor is the prompt box's (createTextEditor), and style.css styles both. */
   .editor-bar {

@@ -324,13 +324,14 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the session IDw s",
     "Copy the folderw d",
     "Refresh the summaryg",
-    "View",
     "✓Show summaryt s",
     "Show contextt c",
     "✓Show tool callst t",
     "✓Show thinkingt T",
     "Expand allS-TAB",
   ]);
+  // The view's toggles have a heading of their own.
+  expect(await text(".menu-section")).toBe("View");
   await js(`navigator.clipboard.writeText("")`);
   await press("C-n");
   await press("RET");
@@ -3830,11 +3831,16 @@ test("a click on the model's segment picks a model and then its effort in its me
   await js(`document.getElementById("model").click()`);
   expect(await menuOpen()).toBe(false);
   // The agent's record names no model yet, so the list starts at its top.
+  // After the program's models come config.yaml's other profiles, for a
+  // harness switch (test/keys-switch.ts).
   await js(`document.getElementById("model").click()`);
   await until(`document.querySelector(".menu:popover-open")`);
   expect(await items()).toEqual([
     "opus (claude-opus-5-5)",
     "haiku (claude-haiku-5-5)",
+    "claude (Claude Code)",
+    "codex (Codex)",
+    "pi (Pi)",
   ]);
   expect(await active()).toBe("opus (claude-opus-5-5)");
   // The efforts start on the model's default.
@@ -3859,17 +3865,16 @@ test("a click on the model's segment picks a model and then its effort in its me
   // m lists the models in the palette, where typing filters them.
   const entries = () =>
     js<string[]>(
-      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+      `[...document.querySelectorAll("#palette-list li[role=option]")].map((li) => li.textContent)`,
     );
   await press("m");
   await until(`document.getElementById("palette").open`);
   // Whether the list names opus current yet depends on when the agent's
   // program reports the switch, so the check reads only the models.
-  await waitFor(async () => (await entries()).length === 2, "the models");
-  expect((await entries()).map((e) => e.replace(" · current", ""))).toEqual([
-    "opus (claude-opus-5-5)",
-    "haiku (claude-haiku-5-5)",
-  ]);
+  await waitFor(async () => (await entries()).length === 5, "the models");
+  expect(
+    (await entries()).slice(0, 2).map((e) => e.replace(" · current", "")),
+  ).toEqual(["opus (claude-opus-5-5)", "haiku (claude-haiku-5-5)"]);
   await type("haiku");
   expect(await entries()).toEqual(["haiku (claude-haiku-5-5)"]);
   await press("C-g");

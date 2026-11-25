@@ -356,8 +356,63 @@ test("--json takes the options of a start and a create from stdin, with any text
     model: "m1",
     permissionMode: "plan",
   });
-  // An option that the command does not take, and one that is no text.
-  for (const options of [{ after: "w1" }, { name: 1 }]) {
+  // A fork of the whole conversation keeps its chain.
+  const chain = {
+    marker: `hs-${crypto.randomUUID()}`,
+    earlier: [
+      {
+        conversation: {
+          source: "ama:claude",
+          agent: "claude",
+          kind: "id" as const,
+          value: "old",
+          configDir: "/c",
+        },
+        marker: null,
+        start: 0,
+        end: 9,
+        profile: "claude",
+        model: null,
+        switchedAt: 1,
+      },
+    ],
+  };
+  const fork = { value: "c1", configDir: "/f", ...chain };
+  await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({
+      id: "a2",
+      profile: JSON.parse(fakeProfile),
+      folder,
+      workspace: "w1",
+      fork,
+    }),
+  );
+  const forked: StartParams = JSON.parse(
+    await readFile(
+      join(agentDir(sessionPaths(env.AMA_SESSION as string, env), "a2"), START),
+      "utf8",
+    ),
+  );
+  expect(forked.from).toEqual({
+    conversation: {
+      source: "ama:fake",
+      agent: "fake",
+      kind: "id",
+      value: "c1",
+      configDir: "",
+      ...chain,
+    },
+    fork: true,
+  });
+  // An option that the command does not take, one that is no text, and a
+  // conversation whose chain is bad.
+  for (const options of [
+    { after: "w1" },
+    { name: 1 },
+    { fork: { value: "c1", marker: "no" } },
+    { fork: { value: "c1", earlier: 0 } },
+  ]) {
     const bad = await ama(
       ["agent", "start", "--json"],
       JSON.stringify(options),
@@ -399,6 +454,18 @@ test("the short forms reach the runner", async () => {
   const refused = await ama(["agent", "call", id], '{"type":"nope"}');
   expect(refused.code).toBe(1);
   expect(refused.json().error).toBe("unknown_request");
+
+  // The fake writes no transcript, so the switch and its preview refuse.
+  const profile = { ...JSON.parse(fakeProfile), name: "other" };
+  for (const preview of [[], ["--preview"]]) {
+    const switched = await ama(
+      ["agent", "harness", id, "--profile", "-", ...preview],
+      JSON.stringify(profile),
+    );
+    expect(switched.code).toBe(1);
+    expect(switched.json()).toMatchObject({ error: "no_transcript" });
+  }
+  expect((await ama(["agent", "harness", id])).code).toBe(2);
 
   expect((await ama(["agent", "forget", id])).stderr).toContain("is open");
   expect((await ama(["agent", "close", id])).json()).toEqual({ ok: true });
