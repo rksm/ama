@@ -229,6 +229,31 @@ test("from the box, C-x o goes back to the layout's window, and the address bar 
   expect(await boxOpen()).toBe(true);
 });
 
+test("ESC in the box minimizes it, and the keys and the focus go to the layout's window", async () => {
+  await press("C-c c");
+  await waitFor(
+    async () =>
+      (await activeWindow()) === "clippy" &&
+      (await js<boolean>(
+        `!!document.activeElement?.closest(".clippy-box .agent-panel")`,
+      )),
+    "the focus in the box's prompt box",
+  );
+  await press("ESC");
+  await waitFor(
+    async () =>
+      (await pillShown()) &&
+      !(await boxOpen()) &&
+      (await activeWindow()) === "1",
+    "the pill, with the keys in the layout",
+  );
+  expect(
+    await js<boolean>(`!document.activeElement?.closest(".clippy-box")`),
+  ).toBe(true);
+  await press("C-c c");
+  await waitFor(boxOpen, "the box again");
+});
+
 test("the box's close button closes Clippy, and its box and pill go", async () => {
   const id = clippyId() ?? "";
   await js(

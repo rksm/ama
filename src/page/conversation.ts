@@ -93,6 +93,7 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
+import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
   type CloseMode,
@@ -4011,7 +4012,11 @@ export function openConversation(
 
       // A closed or gone agent and a subagent have no panel, so RET does nothing there.
       prompt: () => agentPanel.focus(),
-      back: () => go(root, byId<HTMLAnchorElement>("back").href),
+      // Clippy's box has no way back: q minimizes it, as cancel does.
+      back: () =>
+        boxed
+          ? minimizeClippy()
+          : go(root, byId<HTMLAnchorElement>("back").href),
       "recently-closed": () => go(root, "/closed"),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
@@ -4140,6 +4145,15 @@ export function openConversation(
           return true;
         },
         editor: ".block-editor",
+        // In Clippy's box, cancel (ESC, C-g) minimizes the box once nothing
+        // else is left to cancel, such as selected text or a completion
+        // list, and the keys go back to the layout's window.
+        ...(boxed && {
+          closePanel: () => {
+            minimizeClippy();
+            return true;
+          },
+        }),
         // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
         // as ESC does. The Fork dialog: C-g cancels.
         dialogKey: (name) => {

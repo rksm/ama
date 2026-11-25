@@ -256,17 +256,26 @@ async function promote(name: string): Promise<void> {
   }
 }
 
+/**
+ * Minimizes the box to the pill, and gives the keys and the focus back to
+ * the layout's active window, as cancel (ESC, C-g) and q do in the box.
+ */
+export function minimizeClippy(): void {
+  setOpen(false);
+  hooks?.leaveBox();
+  syncClippy();
+}
+
 /** Runs one of Clippy's commands, which the frame passes on. */
 export function clippyCommand(command: string): void {
   const clippy = running();
   if (command === "clippy" && !clippy) {
     void start();
+  } else if (command === "clippy" && hooks?.boxActive() && isOpen()) {
+    minimizeClippy();
   } else if (command === "clippy") {
-    // In the box, the command minimizes it, and elsewhere it opens it.
-    const minimize = hooks?.boxActive() && isOpen();
-    setOpen(!minimize);
-    if (minimize) hooks?.leaveBox();
-    else enterOnShow = true;
+    setOpen(true);
+    enterOnShow = true;
     syncClippy();
   } else if (!clippy) {
     echo("Clippy does not run");
