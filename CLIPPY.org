@@ -18,7 +18,7 @@ To track progress:
 
 * Where it stands
 
-Planned on 2026-11-25 by the meta agent ~ama-noble-lynx-as39n~. The mockups are in =/tmp/clippy-mockups/index.html=. Robert approved the mockups and the plan the same day, picked the pill and ~C-c c~, and asked for steps 1 to 3 first.
+Planned on 2026-11-25 by the meta agent ~ama-noble-lynx-as39n~. The mockups are in =/tmp/clippy-mockups/index.html=. Robert approved the mockups and the plan the same day, picked the pill and ~C-c c~, and asked for steps 1 to 3 first. Steps 1 to 3 are live since 2026-11-25, as f4872bc on ~live~, not merged into ~main~. Step 4 is next.
 
 * Goal
 
