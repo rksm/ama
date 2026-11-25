@@ -2,10 +2,25 @@
 // (fixtures/pi/), which replay-harness.ts plays back, so no test starts Pi.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Adapter, AdapterEvent, AdapterOptions } from "./adapter.ts";
+import { markerText } from "../conversation/marker.ts";
+import { parseLines } from "../conversation/read.ts";
+import type {
+  Adapter,
+  AdapterEvent,
+  AdapterOptions,
+  History,
+} from "./adapter.ts";
 import { holderHere } from "./held.ts";
 import { startPi } from "./pi.ts";
 import { INSTRUCTIONS } from "./skills.ts";
@@ -20,7 +35,8 @@ const RECORDED = `${SESSIONS}/2026-11-18T14-23-23-710Z_23dce0be-38ab-4b2f-ba15-2
 
 let root: string;
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "ama-pi-"));
+  // The real path, as Pi names its session folders after it.
+  root = await realpath(await mkdtemp(join(tmpdir(), "ama-pi-")));
 });
 afterEach(async () => {
   await rm(root, { recursive: true });
@@ -749,4 +765,120 @@ test("a Pi without /ama-side refuses a side question, so that it sends no prompt
     "this agent's Pi started before side questions",
   );
   await pi.adapter.stop();
+});
+
+/** A history of a Claude Code stint, as a switch to Pi hands it on. */
+const HISTORY: History = {
+  marker: {
+    id: "hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+    text: markerText(
+      "hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+      { harness: "claude", model: "claude-opus-5-5" },
+      { harness: "pi", model: "openrouter/z-ai/glm-5.3-flash" },
+    ),
+  },
+  items: [
+    {
+      harness: "claude",
+      model: "claude-opus-5-5",
+      time: "2026-11-25T09:00:00.000Z",
+      kind: "prompt",
+      text: "Our codename is MARMALADE-7.",
+      images: [],
+    },
+    {
+      harness: "claude",
+      model: "claude-opus-5-5",
+      time: "2026-11-25T09:00:05.000Z",
+      kind: "reply",
+      text: "Noted.",
+      final: true,
+    },
+  ],
+};
+
+/** Pi's folder of the agent's sessions under a config folder. */
+const sessionsOf = (configDir: string) =>
+  join(configDir, "sessions", `--${root.slice(1).replaceAll("/", "-")}--`);
+
+test("a start from a history writes a session file and opens it, and then speaks Pi's protocol as on a written session", async () => {
+  // The lines of H0.4's run on a written session (E1), with the rewind of
+  // its next run (E5), in the order in which the adapter asks.
+  const configDir = join(root, "pi");
+  // An agent's folder through a symlink: Pi names the real one.
+  const link = join(root, "link");
+  await symlink(root, link);
+  const pi = await start(fixture("history"), {
+    cwd: link,
+    env: { PATH: process.env.PATH ?? "", PI_CODING_AGENT_DIR: configDir },
+    from: { history: HISTORY },
+  });
+
+  // The file is where Pi puts a session of the agent's folder, under a new
+  // ID and a name as Pi gives one, and nothing is left under the temporary
+  // name.
+  const folder = sessionsOf(configDir);
+  const [flag, file = ""] = args(pi.logs).slice(-2);
+  expect(flag).toBe("--session");
+  const name =
+    /^(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z)_([0-9a-f-]{36})\.jsonl$/.exec(
+      file.slice(folder.length + 1),
+    );
+  expect(file.startsWith(`${folder}/`)).toBe(true);
+  expect(name).not.toBeNull();
+  expect(await readdir(folder)).toEqual([file.slice(folder.length + 1)]);
+  const text = await readFile(file, "utf8");
+  const [header, ...rest] = text
+    .trimEnd()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  expect(header).toMatchObject({ type: "session", id: name?.[2], cwd: root });
+  expect(rest.map((l) => l.type)).toEqual([
+    "message",
+    "message",
+    "model_change",
+    "custom_message",
+  ]);
+  expect(parseLines(text, "pi").map((i) => i.kind)).toEqual([
+    "prompt",
+    "reply",
+    "divider",
+  ]);
+
+  // The replay names the file of its recording, as Pi names the file that
+  // it opened. Whether Pi loads this file is H2.3's live check.
+  expect((await pi.next("conversation")).conversation).toEqual({
+    source: "ama:pi",
+    agent: "pi",
+    kind: "path",
+    value:
+      "/run/user/1000/h0-pi-1358594/agent/sessions/--run-user-1000-h0-pi-1358594-proj--/2026-11-20T09-00-00-000Z_5e1f0a01-0000-4000-8000-0000000000e1.jsonl",
+    configDir,
+  });
+  await pi.next("activity");
+  await pi.adapter.prompt({ text: "What was the codename?", images: [] });
+  await pi.next("turn-end");
+  // The adapter sends the rewind as on any session. That Pi rewinds in a
+  // written session, E5 showed with its own file. H2.3's live check runs it
+  // on the adapter's file.
+  await pi.adapter.rewind("a2472cb2", false);
+  expect(sent(pi.logs).at(-2)).toMatchObject({
+    type: "prompt",
+    message: "/ama-rewind a2472cb2",
+  });
+  await pi.adapter.stop();
+  expect((await pi.next("exit")).code).toBe(0);
+});
+
+test("a start from a history that fails removes its session file", async () => {
+  const configDir = join(root, "pi");
+  await expect(
+    start(fixture("history"), {
+      command: "false",
+      args: [],
+      env: { PATH: process.env.PATH ?? "", PI_CODING_AGENT_DIR: configDir },
+      from: { history: HISTORY },
+    }),
+  ).rejects.toThrow("pi did not start (exit code 1");
+  expect(await readdir(sessionsOf(configDir))).toEqual([]);
 });

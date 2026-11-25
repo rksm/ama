@@ -76,6 +76,18 @@ export type Item = { time: string | null } & (
       tool: string;
       title: string;
       input: string;
+      /**
+       * The tool's arguments as the transcript holds them: JSON, or text
+       * such as a patch. A harness switch writes them for the next model
+       * (src/conversation/received.ts). The page never gets them (clip).
+       */
+      arguments?: unknown;
+      /**
+       * The user ran the command with `!`, not the model: `seen` when the
+       * model got it, and `hidden` when Pi's `!!` kept it from the model.
+       * A harness switch reads it. The page never gets it (clip).
+       */
+      byUser?: "seen" | "hidden";
       /** See the result's `repeated`. */
       repeated?: true;
     }
@@ -208,6 +220,13 @@ export function largeItem(
   };
 }
 
+/** The item without what only a harness switch reads: a call's arguments and byUser. */
+export function forPage<T extends Item>(entry: T): T {
+  if (entry.kind !== "call") return entry;
+  const { arguments: _, byUser: __, ...call } = entry;
+  return call as T;
+}
+
 const CLIP_CHARS = 4_000;
 const HALF = CLIP_CHARS / 2;
 const TITLE_CHARS = 200;
@@ -245,7 +264,7 @@ export function clip(entry: Entry): Entry {
     case "call":
       // A title is one line. Some one-line commands run to many kB.
       out = {
-        ...entry,
+        ...forPage(entry),
         title: entry.title.slice(0, TITLE_CHARS),
         input: cut(entry.input),
       };

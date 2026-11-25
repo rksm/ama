@@ -152,8 +152,8 @@ export interface MachineOptions {
 const MAX_RETRY_MS = 60_000;
 /** A runner answers when it took the request, so a call that takes longer hangs. */
 const CALL_TIMEOUT_MS = 30_000;
-/** A switch and a rewind answer once the harness runs again, as a start does. */
-const SLOW_REQUESTS = ["switch", "rewind"];
+/** A switch, a rewind, and a harness switch answer once the harness runs again, as a start does. */
+const SLOW_REQUESTS = ["switch", "rewind", "harness"];
 /** `ama agent start` waits up to 120 s for direnv and the harness (commands.ts). */
 const RUN_TIMEOUT_MS = 150_000;
 

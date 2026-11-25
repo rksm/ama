@@ -9,6 +9,7 @@
 // did something. A closed agent's conversation is read once.
 
 import type { Server } from "bun";
+import { newestStint } from "../conversation/chain.ts";
 import { recentMessages } from "../page/completion.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
@@ -66,7 +67,8 @@ export function otherWords(
     if (reading >= READS) await new Promise<void>((go) => waiting.push(go));
     else reading++;
     try {
-      const page = await reader.newestPage(c.record, c.target.ssh);
+      // The newest stint only, as before a harness switch.
+      const page = await reader.newestPage(newestStint(c.record), c.target.ssh);
       return recentMessages(page?.entries ?? [], count);
     } catch {
       // The next request reads again.

@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
@@ -236,6 +237,57 @@ test("an agent runs in its own unit, with its variables and its parent", async (
     if (i > 100) throw new Error("the unit stayed after the close");
     await Bun.sleep(20);
   }
+});
+
+test("ama agent harness switches an agent between two fake profiles, and back", async () => {
+  const conversation = crypto.randomUUID();
+  await claudeTranscript(root, "fake-a", conversation);
+  const profile = (name: string) =>
+    JSON.stringify({ harness: "fake", ...claudeFake(root, name) });
+  const agent = await start({
+    profile: JSON.parse(profile("fake-a")),
+    args: ["--continue", conversation],
+  });
+  const harness = (name: string, ...flags: string[]) =>
+    ama(
+      ["agent", "harness", agent.id, "--profile", "-", ...flags],
+      profile(name),
+    );
+
+  const preview = await harness("fake-b", "--preview");
+  expect(preview.json()).toMatchObject({
+    ok: true,
+    counts: { prompts: 1, replies: 1 },
+  });
+  const switched = await harness("fake-b", "--model", "m2", "--effort", "high");
+  expect(switched.json()).toEqual({ ok: true });
+  const after = await recordOf(agent.id);
+  expect(after).toMatchObject({
+    id: agent.id,
+    profile: { name: "fake-b" },
+    model: "m2",
+    effort: "high",
+    activity: "idle",
+  });
+  expect(
+    after?.conversation?.earlier?.map((s) => s.conversation.value),
+  ).toEqual([conversation]);
+  expect((await ama(["agent", "prompt", agent.id, "hi"])).code).toBe(0);
+  expect((await ama(["agent", "wait", agent.id])).json().turns).toBe(1);
+
+  // Back, with the turn of the second stint.
+  expect((await harness("fake-a")).json()).toEqual({ ok: true });
+  const back = await recordOf(agent.id);
+  expect(back?.profile.name).toBe("fake-a");
+  expect(back?.conversation?.earlier?.map((s) => s.profile)).toEqual([
+    "fake-a",
+    "fake-b",
+  ]);
+  expect(back?.turns).toBe(1);
+  // Its own profile is no switch.
+  expect((await harness("fake-a")).json()).toMatchObject({
+    error: "bad_request",
+  });
 });
 
 test("a logic that dies comes back to the harness: idle, in a turn, and with a request", async () => {

@@ -17,6 +17,7 @@ import type {
   TaskOutput,
 } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
+import { Switcher } from "./harness.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { PageStreams } from "./page-streams.ts";
 import {
@@ -180,6 +181,7 @@ function setup(machines?: Map<string, MachineClient>) {
     refresher,
     targets: [local, remote],
     cleaner: new Cleaner(store),
+    switcher: new Switcher(store, new Map()),
     conversations: reader,
     save: () => {},
     closed: new ClosedList([]),
@@ -251,6 +253,28 @@ test("without an offset, the conversation is the newest page", async () => {
   expect((await newest.json()) as OlderPage).toEqual({
     entries: [reply(0, "first")],
     before: null,
+  });
+});
+
+test("a page of a chain names the conversation's stints, in the answer and on the live stream", async () => {
+  const { get, pages } = setup();
+  const stints = [
+    { at: 0, harness: "claude", model: "claude-opus-5-5" },
+    { at: 60, harness: "codex", model: "gpt-6.2-sol" },
+  ];
+  const s1 = pages.s1 as Page;
+  pages.s1 = { ...s1, stints, chain: ["rollout"] };
+  expect(await (await get("storm/w1:p1/conversation")).json()).toEqual({
+    entries: [reply(0, "first")],
+    before: null,
+    stints,
+  });
+  const next = events(await get("storm/w1:p1/live"));
+  await next(); // the agent
+  expect((await next())?.message).toEqual({
+    type: "page",
+    session: "s1",
+    page: { entries: [reply(0, "first")], before: null, stints },
   });
 });
 
@@ -476,6 +500,7 @@ const runnerAgent = (activity: RunnerFields["activity"]): RecordView => ({
     rewind: null,
     proto: 1,
     needsRestart: null,
+    background: [],
   },
 });
 

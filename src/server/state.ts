@@ -17,6 +17,7 @@ import { labelsOf } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
+import type { ModelChoice } from "./programs.ts";
 import type {
   RecordView,
   RunnerFields,
@@ -64,6 +65,15 @@ export type Progress = "queued" | "running";
  */
 export interface Cleanup {
   checking: boolean;
+  error: string | null;
+}
+
+/**
+ * A harness switch that waits for the agent's own compaction, to the
+ * profile that it names, or that failed after it with `error` (harness.ts).
+ */
+export interface PendingSwitch {
+  profile: string;
   error: string | null;
 }
 
@@ -154,6 +164,8 @@ export interface AgentView {
   tasks: Tasks | null;
   /** A pending close-and-cleanup. */
   cleanup: Cleanup | null;
+  /** A harness switch that waits for the agent's compaction, or failed after it. */
+  harnessSwitch: PendingSwitch | null;
   /** Why the row offers Restart: the agent's runner is too old, or did not answer. */
   restart: string | null;
   /** The agent did something after its summary ran. */
@@ -304,8 +316,16 @@ export class Store {
   private readonly models = new Map<string, ModelSetting>();
   /** By summary key. The activity tracker reads them. */
   private readonly tasks = new Map<string, Tasks>();
+  /**
+   * The context window of each model, by "<harness> <model>", as an open
+   * record of that model named it last, or else a closed one. No model list
+   * names one.
+   */
+  private readonly windows = new Map<string, number>();
   /** Pending close-and-cleanups, by summary key. cleanup.ts keeps them. */
   private readonly cleanups = new Map<string, Cleanup>();
+  /** Harness switches after a compaction, by summary key. harness.ts keeps them. */
+  private readonly switches = new Map<string, PendingSwitch>();
   /** Runs and failures, by summary key or line key. */
   private readonly progress = new Map<string, Progress>();
   private readonly errors = new Map<string, string>();
@@ -393,6 +413,13 @@ export class Store {
       !!target &&
       !target.agents.has(paneId) &&
       target.polled.some((a) => a.id === paneId)
+    );
+  }
+
+  /** The open agents that the agent started, also while the store hides them as sub-agents. */
+  workers(targetId: string, agentId: string): RecordView[] {
+    return this.entry(targetId).polled.filter(
+      (a) => a.runner.parent === agentId,
     );
   }
 
@@ -690,6 +717,12 @@ export class Store {
     this.rebuild(key);
   }
 
+  setSwitch(key: string, pending: PendingSwitch | null): void {
+    if (pending) this.switches.set(key, pending);
+    else this.switches.delete(key);
+    this.rebuild(key);
+  }
+
   setError(key: string, error: string): void {
     this.errors.set(key, error);
     this.rebuild(key);
@@ -801,6 +834,7 @@ export class Store {
   applyAgents(id: string, agents: RecordView[], now = Date.now()): void {
     // A resumed agent leaves the closed list.
     this.closed?.reopened(id, agents);
+    for (const agent of agents) this.learnWindow(agent);
     this.applyStartLabels(id, agents, now);
     this.replaceAgents(id, agents);
   }
@@ -816,6 +850,7 @@ export class Store {
     record: RecordView,
     workspaceLabel: string,
   ): void {
+    this.learnWindow(record, true);
     const runner = record.runner;
     if (!runner.closed || runner.parent !== null) return;
     const target = this.entry(targetId);
@@ -833,6 +868,43 @@ export class Store {
       lastActivity: view.lastActivity,
       outdated: view.outdated,
     });
+  }
+
+  /**
+   * The context window of the harness's model, or null when no record named
+   * it. A model choice names its model twice, as the program's /model takes
+   * it and as the transcript names it, such as "opus" and "claude-opus-5-5",
+   * and a record can hold either. The ID comes first: two IDs, such as
+   * "fable[1m]" and "fable", can name one model with two windows.
+   * lessismore: one window per harness's model, also for two accounts of
+   * that harness whose windows differ. Revisit when a profile's account
+   * shows another account's window.
+   */
+  modelWindow(
+    harness: string,
+    choice: Pick<ModelChoice, "id" | "model">,
+  ): number | null {
+    return (
+      this.windows.get(`${harness} ${choice.id}`) ??
+      this.windows.get(`${harness} ${choice.model}`) ??
+      null
+    );
+  }
+
+  /**
+   * Remembers the window of the record's model. A closed record, which can
+   * be a year old, only fills in a model that no other record named.
+   * lessismore: a record keeps its context until the next turn, so after a
+   * model switch it names the new model with the old window, and wins over
+   * the right one, until then. Revisit when the runner's set drops the
+   * context at a change of the model.
+   */
+  private learnWindow(record: RecordView, closed = false): void {
+    const { model, context } = record.runner;
+    if (!record.harness || !model || !context) return;
+    const key = `${record.harness} ${model}`;
+    if (!closed || !this.windows.has(key))
+      this.windows.set(key, context.window);
   }
 
   /**
@@ -951,6 +1023,7 @@ export class Store {
       ...runnerUse(record, record.runner, this.models.get(key)),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
+      harnessSwitch: this.switches.get(key) ?? null,
       restart: this.restartOffer(key, record),
       outdated: isOutdated(summary, lastActivity, record.seq),
       progress: this.progress.get(key) ?? null,

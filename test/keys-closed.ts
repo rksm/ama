@@ -760,3 +760,22 @@ test("k then y forgets the entry, and k then another key keeps it", async () => 
   );
   expect((await closedJson()).entries.map((e) => e.id)).not.toContain("plain");
 });
+
+// Runs last: it closes the agent "fake", which R above resumed, and resumes it again.
+test("R on a closed agent's conversation resumes the agent and opens its live conversation", async () => {
+  await session.ama(["agent", "close", "fake"]);
+  let id = "";
+  await waitFor(async () => {
+    id = (await closedJson()).entries.find((e) => e.name === "fake")?.id ?? "";
+    return id !== "";
+  }, "the closed entry of the agent");
+  await load(new URL(`closed/${encodeURIComponent(id)}`, base).href);
+  await until(`document.getElementById("back")?.href.endsWith("/closed")`);
+  await press("R");
+  await waitFor(
+    () => js<boolean>(`location.pathname === "/agents/local/fake"`),
+    "the conversation page of the resumed agent",
+    30_000,
+  );
+  expect((await closedJson()).entries.map((e) => e.id)).not.toContain(id);
+}, 45_000);

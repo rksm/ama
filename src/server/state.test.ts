@@ -671,3 +671,74 @@ test("a label of the AI stays off once taken off, comes back when added by hand,
   expect(store.renameLabel("urgent", null)).toBe(1);
   expect([view()?.labels, view()?.aiLabels]).toEqual([[], ["dashboard"]]);
 });
+
+test("The store remembers each model's window from the records, open and closed, under either name", () => {
+  const store = new Store(7, [{ id: "local", label: "storm" }]);
+  const ran = (id: string, fields: Parameters<typeof record>[0]) =>
+    agentOf(record({ id, ...fields }));
+  store.applySnapshot("local", {
+    workspaces: [],
+    agents: [
+      ran("a1", {
+        harness: "claude",
+        model: "opus",
+        context: { tokens: 5, window: 1_000_000 },
+      }),
+      // A record can name the model as the transcript does.
+      ran("a5", {
+        harness: "claude",
+        model: "claude-sonnet-5-5",
+        context: { tokens: 5, window: 200_000 },
+      }),
+      // A variant of a model, which resolves to the model's name.
+      ran("a7", {
+        harness: "claude",
+        model: "claude-sonnet-5-5[1m]",
+        context: { tokens: 5, window: 1_000_000 },
+      }),
+      // Before its first turn, a record names no context.
+      ran("a2", { harness: "codex", model: "gpt-6-luna", context: null }),
+      // A hidden sub-agent counts too.
+      ran("a3", {
+        harness: "codex",
+        model: "gpt-6-sol",
+        parent: "a1",
+        context: { tokens: 5, window: 475_000 },
+      }),
+    ],
+  });
+  store.recordClosedRunner(
+    "local",
+    ran("a4", {
+      harness: "pi",
+      model: "openrouter/z/glm",
+      context: { tokens: 5, window: 1_048_576 },
+      closed: { at: 2000, by: "exit", reason: "", turn: false, call: null },
+    }),
+    "one",
+  );
+  const window = (harness: string, id: string, model = id) =>
+    store.modelWindow(harness, { id, model });
+  expect(window("claude", "opus", "claude-opus-5-5")).toBe(1_000_000);
+  expect(window("claude", "sonnet", "claude-sonnet-5-5")).toBe(200_000);
+  expect(window("claude", "claude-sonnet-5-5[1m]", "claude-sonnet-5-5")).toBe(
+    1_000_000,
+  );
+  expect(window("codex", "gpt-6-sol")).toBe(475_000);
+  expect(window("pi", "openrouter/z/glm")).toBe(1_048_576);
+  expect(window("codex", "gpt-6-luna")).toBeNull();
+  // An old closed record does not override what an open one named.
+  store.recordClosedRunner(
+    "local",
+    ran("a6", {
+      harness: "claude",
+      model: "opus",
+      context: { tokens: 5, window: 200_000 },
+      closed: { at: 1000, by: "exit", reason: "", turn: false, call: null },
+    }),
+    "one",
+  );
+  expect(window("claude", "opus")).toBe(1_000_000);
+  // A window belongs to its harness's model.
+  expect(window("pi", "opus")).toBeNull();
+});

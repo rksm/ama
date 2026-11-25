@@ -10,11 +10,14 @@
 // the labels on the first agent's row, not in the heading. It also checks
 // the overview's one-line rows and short header in a narrow window, and
 // that at full width the second agent's long refresh error leaves the work
-// column its share of the table. It stops only its own units.
+// column its share of the table. A third agent switched its harness twice,
+// with long model names, so its page shows the switches' dividers
+// (test/fake-chain.ts). It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
 import { record as recordOf } from "../src/server/fixtures/record.ts";
 import { agentOf } from "../src/server/records.ts";
@@ -24,11 +27,14 @@ import {
   FITS,
   js,
   load,
+  press,
   startChrome,
   startTestDashboard,
   stopChrome,
+  type,
   until,
 } from "./browser.ts";
+import { chainAgent } from "./fake-chain.ts";
 import { fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
@@ -51,6 +57,7 @@ const FOLDER = join(
   "and-another-one-that-goes-on-and-on",
 );
 const MODEL = "claude-opus-5-5-with-a-model-name-longer-than-any";
+const PROFILE = "aprofilenamewithoutanyplacetobreakthatgoesonandonandon";
 /** A second agent, which needs Robert: its summary's work and next step. */
 const WORK = "Plans the storage of the new service, with its tables.";
 const NEXT = "Waits for Robert to pick the database for the new service.";
@@ -132,10 +139,28 @@ beforeAll(async () => {
     transcript: { agent: "claude", configDir: CLAUDE_DIR },
   });
   waits = await session.agent("waits", workspace, { name: "waits" });
+  const chainFolder = join(session.dir, "chain");
+  mkdirSync(chainFolder);
+  await chainAgent(session, {
+    id: "chain",
+    name: "chain",
+    workspace,
+    folder: chainFolder,
+    replace: [
+      ["gpt-6.2-sol", "gpt-6.2-sol-with-a-model-name-longer-than-any"],
+      ["xiaomi/mimo", "xiaomi/mimo-with-a-model-name-longer-than-any"],
+    ],
+  });
   await session.closedRecord(CLOSED_RECORD);
   await Bun.write(
     join(session.dir, "state", "closed.json"),
     JSON.stringify([CLOSED]),
+  );
+  // A profile with a long name that has no place to break, for the
+  // confirmation of a harness switch.
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `profiles:\n  ${PROFILE}:\n    harness: fake\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(FAKE_HARNESS)}]\n`,
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -214,6 +239,11 @@ const PAGES: [string, () => string, string][] = [
     `!document.getElementById("context").hidden && document.getElementById("status").textContent.includes("Blocked")`,
   ],
   [
+    "a conversation after two harness switches",
+    () => "/agents/local/chain",
+    `!!document.querySelector("#entries > .divider .long")`,
+  ],
+  [
     "the closed agents",
     () => "/closed",
     `document.body.textContent.includes(${JSON.stringify(NAME)})`,
@@ -232,6 +262,66 @@ for (const [name, path, loaded] of PAGES) {
     expect(await tooWide()).toEqual([]);
   });
 }
+
+test("the confirmation of a harness switch never scrolls sideways", async () => {
+  await load(new URL("/agents/local/chain", base).href);
+  await until(`!!document.querySelector("#entries > .divider .long")`);
+  await until(`document.activeElement.matches("#dock textarea")`);
+  await press("ESC");
+  // A plan over 90% of the window shows the most: the warning and the choice.
+  await js(`(() => {
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      const res = await real(url, init);
+      if (!String(url).includes("/harness?")) return res;
+      const plan = { ...(await res.json()), window: 1000, estimate: 950, tooLarge: true };
+      return new Response(JSON.stringify(plan), { headers: { "Content-Type": "application/json" } });
+    };
+    return true;
+  })()`);
+  const asks = (prompt: string) =>
+    until(
+      `document.getElementById("palette").open && document.querySelector("#palette input").placeholder === ${JSON.stringify(prompt)}`,
+    );
+  // m, the profile with the long name, its model opus, and its default effort.
+  await press("m");
+  await asks("Switch fake to a model");
+  await type(PROFILE);
+  await press("RET");
+  await asks(
+    `Move the conversation to ${PROFILE} (the fake harness): pick a model`,
+  );
+  await type("opus");
+  await press("RET");
+  await asks("Effort for opus");
+  await press("RET");
+  await waitFor(
+    () =>
+      js<boolean>(
+        `document.getElementById("switch-dialog").open && !document.getElementById("switch-choice").hidden`,
+      ),
+    "the confirmation with its choice",
+  );
+  // A dialog sits in the top layer, so it adds nothing to the page's
+  // width: the check measures the dialog too.
+  const dialogFits = `(() => {
+    const d = document.getElementById("switch-dialog");
+    const box = d.getBoundingClientRect();
+    return d.scrollWidth <= d.clientWidth && box.left >= 0 && box.right <= innerWidth;
+  })()`;
+  try {
+    const wide: number[] = [];
+    for (const width of WIDTHS) {
+      await setWidth(width);
+      if (!(await js<boolean>(FITS)) || !(await js<boolean>(dialogFits)))
+        wide.push(width);
+    }
+    expect(wide).toEqual([]);
+  } finally {
+    await press("n");
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
 
 /** The row of the agent `id` on the overview, as a JS expression. */
 const rowOf = (id: string) =>
@@ -263,8 +353,8 @@ test("in a narrow window, each agent takes one line under a header of two lines,
           labels: { shown: labels.offsetWidth > 0, whole: labels.scrollWidth <= labels.clientWidth },
         };
       })()`);
-      // One line of text and its padding, not two.
-      expect(shape.rows.length).toBe(2);
+      // One line of text and its padding, not two, for each of the three agents.
+      expect(shape.rows.length).toBe(3);
       for (const height of shape.rows) expect(height).toBeLessThan(40);
       // The mode line and the chip line take one line each.
       expect(shape.mode).toBeLessThan(40);

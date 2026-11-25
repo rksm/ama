@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Item } from "./entries.ts";
+import { forPage, type Item } from "./entries.ts";
 import { piItems } from "./pi.ts";
 
 // An invented session. Line n has the ID "a00000nn" and the time 09:nn.
@@ -18,7 +18,9 @@ const lines: unknown[] = readFileSync(
  * the usage, which has a test of its own.
  */
 const itemsAt = (n: number) =>
-  piItems(lines[n - 1], lines[n - 2]).filter((i) => i.kind !== "usage");
+  piItems(lines[n - 1], lines[n - 2])
+    .filter((i) => i.kind !== "usage")
+    .map(forPage);
 const time = (n: number) =>
   `2026-10-30T09:${String(n).padStart(2, "0")}:00.000Z`;
 
@@ -263,4 +265,35 @@ test("an assistant message's usage names its model, whose window only Pi's catal
     model: "anthropic/claude-sonnet-4-5",
     time: time(8),
   });
+});
+
+test("a call keeps its tool's arguments as the session holds them", () => {
+  expect(piItems(lines[9], lines[8])[0]).toMatchObject({
+    kind: "call",
+    arguments: {
+      path: "/tmp/demo/header.css",
+      edits: [{ oldText: "width: 128px;", newText: "width: 64px;" }],
+    },
+  });
+});
+
+test("a command that the user ran says whether Pi kept it from the model", () => {
+  const command = (excludeFromContext?: boolean) =>
+    piItems(
+      {
+        type: "message",
+        id: "b1",
+        parentId: null,
+        message: {
+          role: "bashExecution",
+          command: "ls",
+          output: "",
+          exitCode: 0,
+          excludeFromContext,
+        },
+      },
+      undefined,
+    )[0];
+  expect(command()).toMatchObject({ byUser: "seen" });
+  expect(command(true)).toMatchObject({ byUser: "hidden" });
 });

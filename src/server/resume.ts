@@ -10,7 +10,7 @@
 // A fork starts a new agent on a copy of an open agent's conversation, in
 // the agent's workspace, with its profile, model, and effort.
 
-import type { AgentRecord } from "../runner/record.ts";
+import type { AgentRecord, Conversation } from "../runner/record.ts";
 import { conversationAddress } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -91,6 +91,8 @@ export async function forkRunner(
     );
   }
   const { model, effort } = agent.runner;
+  // The record's whole conversation, as requests.ts reads it.
+  const own = agent.conversation as Conversation | undefined;
   try {
     await machine.run(
       ["agent", "start", "--json"],
@@ -100,7 +102,9 @@ export async function forkRunner(
         folder: agent.cwd,
         workspace: agent.workspaceId,
         ...(name && { name }),
-        fork: conversation,
+        // The whole conversation, whose chain the fork keeps, only for a
+        // chain: an ama from before the harness switch takes a text only.
+        fork: own?.earlier ? own : conversation,
         ...(model && { model }),
         ...(effort && { effort }),
         ...(profile.permissionMode && {

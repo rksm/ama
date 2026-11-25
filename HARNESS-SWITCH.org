@@ -1,0 +1,778 @@
+#+TITLE: all-my-agents: switching an agent's harness
+#+DATE: [2026-11-25 Wed]
+#+TODO: TODO DOING BLOCKED | DONE DROPPED
+#+STARTUP: overview
+
+* How to use this file
+
+This file is the research and the plan of one change: an agent moves to another harness and model, and its conversation goes on. It holds the findings, the ways to build it, the design, the open decisions, and the steps. =BRIEF.org= stays the spec of the app. Nothing here is built yet.
+
+The project already calls a close and a resume in a terminal a "hand-off" (=BRIEF.org=, F19). So this file calls the new thing a /harness switch/, and never a hand-off.
+
+To track progress:
+
+1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
+2. Tick each box when its part works and its check passes.
+3. After the last box, set the step to ~DONE~. Write the commit and what you found into its line "Result", in a few sentences.
+4. Put each new fact into [[*Facts]], with its source and date.
+5. When a step shows that the design cannot work, set the step to ~BLOCKED~, say why in "Result", and tell the orchestrator, who tells Robert. Do not work around the design.
+6. A decision that Robert makes goes into [[*Decisions]], with its date.
+7. Refresh the counters in the headings after you change a state or a box:
+
+#+BEGIN_EXAMPLE
+emacs -Q --batch HARNESS-SWITCH.org --eval '(progn (org-mode) (org-update-statistics-cookies t) (save-buffer))'
+#+END_EXAMPLE
+
+* Where it stands
+
+Researched and planned on 2026-11-25, on the branch ~research/provider-handoff~, in the worktree =../all-my-agents.handoff-plan=. No code changed, and nothing was applied.
+
+No real harness ran for this plan. =AGENTS.md= allows a live check with a real harness only when a task asks for one, and this task asked for research. So every statement about what a harness does comes from its docs, its source, its installed files, or this repo's code and records. [[*Facts]] names the source of each, and [[*Not checked yet]] lists what only a run can show. Phase 0 of [[*Steps]] holds those runs.
+
+Robert decided the rows of [[*Decisions]] on 2026-11-25: no proxy route, and the rest as proposed. The work started that day. An orchestrator runs it on the branch ~harness-switch~, in this worktree, with workers for the steps ([[*Steps]]). This run covers phases 0 to 4.
+
+Live since 2026-11-25, as the squashed commit c7a834a: phase 1, the three adapters' start from a history of H2.1, and the first part of H3.1. Nothing calls that code yet. Before the apply, ~just check~, ~just test~, ~just smoke~, ~just smoke-machine~, and ~just live-harnesses~ passed on the squashed commit. The branch ~harness-switch~ holds each step's commits, and takes ~live~ back in after each apply.
+
+The harnesses on storm are newer than the versions that =HARNESS-FEATURE-MATRIX.md= names as last checked. Claude Code is 2.1.331, not 2.1.327. Codex is 0.171.0, not 0.169.1. Pi is 1.6.0, not 1.5.2. =AGENTS.md= asks to tell Robert so, and to offer a recheck of the rows.
+
+* Goal
+
+The request, as it reached this plan:
+
+#+BEGIN_QUOTE
+Robert wants to switch the model of an existing all-my-agents conversation across providers/harnesses and continue seamlessly in the same ama UI, with the entire conversation preserved when switching back and forth.
+#+END_QUOTE
+
+Read as requirements:
+
+1. The agent stays the same agent: its ID, its row, its labels, its summary, its workspace, and its conversation page.
+2. The next model goes on with the conversation. It knows what was said and what was done.
+3. The page shows the whole conversation in order, after any number of switches.
+4. A switch back works like a switch forth.
+
+* Conclusions
+
+1. A harness switch fits the runner as it is. A runner's ~switch~ already stops the harness and starts another one, and each start picks the adapter and the profile from the record. Only the record's rules tie an agent to one harness.
+2. Robert's common representation is the right tool for one half of the problem. It fits what the next model gets. It does not fit what the app keeps. The app keeps every transcript as its harness wrote it, and a list of them in the record. That is the durable record, and no conversion touches it.
+3. The import half of that representation exists already: the entry model of =src/conversation/entries.ts=, with one parser per format, which the page and the summaries read. The missing half is one writer per harness.
+4. The next model can get the prompts, the replies, the tool calls with their results, the images, and the last compaction's summary. It can never get another model's reasoning. Anthropic and OpenAI sign or encrypt reasoning and bind it to the model family, the account, and the conversation before it. Pi and CLIProxyAPI, which both replay one conversation to several providers, drop it.
+5. The context window limits one direction. Robert's Claude agents hold 235,000 tokens at the median and 604,000 at the 90th percentile, in a window of 1,000,000. His Codex models take 258,400 or 475,000. Of his 184 Claude records, 81 hold more than the smaller Codex window. Codex to Claude always fits.
+6. Each harness lets a conversation in by another door, with another risk:
+   - Codex has a protocol call for it, ~thread/inject_items~, in the stable part of its protocol.
+   - Pi loads a session file whose format its docs describe, without checking it.
+   - Claude Code has only its transcript file. Anthropic's docs call that format internal, and Claude Code refuses an assistant message on its input stream.
+7. Two smaller ways exist today. Robert decided against the first on 2026-11-25 (D1), and the second stays as it is:
+   - Stay in the harness and pick a model of another provider through CLIProxyAPI, which Robert's ~claude~ and ~codex~ already run through. The proxy has code for exactly this switch.
+   - Run the conversation in Pi, whose model switch already spans providers.
+8. A switch is not free, also when all of it works. The first request after it has no prompt cache, so it pays for the whole context. The harness's own state is lost as at a Restart: background tasks, MCP connections, session rules, and file checkpoints.
+
+* Terms
+
+- Harness switch :: the action that moves an open agent to another profile, and so to another harness or another account, with a model and an effort.
+- Stint :: the part of an agent's conversation that ran in one harness, from one harness switch to the next. Each stint has a transcript of its own.
+- Own part :: the lines of a stint's transcript that its harness wrote during the stint.
+- Imported part :: the lines at the start of a stint's transcript that hold the earlier conversation, in the harness's own format. The app has them written at the switch.
+- Marker :: the last line of an imported part. It tells the model what the lines before it are. It carries an ID that the record names, so a reader finds the start of the own part.
+- Durable record :: every stint's transcript, as its harness wrote it, and the list of stints in the agent's record.
+- Received conversation :: what the next model gets at a switch: the imported part.
+- Writer :: the function of one harness that turns entries into that harness's history: transcript lines for Claude Code and Pi, and protocol items for Codex.
+
+* What the app does today
+
+Read in this repo on 2026-11-25, at 042e97f.
+
+- The runner replaces a harness already. The request ~switch~ stops the adapter, sets the record's conversation, and calls ~startHarness~ (=src/runner/runner.ts=). ~startHarness~ takes the adapter from ~ADAPTERS[record.harness]~ and builds the environment from ~record.profile~ at each start. The holder starts whatever command line the logic names (~spawn~ in =src/runner/holder.ts=). So a start with another harness needs no change to the holder, and no Restart.
+- ~switch~ and ~rewind~ refuse while a turn runs, while the queue holds a prompt, and when the agent has another conversation by then (~refuseChange~).
+- The model switch asks the agent's own program for its models, checks the pick against that list, and sends the runner's ~set~ (=src/server/models.ts=, =src/server/programs.ts=). A Pi agent's list already spans providers, as ~<provider>/<ID>~.
+- The page reads the transcripts. ~PARSERS~ in =src/conversation/read.ts= turns each format's lines into the items of =src/conversation/entries.ts=: prompt, reply, thinking, call, result, rewind, divider, context, and usage. The summaries read the same items (~summaryItems~).
+- A reader can join several files into one conversation. ~Source~ holds the parts of a Codex rollout chain as one virtual transcript, in which a byte offset names a line for good. A reader can also start at a file's own part: ~subagentBase~ sets ~base~ past the history that a subagent's file copies from its parent.
+- Three features write or copy transcripts in a harness's own format today: the edit's copy (=src/conversation/edited-copy.ts=), Claude's cut for a rewind behind a compaction (~writeCut~ in =src/runner/claude.ts=), and the forks. Each harness went on from a copy with changed text (=BRIEF.org=, "Transcripts", found on 2026-11-17).
+- The record names ~harness~ and ~profile~ as part of the agent's identity, and =BRIEF.org= defines an agent as "one harness conversation that a runner keeps going". A harness switch changes both.
+- 26 source files read the record's harness or the conversation's format. Most take it from the record at the moment they run, so they follow a switch by themselves: the parsers, the program asks, the permission modes, and the resume command.
+
+* Facts
+
+Each fact names its source, all of 2026-11-25:
+
+- /code/ :: this repo.
+- /storm/ :: a file or a program on storm.
+- /docs/ :: the vendor's documentation.
+- /source/ :: the vendor's source at the named version.
+
+Three research agents read the docs and the sources. A second read by hand confirmed the quotes that the design rests on: Codex's test of ~thread/inject_items~, Pi's =transform-messages.ts=, Anthropic's pages on preserved thinking and on sessions, and the proxy's note on a change of the model family. [[*Sources]] lists the places.
+
+** Claude Code and the Anthropic API
+
+- Claude Code has no documented way to start from a history that it did not write. "The entry format is internal to Claude Code and changes between versions, so scripts that parse these files directly can break on any release." Anthropic's own advice for moving work: "Capture the results you need ... and pass them into a fresh session's prompt. This is often more robust than shipping transcript files around." (docs)
+- Claude Code 2.1.331 ends with ~Error: Expected message role 'user'~ when a line of its input stream holds another role. So no protocol call puts an assistant message into a session. (storm, read in the binary)
+- The Agent SDK 0.3.331 can load a session from a ~SessionStore~. It writes the loaded entries to a temporary file and resumes from it "using its existing resume code". The entries are "the on-disk transcript format", which is "CLI-internal and not part of the SDK API surface". The SDK "never hashes or byte-compares entries". So a session store is the same door as the file. (storm, the SDK's typings)
+- A transcript of 2.1.331 holds line types that no doc names: ~api-request~, ~api-request-blob~, ~atis-latch~, ~tools-used~, ~attachment~, ~last-prompt~, ~ai-title~, ~queue-operation~, and ~file-history-snapshot~, next to ~user~ and ~assistant~. (storm)
+- The API takes a history that Claude did not write: "Earlier conversational turns don't necessarily need to actually originate from Claude." For a mixed conversation: "A turn from another provider's model goes at the end, as ~text~ and ~tool_use~ content. Claude's earlier thinking stays valid." (docs)
+- A thinking block's ~signature~ holds the encrypted thinking. On the current models a block is bound to the model family, to the account, and to the conversation before it: "work only in the account that produced them or a linked one", and "record a fingerprint of each thinking block's prefix". A block that the model cannot use is dropped without an error. A changed prefix can give a 400, "The block is bound to a different conversation", unless the request asks to drop such blocks. (docs)
+- The thinking's text is not in the transcript, in most cases. On the 4.7 and 5 models the default is that "thinking blocks are returned with an empty ~thinking~ field". In one of Robert's transcripts of today, 44 of 51 thinking blocks held a signature and no text. (docs, storm)
+- A client may leave out earlier thinking: "outside tool use, omit prior turns' thinking". So a history without any thinking block is valid. (docs)
+- Each ~tool_use~ needs its ~tool_result~ in the very next user message, first in its content. A tool call's ID matches ~^[a-zA-Z0-9_-]+$~. The docs do not say whether the name of an earlier ~tool_use~ must be among the request's tools. (docs)
+- Fable 5.2, Opus 5.5, Sonnet 5.5, and Haiku 5.5 have a window of 1,000,000 tokens by default. Input beyond it gives a 400, "prompt is too long". Claude Code "compacts automatically as you approach the limit". (docs)
+- A request takes up to 600 images of 10 MB each. With more than 20 images, a stricter size limit holds for every image, and an image over it fails the request. (docs)
+- Claude Code deletes a transcript that is older than 30 days, with its subagents and its file history (~cleanupPeriodDays~, default 30). Robert's settings do not set it. (docs, storm)
+- Checked on 2026-11-25 with Claude Code 2.1.331, the SDK 0.3.331, and Haiku, through Robert's wrapper (H0.2, =docs/harness-switch/E-claude.org=, with the written transcripts and the SDK's messages in =docs/harness-switch/E-claude/=):
+  - Claude Code resumes a transcript that a program wrote from nothing, and the model knows the conversation. A line needs ~type~, ~uuid~, ~parentUuid~, and ~message.content~. The file needs no ~last-prompt~ line.
+  - Without ~uuid~ or ~parentUuid~, the resume still reports success, and the model knows nothing. So a check must ask the model for a word. A resume that succeeds proves nothing.
+  - Claude Code and the API took ~tool_use~ blocks of tools that Claude Code does not have, with call IDs in Codex's form, an image in a prompt, and a user line with ~isMeta~ as the marker. The model named a word of a prompt, a word of a tool result, and the image's color.
+  - The page's parser reads a written file as it is. It needs ~stop_reason: "tool_use"~ on a message with calls, or it shows the text before a call as a final reply, and ~timestamp~ for the times.
+  - On a plain resume of a transcript that ends with the marker, Claude Code appends an assistant line "No response requested." with the model ~<synthetic>~. The first own prompt then hangs off that line, and Claude refuses ~resumeSessionAt~ at it. A resume at the marker's line works.
+  - A fork, an edit's copy, a second resume, and ~claude --resume~ in print mode work on such a session.
+  - A written transcript of 1,152,275 tokens, over the window, got compacted by Claude Code before the first request, without an error. The model named a word of its oldest, middle, and newest part.
+  - A quarter of the characters put that transcript at 790,019 tokens, 31% below the real count. Its filler had 2.7 characters per token.
+  - The other door works as a command hook under ~Options.settings~: a ~SessionStart~ hook's ~additionalContext~ reached the model and stays in the transcript. A callback in ~Options.hooks~ showed no effect. It carries text only.
+  - Twenty tool calls of Codex, as ~tool_use~ blocks and as text, gave the same result over four turns each: the model recalled the results, used only its own tools, and wrote no call as text.
+
+** Codex and the Responses API
+
+- ~thread/inject_items~ takes "Raw Responses API items to append to the thread's model-visible history". It is in the stable protocol of 0.171.0, without the experimental flag. (storm, the schema that ~codex app-server generate-json-schema~ writes with and without ~--experimental~)
+- Codex appends the injected items to the model's history and writes them into the rollout as ~response_item~ lines. Before the first turn, they come after Codex's own first context and before the first prompt. Codex's test reads them back from the rollout. (source, =app-server/tests/suite/v2/thread_inject_items.rs= and =core/src/session/inject.rs= at ~rust-v0.171.0~)
+- Injected items make no turn and no ~item_completed~ line, so ~thread/turns/list~ does not show them. (source)
+- This app's Codex parser reads a paginated rollout's conversation from its ~item_completed~ lines. Of its ~response_item~ lines it makes no prompt and no reply. So the page shows no injected message, and of injected tool calls only an output with images. (code, =src/conversation/codex.ts=)
+- Codex checks injected items lightly. It drops an item of an unknown type without a word, refuses remote image addresses, and records no ~system~ message. At each request it gives a call without an output the output "aborted", and removes an output without a call. (source)
+- ~thread/resume~ with ~history~ also starts a thread from items, but its description says "[UNSTABLE] FOR CODEX CLOUD - DO NOT USE", and it needs the experimental flag. (storm, the schema)
+- Codex has an importer of its own, ~externalAgentConfig/import~ with the item type ~SESSIONS~. It reads Claude Code and Cursor, from =$HOME/.claude= only. It keeps the text of prompts and replies. A tool call becomes a text note of up to 2,000 characters, a result a note of up to 4,000, an image a note that names its type, and thinking goes. It writes a legacy rollout, which this app's Codex rewind cannot use. (source, =external-agent-migration/=)
+- On a resume, Codex builds the model's context from the rollout's ~response_item~ lines. The newest ~compacted~ line replaces all before it. Codex cuts each tool output again at each replay, to 10,000 tokens for the bundled models, and never cuts a prompt or a reply. (source)
+- A thread cannot change its provider at a resume: "Cannot change this thread's model provider". A new thread can have any. (source)
+- Codex compacts by itself at 90% of the model's window, before the first request of a turn. For a new thread with injected items it estimates all of them, so the compaction can run before the first request. With a provider that is not named ~openai~, as Robert's ~cli_proxy_api~, Codex compacts with a summary prompt of its own, and that request drops its oldest items until it fits. (source, read and not run)
+- In Robert's rollouts, a ~compacted~ line holds its summary as plain text, from 500 to 23,000 characters. (storm, four rollouts of 0.169.0 to 0.170.0)
+- A reasoning item holds ~encrypted_content~. "The API removes reasoning items if you switch model families, downgrade to a less capable model, or switch organizations or users mid-conversation". From GPT-6.2 on, a changed history before the item removes it too. The API removes it without an error. (docs)
+- A call and its output share a ~call_id~ of 1 to 64 characters. An image goes in as a data URL. A request takes up to 1,500 images. The docs do not say whether the name of an earlier call must be among the request's tools. (docs)
+- Checked on 2026-11-25 with Codex 0.171.0 and ~gpt-6-luna~, through Robert's wrapper (H0.3, =docs/harness-switch/E-codex.org=, with the protocol lines and the rollouts in =docs/harness-switch/E-codex/=):
+  - ~thread/inject_items~ after ~thread/start~ took every shape that the writer needs: a user message, an assistant message without an ~id~ and a ~status~, a ~function_call~ of a tool that Codex does not have with a call ID in Claude's form, its output, an image as a data URL, and a ~developer~ message as the marker. The first turn refused none, and the model named a word of the prompt, a word of the tool output, and the image's color.
+  - Each injected item is one ~response_item~ line with an ~ordinal~, in the order sent, after Codex's own first context and before the first turn. Codex gives each an ID of its own, and writes no ~item_completed~ line for it.
+  - A new app-server and ~thread/resume~ kept the injected items, the image too. So did ~thread/revert~ to the first own prompt, and ~thread/fork~.
+  - This app's parser shows nothing of the injected items. A search for the marker's ID finds one line, the marker's own, and its offset holds in the chain after a revert and a fork.
+  - A resume appends lines to a rollout also without a turn. So the size of an earlier stint comes from the record, not from the file.
+  - With an injected history of 94% of the window by a quarter of its bytes, Codex compacted before the turn's own request, through the proxy. The model counted 72%, so the history would have fit. Codex's replacement history kept the summary and the newest user messages, and no injected reply, tool call, output, or marker. The model then knew the first and the last prompt's facts, and not a tool output's word.
+  - Codex's own importer ran on a scratch home: a legacy rollout, tool calls and results as notes in assistant messages, a note in place of the image. Its model knew the prompt's and the tool result's word, and not the image's color.
+  - Twenty tool calls of Claude Code, as ~function_call~ items and as text notes, gave the same result over three turns each: the model recalled the outputs, ran commands only with Codex's own tool, called no tool of the other harness, and wrote no call as text.
+  - An injected call's output carries a limit of 12,000 tokens in its metadata, where Codex's source names 10,000. Nobody checked which one cuts.
+- Neither ~model/list~ of Codex nor the SDK's model list of Claude names a model's window. The records do, after an agent's first turn: 258,400 and 475,000 for Robert's Codex models. (storm)
+
+** Pi
+
+- Pi's docs describe the session file, and its SDK docs call that page the format's contract (=docs/session-format.md=, =docs/message-types.md= of Pi 1.6.0). Pi loads a session without checking its entries: "Session files are parsed without validation". The first line must be the header, with a text ~id~. The first request then fails on an assistant message without a ~usage~ (H0.4). (storm, source)
+- Pi replays one session to any model. A message counts as another model's when its ~provider~, ~api~, or ~model~ differs from the target's. Pi then drops its thinking and its signatures, keeps its tool calls with their names and arguments, and fits each tool call's ID to the target provider's rules. (source, =packages/ai/src/api/transform-messages.ts= at ~v1.6.0~)
+- Pi used to turn another model's thinking into text. Since 1.3.0 it drops it, and says why: "sending readable thinking as plain text makes the new model treat it as part of the visible reply". (source)
+- Pi gives a tool call without a result the result "No result provided", leaves out an assistant message that ended in an error or an abort, and puts a note in place of an image for a model without image input. (source)
+- Pi compacts before a prompt when the context is over the model's window less 16,384 tokens, and once more after an overflow error. Its check before a prompt counts the last assistant message's ~usage~ alone. When every assistant message has a zero usage, it counts all messages at a quarter of their characters. (source, =docs/compaction.md=, and H0.4)
+- Pi takes a history only as a session file: ~--session~, ~--fork~, or the RPC's ~switch_session~. No RPC command takes messages. (source)
+- Checked on 2026-11-25 with Pi 1.6.0, through OpenRouter, with GLM 5.3 Flash, Haiku 5.5, MiMo, and Voxtral (H0.4, =docs/harness-switch/E-pi.org=, with the written sessions and the protocol lines in =docs/harness-switch/E-pi/=):
+  - Pi loads a session file that a program wrote from nothing, with ~--session~. Its assistant messages named a provider, an API, and a model that Pi does not know, and it held a call of a tool that Pi does not have, an image, and the marker as a ~custom_message~ with ~display: false~. Both models named a word of the first prompt and a value of the tool result. Haiku named the image's color.
+  - Every assistant message needs a ~usage~ object. Without one, the first prompt fails before any request. A usage of zeros works, and Pi then estimates the size itself. A small usage that is not zero makes Pi send all of a session that is over the window.
+  - Beyond that, Pi needs each entry's ~type~, ~id~, and ~parentId~, and each message's ~role~ and ~content~. The page's parser also needs each message's ~timestamp~, which is a reply's ID, so two written messages need two different times.
+  - Pi appends its own system message after the marker, before the first own prompt.
+  - With a session over the window, Pi compacted before the first prompt. Before it summarizes, Pi cuts each tool result to its first 2,000 characters, and no summary kept a value that sat behind that point. After a refused request, one model made the lost value up.
+  - A quarter of the characters counted that session's filler about a fifth too low.
+  - The app's rewind to the first own prompt works, and the model still knew the imported part. ~--fork~ copies the whole file.
+  - Twenty tool calls of Claude Code, as ~toolCall~ and ~toolResult~ and as text, gave the same result on two models over three turns each: all twelve turns right, only Pi's own tools called, no call written as text.
+- Pi's package has an example extension ~handoff.ts~. It asks a model to write a prompt for a new session from the old one, and Robert edits that prompt. It carries a brief, not the conversation. (storm)
+
+** CLIProxyAPI
+
+Robert's ~claude~ and ~codex~ on storm are wrappers that reach the models through CLIProxyAPI on agent-1 (storm, the wrapper scripts). Read in its source at 38fe929.
+
+- The proxy turns a Claude Code request into a Codex request and back: a ~tool_use~ becomes a ~function_call~, a ~tool_result~ a ~function_call_output~, and an image an ~input_image~. It also turns a Codex request into a Claude request.
+- It handles a change of the model family inside one conversation: "Incompatible thinking blocks are removed so a user can continue a conversation after switching between Claude, GPT/Codex, and Gemini models." For Claude's newer models it asks the API to drop blocks that are bound to another prefix.
+- It never makes up a signature, and never sends thinking text to another family.
+- It cuts tool names and call IDs to 64 characters.
+- It does not shorten a conversation. It rewrites Google's overflow error so that Claude Code compacts. No such rewrite was found for an OpenAI overflow.
+- Its issues name the limits: an account switch inside one family broke a Codex thread with "The encrypted content ... could not be verified" (#7329), and a Codex compaction item sent to Claude was dropped without an error, with all the context before it (#7119).
+- Robert has a Claude Code subagent that names a GPT model through the proxy: =~/.claude/agents/astra-test.md=, "Temporary test agent that runs on gpt-6-astra via CliProxyAPI". (storm)
+
+** Robert's conversations
+
+From the 501 records on storm, 230 of which name a context (storm):
+
+| Harness | Window    | Records | Median tokens | 90th percentile | Largest |
+|---------+-----------+---------+---------------+-----------------+---------|
+| claude  | 1,000,000 |     184 | 235,513       | 604,237         | 920,977 |
+| codex   | 258,400   |      35 | 99,497        | 179,472         | 215,591 |
+| codex   | 475,000   |       8 | 204,200       | 309,665         | 315,015 |
+| pi      | 1,048,576 |       3 | 43,866        | 43,866          | 45,406  |
+
+Of the 184 Claude records, 81 hold more than 258,400 tokens, 92 more than 90% of that, where Codex compacts, and 32 more than 90% of 475,000.
+
+** Not checked yet
+
+Nobody ran these. Phase 0 does.
+
+- Claude Code with another model than Haiku, an image in a tool result, more than 20 images, and ~rewindFiles~ on a written transcript. A plain resume after a start at the marker.
+- A history of another harness's tool calls with a strong model at a high effort, and over more than four turns. H0.5 ran cheap models, three or four turns each.
+- Whether the Responses API itself takes an assistant message without an ~id~. Codex takes one and gives it an ID of its own (H0.3).
+- Codex with a provider other than the proxy, with another model than ~gpt-6-luna~, and with a history that is larger than the window by the model's own count. How Codex estimates a history's size. A resume, a revert, and a fork after Codex's compaction.
+- Pi with call IDs in Codex's form, with a provider other than OpenRouter, and with more than 20 images.
+- The proxy route: Claude Code with a GPT model, and Codex with a Claude model, in one conversation and back, with tools, and at the window's limit.
+- Whether an image of one harness passes the other vendor's size rules.
+- Claude's task list after a switch back: the page reads it from the transcript's ~TaskCreate~ lines, and the imported part repeats the old ones.
+
+* What crosses a switch
+
+The durable record keeps everything that a harness wrote. The next model gets less. This table is the answer to "what is preserved", per kind.
+
+| Kind                                                 | In the durable record                                                                 | The next model gets                                                                                                |
+|------------------------------------------------------+---------------------------------------------------------------------------------------+--------------------------------------------------------------------------------------------------------------------|
+| Prompts                                              | yes                                                                                   | all, whole                                                                                                         |
+| Replies and progress notes                           | yes                                                                                   | all, whole, as the assistant's earlier turns                                                                       |
+| Images of prompts and of tool results                | yes                                                                                   | the newest 20 as images, and a note for each older one. A model without image input gets notes.                    |
+| Other files of prompts                               | yes: the files stay in the agent's folder                                             | yes: the prompt names their paths, and the files are on the machine                                                |
+| Tool calls and their results                         | yes                                                                                   | each call's tool, input, and output, with long outputs shortened. The model cannot call the other harness's tools. |
+| A tool call without a result                         | yes                                                                                   | the call, with a result that says that none came                                                                   |
+| Thinking, signed or encrypted                        | yes, valid again only for its model family, its account, and its unchanged transcript | never                                                                                                              |
+| Thinking as text, where a transcript holds it        | yes                                                                                   | no, by decision D5                                                                                                 |
+| What came before the last compaction                 | yes, all of it                                                                        | the compaction's summary, and what the old harness kept next to it (D19)                                           |
+| Entries that a rewind dropped                        | yes, folded on the page                                                               | no                                                                                                                 |
+| Injected context: reminders, hook output, skill text | yes                                                                                   | no. The next harness injects its own. A skill that the conversation loaded is gone.                                |
+| A harness's subagents                                | yes, with their stint                                                                 | the call that started each one, and its report                                                                     |
+| Background tasks, MCP connections, session rules     | no, they are state of the process                                                     | no. They end, as at a Restart.                                                                                     |
+| Claude's file checkpoints                            | yes, with the old stint                                                               | no. A rewind after the switch restores no file from before it.                                                     |
+| The prompt cache                                     | no                                                                                    | no. The first request pays for the whole received conversation.                                                    |
+| Model, effort, and permission mode                   | yes, per stint                                                                        | Robert picks them at the switch                                                                                    |
+
+Two limits bound the table as a whole:
+
+- The window :: the received conversation must fit the next model's window. [[*The size of the received conversation]] says what happens when it does not.
+- Retention :: Claude Code deletes a transcript that is older than 30 days. So an old stint can leave the durable record, unless decision D9 keeps it.
+
+* Claims that the evidence does not support
+
+Each of these sounds right, and the findings above say otherwise, or say nothing yet.
+
+- "A common representation can hold the whole conversation." :: It cannot hold reasoning in a form that any model takes back: both vendors bind reasoning to the transcript that holds it. It cannot hold a harness's own state either.
+- "Each harness can import a conversation." :: Only Codex has a call for it. Pi has a file format that its docs describe. Claude Code has neither, and its vendor warns against writing its file.
+- "The switch is seamless." :: The page can be. The model's side is not: it starts without a cache and without the old reasoning, with other tools, and the old harness's state is gone.
+- "The entire conversation is preserved." :: On disk, yes, until Claude Code deletes a transcript that is older than 30 days. The model gets only what fits its window, and of a compacted conversation only the summary.
+- "The reasoning comes back at a switch back." :: Not with a new transcript. A copy of the old transcript may keep it, for the same account and the same model family. Nobody ran that.
+- "A model handles another harness's tool calls." :: Anthropic's docs allow them in a history, and Pi replays them. Nobody checked what a model does next, and the vendors' own importers disagree on the form.
+- "The proxy makes the switch needless." :: Its code handles a change of the model family inside one conversation. Nobody ran it at the window's limit. And the other model then works with a prompt and with tools that were made for another one.
+- "Codex's importer does this already." :: It covers one direction, without images, with tool calls as short notes, and only for Claude's default folder.
+
+* Alternatives
+
+** Robert's idea: a common representation, with an import and an export per harness
+
+It has two readings, and they fare differently.
+
+- As the hub of a switch :: recommended. Each harness needs a reader into the common form and a writer out of it. For three harnesses that is six pieces, and direct converters between each pair are six too. But each piece knows one format, and a fourth harness costs two pieces, not six. The readers exist: they are the parsers of =src/conversation/=, and their common form is the entry model. So the work is the three writers.
+- As the app's own record of the conversation :: not recommended. It would replace two decisions of =BRIEF.org=: "Conversation page: reads the transcript files", and the rejected "taking the conversation from the runner's events". It would also lose what no common form can carry back: signed and encrypted reasoning, which is valid only inside the transcript that it was written into, and each harness's own lines, such as file history and task state. A transcript that the app leaves alone keeps all of it.
+
+So the common form is what the next model gets, and the transcripts are what the app keeps.
+
+** The other ways
+
+| Way                                                           | What it gives                                                                                                                                                 | What it costs or lacks                                                                                                                                                                        |
+|---------------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| A. The proxy route: same harness, a model of another provider | No conversion, one transcript, one page. The proxy is built for the switch. The model switch only needs a way to name a model that the program does not list. | The other model runs under the wrong harness's prompt and tools. The harness does not know the model's window. Nobody checked an OpenAI overflow. Reasoning is dropped at each family change. |
+| B. Pi for every provider                                      | Works today for a Pi agent: ~m~ lists every provider's models. Pi drops what cannot cross and compacts.                                                       | The conversation must live in Pi. No Claude Code and no Codex: their tools, plugins, hooks, and modes.                                                                                        |
+| C. A written brief as the first prompt                        | No format risk. It is Anthropic's advice, and Pi's ~handoff~ example does it.                                                                                 | The model gets a summary, not the conversation. No images. A brief by a model costs a call, and the server may run a model only on Robert's request.                                          |
+| D. Direct converters per pair of harnesses                    | The same result as the hub.                                                                                                                                   | The shared rules, such as sizes and calls without results, in six places.                                                                                                                     |
+| E. Codex's own importer                                       | A vendor's code, for Claude Code to Codex.                                                                                                                    | One direction. Text notes of 2,000 and 4,000 characters, no images. It reads =$HOME/.claude= only, so no profile. Its legacy rollout cannot rewind in this app.                               |
+| F. A fork into a new agent of the other harness               | The same writers. The old agent stays as it is.                                                                                                               | A second agent: another ID, row, and page. Not "the same conversation".                                                                                                                       |
+| G. The hub, with the transcripts as the durable record        | One agent, any harness, the whole conversation on the page, each harness in its own format.                                                                   | Three writers, one of them for a format that its vendor calls internal. The chain reader of the page.                                                                                         |
+
+G is the design below, for every pair of harnesses. Robert decided against A on 2026-11-25 (D1). B needs no design: it works for a Pi agent today. F comes almost for free once G's writers exist.
+
+* Design
+
+** The idea
+
+A harness switch ends the agent's stint in one harness, and starts the next harness on a history that the runner writes for it from the stints so far. The record keeps the list of stints, so the page reads each stint's own part from its own transcript.
+
+#+BEGIN_EXAMPLE
+stint 1   claude   opus-5-5      …/projects/…/A.jsonl       own part
+stint 2   codex    gpt-6.2-sol   …/sessions/…/rollout-B     imported part | marker | own part
+stint 3   claude   fable-5-2     …/projects/…/C.jsonl       imported part | marker | own part   <- the record's conversation
+
+the page shows:       A's own part, B's own part, C's own part
+stint 3's model got:  C's imported part, written from A's and B's own parts
+#+END_EXAMPLE
+
+Each imported part comes from the own parts of the stints before it, read from their own transcripts, so a switch converts nothing twice. One case does: when a harness compacts right after a switch and keeps lines of its imported part, those lines go on from there at the next switch.
+
+** The record
+
+The chain belongs to the conversation, not to the agent. After Claude's ~/clear~, or after a resume of another session, the agent has another conversation, and the earlier stints are not part of it. So the record's ~conversation~ gets two added fields, and every reader gets them with the conversation that it takes already:
+
+- ~marker~ :: the ID of the marker in this conversation's transcript. A conversation without an imported part has none.
+- ~earlier~ :: the earlier stints, oldest first. Each has its conversation, with the config folder, its marker or null, where its own part starts and ends in its transcript, the profile's name, the model, and the time of the switch. The end is the transcript's size after the stint's harness ended. It must come from the record: a later resume of a Codex thread appends lines to its rollout also without a turn (H0.3). With the start in the record too, the page's offsets hold when a stint's transcript is gone.
+
+A stint names a profile by its name only, since the watch and the API must not carry a profile's environment.
+
+The rules:
+
+- A harness switch sets the record's ~harness~, ~profile~, ~model~, ~effort~, ~permissionMode~, and ~conversation~. The agent's ID, name, workspace, parent, turn counts, read mark, and ~seq~ stay: the agent did nothing.
+- A copy of the conversation keeps the marker and the earlier stints: an edit's copy, Claude's cut for a rewind, and a fork. Another conversation has none: after ~/clear~, and after a resume of another session.
+- Added fields need no new ~proto~ (=BRIEF.org=, "Versions"). A reader that does not know them shows the newest stint only.
+
+** The entries as the common form
+
+A switch reads entries and writes a history. It adds no second model.
+
+- The reader :: a new function of =src/conversation/read.ts= gives the active entries of a chain. They start with the newest compaction's summary, if the chain has one. Then come the entries that the old harness kept next to the summary, and then every entry after the compaction, across the stints' own parts, without the entries that a rewind dropped (D19). The reader uses the page's branch reader and ~rewindRanges~, so the next model gets what the page shows unfolded. It reads whole lines, on the agent's machine, so it does not cut a large image as a page's read does.
+- One added field :: a call item gets the tool's raw arguments. The page does not read them. A writer needs them to write a tool call as the harness itself would.
+- The marker :: each parser turns its format's marker line into a divider, such as "Switched from Claude Code · opus-5-5 to Codex · gpt-6.2-sol". So no reader takes the note for a prompt.
+- The writers :: one per harness, next to its parser: entries in, history out. For Claude Code and Pi, a writer and the parser of the same format check each other: what the parser reads from the writer's output must be the entries that went in. The Codex parser reads no message from a ~response_item~ line, so the Codex writer's test compares with a fixture.
+
+What a writer makes of each entry:
+
+| Entry                           | Becomes                                                                                       |
+|---------------------------------+-----------------------------------------------------------------------------------------------|
+| A compaction's summary          | a first user message, "Summary of the conversation so far: …"                                 |
+| prompt, also an absorbed one    | a user message, with its images                                                               |
+| reply, final or a progress note | an assistant message                                                                          |
+| call and result                 | a tool call and its result, in the form that H0.5 picks for the harness                       |
+| a call without a result         | the call, with the result "The tool call had no result."                                      |
+| an interruption                 | a user message, "The user stopped the turn here."                                             |
+| a command that Robert ran       | a user message with the command and its output: Claude Code's ~!~ and Pi's own shell commands |
+| thinking, context, usage        | nothing                                                                                       |
+| the end of the imported part    | the marker                                                                                    |
+
+The marker has one text form for every harness, which one function makes and one reads:
+
+#+BEGIN_EXAMPLE
+<harness-switch id="hs-<UUID>" from="claude claude-opus-5-5" to="codex gpt-6.2-sol">
+The note for the model.
+</harness-switch>
+#+END_EXAMPLE
+
+The note tells the model three things: which program and which model wrote the conversation above, that the tool calls above were that program's and are not this harness's tools, and what the imported part leaves out.
+
+Between the reader and the writers sits one more function, in =src/conversation/received.ts=. It turns the active entries into the received conversation: one flat list in the conversation's order, to which it has applied the rules that all writers share, and the counts and the size that the dialog shows. Each writer only maps that list to its format.
+
+** The door of each harness
+
+- Codex :: the adapter starts a thread with ~thread/start~ and sends the writer's items with ~thread/inject_items~. Codex writes them into its rollout, so a later resume has them. The marker is a ~developer~ message. Nothing writes a rollout by hand.
+- Pi :: the writer makes a session file of version 3: the header, and one ~message~ entry per message, chained by ~id~ and ~parentId~. Each assistant message names the stint's harness and model as its ~provider~ and ~model~, so Pi treats it as another model's and fits the tool call IDs itself. Each one carries a ~usage~ of zeros: Pi needs the field, and with zeros it estimates the size itself before the first prompt and keeps its session's totals true (H0.4). Each message has a time of its own, since the page takes a reply's ID from it. The marker is a ~custom_message~ entry. The adapter starts Pi with ~--session~, as for a resume.
+- Claude Code :: the writer makes a transcript in the project folder of the profile's config folder. It holds ~user~ and ~assistant~ lines chained by ~uuid~ and ~parentUuid~, and a marker line with ~isMeta~ at its end. Each line has the fields that Claude itself writes, with ~timestamp~, ~sessionId~, and ~stop_reason~, since the page's parser reads them (H0.2). The adapter resumes it. Its rewind takes the marker's line as the point to resume at when a prompt hangs off the ~<synthetic>~ line that Claude adds after the marker (H0.2). This is the door with the most risk: its vendor calls the format internal. ~just live-harnesses~ checks the door at each update of the harnesses, before the new version reaches a machine, and asks the model for a word from before the switch, since a broken transcript resumes without an error.
+- The other door of Claude Code :: a new session that gets the conversation as text, through a ~SessionStart~ command hook's ~additionalContext~ under the SDK's ~settings~. H0.2 found that it works, with tool calls as text and without images. Nobody builds it while the first door holds.
+
+For the adapters, a start gets a fourth kind: new, on a conversation, as a fork, or from a history. A history is the received conversation and the marker that ends the imported part, with its ID and its text. The fake harness takes a history too. It writes it as a Claude Code transcript when its profile's arguments name that format and a config folder, which is all that a check needed so far.
+
+** Tool calls of another harness
+
+The vendors disagree. Anthropic's docs put another provider's turn in as ~tool_use~ content. Pi replays real tool calls. OpenAI's importer writes text notes. So each writer can write a call in two forms. One is a tool call of the target's API, with the other harness's tool name. The other is text. H0.5 runs both forms against each harness and picks one per harness. The pick is one constant in each writer.
+
+For Codex, a real call has one more effect. Codex cuts the output of a real call to its own limit at each request, and it never cuts text.
+
+The picks, each from its harness's part of H0.5:
+
+- Codex :: real calls, as ~function_call~ and ~function_call_output~ items with the other harness's tool name and call ID. Both forms passed every check. The pick rests on this: an output then reads as a tool's output, not as words of the assistant that the model could copy.
+- Claude Code :: real calls, as ~tool_use~ and ~tool_result~ blocks. Both forms passed every check. The pick rests on three things: the page then shows a written call as a call, a result can hold an image, and Anthropic's docs name this form.
+- Pi :: real calls, as ~toolCall~ and ~toolResult~. Both forms passed every check, on two models. The pick rests on this: the parser then reads back the calls that went in, and Pi's replay to another provider and its compaction work on whole calls.
+
+So every writer writes real calls (D17), and no writer needs the text form.
+
+** The size of the received conversation
+
+The app does not write a summary of its own at a switch. A summary needs a model, and the server runs a model only on Robert's request. The rules:
+
+1. The received conversation starts at the newest compaction of the chain: its summary, then what the old harness kept next to it (D19).
+2. A tool result over 40,000 characters keeps its first and its last 20,000. That is about Codex's own limit of 10,000 tokens for one output.
+3. The newest 20 images go as images, and each older one as a note.
+4. The size estimate is a third of the characters, 2,200 tokens per image, and the next harness's own fixed part for its system prompt and its tools: about 30,000 tokens for Claude Code, 21,000 for Codex, and 33,000 for Pi. H1.4 measured three finished conversations on storm, one per harness: 2.95 and 3.33 characters per token, and about 2,170 tokens per screenshot. A quarter of the characters, as the harnesses themselves count, was too low in every measure.
+5. The dashboard remembers each model's window from the records that it sees, since no model list names one. The dialog shows the estimate next to it.
+6. When the estimate is over 90% of the window, the dialog offers two ways: "Compact first", which runs the old harness's own compaction and then switches, or "Switch anyway". Codex compacts by itself from about there: in H0.3 it compacted a history that the model counted as 72% of the window, and that a quarter of the bytes put at 94%. Its summary then kept the prompts' facts and lost a tool output's. Pi compacts by itself too, and cuts each tool result to 2,000 characters before it summarizes (H0.4).
+
+"Compact first" is the better way from Claude Code to Codex. Claude's model sees all of its 1,000,000 tokens when it writes the summary. Codex's summary request drops what does not fit.
+
+** The runner's request
+
+The runner gets a new request, ~harness~. It names the conversation that it was made for, the target profile as a whole, the model, the effort, and the permission mode.
+
+1. It refuses as ~switch~ does: while a turn runs, while a request waits, while the queue holds a prompt, and when the agent has another conversation by then. It also refuses an agent without a transcript, the agent's own profile, the profile ~meta~ on either side (D18), and a Claude Code agent whose rewind still waits for its next prompt: that rewind lives in the record alone, so the transcript still holds the turns that it dropped.
+2. It reads the active entries of the chain.
+3. It stops the old harness.
+4. It starts the target's adapter from the history. The record still names the old harness.
+5. Once the new harness names its conversation, the runner writes the record: the new harness, profile, settings, and conversation, with the old conversation as the newest earlier stint. Then it answers.
+6. When step 4 fails, the runner starts the old harness again on the old conversation and answers ~failed~ with the reason. The agent is where it was. Only when that start fails too, the agent closes with the error, and a Resume brings it back in the old harness.
+
+A repeat under the same ID gets the first answer of a switch that ran, or whose next harness did not start. A refusal is not kept, so a repeat is checked again, as for ~switch~ and ~rewind~. A runner that dies in the middle starts again from the record, in the old harness. The half-written transcript stays behind as a file that nothing names.
+
+The same request with ~preview~ changes nothing. It answers with the counts and the size of what the next model would get, for the dialog. Like ~side~, it needs no ID and runs again on a repeat.
+
+~ama agent harness <id> --profile NAME --model M --effort E~ is the short form for people and skills, and ~--preview~ prints the counts. A profile by its name brings its permission mode. A profile as JSON on stdin names none, so the next harness keeps its own.
+
+** The server and the pages
+
+- The model switch of the conversation page, ~m~ and the model segment, lists the models of the agent's program, as today, and then one entry per other profile of =config.yaml=, without the profile ~meta~ (D18). A pick of a profile lists that program's models, and then the efforts. The server asks that program with that profile, in the agent's folder (=src/server/programs.ts=).
+- A pick of another profile opens a confirmation, built like Rewind's. It names the two harnesses and models, counts what the next model gets, such as "34 prompts, 36 replies, 212 tool calls, 14 of them shortened, and 3 images, about 180,000 tokens of 258,400", and names what it does not get: the old model's reasoning, and each background task, which ends. Cancel has the focus, ~y~ confirms.
+- A new route, ~POST harness~, checks the profile, the model, and the effort as the model switch does, and sends the runner's request. ~GET harness~ answers what the confirmation shows. With "Compact first", the server sends the agent the prompt ~/compact~, holds the switch in memory, and sends it when that turn has ended. Only such a waiting switch makes the server refuse a second one: the runner settles two plain switches by itself.
+- After the switch, the page starts over with the new conversation, as after a resume.
+- The change adds no key to =config.yaml= and no command with keys of its own. The confirmation takes ~y~ and ~n~, as Rewind's does.
+
+** The conversation page
+
+The page shows one conversation, in order: every earlier stint's own part, and then the newest stint's own part.
+
+- The server gives the page one growing transcript, as today. A small module, =src/conversation/chain.ts=, maps an offset of that transcript to a stint and an offset in the stint's file, and back. An earlier stint has a fixed size, so the page's offsets stay valid for good.
+- A stint's own part starts at its marker's line. The reader finds it with one search for the marker's ID, as ~subagentBase~ finds a subagent's own part, and takes the first hit, since a later compaction may quote the marker. So the marker's divider is the first entry of each later stint.
+- Each page comes from one stint. A page that reaches the start of a stint's own part ends there, and the next older page comes from the stint before.
+- The live follower reads the newest stint's file only.
+- With each page, the server names the conversation's stints, oldest first: where each one's own part starts in the page's transcript, its harness, and its model, the record's for the newest. A reply belongs to the last stint that starts at or before it, so its gutter names that stint's program.
+- A stint whose transcript is gone shows as one divider, "Claude Code · opus-5-5: the transcript is deleted".
+- The divider of a switch can open the imported part, read-only: what the model got. That is the one place where the page shows a converted line. For a Codex stint this needs a reader of ~response_item~ messages, so it is a step of phase 5.
+- The Recently closed page and a closed agent's conversation read the chain from the closed record, the same way.
+
+Until phase 4 builds this, the page shows the newest stint's transcript as a whole. For Claude Code and Pi that includes the imported part, in the harness's own format. For Codex it shows the own part, and of the imported part only a tool output with images.
+
+** Other features across a switch
+
+- Summaries, the last activity, the word completion, the prompt history, the recommended reply, and ~ama agent read~ :: they read the newest stint's transcript, as today. In Claude Code and Pi, its imported part gives them the earlier prompts and replies, with their old times. In Codex they see the own part only, until a later step reads the chain there.
+- Rewind :: works inside the newest stint's own part, back to its first prompt. A prompt of an earlier stint has no Rewind button, and ~r~ on it says why. Phase 5 can add it: a rewind behind a switch is a switch of its own, from the chain cut at that prompt.
+- Edit :: works inside the newest stint's own part. Elsewhere the field is read-only, as before a compaction today.
+- Fork :: the fork copies the newest transcript with the harness's own fork, and the new agent's conversation keeps the marker and the earlier stints.
+- Resume and Restart :: go on in the newest harness, with the record's profile.
+- The hand-off to a terminal :: the resume command names the newest harness. Its terminal shows the imported part as conversation.
+- The ama sub-agents of the agent :: they name their parent by its ID, which stays.
+- A harness's own subagents :: the page lists those of the newest stint. Those of an earlier stint stay on disk and are not listed.
+- The closed list's transcript check :: checks the newest stint's transcript.
+
+** A turn that runs, a request that waits
+
+A switch needs an idle agent with an empty queue. The page says so and offers nothing more, by decision D8: Robert stops the turn with ~C-c C-k~ and switches then. A stopped turn can leave a tool call without a result, and the writer gives it one.
+
+A switch waits behind the requests before it, as every request does, so it cannot overtake a prompt that the queue just sent.
+
+** Repeated switches
+
+Each switch adds one stint. Old transcripts never change. The runner writes each imported part from the stints' own parts, so the tenth switch reads the first stint as exactly as the first switch did.
+
+Nothing of a stint's reasoning comes back at a switch back. The next transcript is a new one, and reasoning is valid only in the transcript that holds it. Phase 5 has a way to keep it, for a harness that returns to a conversation of its own: the harness goes on in a copy of its old transcript, with only the stints since then at its end. Anthropic's docs name that order: "A turn from another provider's model goes at the end".
+
+** Existing agents, versions, and other machines
+
+- No migration. An agent without earlier stints is a chain of one stint. Every open agent, and every closed one after a Resume, can switch.
+- The source of a switch needs only a transcript that the parsers read. So a conversation that its own harness cannot resume can still move: a Codex thread from before 0.147, which Robert's wrapper cannot resume, and a Grok agent's conversation. Phase 5 can offer "Resume in another harness" for a closed agent.
+- A runner's logic takes the new request with an apply, without a Restart: the holder does not change. An older runner refuses the request as unknown, and the row offers Restart, as today.
+- agent-1, tuxedo, and airy need the deploy first, since the live changes reach storm only.
+
+** Where the code goes
+
+- =src/runner/= :: =record.ts= gets the two fields. =runner.ts= gets the request, the way back after a failed start, and the rule for copies. =adapter.ts= gets the start from a history, and =claude.ts=, =codex.ts=, =pi.ts=, and =fake.ts= each their door. =commands.ts= gets the short form.
+- =src/conversation/= :: =entries.ts= gets the call's arguments, which ~clip~ drops for the page. =read.ts= gets the active entries of a chain. =chain.ts= and =received.ts= are new. =claude.ts=, =codex.ts=, and =pi.ts= each get the marker's divider and their writer.
+- =src/server/= :: =requests.ts=, =models.ts=, and =programs.ts= get the route and the other profiles' models. =conversation.ts= and =closed.ts= get the chain.
+- =src/page/= :: =conversation.ts= gets the longer model switch, and a dialog module the confirmation, next to =close-dialog.ts= and =fork-dialog.ts=.
+
+** What the design rejects
+
+- A conversation record of the app's own, in a common form. See [[*Alternatives]].
+- A change to a transcript that a harness wrote. A switch only writes new files, and Codex writes its own.
+- A rollout file written by hand. Codex takes the items through its protocol.
+- ~thread/resume~ with ~history~, which its own description forbids.
+- Codex's importer as the mechanism.
+- A summary by a model on the server.
+- A switch that the app starts by itself. Only Robert's action switches.
+- Carrying reasoning to another model as text. Pi tried it and stopped.
+
+** What changes in BRIEF.org
+
+When phase 2 goes live, these parts of =BRIEF.org= change:
+
+- Terms: an agent is one conversation that a runner keeps going, in a harness that a harness switch can change. A stint, and the other terms of this file.
+- Decisions: a row "Harness switch", with the decisions below.
+- Features: F57, "Switch an agent to another profile, with a model and an effort. The agent keeps its ID, and the next model gets the conversation". F78, "The conversation page shows the whole conversation of an agent that switched, each stint from its own transcript".
+- "The record", "The runner's requests", "The harness adapters", "Agent actions", "Agent conversation page", and "HTTP API".
+
+=HARNESS-FEATURE-MATRIX.md= gets two rows per harness: "Switch away from it" and "Switch onto it".
+
+* Decisions
+
+Robert decided every row on 2026-11-25. D1: "Let's don't use the proxy route." D2 to D12: "go with your recommendations". D13 to D16 are his answers of the same day on how the work runs. A struck text is the proposal that his word replaced.
+
+| #   | Question                                           | Proposed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Why                                                                                                                                                                                                                              |
+|-----+----------------------------------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| D1  | Build the switch, or stay with the proxy or Pi     | +Run H0.1 first. Build the switch for each pair of harnesses that the proxy route does not serve well.+ No proxy route. Build the switch for every pair.                                                                                                                                                                                                                                                                                                                                                    | Robert's word of 2026-11-25. The proposal's reason was that the proxy route costs a few lines.                                                                                                                                   |
+| D2  | May an agent change its harness                    | Yes. The agent keeps its ID, and the record's ~harness~ and ~profile~ change.                                                                                                                                                                                                                                                                                                                                                                                                                               | The request says "in the same ama UI". It changes =BRIEF.org='s term "Agent".                                                                                                                                                    |
+| D3  | What the next model gets                           | Everything since the last compaction: prompts, replies, tool calls, results, and images.                                                                                                                                                                                                                                                                                                                                                                                                                    | It is what the old model had. A brief or prompts alone lose the work that the tool calls show.                                                                                                                                   |
+| D4  | When it does not fit                               | The dialog offers "Compact first" and "Switch anyway".                                                                                                                                                                                                                                                                                                                                                                                                                                                      | The old model sees all of it and writes the better summary. The app writes none itself.                                                                                                                                          |
+| D5  | Thinking that a transcript holds as text           | Does not cross.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Pi sent it as text and stopped, since the next model took it for the reply. Most of it has no text anyway.                                                                                                                       |
+| D6  | Where the switch lives on the page                 | In the model switch, after the program's own models.                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Robert asked to "switch the model". No new key.                                                                                                                                                                                  |
+| D7  | The permission mode after a switch                 | The target profile's mode. ~plan~ stays ~plan~ where both harnesses have it.                                                                                                                                                                                                                                                                                                                                                                                                                                | The modes of the harnesses do not match one to one.                                                                                                                                                                              |
+| D8  | A switch while a turn runs                         | Refused, with the hint to stop first.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | One key stops a turn. A switch that stops by itself can cut work that Robert wanted.                                                                                                                                             |
+| D9  | Transcripts that Claude Code deletes               | Decide after phase 4. Either raise ~cleanupPeriodDays~ in Robert's Claude settings, or hard-link each ended stint's transcript into the agent's folder.                                                                                                                                                                                                                                                                                                                                                     | Without either, a stint that ended 30 days ago leaves the page.                                                                                                                                                                  |
+| D10 | How the page shows earlier stints                  | One scroll over all stints.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | "The entire conversation". The other way is a link per stint to a read-only page, which is less work.                                                                                                                            |
+| D11 | Which profiles a switch offers                     | Every other profile, also one of the same harness.                                                                                                                                                                                                                                                                                                                                                                                                                                                          | A switch to a second account of one harness needs the same machinery, since reasoning is bound to the account.                                                                                                                   |
+| D12 | The name                                           | "Harness switch", with "stint" for a part.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | "Hand-off" is the terminal hand-off of F19.                                                                                                                                                                                      |
+| D13 | When a phase goes live                             | Per phase: the orchestrator applies a phase once its workers' review-and-fix loops and the orchestrator's own check passed. A merge into ~main~ and a deploy wait for Robert's word.                                                                                                                                                                                                                                                                                                                        | Robert's pick of 2026-11-25.                                                                                                                                                                                                     |
+| D14 | Where the work stops for Robert                    | Only when a step breaks the design, when a decision would have to change, and for the page's mockups.                                                                                                                                                                                                                                                                                                                                                                                                       | Robert's pick of 2026-11-25.                                                                                                                                                                                                     |
+| D15 | How far this run goes                              | Phases 0 to 4. Phase 5 waits until the switch held in use.                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Robert's pick of 2026-11-25.                                                                                                                                                                                                     |
+| D16 | Who does the work                                  | An orchestrator delegates each step to a worker, Claude Code with ~opus~ at the effort ~high~, in parallel where steps allow. Each worker runs the review-and-fix loop on the changes of a finished step.                                                                                                                                                                                                                                                                                                   | Robert's word of 2026-11-25.                                                                                                                                                                                                     |
+| D17 | Tool calls of another harness: as calls or as text | As real calls, in every harness.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | The orchestrator's pick of 2026-11-25 from H0.5, under D14. Both forms passed every check in all three harnesses. Calls keep a tool's output apart from the assistant's words, show as calls on the page, and can hold an image. |
+| D18 | The profile ~meta~ and a harness switch            | A switch leaves it alone: ~meta~ is no target, and an agent with the profile ~meta~ gets no switch.                                                                                                                                                                                                                                                                                                                                                                                                         | The orchestrator's pick of 2026-11-25, under D14. A meta agent is its worktree, its profile, and its instructions, and the label ~ama~ follows the profile's name. It narrows D11.                                               |
+| D19 | What the next model gets after a compaction        | The summary, then what the old harness kept next to it, then everything after.                                                                                                                                                                                                                                                                                                                                                                                                                              | The orchestrator's pick of 2026-11-25, under D14, from the review of H1.2. Each harness keeps some of the newest messages next to its summary, and D3's reason is "what the old model had". It refines D3.                       |
+| D20 | The look of the switch on the page                 | As the mockups of H3.2, with these picks: the confirmation as sentences, like Rewind's. Over 90% of the window, a choice of two as in Rewind's Files choice, with "Compact first" picked, and one Switch button. While a turn runs, one line in place of the profiles that says to stop the turn first. The switch's divider in today's divider style, with a shorter label on a phone. A Switch button that is not red. One sentence that the first turn has no prompt cache. No window in the model list. | Robert's "OK!" of 2026-11-25 to the orchestrator's picks.                                                                                                                                                                        |
+
+* Steps
+
+How the work runs:
+
+- The orchestrator keeps the branch ~harness-switch~ in =../all-my-agents.handoff-plan=. It began from ~live~ on 2026-11-25. Each worker works in a worktree of its own, =../all-my-agents.<step>=, on a branch of its own from ~harness-switch~. The orchestrator checks each branch and merges it into ~harness-switch~.
+- At most three workers run at once. A worker starts no agents, except those that the review-and-fix loop asks for.
+- Each commit passes ~just check~ and ~just test~. A worker commits after each part that works.
+- A worker runs the review-and-fix loop on its branch's changes when its step is done, and fixes what the loop finds, before it reports.
+- Only the orchestrator edits this file. A worker reports its facts and its result, and the orchestrator writes them here. So two workers never change the same lines.
+- Workers run no ~ama live~ command. At the end of a phase, the orchestrator applies the phase (D13). A merge into ~main~ and a deploy wait for Robert's word.
+- Phase 0 runs real harnesses. Each run uses a scratch folder under =$XDG_RUNTIME_DIR=, config folders of its own, a session of its own, and a cheap model, as =AGENTS.md= asks. Its conversations hold made-up text only. Each experiment runs once.
+- Each experiment's worker writes what it found into a file of its own, =docs/harness-switch/E-claude.org=, =E-codex.org=, or =E-pi.org=, with the lines and files that it recorded in a folder of the same name. The orchestrator puts the facts into [[*Facts]].
+- =AGENTS.md='s ground rules hold: Robert's agents, sessions, transcripts, and configs stay read-only, and every check uses folders, a session, and ports of its own.
+- At the end of the change, the design folds into =BRIEF.org=, and this file moves to =docs/harness-switch/steps.org=.
+
+** DONE Phase 0: the evidence [6/6]
+
+Nothing was built before these ran. All three doors hold. The runs changed five details of the design, which the steps' results name, and broke nothing.
+
+*** DROPPED H0.1 The proxy route [0/4]
+- Needs: nothing
+- Who: nobody
+- Result: dropped on 2026-11-25. Robert decided against the proxy route (D1), so nobody ran it.
+- [ ] A Claude Code conversation with a tool call and an image, in a scratch config: ~setModel~ to a GPT model that the proxy serves, a turn with a tool call, and back to the Claude model. Note each error, what the transcript holds, and whether the model used Claude Code's tools.
+- [ ] The same for Codex with a Claude model.
+- [ ] A conversation larger than the other model's window: what the harness and the proxy do.
+- [ ] A verdict per pair: good enough, or not, and why. If good enough, the cost is a list of extra models for the model switch.
+
+*** DONE H0.2 Claude Code takes a written transcript [5/5]
+- Needs: nothing
+- Who: Claude worker hs-h0-claude (opus, high), 2026-11-25, on the branch ~h0-claude~
+- Result: 4d5fd2e to 8076cd1, merged into ~harness-switch~ as 290281a. The door works: Claude Code resumed a transcript written from nothing, with tool calls of another harness, an image, and the marker, and the model knew all of it. Three points for later steps: the writer sets ~stop_reason~ and ~timestamp~, the rewind resumes at the marker when Claude added its ~<synthetic>~ line after it, and the live check asks the model for a word, since a broken chain resumes without an error. The other door, a command hook, works too and is not needed. =docs/harness-switch/E-claude.org= holds the findings, and what nobody checked. The runs cost about 1.90 million input tokens. Three review-and-fix rounds.
+- [X] A transcript written from nothing, with two prompts and two replies: the fewest fields with which ~resume~ works, and with which the page's parser reads it.
+- [X] The same with tool calls of names that Claude Code does not have, with an image, and with the marker as an ~isMeta~ line. The model names a word from an early prompt and one from a tool result.
+- [X] A rewind to the first own prompt, an edit, a fork, a close and a Resume, and ~claude --resume~ in a terminal.
+- [X] A transcript larger than the window: an error, or a compaction.
+- [X] The other door: a new session with the conversation as a ~SessionStart~ hook's ~additionalContext~.
+
+*** DONE H0.3 Codex takes injected items [5/5]
+- Needs: nothing
+- Who: Claude worker hs-h0-codex (opus, high), 2026-11-25, on the branch ~h0-codex~
+- Result: 9af7ad8 to 276ae10, merged into ~harness-switch~ as 5977044. The door works as designed: Codex took every item shape, wrote the items into its rollout, and kept them across a resume, a revert, and a fork. The marker search works. Codex compacts an injected history by itself from about 90% of the window by its own estimate, and its summary lost a tool output's word. Two changes to the design followed: the dialog compares with 90% of the window, and an earlier stint's size comes from the record. =docs/harness-switch/E-codex.org= holds the findings, and what nobody checked. The runs cost 395,629 input tokens, 154,368 of them cached. Two review-and-fix rounds.
+- [X] ~thread/start~ and ~thread/inject_items~ with a user message, an assistant message without an ~id~, a call and its output, an image as a data URL, and the marker as a ~developer~ message. The rollout's lines, and whether each has an ~ordinal~.
+- [X] A first turn that names a word from an early prompt and one from a tool output. A close and a resume, and the same question again.
+- [X] ~thread/revert~ to the first own prompt, and a fork.
+- [X] An injected history above 90% of the window: whether Codex compacts before the first request, through the proxy, and what its summary keeps.
+- [X] Codex's own importer on the same Claude transcript, to compare what its model knows.
+
+*** DONE H0.4 Pi takes a written session [3/3]
+- Needs: nothing
+- Who: Claude worker hs-h0-pi (opus, high), 2026-11-25, on the branch ~h0-pi~
+- Result: squashed into ~harness-switch~ as f3c2f34. The door works: Pi loaded a session written from nothing, and both models knew it. One condition changed the design: every assistant message needs a ~usage~, and the writer writes zeros. Pi's own compaction cuts tool results to 2,000 characters first, which backs "Compact first". =docs/harness-switch/E-pi.org= holds the findings, and what nobody checked. The runs cost about 498,000 tokens. Three review-and-fix rounds. The branch was squashed because Pi's system message, in its first commits, held the list of Robert's skills. The files now hold a note in its place.
+- [X] A session file written from nothing, with assistant messages of a provider that Pi does not know, tool calls, an image, and the marker as a ~custom_message~: Pi loads it with ~--session~, and its model names the words.
+- [X] The same without ~usage~, to learn whether Pi needs it.
+- [X] A session above the model's window: Pi's compaction before the first prompt. The rewind of the app's extension, to the first own prompt.
+
+*** DONE H0.5 Tool calls as calls or as text [3/3]
+- Needs: H0.2, H0.3, H0.4. The worker of each harness's experiment runs this step for its harness.
+- Who: the workers hs-h0-claude, hs-h0-codex, and hs-h0-pi, 2026-11-25
+- Result: in every harness, both forms passed every check: the model recalled the tool results, ran commands with its own tools only, called no tool of the other harness, and wrote no call as text. Each worker picked real calls, for reasons outside the model's behavior. D17 holds the pick. Each run used a cheap model, three or four turns per form.
+- [X] One conversation with twenty tool calls of another harness, written both ways, for each harness.
+- [X] For each: the model names a detail from a tool result, runs a command with its own tool, and neither calls a tool that it does not have nor writes a call as text. Three turns each.
+- [X] The pick per harness, in [[*Decisions]].
+
+*** DROPPED H0.6 There and back [0/2]
+- Needs: H0.5
+- Who: nobody
+- Result: dropped by the orchestrator on 2026-11-25, and folded into H2.3. Each door already took a conversation of another harness in H0.2 to H0.4. What is left to show is what the app's own writers make of two switches in a row, and those do not exist before phase 1. H2.3 runs both round trips with the real code.
+- [ ] Claude Code to Codex to Claude Code, and Codex to Pi to Claude Code, by hand with the files of H0.2 to H0.4. After each switch, the model names a word of each earlier stint.
+- [ ] What each switch cost, in tokens, from the harness's own count.
+
+** DONE Phase 1: read a chain, write a history [4/4]
+
+Functions without a runner. Fixtures and unit tests only.
+
+*** DONE H1.1 The record's fields and the chain [3/3]
+- Needs: D2
+- Who: Claude worker hs-h1-chain (opus, high), 2026-11-25, on the branch ~h1-chain~
+- Result: b91d808 and c74b473, with the review's fixes, merged into ~harness-switch~ as c83aedf. ~Conversation~ and the readers' ~ConversationRef~ have ~marker~ and ~earlier~, and the record refuses malformed ones. =src/conversation/chain.ts= reads a conversation's own parts (~readChain~) and maps between the page's offsets and a stint's (~toStint~, ~toPage~). The second round, 31a93f5, merged as 5d756c8, adds each stint's ~start~ to the record: ~readChain~ takes an earlier stint's range from there, searches the marker only in the newest stint, and keeps a gone stint's range, so the offsets after it hold. Five review-and-fix rounds over both rounds.
+- [X] ~marker~ and ~earlier~ on the record's conversation, and on the readers' ~ConversationRef~.
+- [X] =src/conversation/chain.ts=: the stints of a conversation, each with the start and the end of its own part, and the mapping between the page's offsets and a stint's.
+- [X] Tests with fixtures of two and three stints, in mixed formats.
+
+*** DONE H1.2 The active entries of a chain [3/3]
+- Needs: H1.1
+- Who: Claude worker hs-h1-chain (opus, high), 2026-11-25, on the branch ~h1-chain~
+- Result: e1291ea, 873079b, and fe3d4d5, merged as c83aedf. =src/conversation/marker.ts= makes and reads the marker, and each parser turns its marker line into a divider. A call item has its tool's ~arguments~, which ~clip~ drops for the page. ~activeEntries~ is in =chain.ts=, not in =read.ts=, since =chain.ts= imports =read.ts=. The review found that a compaction keeps more than its summary, which led to D19. The second round, c1d88a3 and 69bc284, merged as 5d756c8, reads the kept entries: Claude Code's preserved lines from the compact boundary, Pi's entries from ~firstKeptEntryId~, and Codex's kept prompts by their text. A command that Robert ran is marked on its call item and becomes a note. Known limits: Codex's calls ~sleep~, ~view_image~, and ~spawn_agent~ have no result entry, so the next model reads them as calls without a result. A Codex compaction right after a switch hands on none of the imported prompts, since injected items make no prompt entries. Nobody saw yet whether Claude Code hangs the first prompt after a compaction under the summary or under the last kept line: under the kept line, the reader would take it for a rewind and drop the summary. H2.3 checks it.
+- [X] The reader of [[*The entries as the common form]]: from the newest compaction on, whole lines, without what a rewind dropped.
+- [X] The call item's raw arguments, from each parser.
+- [X] Each parser turns its marker line into a divider. No prompt, no reply, and no last activity comes from it.
+
+*** DONE H1.3 The three writers [4/4]
+- Needs: H1.2, H0.5
+- Who: the Claude workers hs-w-claude, hs-w-codex, and hs-w-pi (opus, high), 2026-11-25, on the branches ~w-claude~, ~w-codex~, and ~w-pi~
+- Result: the Codex writer is e4582b2 to 120aeec, merged into ~harness-switch~ as dbb46ee: ~codexItems~ in =src/conversation/codex-writer.ts= gives the items for ~thread/inject_items~. A result's images go into the output as a list of text and images, which no run checked, so H2.3 checks it. An error's output starts with "Error: ". A call ID over 64 characters becomes a hash, and a tool name keeps letters, digits, underscores, and dashes. Two review-and-fix rounds. The Claude Code writer is cd5d97f to 56d6424, merged as d3f71f1: ~claudeLines~ in =src/conversation/claude-writer.ts= gives a transcript's lines in the form that H0.2 resumed, one chain, each call as its own assistant line, the marker last. The parser reads back what went in, but a summary and a note come back as prompts. No real Claude Code resumed two lines of one role in a row yet, so H2.3 checks that. Two review-and-fix rounds. The Pi writer is 32e31e6 to 9226638, merged with the Pi door as bd4fd6e: ~piSessionLines~ in =src/conversation/pi-writer.ts= gives a session file's lines, each call in an assistant message of its own with its result after it, a usage of zeros on each assistant message, and times in order that differ from each other. Three review-and-fix rounds.
+- [X] The Claude Code writer, the Codex writer, and the Pi writer, each next to its parser.
+- [X] For Claude Code and Pi: the parser reads back from the writer's output the entries that went in. For Codex: the items equal the ones that H0.3 found to work.
+- [X] The shared rules: a call without a result, the 40,000 characters, the 20 images, the summary, and the marker's text.
+- [X] Each harness's rules for a tool call's ID and name.
+
+*** DONE H1.4 The size estimate [2/2]
+- Needs: H1.2
+- Who: Claude worker hs-h1-chain (opus, high), 2026-11-25, on the branch ~h1-chain~
+- Result: 75fc155, merged as c83aedf. =src/conversation/received.ts= turns the active entries into the received conversation, one flat list of summary, prompt, reply, call with its result, and note, with the shared rules and the counts. The estimate is a third of the characters and 2,200 tokens per image. Against three records it gave +2% for Claude Code, +21% for Codex, and -7% for Pi, each with the transcript's first call as the fixed part. The second round, 346981a and fa50130, merged as 5d756c8, exports each harness's fixed part and ~switchEstimate~ for the dialog, gives each received item its entry's time, and holds the summary's first line for all writers.
+- [X] The estimate and the counts that the dialog shows.
+- [X] A test against the token counts of three real conversations, from their records.
+
+** DONE Phase 2: the runner switches [4/4]
+
+*** DONE H2.1 A start from a history [4/4]
+- Needs: H1.3
+- Who: the Claude workers hs-w-claude, hs-w-codex, and hs-w-pi (opus, high), each for its harness's adapter, and hs-runner for the fake harness, 2026-11-25
+- Result: the start kind ~from: { history }~ is in =src/runner/adapter.ts= since 0f78a1e, merged as 5d756c8: a history is the received conversation and the marker with its ID and its text. The Claude Code door is d5a8613 to ad697f3, merged as cedb6fb: the adapter writes the transcript with ~claudeLines~ into the project folder, through a temporary file, and resumes it at the marker's line, which adds no ~<synthetic>~ line. Its rewind takes the marker when a prompt hangs off a ~<synthetic>~ line after the marker, as after a Restart before the first prompt. No real Claude Code ran it yet. Two review-and-fix rounds. The Pi door is 7004abc to 50397cd, merged with the Pi writer: the adapter writes the session file with ~piSessionLines~ into Pi's sessions folder for the agent's folder, with a ~model_change~ of the next model before the marker, and opens it with ~--session~. A failed start removes its file. It does not follow Pi's settings for another sessions folder. No real Pi ran it yet. Two review-and-fix rounds. The Codex door is 56cc30e to cbb2073, merged as 936a48a: the adapter starts a thread, sends the writer's items with ~thread/inject_items~, and waits until the rollout that ~thread/start~ names holds the marker's ID, for up to 10 s, since no answer says when Codex has written them. A resume, a fork, and a rewind need no change. No real Codex ran it yet. One risk for H2.3: Codex's binary says that a thread "is not materialized yet" before its first user message, so in some case Codex may write no rollout before the first turn, and the wait would then fail each start. In H0.3 the rollout was there. Two review-and-fix rounds.
+- [X] The adapters' start takes a history. Claude Code: write and resume. Codex: start and inject. Pi: write and open.
+- [X] The fake harness takes one, and writes it in the format that its test names.
+- [X] A replay fixture per adapter, under =src/runner/fixtures/=.
+- [X] A copy of a conversation keeps the marker and the earlier stints, and another conversation drops them.
+
+*** DONE H2.2 The request ~harness~ [4/4]
+- Needs: H2.1
+- Who: Claude worker hs-runner (opus, high), 2026-11-25, on the branch ~h2-runner~
+- Result: 9732bfa to 6a78b3f, merged into ~harness-switch~ as 976c922. The request works with its preview, and a fake agent switches between two fake profiles in the runner's tests, in ~just units~, and in ~just smoke-machine~. The rule for copies: while the runner awaits an adapter's start on a conversation, a fork, or a rewind, a conversation that the harness names takes the chain of the one it goes on from. At any other time a named conversation keeps the chain only when it is the same one. The server passes the chain for an edit's copy, and ~ama agent start --json~ takes a whole conversation for a fork. The first review found one blocking bug, which is fixed: a next harness that exited during its start closed the agent instead of going back. Each start of a switch has 60 s. ~set~ clears the context when the model changes. Not tested: the 60 s limit, ~plan~ through the runner, and the refusal after a rewind, since the fake has none of them. Three review-and-fix rounds.
+- [X] The request, its refusals, and the record after it.
+- [X] A start that fails brings the old harness back, and the answer names the reason.
+- [X] A repeat under the same ID, and a runner that dies between the steps.
+- [X] ~ama agent harness~, and ~just units~ and ~just smoke-machine~ with two fake profiles.
+
+*** DONE H2.3 The live check [7/7]
+- Needs: H2.2
+- Who: Claude worker hs-h2-live (opus, high), 2026-11-25, on the branch ~h2-live~
+- Result: fc17b9e to 09130ae, merged into ~harness-switch~ as a09b10d. Every point held with real harnesses, Claude Code 2.1.331, Codex 0.171.0, and Pi 1.6.0, on cheap models. The runs found no fault in the adapters, the reader, or the runner, and one in a writer, which is fixed: the Claude Code writer wrote a line of text next to a tool result that held only an image. Codex writes its rollout when it gets the items, in 0.14 to 0.38 s, so the door's wait holds. Claude Code hangs the first prompt after its own compaction under the summary, so the reader does not take it for a rewind. An image of a tool result crosses onto each harness, also inside a Codex ~function_call_output~. A next harness that does not start answers ~failed~ in about 0.4 s, and the old harness answers on. ~just live-harnesses~ now switches each harness onto each other once, in 30 to 37 s, with the next model as the witness. =docs/harness-switch/E-live.org= holds the findings, the cost of each switch, and what nobody checked. The step cost about 3.2 million input tokens, most of them cached. Four review-and-fix rounds.
+- [X] ~just live-harnesses~ switches each harness onto each other once, with the pinned versions and cheap models: the model names a word from before the switch, runs a command, and the agent resumes after a close. First of all, the switch onto Codex: whether the rollout holds the injected items before the first turn, which the adapter waits for.
+- [X] A tool result with an image crosses onto each harness, and the model names the image's color. No run put an image into a Codex ~function_call_output~ yet.
+- [X] The switched conversation holds a progress note before a call, and a summary before a prompt. No run resumed a written Claude Code transcript with two lines of one role in a row yet, and no Pi loaded two assistant messages in a row or a call ID in Codex's form.
+- [X] A switch away from a Claude Code stint whose own compaction kept lines, after one more prompt: the next model gets the summary, the kept lines, and the prompt.
+- [X] A switch onto Claude Code, a Restart before the first prompt, one turn, and a rewind to that turn. Only this case uses the rewind's rule for the ~<synthetic>~ line.
+- [X] There and back, from H0.6: Claude Code to Codex to Claude Code, and Codex to Pi to Claude Code. After each switch the model names a word of each earlier stint. The result names what each switch cost in tokens.
+- [X] =HARNESS-FEATURE-MATRIX.md= has the two rows, with what each pair showed.
+
+*** DONE H2.4 The spec [1/1]
+- Needs: H2.2
+- Who: Claude worker hs-h2-spec (opus, high), 2026-11-25, on the branch ~h2-spec~
+- Result: a69afd9 to df1e733, merged into ~harness-switch~ as 959fa99. =BRIEF.org= describes the switch as it is merged: the terms, the decision rows, F57 and F78, the facts of the experiments and of the live check, the record, the request, each adapter's door, the machine commands, the routes, the chain on the page, and a new design section "The harness switch" with its limits. =AGENTS.md= names the new files, the live check's switch, and that a switch runs no model on the server. The review checked each statement against the code, and found nine places where the code and the plan differed, which the plan's text now follows. The step also removed ~noHistory~, which nothing called, and brought the matrix in line with the live runs. Open for H3.3: the page's model switch and its confirmation in "Agent actions". Three review rounds.
+- [X] =BRIEF.org= and =AGENTS.md='s layout say what [[*What changes in BRIEF.org]] lists.
+
+** DONE Phase 3: the switch on the page [3/3]
+
+*** DONE H3.1 The server [3/3]
+- Needs: H2.2, for the route. Its first part needed nothing.
+- Who: Claude worker hs-h3-models (opus, high), 2026-11-25, on the branch ~h3-models~, for the first part. Claude worker hs-h3-route (opus, high), 2026-11-25, on the branch ~h3-route~, for the route
+- Result: the first part is a0a89fa to 3653954, merged into ~harness-switch~ as b66bee7. ~GET models~ names the other profiles, without ~meta~ (D18), and ~?profile=NAME~ lists that profile's models, asked with that profile in the agent's folder. Each listed model has its window, which the store remembers in memory from the records, by harness and model. ~pickedProfile~ checks a switch's body for the route to come. Open for H2.2: the runner's ~set~ keeps the old context after a model change, so the store can learn a wrong window. Its row for =BRIEF.org= went into the spec with H2.4. Two review-and-fix rounds. The second part is 296560d to 23cb8a6, merged as 6608743: ~GET harness~ answers what the confirmation shows, ~POST harness~ switches through the runner's request, and with ~compact~ the agent's own harness compacts first and the server switches when that turn has ended (=src/server/harness.ts=). The agent's view names a switch that waits or failed (~harnessSwitch~), and ~POST cancel-switch~ ends it. The wait lives in memory alone. "Compact first" is not offered for a Pi agent: Pi's RPC mode sends ~/compact~ to the model as text, and the runner's Pi adapter does not send Pi's own compact command. ~just dashboard-units~ and ~just smoke~ switch a fake agent and read the switched conversation as a chain. Three review-and-fix rounds.
+- [X] ~GET models~ for another profile, and ~POST harness~, with the checks of the model switch.
+- [X] The dashboard remembers each model's window from the records.
+- [X] ~just dashboard-units~ and ~just smoke~ switch a fake agent.
+
+*** DONE H3.2 Mockups [1/1]
+- Needs: D6
+- Who: Claude worker hs-h3-mockups (opus, high), 2026-11-25, in the worktree =../all-my-agents.h3-mockups=, without a commit
+- Result: 26 pictures of the real conversation page on a test dashboard, with the new parts as injected DOM and CSS, in =/tmp/hs-mockups/=, with a gallery =index.html=. The orchestrator showed the gallery to Robert on 2026-11-25. The scripts are in =/run/user/1000/hs-mockups-h32/=. Robert said "OK!" to the orchestrator's picks on 2026-11-25 (D20). The picks of each pair: the confirmation as sentences, like Rewind's; over 90% a choice of two as in Rewind's Files choice, with "Compact first" picked; while a turn runs, one line in place of the profiles that says to stop first; the switch's divider in today's divider style, with a shorter label on a phone.
+- [X] The model switch with other profiles, and the confirmation, as screenshots for Robert, before the page's code.
+
+*** DONE H3.3 The page [3/3]
+- Needs: H3.1, H3.2
+- Who: Claude worker hs-h3-mockups (opus, high), 2026-11-25, on the branch ~h3-mockups~
+- Result: 62e0f4a to 8a03acd, merged into ~harness-switch~ as ecac5c2. ~m~ and the model segment list the program's models and then the other profiles. A profile lists its program's models, a model its efforts, and the pick opens the confirmation (=src/page/switch-dialog.ts=), as D20 says. While the agent works or prompts wait in its queue, one line takes the profiles' place. A switch that waits for its compaction shows in the status segment as "compacting for codex", and the status menu and ~m~ cancel it. A failed switch shows its reason until Robert dismisses it. After a switch the notice says "Switched to Codex · gpt-6.2-sol. The page shows the whole conversation." ~GET harness~ also names the permission mode after the switch, which the confirmation shows. The new check =test/keys-switch.ts= has five checks on fake profiles, and =test/keys-widths.ts= measures the dialog at every width. The whole of ~just keys~ passed on the joined tree, 283 checks. The step put the page's parts into =BRIEF.org= and =AGENTS.md=, and removed =docs/harness-switch/brief-changes.org=, since every part of it is in the spec. Known limits: the overview shows nothing of a switch that waits or failed. The notice after a switch says "A new session started" when the next harness wrote no transcript yet. Three review-and-fix rounds. Pictures: =/tmp/hs-mockups/h33-*.png=.
+- [X] The model switch lists the other profiles, their models, and the efforts.
+- [X] The confirmation, with the counts, the estimate, and "Compact first".
+- [X] ~just keys~ checks the switch, the refusal while a turn runs, and the dialog at every width.
+
+** DOING Phase 4: the page shows the chain [2/3]
+
+*** DONE H4.1 The server reads the chain [3/3]
+- Needs: H1.1. The orchestrator started it before H3.1's route, which it does not need.
+- Who: Claude worker hs-h4-server (opus, high), 2026-11-25, on the branch ~h4-server~
+- Result: 830307b to 333849b, merged into ~harness-switch~ as 26e5fed. The readers of =read.ts= can read one stint's own part, and =chain.ts= gives pages, single lines, and the live stream over a chain in the page's offsets (~chainPage~, ~chainLine~, ~chainFollow~). An earlier stint's range comes from the record alone, so a page read costs one more script than before, the marker search in the newest stint. A gone earlier stint reads as one divider, and one that cannot be read fails only its own page. Each page names the conversation's stints with their programs. Rewind and Edit refuse an entry of an earlier stint with the program that it ran in. The join with the runner's request changed one line there: the request refuses an agent whose newest stint's own part is empty. Known limits: a missing newest transcript shows nothing, also when earlier stints exist. A stint names one model, so a model switch inside a stint relabels its older replies at the next page load. Four review-and-fix rounds.
+- [X] Pages, single lines, and the live stream over the chain, for open and closed agents.
+- [X] A stint without a transcript shows as a divider.
+- [X] Rewind and Edit refuse an entry of an earlier stint, with the reason.
+
+*** DONE H4.2 The page [2/2]
+- Needs: H4.1
+- Who: Claude worker hs-h3-mockups (opus, high), who made the mockups, 2026-11-25, on the branch ~h3-mockups~
+- Result: 4d0e9d3 to 9dcc52b, merged into ~harness-switch~ as c684f64. Each reply's gutter names its stint's program, and its title the model. A switch's divider is today's divider, with a shorter label on a phone and the fold "What the next model got", which holds the note that the next model got. A prompt of an earlier stint has no Rewind button, and ~r~ and ~e~ say why. The joining of older pages needed no change, since entries are kept by their offset. The new check =test/keys-chain.ts= scrolls a chain of three stints in three formats to its top and follows the newest stint live, on a fake agent that =test/fake-chain.ts= starts on the chain's fixtures. Known limits: right after a switch, the old replies' gutters name the new program until the new page arrives. The notice after a switch still says that a new session started, which H3.3 changes. Three review-and-fix rounds. Pictures: =/tmp/hs-mockups/h42-chain-desktop.png= and =h42-chain-phone.png=.
+- [X] The divider of a switch, and each stint's program in the gutter of its replies.
+- [X] ~just keys~ scrolls a chain of three stints in mixed formats to its top, and follows the newest stint live.
+
+*** TODO H4.3 Retention [0/1]
+- Needs: D9
+- Who:
+- Result:
+- [ ] What D9 decides.
+
+** TODO Phase 5: after it held in use [0/6]
+
+Not part of the run that began on 2026-11-25 (D15). Each is a step of its own, and none is needed for the others.
+
+*** TODO H5.1 Keep the reasoning at a switch back [0/1]
+- Needs: H2.2
+- Who:
+- Result:
+- [ ] A harness that returns to a conversation of its own goes on in a copy of its old transcript, with the stints since then at its end. First an experiment: whether the model's old reasoning is still valid then.
+
+*** TODO H5.2 Rewind behind a switch [0/1]
+- Needs: H4.1
+- Who:
+- Result:
+- [ ] A rewind to a prompt of an earlier stint, as a switch from the chain cut at that prompt.
+
+*** TODO H5.3 Resume a closed agent in another harness [0/1]
+- Needs: H2.2
+- Who:
+- Result:
+- [ ] The Recently closed page offers it, also for a conversation that its own harness cannot resume.
+
+*** TODO H5.4 Fork into another harness [0/1]
+- Needs: H2.2
+- Who:
+- Result:
+- [ ] The Fork dialog takes a profile.
+
+*** TODO H5.5 The chain for the summaries [0/1]
+- Needs: H4.1
+- Who:
+- Result:
+- [ ] A Codex stint's summary and its last activity read the stints before it.
+
+*** TODO H5.6 Show what the model got [0/1]
+- Needs: H4.2
+- Who:
+- Result:
+- [ ] The divider of a switch opens the imported part, read-only. A Codex stint needs a reader of a rollout's ~response_item~ messages for it.
+
+* Testing
+
+- The writers :: unit tests on fixtures. The fixtures of =src/conversation/fixtures/= give the entries. For Claude Code and Pi, the format's parser reads the writer's output back. The Codex writer's items compare with a fixture.
+- The chain :: unit tests of the offset mapping, with stints of fixed sizes, a growing newest stint, and a stint whose file is gone.
+- The runner :: unit tests with the fake harness in the test's process: the refusals, the record, the failed start, and the repeat.
+- The adapters :: replay fixtures of the protocol lines of H0.2 to H0.4.
+- Real units :: ~just units~, ~just smoke-machine~, ~just dashboard-units~, and ~just smoke~ switch a fake agent between two fake profiles whose tests name two formats.
+- The pages :: ~just keys~, with a session, folders, a port, and a config of its own, as =AGENTS.md= asks.
+- Real harnesses :: ~just live-harnesses~ gets the switch of each pair, so ~just update-harnesses~ stops an update that breaks a door. This is the guard for Claude Code's internal format.
+- No test and no check touches an agent, a session, or a transcript of Robert's.
+
+* Sources
+
+Local, on storm, 2026-11-25:
+
+- This repo at 042e97f: =BRIEF.org=, =HARNESS-FEATURE-MATRIX.md=, =src/runner/=, =src/conversation/=, =src/server/=.
+- Claude Code 2.1.331: the binary's text, and one transcript of today, counted by line type without reading its text.
+- The Agent SDK 0.3.331: =sdk.d.ts=.
+- Codex 0.171.0: the protocol schema that ~codex app-server generate-json-schema~ writes, with and without ~--experimental~, and rollouts of 0.169.0 to 0.171.0, counted by line type.
+- Pi 1.6.0: =docs/session-format.md=, =docs/message-types.md=, =docs/compaction.md=, =docs/virtual-models.md=, =docs/custom-provider.md=, and =examples/extensions/handoff.ts= of its package.
+- The records under =~/.local/state/all-my-agents/sessions/=, for the context numbers.
+- The wrapper scripts of ~claude~ and ~codex~, and =~/.claude/agents/astra-test.md=.
+
+Vendors' docs, fetched 2026-11-25:
+
+- [[https://platform.claude.com/docs/en/build-with-claude/preserved-thinking][Anthropic: preserved thinking]], and its pages on prefix checks and on changing tools or instructions.
+- [[https://platform.claude.com/docs/en/build-with-claude/thinking][Anthropic: thinking]], and [[https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting][its troubleshooting page]].
+- [[https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls][Anthropic: handle tool calls]].
+- [[https://platform.claude.com/docs/en/build-with-claude/context-windows][Anthropic: context windows]], and [[https://platform.claude.com/docs/en/build-with-claude/vision][vision]].
+- [[https://code.claude.com/docs/en/sessions][Claude Code: sessions]], [[https://code.claude.com/docs/en/agent-sdk/sessions][the Agent SDK's sessions]], and [[https://code.claude.com/docs/en/settings-reference][the settings reference]].
+- [[https://developers.openai.com/api/docs/guides/reasoning][OpenAI: reasoning]], and its guides on function calling, on images, and on keeping the prefix unchanged.
+
+Vendors' source:
+
+- [[https://github.com/openai/codex/tree/rust-v0.171.0/codex-rs][openai/codex at rust-v0.171.0]]: =app-server/tests/suite/v2/thread_inject_items.rs=, =core/src/session/inject.rs=, =core/src/session/rollout_reconstruction.rs=, =core/src/session/turn.rs=, =app-server/src/config_manager.rs=, and =external-agent-migration/=.
+- [[https://github.com/earendil-works/pi/tree/v1.6.0][earendil-works/pi at v1.6.0]]: =packages/ai/src/api/transform-messages.ts=, =packages/coding-agent/src/core/session-manager.ts=, and =packages/coding-agent/src/core/agent-session.ts=.
+- [[https://github.com/router-for-me/CLIProxyAPI][router-for-me/CLIProxyAPI]] at 38fe929: =internal/translator/codex/claude/=, =internal/translator/claude/openai/responses/=, =internal/signature/=, and the issues 6692, 7118, 7119, and 7329.

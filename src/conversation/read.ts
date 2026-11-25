@@ -14,6 +14,7 @@ import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import {
   clip,
   type Entry,
+  forPage,
   type Item,
   largeItem,
   withoutView,
@@ -40,7 +41,16 @@ export interface Page {
   end: number;
   /** Codex file identities in stream order, kept by the server when following this page. */
   chain?: string[];
+  /** After a harness switch, the conversation's stints, oldest first (chain.ts). */
+  stints?: StintStart[];
 }
+
+/**
+ * A stint of a conversation, for the page: where its own part starts in the
+ * page's transcript, its harness, and its model. An entry belongs to the
+ * last stint that starts at or before its offset.
+ */
+export type StintStart = { at: number; harness: string; model: string | null };
 
 export interface Follower {
   /**
@@ -68,17 +78,53 @@ export interface Follower {
 export type Agent = {
   conversation?: ConversationRef | null;
   subagent?: string;
+  /**
+   * Read only the bytes of the transcript from `start` to `end`, or to its
+   * end without `end`: one stint's own part of a chain (chain.ts).
+   */
+  own?: { start: number; end?: number };
 };
 
 /**
  * The agent's conversation. A runner's agent also names the config folder of
- * its profile, in which the harness keeps its files (configFolder).
+ * its profile, in which the harness keeps its files (configFolder). After a
+ * harness switch, `marker` names the marker that ends the transcript's
+ * imported part, and `earlier` the stints before, oldest first
+ * (HARNESS-SWITCH.org, "The record"). A conversation without them is a chain
+ * of one stint.
  */
 export type ConversationRef = {
   agent: string;
   kind: string;
   value: string;
   configDir?: string;
+  marker?: string;
+  earlier?: readonly Stint[];
+};
+
+/** An earlier stint of a conversation: the part that ran in one harness. */
+export type Stint = {
+  /** Its conversation, without a chain of its own. */
+  conversation: Omit<ConversationRef, "marker" | "earlier">;
+  /** The ID of the marker in its transcript, or null without an imported part. */
+  marker: string | null;
+  /**
+   * Where its own part starts in its transcript: at the marker's line, or
+   * at 0 without a marker. The record keeps it, so the page's offsets hold
+   * also after the transcript is gone.
+   */
+  start: number;
+  /**
+   * The size of its transcript in bytes after its harness ended: of the
+   * rollout chain for Codex, as source() reads it. A resume can append to
+   * a file later, so the size comes from the record, not from the file.
+   */
+  end: number;
+  /** The name of the profile that it ran with. */
+  profile: string;
+  model: string | null;
+  /** When the switch away from it happened, in ms. */
+  switchedAt: number;
 };
 
 /** The SSH command prefix for a remote machine, or null for this machine. */
@@ -130,6 +176,8 @@ export type Source = {
   parse: Parse;
   format: string;
   chain?: string[];
+  /** Where reading stops, before the file's end: an earlier stint's own part ends there (Agent.own). */
+  end?: number;
 };
 
 /** Resolve a Codex history chain before reading it. Old files keep all their bytes. */
@@ -142,8 +190,17 @@ export async function source(
   const session = agent.conversation;
   if (!file || !session) return null;
   const format = session.agent;
+  const end = agent.own?.end;
+  if (end !== undefined && !isOffset(end)) return null;
   if (format !== "codex")
-    return { ...file, format, parts: [], base: 0, size: 0 };
+    return {
+      ...file,
+      format,
+      parts: [],
+      base: 0,
+      size: 0,
+      ...(end !== undefined && { end }),
+    };
   const parts: Part[] = [];
   let base = 0;
   const output = await runScript(
@@ -229,8 +286,8 @@ done`,
   }
   return {
     parts,
-    base,
-    size,
+    base: agent.own?.start ?? base,
+    size: Math.min(size, end ?? size),
     parse: file.parse,
     format,
     chain: parts.map((part) =>
@@ -243,7 +300,7 @@ done`,
 export function sourceScript(source: Source): string {
   if (source.find)
     return `${source.find}
-size=$(wc -c < "$f")
+size=$(wc -c < "$f")${source.end === undefined ? "" : `\n[ "$size" -le ${source.end} ] || size=${source.end}`}
 bytes() { tail -c +$(($1 + 1)) "$f" | head -c "$2"; }`;
   return `size=${source.size}
 base=${source.base}
@@ -356,7 +413,7 @@ async function previousBranch(
 }
 
 /** Stateful only within a batch; parents outside it are looked up on the agent's machine. */
-async function branchReader(
+export async function branchReader(
   file: Source,
   from: number,
   ssh: Ssh,
@@ -675,7 +732,7 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
     if (previous + Buffer.byteLength(before) + 1 !== at) return null;
     await reader(previous, before, 0);
   }
-  return (await reader(at, lines.at(-1) ?? "", 0)).entries;
+  return (await reader(at, lines.at(-1) ?? "", 0)).entries.map(forPage);
 }
 
 /**
@@ -1118,8 +1175,10 @@ export function transcript(
   const parse = session && PARSERS[session.agent];
   const find = session && findTranscript(session);
   if (!session || !parse || !find) return null;
-  const { subagent } = agent;
-  if (subagent === undefined) return { find: `${find}\nbase=0`, parse };
+  const { subagent, own } = agent;
+  if (own && !isOffset(own.start)) return null;
+  if (subagent === undefined)
+    return { find: `${find}\nbase=${own?.start ?? 0}`, parse };
   const findChild = findSubagent(session);
   if (!SUBAGENT_ID.test(subagent) || !findChild) return null;
   return {

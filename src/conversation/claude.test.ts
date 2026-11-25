@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeItems } from "./claude.ts";
-import { type Item, image } from "./entries.ts";
+import { clip, forPage, type Item, image } from "./entries.ts";
 
 const fixtures = join(import.meta.dir, "fixtures", "claude");
 
@@ -24,7 +24,8 @@ function line(uuid: string): Record<string, unknown> {
 }
 
 /** The items that the page shows: all but the usage, which has a test of its own. */
-const shown = (items: Item[]) => items.filter((i) => i.kind !== "usage");
+const shown = (items: Item[]) =>
+  items.filter((i) => i.kind !== "usage").map(forPage);
 
 /** The items of the fixture line with this uuid that the page shows. */
 const items = (uuid: string) => shown(claudeItems(line(uuid), undefined));
@@ -513,4 +514,24 @@ test("an assistant line's usage: the tokens it read and wrote, in a window of 1M
     model: null,
     time: "2026-11-01T09:00:05.000Z",
   });
+});
+
+test("a call keeps its tool's arguments as the transcript holds them, and clip drops them", () => {
+  const [call] = claudeItems(line("bash-call"), undefined);
+  expect(call).toMatchObject({
+    kind: "call",
+    arguments: {
+      command: "git log --oneline -3\ngit status --short",
+      description: "Show recent commits",
+    },
+  });
+  if (call?.kind !== "call") throw new Error("no call");
+  expect(clip({ ...call, at: 0, n: 0 })).not.toHaveProperty("arguments");
+  const [command] = claudeItems(line("shell-command"), undefined);
+  expect(command).toMatchObject({
+    arguments: "git status --short",
+    byUser: "seen",
+  });
+  if (command?.kind !== "call") throw new Error("no call");
+  expect(clip({ ...command, at: 0, n: 0 })).not.toHaveProperty("byUser");
 });

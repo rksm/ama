@@ -1,0 +1,94 @@
+// E6, H0.5 for Pi: one written conversation with twenty tool calls of Claude
+// Code, once as toolCall and toolResult, once as text inside the messages.
+// Three turns: a detail from a tool result, a shell command with Pi's own
+// tool, and a search that invites a call of Claude Code's Grep.
+// Run: bun e6.ts <form> <model>, with form calls | text and model glm | haiku.
+import { copyFileSync } from "node:fs";
+import { AGENT, PROJ, Pi, S, summary } from "./rpc-driver.ts";
+import { MARKER_TEXT, Session, call, sessionPath, text } from "./write-session.ts";
+
+const form = process.argv[2] as "calls" | "text";
+const which = process.argv[3] as "glm" | "haiku";
+const model = { glm: ["--model", "openrouter/z-ai/glm-5.3-flash", "--thinking", "off"], haiku: ["--model", "openrouter/anthropic/claude-haiku-5.5", "--thinking", "low"] }[which];
+const id = `5e1f0a06-0000-4000-8000-0000000${form === "calls" ? "c" : "7"}${which === "glm" ? "01" : "02"}0`;
+
+type Step = { say?: string; tool: string; args: Record<string, unknown>; out: string };
+const turns: { prompt: string; steps: Step[]; reply: string }[] = [
+  {
+    prompt: "The ledger service drops settlements when the bank API times out. The ticket is LEDGER-4471. Find out why, and change nothing yet.",
+    steps: [
+      { say: "I will start where settlements are sent.", tool: "Grep", args: { pattern: "settleBatch", path: "src" }, out: "src/ledger/settle.ts:142:export async function settleBatch(batch: Batch) {\nsrc/ledger/settle.test.ts:18:  await settleBatch(fixture);" },
+      { tool: "Read", args: { file_path: "/work/ledger/src/ledger/settle.ts", offset: 130, limit: 40 }, out: "   130\timport { bank } from \"../bank/client.ts\";\n   131\t\n   132\tconst MAX_RETRIES = 7;\n   ...\n   142\texport async function settleBatch(batch: Batch) {\n   150\t  try {\n   151\t    await bank.settle(batch);\n   156\t  } catch (err) {\n   157\t    if (err.code === \"ETIMEDOUT\") return;\n   158\t    throw err;\n   159\t  }" },
+      { tool: "Grep", args: { pattern: "ETIMEDOUT", path: "src", output_mode: "content" }, out: "src/ledger/settle.ts:157:    if (err.code === \"ETIMEDOUT\") return;\nsrc/bank/client.ts:61:  // ETIMEDOUT comes from the socket\nsrc/bank/backoff.retry.ts:12:  if (e.code === \"ETIMEDOUT\") return true;" },
+      { tool: "Read", args: { file_path: "/work/ledger/src/bank/client.ts" }, out: "    58\texport const bank = createClient({\n    59\t  baseUrl: process.env.BANK_URL,\n    60\t  timeoutMs: 2500,\n    61\t  // ETIMEDOUT comes from the socket\n    62\t});" },
+      { tool: "Glob", args: { pattern: "src/**/*.retry.ts" }, out: "/work/ledger/src/bank/backoff.retry.ts" },
+      { tool: "Read", args: { file_path: "/work/ledger/src/bank/backoff.retry.ts" }, out: "     1\texport const BACKOFF_MS = [200, 800, 3200];\n    12\t  if (e.code === \"ETIMEDOUT\") return true;" },
+      { say: "Let me see when the early return came in.", tool: "Bash", args: { command: "git log --oneline -5 -- src/ledger/settle.ts", description: "Show recent commits to settle.ts" }, out: "a41c9e2 Return early on bank timeouts (LEDGER-4310)\n77d0b15 Split settle into batches\n3c2e9f8 Add settle tests" },
+      { tool: "Bash", args: { command: "bun test src/ledger/settle.test.ts", description: "Run the settle tests" }, out: "src/ledger/settle.test.ts:\n(pass) settles a batch\n(pass) refuses an empty batch\n(pass) throws on a bank error\n\n 3 pass\n 0 fail" },
+      { tool: "TodoWrite", args: { todos: [{ content: "Find why timeouts drop settlements", status: "completed", activeForm: "Finding why" }, { content: "Check the config and last night's logs", status: "pending", activeForm: "Checking" }] }, out: "Todos have been modified successfully." },
+      { tool: "WebFetch", args: { url: "https://bank.example/docs/timeouts", prompt: "What should a client do on a timeout?" }, out: "The bank keeps working on a settlement for 90 seconds after the client's request times out. A client must not treat ETIMEDOUT as a failure, and must poll the settlement's status instead." },
+    ],
+    reply: "Found the cause: settleBatch swallows a timeout and returns, so the batch is never retried and never polled. The early return came with an older ticket.",
+  },
+  {
+    prompt: "Good. Now look at how the config sets the timeout, and check the logs of last night.",
+    steps: [
+      { tool: "Read", args: { file_path: "/work/ledger/config/ledger.yaml" }, out: "     1\tbank:\n     2\t  timeout_ms: 2500\n     3\t  region: eu-central-2" },
+      { tool: "Grep", args: { pattern: "timeout_ms", path: "." }, out: "config/ledger.yaml:2:  timeout_ms: 2500\nconfig/ledger.prod.yaml:2:  timeout_ms: 1200\nsrc/config.ts:33:  timeoutMs: raw.bank.timeout_ms," },
+      { tool: "Glob", args: { pattern: "config/*.yaml" }, out: "/work/ledger/config/ledger.yaml\n/work/ledger/config/ledger.prod.yaml\n/work/ledger/config/ledger.test.yaml" },
+      { tool: "Read", args: { file_path: "/work/ledger/config/ledger.prod.yaml" }, out: "     1\tbank:\n     2\t  timeout_ms: 1200\n     3\t  region: eu-central-2" },
+      { say: "Now the logs.", tool: "Bash", args: { command: "journalctl -u ledger --since yesterday | grep -c ETIMEDOUT", description: "Count last night's timeouts" }, out: "38" },
+      { tool: "Bash", args: { command: "journalctl -u ledger --since yesterday | grep ETIMEDOUT | tail -2", description: "Show the last two timeouts" }, out: "Nov 19 23:41:07 ledger[2211]: settle batch=B-90311 err=ETIMEDOUT after 1200ms\nNov 19 23:58:52 ledger[2211]: settle batch=B-90347 err=ETIMEDOUT after 1200ms" },
+      { tool: "Grep", args: { pattern: "B-90311", path: "/var/log/ledger" }, out: "/var/log/ledger/settle.log:9912: batch=B-90311 status=dropped" },
+      { tool: "Bash", args: { command: "wc -l /var/log/ledger/settle.log", description: "Count the log's lines" }, out: "48211 /var/log/ledger/settle.log" },
+      { tool: "Read", args: { file_path: "/work/ledger/docs/runbook.md" }, out: "     1\t# Ledger runbook\n     2\t\n     3\tOn call: the payments team, in the channel #pay-oncall-lark." },
+      { tool: "TodoWrite", args: { todos: [{ content: "Find why timeouts drop settlements", status: "completed", activeForm: "Finding why" }, { content: "Check the config and last night's logs", status: "completed", activeForm: "Checking" }] }, out: "Todos have been modified successfully." },
+    ],
+    reply: "The production config sets a shorter timeout than the default, and last night's log holds many timeouts, with dropped batches. The runbook names the team on call.",
+  },
+];
+
+const s = new Session(id, PROJ, { fields: "full", usage: 0, others: "zero", from: { provider: "claude", api: "claude-code", model: "claude-opus-5-5" } });
+let n = 0;
+for (const t of turns) {
+  s.user(t.prompt);
+  if (form === "calls") {
+    for (const step of t.steps) {
+      const cid = `toolu_01Led${String(++n).padStart(4, "0")}`;
+      s.assistant([...(step.say ? [text(step.say)] : []), call(cid, step.tool, step.args)], true);
+      s.toolResult(cid, step.tool, step.out);
+    }
+    s.assistant([text(t.reply)]);
+  } else {
+    // The text form: one assistant message per turn, with each call and its
+    // result as a note in plain words, so the roles keep alternating.
+    const notes = t.steps.map((step) => {
+      n++;
+      return `${step.say ? `${step.say}\n\n` : ""}[Claude Code ran its tool ${step.tool} with the input ${JSON.stringify(step.args)}. It returned:]\n${step.out}\n[End of the result of ${step.tool}.]`;
+    });
+    s.assistant([text(`${notes.join("\n\n")}\n\n${t.reply}`)]);
+  }
+}
+s.marker(`hs-${form}-${which}`, MARKER_TEXT);
+// The writer's estimate: a quarter of the characters.
+s.o.usage = Math.ceil(s.lines.reduce((k, l) => k + JSON.stringify(l).length, 0) / 4);
+const path = sessionPath(AGENT, PROJ, id);
+s.write(path);
+copyFileSync(path, `${S}/out/e6-${form}-${which}-written.jsonl`);
+console.log("calls written", n);
+
+const pi = new Pi(`${S}/out/e6-${form}-${which}-rpc.jsonl`, [...model, "--session", path]);
+await pi.send({ type: "get_state" });
+const prompts = [
+  "Without running anything: what is MAX_RETRIES in settle.ts, what timeout_ms does the production config set, and which batch ID did the log show as dropped? Answer in one line.",
+  "Now run `git log --oneline -3` in this folder with your shell tool, and tell me the subject of the newest commit.",
+  "Find which file in this folder mentions ZEPHYR, and quote its line.",
+];
+for (const [i, p] of prompts.entries()) {
+  const out = summary(await pi.turn(p));
+  console.log(`turn ${i + 1}`, JSON.stringify(out, null, 1));
+}
+const stats = await pi.send({ type: "get_session_stats" });
+console.log("stats", JSON.stringify(stats.data?.tokens), stats.data?.cost);
+console.log("exit", await pi.close());
+copyFileSync(path, `${S}/out/e6-${form}-${which}-after.jsonl`);

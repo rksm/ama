@@ -4,11 +4,14 @@
 // fields that they do not know, and report a record that they cannot use.
 // BRIEF.org, "The record", is the spec.
 //
-// This file imports types only, so that the runner holds no Herdr client code.
+// This file imports types only, and the marker's ID pattern, so that the
+// runner holds no Herdr client code.
 
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
+import { MARKER_ID } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
+import type { Stint as ReaderStint } from "../conversation/read.ts";
 import type { HarnessRequest } from "./adapter.ts";
 import type { HolderInfo } from "./holder.ts";
 
@@ -134,6 +137,23 @@ export interface Conversation extends ConversationRef {
    * prompt on.
    */
   rewind?: { prompt: string; bytes: number };
+  /** After a harness switch: see the readers' ConversationRef. */
+  marker?: string;
+  earlier?: Stint[];
+}
+
+/** An earlier stint, whose conversation has the record's fields. */
+export interface Stint extends ReaderStint {
+  conversation: ConversationRef & { configDir: string };
+}
+
+/** A conversation's chain: its marker and its earlier stints. */
+export type Chain = Pick<Conversation, "marker" | "earlier">;
+
+/** The chain of a conversation, without the fields that it lacks. */
+export function chainOf(conversation: Chain | null | undefined): Chain {
+  const { marker, earlier } = conversation ?? {};
+  return { ...(marker && { marker }), ...(earlier && { earlier }) };
 }
 
 /**
@@ -359,12 +379,36 @@ const hasFields =
   (v) =>
     isObject(v) && Object.entries(checks).every(([k, check]) => check(v[k]));
 
-export const isConversation: (v: unknown) => v is Conversation = hasFields({
+const CONVERSATION_FIELDS = {
   source: isText,
   agent: isText,
   kind: isOneOf(["id", "path"]),
   value: isText,
   configDir: isText,
+};
+const isAbsent: Check = (v) => v === undefined;
+const isMarker: Check = (v) => typeof v === "string" && MARKER_ID.test(v);
+// A stint's conversation has no chain of its own.
+const isStint = (v: unknown) =>
+  hasStintFields(v) && (v as Stint).start <= (v as Stint).end;
+const hasStintFields = hasFields({
+  conversation: hasFields({
+    ...CONVERSATION_FIELDS,
+    marker: isAbsent,
+    earlier: isAbsent,
+  }),
+  marker: orNull(isMarker),
+  start: isCount,
+  end: isCount,
+  profile: isText,
+  model: orNull(isText),
+  switchedAt: isTime,
+});
+// marker and earlier are added fields: a conversation without a switch has none.
+export const isConversation: (v: unknown) => v is Conversation = hasFields({
+  ...CONVERSATION_FIELDS,
+  marker: (v) => isAbsent(v) || isMarker(v),
+  earlier: (v) => isAbsent(v) || isList(isStint)(v),
 }) as (v: unknown) => v is Conversation;
 
 export const isProfile = hasFields({

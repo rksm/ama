@@ -7,6 +7,7 @@
 // so no adapter has a call of its own for it.
 
 import type { Answer } from "../conversation/question.ts";
+import type { Received } from "../conversation/received.ts";
 import type { SideExchange } from "../shared/side.ts";
 import type { HarnessProcess } from "./held.ts";
 import type { HarnessSpec } from "./holder.ts";
@@ -40,11 +41,21 @@ export interface AdapterOptions {
   /** The agent's folder on the machine, for the adapter's files, such as Pi's extension. */
   dir: string;
   /**
-   * The conversation to continue, or to fork into a new one, or null for a
-   * new conversation. The adapter names a new one, when its harness lets it,
+   * The conversation to continue, or to fork into a new one, or a history
+   * to start a new one from at a harness switch, or null for a new
+   * conversation. The adapter names a new one, when its harness lets it,
    * so that the record names it before the first prompt.
+   *
+   * A start from a history names its conversation before it returns, and
+   * only once the harness holds the history: the runner then writes the
+   * switch into the record and answers it. Each start of a switch, also
+   * the one back on the old conversation, rejects when its process ends
+   * before the start is done, since the runner drops the exit meanwhile.
    */
-  from: { conversation: Conversation; fork: boolean } | null;
+  from:
+    | { conversation: Conversation; fork: boolean }
+    | { history: History }
+    | null;
   model: string | null;
   effort: string | null;
   permissionMode: string | null;
@@ -52,6 +63,16 @@ export interface AdapterOptions {
   onEvent: (event: AdapterEvent) => void;
   /** A line for the runner's log, such as the harness's stderr. */
   log: (line: string) => void;
+}
+
+/**
+ * What a harness switch hands to the next harness (HARNESS-SWITCH.org, "The
+ * door of each harness"): the received conversation, and the marker that
+ * ends the imported part.
+ */
+export interface History {
+  items: readonly Received[];
+  marker: { id: string; text: string };
 }
 
 export interface Attach {

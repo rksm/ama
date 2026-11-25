@@ -5,8 +5,9 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
-import { startCodex } from "./codex.ts";
+import { codexItems } from "../conversation/codex-writer.ts";
+import type { AdapterEvent, AdapterOptions, History } from "./adapter.ts";
+import { rolloutHolds, startCodex } from "./codex.ts";
 import { holderHere } from "./held.ts";
 
 const REPLAY = new URL("codex-replay.ts", import.meta.url).pathname;
@@ -1072,4 +1073,115 @@ test("a side question runs in an ephemeral fork, read-only, and leaves the threa
       .join(""),
   ).toBe("OK");
   await adapter.stop();
+});
+
+// inject-history.jsonl is the experiment's start, injection, and first turn
+// (docs/harness-switch/E-codex/inject-and-turn.jsonl), with the rollout's
+// path that thread/start names. The test puts a file of its own there.
+const ROLLOUT =
+  "/scratch/codex-home/sessions/2026/11/25/rollout-2026-11-25T17-45-55-01a21399-7c88-7202-be87-263e08838d4f.jsonl";
+const HISTORY: History = {
+  items: [
+    {
+      harness: "claude",
+      model: "claude-haiku-5-5",
+      time: null,
+      kind: "prompt",
+      text: "Our codename is marmalade.",
+      images: [],
+    },
+    {
+      harness: "claude",
+      model: "claude-haiku-5-5",
+      time: null,
+      kind: "reply",
+      text: "Noted.",
+      final: true,
+    },
+  ],
+  marker: {
+    id: "hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+    text: '<harness-switch id="hs-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10" from="claude claude-haiku-5-5" to="codex gpt-6-luna">\nThe note.\n</harness-switch>',
+  },
+};
+
+/** A copy of a recording whose thread/start names `rollout` as its rollout. */
+async function withRollout(dir: string, recording: string, rollout: string) {
+  const url = new URL(`fixtures/codex/${recording}.jsonl`, import.meta.url);
+  const copy = join(dir, `${recording}.jsonl`);
+  await writeFile(
+    copy,
+    (await readFile(url, "utf8")).replaceAll(ROLLOUT, rollout),
+  );
+  return copy;
+}
+
+test("a start from a history injects it, waits for the rollout, and then names the thread", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
+  const rollout = join(dir, "rollout.jsonl");
+  const recording = await withRollout(dir, "inject-history", rollout);
+  const events: AdapterEvent[] = [];
+  const started = replay(recording, {
+    from: { history: HISTORY },
+    onEvent: (event) => events.push(event),
+  });
+  // The test writes the marker's line after the answer.
+  await Bun.sleep(200);
+  expect(events).toEqual([]);
+  await writeFile(
+    rollout,
+    `{"type":"session_meta"}\n{"text":"${HISTORY.marker.id}"}\n`,
+  );
+  const { adapter, sent } = await started;
+  expect(sent().map((m) => m.method)).toEqual([
+    "initialize",
+    "initialized",
+    "thread/start",
+    "thread/inject_items",
+  ]);
+  expect(sent()[3].params).toEqual({
+    threadId: "01a21399-7c88-7202-be87-263e08838d4f",
+    items: codexItems(HISTORY.items, HISTORY.marker.text),
+  });
+  expect(events[0]).toMatchObject({
+    type: "conversation",
+    conversation: { value: "01a21399-7c88-7202-be87-263e08838d4f" },
+  });
+  await adapter.prompt({ text: "What is the codename?", images: [] });
+  for (let i = 0; i < 200 && !events.some((e) => e.type === "turn-end"); i++) {
+    await Bun.sleep(10);
+  }
+  expect(events.at(-1)).toEqual({ type: "turn-end" });
+  await adapter.stop();
+  await rm(dir, { recursive: true });
+});
+
+// inject-refused.jsonl is inject-history.jsonl up to the injection, with a
+// made-up refusal as its answer.
+test("a start whose history Codex refuses fails with Codex's reason, and reports no exit", async () => {
+  const events: AdapterEvent[] = [];
+  await expect(
+    replay("inject-refused", {
+      from: { history: HISTORY },
+      onEvent: (event) => events.push(event),
+    }),
+  ).rejects.toThrow("codex: Invalid request: made-up refusal of the items");
+  await Bun.sleep(50);
+  expect(events).toEqual([]);
+});
+
+test("the wait for the rollout gives up with the reason", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
+  const rollout = join(dir, "rollout.jsonl");
+  await writeFile(rollout, `{"type":"session_meta"}\n`);
+  await expect(rolloutHolds(rollout, HISTORY.marker.id, 100)).rejects.toThrow(
+    `Codex did not write the history into its rollout ${rollout} within 0.1 s: the rollout holds no marker`,
+  );
+  await expect(
+    rolloutHolds(join(dir, "none.jsonl"), HISTORY.marker.id, 100),
+  ).rejects.toThrow("ENOENT");
+  await expect(rolloutHolds(null, HISTORY.marker.id)).rejects.toThrow(
+    "Codex names no rollout for the new thread",
+  );
+  await rm(dir, { recursive: true });
 });

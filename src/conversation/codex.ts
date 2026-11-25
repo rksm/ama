@@ -30,6 +30,7 @@ import {
   image,
   imageFromUrl,
 } from "./entries.ts";
+import { markerDivider } from "./marker.ts";
 
 /**
  * Text in every line that can make a prompt or a reply: a legacy
@@ -181,6 +182,12 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
     const label = `Message from ${p.author ?? "an agent"}`;
     return [{ kind: "context", label, text, time }];
   }
+  // The marker of a harness switch, which the app injects (marker.ts).
+  // Codex's other developer messages hold its instructions: no entries.
+  if (p.type === "message" && p.role === "developer") {
+    const marker = markerDivider(textOf(p.content), time);
+    return marker ? [marker] : [];
+  }
   if (ordinal === undefined) return legacyToolItems(p, time); // see the top
   // A question to the user runs outside code mode, and no item records it:
   // only its function call and the function's output, the answers as JSON.
@@ -324,7 +331,10 @@ function turnItems(
       const error = item.exit_code !== 0 || item.status === "failed";
       const output = item.aggregated_output ?? "";
       return [
-        shellCall(id, command, item.cwd, time),
+        shellCall(id, command, item.cwd, time, {
+          command: item.command,
+          cwd: item.cwd,
+        }),
         { kind: "result", id, output, error, diff: null, images: [], time },
       ];
     }
@@ -342,6 +352,7 @@ function turnItems(
           tool: "patch",
           title: titleOf(paths.join(", ")),
           input: paths.join("\n"),
+          arguments: { changes: item.changes },
           time,
         },
         {
@@ -381,6 +392,7 @@ function turnItems(
           tool: "view_image",
           title: titleOf(path),
           input: path,
+          arguments: { path },
           time,
         },
       ];
@@ -397,6 +409,7 @@ function turnItems(
             tool: "web_search",
             title: titleOf(item.query ?? ""),
             input: JSON.stringify(item.action ?? {}, null, 2),
+            arguments: { query: item.query, action: item.action },
             time,
           },
           {
@@ -412,7 +425,18 @@ function turnItems(
       }
       if (item.kind === "clock.sleep") {
         const title = `${(item.durationMs ?? 0) / 1000} s`;
-        return [{ kind: "call", id, tool: "sleep", title, input: "", time }];
+        const args = { durationMs: item.durationMs };
+        return [
+          {
+            kind: "call",
+            id,
+            tool: "sleep",
+            title,
+            input: "",
+            arguments: args,
+            time,
+          },
+        ];
       }
       break;
     case "SubAgentActivity":
@@ -428,6 +452,7 @@ function turnItems(
             tool: "spawn_agent",
             title: path,
             input: path,
+            arguments: { agent_path: path },
             time,
           },
           {
@@ -500,6 +525,7 @@ function asyncQuestions(id: string, questions: unknown[], time: Time): Item[] {
       tool: "request_user_input_async",
       title: titleOf(typeof title === "string" ? title : ""),
       input: JSON.stringify({ questions: [question] }, null, 2),
+      arguments: { questions: [question] },
       time,
     };
   });
@@ -572,7 +598,7 @@ function legacyToolItems(p: Payload, time: Time): Item[] {
             ? shell?.command
             : undefined;
       if (typeof command === "string") {
-        return [shellCall(id, command, shell?.workdir, time)];
+        return [shellCall(id, command, shell?.workdir, time, args)];
       }
       // Such as "mcp__linear" for an MCP server, or "collaboration".
       const tool = p.namespace
@@ -588,11 +614,23 @@ function legacyToolItems(p: Payload, time: Time): Item[] {
           ...input.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm),
         ].map((m) => m[1]);
         const title = titleOf(paths.join(", "));
-        return [{ kind: "call", id, tool: "patch", title, input, time }];
+        return [
+          {
+            kind: "call",
+            id,
+            tool: "patch",
+            title,
+            input,
+            arguments: input,
+            time,
+          },
+        ];
       }
       // Such as code mode's JavaScript, in a call named "exec".
       const title = titleOf(input);
-      return [{ kind: "call", id, tool: name, title, input, time }];
+      return [
+        { kind: "call", id, tool: name, title, input, arguments: input, time },
+      ];
     }
     case "function_call_output":
     case "custom_tool_call_output":
@@ -631,6 +669,7 @@ function shellCall(
   command: string,
   cwd: string | undefined,
   time: Time,
+  args: unknown,
 ): Item {
   return {
     kind: "call",
@@ -638,6 +677,7 @@ function shellCall(
     tool: "shell",
     title: titleOf(command),
     input: cwd ? `# in ${cwd}\n${command}` : command,
+    arguments: args,
     time,
   };
 }
@@ -651,6 +691,7 @@ function jsonCall(id: string, tool: string, args: unknown, time: Time): Item {
     tool,
     title: titleOf(text ? args : JSON.stringify(args ?? {})),
     input: text ? args : JSON.stringify(args ?? {}, null, 2),
+    arguments: args,
     time,
   };
 }

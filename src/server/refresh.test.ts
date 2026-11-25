@@ -180,6 +180,44 @@ test("a refresh stores each summary with the fields BRIEF.org asks for", async (
   expect(saves()).toBeGreaterThan(0);
 });
 
+test("a summary gets the agent's background tasks and its workers that still run, also hidden ones", async () => {
+  const runner = (fields: Parameters<typeof record>[0]) =>
+    agentOf(record(fields)).runner;
+  const worker = (
+    pane: string,
+    status: RecordView["status"],
+    background: string[] = [],
+  ) =>
+    agent(pane, {
+      name: `worker ${pane}`,
+      status,
+      runner: runner({ parent: "w1:p1", background }),
+    });
+  const { ai, refresher, store } = setup([
+    agent("w1:p1", {
+      runner: runner({ background: ["Wait for the workers"] }),
+    }),
+    worker("w1:p2", "working"),
+    worker("w1:p3", "idle", ["Watch the CI run"]),
+    worker("w1:p4", "idle"),
+    worker("w1:p5", "blocked"),
+    // Another agent's worker.
+    agent("w1:p6", { status: "working", runner: runner({ parent: "w1:p9" }) }),
+  ]);
+  // "Show sub-agents" is off, so the store hides the workers.
+  expect(store.agent("local", "w1:p2")).toBeUndefined();
+  refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: false,
+  });
+  await settle(ai);
+  expect(ai.inputs.map((i) => [i.background, i.workers])).toEqual([
+    [["Wait for the workers"], ["worker w1:p2", "worker w1:p3"]],
+  ]);
+});
+
 test("each Codex call runs as config.yaml's summaries section says right then", async () => {
   const { store, ai, refresher } = setup([agent("w1:p1")]);
   store.setConfig(
@@ -461,6 +499,7 @@ test("an agent without a transcript gets no summary", async () => {
     rewind: null,
     proto: 1,
     needsRestart: null,
+    background: [],
   };
   const { ai, refresher, store } = setup([agent("w1:p1", { runner })]);
   ai.transcripts.set("w1:p1", {

@@ -86,6 +86,10 @@ export type SummaryInput = {
   text: string;
   /** The session's first prompt, when the excerpt does not hold it. */
   firstPrompt?: string | null;
+  /** The descriptions of the agent's tasks that still run in the background. */
+  background?: string[];
+  /** The names of the agent's workers, the agents that it started, that still run. */
+  workers?: string[];
   /** Whether the summary names files, as config.yaml's open-files says. */
   nameFiles: boolean;
   /** The instructions that lead the prompt, as config.yaml's summaries.prompt says. */
@@ -190,6 +194,8 @@ export function agentPrompt({
   workspace,
   text,
   firstPrompt,
+  background = [],
+  workers = [],
   nameFiles,
   instructions,
   labels,
@@ -202,6 +208,19 @@ ${firstPrompt}
 
 `
     : "";
+  // An agent that waits on its own work is idle, and its messages often name
+  // what it waits for, such as a review, which then reads as a wait for
+  // Robert. Only Claude names its background tasks, so an empty list says
+  // nothing, and stays out.
+  const runs = [
+    ...background.map((task) => `- background task: ${task}`),
+    ...workers.map((name) => `- worker: ${name}`),
+  ];
+  const running = runs.length
+    ? `Still running: the agent's background tasks and workers below run on without Robert. While they run, an idle agent waits on its own work, not on Robert, so its status is in_progress, unless it also asks Robert something.
+${runs.join("\n")}
+`
+    : "";
   return `${instructions}
 ${nameFiles ? "- files: up to five files that the work is about and that Robert may want to open, such as a draft, a plan, notes, a report, or the source file at the center of a change. Copy each path exactly as it appears below, without a line number. Leave the list empty when there are none.\n" : ""}${labels.length ? `- labels: the labels from this list that clearly fit the work: ${labels.join(", ")}. Robert sorts his agents with them, by topic, priority, or stage of the work. Pick none when in doubt, and leave the list empty when none fits.\n` : ""}
 State is what the agent does now: working (it runs a turn), blocked (a question or an approval waits for Robert), or idle (it waits for input).
@@ -210,7 +229,7 @@ Workspace: ${workspace}
 Agent: ${agent.harness ?? "unknown"}
 Directory: ${agent.cwd ?? "unknown"}
 State: ${agent.status}
-
+${running}
 ${first}Recent messages, oldest first. "[…]" marks left-out parts.
 -----
 ${text}

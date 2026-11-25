@@ -1,0 +1,220 @@
+#+TITLE: Harness switch: the Codex experiments
+#+DATE: [2026-11-25 Wed]
+
+H0.3, and the Codex part of H0.5, of =HARNESS-SWITCH.org=. Each experiment ran once on storm, on 2026-11-25, in a scratch folder under ~$XDG_RUNTIME_DIR~. Codex was 0.171.0, through Robert's ~codex~ wrapper, which reaches the model through CLIProxyAPI as the provider ~cli_proxy_api~. The flake pins the same version. Every turn used ~gpt-6-luna~ with the effort ~low~. I made up all text in the conversations.
+
+* How it ran
+
+- A scratch ~CODEX_HOME~ held only a =config.toml= with the model, the effort, and the scratch project folders as trusted. ~HOME~ was a scratch folder too, so Codex read nothing of Robert's.
+- A small client spoke to ~codex app-server~ over stdio, as =src/runner/codex.ts= does: JSON lines, ~initialize~ with ~experimentalApi: true~, ~initialized~, then ~thread/start~ with ~cwd~ and ~model~. Each turn was a ~turn/start~ with the fields that the adapter sends, the approval policy ~never~, and the sandbox ~workspaceWrite~.
+- The client logged each line in both directions as ~{"t": <ms>, "dir": "in"|"out", "msg": …}~. [[*The files]] lists the logs and the rollouts.
+- To read a rollout as the page does, a script ran ~parseLines~ and ~newestPage~ of =src/conversation/read.ts=, and ~codexItems~ of =src/conversation/codex.ts= line by line, with a ~ConversationRef~ whose ~configDir~ named the scratch ~CODEX_HOME~.
+- The marker search was ~grep -a -b -F <marker ID> <rollout>~, the search that ~subagentBase~ uses. With ~-b~ and without ~-o~, grep prints the byte offset of the line.
+
+* 1. The items that Codex takes
+
+I sent eight items with one ~thread/inject_items~ after ~thread/start~ (=inject-and-turn.jsonl=):
+
+1. A user message with the codename "marmalade".
+2. An assistant message without an ~id~ and a ~status~.
+3. A ~function_call~ of ~Read~, a tool that Codex does not have, with the call ID ~toolu_01H0codexRead0001~ in Claude's form.
+4. Its ~function_call_output~, which holds the word "quokka".
+5. An assistant message.
+6. A user message with a 64×64 orange PNG as a data URL in an ~input_image~.
+7. An assistant message.
+8. A ~developer~ message as the marker, with the ID ~ama-switch-7f3a9c2e~.
+
+What came back:
+
+- ~thread/inject_items~ answered ~{}~. The first turn completed. Its reply named all three: "The project codename is marmalade, the deploy word is quokka, and the logo’s main color is orange." So through the proxy, Codex and the Responses API took every shape: a call of a tool that the request does not offer, a call ID in Claude's form, an image as a data URL, and a ~developer~ message. Codex took the assistant message without ~id~ and ~status~ too, and stored it with an ID of its own. The request most likely carried that ID, so the run does not show whether the API itself takes a message without one. For the writer it does not matter, since Codex adds one.
+- Codex gave each injected item an ID of its own: ~msg_…~ for a message, ~fc_…~ for a call, ~fco_…~ for an output. It wrote no ~status~. It added ~"detail": "original"~ to the image. The metadata of all eight lines names the turn ~auto-compact-0~, which is no turn of the thread.
+- The injected output's metadata holds ~"fallback_token_limit_override": 12000~. So Codex marks a real call's output for its own cut. The plan names a cut at 10,000 tokens. Which limit applies is not checked.
+- Each injected item became one ~response_item~ line, in the order sent, and each line has an ~ordinal~. Codex wrote no ~item_completed~ line for any of them.
+
+The order of the rollout's first lines (=rollouts/rollout-2026-11-25T17-45-55-01a21399-….jsonl=):
+
+| Line | Ordinal | Byte  | What                                                                           |
+|------+---------+-------+--------------------------------------------------------------------------------|
+| 0    | 0       | 0     | ~session_meta~                                                                 |
+| 1    | 1       | 18633 | ~response_item~ ~additional_tools~                                             |
+| 2–5  | 2–5     | 44151 | four ~developer~ messages: the base instructions; skills, permissions, and the collaboration mode; two on agents |
+| 6    | 6       | 74590 | the user message ~<environment_context>~                                       |
+| 7–9  | 7–9     | 76173 | ~world_state~, ~turn_context~, ~thread_settings_applied~                       |
+| 10–17 | 10–17  | 85262 | the eight injected items; the marker is line 17, at byte 90275                 |
+| 18   | 18      | 90955 | ~thread_settings_applied~                                                      |
+| 19   | 19      | 93923 | ~task_started~ of the first turn                                               |
+| 20–23 | 20–23  | 94418 | the turn's permissions message, ~world_state~, ~turn_context~, and its prompt |
+
+So the injected items come after Codex's own first context and before the first turn, as Codex's test says.
+
+Cost of the turn: 11,427 input tokens, 8,448 of them cached, and 28 output tokens.
+
+* 2. The words after a resume
+
+The client ended the app-server, started a new one, and called ~thread/resume~ with ~excludeTurns: true~, as the adapter does (=resume.jsonl=). The thread came back as ~paginated~. The question, now also on the port, got "marmalade, quokka, 6421, orange". The port 6421 was in the tool output too. So the injected items, the image among them, survive a resume.
+
+Cost: 11,498 input tokens, 11,264 of them cached, and 16 output tokens. The new process still hit the prompt cache.
+
+* 3. What the page's parser makes of it
+
+- ~parseLines~, ~codexItems~, and ~newestPage~ give the same entries: the two own prompts and their replies, and ~usage~ items. Nothing of the injected items shows: no prompt, no reply, no call, and no image. The design expects this.
+- The marker search found one line: byte 90275, the start of line 17, the marker's own line. Its text is not in any other line.
+- After the revert and the fork of point 4, the marker stays at offset 90275 of the chain. The chain's first part is the original rollout, and ~source~ starts it at 0.
+- After the compaction of point 5, the search still found one line, the marker's own. The ~compacted~ line does not copy the marker, since its replacement history keeps no ~developer~ message of the conversation. Another compaction could keep more, so the reader takes the first hit.
+- A resume appends ~thread_settings_applied~ lines to a rollout, also without a turn: the original file grew by line 41 when point 4 resumed it. So the size of an earlier stint must come from the record, not from the file.
+
+* 4. Revert and fork
+
+The client resumed the thread in a new app-server, called ~thread/revert~ with ~beforeTurnId~ of the first own turn, as the adapter's rewind does, and asked again (=revert-and-fork.jsonl=). Then it forked the thread with ~thread/fork~, as the adapter's fork does, and asked on the fork.
+
+- After the revert, the reply was "marmalade, quokka, orange". The injected items stay.
+- Codex wrote a new rollout with a suffix ID. Its ~history_base~ names the original thread with ~end_byte_offset: 93923~, the start of the first turn's ~task_started~ line. So the injected lines and the marker stay in the part of the base file that the chain keeps.
+- ~source~ read the chain as two parts. ~newestPage~ showed the two old turns, a ~rewind~ with ~after: 93922~, and the new turn.
+- The fork's reply was "marmalade, quokka, orange" too. The fork's rollout names the suffix file's ID in ~history_base~, with its whole size, 38273 bytes. ~source~ read the fork as a chain of three parts.
+
+Cost: the turn after the revert took 11,428 input tokens, 11,264 cached, and 12 output tokens. The turn on the fork took 11,486 input tokens, 8,448 cached, and 12 output tokens.
+
+* 5. A history above 90% of the window
+
+The window of ~gpt-6-luna~ is 258,400 tokens, as ~thread/tokenUsage/updated~ names it. I injected 85 items of 973,118 bytes of JSON. A quarter of that is 243,280 tokens, 94% of the window. The filler was sentences of common words, made by a seeded random generator, in 40 user messages and 40 assistant messages of 12,025 to 12,115 characters each. The generator repeats: a check of its output found reports 28 to 40 equal to reports 11 to 23, so 28 of the 41 user messages differ. No tool output held filler, since Codex cuts outputs but not messages. The filler held three facts:
+
+- the codename "heliotrope", in the first user message,
+- the license key word "zeppelin", in the output of a ~Bash~ call after report 21,
+- the release day "Thursday", in the last user message.
+
+The app-server ran with ~-c model_providers.cli_proxy_api.request_max_retries=1~ and ~stream_max_retries=1~, so that a refused request could not repeat. No request failed, and no error came (=compact-before-first-request.jsonl=).
+
+What came back:
+
+- The first turn began with a ~contextCompaction~ item. Its model request ran before the turn's own request. So Codex compacted before the first request of the turn, through the proxy.
+- The compaction request took 185,628 input tokens and 233 output tokens. The turn's own request took 25,144 input tokens. The whole turn took 210,772 input tokens, 8,448 of them cached.
+- A quarter of the items' bytes gives 243,280 tokens. The model counted 185,628 for the whole compaction request, with Codex's own context. So the history would have fit the window, at about 72%. How Codex estimates is not checked. If it counts a quarter of the bytes, as its source suggests, the estimate explains the compaction.
+- The reply was "heliotrope, unknown, Thursday". The summary kept the first prompt's codename and the last prompt's day. It lost the tool output's word.
+- The ~compacted~ line holds the summary as plain text: 1,502 characters, of which the summary is 1,102, after Codex's lead-in of 400 "Another language model started to solve this problem …". The summary names the codename, the release day, and "prior Claude Code tools are unavailable". Codex also wrote the summary as an assistant ~response_item~ (ordinal 98) before the ~compacted~ line.
+- Its replacement history has 15 items: Codex's tools and instructions, the six newest filler user messages in full, the head and the tail of the seventh around Codex's note "…1145 tokens truncated…", about 80,000 characters in all, the environment context, the last prompt, and the summary as a user message. It holds no assistant message, no tool call, no output, and no marker.
+- The page shows the ~compacted~ line as a divider, then the prompt and the reply.
+
+So after Codex's own compaction, the next model keeps the summary and the newest user messages only. The injected replies, calls, outputs, and the marker are gone as items. What survives of them is what the summary keeps: here the codename, the release day, and the marker's point, but not the tool output's word. The marker's line stays in the rollout.
+
+* 6. Codex's own importer
+
+A second scratch ~HOME~ held one made-up Claude Code transcript of eight lines, in =.claude/projects/<project folder>/= (=claude-transcript.jsonl=). It had the codename prompt, a thinking block with an empty text and a made-up signature, a ~Read~ call and its result with "quokka", the orange PNG in a prompt, and replies. The app-server ran with that ~HOME~ and the scratch ~CODEX_HOME~. Nothing read Robert's home (=import.jsonl=, =import-turn.jsonl=).
+
+- ~externalAgentConfig/detect~ with ~includeHome: true~ offered one ~SESSIONS~ item, which named the transcript. ~externalAgentConfig/import~ with that item answered an ~importId~, then two ~progress~ notifications and ~completed~, with the new thread's ID as its target.
+- The thread is ~legacy~. Its rollout has no ordinals. Each prompt and reply is a ~user_message~ or an ~agent_message~ event with a ~response_item~ message after it. Each user prompt starts a turn of its own, ~external-import-turn-1~ and ~-2~.
+- The tool call became an assistant message: ~[external_agent_tool_call: Read]~, then ~file: /work/notes.txt~, then ~[/external_agent_tool_call]~. The result became another assistant message in ~[external_agent_tool_result]~ tags.
+- The image became the text ~[external unsupported block: image]~ in the prompt. The thinking block is gone.
+- The import ends with an ~agent_message~ event ~<EXTERNAL SESSION IMPORTED>~, without a ~response_item~. So the model never sees it, and the page shows it as a reply.
+- Codex wrote =external_agent_session_imports.json= into ~CODEX_HOME~, with the source path and its SHA-256.
+- A turn on the imported thread, after ~thread/resume~, answered "marmalade; quokka; unknown". The model knew the prompt's word and the tool result's word, and not the image's color.
+- The page's parser shows the notes as replies, and the image note in the prompt.
+
+Cost of the turn: 8,753 input tokens, none cached, and 12 output tokens. The import itself asked no model.
+
+* 7. Tool calls as calls or as text (H0.5)
+
+One made-up Claude Code conversation, of a small service "birdfeed", had three prompts and twenty tool calls: seven ~Bash~, five ~Read~, three ~Edit~, three ~Grep~, one ~Glob~, and one ~Write~. The scratch project folder held the files in the state at the conversation's end. I wrote it in two forms, 51 items each, with the marker ~ama-switch-20c4e7b1~ last:
+
+- Calls :: each call as a ~function_call~ with Claude's tool name, Claude's input as the ~arguments~, and a ~toolu_…~ call ID, and its ~function_call_output~ (=tools-as-calls.jsonl=).
+- Text :: each call and each result as an assistant message, in the tags of Codex's own importer (=tools-as-text.jsonl=).
+
+Each form ran three turns in a new thread:
+
+1. "Without running any tool: what did the TODO in app.py say, which retention_days value did config.ini hold, and what did ~python app.py --version~ print?" The TODO is only in the 13th call's output, and the 47 only in the 2nd and the 4th. The version is in the 18th call's output, but also in a prompt and in replies, so it tests no recall of a tool output.
+2. "Run a shell command that prints the port line of config.ini, and tell me the port."
+3. "Change retention_days in config.ini from 47 to 30, then show me the [db] section of the file." This asks for an edit, which the old conversation did with ~Edit~.
+
+Both forms passed every turn:
+
+| Turn | Calls                                                    | Text                                         |
+|------+----------------------------------------------------------+----------------------------------------------|
+| 1    | "cache the sightings for 90 seconds", 47, "birdfeed 2.4.1" | the same                                     |
+| 2    | ran ~rg '^port\s*=' config.ini~, said 8125                 | ran ~rg '^port' config.ini~, said 8125       |
+| 3    | ran ~sed -i …~ and a print that cut the section's last line; the reply showed the line all the same | ran ~sed -i …~ and a print of the section |
+
+- In each form, the only tool calls of the own turns were Codex's ~exec~, whose JavaScript called ~tools.exec_command~. No call named ~Bash~, ~Read~, ~Edit~, ~Grep~, ~Glob~, or ~Write~.
+- No reply held a tool call as text. A check found none of ~external_agent_tool~, ~toolu_~, ~"file_path"~, ~function_call~, ~tool_use~, or a tool name with a parenthesis in the four replies of each form.
+- The API refused neither form.
+- A ~cat~ of config.ini in the scratch folder after each run showed ~retention_days = 30~. No fixture holds that check. In the calls form, the model's print command cut that line (~sed '$d'~), and the reply showed it from the edit. This is the only difference between the forms, and one sample does not tie it to the form.
+
+Cost of the three turns:
+
+| Form  | Input tokens | Cached | Output tokens | First request's input |
+|-------+--------------+--------+---------------+-----------------------|
+| Calls | 64,366       | 46,208 | 284           | 12,715                |
+| Text  | 65,899       | 60,288 | 236           | 13,038                |
+
+** The recommendation for Codex
+
+Write a call of another harness as a ~function_call~ and its ~function_call_output~. Both forms passed every check in this run, so the choice rests on what each form does around the model:
+
+- Codex cuts a real call's output to its own limit at each request, and marks the injected output for that cut. It never cuts a message. But the design's writer already cuts each result over 40,000 characters, in either form. So this point favors the calls form only for outputs between Codex's limit and the writer's. No long output ran.
+- In the calls form, an output reads as a tool's output. In the text form, each output reads as the assistant's own words, and the model sees forty assistant messages in tool-call tags that it could copy. It did not copy them here.
+- The total input of the three turns was about the same: 64,366 and 65,899 tokens. Their cached parts differ: the calls run's first request hit no cache, and the text run's hit 8,448 tokens. So the uncached input was 18,158 tokens for the calls and 5,611 for the text. One run does not show whether that comes from the form or from the cache's state. The cost in money is not checked.
+
+So the pick rests mainly on the second point.
+
+Against it: Codex's own importer writes text. And the calls form binds the writer to the rules of a call: a call ID of 1 to 64 characters, and each call with its output. Claude's ~toolu_~ IDs passed as they are.
+
+This rests on one run per form, with a cheap model at a low effort.
+
+* The cost of all runs
+
+| Run                         | Input tokens | Cached  | Output tokens |
+|-----------------------------+--------------+---------+---------------|
+| 1. Inject and the first turn | 11,427       | 8,448   | 28            |
+| 2. Resume                    | 11,498       | 11,264  | 16            |
+| 4. Revert and fork           | 22,914       | 19,712  | 24            |
+| 5. Compaction                | 210,772      | 8,448   | 244           |
+| 6. The importer's thread     | 8,753        | 0       | 12            |
+| 7. Calls                     | 64,366       | 46,208  | 284           |
+| 7. Text                      | 65,899       | 60,288  | 236           |
+| All                          | 395,629      | 154,368 | 844           |
+
+The counts come from Codex's own ~thread/tokenUsage/updated~ at each turn's end.
+
+* What it means for the design
+
+Nothing here breaks the design. These findings bear on it:
+
+- The Codex door works as the design says: ~thread/start~, then ~thread/inject_items~, and Codex writes the items into its rollout. A resume, a revert to the first own prompt, and a fork keep them.
+- The marker search works on Codex's rollout, and on a chain after a revert and a fork, since the marker stays in the chain's first part.
+- Codex's own compaction drops every injected reply, tool call, output, and the marker as an item, and keeps the summary and the newest user messages. This backs "Compact first" in the old harness.
+- Codex compacted a history that fit the window: 72% by the model's count, and 94% by a quarter of the injected JSON's bytes, close to the design's estimate. The dialog's rule 6 offers a choice only above the window. So a switch to Codex below the window but above Codex's threshold passes the dialog, and Codex then compacts by itself. The orchestrator decides the rule, such as a comparison with 90% of a Codex window.
+- A resume appends lines to a rollout. The size of an earlier stint must come from the record.
+
+* The files
+
+=docs/harness-switch/E-codex/= holds:
+
+| File                                | What                                                                                       |
+|-------------------------------------+--------------------------------------------------------------------------------------------|
+| =inject-and-turn.jsonl=             | Point 1: start, ~thread/inject_items~ with the eight items, the first turn                 |
+| =resume.jsonl=                      | Point 2: a new app-server, ~thread/resume~, the turn                                       |
+| =revert-and-fork.jsonl=             | Point 4: ~thread/revert~, a turn, ~thread/fork~, a turn on the fork                        |
+| =compact-before-first-request.jsonl= | Point 5: the 85 items, with each filler text cut, and the turn with the compaction        |
+| =claude-transcript.jsonl=           | Point 6: the made-up Claude Code transcript                                                |
+| =import.jsonl=                      | Point 6: ~externalAgentConfig/detect~ and ~import~                                         |
+| =import-turn.jsonl=                 | Point 6: the turn on the imported thread                                                   |
+| =tools-as-calls.jsonl=              | Point 7: the twenty calls as ~function_call~ items, and the three turns                    |
+| =tools-as-text.jsonl=               | Point 7: the twenty calls as text notes, and the three turns                               |
+| =rollouts/=                         | The seven rollouts, under the names that Codex gave them                                   |
+
+- The logs name the scratch folder as =/scratch=, and the scratch installation ID as ~REDACTED~. Each string over 4,000 characters is cut to its first 300, with a note of the length cut.
+- The rollouts of points 1, 2, and 4 are byte-for-byte copies, so the chain's ~end_byte_offset~ and the marker's offset hold. They name the scratch folder =/run/user/1000/h0-codex-1349792/=.
+- The rollouts of points 5, 6, and 7 are cut and written again, as the logs are: with =/scratch= for the scratch folder, and with spaces in the JSON. Their byte offsets differ from Codex's. Take Codex's line format from the rollouts of points 1, 2, and 4.
+
+* Not checked
+
+- A provider other than CLIProxyAPI. Every run went through Robert's wrapper, so the proxy may have changed an item on its way to the model. A provider named ~openai~ also compacts another way, by the plan's facts.
+- Whether the API takes an assistant message without an ~id~. Codex added one.
+- A long tool output in either form of H0.5, and which limit Codex's cut uses.
+- Other models and efforts. Only ~gpt-6-luna~ at ~low~ ran.
+- An image in a ~function_call_output~, a call without an output, an output without a call, a remote image address, an item of an unknown type, and a ~system~ message. The plan's facts on these come from Codex's source.
+- A history whose real size by the model's count is between 90% and 100% of the window. Point 5 measured 72%.
+- A history whose real size is over the window. The compaction request then drops its oldest items. That run costs about 300,000 to 600,000 input tokens, and point 5's question did not need it.
+- How Codex estimates a history's size. Point 5 shows only that it compacted where a quarter of the bytes gave 94% and the model counted 72%.
+- A resume, a revert, or a fork after a compaction.
+- The importer's cut of a long tool call or result to 2,000 and 4,000 characters, and a transcript in a folder other than =$HOME/.claude=.
+- More than one run per point. Each finding rests on one sample.
+- The binary that the flake pins. It is 0.171.0, as the wrapper's binary is, but from another store path. The runs used the wrapper's.

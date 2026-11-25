@@ -16,6 +16,13 @@
 // list (models.ts). GET mode lists the permission modes of the agent's
 // harness, and POST mode sends set with the picked one.
 //
+// A harness switch sends the runner's request harness with a profile of
+// config.yaml, a model, and an effort from that profile's program
+// (pickedProfile). GET harness answers what its confirmation names, through
+// the request's preview, which changes nothing. POST harness switches, or
+// with "Compact first" has the agent's own harness compact, and harness.ts
+// switches once that turn has ended (HARNESS-SWITCH.org, D4).
+//
 // Rewind sends the runner's rewind with the harness's ID of the prompt at
 // the page's byte offset, which the transcript's parsers give. A working
 // agent stops its turn first, as the Rewind dialog says. The prompt's text
@@ -38,13 +45,16 @@
 // gets the first answer. The server makes them for the rest, whose repeat
 // changes nothing more.
 
+import { newestOffset } from "../conversation/chain.ts";
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
-import { PERMISSION_MODES } from "../runner/profiles.ts";
-import type {
-  Conversation,
-  Harness,
-  QueuedPrompt,
-  Workspace,
+import { PERMISSION_MODES, switchedMode } from "../runner/profiles.ts";
+import {
+  type Chain,
+  type Conversation,
+  chainOf,
+  type Harness,
+  type QueuedPrompt,
+  type Workspace,
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId } from "../shared/ids.ts";
@@ -62,18 +72,25 @@ import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
 import type { ConversationReader } from "./conversation.ts";
 import {
+  COMPACTS,
+  type Pending,
+  type Switcher,
+  type SwitchPlan,
+} from "./harness.ts";
+import {
   type MachineClient,
   type RunnerAnswer,
   type Target,
   Unreachable,
 } from "./machine.ts";
-import { pickedModel, switchable } from "./models.ts";
+import { pickedModel, pickedProfile, switchable } from "./models.ts";
 import type { ProgramAsker } from "./programs.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import { forkRunner, reopenRunner } from "./resume.ts";
 import { resumable, ID as SESSION_ID, type SessionLister } from "./sessions.ts";
-import type { Store } from "./state.ts";
+import { runnerProfile } from "./start.ts";
+import type { AgentView, Store } from "./state.ts";
 import { machineWorkspaces, NAME_ERROR, nameOf } from "./workspaces.ts";
 
 const ACTIONS = new Set([
@@ -95,7 +112,9 @@ const ACTIONS = new Set([
   "side",
   "model",
   "mode",
+  "harness",
   "cancel-cleanup",
+  "cancel-switch",
 ]);
 
 /** How long a rewind waits for a working agent to end its turn. */
@@ -110,6 +129,7 @@ export async function runnerRoute(
   targets: Target[],
   machines: Map<string, MachineClient>,
   cleaner: Cleaner,
+  switcher: Switcher,
   save: () => void,
   reader: Pick<ConversationReader, "lineEntries">,
   list: SessionLister,
@@ -151,11 +171,55 @@ export async function runnerRoute(
     }
     return Response.json({ current: runner.permissionMode, ...modes });
   }
+  const offerRestart = (reason: string | null) =>
+    store.offerRestart(found.target.id, found.agent.record, reason);
+  /** The harness request's preview, which needs no ID and changes nothing. */
+  const preview = (request: Record<string, unknown>) =>
+    callRunner(machine, path.pane, { ...request, preview: true }, offerRestart);
+  if (path.action === "harness" && req.method === "GET") {
+    // The program's list and the runner's read of the transcripts can
+    // outlast Bun's 10 s limit for a request without traffic.
+    server.timeout(req, 0);
+    const query = Object.fromEntries(new URL(req.url).searchParams);
+    const { record } = found.agent;
+    const built = await harnessRequest(
+      query,
+      record.conversation?.value,
+      found.target,
+      found.agent,
+      store,
+      ask,
+    );
+    if (built instanceof Response) return built;
+    const { window } = built;
+    const previewed = await preview(built.request);
+    const answer = await previewed.json();
+    const estimate: number | null = previewed.ok ? answer.estimate : null;
+    const plan: SwitchPlan = {
+      counts: previewed.ok ? answer.counts : null,
+      estimate,
+      window,
+      tooLarge: estimate !== null && window !== null && estimate > 0.9 * window,
+      canCompact: COMPACTS.has(harness),
+      background: runner.background,
+      permissionMode: switchedMode(
+        built.request.profile.harness,
+        runner.permissionMode,
+        built.request.permissionMode,
+      ),
+      refused: previewed.ok ? null : answer.error,
+    };
+    return Response.json(plan);
+  }
   const rejected = checkAction(req);
   if (rejected) return rejected;
   const { pane } = path;
   if (path.action === "cancel-cleanup") {
     cleaner.cancel(found.target.id, pane);
+    return Response.json({ ok: true });
+  }
+  if (path.action === "cancel-switch") {
+    switcher.cancel(found.target, found.agent);
     return Response.json({ ok: true });
   }
   // Each call that the page's request makes runs once per page ID, also
@@ -168,14 +232,64 @@ export async function runnerRoute(
       made.id === undefined
         ? request
         : { id: `${made.id} ${request.type}`, ...request },
-      (reason) =>
-        store.offerRestart(found.target.id, found.agent.record, reason),
+      offerRestart,
     );
   const body = await req.json().catch(() => ({}));
   // The page's ID and time of a prompt or a stop, unless it sent none.
   const made = {
     ...(body?.id !== undefined && { id: body.id }),
     ...(body?.at !== undefined && { at: body.at }),
+  };
+
+  /**
+   * "Compact first": the runner's checks of the switch, the seq before the
+   * prompt "/compact", the prompt, and then the Switcher's wait.
+   */
+  const compactFirst = async (slot: Pending): Promise<Response> => {
+    const built = await harnessRequest(
+      body,
+      body?.conversation,
+      found.target,
+      found.agent,
+      store,
+      ask,
+    );
+    if (built instanceof Response) return built;
+    if (!COMPACTS.has(harness)) {
+      return errorResponse(
+        409,
+        `${harness} does not compact through its runner: switch without compacting`,
+      );
+    }
+    // The runner's refusals, such as a turn that runs, before the compaction.
+    const checked = await preview(built.request);
+    if (!checked.ok) return checked;
+    // The seq right before the prompt, so that only the end of a later
+    // turn starts the switch.
+    let seq: number;
+    try {
+      const got = await machine.call(pane, { type: "get" });
+      seq = (got.record as { seq: number }).seq;
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+    if (!switcher.holds(slot)) return errorResponse(409, CANCELLED);
+    const id = (type: string) =>
+      made.id === undefined ? crypto.randomUUID() : `${made.id} ${type}`;
+    const prompt = id("prompt");
+    const sent = await call({
+      id: prompt,
+      type: "prompt",
+      text: "/compact",
+      images: [],
+      mode: "queue",
+    });
+    if (!sent.ok) return sent;
+    const next = { ...built.request, id: id("harness") };
+    if (!switcher.wait(slot, { prompt, seq, harness: next })) {
+      return errorResponse(409, CANCELLED);
+    }
+    return Response.json({ ok: true, compacting: true });
   };
 
   switch (path.action) {
@@ -218,14 +332,32 @@ export async function runnerRoute(
         mode: body.mode ?? "queue",
       });
     }
-    case "stop":
+    case "stop": {
+      // A stop ends the compaction that a harness switch waits for, and the
+      // switch. One that runs already keeps its result.
+      const phase = switcher.of(found.target, found.agent)?.phase;
+      if (phase === "starting" || phase === "compacting") {
+        switcher.cancel(found.target, found.agent);
+      }
       // The runner answers after the harness's interrupt, which can take up
       // to its 10 s limit, as long as Bun waits for a request without traffic.
       server.timeout(req, 0);
       // The answer holds the prompts that the queue held, for the box.
       return call({ type: "interrupt", ...made });
-    case "dequeue":
-      return call({ type: "dequeue", prompt: body?.prompt });
+    }
+    case "dequeue": {
+      const dequeued = await call({ type: "dequeue", prompt: body?.prompt });
+      // Without its compaction, no harness switch.
+      const pending = switcher.of(found.target, found.agent);
+      if (
+        dequeued.ok &&
+        pending?.phase === "compacting" &&
+        pending.prompt === body?.prompt
+      ) {
+        switcher.cancel(found.target, found.agent);
+      }
+      return dequeued;
+    }
     case "answer":
       // The form names the request by its ID, as the view's call ID. The
       // runner checks the answers against the request's questions.
@@ -290,6 +422,48 @@ export async function runnerRoute(
       }
       return call({ type: "set", permissionMode: mode });
     }
+    case "harness": {
+      const pending = switcher.of(found.target, found.agent);
+      if (pending?.phase === "failed") {
+        // A new switch drops the reason of one that failed.
+        switcher.cancel(found.target, found.agent);
+      } else if (pending) {
+        // The page's resend of Compact first answers as the first time.
+        return body?.compact === true &&
+          pending.request !== null &&
+          pending.request === made.id
+          ? Response.json({ ok: true, compacting: true })
+          : errorResponse(
+              409,
+              "another harness switch of the agent runs, or waits for the agent's compaction",
+            );
+      }
+      // The program's list, the runner's read of the transcripts, and the
+      // start of the next harness can take as long as a start.
+      server.timeout(req, 0);
+      if (body?.compact !== true) {
+        const built = await harnessRequest(
+          body,
+          body?.conversation,
+          found.target,
+          found.agent,
+          store,
+          ask,
+        );
+        return built instanceof Response ? built : call(built.request);
+      }
+      // Holds the agent from here on, so that no second switch starts.
+      const slot = switcher.start(
+        found.target,
+        found.agent,
+        typeof made.id === "string" ? made.id : null,
+      );
+      try {
+        return await compactFirst(slot);
+      } finally {
+        switcher.release(slot);
+      }
+    }
     case "rewind": {
       const { at, files } = body ?? {};
       if (!Number.isSafeInteger(at) || at < 0 || typeof files !== "boolean") {
@@ -300,6 +474,12 @@ export async function runnerRoute(
       }
       const { record } = found.agent;
       const conversation = record.conversation?.value;
+      const place = await newestOffset(record, found.target.ssh, at);
+      if (place && "ranIn" in place)
+        return errorResponse(
+          409,
+          `that prompt ran in ${place.ranIn}, before a harness switch: a rewind goes back only to a prompt since the newest switch`,
+        );
       const prompt = conversation
         ? (await reader.lineEntries(record, found.target.ssh, at))?.find(
             (e) => e.kind === "prompt",
@@ -380,14 +560,26 @@ export async function runnerRoute(
       server.timeout(req, 0);
       let copy: string;
       try {
-        copy = await writeEditedCopy(record, found.target.ssh, edit);
+        // The copy is of the newest stint's transcript, at its own offset.
+        const place = await newestOffset(record, found.target.ssh, edit.at);
+        if (place && "ranIn" in place)
+          throw new EditRefused(
+            `that entry ran in ${place.ranIn}, before a harness switch: an edit changes only an entry since the newest switch`,
+          );
+        if (!place)
+          throw new EditRefused("the conversation holds no entry there");
+        copy = await writeEditedCopy(record, found.target.ssh, {
+          ...edit,
+          at: place.at,
+        });
       } catch (err) {
         return errorResponse(
           err instanceof EditRefused ? 409 : 502,
           errorMessage(err),
         );
       }
-      const switched = await call(switchTo(own, copy));
+      // The copy holds the imported part and its marker too.
+      const switched = await call(switchTo(own, copy, chainOf(own)));
       return switched.ok ? Response.json({ session: copy }) : switched;
     }
     case "fork": {
@@ -565,15 +757,64 @@ function readEdit(
 
 /**
  * The switch onto another conversation of the agent's harness, in the same
- * config folder. A rewind that the old conversation kept does not go with it.
+ * config folder, with the chain of a copy of the agent's conversation, or
+ * none for another conversation. A rewind that the old conversation kept
+ * does not go with it.
  */
-function switchTo(own: Conversation, value: string): Record<string, unknown> {
+function switchTo(
+  own: Conversation,
+  value: string,
+  chain: Chain = {},
+): Record<string, unknown> {
   const { source, agent, kind, configDir } = own;
   return {
     type: "switch",
     conversation: own.value,
-    to: { source, agent, kind, value, configDir },
+    to: { source, agent, kind, value, configDir, ...chain },
   };
+}
+
+/**
+ * The runner's request harness for the profile, the model, and the effort
+ * that `body` names (pickedProfile), with the profile as config.yaml has it
+ * now and its permission mode, and the next model's window; or the error
+ * answer.
+ */
+async function harnessRequest(
+  body: Record<string, unknown> | undefined,
+  conversation: unknown,
+  target: Target,
+  agent: AgentView,
+  store: Store,
+  ask: ProgramAsker,
+): Promise<
+  | {
+      request: Record<string, unknown> & {
+        type: "harness";
+        profile: ReturnType<typeof runnerProfile>;
+        permissionMode: string | null;
+      };
+      window: number | null;
+    }
+  | Response
+> {
+  let picked: Awaited<ReturnType<typeof pickedProfile>>;
+  try {
+    picked = await pickedProfile(body, target, agent, store, ask);
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+  if (picked instanceof Response) return picked;
+  const { name, profile, model, effort, window } = picked;
+  const request = {
+    type: "harness" as const,
+    conversation,
+    profile: runnerProfile(name, profile),
+    model,
+    effort,
+    permissionMode: profile.permissionMode,
+  };
+  return { request, window };
 }
 
 /** Waits until the runner says that the agent's turn ended, for up to STOP_WAIT_MS. */
@@ -585,6 +826,8 @@ async function turnEnded(machine: MachineClient, id: string): Promise<void> {
     await Bun.sleep(100);
   }
 }
+
+const CANCELLED = "a stop or a cancel ended the harness switch";
 
 const RESTART_HINT =
   "Restart the agent, with restart in the palette, to run it with the current code.";

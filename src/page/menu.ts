@@ -36,6 +36,11 @@ export interface MenuItem {
   title?: string;
   /** The item's classes, such as a status's color. */
   className?: string;
+  /**
+   * The heading of the item's section, as the palette's (palette.ts): the
+   * menu heads each run of items of one section.
+   */
+  section?: string;
   run: () => void;
 }
 
@@ -174,7 +179,20 @@ export function showMenu(
     "checks",
     items.some((i) => i.checked !== undefined),
   );
-  box.replaceChildren(...note, ...items.map(itemButton));
+  box.replaceChildren(
+    ...note,
+    ...items.flatMap((item, i) =>
+      item.section !== undefined && item.section !== items[i - 1]?.section
+        ? [
+            Object.assign(document.createElement("p"), {
+              className: "menu-section",
+              textContent: item.section,
+            }),
+            itemButton(item),
+          ]
+        : [itemButton(item)],
+    ),
+  );
   if (!open) box.showPopover();
   place(box, at);
   const all = buttons();

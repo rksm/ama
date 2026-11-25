@@ -28,13 +28,15 @@
 //   background <ms>    a task that runs that long in the background, as
 //                      Claude's background shells do: the turn goes on, and
 //                      the task's end starts a turn of its own
+//   clear              goes on in a new conversation, as Claude's /clear
 //
 // Other text does nothing, so a plain prompt ends its turn at once. The
 // program ends when its stdin closes.
 //
 // It writes no transcript: a check writes one and names it. So a rewind
 // only writes "rewound to: <prompt ID>" to stderr, and a fork starts a new
-// conversation. Asked for "info", it answers with its models and commands,
+// conversation. A rewind to the prompt "cut" goes on in a new conversation,
+// as Claude's cut for a rewind behind a compaction does. Asked for "info", it answers with its models and commands,
 // as the server asks the real harnesses (src/server/programs.ts). Asked for
 // "state", it says whether a turn runs and which requests wait, as a new
 // logic asks a real harness at an attach.
@@ -64,12 +66,15 @@ function send(line: object): void {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 }
 
-send({
-  type: "ready",
-  conversation: values.conversation ?? crypto.randomUUID(),
+/** The line that names the fake's conversation, of the type ready or conversation. */
+const named = (type: string, conversation: string) => ({
+  type,
+  conversation,
   agent: values.agent ?? "fake",
   configDir: values["config-dir"] ?? "",
 });
+
+send(named("ready", values.conversation ?? crypto.randomUUID()));
 
 async function runTurn(steps: string[]): Promise<void> {
   const current = { steps, stop: new AbortController() };
@@ -131,6 +136,8 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
       send({ type: "text", id: arg, text: i === 0 ? word : ` ${word}` });
       await wait(Number(ms) / said.length, stop);
     }
+  } else if (verb === "clear") {
+    send(named("conversation", crypto.randomUUID()));
   } else if (verb === "exit") {
     const command = words.slice(2).join(" ");
     if (command) {
@@ -190,6 +197,9 @@ for await (const line of console) {
     waiting.get(message.id)?.answered();
   } else if (message.type === "rewind") {
     console.error(`rewound to: ${message.prompt}`);
+    if (message.prompt === "cut")
+      send(named("conversation", crypto.randomUUID()));
+    send({ type: "rewound" });
   } else if (message.type === "info") {
     send({ type: "info", ...INFO });
   } else if (message.type === "state") {

@@ -1,0 +1,632 @@
+// The chain of a conversation that moved between harnesses: its stints in
+// order, each with its own part (HARNESS-SWITCH.org, "The conversation
+// page"). The page reads the chain as one transcript, in which each stint's
+// own part follows the one before. So the page's byte offset of an entry is
+// the sum of the own parts before its stint, plus its offset in its own
+// part. An earlier stint's range comes from the record, so these offsets
+// hold for good, also after its transcript is gone.
+//
+// The page's reads go over the chain: its pages, single lines, and the
+// follower of the newest stint (chainPage, chainLine, chainFollow), with the
+// server's offsets in place of each stint's. Each reads one stint's own part
+// with the readers of read.ts. A conversation without a chain reads as
+// before, without a script more.
+//
+// It also reads what a harness switch hands to the next model: the active
+// entries of the chain (activeEntries).
+
+import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
+import { sideName } from "./marker.ts";
+import {
+  type Agent,
+  branchReader,
+  type ConversationRef,
+  type Follower,
+  follow,
+  lineEntries,
+  newestPage,
+  olderPage,
+  type Page,
+  runScript,
+  type Ssh,
+  type Stint,
+  type StintStart,
+  shellQuote,
+  source,
+  sourceScript,
+} from "./read.ts";
+
+/** A stint's own part: where it lies in its transcript and in the page's. */
+export type OwnPart = {
+  conversation: Stint["conversation"];
+  /**
+   * Its start and end in the stint's transcript, the virtual transcript of
+   * the rollout chain for Codex. An earlier stint's come from the record.
+   * The newest stint's own part starts at its marker's line, or at the
+   * transcript's start without a marker, and ends at the transcript's end.
+   */
+  start: number;
+  end: number;
+  /** Where it starts in the page's one transcript. */
+  at: number;
+};
+
+/**
+ * The own parts of the conversation's stints, oldest first, the record's
+ * conversation last. An earlier stint's range comes from the record, also
+ * when its transcript is gone, so the offsets after it hold: each read of a
+ * stint finds out itself whether its file is there. One script finds the
+ * newest stint's start: the first line that names the marker's ID, since a
+ * later compaction may quote it. Without its transcript, the newest stint's
+ * own part is empty.
+ */
+export async function readChain(
+  conversation: ConversationRef,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<OwnPart[]> {
+  const { marker, earlier = [], ...newest } = conversation;
+  const found = await measure(newest, marker ?? null, ssh, signal);
+  // A transcript without its marker shows whole.
+  const start = found ? Math.min(found.marker ?? 0, found.size) : 0;
+  const parts = [
+    ...earlier.map(({ conversation, start, end }) => ({
+      conversation,
+      start,
+      end,
+    })),
+    { conversation: newest, start, end: found?.size ?? 0 },
+  ];
+  let at = 0;
+  return parts.map((part) => {
+    const placed = { ...part, at };
+    at += part.end - part.start;
+    return placed;
+  });
+}
+
+/**
+ * The size of the conversation's transcript, and the offset of the first
+ * line that names `marker`, or null when the transcript is gone.
+ */
+async function measure(
+  conversation: Stint["conversation"],
+  marker: string | null,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<{ size: number; marker: number | undefined } | null> {
+  const file = await source({ conversation }, ssh, signal);
+  if (!file) return null;
+  const search = marker
+    ? `bytes 0 "$size" | LC_ALL=C grep -a -b -m 1 -F -e ${shellQuote(marker)} | LC_ALL=C cut -d : -f 1`
+    : "";
+  const output = await runScript(
+    `${sourceScript(file)}\necho "$size"\n${search}`,
+    ssh,
+    signal,
+  );
+  if (output === null) return null;
+  const [size = 0, found] = output.trim().split("\n").map(Number);
+  return { size, marker: found };
+}
+
+/**
+ * The stint that holds byte `at` of the page's transcript, by its index,
+ * with the byte in the stint's transcript. The end of the newest stint's
+ * own part is its, since following starts there. Null outside the chain.
+ */
+export function toStint(
+  parts: readonly OwnPart[],
+  at: number,
+): { stint: number; at: number } | null {
+  for (const [stint, part] of parts.entries()) {
+    const end = part.at + part.end - part.start;
+    const last = stint === parts.length - 1;
+    if (at >= part.at && (at < end || (last && at === end)))
+      return { stint, at: part.start + at - part.at };
+  }
+  return null;
+}
+
+/**
+ * The byte of the page's transcript for byte `at` of a stint's transcript,
+ * or null when it lies outside the stint's own part.
+ */
+export function toPage(
+  parts: readonly OwnPart[],
+  stint: number,
+  at: number,
+): number | null {
+  const part = parts[stint];
+  if (!part || at < part.start || at > part.end) return null;
+  return part.at + at - part.start;
+}
+
+/** Whether the conversation has more than one stint, or an imported part. */
+function isChain(conversation: ConversationRef): boolean {
+  return (
+    conversation.marker !== undefined || (conversation.earlier?.length ?? 0) > 0
+  );
+}
+
+/**
+ * The agent with the newest stint of its conversation alone, whole: what
+ * the features read that stay with the newest transcript, such as the word
+ * completion (HARNESS-SWITCH.org, "Other features across a switch").
+ */
+export function newestStint<A extends Agent>(agent: A): A {
+  if (!agent.conversation) return agent;
+  const { marker, earlier, ...newest } = agent.conversation;
+  return { ...agent, conversation: newest };
+}
+
+/** The reader's agent for stint `i`'s own part. The newest one reads on to its transcript's end. */
+function ownAgent(parts: readonly OwnPart[], i: number): Agent {
+  const { conversation, start, end } = parts[i] as OwnPart;
+  const newest = i === parts.length - 1;
+  return { conversation, own: { start, ...(!newest && { end }) } };
+}
+
+/**
+ * Stint `i`'s entries with the page's offsets. A rewind back before the
+ * stint's own part folds only the stint's own entries before it, not the
+ * stints before: a harness rewinds only its own conversation.
+ */
+function placed(
+  parts: readonly OwnPart[],
+  i: number,
+  entries: Entry[],
+): Entry[] {
+  const { start, at } = parts[i] as OwnPart;
+  const page = (offset: number) => at + offset - start;
+  return entries.map((e) => {
+    if (e.kind === "rewind")
+      return { ...e, at: page(e.at), after: Math.max(page(e.after), at - 1) };
+    if (e.kind === "prompt" && e.imageLine)
+      return {
+        ...e,
+        at: page(e.at),
+        imageLine: { ...e.imageLine, at: page(e.imageLine.at) },
+      };
+    return { ...e, at: page(e.at) };
+  });
+}
+
+/**
+ * The agent whose chain the page reads. Its record's model is the newest
+ * stint's, under the view's name (src/server/records.ts).
+ */
+type ChainAgent = Agent & { runner?: { model: string | null } };
+
+/**
+ * The stints of the parts, for the page and for people.
+ * lessismore: a stint names one model, the newest one its record's model
+ * now, so a reply before a model switch inside a stint names the later
+ * model. Revisit when the page's gutter shows a wrong model.
+ */
+function stintsOf(agent: ChainAgent, parts: readonly OwnPart[]): StintStart[] {
+  const last = parts.length - 1;
+  return parts.map((part, i) => ({
+    at: part.at,
+    harness: part.conversation.agent,
+    model:
+      (i === last
+        ? agent.runner?.model
+        : agent.conversation?.earlier?.[i]?.model) ?? null,
+  }));
+}
+
+/**
+ * The page of the chain that ends before byte `before` of the page's
+ * transcript, or the newest page with null, with the chain's stints. Each
+ * page comes from one stint: one that reaches the start of a stint's own
+ * part ends there, and the next older page comes from the stint before. An
+ * earlier stint whose transcript is gone gives one divider in its place.
+ * Null as newestPage and olderPage give it, and when the newest stint's
+ * transcript is gone.
+ */
+export async function chainPage(
+  agent: ChainAgent,
+  ssh: Ssh,
+  before: number | null,
+  signal?: AbortSignal,
+): Promise<Page | null> {
+  const { conversation } = agent;
+  if (!conversation || agent.subagent !== undefined || !isChain(conversation))
+    return before === null
+      ? newestPage(agent, ssh, signal)
+      : olderPage(agent, ssh, before, signal);
+  const parts = await readChain(conversation, ssh, signal);
+  // An older page ends inside its stint's own part, or at its end.
+  const i =
+    before === null
+      ? parts.length - 1
+      : parts.findIndex(
+          (p) => p.at < before && before <= p.at + p.end - p.start,
+        );
+  const part = parts[i];
+  if (!part) return null;
+  const last = i === parts.length - 1;
+  const end = part.at + part.end - part.start;
+  // The stints before can all be empty: then this one starts the page's transcript.
+  const older = part.at > 0 ? part.at : null;
+  const stints = stintsOf(agent, parts);
+  const own = ownAgent(parts, i);
+  // An earlier stint's transcript can go on after its own part, as a Codex
+  // rollout does after a later resume, so its page from the end is its newest.
+  const fromEnd = before === null || (!last && before === end);
+  const page = fromEnd
+    ? await newestPage(own, ssh, signal)
+    : await olderPage(own, ssh, before - part.at + part.start, signal);
+  if (page)
+    return {
+      ...page,
+      entries: placed(parts, i, page.entries),
+      before: page.before === null ? older : part.at + page.before - part.start,
+      end: part.at + page.end - part.start,
+      stints,
+    };
+  if (last) return null;
+  // The earlier stint's transcript is gone, also after the page loaded some
+  // of it. A cursor comes only from an earlier page, so a null for a cursor
+  // that starts no line counts the same.
+  const divider: Entry = {
+    kind: "divider",
+    label: `${sideName(stints[i] as StintStart)}: the transcript is deleted`,
+    text: "",
+    time: null,
+    at: part.at,
+    n: 0,
+  };
+  return { entries: [divider], before: older, end, stints };
+}
+
+/**
+ * The entries of the line at byte `at` of the page's transcript, as
+ * lineEntries gives them, with `previous` in the same stint. Null outside
+ * the chain's own parts and in a stint whose transcript is gone.
+ */
+export async function chainLine(
+  agent: Agent,
+  ssh: Ssh,
+  at: number,
+  signal?: AbortSignal,
+  previous?: number,
+): Promise<Entry[] | null> {
+  const { conversation } = agent;
+  if (!conversation || agent.subagent !== undefined || !isChain(conversation))
+    return lineEntries(agent, ssh, at, signal, previous);
+  const parts = await readChain(conversation, ssh, signal);
+  const found = toStint(parts, at);
+  const part = found && parts[found.stint];
+  if (!found || !part) return null;
+  const prior =
+    previous === undefined ? undefined : previous - part.at + part.start;
+  const entries = await lineEntries(
+    ownAgent(parts, found.stint),
+    ssh,
+    found.at,
+    signal,
+    prior,
+  );
+  return entries && placed(parts, found.stint, entries);
+}
+
+/**
+ * Follows the newest stint's transcript from byte `from` of the page's
+ * transcript, as follow does, with the page's offsets in the entries and
+ * their end. A `from` outside the newest stint's own part ends it fresh.
+ */
+export function chainFollow(
+  agent: Agent,
+  ssh: Ssh,
+  from: number,
+  onEntries: (entries: Entry[], end: number) => void,
+  chain?: readonly string[],
+  lookEvery = 3,
+): Follower {
+  const { conversation } = agent;
+  if (!conversation || agent.subagent !== undefined || !isChain(conversation))
+    return follow(agent, ssh, from, onEntries, chain, lookEvery);
+  const controller = new AbortController();
+  let following: Follower | undefined;
+  const ended = (async (): Promise<Awaited<Follower["ended"]>> => {
+    let parts: OwnPart[];
+    try {
+      parts = await readChain(conversation, ssh, controller.signal);
+    } catch (error) {
+      const stopped = controller.signal.aborted;
+      return { reason: stopped ? "stopped" : String(error), fresh: false };
+    }
+    if (controller.signal.aborted) return { reason: "stopped", fresh: false };
+    const i = parts.length - 1;
+    const part = parts[i] as OwnPart;
+    const found = toStint(parts, from);
+    if (found?.stint !== i)
+      return {
+        reason: `byte ${from} lies before the newest stint`,
+        fresh: true,
+      };
+    following = follow(
+      ownAgent(parts, i),
+      ssh,
+      found.at,
+      (entries, end) =>
+        onEntries(placed(parts, i, entries), part.at + end - part.start),
+      chain,
+      lookEvery,
+    );
+    return following.ended;
+  })();
+  return {
+    ended,
+    stop() {
+      controller.abort();
+      following?.stop();
+    },
+  };
+}
+
+/**
+ * Byte `at` of the page's transcript as a byte of the newest stint's
+ * transcript, where Rewind and Edit work, or the name of the earlier stint
+ * that holds it, such as "Claude Code · claude-opus-5-5". Null outside the
+ * chain's own parts.
+ */
+export async function newestOffset(
+  agent: ChainAgent,
+  ssh: Ssh,
+  at: number,
+  signal?: AbortSignal,
+): Promise<{ at: number } | { ranIn: string } | null> {
+  const { conversation } = agent;
+  if (!conversation || !isChain(conversation)) return { at };
+  const parts = await readChain(conversation, ssh, signal);
+  const found = toStint(parts, at);
+  if (!found) return null;
+  return found.stint === parts.length - 1
+    ? { at: found.at }
+    : { ranIn: sideName(stintsOf(agent, parts)[found.stint] as StintStart) };
+}
+
+/** What one stint hands to the next model: its harness, its model, and the entries of its own part. */
+export type StintEntries = {
+  harness: string;
+  model: string | null;
+  entries: Entry[];
+};
+
+/**
+ * The active entries of the conversation's chain, per stint, oldest first,
+ * unclipped: what a harness switch hands to the next model. They start at
+ * the chain's newest compaction (D19): its divider, which holds the summary,
+ * then what its harness kept next to the summary (keptEntries), then what
+ * came after. They leave out what a rewind dropped, as the page folds it.
+ * The stints before that compaction hand nothing, and are not in the list.
+ * `model` is the newest stint's, which the record names.
+ * lessismore: it reads each stint's transcript whole, images too, into
+ * memory, and each read has runScript's time limit. Revisit when a switch
+ * of a transcript with hundreds of MB of images runs out of either.
+ */
+export async function activeEntries(
+  conversation: ConversationRef,
+  model: string | null,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<StintEntries[]> {
+  const parts = await readChain(conversation, ssh, signal);
+  const models = [...(conversation.earlier ?? []).map((s) => s.model), model];
+  const stints = await Promise.all(
+    parts.map(async (part, i) => ({
+      harness: part.conversation.agent,
+      model: models[i] ?? null,
+      // A stint whose transcript is gone hands nothing.
+      ...(await ownEntries(part, ssh, signal)),
+    })),
+  );
+  // From the stint of the newest compaction on, or all without one.
+  const newest = stints.findLastIndex((s) => s.compacted);
+  return stints
+    .slice(Math.max(newest, 0))
+    .map(({ compacted, ...stint }, i) =>
+      i === 0 && compacted ? { ...stint, entries: compacted } : stint,
+    );
+}
+
+/**
+ * The active entries of an own part, from whole lines, without the rewinds,
+ * and with its newest compaction, the entries from it on (D19): its
+ * divider, which holds the summary, the entries before it that the harness
+ * kept for the model (keptEntries), and the entries after it. A compaction
+ * right after a switch keeps lines of the imported part too, so the read
+ * starts at the transcript's start, and only the kept entries come from
+ * before the own part.
+ */
+async function ownEntries(
+  part: OwnPart,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<{ entries: Entry[]; compacted: Entry[] | null }> {
+  const none = { entries: [], compacted: null };
+  const file = await source({ conversation: part.conversation }, ssh, signal);
+  if (!file) return none;
+  const output = await runScript(
+    `${sourceScript(file)}
+bytes 0 ${part.end} | LC_ALL=C grep -a -b ''`,
+    ssh,
+    signal,
+  );
+  if (output === null) return none;
+  const reader = await branchReader(file, 0, ssh, signal);
+  const all: Entry[] = [];
+  const lines: Lines = { ids: new Map(), compactions: [] };
+  for (const row of output.split("\n")) {
+    const colon = row.indexOf(":");
+    if (colon === -1) continue; // the empty rest after the last newline
+    const at = Number(row.slice(0, colon));
+    // A size of 0: the line came whole, so it parses also above LINE_BYTES.
+    const parsed = await reader(at, row.slice(colon + 1), 0);
+    all.push(...parsed.entries);
+    const line = parsed.line as Line | undefined;
+    const id = line?.uuid ?? line?.id;
+    if (typeof id === "string")
+      lines.ids.set(id, { at, parent: line?.parentUuid ?? line?.parentId });
+    // Claude Code's compact boundary, Pi's compaction, and Codex's compacted line.
+    if (
+      (line?.type === "system" && line.subtype === "compact_boundary") ||
+      line?.type === "compaction" ||
+      line?.type === "compacted"
+    )
+      lines.compactions.push({ at, line });
+  }
+  const ranges = rewindRanges(all);
+  const active = all.filter(
+    (e) =>
+      e.kind !== "rewind" && !ranges.some((r) => r.after < e.at && e.at < r.at),
+  );
+  const entries = active.filter((e) => e.at >= part.start);
+  // Each parser labels a compaction's divider "Compacted".
+  const isCompaction = (e: Entry) =>
+    e.kind === "divider" && e.label === "Compacted";
+  const from = active.findLastIndex(
+    (e) => e.at >= part.start && isCompaction(e),
+  );
+  const divider = active[from];
+  if (!divider) return { entries, compacted: null };
+  // Claude Code's boundary is the line before its summary's.
+  const compaction = lines.compactions.findLast((c) => c.at <= divider.at);
+  // The kept range can hold an older compaction, as Pi's can, whose
+  // summary the newest one replaces.
+  // lessismore: kept entries of the imported part go on under the
+  // compacting stint's harness and model. Revisit when a writer needs the
+  // harness that wrote each one.
+  const kept = compaction
+    ? keptEntries(
+        part.conversation.agent,
+        compaction.line,
+        active.slice(0, from),
+        lines,
+      ).filter((e) => !isCompaction(e))
+    : [];
+  return {
+    entries,
+    compacted: [divider, ...kept, ...active.slice(from + 1)],
+  };
+}
+
+/** The fields of a transcript line that keptEntries reads, of all formats. */
+type Line = {
+  type?: string;
+  subtype?: string;
+  uuid?: string;
+  parentUuid?: string | null;
+  id?: string;
+  parentId?: string | null;
+  // Claude Code's compact boundary
+  compactMetadata?: {
+    preservedMessages?: { uuids?: unknown };
+    preservedSegment?: { headUuid?: string; tailUuid?: string };
+  };
+  // Pi's compaction
+  firstKeptEntryId?: string;
+  // Codex's compacted line
+  payload?: { replacement_history?: unknown };
+};
+
+/** What ownEntries keeps of the lines it read: each line ID with its place and parent, and the compaction lines. */
+type Lines = {
+  ids: Map<string, { at: number; parent: unknown }>;
+  compactions: { at: number; line: Line }[];
+};
+
+/**
+ * The entries before a compaction that its harness kept for the model next
+ * to the summary, in their order:
+ * - Claude Code: the lines that the compact boundary names, as a list, or
+ *   as a segment from its tail up its parents to its head.
+ * - Pi: the entries from the compaction's firstKeptEntryId on.
+ * - Codex: the prompts whose text a user message of the replacement
+ *   history copies. Codex cuts a long one in its middle, and that one finds
+ *   no prompt. Its other messages are its own context and the summary.
+ *   lessismore: the prompts of an imported part are injected items, which
+ *   make no prompt entries, so a Codex compaction right after a switch
+ *   hands none of them on. Revisit when the parser reads injected items.
+ */
+function keptEntries(
+  format: string,
+  compaction: Line,
+  before: Entry[],
+  lines: Lines,
+): Entry[] {
+  const at = (id: unknown) =>
+    typeof id === "string" ? lines.ids.get(id)?.at : undefined;
+  switch (format) {
+    case "claude": {
+      const { preservedMessages, preservedSegment } =
+        compaction.compactMetadata ?? {};
+      let uuids: unknown[] = [];
+      if (Array.isArray(preservedMessages?.uuids)) {
+        uuids = preservedMessages.uuids;
+      } else if (preservedSegment) {
+        const walked: string[] = [];
+        let id: unknown = preservedSegment.tailUuid;
+        while (typeof id === "string" && !walked.includes(id)) {
+          walked.push(id);
+          if (id === preservedSegment.headUuid) {
+            uuids = walked;
+            break;
+          }
+          id = lines.ids.get(id)?.parent;
+        }
+      }
+      const kept = new Set(uuids.map(at));
+      return before.filter((e) => kept.has(e.at));
+    }
+    case "pi": {
+      const first = at(compaction.firstKeptEntryId);
+      return first === undefined ? [] : before.filter((e) => e.at >= first);
+    }
+    case "codex": {
+      const history = compaction.payload?.replacement_history;
+      const texts = (Array.isArray(history) ? history : []).flatMap(userText);
+      // From the newest back, each copy names the newest prompt before the last found.
+      const kept: Entry[] = [];
+      let i = before.length;
+      for (const text of texts.toReversed()) {
+        const found = before.findLastIndex(
+          (e, n) => n < i && e.kind === "prompt" && promptText(e) === text,
+        );
+        if (found === -1) continue;
+        kept.unshift(before[found] as Entry);
+        i = found;
+      }
+      return kept;
+    }
+    default:
+      return [];
+  }
+}
+
+/** The text of a Codex user message, without the tags around its images. */
+function userText(item: unknown): string[] {
+  const { type, role, content } = (item ?? {}) as {
+    type?: string;
+    role?: string;
+    content?: { type?: string; text?: unknown }[];
+  };
+  if (type !== "message" || role !== "user" || !Array.isArray(content))
+    return [];
+  const texts = content.flatMap((b) =>
+    b.type === "input_text" &&
+    typeof b.text === "string" &&
+    !/^(<image( name=[^>]*)?>|<\/image>)$/.test(b.text)
+      ? [b.text]
+      : [],
+  );
+  return [texts.join("\n")];
+}
+
+/** A prompt's text as its transcript holds it, with Clippy's view block. */
+function promptText(e: Extract<Entry, { kind: "prompt" }>): string {
+  return e.view === undefined ? e.text : viewPrefix(e.view) + e.text;
+}

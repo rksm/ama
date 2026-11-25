@@ -1,0 +1,1093 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  appendFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  activeEntries,
+  chainFollow,
+  chainLine,
+  chainPage,
+  newestOffset,
+  type OwnPart,
+  readChain,
+  toPage,
+  toStint,
+} from "./chain.ts";
+import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
+import { markerText } from "./marker.ts";
+import type { Agent, ConversationRef, Page, Ssh } from "./read.ts";
+
+// The fixtures in fixtures/chain are one conversation of three stints: it
+// began in Claude Code, switched to Codex, and then to Pi. Each later
+// transcript starts with an imported part that ends at its marker.
+const M2 = "hs-2a2a2a2a-0000-4000-8000-000000000002";
+const M3 = "hs-3b3b3b3b-0000-4000-8000-000000000003";
+
+let home: string;
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "ama-chain-test-"));
+});
+afterAll(() => rm(home, { recursive: true }));
+
+/** Copies the fixtures into a folder of the test's own, and names the chain there. */
+async function chainFixture(folder: string) {
+  const dir = join(home, folder);
+  await cp(join(import.meta.dir, "fixtures", "chain"), dir, {
+    recursive: true,
+  });
+  const path = (name: string) => join(dir, name);
+  const conversation = (agent: string) => ({
+    agent,
+    kind: "path",
+    value: path(`${agent}.jsonl`),
+  });
+  const size = async (name: string) => (await stat(path(name))).size;
+  const stint = { profile: "p", model: null, switchedAt: 0 };
+  const ref: ConversationRef = {
+    ...conversation("pi"),
+    marker: M3,
+    earlier: [
+      {
+        ...stint,
+        conversation: conversation("claude"),
+        marker: null,
+        start: 0,
+        end: await size("claude.jsonl"),
+      },
+      {
+        ...stint,
+        conversation: conversation("codex"),
+        marker: M2,
+        start: offsetOf("codex.jsonl", M2),
+        // Without the line that a resume appended after the switch.
+        end: (await size("codex.jsonl")) - lastLine("codex.jsonl"),
+      },
+    ],
+  };
+  return { ref, path };
+}
+
+const fixture = (name: string) =>
+  readFileSync(join(import.meta.dir, "fixtures", "chain", name));
+
+/** The size of the fixture's last line, with its newline. */
+function lastLine(name: string): number {
+  const bytes = fixture(name);
+  return bytes.length - bytes.lastIndexOf(10, bytes.length - 2) - 1;
+}
+
+/** The byte offset of the fixture's first line that holds `text`. */
+function offsetOf(name: string, text: string): number {
+  const bytes = fixture(name);
+  return bytes.lastIndexOf(10, bytes.indexOf(text)) + 1;
+}
+
+const part = (start: number, end: number, at: number) =>
+  ({
+    conversation: { agent: "x", kind: "id", value: "v" },
+    start,
+    end,
+    at,
+  }) satisfies OwnPart;
+
+test("the page's offsets map to a stint's and back, over own parts of fixed sizes", () => {
+  const parts = [part(0, 100, 0), part(40, 90, 100), part(10, 30, 150)];
+  expect(toStint(parts, 0)).toEqual({ stint: 0, at: 0 });
+  expect(toStint(parts, 99)).toEqual({ stint: 0, at: 99 });
+  expect(toStint(parts, 100)).toEqual({ stint: 1, at: 40 });
+  expect(toStint(parts, 149)).toEqual({ stint: 1, at: 89 });
+  expect(toStint(parts, 150)).toEqual({ stint: 2, at: 10 });
+  // The newest stint's end, where following starts.
+  expect(toStint(parts, 170)).toEqual({ stint: 2, at: 30 });
+  expect(toStint(parts, 171)).toBeNull();
+  for (let at = 0; at <= 170; at++) {
+    const found = toStint(parts, at);
+    expect(found && toPage(parts, found.stint, found.at)).toBe(at);
+  }
+  // Before a marker, in the imported part, is no part of the page.
+  expect(toPage(parts, 1, 39)).toBeNull();
+  expect(toPage(parts, 1, 91)).toBeNull();
+  expect(toPage(parts, 3, 0)).toBeNull();
+  // An empty stint holds no offset.
+  const empty = [part(0, 100, 0), part(0, 0, 100), part(10, 30, 100)];
+  expect(toStint(empty, 100)).toEqual({ stint: 2, at: 10 });
+});
+
+test("a chain of three stints in mixed formats, here and over SSH", async () => {
+  const { ref } = await chainFixture("three");
+  const claudeEnd = (await stat(ref.earlier?.[0]?.conversation.value ?? ""))
+    .size;
+  const codexStart = offsetOf("codex.jsonl", M2);
+  const codexEnd = ref.earlier?.[1]?.end ?? 0;
+  const piStart = offsetOf("pi.jsonl", M3);
+  const piEnd = (await stat(ref.value)).size;
+  const expected = [
+    { start: 0, end: claudeEnd, at: 0 },
+    { start: codexStart, end: codexEnd, at: claudeEnd },
+    { start: piStart, end: piEnd, at: claudeEnd + codexEnd - codexStart },
+  ];
+  for (const ssh of [null, ["env", `HOME=${home}`]]) {
+    expect(await readChain(ref, ssh)).toMatchObject(expected);
+  }
+  // A marker's line starts the stint's own part.
+  const parts = await readChain(ref, null);
+  expect(toStint(parts, claudeEnd)).toEqual({ stint: 1, at: codexStart });
+  expect(parts[2]?.conversation).toEqual({
+    agent: "pi",
+    kind: "path",
+    value: ref.value,
+  });
+});
+
+test("the newest stint grows, and the offsets before it stay", async () => {
+  const { ref } = await chainFixture("growing");
+  const before = await readChain(ref, null);
+  await appendFile(ref.value, '{"type":"label","id":"p8","parentId":"p7"}\n');
+  const after = await readChain(ref, null);
+  expect(after.map((p) => p.at)).toEqual(before.map((p) => p.at));
+  expect((after[2]?.end ?? 0) - (before[2]?.end ?? 0)).toBe(43);
+  expect(toStint(after, before[1]?.at ?? -1)).toEqual(
+    toStint(before, before[1]?.at ?? -1),
+  );
+});
+
+test("an earlier stint whose transcript is gone keeps its recorded range, and the offsets after it hold", async () => {
+  const { ref, path } = await chainFixture("gone");
+  const before = await readChain(ref, null);
+  await rm(path("codex.jsonl"));
+  const parts = await readChain(ref, null);
+  expect(parts).toEqual(before);
+  expect(parts[1]).toMatchObject({
+    start: ref.earlier?.[1]?.start,
+    end: ref.earlier?.[1]?.end,
+  });
+  expect(toStint(parts, parts[1]?.at ?? -1)?.stint).toBe(1);
+  // The newest stint's own part is empty without its transcript.
+  await rm(ref.value);
+  expect((await readChain(ref, null))[2]).toMatchObject({ start: 0, end: 0 });
+});
+
+/** The active entries' kinds and texts, per stint, to compare at a glance. */
+const outline = (stints: Awaited<ReturnType<typeof activeEntries>>) =>
+  stints.map(({ harness, model, entries }) => ({
+    harness,
+    model,
+    entries: entries.map((e) =>
+      e.kind === "prompt" || e.kind === "reply" || e.kind === "thinking"
+        ? `${e.kind}: ${e.text}`
+        : e.kind === "divider"
+          ? `divider: ${e.label}`
+          : e.kind === "call"
+            ? `call: ${e.tool} ${JSON.stringify(e.arguments)}`
+            : e.kind === "result"
+              ? `result: ${e.output}`
+              : e.kind,
+    ),
+  }));
+
+test("the active entries of a chain start at its newest compaction", async () => {
+  const { ref } = await chainFixture("active");
+  const earlier = (ref.earlier ?? []).map((s, i) => ({
+    ...s,
+    model: ["claude-opus-5-5", "gpt-6.2-sol"][i] ?? null,
+  }));
+  const chain = { ...ref, earlier };
+  for (const ssh of [null, ["env", `HOME=${home}`]]) {
+    expect(outline(await activeEntries(chain, "xiaomi/mimo", ssh))).toEqual([
+      {
+        harness: "codex",
+        model: "gpt-6.2-sol",
+        entries: [
+          "divider: Compacted",
+          // The prompt that Codex's replacement history kept.
+          "prompt: Now fix it.",
+          "prompt: Add a changelog line.",
+          "reply: Added.",
+          "divider: Interrupted",
+        ],
+      },
+      {
+        harness: "pi",
+        model: "xiaomi/mimo",
+        entries: [
+          "divider: Switched from Codex · gpt-6.2-sol to Pi · openrouter/xiaomi/mimo",
+          "prompt: Is the changelog right?",
+          'call: read {"path":"CHANGELOG.md"}',
+          "result: ## 4.12.4\n- Fix the retry delay.",
+          "reply: Yes, it names the fix.",
+        ],
+      },
+    ]);
+  }
+  const [compacted] = await activeEntries(chain, null, null);
+  expect(compacted?.entries[0]).toMatchObject({
+    text: "Summary: the retry test was flaky, and its delay is fixed.",
+  });
+});
+
+test("without a compaction, every stint hands its own part, without what a rewind dropped", async () => {
+  const { ref, path } = await chainFixture("rewound");
+  const claude = { ...(ref.earlier?.[0]?.conversation ?? ref) };
+  const [own] = await activeEntries(claude, "claude-opus-5-5", null);
+  expect(outline(own ? [own] : [])).toEqual([
+    {
+      harness: "claude",
+      model: "claude-opus-5-5",
+      entries: [
+        "prompt: Find the flaky test.",
+        "reply: I will run the tests.",
+        'call: Bash {"command":"bun test","description":"Run the tests"}',
+        "result: 3 pass\n1 fail: retry.test.ts",
+        "thinking: The retry test is the flaky one.",
+        "reply: The retry test fails.",
+        "prompt: Keep the test. Here is the screenshot.",
+        "reply: Got the screenshot.",
+      ],
+    },
+  ]);
+  // A stint whose transcript is gone hands nothing.
+  await rm(path("claude.jsonl"));
+  const stints = await activeEntries(
+    { ...ref, earlier: ref.earlier?.slice(0, 1) },
+    null,
+    null,
+  );
+  expect(stints.map((s) => s.entries.length)).toEqual([0, 5]);
+});
+
+test("a line above 1 MB comes whole, with its image", async () => {
+  const path = join(home, "large.jsonl");
+  const data = "A".repeat(1_500_000);
+  await writeFile(
+    path,
+    `${JSON.stringify({
+      type: "user",
+      uuid: "l1",
+      parentUuid: null,
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "A large screenshot." },
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/png", data },
+          },
+        ],
+      },
+    })}\n`,
+  );
+  const [stint] = await activeEntries(
+    { agent: "claude", kind: "path", value: path },
+    null,
+    ["env", `HOME=${home}`],
+  );
+  const [prompt] = stint?.entries ?? [];
+  expect(prompt?.kind === "prompt" && prompt.images[0]?.data).toBe(
+    `data:image/png;base64,${data}`,
+  );
+});
+
+test("a Claude rewind back to the marker drops the turns after it", async () => {
+  const path = join(home, "rewind-to-marker.jsonl");
+  const id = "hs-4c4c4c4c-0000-4000-8000-000000000004";
+  const user = (
+    uuid: string,
+    parent: string | null,
+    content: unknown,
+    more = {},
+  ) =>
+    JSON.stringify({
+      type: "user",
+      uuid,
+      parentUuid: parent,
+      message: { role: "user", content },
+      ...more,
+    });
+  const reply = (
+    uuid: string,
+    parent: string,
+    text: string,
+    model = "claude-opus-5-5",
+  ) =>
+    JSON.stringify({
+      type: "assistant",
+      uuid,
+      parentUuid: parent,
+      message: {
+        id: `msg_${uuid}`,
+        role: "assistant",
+        model,
+        content: [{ type: "text", text }],
+        stop_reason: "end_turn",
+      },
+    });
+  const marker = markerText(
+    id,
+    { harness: "codex", model: null },
+    { harness: "claude", model: null },
+  );
+  await writeFile(
+    path,
+    `${[
+      user("i1", null, "An imported prompt."),
+      reply("i2", "i1", "An imported reply."),
+      user("m", "i2", marker, { isMeta: true }),
+      // The line that a plain resume adds after the marker.
+      reply("s", "m", "No response requested.", "<synthetic>"),
+      user("o1", "s", "Remember SALTGLASS."),
+      reply("o2", "o1", "Noted."),
+      // The rewind to the first own prompt resumes at the marker.
+      user("o3", "m", "What do you know?"),
+      reply("o4", "o3", "The imported part."),
+    ].join("\n")}\n`,
+  );
+  const [own] = await activeEntries(
+    { agent: "claude", kind: "path", value: path, marker: id },
+    null,
+    ["env", `HOME=${home}`],
+  );
+  expect(outline(own ? [own] : [])[0]?.entries).toEqual([
+    "divider: Switched from Codex to Claude Code",
+    "prompt: What do you know?",
+    "reply: The imported part.",
+  ]);
+});
+
+test("Claude Code's kept lines follow its summary, as a list or as a segment", async () => {
+  const user = (
+    uuid: string,
+    parent: string | null,
+    text: string,
+    more = {},
+  ) => ({
+    type: "user",
+    uuid,
+    parentUuid: parent,
+    message: { role: "user", content: text },
+    ...more,
+  });
+  const reply = (uuid: string, parent: string, text: string) => ({
+    type: "assistant",
+    uuid,
+    parentUuid: parent,
+    message: {
+      id: `msg_${uuid}`,
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+    },
+  });
+  const transcript = (compactMetadata: object) => [
+    user("c1", null, "An old prompt."),
+    reply("c2", "c1", "An old reply."),
+    user("c3", "c2", "A kept prompt."),
+    reply("c4", "c3", "A kept reply."),
+    {
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: "b1",
+      parentUuid: null,
+      compactMetadata,
+    },
+    user("s1", "b1", "Summary: the old work.", { isCompactSummary: true }),
+    user("c5", "s1", "A new prompt."),
+  ];
+  const expected = [
+    "divider: Compacted",
+    "prompt: A kept prompt.",
+    "reply: A kept reply.",
+    "prompt: A new prompt.",
+  ];
+  for (const [name, metadata] of [
+    ["list", { preservedMessages: { anchorUuid: "s1", uuids: ["c3", "c4"] } }],
+    [
+      "segment",
+      {
+        preservedSegment: { headUuid: "c3", anchorUuid: "s1", tailUuid: "c4" },
+      },
+    ],
+  ] as const) {
+    const path = join(home, `claude-${name}.jsonl`);
+    await writeFile(
+      path,
+      `${transcript(metadata)
+        .map((l) => JSON.stringify(l))
+        .join("\n")}\n`,
+    );
+    const [own] = await activeEntries(
+      { agent: "claude", kind: "path", value: path },
+      null,
+      null,
+    );
+    expect(outline(own ? [own] : [])[0]?.entries).toEqual(expected);
+  }
+});
+
+test("Pi's kept entries start at the compaction's firstKeptEntryId, without an older summary", async () => {
+  const message = (
+    id: string,
+    parentId: string | null,
+    role: string,
+    text: string,
+  ) => ({
+    type: "message",
+    id,
+    parentId,
+    message: {
+      role,
+      content: [{ type: "text", text }],
+      ...(role === "assistant" && { stopReason: "stop" }),
+    },
+  });
+  const path = join(home, "pi-compacted.jsonl");
+  await writeFile(
+    path,
+    `${[
+      { type: "session", version: 3, id: "s" },
+      message("p1", null, "user", "An old prompt."),
+      message("p2", "p1", "assistant", "An old reply."),
+      message("p3", "p2", "user", "A kept prompt."),
+      message("p4", "p3", "assistant", "A kept reply."),
+      {
+        type: "compaction",
+        id: "p5",
+        parentId: "p4",
+        summary: "Summary: the old work.",
+        firstKeptEntryId: "p3",
+      },
+      message("p6", "p5", "user", "A new prompt."),
+      // A second compaction, whose kept range holds the first one.
+      {
+        type: "compaction",
+        id: "p7",
+        parentId: "p6",
+        summary: "Summary: the newer work.",
+        firstKeptEntryId: "p3",
+      },
+      message("p8", "p7", "user", "The newest prompt."),
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n")}\n`,
+  );
+  const [own] = await activeEntries(
+    { agent: "pi", kind: "path", value: path },
+    null,
+    ["env", `HOME=${home}`],
+  );
+  expect(outline(own ? [own] : [])[0]?.entries).toEqual([
+    "divider: Compacted",
+    "prompt: A kept prompt.",
+    "reply: A kept reply.",
+    "prompt: A new prompt.",
+    "prompt: The newest prompt.",
+  ]);
+  expect(own?.entries[0]).toMatchObject({ text: "Summary: the newer work." });
+});
+
+test("a compaction right after a switch keeps lines of the imported part too", async () => {
+  const id = "hs-5d5d5d5d-0000-4000-8000-000000000005";
+  const marker = markerText(
+    id,
+    { harness: "codex", model: null },
+    { harness: "pi", model: null },
+  );
+  const message = (
+    id: string,
+    parentId: string | null,
+    role: string,
+    text: string,
+  ) => ({
+    type: "message",
+    id,
+    parentId,
+    message: {
+      role,
+      content: [{ type: "text", text }],
+      ...(role === "assistant" && { stopReason: "stop" }),
+    },
+  });
+  const pi = join(home, "pi-kept-imported.jsonl");
+  await writeFile(
+    pi,
+    `${[
+      { type: "session", version: 3, id: "s" },
+      message("p1", null, "user", "An imported prompt."),
+      message("p2", "p1", "assistant", "An imported reply."),
+      {
+        type: "custom_message",
+        id: "p3",
+        parentId: "p2",
+        customType: "harness-switch",
+        content: marker,
+        display: false,
+      },
+      message("p4", "p3", "user", "An own prompt."),
+      {
+        type: "compaction",
+        id: "p5",
+        parentId: "p4",
+        summary: "Summary.",
+        firstKeptEntryId: "p2",
+      },
+      message("p6", "p5", "user", "A new prompt."),
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n")}\n`,
+  );
+  const [piStint] = await activeEntries(
+    { agent: "pi", kind: "path", value: pi, marker: id },
+    null,
+    null,
+  );
+  expect(outline(piStint ? [piStint] : [])[0]?.entries).toEqual([
+    "divider: Compacted",
+    "reply: An imported reply.",
+    "divider: Switched from Codex to Pi",
+    "prompt: An own prompt.",
+    "prompt: A new prompt.",
+  ]);
+
+  // Claude Code's segment runs from an imported line to an own one.
+  const user = (
+    uuid: string,
+    parent: string | null,
+    content: string,
+    more = {},
+  ) => ({
+    type: "user",
+    uuid,
+    parentUuid: parent,
+    message: { role: "user", content },
+    ...more,
+  });
+  const claude = join(home, "claude-kept-imported.jsonl");
+  await writeFile(
+    claude,
+    `${[
+      user("i1", null, "An imported prompt."),
+      {
+        type: "assistant",
+        uuid: "i2",
+        parentUuid: "i1",
+        message: {
+          id: "msg_i2",
+          role: "assistant",
+          content: [{ type: "text", text: "An imported reply." }],
+          stop_reason: "end_turn",
+        },
+      },
+      user(
+        "m",
+        "i2",
+        markerText(
+          id,
+          { harness: "codex", model: null },
+          { harness: "claude", model: null },
+        ),
+        { isMeta: true },
+      ),
+      user("o1", "m", "An own prompt."),
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "b1",
+        parentUuid: null,
+        compactMetadata: {
+          preservedSegment: {
+            headUuid: "i2",
+            anchorUuid: "s1",
+            tailUuid: "o1",
+          },
+        },
+      },
+      user("s1", "b1", "Summary.", { isCompactSummary: true }),
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n")}\n`,
+  );
+  const [claudeStint] = await activeEntries(
+    { agent: "claude", kind: "path", value: claude, marker: id },
+    null,
+    null,
+  );
+  expect(outline(claudeStint ? [claudeStint] : [])[0]?.entries).toEqual([
+    "divider: Compacted",
+    "reply: An imported reply.",
+    "divider: Switched from Codex to Claude Code",
+    "prompt: An own prompt.",
+  ]);
+});
+
+test("Codex's kept copies find the newest prompt of their text, also with an image or a view block", async () => {
+  const path = join(home, "codex-kept.jsonl");
+  const view = viewPrefix('{"tab":"x"}');
+  const prompt = (ordinal: number, turn: string, text: string) => ({
+    ordinal,
+    type: "event_msg",
+    payload: {
+      type: "item_completed",
+      turn_id: turn,
+      item: {
+        type: "UserMessage",
+        id: `i${ordinal}`,
+        content: [{ type: "text", text }],
+      },
+    },
+  });
+  const copy = (...texts: string[]) => ({
+    type: "message",
+    role: "user",
+    content: texts.map((text) =>
+      text === "IMAGE"
+        ? { type: "input_image", image_url: "data:image/png;base64,AAAA" }
+        : { type: "input_text", text },
+    ),
+  });
+  await writeFile(
+    path,
+    `${[
+      { ordinal: 0, type: "session_meta", payload: { id: "t" } },
+      prompt(1, "t1", "Go on."),
+      prompt(2, "t2", "Go on."),
+      prompt(3, "t3", `${view}Look at this.`),
+      {
+        ordinal: 4,
+        type: "compacted",
+        payload: {
+          message: "Summary.",
+          replacement_history: [
+            copy("Go on."),
+            copy("<image>", "IMAGE", "</image>", `${view}Look at this.`),
+          ],
+        },
+      },
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n")}\n`,
+  );
+  const [stint] = await activeEntries(
+    { agent: "codex", kind: "path", value: path },
+    null,
+    null,
+  );
+  expect(
+    stint?.entries.map((e) =>
+      e.kind === "prompt" ? `${e.id} ${e.text}` : e.kind,
+    ),
+  ).toEqual(["divider", "t2 Go on.", "t3 Look at this."]);
+});
+
+/** An entry at a glance, for the page's reads. */
+const brief = (e: Entry) =>
+  e.kind === "prompt" || e.kind === "reply"
+    ? `${e.kind}: ${e.text}`
+    : e.kind === "divider"
+      ? `divider: ${e.label}`
+      : e.kind === "call"
+        ? `call: ${e.tool}`
+        : e.kind;
+
+/** Every page of the chain, from the newest back to the first, oldest entry first. */
+async function allPages(agent: Agent, ssh: Ssh = null) {
+  const pages: Page[] = [];
+  let page = await chainPage(agent, ssh, null);
+  while (page) {
+    pages.unshift(page);
+    if (page.before === null) break;
+    page = await chainPage(agent, ssh, page.before);
+  }
+  expect(pages[0]?.before ?? null).toBeNull();
+  // An older page ends with the newer page's first line again, inside one
+  // stint, and the page keeps an entry once by its place, as here.
+  const seen = new Set<string>();
+  const entries = pages
+    .toReversed()
+    .flatMap((p) => p.entries.toReversed())
+    .filter((e) => !seen.has(`${e.at} ${e.n}`) && !!seen.add(`${e.at} ${e.n}`))
+    .reverse();
+  return { pages, entries };
+}
+
+/** Each entry once: no two share their place, and the places grow. */
+function expectOnceInOrder(entries: Entry[]) {
+  const keys = entries.map((e) => [e.at, e.n] as const);
+  for (const [i, [at, n]] of keys.entries()) {
+    const [lastAt = -1, lastN = -1] = keys[i - 1] ?? [];
+    expect(at > lastAt || (at === lastAt && n > lastN)).toBe(true);
+  }
+}
+
+test("the pages of a chain of three stints give each own entry once, in order, and nothing of an imported part", async () => {
+  const { ref, path } = await chainFixture("pages");
+  // A resume of the Codex thread appended a reply after the stint's end.
+  await appendFile(
+    path("codex.jsonl"),
+    `${JSON.stringify({ timestamp: "2026-11-25T11:00:00.000Z", ordinal: 11, type: "event_msg", payload: { type: "item_completed", turn_id: "t9", item: { type: "AgentMessage", id: "i9", content: [{ type: "text", text: "After the switch." }], phase: "final_answer" } } })}\n`,
+  );
+  const earlier = (ref.earlier ?? []).map((s, i) => ({
+    ...s,
+    model: ["claude-opus-5-5", "gpt-6.2-sol"][i] ?? null,
+  }));
+  const agent = {
+    conversation: { ...ref, earlier },
+    runner: { model: "openrouter/xiaomi/mimo" },
+  };
+  for (const ssh of [null, ["env", `HOME=${home}`]]) {
+    const { pages, entries } = await allPages(agent, ssh);
+    const parts = await readChain(agent.conversation, ssh);
+    // Each page names the stints, with the record's model for the newest.
+    for (const page of pages)
+      expect(page.stints).toEqual([
+        { at: 0, harness: "claude", model: "claude-opus-5-5" },
+        { at: parts[1]?.at ?? -1, harness: "codex", model: "gpt-6.2-sol" },
+        {
+          at: parts[2]?.at ?? -1,
+          harness: "pi",
+          model: "openrouter/xiaomi/mimo",
+        },
+      ]);
+    // One page per stint, the newest last.
+    expect(pages.map((p) => p.before)).toEqual([
+      null,
+      parts[1]?.at ?? -1,
+      parts[2]?.at ?? -1,
+    ]);
+    expect(pages.map((p) => p.entries.map(brief))).toEqual([
+      [
+        "prompt: Find the flaky test.",
+        "reply: I will run the tests.",
+        "call: Bash",
+        "result",
+        "thinking",
+        "reply: The retry test fails.",
+        "prompt: Delete the test.",
+        "reply: Deleted.",
+        "rewind",
+        "prompt: Keep the test. Here is the screenshot.",
+        "reply: Got the screenshot.",
+      ],
+      [
+        "divider: Switched from Claude Code · claude-opus-5-5 to Codex · gpt-6.2-sol",
+        "prompt: Now fix it.",
+        "call: shell",
+        "result",
+        "reply: Fixed the retry delay.",
+        "divider: Compacted",
+        "prompt: Add a changelog line.",
+        "reply: Added.",
+        "divider: Interrupted",
+      ],
+      [
+        "divider: Switched from Codex · gpt-6.2-sol to Pi · openrouter/xiaomi/mimo",
+        "prompt: Is the changelog right?",
+        "call: read",
+        "result",
+        "reply: Yes, it names the fix.",
+      ],
+    ]);
+    expectOnceInOrder(entries);
+    // Each entry lies in its own stint's part of the page's transcript.
+    for (const [i, page] of pages.entries())
+      for (const e of page.entries) expect(toStint(parts, e.at)?.stint).toBe(i);
+    // The newest page ends where following starts: at the newest stint's end.
+    expect(pages[2]?.end).toBe(
+      (parts[2]?.at ?? 0) + (parts[2]?.end ?? 0) - (parts[2]?.start ?? 0),
+    );
+    // A single line reads by the page's offset, in every stint.
+    for (const e of entries.filter((e) => e.kind !== "rewind")) {
+      const line = await chainLine(agent, ssh, e.at);
+      expect(line?.find((l) => l.n === e.n)).toMatchObject({
+        kind: e.kind,
+        at: e.at,
+      });
+    }
+  }
+  // The Claude stint's rewind keeps its offsets: it is the first stint.
+  const rewind = (await allPages(agent)).entries.find(
+    (e) => e.kind === "rewind",
+  );
+  expect(rewind).toMatchObject({
+    after: offsetOf("claude.jsonl", '"uuid":"c4"'),
+  });
+  // An offset of an imported part, or past the chain, names no line.
+  const parts = await readChain(agent.conversation, null);
+  expect(await chainLine(agent, null, (parts[2]?.end ?? 0) + 1000)).toBeNull();
+});
+
+test("a stint of many pages pages back into the stint before, through each one's own part", async () => {
+  const dir = join(home, "many");
+  await mkdir(dir);
+  const line = (
+    uuid: string,
+    parent: string | null,
+    text: string,
+    meta = false,
+  ) =>
+    JSON.stringify({
+      type: "user",
+      uuid,
+      parentUuid: parent,
+      isSidechain: false,
+      ...(meta && { isMeta: true }),
+      sessionId: "5d9e3c1a-0000-4000-8000-00000000c1a0",
+      timestamp: "2026-11-25T10:00:00.000Z",
+      message: { role: "user", content: text },
+    });
+  const prompts = (prefix: string, count: number, parent: string | null) =>
+    Array.from({ length: count }, (_, i) =>
+      line(
+        `${prefix}${i}`,
+        i === 0 ? parent : `${prefix}${i - 1}`,
+        // 1 MB, a page's first window, holds about 50 of them.
+        `${prefix} ${i} ${"x".repeat(20_000)}`,
+      ),
+    );
+  const first = join(dir, "first.jsonl");
+  const second = join(dir, "second.jsonl");
+  await writeFile(first, `${prompts("a", 250, null).join("\n")}\n`);
+  const firstEnd = (await stat(first)).size;
+  // A later resume of the first stint's conversation wrote on after its end.
+  await appendFile(first, `${prompts("late", 3, "a249").join("\n")}\n`);
+  const marker = markerText(
+    M2,
+    { harness: "pi", model: null },
+    { harness: "claude", model: null },
+  );
+  await writeFile(
+    second,
+    `${[
+      ...prompts("imported", 3, null),
+      line("m", "imported2", marker, true),
+      ...prompts("b", 250, "m"),
+    ].join("\n")}\n`,
+  );
+  const conversation = (value: string) => ({
+    agent: "claude",
+    kind: "path",
+    value,
+  });
+  const agent: Agent = {
+    conversation: {
+      ...conversation(second),
+      marker: M2,
+      earlier: [
+        {
+          conversation: conversation(first),
+          marker: null,
+          start: 0,
+          end: firstEnd,
+          profile: "p",
+          model: null,
+          switchedAt: 0,
+        },
+      ],
+    },
+  };
+  const { pages, entries } = await allPages(agent);
+  // Each stint takes two pages.
+  expect(pages.length).toBe(4);
+  expectOnceInOrder(entries);
+  expect(entries.map((e) => brief(e).split(" ").slice(0, 3).join(" "))).toEqual(
+    [
+      ...Array.from({ length: 250 }, (_, i) => `prompt: a ${i}`),
+      "divider: Switched from",
+      ...Array.from({ length: 250 }, (_, i) => `prompt: b ${i}`),
+    ],
+  );
+});
+
+test("an earlier stint whose transcript is gone reads as one divider, and the stints around it as usual", async () => {
+  const { ref, path } = await chainFixture("gone-pages");
+  const earlier = (ref.earlier ?? []).map((s, i) => ({
+    ...s,
+    model: ["claude-opus-5-5", "gpt-6.2-sol"][i] ?? null,
+  }));
+  const agent = { conversation: { ...ref, earlier } };
+  const before = await allPages(agent);
+  await rm(path("codex.jsonl"));
+  const { pages, entries } = await allPages(agent);
+  expect(pages[1]?.entries).toEqual([
+    {
+      kind: "divider",
+      label: "Codex · gpt-6.2-sol: the transcript is deleted",
+      text: "",
+      time: null,
+      at: before.pages[1]?.entries[0]?.at ?? -1,
+      n: 0,
+    },
+  ]);
+  // The other stints keep their entries and their offsets.
+  expect([pages[0], pages[2]]).toEqual([before.pages[0], before.pages[2]]);
+  expectOnceInOrder(entries);
+  // A cursor that an earlier page gave inside the gone stint gets it too.
+  const inside = before.pages[1]?.entries[3]?.at ?? -1;
+  expect(await chainPage(agent, null, inside)).toEqual(pages[1] ?? null);
+  // A line of the gone stint names nothing.
+  expect(
+    await chainLine(agent, null, pages[1]?.entries[0]?.at ?? -1),
+  ).toBeNull();
+  // Without the newest stint's transcript, the chain reads as no transcript.
+  await rm(ref.value);
+  expect(await chainPage(agent, null, null)).toBeNull();
+});
+
+test("after an empty first stint, the next stint's page is the first", async () => {
+  const { ref } = await chainFixture("empty-first");
+  const [claude, codex] = ref.earlier ?? [];
+  if (!claude || !codex) throw new Error("the fixture has two earlier stints");
+  const agent = {
+    conversation: { ...ref, earlier: [{ ...claude, end: 0 }, codex] },
+  };
+  const { pages } = await allPages(agent);
+  expect(pages.map((p) => p.entries[0] && brief(p.entries[0]))).toEqual([
+    "divider: Switched from Claude Code · claude-opus-5-5 to Codex · gpt-6.2-sol",
+    "divider: Switched from Codex · gpt-6.2-sol to Pi · openrouter/xiaomi/mimo",
+  ]);
+});
+
+test("an earlier stint that cannot be read fails its own page and the switch, and no other read", async () => {
+  const { ref, path } = await chainFixture("unreadable");
+  // A rollout whose header is cut: the chain's lookup refuses it.
+  await writeFile(path("codex.jsonl"), '{"timestamp":\n');
+  const agent = { conversation: ref };
+  const newest = await chainPage(agent, null, null);
+  expect(newest?.entries.map(brief)[0]).toStartWith("divider: Switched from");
+  const parts = await readChain(ref, null);
+  await expect(chainPage(agent, null, parts[2]?.at ?? -1)).rejects.toThrow(
+    "header is not complete",
+  );
+  expect(await chainPage(agent, null, parts[1]?.at ?? -1)).toMatchObject({
+    before: null,
+  });
+  await expect(activeEntries(ref, null, null)).rejects.toThrow(
+    "header is not complete",
+  );
+  // A plain read of the newest stint, as for Rewind and Edit, reads no earlier stint.
+  expect(await newestOffset(agent, null, parts[2]?.at ?? -1)).toEqual({
+    at: parts[2]?.start ?? -1,
+  });
+});
+
+test("a newest stint without its marker reads whole", async () => {
+  const { ref } = await chainFixture("no-marker");
+  const { marker: _, ...newest } = ref;
+  const agent = { conversation: newest };
+  const { pages } = await allPages(agent);
+  expect(pages.at(-1)?.entries.map(brief)).toEqual([
+    "prompt: Add a changelog line.",
+    "reply: Added.",
+    "divider: Switched from Codex · gpt-6.2-sol to Pi · openrouter/xiaomi/mimo",
+    "prompt: Is the changelog right?",
+    "call: read",
+    "result",
+    "reply: Yes, it names the fix.",
+  ]);
+});
+
+test("the live follower reads the newest stint with the page's offsets", async () => {
+  const { ref } = await chainFixture("follow");
+  const agent = { conversation: ref };
+  const page = await chainPage(agent, null, null);
+  const parts = await readChain(ref, null);
+  const newest = parts[2] as OwnPart;
+  const got: { entries: Entry[]; end: number }[] = [];
+  const follower = chainFollow(agent, null, page?.end ?? -1, (entries, end) =>
+    got.push({ entries, end }),
+  );
+  const added = JSON.stringify({
+    id: "p8",
+    parentId: "p7",
+    timestamp: "2026-11-25T10:38:00.000Z",
+    type: "message",
+    message: {
+      role: "user",
+      content: [{ type: "text", text: "Thanks." }],
+      timestamp: 8,
+    },
+  });
+  // The follower starts its tail after a read of the chain.
+  await Bun.sleep(300);
+  await appendFile(ref.value, `${added}\n`);
+  for (let i = 0; i < 50 && !got.length; i++) await Bun.sleep(50);
+  follower.stop();
+  expect(got.map((g) => g.entries.map(brief))).toEqual([["prompt: Thanks."]]);
+  expect(got[0]?.entries[0]?.at).toBe(page?.end);
+  expect(got[0]?.end).toBe(
+    newest.at + newest.end - newest.start + Buffer.byteLength(added) + 1,
+  );
+  expect((await follower.ended).reason).toBe("stopped");
+  // A cursor in an earlier stint can never follow: the page starts over.
+  const old = chainFollow(agent, null, 0, () => {});
+  expect(await old.ended).toMatchObject({ fresh: true });
+});
+
+test("a Pi rewind back into the imported part folds the stint's own entries before it, and no earlier stint's", async () => {
+  const { ref } = await chainFixture("pi-rewind");
+  // A branch from the imported reply: Pi left the marker behind.
+  await appendFile(
+    ref.value,
+    `${JSON.stringify({ id: "p8", parentId: "p2", timestamp: "2026-11-25T10:38:00.000Z", type: "message", message: { role: "user", content: [{ type: "text", text: "Start over." }], timestamp: 8 } })}\n`,
+  );
+  const agent = { conversation: ref };
+  const { pages, entries } = await allPages(agent);
+  const parts = await readChain(ref, null);
+  const rewind = entries.findLast((e) => e.kind === "rewind");
+  expect(rewind).toMatchObject({ after: (parts[2]?.at ?? 0) - 1 });
+  const ranges = rewindRanges(entries);
+  const kept = entries.filter(
+    (e) => !ranges.some((r) => r.after < e.at && e.at < r.at),
+  );
+  // Only the Claude stint's own rewind folds an entry of the earlier stints.
+  const own = (stint: Page | undefined) =>
+    (stint?.entries ?? []).filter(
+      (e) =>
+        e.kind !== "rewind" &&
+        !ranges.some(
+          (r) => r.after < e.at && e.at < r.at && r.at <= (stint?.end ?? 0),
+        ),
+    );
+  const startOver = kept.filter((e) => brief(e) === "prompt: Start over.");
+  expect(kept.filter((e): boolean => e.kind !== "rewind")).toEqual([
+    ...own(pages[0]),
+    ...own(pages[1]),
+    ...startOver,
+  ]);
+  expect(startOver).toHaveLength(1);
+  expect(own(pages[0]).length).toBe((pages[0]?.entries.length ?? 0) - 3);
+  expect(own(pages[1])).toEqual(pages[1]?.entries ?? []);
+});
+
+test("Rewind and Edit find the newest stint's offset, and name the stint of an earlier entry", async () => {
+  const { ref } = await chainFixture("offsets");
+  const earlier = (ref.earlier ?? []).map((s, i) => ({
+    ...s,
+    model: ["claude-opus-5-5", "gpt-6.2-sol"][i] ?? null,
+  }));
+  const agent = { conversation: { ...ref, earlier } };
+  const parts = await readChain(agent.conversation, null);
+  const newest = parts[2] as OwnPart;
+  expect(await newestOffset(agent, null, 0)).toEqual({
+    ranIn: "Claude Code · claude-opus-5-5",
+  });
+  expect(await newestOffset(agent, null, parts[1]?.at ?? -1)).toEqual({
+    ranIn: "Codex · gpt-6.2-sol",
+  });
+  expect(await newestOffset(agent, null, newest.at + 10)).toEqual({
+    at: newest.start + 10,
+  });
+  expect(await newestOffset(agent, null, newest.at + 10_000)).toBeNull();
+  // A conversation without a chain keeps its offsets, without a read.
+  const plain = {
+    conversation: { agent: "pi", kind: "path", value: "/gone.jsonl" },
+  };
+  expect(await newestOffset(plain, null, 42)).toEqual({ at: 42 });
+});

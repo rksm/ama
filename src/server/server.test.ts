@@ -10,6 +10,7 @@ import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
 import { record } from "./fixtures/record.ts";
+import { Switcher } from "./harness.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
@@ -123,6 +124,7 @@ function setup(waitMs = 5_000) {
     targets: [local, remote],
     machines,
     cleaner: new Cleaner(store),
+    switcher: new Switcher(store, new Map()),
     conversations: {} as ConversationReader,
     save: () => saves.count++,
     closed: new ClosedList([]),

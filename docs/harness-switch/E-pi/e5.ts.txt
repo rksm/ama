@@ -1,0 +1,39 @@
+// E5: the app's Pi extension on a written session. /ama-rewind goes back to
+// before the first own prompt, the one after the marker, and the model still
+// knows the imported part. Then --fork copies the session, and the fork's
+// model knows it too. Runs on the session of E1's case full, after its turn.
+import { copyFileSync, readdirSync, readFileSync } from "node:fs";
+import { AGENT, PROJ, Pi, S, summary } from "./rpc-driver.ts";
+import { sessionPath } from "./write-session.ts";
+
+const path = sessionPath(AGENT, PROJ, "5e1f0a01-0000-4000-8000-0000000000e1");
+const lines = readFileSync(path, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const marker = lines.findIndex((l) => l.type === "custom_message");
+const firstOwn = lines.slice(marker).find((l) => l.message?.role === "user");
+console.log("first own prompt", firstOwn.id, "parent", firstOwn.parentId);
+
+const model = ["--model", "openrouter/z-ai/glm-5.3-flash", "--thinking", "off"];
+const pi = new Pi(`${S}/out/e5-rewind-rpc.jsonl`, [...model, "--session", path]);
+await pi.send({ type: "get_state" });
+const from = pi.mark();
+const r = await pi.send({ type: "prompt", message: `/ama-rewind ${firstOwn.id}` });
+console.log("rewind", JSON.stringify(r.data ?? r.error), pi.lines.slice(from).filter((l) => l.type === "extension_error").map((l) => l.error));
+const msgs = await pi.send({ type: "get_messages" });
+console.log("after rewind", (msgs.data?.messages ?? []).map((m: any) => m.role).join(","));
+const t = await pi.turn("Without tools, in one line: the codename from my first message, and the colour that I said we picked for the logo is in a picture, so just say 'picture'.");
+console.log(JSON.stringify(summary(t), null, 1));
+console.log("exit", await pi.close());
+copyFileSync(path, `${S}/out/e5-rewind-after.jsonl`);
+
+// The fork: a new file in the same folder, and the model knows the imported part.
+const dir = path.slice(0, path.lastIndexOf("/"));
+const before = new Set(readdirSync(dir));
+const fork = new Pi(`${S}/out/e5-fork-rpc.jsonl`, [...model, "--fork", path]);
+const st = await fork.send({ type: "get_state" });
+console.log("fork state", st.data?.sessionFile, st.data?.sessionId);
+const f = await fork.turn("Without tools, in one line: the sha256 value that the Read tool returned earlier.");
+console.log(JSON.stringify(summary(f), null, 1));
+console.log("exit", await fork.close());
+const added = readdirSync(dir).filter((n) => !before.has(n));
+console.log("new files", added);
+for (const n of added) copyFileSync(`${dir}/${n}`, `${S}/out/e5-fork-after.jsonl`);

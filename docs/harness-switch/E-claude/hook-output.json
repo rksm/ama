@@ -1,0 +1,6 @@
+{
+  "hookSpecificOutput": {
+    "hookEventName": "SessionStart",
+    "additionalContext": "<harness-switch id=\"hs-hook0002\">\nThis session goes on with a conversation that ran in Codex with the model gpt-6.2-sol. Here it is. Its tool calls were Codex tools and are not your tools.\n\nUser: The release codename is DUSKHARROW. Please read notes.txt.\nAssistant: I will read the notes first.\n[Codex called exec_command with {\"cmd\":\"cat notes.txt\"}]\n[Result]\nnotes: the build server is named MARBLEWICK\nAssistant: The notes name the build server MARBLEWICK.\nUser: Thanks. Remember the color teal too.\nAssistant: Noted: teal.\n</harness-switch>\n"
+  }
+}

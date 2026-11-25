@@ -108,6 +108,11 @@ export interface RunnerFields {
   proto: number;
   /** Why a code change needs a Restart to reach the agent, or null (restartReason). */
   needsRestart: string | null;
+  /**
+   * What the harness runs in the background, as the record names it: Claude's
+   * background shells and subagents. A harness switch ends them.
+   */
+  background: string[];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -323,6 +328,7 @@ export function agentOf(record: AgentRecord): RecordView {
       rewind: record.conversation?.rewind?.prompt ?? null,
       proto: record.proto,
       needsRestart: restartReason(record),
+      background: record.background ?? [],
     },
   };
 }

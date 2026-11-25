@@ -1,0 +1,64 @@
+// E4: a written session larger than the model's window, with made-up filler.
+// MiMo V2.6 Flash has a window of 65,536 tokens (Pi's refreshed catalog), so its threshold is
+// 65,536 - 16,384 = 49,152. The written part is about 77,000 tokens by the
+// writer's estimate, and half that for fits and overflow.
+// Run: bun e4.ts <case>, with the cases:
+// - fits: as truthful, with half the filler, so that it fits the window. It ran
+//   as the first run of truthful, under truthful's session ID.
+// - truthful: the last assistant message's usage is the size estimate
+// - zero: every assistant message has a zero usage
+// - under: the last one's usage is 500, far below the size
+// - overflow: as under, with Voxtral Small (32,768 tokens) and half the filler,
+//   so that the provider refuses the first request
+import { copyFileSync } from "node:fs";
+import { AGENT, PROJ, Pi, S, summary } from "./rpc-driver.ts";
+import { MARKER_TEXT, Session, call, sessionPath, text } from "./write-session.ts";
+
+const which = process.argv[2] as "fits" | "truthful" | "zero" | "under" | "overflow";
+const id = { fits: "5e1f0a04-0000-4000-8000-0000000000a1", truthful: "5e1f0a04-0000-4000-8000-0000000000a1", zero: "5e1f0a04-0000-4000-8000-0000000000a2", under: "5e1f0a04-0000-4000-8000-0000000000a3", overflow: "5e1f0a04-0000-4000-8000-0000000000a4" }[which];
+const half = which === "overflow" || which === "fits";
+const voxtral = which === "overflow";
+
+// Made-up filler: sentences from word lists, the same at each run.
+let seed = 42;
+const rand = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+const nouns = ["ledger", "batch", "queue", "worker", "invoice", "account", "report", "cache", "schedule", "bucket", "parcel", "route"];
+const verbs = ["settles", "retries", "archives", "splits", "merges", "checks", "sorts", "drops", "renames", "counts", "sends", "holds"];
+const adj = ["late", "small", "nightly", "frozen", "partial", "stale", "green", "quiet", "eastern", "manual", "hourly", "spare"];
+const sentence = () => `The ${adj[rand(12)]} ${nouns[rand(12)]} ${verbs[rand(12)]} the ${adj[rand(12)]} ${nouns[rand(12)]} at step ${rand(9000)}.`;
+const filler = (chars: number) => { let s = ""; let n = 1; while (s.length < chars) s += `${String(n++).padStart(5)}\t${sentence()}\n`; return s; };
+
+const s = new Session(id, PROJ, {
+  fields: "full",
+  usage: which === "truthful" || which === "fits" ? 0 : which === "zero" ? null : 500,
+  others: "zero",
+  from: { provider: "claude", api: "claude-code", model: "claude-opus-5-5" },
+});
+s.user("We are naming the new build pipeline. Its codename is MARMALADE-7. Please remember it, and read the design notes in /srv/notes one by one.");
+let chars = 0;
+for (let i = 1; i <= 20; i++) {
+  const cid = `toolu_01Fill${String(i).padStart(4, "0")}`;
+  s.assistant([text(`Reading note ${i}.`), call(cid, "Read", { file_path: `/srv/notes/note-${i}.txt` })], true);
+  const body = i === 3 ? `${filler(3000)}  9999\tThe release checksum is 9f3e-QUILL-2041.\n${filler(half ? 4000 : 11000)}` : filler(half ? 7000 : 14000);
+  chars += body.length;
+  s.toolResult(cid, "Read", body);
+}
+s.assistant([text("I have read all twenty notes.")]);
+s.marker("hs-4b1e9a30", MARKER_TEXT);
+// The writer's estimate: a quarter of the characters, as HARNESS-SWITCH.org's rule 4.
+const estimate = Math.ceil(s.lines.reduce((n, l) => n + JSON.stringify(l).length, 0) / 4);
+if (which === "truthful" || which === "fits") s.o.usage = estimate;
+s.write(sessionPath(AGENT, PROJ, id));
+console.log("tool result chars", chars, "writer's estimate", estimate);
+const path = sessionPath(AGENT, PROJ, id);
+copyFileSync(path, `${S}/out/e4-${which}-written.jsonl`);
+
+const pi = new Pi(`${S}/out/e4-${which}-rpc.jsonl`, ["--model", voxtral ? "openrouter/mistralai/voxtral-small-24b-2507" : "openrouter/xiaomi/mimo-v2.6-flash", "--thinking", "off", "--session", path]);
+const before = await pi.send({ type: "get_session_stats" });
+console.log("before", JSON.stringify(before.data?.contextUsage ?? before.error));
+const lines = await pi.turn("Without tools, in two short lines: 1. the codename from my first message, 2. the release checksum that one of the notes held.");
+console.log(JSON.stringify(summary(lines), null, 1));
+const after = await pi.send({ type: "get_session_stats" });
+console.log("after", JSON.stringify(after.data?.contextUsage ?? after.error), JSON.stringify(after.data?.tokens));
+console.log("exit", await pi.close());
+copyFileSync(path, `${S}/out/e4-${which}-after.jsonl`);

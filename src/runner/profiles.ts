@@ -6,6 +6,9 @@ import { CLAUDE_MODE_ASKS_NOTHING, CLAUDE_MODES } from "./claude.ts";
 import { CODEX_ASKS_NOTHING, CODEX_MODES } from "./codex.ts";
 import type { Harness } from "./record.ts";
 
+/** The profile of every meta agent, which a harness switch leaves alone (D18). */
+export const META_PROFILE = "meta";
+
 /** A setup of a harness, which a new agent starts with. Its name is its key. */
 export interface ProfileConfig {
   harness: Harness;
@@ -45,6 +48,19 @@ export const PERMISSION_MODES: Record<
   pi: null,
   fake: null,
 };
+
+/**
+ * The permission mode after a harness switch (D7): the next profile's, but
+ * plan stays plan where the next harness has it.
+ */
+export function switchedMode(
+  harness: Harness,
+  now: string | null,
+  next: string | null,
+): string | null {
+  const plan = now === "plan" && PERMISSION_MODES[harness]?.modes.includes(now);
+  return plan ? now : next;
+}
 
 /**
  * Whether an agent in the mode may stop to ask for a permission: every mode

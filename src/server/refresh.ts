@@ -313,6 +313,16 @@ export class Refresher {
           workspace: this.workspaceLabel(target.id, agent.workspaceId),
           text,
           firstPrompt: transcript.firstPrompt,
+          background: agent.runner.background,
+          // The workers that still run: those that work, and those with
+          // tasks of their own in the background. An idle or blocked worker
+          // without such tasks waits for somebody.
+          workers: store
+            .workers(target.id, agent.id)
+            .filter(
+              (w) => w.status === "working" || w.runner.background.length > 0,
+            )
+            .map((w) => w.name ?? w.id),
           nameFiles: store.getConfig().openFiles,
           instructions: store.getConfig().summaries.prompt,
           labels: store.labelChoices(key),

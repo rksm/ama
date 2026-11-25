@@ -335,3 +335,29 @@ test("summarizeAgent asks for labels from a list and keeps only those", async ()
     "- labels: the labels from this list that clearly fit the work: herdr, in-review, urgent.",
   );
 });
+
+test("the prompt lists what still runs for the agent, which keeps an idle agent in progress", () => {
+  const input = {
+    agent: { harness: "claude", id: "w1:p1", status: "idle" },
+    workspace: "infra",
+    text: "Agent:\nPR #239 waits for CI and for robbot's review.",
+    nameFiles: false,
+    labels: [],
+    instructions: DEFAULT_SUMMARY_PROMPT,
+  };
+  const prompt = agentPrompt({
+    ...input,
+    background: ["Wait until the phase 1 worker ends its turn"],
+    workers: ["1: deploy view"],
+  });
+  expect(prompt).toContain(
+    "State: idle\nStill running: the agent's background tasks and workers below run on without Robert.",
+  );
+  expect(prompt).toContain(
+    "its status is in_progress, unless it also asks Robert something.\n- background task: Wait until the phase 1 worker ends its turn\n- worker: 1: deploy view\n\nRecent messages",
+  );
+  // Without anything that runs, the prompt says nothing about it.
+  const idle = agentPrompt(input);
+  expect(idle).toContain("State: idle\n\nRecent messages");
+  expect(idle).not.toContain("Still running");
+});

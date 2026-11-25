@@ -1,0 +1,4 @@
+{"type":"user","uuid":"178269e2-b091-4a25-8037-03216b4132e2","parentUuid":null,"message":{"role":"user","content":"Our project code name is QUILLMOSS. Please remember it."}}
+{"type":"assistant","uuid":"2e8c6ba8-87b6-43c7-b6de-001213f98a11","parentUuid":"178269e2-b091-4a25-8037-03216b4132e2","message":{"role":"assistant","content":[{"type":"text","text":"Noted. The project code name is QUILLMOSS."}]}}
+{"type":"user","uuid":"8e58864d-09f8-46c7-8fa3-62f4174c8f5a","parentUuid":"2e8c6ba8-87b6-43c7-b6de-001213f98a11","message":{"role":"user","content":"The second word to remember is BRAMBLEFOX."}}
+{"type":"assistant","uuid":"7d7e00e9-e78d-4800-9b8f-869ab423a5fc","parentUuid":"8e58864d-09f8-46c7-8fa3-62f4174c8f5a","message":{"role":"assistant","content":[{"type":"text","text":"Noted: BRAMBLEFOX."}]}}

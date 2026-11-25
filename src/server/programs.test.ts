@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -279,6 +280,35 @@ printf '{"type":"control_response","response":{"request_id":"info","subtype":"su
     { command, args: ["--flag"], env: { CLAUDE_CONFIG_DIR: "/c/work's" } },
   );
   expect(info.models.map((m) => m.id)).toEqual(["/c/work's:--flag"]);
+});
+
+test("askProgram keeps Pi to the enabled models of the config folder that the run's PI_CODING_AGENT_DIR names", async () => {
+  const dir = tempDir();
+  const config = join(dir, "pi-router");
+  mkdirSync(config);
+  writeFileSync(
+    join(config, "settings.json"),
+    JSON.stringify({ enabledModels: ["router/b"] }),
+  );
+  const command = join(dir, "fake pi");
+  // Answers the two requests of its RPC mode with two models and no commands.
+  writeFileSync(
+    command,
+    `#!/bin/sh
+read -r line
+printf '%s\n' '{"type":"response","id":"models","success":true,"data":{"models":[{"provider":"router","id":"a"},{"provider":"router","id":"b"}]}}'
+read -r line
+printf '%s\n' '{"type":"response","id":"commands","success":true,"data":{"commands":[]}}'
+`,
+  );
+  chmodSync(command, 0o755);
+  const info = await askProgram(
+    "pi",
+    { id: "pi-test", label: "pi-test", ssh: null },
+    dir,
+    { command, args: [], env: { PI_CODING_AGENT_DIR: config } },
+  );
+  expect(info.models.map((m) => m.id)).toEqual(["router/b"]);
 });
 
 test("askProgram asks the fake harness of the checks, which answers with its models and commands", async () => {

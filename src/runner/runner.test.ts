@@ -3,12 +3,26 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { activeEntries } from "../conversation/chain.ts";
+import { MARKER_ID } from "../conversation/marker.ts";
 import { nextReply, type Streamed } from "../page/streamed.ts";
 import { FAKE_HARNESS } from "./fake.ts";
+import {
+  claudeTranscript,
+  claudeFake as fakeProfile,
+} from "./fixtures/switch.ts";
 import { fakeTools, type Tools } from "./fixtures/tools.ts";
 import { type HolderLink, holderHere } from "./held.ts";
 import {
@@ -20,6 +34,7 @@ import {
 } from "./paths.ts";
 import {
   type AgentRecord,
+  type Conversation,
   PROTO,
   type QueuedPrompt,
   readRecord,
@@ -1495,4 +1510,417 @@ test("eval runs a module against the logic's live object, and logs it", async ()
     ["eval", component, "error"],
   ]);
   expect(log[1].source).toContain("no luck");
+});
+
+// The harness switch (HARNESS-SWITCH.org, "The runner's request"), between
+// fake profiles whose transcripts are Claude Code's, so that the runner
+// reads the old conversation and the fake writes the history.
+
+const claudeFake = (name: string) => fakeProfile(root, name);
+
+/** A conversation of the fake profile `name`, by its ID. */
+function claudeConversation(name: string, value: string): Conversation {
+  const configDir = join(root, name);
+  return { source: "ama:fake", agent: "claude", kind: "id", value, configDir };
+}
+
+/**
+ * An idle agent of the profile fake-a on a Claude Code transcript with a
+ * prompt and its reply.
+ */
+async function switchable(): Promise<{
+  agent: TestAgent;
+  record: AgentRecord;
+  transcript: string;
+}> {
+  const conversation = claudeConversation("fake-a", crypto.randomUUID());
+  const transcript = await claudeTranscript(root, "fake-a", conversation.value);
+  const { agent, record } = await idleAgent({
+    profile: claudeFake("fake-a"),
+    from: { conversation, fork: false },
+  });
+  return { agent, record, transcript };
+}
+
+/** The request that switches the agent to the fake profile `name`. */
+const toProfile = (record: AgentRecord, name: string) => ({
+  type: "harness",
+  conversation: record.conversation?.value,
+  profile: { harness: "fake", ...claudeFake(name) },
+  model: `${name}-model`,
+  effort: "high",
+  permissionMode: "plan",
+});
+
+test("a harness switch moves the agent to the next profile, and its conversation goes on", async () => {
+  const { agent, record: first, transcript } = await switchable();
+  await call(agent, { type: "prompt", text: "hi" });
+  await until(agent, (r) => r.turns === 1);
+  await call(agent, { type: "read", turns: 1 });
+  const before = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(before.context).not.toBeNull();
+
+  // The preview changes nothing, needs no ID, and counts what the next
+  // model gets: the fake harness has no fixed part.
+  const {
+    id: _,
+    at: __,
+    ...preview
+  } = {
+    ...toProfile(first, "fake-b"),
+    preview: true,
+    id: "",
+    at: 0,
+  };
+  const previewed = await call(agent, preview);
+  expect(previewed).toMatchObject({
+    ok: true,
+    counts: { prompts: 1, replies: 1, calls: 0, characters: 18, tokens: 6 },
+    estimate: 6,
+  });
+  expect(await call(agent, preview)).toEqual(previewed);
+  expect((await call(agent, { type: "get" })).record?.rev).toBe(before.rev);
+
+  expect(await call(agent, toProfile(first, "fake-b"))).toEqual({ ok: true });
+  const { record: after } = await call(agent, { type: "get" });
+  const conversation = after?.conversation;
+  expect(after).toMatchObject({
+    harness: "fake",
+    profile: { name: "fake-b" },
+    model: "fake-b-model",
+    effort: "high",
+    permissionMode: "plan",
+    context: null,
+    activity: "idle",
+    // The agent did nothing.
+    id: before.id,
+    name: before.name,
+    turns: 1,
+    readTurns: 1,
+    seq: before.seq,
+  });
+  expect(conversation?.value).not.toBe(first.conversation?.value);
+  expect(conversation?.marker).toMatch(MARKER_ID);
+  const { marker: ___, earlier: ____, ...old } = first.conversation ?? {};
+  expect(conversation?.earlier).toEqual([
+    {
+      conversation: old as Conversation,
+      marker: null,
+      start: 0,
+      end: (await stat(transcript)).size,
+      profile: "fake-a",
+      model: "fake-1",
+      switchedAt: expect.any(Number),
+    },
+  ]);
+
+  // The fake wrote the history as a Claude Code transcript: what the next
+  // model got, and the marker.
+  const [written] = await Array.fromAsync(
+    new Bun.Glob(`**/${conversation?.value}.jsonl`).scan(join(root, "fake-b")),
+  );
+  const history = await readFile(join(root, "fake-b", written ?? ""), "utf8");
+  for (const text of ["Name a color.", "Teal.", conversation?.marker ?? ""])
+    expect(history).toContain(text);
+  // The chain reads it after the old stint, from the marker on.
+  const stints = await activeEntries(
+    conversation as Conversation,
+    after?.model ?? null,
+    null,
+  );
+  expect(stints.map((s) => s.entries.map((e) => e.kind))).toEqual([
+    ["prompt", "reply"],
+    ["divider"],
+  ]);
+  expect(stints[1]?.entries[0]).toMatchObject({
+    label:
+      "Switched from the fake harness · fake-1 to the fake harness · fake-b-model",
+  });
+  await nextTurnIsOurs(agent, 1);
+
+  // And back: the chain grows by the second stint.
+  const back = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(await call(agent, toProfile(back, "fake-a"))).toEqual({ ok: true });
+  const twice = (await call(agent, { type: "get" })).record;
+  expect(twice?.profile.name).toBe("fake-a");
+  expect(
+    twice?.conversation?.earlier?.map((s) => [s.profile, s.marker]),
+  ).toEqual([
+    ["fake-a", null],
+    ["fake-b", conversation?.marker ?? null],
+  ]);
+});
+
+test("a harness switch refuses what it cannot switch", async () => {
+  const { agent, record } = await switchable();
+  const request = toProfile(record, "fake-b");
+  const refused = async (fields: Record<string, unknown>) =>
+    (await call(agent, { ...request, ...fields })).error;
+  expect(await refused({ profile: { name: "x" } })).toBe("bad_request");
+  expect(await refused({ model: 5 })).toBe("bad_request");
+  expect(
+    await refused({ profile: { harness: "fake", ...claudeFake("fake-a") } }),
+  ).toBe("bad_request");
+  expect(await refused({ preview: "yes" })).toBe("bad_request");
+  expect(await refused({ conversation: "other" })).toBe("conversation_changed");
+  // The profile meta is no target (D18).
+  expect(
+    await refused({
+      profile: { harness: "fake", ...claudeFake("fake-b"), name: "meta" },
+    }),
+  ).toBe("bad_request");
+  await call(agent, { type: "prompt", text: "work 2000" });
+  await until(agent, (r) => r.activity === "working");
+  expect(await refused({})).toBe("busy");
+  expect(await refused({ preview: true })).toBe("busy");
+  await call(agent, { type: "interrupt" });
+
+  // A conversation without a transcript.
+  const { agent: plain, record: none } = await idleAgent();
+  expect(await call(plain, toProfile(none, "fake-b"))).toMatchObject({
+    ok: false,
+    error: "no_transcript",
+  });
+});
+
+test("a harness switch refuses while a request waits", async () => {
+  const { agent } = await idleAgent(codexReplay("plan-mode", "resume-thread"));
+  await call(agent, { type: "prompt", text: "Plan how to create plan.txt" });
+  const planned = await until(
+    agent,
+    (r) => r.turns === 1 && r.requests.length === 1,
+  );
+  expect(await call(agent, toProfile(planned, "fake-b"))).toMatchObject({
+    ok: false,
+    error: "busy",
+    message: "the agent waits on a request",
+  });
+});
+
+test("a harness switch whose next harness does not start goes back to the old one", async () => {
+  const { agent, record } = await switchable();
+  // A program that is not there, and one that exits during its start.
+  const nexts = [
+    { name: "gone", command: "no-harness", args: [], env: {} },
+    { ...claudeFake("ends"), args: ["-e", "process.exit(3)"] },
+  ];
+  for (const [i, profile] of nexts.entries()) {
+    const request = {
+      ...toProfile(record, profile.name),
+      id: `h${i}`,
+      at: Date.now(),
+      profile: { harness: "fake", ...profile },
+    };
+    const failed = await call(agent, request);
+    expect(failed).toMatchObject({
+      ok: false,
+      error: "failed",
+      message: expect.stringContaining(`${profile.name} did not start: `),
+    });
+    // A repeat gets the first answer.
+    expect(await call(agent, request)).toEqual(failed);
+    const back = await until(agent, (r) => r.activity === "idle");
+    expect(back).toMatchObject({
+      harness: record.harness,
+      profile: { name: "fake-a" },
+      model: record.model,
+      conversation: record.conversation as Conversation,
+      closed: null,
+    });
+    await nextTurnIsOurs(agent, i);
+  }
+});
+
+test("a harness switch closes the agent when neither harness starts", async () => {
+  // The old profile runs the fake through a script that then exits at once.
+  const script = join(root, "fake-a.sh");
+  await writeFile(script, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+  await chmod(script, 0o755);
+  const conversation = claudeConversation("fake-a", crypto.randomUUID());
+  await claudeTranscript(root, "fake-a", conversation.value);
+  const { agent, runner, record } = await idleAgent({
+    profile: { ...claudeFake("fake-a"), command: script },
+    from: { conversation, fork: false },
+  });
+  await writeFile(script, "#!/bin/sh\nexit 3\n");
+  const failed = await call(agent, {
+    ...toProfile(record, "gone"),
+    profile: { harness: "fake", ...claudeFake("gone"), command: "no-harness" },
+  });
+  expect(failed).toMatchObject({ ok: false, error: "failed" });
+  const closed = await runner.done;
+  expect(closed.by).toBe("error");
+  expect(closed.reason).toContain("gone did not start: no-harness");
+  expect(closed.reason).toContain("fake-a did not start again: ");
+});
+
+test("an attach gives no chain to a conversation that the harness named while no logic ran", async () => {
+  const chain = {
+    marker: `hs-${crypto.randomUUID()}`,
+    earlier: [
+      {
+        conversation: claudeConversation("fake-z", "old"),
+        marker: null,
+        start: 0,
+        end: 10,
+        profile: "fake-z",
+        model: null,
+        switchedAt: 1,
+      },
+    ],
+  };
+  const agent = await newAgent({
+    from: {
+      conversation: { ...claudeConversation("fake-a", "c1"), ...chain },
+      fork: false,
+    },
+  });
+  const holder = holderHere();
+  const first = await startRunner(
+    agent.id,
+    agent.session,
+    agent.env,
+    holder.link(),
+  );
+  await until(agent, (r) => r.activity === "idle");
+  await call(agent, { type: "prompt", text: "work 200; clear" });
+  await until(agent, (r) => r.activity === "working");
+  expect(await call(agent, { type: "reload" })).toEqual({ ok: true });
+  await first.detached;
+  // The turn ends in a new conversation while no logic runs.
+  await Bun.sleep(500);
+  runners.push(
+    await startRunner(agent.id, agent.session, agent.env, holder.link()),
+  );
+  const after = await until(agent, (r) => r.turns === 1);
+  expect(after.conversation?.value).not.toBe("c1");
+  expect(after.conversation).not.toHaveProperty("marker");
+  expect(after.conversation).not.toHaveProperty("earlier");
+});
+
+test("a harness switch that comes again gets the first answer and switches once", async () => {
+  const { agent, record } = await switchable();
+  const request = { ...toProfile(record, "fake-b"), id: "h1", at: Date.now() };
+  expect(await call(agent, request)).toEqual({ ok: true });
+  expect(await call(agent, request)).toEqual({ ok: true });
+  const after = (await call(agent, { type: "get" })).record;
+  expect(after?.conversation?.earlier).toHaveLength(1);
+});
+
+test("a runner that dies during a harness switch starts again in the old harness", async () => {
+  const { agent, record } = await switchable();
+  // The test's runner gives the agent to one in a process of its own.
+  await call(agent, { type: "close" });
+  await rm(join(agent.dir, "agent.json"));
+  await writeFile(
+    join(agent.dir, "start.json"),
+    JSON.stringify({
+      ...JSON.parse(await readFile(join(agent.dir, "start.json"), "utf8")),
+      from: { conversation: record.conversation, fork: false },
+    }),
+  );
+  // The chain's reads run sh and its tools, after the stand-ins, of which
+  // systemctl hides the real one.
+  await fakeTools(root, { systemState: "running" });
+  agent.env.PATH = `${agent.env.PATH}:${process.env.PATH}`;
+  let runner = await runProcess(agent);
+  // A next harness that never gets ready, and ends with its stdin.
+  const hangs = {
+    name: "hangs",
+    command: process.execPath,
+    args: ["-e", "for await (const _ of console);"],
+    env: {},
+  };
+  const switching = call(agent, {
+    ...toProfile(record, "fake-b"),
+    profile: { harness: "fake", ...hangs },
+  }).catch(() => "lost");
+  const starting = await until(agent, (r) => r.activity === "starting");
+  expect(starting.profile.name).toBe("fake-a");
+  await kill(agent, runner);
+  expect(await switching).toBe("lost");
+  runner = await runProcess(agent);
+  expect(await readRecord(agent.dir)).toMatchObject({
+    profile: { name: "fake-a" },
+    conversation: record.conversation as Conversation,
+    activity: "idle",
+  });
+  runner.kill("SIGTERM");
+  await runner.exited;
+}, 20_000);
+
+test("a copy of the conversation keeps its chain, and another conversation has none", async () => {
+  const earlier = [
+    {
+      conversation: claudeConversation("fake-z", "old"),
+      marker: null,
+      start: 0,
+      end: 10,
+      profile: "fake-z",
+      model: null,
+      switchedAt: 1,
+    },
+  ];
+  const chain = { marker: `hs-${crypto.randomUUID()}`, earlier };
+  const chained = (value: string) => ({
+    ...claudeConversation("fake-a", value),
+    ...chain,
+  });
+  const conversationOf = async (agent: TestAgent) =>
+    (await call(agent, { type: "get" })).record?.conversation;
+  // A start on a conversation keeps its chain.
+  const { agent } = await idleAgent({
+    profile: claudeFake("fake-a"),
+    from: { conversation: chained("c1"), fork: false },
+  });
+  expect(await conversationOf(agent)).toMatchObject({ value: "c1", ...chain });
+  // So does a rewind's copy, as Claude Code's cut behind a compaction.
+  await call(agent, {
+    type: "rewind",
+    conversation: "c1",
+    prompt: "cut",
+    files: false,
+  });
+  const cut = await conversationOf(agent);
+  expect(cut?.value).not.toBe("c1");
+  expect(cut).toMatchObject(chain);
+  // A switch takes the conversation as the server names it: an edit's copy
+  // with the chain, another session without one.
+  const switchTo = async (to: Conversation) => {
+    const now = await conversationOf(agent);
+    await call(agent, { type: "switch", conversation: now?.value, to });
+    await until(
+      agent,
+      (r) => r.activity === "idle" && r.conversation?.value === to.value,
+    );
+    return conversationOf(agent);
+  };
+  expect(await switchTo(chained("edited"))).toMatchObject(chain);
+  const other = await switchTo(claudeConversation("fake-a", "other"));
+  expect(other).not.toHaveProperty("marker");
+  expect(other).not.toHaveProperty("earlier");
+  // A conversation that the harness names by itself, as after /clear, has none.
+  await switchTo(chained("c2"));
+  await call(agent, { type: "prompt", text: "clear" });
+  await until(agent, (r) => r.turns === 1);
+  const cleared = await conversationOf(agent);
+  expect(cleared?.value).not.toBe("c2");
+  expect(cleared).not.toHaveProperty("marker");
+  // A fork keeps the chain.
+  const { record: forked } = await idleAgent({
+    profile: claudeFake("fake-a"),
+    from: { conversation: chained("c2"), fork: true },
+  });
+  expect(forked.conversation?.value).not.toBe("c2");
+  expect(forked.conversation).toMatchObject(chain);
+});
+
+test("set forgets the context when the model changes", async () => {
+  const { agent } = await idleAgent();
+  await call(agent, { type: "prompt", text: "hi" });
+  await until(agent, (r) => r.turns === 1);
+  await call(agent, { type: "set", model: "fake-1" });
+  expect((await call(agent, { type: "get" })).record?.context).not.toBeNull();
+  await call(agent, { type: "set", model: "fake-2" });
+  expect((await call(agent, { type: "get" })).record?.context).toBeNull();
 });

@@ -10,6 +10,10 @@
 // that waits for its summary. Then it closes agents through the dashboard
 // and finds them in GET /api/closed and in `ama closed`.
 //
+// A harness switch moves a fake agent to another fake profile through the
+// HTTP API, after its GET named the refusal while a turn ran, and the live
+// stream then reads the conversation that the next harness got.
+//
 // Last, it follows a fake agent on its conversation page's live stream,
 // and finds the question that the agent waits on while blocked. The fake
 // agent names a Claude transcript that the test writes into a config folder
@@ -29,7 +33,9 @@ import {
   statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import type { LiveMessage } from "../src/server/conversation.ts";
+import { claudeTranscript } from "../src/runner/fixtures/switch.ts";
+import type { LiveMessage, OlderPage } from "../src/server/conversation.ts";
+import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
@@ -540,6 +546,101 @@ test("the live stream sends the conversation, and a prompt reaches the agent", a
   ).toBe(200);
   await ended;
   expect(live.at(-1)?.message).toMatchObject({ type: "agent", agent: null });
+}, 40_000);
+
+test("a harness switch refuses while a turn runs, and moves a fake agent to another profile, whose live stream reads the next conversation", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  await Bun.write(
+    CONFIG_FILE,
+    `profiles:\n  pi: ${fakeConfigProfile()}\n  fake-b: ${fakeConfigProfile({ agent: "claude", configDir: join(session.dir, "claude-b") })}\n`,
+  );
+  await waitFor(
+    () => Object.hasOwn(dashboard?.config.profiles ?? {}, "fake-b"),
+    "the profile fake-b",
+  );
+  const sessionId = crypto.randomUUID();
+  // Into the config folder CLAUDE_DIR, which the agent's conversation names.
+  await claudeTranscript(session.dir, "claude", sessionId);
+  await session.workspace("switch", "switch", "/tmp");
+  const pane = await session.agent("switch", "switch", {
+    folder: "/tmp",
+    continue: sessionId,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  await waitFor(
+    () => seen.agents.get(pane)?.record.conversation?.value === sessionId,
+    "the conversation",
+  );
+  const api = (action: string) =>
+    new URL(`api/agents/local/${pane}/${action}`, base);
+  const post = (action: string, body: object) =>
+    fetch(api(action), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const plan = async () =>
+    (await (
+      await fetch(api("harness?profile=fake-b&model=quick&effort=high"))
+    ).json()) as SwitchPlan;
+
+  await session.prompt(pane, "work 60000");
+  await waitFor(
+    () => seen.agents.get(pane)?.record.status === "working",
+    "the turn",
+  );
+  expect(await plan()).toMatchObject({
+    counts: null,
+    refused: "the agent is working",
+  });
+  expect(
+    (await post("stop", { id: crypto.randomUUID(), at: Date.now() })).status,
+  ).toBe(200);
+  await waitFor(
+    () => seen.agents.get(pane)?.record.status === "idle",
+    "the stop",
+  );
+  expect(await plan()).toMatchObject({
+    counts: { prompts: 1, replies: 1 },
+    refused: null,
+  });
+
+  const pick = { profile: "fake-b", model: "quick", effort: "high" };
+  const res = await post("harness", { ...pick, conversation: sessionId });
+  expect(await res.json()).toEqual({ ok: true });
+  await waitFor(
+    () => seen.agents.get(pane)?.record.runner.profile === "fake-b",
+    "the switch",
+  );
+  const next = seen.agents.get(pane)?.record.conversation?.value;
+  expect(next).not.toBe(sessionId);
+
+  const stream = new AbortController();
+  const live: LiveMessage[] = [];
+  const opened = await fetch(api("live"), { signal: stream.signal });
+  if (!opened.body) throw new Error("no live body");
+  void readEvents<LiveMessage>(opened.body, (message) => live.push(message));
+  await waitFor(() => live.some((m) => m.type === "page"), "the page");
+  stream.abort();
+  const message = live.find((m) => m.type === "page");
+  expect(message).toMatchObject({ session: next });
+  const page = message?.type === "page" ? message.page : null;
+  // The newest stint starts at the switch's divider, and names both stints.
+  expect(page?.entries.map((e) => e.kind)).toEqual(["divider"]);
+  expect(page?.entries[0]).toMatchObject({
+    label: expect.stringMatching(/^Switched from /),
+  });
+  expect(page?.stints?.map((s) => s.model)).toEqual([null, "quick"]);
+  // The first stint's prompt and reply come as the older page.
+  const older = (await (
+    await fetch(api(`conversation?before=${page?.before}`))
+  ).json()) as OlderPage;
+  expect(older.entries).toMatchObject([
+    { kind: "prompt", text: "Name a color." },
+    { kind: "reply", text: "Teal." },
+  ]);
+  expect(older.before).toBeNull();
 }, 40_000);
 
 test("the dashboard starts an agent in a new workspace, after another one or at the end, and in a new tab", async () => {

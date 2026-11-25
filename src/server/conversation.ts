@@ -34,10 +34,12 @@ import {
   type lineEntries,
   type newestPage,
   type olderPage,
+  type Page,
   type promptsWith,
   type readsTranscript,
   type readTaskOutput,
   type Ssh,
+  type StintStart,
   SUBAGENT_ID,
 } from "../conversation/read.ts";
 import type { listSubagents, Subagent } from "../conversation/subagents.ts";
@@ -61,7 +63,7 @@ export type LiveMessage =
   | {
       type: "page";
       session: string | null;
-      page: { entries: Entry[]; before: number | null } | null;
+      page: OlderPage | null;
     }
   /** New entries at the end of the transcript. SSE ID: "<session> <end>". */
   | { type: "entries"; entries: Entry[] }
@@ -101,6 +103,11 @@ export interface OlderPage {
   entries: Entry[];
   /** Where the next older page ends, or null at the file's start. */
   before: number | null;
+  /**
+   * After a harness switch, the conversation's stints, oldest first: a
+   * reply names the program of the last stint that starts at or before it.
+   */
+  stints?: StintStart[];
 }
 
 /** The answer of GET entry. */
@@ -333,7 +340,7 @@ export async function serveTranscript(
           ? await reader.newestPage(agent, ssh, req.signal)
           : await reader.olderPage(agent, ssh, before, req.signal);
       if (!page) return errorResponse(404, "no transcript");
-      const older: OlderPage = { entries: page.entries, before: page.before };
+      const older = pageAnswer(page);
       return Response.json(older, { headers: NO_STORE });
     }
     const at = byteOffset(params.get("at"));
@@ -473,7 +480,7 @@ function liveStream(
                 type: "page",
                 session: name,
                 page: page
-                  ? { entries: page.entries, before: page.before }
+                  ? pageAnswer(page)
                   : later
                     ? { entries: [], before: null }
                     : null,
@@ -587,6 +594,11 @@ function liveStream(
   // A client that leaves and server.stop(true) also abort the request.
   req.signal.addEventListener("abort", () => close());
   return new Response(body, { headers: STREAM_HEADERS });
+}
+
+/** What the page gets of a page that the reader read. */
+function pageAnswer({ entries, before, stints }: Page): OlderPage {
+  return { entries, before, ...(stints && { stints }) };
 }
 
 /** One SSE event. An ID of undefined leaves the browser's last event ID as it is. */

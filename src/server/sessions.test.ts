@@ -14,7 +14,6 @@ import type { Target } from "./machine.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import {
   answerSessions,
-  claudeProject,
   claudeSessions,
   codexSessions,
   listSessions,
@@ -33,14 +32,6 @@ const prompt = (text: string) =>
     message: { role: "user", content: text },
     timestamp: "2026-11-10T12:00:00Z",
   });
-
-test("Claude names a folder's sessions folder by its letters and digits", () => {
-  expect(claudeProject("/home/sample/projects/ai/herdr-dashboard")).toBe(
-    "-home-sample-projects-ai-herdr-dashboard",
-  );
-  expect(claudeProject("/tmp/a.b_c d")).toBe("-tmp-a-b-c-d");
-  expect(claudeProject(`/${"x".repeat(250)}`)).toBeNull();
-});
 
 test("A Claude session takes its custom title over its AI title, and its first prompt", () => {
   const text = [
