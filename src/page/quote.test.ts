@@ -65,10 +65,16 @@ test("a block link opens only the line that it quoted, not another line at the s
   expect(link?.same({ time })).toBe(true);
   // The first line of a new conversation after Claude's /clear, at offset 0.
   expect(link?.same({ time: "2026-11-25T13:00:01.002Z" })).toBe(false);
-  // A line without a time matches any link, and a link to one any line.
-  expect(link?.same({ time: null })).toBe(true);
+  // A line without a time is never the line of a link that names a time.
+  expect(link?.same({ time: null, text: "Question 0" })).toBe(false);
+  // A line without a time stamps what it holds: its ID, or its text.
   const untimed = blockOfHash(
-    `#block=${blockPart({ at: 0, n: 0, time: null })}`,
+    `#block=${blockPart({ at: 0, n: 0, time: null, text: "Question 0" })}`,
   );
-  expect(untimed?.same({ time })).toBe(true);
+  expect(untimed?.same({ time: null, text: "Question 0" })).toBe(true);
+  expect(untimed?.same({ time: null, text: "Question 1" })).toBe(false);
+  expect(untimed?.same({ time })).toBe(false);
+  // An entry with nothing to stamp gets no block part, so no link names it.
+  expect(blockPart({ at: 0, n: 0, time: null })).toBeUndefined();
+  expect(blockOfHash("#block=0.0.0")?.same({ time: null })).toBe(false);
 });

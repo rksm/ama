@@ -2195,8 +2195,8 @@ export function openConversation(
       node.dataset.key = block.key;
       node.dataset.what = blockWhat(block);
       // A quote's link names the block's first entry, and its line's stamp.
-      // A large line's time is the reader's guess (largeItem), so it stamps
-      // nothing.
+      // A large line's time is the reader's guess (largeItem), and it holds
+      // nothing else, so it stamps nothing until it loads in full.
       const first =
         block.kind === "entry"
           ? block.entry.kind === "large"
@@ -2205,7 +2205,8 @@ export function openConversation(
           : block.kind === "artifact"
             ? block.result
             : (block.call ?? block.result);
-      if (first) node.dataset.block = blockPart(first);
+      const part = first && blockPart(first);
+      if (part) node.dataset.block = part;
       return node;
     }
 
@@ -3323,11 +3324,13 @@ export function openConversation(
       }
       const page = block?.closest<HTMLElement>(".buffer");
       const agent = page?.dataset.quoteAgent;
-      const part = block?.dataset.block;
-      if (!part || !page || !agent) {
+      if (!block?.dataset.key || !page || !agent) {
         echo("The page does not know its agent yet");
         return null;
       }
+      let part = block.dataset.block;
+      /** The key of the entry that the block starts with: an artifact's goes on after its result's. */
+      const key = block.dataset.key.split(" ").slice(0, 2).join(" ");
       // lessismore: an agent link names an agent, and the server finds only
       // an agent's page (agentAddress in src/server/actions.ts). A subagent's
       // page exists only while its agent is open, and a closed agent's
@@ -3338,6 +3341,11 @@ export function openConversation(
       // Last, since the load of a clipped text builds the block's node again.
       const text = selected || (await selectedText(from));
       if (text === null) return null;
+      // A large line stamps its block once it loaded in full.
+      if (!selected) {
+        const entry = entries.get(key);
+        part = entry && blockPart(entry);
+      }
       return quoteText({
         source,
         link: blockLink(agent, subagent ? undefined : part),

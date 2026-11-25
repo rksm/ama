@@ -14,8 +14,8 @@
 // the block that the hash #block=81234.0.mif3k2l9 names, also on a closed
 // agent's page. An offset names a line only in one transcript: after Claude's
 // /clear, a harness switch, or a Codex rewind that reuses offsets, another
-// line can sit there. So the stamp, the line's time, has to match
-// too, and the page says that the block is gone where it does not.
+// line can sit there. So the stamp has to match too, and the page says that
+// the block is gone where it does not.
 //
 // markdown.ts makes such a link an <a>, and the frame follows a click on it
 // (frame.ts), as o does (conversation.ts). No DOM code here.
@@ -40,23 +40,44 @@ export function agentName(url: string): string | null {
   return ID.test(id) ? url.slice("ama:".length) : null;
 }
 
-/**
- * The stamp of a transcript line: its time in milliseconds, in base 36, or
- * "0" for a line without a time, which any line then matches.
- * lessismore: a line without a time stamps no line apart. Revisit when a
- * link to such a line lands on another one in use.
- */
-function stamp(time: string | null): string {
-  const ms = time ? Date.parse(time) : Number.NaN;
-  return Number.isNaN(ms) ? "0" : ms.toString(36);
-}
-
-/** The block's part of a link to the block that starts with `entry`, which a page keeps on the block's node. */
-export const blockPart = (entry: {
+/** What a block link reads of an entry (Entry in src/conversation/entries.ts). */
+interface Linked {
   at: number;
   n: number;
   time: string | null;
-}) => `${entry.at}.${entry.n}.${stamp(entry.time)}`;
+  id?: string;
+  text?: string;
+}
+/** What an entry's stamp reads. */
+type Held = Omit<Linked, "at" | "n">;
+
+/**
+ * The stamp that tells an entry's line from another line at the same
+ * offset: the line's time in milliseconds, in base 36. For a line without a
+ * time, "c" and a hash (FNV-1a) of what the entry holds for good: its ID,
+ * or else the start of its text, which the page never clips. Null for an
+ * entry with none of them, which no link can name apart.
+ */
+function stamp({ time, id, text }: Held): string | null {
+  const ms = time ? Date.parse(time) : Number.NaN;
+  if (!Number.isNaN(ms)) return ms.toString(36);
+  const held = id ?? text?.slice(0, 200);
+  if (!held) return null;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < held.length; i++)
+    hash = Math.imul(hash ^ held.charCodeAt(i), 0x01000193) >>> 0;
+  return `c${hash.toString(36)}`;
+}
+
+/**
+ * The block's part of a link to the block that starts with `entry`, which a
+ * page keeps on the block's node, or undefined when no stamp names its line
+ * apart: a quote then links the agent alone.
+ */
+export function blockPart(entry: Linked): string | undefined {
+  const mark = stamp(entry);
+  return mark === null ? undefined : `${entry.at}.${entry.n}.${mark}`;
+}
 
 /** The agent link to a block of agent `name`, with its blockPart, or to the agent alone without one. */
 export function blockLink(name: string, part?: string): string {
@@ -70,14 +91,14 @@ export function blockLink(name: string, part?: string): string {
  */
 export function blockOfHash(hash: string): {
   key: string;
-  same: (entry: { time: string | null }) => boolean;
+  same: (entry: Held) => boolean;
 } | null {
   const [, at, n, mark] =
     hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,9})$/) ?? [];
   if (at === undefined) return null;
   return {
     key: `${at} ${n}`,
-    same: ({ time }) => mark === "0" || [mark, "0"].includes(stamp(time)),
+    same: (entry) => stamp(entry) === mark,
   };
 }
 
