@@ -472,6 +472,26 @@ test("quote-into-other-prompt from M-x quotes the text selected before the palet
   expect(draft).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
 });
 
+test("a block link into the conversation that the window shows keeps its buffer, with its open folds", async () => {
+  await open(source);
+  await press("ESC");
+  const call = blockWith("Edit");
+  await js(`${call}.querySelector("summary").click()`);
+  await until(`${call}.open`);
+  await js(`(() => {
+    const a = document.createElement("a");
+    a.href = "/";
+    a.dataset.agent = ${JSON.stringify(`local:${source}#${firstPart()}`)};
+    ${rootIn("1")}.append(a);
+    a.click();
+  })()`);
+  await waitFor(
+    async () => (await selected()).includes("0 0"),
+    "the first prompt selected",
+  );
+  expect(await js<boolean>(`${blockWith("Edit")}.open`)).toBe(true);
+});
+
 test("a block link opens the conversation at its block, after the older pages that hold it", async () => {
   await load(
     new URL(`/agents/local/${source}#block=${firstPart()}`, base).href,

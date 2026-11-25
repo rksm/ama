@@ -315,9 +315,10 @@ function closeUnviewed(name: string): void {
 
 /**
  * Ends the view of the window `id`. Its buffer ends with its last view, and
- * the tab keeps the buffer's place.
+ * the tab keeps the buffer's place, unless `keep`: the window goes on to a
+ * view of the same buffer.
  */
-function unmount(id: string): void {
+function unmount(id: string, keep = false): void {
   const old = shown.get(id);
   if (!old) return;
   shown.delete(id);
@@ -326,7 +327,7 @@ function unmount(id: string): void {
   // The tab keeps no place of the box's buffer, which no list names.
   if (place && !viewed(old.name) && id !== BOX)
     tab = rememberPlace(tab, old.name, place);
-  closeUnviewed(old.name);
+  if (!keep) closeUnviewed(old.name);
 }
 
 /**
@@ -577,7 +578,13 @@ function setWindows(changed: readonly Window[], killed = false): void {
       same ? window : { ...window, focus: undefined },
     );
     if (same) continue;
-    unmount(window.id);
+    // A new hash is the view's argument (ViewStart), such as a conversation's
+    // #block=, so the buffer stays, with its loaded pages and its folds.
+    const unhashed = (address: string) => address.split("#")[0];
+    unmount(
+      window.id,
+      before !== undefined && unhashed(before) === unhashed(window.address),
+    );
     if (before && !killed) from[window.id] = before;
   }
   render(undefined, from);

@@ -4478,7 +4478,6 @@ export function openConversation(
       key,
       same,
     }: NonNullable<ReturnType<typeof blockOfHash>>): Promise<void> {
-      await restoredState.promise;
       const at = Number(key.split(" ")[0]);
       const started = epoch;
       const going = () => started === epoch && !signal.aborted;
@@ -4497,7 +4496,12 @@ export function openConversation(
       // items nor its time, until it loads in full.
       if (entries.get(`${at} 0`)?.kind === "large" && going())
         await loadLine(at);
-      if (!going()) return;
+      if (signal.aborted) return;
+      // A new page, as at a reconnect, dropped the older pages.
+      if (!going())
+        return echo("The conversation started over. Follow the link again");
+      if (olderError && !entries.has(key))
+        return echo(`Could not load the older pages: ${olderError}`);
       // Another line at the same offset, as after Claude's /clear, is not the
       // quoted block (agent-links.ts).
       const entry = entries.get(key);
