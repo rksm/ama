@@ -126,7 +126,7 @@ import {
   showTheme,
 } from "./start.ts";
 import { apply, store } from "./store.ts";
-import { openStream } from "./stream.ts";
+import { openStream, pageId } from "./stream.ts";
 
 /** What a buffer tells the frame (see the contract above). */
 export interface BufferHandle {
@@ -648,6 +648,56 @@ export function setAddress(root: HTMLElement, address: string): void {
   }));
   // Not render: a buffer may call it while it mounts, inside render.
   saveLayout();
+}
+
+/**
+ * The tab's view, as the view block before each of Clippy's prompts names
+ * it (CLIPPY.org, "The view block"): the tab's ID, the time, the layout as
+ * a tree, the layout's active window, and for each window its address, the
+ * kind of its page, the agent that it shows, and the agent that its list
+ * selected, by the names of the view module, such as storm:quiet-otter-k7m2x.
+ */
+export function tabView(): object {
+  const tree = (node: Layout): object =>
+    "split" in node
+      ? {
+          [node.split]: node.children.map((child) => ({
+            share: Math.round(child.share * 100) / 100,
+            ...tree(child.node),
+          })),
+        }
+      : { window: node.id };
+  const label = (target: string) =>
+    store.targets.get(target)?.info.label ?? target;
+  const describe = ({ id, address }: Window) => {
+    const { pathname } = new URL(address, location.href);
+    const page = bufferKind(pathname);
+    const [, , machine = "", agent = "", , subagent] = pathname
+      .split("/")
+      .map(decodeURIComponent);
+    // The overview's agent rows are "agent <target ID>/<agent ID>".
+    const root = shown.get(id)?.root;
+    const key = (root && placeOf(root)?.selected) ?? "";
+    const row = /^agent ([^/]+)\/(.+)$/.exec(key);
+    return {
+      address,
+      page,
+      ...((page === "agent" || page === "subagent") && {
+        agent: `${machine}:${agent}`,
+      }),
+      ...(page === "subagent" && { subagent }),
+      ...(row && { selected: `${label(row[1] ?? "")}:${row[2]}` }),
+    };
+  };
+  return {
+    tab: pageId,
+    at: new Date().toISOString(),
+    layout: tree(layout),
+    active,
+    windows: Object.fromEntries(
+      windows(layout).map((window) => [window.id, describe(window)]),
+    ),
+  };
 }
 
 /** Whether the buffer whose root is `root` shows in the active window, which takes the keys. */

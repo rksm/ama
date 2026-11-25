@@ -212,26 +212,26 @@ How the work runs:
 - [X] ~State.clippy~ and the change ~clippy~. =view.ts=, =auto.ts=, and =buffer-menu.ts= leave Clippy out. ~/api/state~ keeps it.
 - [X] Unit tests of the view and of the start, and ~just smoke~ with a fake Clippy.
 
-** DOING 2: The box [6/7]
+** DONE 2: The box [7/7]
 - Needs: 1
 - Who: meta agent ama-noble-lynx-as39n, 2026-11-25
-- Result: The box's view runs the conversation page with ~?box~, its mode line as the bar. The frame keeps the layout's active window, and ~boxActive~ says when the box has the keys. A new agent's live stream ended with a retry of 5 s, above the page's 3 s, so every new agent's page said "reconnecting…" until its first prompt: the retry is 2 s now. =test/keys-clippy.ts= passes (6 checks).
+- Result: The box's view runs the conversation page with ~?box~, its mode line as the bar. The frame keeps the layout's active window, and ~boxActive~ says when the box has the keys. A new agent's live stream ended with a retry of 5 s, above the page's 3 s, so every new agent's page said "reconnecting…" until its first prompt: the retry is 2 s now. The box is a window outside =.windows=, the layout's element, which the checks and the frame read as the layout's windows (6c00097). =test/keys-clippy.ts=, =keys-windows.ts=, =keys-buffers.ts=, =keys-shared.ts=, and =keys-conversation.ts= pass.
 - [X] The floating window ~clippy~ in =frame.ts=: open, minimized, and gone. Its state per tab in =sessionStorage=, its place and size per browser in =localStorage=, and its view in the reload snapshot.
 - [X] The compact view of the conversation page: its mode line as the bar, with minimize and close. No header line, key hints, back arrow, or folder. Tool calls start folded.
 - [X] Move by the bar, resize by the left and top edges, within the limits.
 - [X] Keys and focus: the box as the active window, the way back to the layout, window commands on the layout, links into the layout's window, the address bar and the history unchanged.
 - [X] The commands ~clippy~, ~clippy-close~, and ~clippy-promote~, in =keys.ts= and =config.yaml=, and the start of a new Clippy.
 - [X] The pill with Clippy's state, which a drag moves, and the phone's full screen.
-- [ ] =test/keys-clippy.ts= in ~just keys~: open, minimize, close, promote, move the box and the pill, resize, a reload, a send, the model menu, and a question. =test/keys-widths.ts= with the box open.
+- [X] =test/keys-clippy.ts= in ~just keys~: open, minimize, close, promote, move the box and the pill, resize, a reload, a send, the model menu, and a question. =test/keys-widths.ts= with the box open.
 
-** TODO 3: The view block [0/4]
+** DONE 3: The view block [4/4]
 - Needs: 2
-- Who:
-- Result:
-- [ ] ~tabView()~ in =frame.ts=, with unit tests of its JSON.
-- [ ] The agent panel's option ~prefix~, which only the box passes.
-- [ ] The split in =read.ts='s ~PARSERS~, the entry's ~view~, and the prompt search without the block. Unit tests for Claude, Codex, and Pi lines.
-- [ ] The chip ~view~ in the box's prompt heads.
+- Who: meta agent ama-noble-lynx-as39n, 2026-11-25
+- Result: The block is one line of JSON between ~<ama-view>~ and ~</ama-view>~, and a prompt that starts with =/= or =$= goes without it, so its command still works. The tab's ID is the page's ID of =stream.ts= for now, which a reload changes; step 4 keeps it in =sessionStorage=. The prompt's chip is a =<details>= element. lessismore: an edit (=e=) of a prompt with a block fails, since the transcript's text holds the block.
+- [X] ~tabView()~ in =frame.ts=, checked through =test/keys-clippy.ts=, which reads the block at Clippy's runner.
+- [X] The agent panel's option ~prefix~, which only the box passes.
+- [X] The split in =read.ts='s ~PARSERS~, the entry's ~view~, and the prompt search without the block. Unit tests for Claude, Codex, and Pi lines.
+- [X] The chip ~view~ in the box's prompt heads.
 
 ** TODO 4: ~ama ui~ [0/4]
 - Needs: 3

@@ -11,13 +11,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type Entry, rewindRanges } from "./entries.ts";
+import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
 import {
   type Agent,
   follow,
   lineEntries,
   newestPage,
   olderPage,
+  parseLines,
   piContextWindow,
   promptsWith,
   summaryItems as readSummaryItems,
@@ -1622,4 +1623,22 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
   expect(
     await readTaskOutput(task("bjchmya29", join(home, "secret")), withTemp),
   ).toBe("\x1b[32mok\x1b[0m\nbuilt\n");
+});
+
+test("a prompt from Clippy's box comes without its view block, which the entry keeps", () => {
+  const view = '{"tab":"k3f9","windows":{"1":{"address":"/"}}}';
+  const line = (content: string) =>
+    JSON.stringify({ type: "user", message: { role: "user", content } });
+  const [prompt] = parseLines(
+    line(`${viewPrefix(view)}Which agents work on PRs?`),
+    "claude",
+  );
+  expect(prompt).toMatchObject({
+    kind: "prompt",
+    text: "Which agents work on PRs?",
+    view,
+  });
+  // Text that only looks like a block, later in the prompt, stays.
+  const quoted = `See this:\n${viewPrefix(view)}`;
+  expect(parseLines(line(quoted), "claude")[0]).not.toHaveProperty("view");
 });

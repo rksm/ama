@@ -1191,6 +1191,26 @@
     min-width: 30px;
     justify-content: center;
   }
+  /* The view block of a prompt from Clippy's box, folded into a chip. */
+  #entries .prompt > details.view > summary {
+    width: fit-content;
+    list-style: none;
+    padding: 0 5px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    color: var(--dim);
+    font: 12px / 18px var(--mono);
+    cursor: pointer;
+  }
+  #entries .prompt > details.view > pre {
+    margin: 6px 0 2px;
+    padding: 8px 10px;
+    border-radius: 4px;
+    background: var(--code);
+    color: var(--dim);
+    font: 12px / 17px var(--mono);
+    white-space: pre-wrap;
+  }
 }
 
 @keyframes pulse {

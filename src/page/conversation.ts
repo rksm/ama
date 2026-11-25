@@ -34,6 +34,7 @@ import {
   type Image,
   imageFromUrl,
   rewindRanges,
+  viewPrefix,
 } from "../conversation/entries.ts";
 import type { Subagent } from "../conversation/subagents.ts";
 import type { BackgroundTask, Tasks } from "../conversation/tasks.ts";
@@ -107,6 +108,7 @@ import {
   killBufferOf,
   remount,
   setAddress,
+  tabView,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
@@ -2203,6 +2205,32 @@ export function openConversation(
       });
     }
 
+    /**
+     * The view block that went before a prompt of Clippy's box, folded into
+     * a line that names its windows, as indented JSON (CLIPPY.org).
+     */
+    function viewDetails(view: string | undefined): HTMLElement[] {
+      if (view === undefined) return [];
+      let text = view;
+      let windows: number | undefined;
+      try {
+        const parsed = JSON.parse(view);
+        text = JSON.stringify(parsed, null, 1);
+        windows = Object.keys(parsed.windows ?? {}).length;
+      } catch {
+        // Not JSON: it shows as it came.
+      }
+      const node = el("details", "view");
+      const label =
+        windows === undefined
+          ? "view"
+          : `view · ${windows} window${windows === 1 ? "" : "s"}`;
+      const summary = el("summary", "", label);
+      summary.title = "What the prompt told Clippy about the tab";
+      node.append(summary, el("pre", "", text));
+      return [node];
+    }
+
     function entryNode(entry: EntryBlock["entry"]): HTMLElement {
       const key = keyOf(entry);
       switch (entry.kind) {
@@ -2219,6 +2247,7 @@ export function openConversation(
             : [];
           node.append(
             head("you", entry.time, ...absorbed, rewindButton(entry.at)),
+            ...viewDetails(entry.view),
             html("markdown", markdown.prompt(entry.text)),
             ...images(entry.images),
             ...imageLineButton(entry),
@@ -2639,7 +2668,10 @@ export function openConversation(
       completion: savedCompletion,
       entries: loaded,
       recommendButton: true,
-      ...(boxed && { placeholder: "Ask Clippy. It sees your windows." }),
+      ...(boxed && {
+        placeholder: "Ask Clippy. It sees your windows.",
+        prefix: () => viewPrefix(JSON.stringify(tabView())),
+      }),
       side: true,
       forkSide: () => forkAgent(),
       resume: (machine, pane, program) =>

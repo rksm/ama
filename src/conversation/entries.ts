@@ -9,6 +9,30 @@
 //
 // The page imports this file, so it uses no Bun or DOM APIs.
 
+/**
+ * Clippy's box puts a view block before each prompt: the tab's view as
+ * JSON between delimiters, then a blank line (CLIPPY.org, "The view
+ * block"). viewPrefix makes it, and withoutView takes it off a prompt's
+ * text again, so the conversation page, the summaries, the sent marks, and
+ * the prompt search see the text that Robert typed.
+ */
+export const viewPrefix = (view: string) =>
+  `<ama-view>\n${view}\n</ama-view>\n\n`;
+const VIEW_BLOCK = /^<ama-view>\n([\s\S]*?)\n<\/ama-view>\n\n/;
+
+/** The items with each prompt's view block split off its text into `view`. */
+export function withoutView(items: Item[]): Item[] {
+  return items.map((item) => {
+    const block = item.kind === "prompt" && VIEW_BLOCK.exec(item.text);
+    if (!block || item.kind !== "prompt") return item;
+    return {
+      ...item,
+      text: item.text.slice(block[0].length),
+      view: block[1] ?? "",
+    };
+  });
+}
+
 /** What a parser makes of one transcript line, in the order of the line. */
 export type Item = { time: string | null } & (
   | {
@@ -23,6 +47,8 @@ export type Item = { time: string | null } & (
        * Claude's line uuid, Codex's turn ID, or Pi's entry ID.
        */
       id?: string;
+      /** The view block that Clippy's box put before the text (withoutView). */
+      view?: string;
     }
   /** Markdown. `final` is false for a progress note, such as Codex's commentary. */
   | {

@@ -141,6 +141,34 @@ test("Clippy does not run at first, and C-c c starts it in the open box, which h
   ).toEqual(["clippy", "clippy-close"]);
 });
 
+test("a prompt from the box goes with the tab's view before it, and a command without", async () => {
+  const id = clippyId() ?? "";
+  await type("hello");
+  await press("RET");
+  await waitFor(
+    async () => (await session.log(id)).includes("hello"),
+    "the prompt at Clippy's runner",
+  );
+  // The fake harness logs each line of a prompt after a time and "fake: ".
+  const log = (await session.log(id)).replace(/^\S+ fake: /gm, "");
+  const view = JSON.parse(
+    /<ama-view>\n(.*)\n<\/ama-view>\n\nhello/.exec(log)?.[1] ?? "null",
+  );
+  expect(view).toMatchObject({
+    layout: { window: "1" },
+    active: "1",
+    windows: { "1": { page: "overview" } },
+  });
+  expect(typeof view.tab).toBe("string");
+  await type("/compact");
+  await press("RET");
+  await waitFor(
+    async () => (await session.log(id)).includes("/compact"),
+    "the command at Clippy's runner",
+  );
+  expect(await session.log(id)).not.toContain("</ama-view>\n\n/compact");
+});
+
 test("C-c c in the box minimizes it to the pill, a drag moves the pill, and a click opens the box", async () => {
   await press("C-c c");
   await waitFor(

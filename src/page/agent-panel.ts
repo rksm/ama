@@ -1164,6 +1164,12 @@ export function createAgentPanel(options: {
   /** The empty prompt box's text, by default "Prompt for this agent." */
   placeholder?: string;
   /**
+   * Text that goes before each prompt that the panel sends, but not before
+   * a command or a skill, which must start the prompt. Clippy's box sends
+   * the tab's view block this way (CLIPPY.org).
+   */
+  prefix?: () => string;
+  /**
    * Asks side questions: /btw in the prompt box, and the side chat's box
    * above it, whose open chat the box asks (side.ts).
    */
@@ -2274,7 +2280,15 @@ export function createAgentPanel(options: {
     options.onPrompt?.(mark, reached.promise);
     const { error, queued } = await postJson<{
       queued?: { id: string; rev: number };
-    }>(agentUrl(machine, pane, "prompt"), { ...prompt, id, at, mode }).then(
+    }>(agentUrl(machine, pane, "prompt"), {
+      ...prompt,
+      text:
+        (/^\s*[/$]/.test(prompt.text) ? "" : (options.prefix?.() ?? "")) +
+        prompt.text,
+      id,
+      at,
+      mode,
+    }).then(
       ({ queued }) => {
         retries.delete(key);
         return { error: undefined, queued };
