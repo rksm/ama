@@ -405,7 +405,7 @@ test("C-x 4 b shows the pick in the other window and goes there, and C-o shows a
   const row = await selectedIn("1");
   expect(row.length).toBe(1);
   await press("C-o");
-  await until(`document.querySelectorAll(".window").length === 2`);
+  await until(`document.querySelectorAll(".windows > .window").length === 2`);
   expect(await activeWindow()).toBe("1");
   expect(await selectedIn("1")).toEqual(row);
   expect(await js<string>("location.pathname")).toBe("/");

@@ -258,11 +258,12 @@ function windowElement(id: string): HTMLElement {
 
 /**
  * The ID of the window that holds `element`, such as a buffer's root, or
- * undefined for a buffer that went. A window that closed left the frame, and
- * a new window can take its ID.
+ * undefined for a buffer that went. A window that closed left the document,
+ * and a new window can take its ID. The box is a window outside the frame's
+ * element (clippy.ts).
  */
 const windowOf = (element: Element): string | undefined =>
-  frame.contains(element)
+  element.isConnected
     ? element.closest<HTMLElement>(".window[data-window]")?.dataset.window
     : undefined;
 
@@ -343,7 +344,7 @@ function render(
     ":scope > .window",
   )) {
     const id = element.dataset.window ?? "";
-    if (id === BOX || all.some((window) => window.id === id)) continue;
+    if (all.some((window) => window.id === id)) continue;
     unmount(id);
     element.remove();
   }
@@ -357,8 +358,8 @@ function render(
     style.setProperty("--height", percent(box.height));
     classList.toggle("active", box.id === active && !boxActive);
   }
-  frame
-    .querySelector(`:scope > .window[data-window="${BOX}"]`)
+  document
+    .querySelector(`.window[data-window="${BOX}"]`)
     ?.classList.toggle("active", boxActive);
   // A view starts once its window has its size.
   for (const { id, address } of all) {
@@ -981,7 +982,6 @@ queueMicrotask(() => {
   };
   render(boxSaved);
   startClippy({
-    windows: frame,
     showInBox,
     enterBox: () => enter(BOX, "prompt"),
     leaveBox: () => {

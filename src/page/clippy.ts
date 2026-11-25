@@ -33,8 +33,6 @@ export const BOX = "clippy";
 
 /** What the frame does for the box. */
 interface FrameHooks {
-  /** The element that holds the windows, where the box goes. */
-  windows: HTMLElement;
   /** Shows the buffer of `address` in `holder`, as the box's view, or with null ends that view. */
   showInBox(holder: HTMLElement, address: string | null): void;
   /** Gives the box the keys, with the focus in its prompt box. */
@@ -305,7 +303,8 @@ export function startClippy(frameHooks: FrameHooks): void {
     handle.className = `box-edge ${edge}`;
     box.append(handle);
   }
-  frameHooks.windows.append(box);
+  // Outside the frame's element, which holds only the layout's windows.
+  document.body.append(box);
 
   pill = document.createElement("button");
   pill.type = "button";
