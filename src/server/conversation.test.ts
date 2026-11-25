@@ -310,7 +310,7 @@ test("the stream for an agent that the server does not list says it is gone and 
   const res = await get("local/w9:p9/live");
   expect(res.headers.get("content-type")).toBe("text/event-stream");
   expect(await res.text()).toBe(
-    `retry: 5000\ndata: ${JSON.stringify(gone("storm"))}\n\n`,
+    `retry: 2000\ndata: ${JSON.stringify(gone("storm"))}\n\n`,
   );
   // A machine that the server does not list keeps the name from the URL.
   const next = events(await get("nowhere/w1:p1/live"));
@@ -320,7 +320,7 @@ test("the stream for an agent that the server does not list says it is gone and 
 
 test("before a machine's first snapshot, or while it is offline, a missing agent's stream only asks the browser to try again", async () => {
   const { get, store } = setup();
-  expect(await (await get("agent-1/w1:p1/live")).text()).toBe("retry: 5000\n");
+  expect(await (await get("agent-1/w1:p1/live")).text()).toBe("retry: 2000\n");
 
   store.applySnapshot("d8f90e", snapshot([agent("w1:p1", "s1")]));
   store.setStatus("d8f90e", "online");
@@ -332,7 +332,7 @@ test("before a machine's first snapshot, or while it is offline, a missing agent
   });
 
   store.setStatus("d8f90e", "offline", "ssh: no route");
-  expect(await (await get("d8f90e/w9:p9/live")).text()).toBe("retry: 5000\n");
+  expect(await (await get("d8f90e/w9:p9/live")).text()).toBe("retry: 2000\n");
 });
 
 test("a missing transcript sends an empty page and ends the stream, and a reconnect reads again", async () => {
@@ -727,7 +727,7 @@ test("when its follower's cursor can never work again, the stream clears the eve
   });
   // Such as after a sync replaced the file under the same session.
   followers[0]?.end({ reason: "byte 150 does not start a line", fresh: true });
-  expect(await res.text()).toEndWith("\n\nid: -\nretry: 5000\n\n");
+  expect(await res.text()).toEndWith("\n\nid: -\nretry: 2000\n\n");
 
   // Without an ID, the reconnect gets a fresh page.
   const next = events(await get("storm/w1:p1/live"));

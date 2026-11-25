@@ -706,3 +706,53 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
     "the meta agent meta 2",
   );
 }, 60_000);
+
+test("the dashboard starts one Clippy, which the view leaves out until a promote", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  await Bun.write(
+    CONFIG_FILE,
+    `clippy-profile: pi\nprofiles:\n  pi: ${fakeConfigProfile()}\n`,
+  );
+  await waitFor(
+    () => dashboard?.store.getConfig().clippyProfile === "pi",
+    "the config with Clippy's profile",
+  );
+  const post = (path: string) =>
+    fetch(new URL(path, base), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: "{}",
+    });
+  type Started = { agentId: string; conversation: string | null };
+  const listed = async () =>
+    (
+      (await (await fetch(new URL("api/agents", base))).json()) as AgentsJson
+    ).groups
+      .flatMap((g) => g.agents)
+      .map((a) => a.agentId);
+
+  // Two starts at once start one Clippy, and so does a start while it runs.
+  const [a, b] = await Promise.all([post("api/clippy"), post("api/clippy")]);
+  expect([a.status, b.status]).toEqual([200, 200]);
+  const first = (await a.json()) as Started;
+  expect(((await b.json()) as Started).agentId).toBe(first.agentId);
+  expect(first.conversation).toBe(`/agents/${MACHINE}/${first.agentId}`);
+  expect(((await (await post("api/clippy")).json()) as Started).agentId).toBe(
+    first.agentId,
+  );
+  const folder = join(STATE_DIR, "clippy");
+  expect(readFileSync(join(folder, "AGENTS.md"), "utf8")).toContain("# Clippy");
+  expect(readFileSync(join(folder, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+  await waitFor(() => seen.agents.has(first.agentId), "Clippy in the state");
+  expect(seen.agents.get(first.agentId)?.record.cwd).toBe(folder);
+  expect(await listed()).not.toContain(first.agentId);
+
+  // A promote makes Clippy an ordinary agent, and the next start a new Clippy.
+  expect((await post("api/clippy/promote")).status).toBe(200);
+  expect(await listed()).toContain(first.agentId);
+  expect((await post("api/clippy/promote")).status).toBe(409);
+  const next = (await (await post("api/clippy")).json()) as Started;
+  expect(next.agentId).not.toBe(first.agentId);
+  expect(await listed()).not.toContain(next.agentId);
+}, 60_000);

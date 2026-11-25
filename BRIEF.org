@@ -112,6 +112,7 @@ Robert made the decisions on the runners on 2026-11-18, in a question round. Bef
 | Meta folder | Each meta agent works in a git worktree of its own. |
 | NixOS | Later on 2026-11-19: a meta agent may merge into ~main~ and run a NixOS switch on storm from it, both by itself. The commit that the switch makes in =/etc/nixos= needs no push. |
 | No live way | When a change cannot go live into a running agent, the agent keeps its old code and shows "needs Restart". Robert decides. Nothing restarts an agent by itself. |
+| Artifacts | 2026-11-25: an artifact's page may load from remote URLs, such as a CDN's ([[*Artifacts]]). |
 | Live machines | storm first. The design covers other machines, and they keep the deploy of the Nix package until phase L6 (=docs/live/steps.org=). |
 
 Robert confirmed these defaults, which follow from the decisions on the runners:
@@ -178,6 +179,7 @@ Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.o
 - F36 :: A send that the page tries again after a broken connection or a server restart never sends twice.
 - F37 :: The prompt box completes the commands and skills that work without the harness's terminal.
 - F38 :: A command or a skill in a prompt works: each adapter turns it into what its harness's protocol takes.
+- F39 :: Ask a side question about an agent's conversation, also during a turn. Its answer stays out of the conversation. A side chat takes follow-ups, can be set aside and opened again, and can become a fork whose first prompt holds it.
 
 ** Requests
 
@@ -222,6 +224,7 @@ Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.o
 - F81 :: The same commands reach another machine with ~--machine~.
 - F82 :: The skill ~spawn~ and the overview and cleanup skills work on these commands.
 - F83 :: Every agent has the skill ~spawn~, in any harness, without a change to Robert's own skills. It says how the agent starts another agent with a model and an effort, gives it a task, and reads its reply. A start by an agent that names no profile gives a worker that runs as the agent does: with the profile and the permission mode of its record, and with its model and effort. A named model comes with that model's own effort. ~ama skill spawn~ prints the skill's text, so that a skill ~spawn~ among Robert's own can pass on to it.
+- F84 :: An agent shows an HTML page, with its own scripts and styles, or a picture inside its conversation with ~ama show~. The page needs no other local file, shows again each time the conversation shows, also for a closed agent, and runs in a sandbox apart from the dashboard. Every agent has the skill ~show~, which says how. See [[*Artifacts]].
 
 ** Operation
 
@@ -742,6 +745,7 @@ One JSON line per connection, and one JSON line back, as Herdr's socket does tod
 | ~read~, ~unread~ | Moves the read mark. ~read~ names a turn count and never moves the mark back. |
 | ~switch~ | Continues another conversation in this agent. Resume and Edit use it. |
 | ~rewind~ | Goes back to a prompt, with or without the files. |
+| ~side~ | Asks a side question, with the earlier questions and answers of its side chat, and answers with the harness's answer. |
 | ~close~ | Ends the harness and closes the agent. The queue stays in the record. |
 
 Rules for all of them:
@@ -753,10 +757,11 @@ Rules for all of them:
 - The runner waits at most 10 s for a harness to interrupt or to stop. After that it closes the agent anyway.
 - A prompt's images are absolute paths of image files on the machine, and the runner refuses others when the request comes. A harness that lives can still refuse a prompt, such as for an image type. Then the agent stays idle. A prompt that the request sent at once leaves the queue and answers ~not_sent~ with the reason. A queued prompt that a turn's end sent stays in the queue as held, with a note.
 - A rewind writes its answer after the harness has rewound. If the runner dies in between, a repeat rewinds again to the same prompt, which changes nothing.
+- ~side~ changes nothing, so it needs no ID, runs also during a turn and while a request waits, keeps no answer, and runs again on a repeat. It answers once the harness answered, within 10 minutes.
 
 ** The harness adapters
 
-An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, or as a fork), prompt, steer, interrupt, answer, set, rewind, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, the text of the reply that the harness writes, a turn's end, the context, and the exit with its code or signal. The three harnesses and the fake harness of the tests share this one interface.
+An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, or as a fork), prompt, steer, interrupt, answer, set, rewind, side, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, the text of the reply that the harness writes, a turn's end, the context, and the exit with its code or signal. The three harnesses and the fake harness of the tests share this one interface.
 
 A switch stops the harness process and starts a new one on the other conversation, for every harness. So no adapter needs a call of its own for it.
 
@@ -769,6 +774,8 @@ An adapter turns each thing that its harness asks into a ~PendingQuestion~, so t
 - Anything else gets declined, with a note in the record.
 
 An adapter also turns a command or a skill at the start of a prompt into what its protocol takes.
+
+A side question goes to the harness's own copy of the conversation, which the harness drops after its answer: the conversation, its transcript, and a running turn stay as they are, and the side question changes no files. The page sends the side chat's earlier questions and answers with each question, so nothing runs between them (docs/side-questions/experiments.org).
 
 An adapter reports the reply's text only for a message of the agent's own whose start it saw, under the harness's ID of that message, which the transcript line names too. So a logic that attaches in the middle of a message shows nothing of it.
 
@@ -791,6 +798,7 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 - A rewind to the first prompt starts a new conversation, since the first prompt has no parent to resume at.
 - "Deny with a reason" is a deny with ~interrupt~ and then the reason as the next prompt. A deny's message is not used for it, since Claude ignores an instruction there.
 - A command goes in as the prompt's text. The SDK runs the commands that work without the terminal.
+- A side question is Claude's own =/btw=: the SDK's ~askSideQuestion~, which its typings do not name, with the side chat's history. Claude answers in one model call without tools, from the conversation up to its last finished message, and writes nothing into the transcript. An answer that Claude marks ~synthetic~ is an error.
 - ~includePartialMessages~ makes Claude send the reply's text as ~stream_event~ messages: a ~message_start~ names the message's ID, and each ~text_delta~ adds to it. The option is the flag ~--include-partial-messages~ on Claude's command line, so a Claude that an older logic started streams nothing until its next start. A new logic does not count the flag when it compares how Claude would start, so such an agent shows no "needs Restart".
 
 *** The Codex adapter
@@ -804,6 +812,7 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 - The permission mode maps to ~approvalPolicy~ and ~sandbox~. Plan mode is ~collaborationMode~ on ~turn/start~.
 - A steer that finds no running turn starts a turn.
 - A rewind calls ~thread/revert~, and refuses a thread from before Codex 0.147 with a note. A fork calls ~thread/fork~.
+- A side question forks the thread with ~ephemeral: true~, as Codex's own side chats do, so the fork writes no rollout, with Codex's boundary as its developer instructions. Its turn runs with ~approvalPolicy: never~ and a read-only sandbox, and its prompt holds the side chat's history. Its last agent message is the answer. The adapter drops the fork's events and declines its requests without a note, and unsubscribes it after the answer, so Codex unloads it.
 - A skill goes in as a ~skill~ item, and =/compact= as ~thread/compact/start~, which does not count as a turn of the agent. The adapter's table names each command that it takes.
 
 *** The Pi adapter
@@ -815,7 +824,7 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 - ~prompt~ with ~steer~ steers. An interrupt calls ~clear_queue~ and then ~abort~. ~set_model~ and ~set_thinking_level~ change the settings. ~get_session_stats~ gives the context.
 - ~message_update~ with a ~text_delta~ gives the reply's text. Its ID is the ~timestamp~ that ~message_start~ names, which the session file keeps.
 - Pi has no permission modes, so its agents have none.
-- The package brings a small Pi extension of its own, which the runner loads with ~-e~. Its command rewinds with ~navigateTree~ and a label, in the same session file.
+- The package brings a small Pi extension of its own, which the runner loads with ~-e~. Its command ~/ama-rewind~ rewinds with ~navigateTree~ and a label, in the same session file. Its command ~/ama-side~ answers a side question: it sends the active branch's messages, the side chat's history, and the question to the model without tools, and adds no entry to the session. Its answer comes back as a notification, which an extension command can send also during a turn. A Pi that started before the command has none (~get_commands~), and the adapter refuses its side questions, since Pi would send the command's text to the model as a prompt.
 - A fork starts Pi with ~--fork <path>~, which writes the whole session into a new file. The RPC ~fork~ needs an entry and drops that prompt.
 - A model in a Pi agent's record is ~<provider>/<ID>~.
 
@@ -834,9 +843,11 @@ A stand-in program for the tests. It speaks a few JSON lines: it takes a prompt,
 | ~ama agent call <id>~ | Sends one request from stdin to the runner and prints the answer. |
 | ~ama agent stream <id>~ | Prints the lines of the runner's ~stream~, until its input closes or the agent closes. After a reload of the logic, it connects again. |
 | ~ama agent prompt~, ~stop~, ~answer~, ~close~ | Short forms of ~call~ for people and skills. |
+| ~ama agent side <id>~ | Asks a side question, from its arguments or stdin, and prints the answer. ~--history FILE~ passes the earlier questions and answers as JSON. |
 | ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue and no task in the background, for a second, waits on a request, or closes. |
 | ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. |
 | ~ama agent log <id>~ | Prints the end of the runner's log. |
+| ~ama agent artifact <id> <artifact>~ | Prints the page of an artifact that the agent showed with ~ama show~ ([[*Artifacts]]). |
 | ~ama agent resume <id>~ | Starts a runner for a closed agent. It kills an old unit of that name that still stops its leftover processes. |
 | ~ama agent restart <id>~ | Stops the unit and resumes the agent with the current code. It does not ask the old runner, so it also works on a runner that hangs. |
 | ~ama agent closed~ | Lists closed agents, newest first, from a time on. |
@@ -1121,6 +1132,8 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~conversation.prompt-max-height~ | a whole number of percent, from 1 to 100 | ~50~ | The tallest the agent panel's prompt box grows before it scrolls, in percent of the window's height, on the conversation page and on the overview (see [[*Agent actions]]). |
 | ~conversation.block-viewer~ | ~desktop~ or a command line | ~desktop~ | What opens a conversation block's text for =C-g=, as a read-only file, as ~file-opener~ opens a file (see [[*Keyboard]]). |
 | ~conversation.focus-prompt~ | ~true~ or ~false~ | ~true~ | Whether the prompt box, or the question form while the agent is blocked, takes the focus when a conversation opens. With ~false~, the conversation's blocks have the keys, as after =ESC=, and =RET= goes to the box, or =s-n= with ~windmove-prompts~ (see [[*Keyboard]]). The page of an agent that Robert just started takes the focus in the box either way. |
+| ~conversation.show-tools~ | ~true~ or ~false~ | ~true~ | Whether a conversation opens with its tool calls and their runs shown. =t t= shows or hides them on the page (see [[*Keyboard]]). |
+| ~conversation.show-thinking~ | ~true~ or ~false~ | ~true~ | Whether a conversation opens with its thinking shown. =t T= shows or hides it on the page (see [[*Keyboard]]). |
 | ~summaries.provider~ | ~codex~ or ~none~ | ~codex~ | Who writes the AI summaries. ~none~ turns them off: the server answers a refresh with 409, and jobs that still wait make no call. |
 | ~summaries.model~ | a model name | ~gpt-6-luna~ | The model, by the provider's name for it. |
 | ~summaries.effort~ | ~none~, ~low~, ~medium~, or ~high~ | ~low~ | The reasoning effort. ~none~ means no thinking. |
@@ -1158,6 +1171,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~completion.copilot-command~ | a command as a list of words | ~[copilot-language-server, --stdio]~ | GitHub's Copilot language server, for ~completion.copilot-model~ ~github~, which the server runs on its own machine and finds on its PATH. |
 | ~completion.copilot-prompt~ | text | a title and a line that call the document the writer's instructions for his coding agent | The text that leads the document that Copilot completes (see [[*Agent actions]]). It says what kind of document follows, and is no instruction to the model. |
 | ~default-agent~ | the name of a profile | ~claude~ | The profile that =RET= starts in a text field of the Start dialog. Its button comes first there (see [[*Starting agents]]). |
+| ~clippy-profile~ | the name of a profile | ~claude~ | The profile that Clippy starts with: the one agent that answers about the app and acts in it, from a box over the windows (=CLIPPY.org=). |
 | ~profiles.<name>~ | ~{harness, command, args, env, permission-mode}~ | one profile per harness, ~claude~, ~codex~, and ~pi~, each with the mode that asks nothing | The setups that new agents start with: the harness (~claude~, ~codex~, ~pi~, or ~fake~ for the tests), the program, its arguments, its environment variables, and the permission mode of a new agent, or ~null~ for the program's own. [[*Profiles and the environment]] is the design. |
 | ~machines~ | a list of ~{label, ssh, session}~ | ~[]~ | The machines that run agents besides this one: a label, an SSH target, and the session that the dashboard follows there. The server reads this list only at its start. |
 | ~resume-after-restart~ | ~true~ or ~false~ | ~false~ | Whether the dashboard resumes the agents that a reboot closed, by itself and once per boot. Without it, the palette's "Resume all that the restart closed" does that ([[*Closed agents, Resume, Restart, and a reboot]]). |
@@ -1172,7 +1186,7 @@ A missing key in the summaries, reply, auto-summaries, or completion section kee
 
 The keys section names each command by its name in the page's binding table in =src/page/keys.ts=, and =config.yaml= lists every command with its default keys. Its =general= section binds a command on each page that has it, and in the palette, and ignores it elsewhere. A page's own section overrides it there. The repo's =config.yaml= lists there each command that more than one page has with the same keys. A command that neither section names keeps its default keys. The shared commands help, palette, and cancel, the window commands, such as =split-window-right=, and the overview's prefix-argument, take keys like the others.
 
-The server refuses an unknown section or command, a key that no keydown gets as its name, and, per page, a sequence bound twice in one place (the list, the panel, or everywhere), or one that starts another where both apply. A key of the list or the panel may also be a key for everywhere, such as =back: [q, ESC]= on the conversation page beside =cancel: [C-g, ESC]=: there the list's or the panel's command wins. It also refuses more than one key for help, cancel, or prefix-argument, a cancel key after the first key of a sequence, and, in a section that applies in text fields, a first key that types a character: =SPC= or a printable key without =C-=, =M-=, or =s-=. A named key such as =RET=, =PgDn=, or =ESC= types none. YAML reads some keys as other values, so the file quotes them, such as ~"?"~ and ~"1"~. The palette's section applies on every page. The palette keeps no pending keys, so each of its commands takes single keys, and its field has the focus, so none may type a character. The =y= and =n= of the Close and Rewind dialogs stay fixed.
+The server refuses an unknown section or command, a key that no keydown gets as its name, and, per page, a sequence bound twice in one place (the list, the panel, or everywhere), or one that starts another where both apply. A key of the list or the panel may also be a key for everywhere, such as =back: [q, ESC]= on the conversation page beside =cancel: [C-g, ESC]=: there the list's or the panel's command wins. It also refuses more than one key for help, cancel, or prefix-argument, a cancel key after the first key of a sequence, and, in a section that applies in text fields, a first key that types a character: =SPC= or a printable key without =C-=, =M-=, or =s-=. A named key such as =RET=, =PgDn=, or =ESC= types none. A command that the page's list has too may hold such a key, since in a text field it types and runs nothing: ~fork~ sits in the conversation page's list and panel, and in the prompt box only its =C-c f= runs it. YAML reads some keys as other values, so the file quotes them, such as ~"?"~ and ~"1"~. The palette's section applies on every page. The palette keeps no pending keys, so each of its commands takes single keys, and its field has the focus, so none may type a character. The =y= and =n= of the Close and Rewind dialogs stay fixed.
 
 ** Live state
 
@@ -1336,7 +1350,7 @@ In the list:
 | =R= | resume another conversation of a Claude or Codex agent, from a list in the palette |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
 | =C-c C-k= | stop the agent's turn in its agent panel, which opens |
-| =w= then =p=, =s=, or =d= | copy the agent's ID, the session ID, or the working directory |
+| =w= then =i=, =s=, or =d= | copy the agent's ID, the session ID, or the working directory |
 | =o= | open the summary's link or file, or the working directory (see [[*Files]]). With several, pick one in the palette |
 | =RET= | open the agent's conversation page |
 | =C-o= | show the agent's conversation in the other window, and keep the row selected |
@@ -1489,6 +1503,7 @@ The same palette lists, with the same keys:
 - the models of =m=
 - the labels of =l= and =t l=
 - the prompts of the prompt box's =M-r=
+- the open and closed conversations of the prompt box's =C-x i= (~insert-conversation~). Type words from a title or ID. =RET= inserts the selected conversation as ~Title (machine:agent-id)~ at the cursor, replacing selected text. Mark several with =C-SPC= and =RET= inserts them together. The picker reads the dashboard's records and leaves the conversations unread if they were unread.
 - the choices of ~move-agent~, ~move-workspace~, and ~permission-mode~
 
 Some lists have several actions, as in Emacs's Helm. The links and files of =o= have Open, Open in the browser, and Copy. The filter by label has actions too. In such a list, =RET= runs the first action. =TAB= (~show-actions~) lists the actions with the keys that run each from the entries, and =TAB= there goes back to the entries. =C-SPC= (~mark-entry~) marks the active entry, or takes its mark off, and goes to the next entry. =C-x h= (~mark-all-entries~) marks all the entries that the list shows. An action then runs on the marked entries, also on those that the typed words hide. Without marks, it runs on the active entry. While entries are marked, =C-g= and =ESC= take the marks off, and only then close the palette. =C-x= with text selected in the field still cuts it.
@@ -1509,7 +1524,7 @@ The other lists do not count, such as the label pickers and the models of =m=. T
 
 The palette shows the first 200 entries that match, and a line under them says how many more match. More words find those. On a touch screen, whose keyboard has no =M-x=, a round button at the top right of each page opens the palette. A phone shows it on no page, since each page has a Commands button of its own there. The button stays clear of the prompt box and the screen keyboard at the bottom. A desktop with a mouse does not show it.
 
-The echo area shows a waiting prefix and the keys that can follow it. For three seconds it also shows short replies, such as "Copied" or "No agent selected".
+The echo area shows a waiting prefix and the key sequences that can follow it, each to its end, such as =t 0= after =C-x=: one per line, in as many columns as fit in the window, with the keys right-aligned in a column of their own, the letters first, then the digits, the other keys, and the keys with a modifier. A long label ends in an ellipsis. For three seconds it also shows short replies, such as "Copied" or "No agent selected".
 
 *** The conversation page
 
@@ -1528,10 +1543,12 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =S-↓=, =S-↑= | scroll the conversation a few lines down or up, as the wheel does: the focus and the selection stay. Also in the panel and the other text fields |
 | =TAB= | fold or unfold the selected block |
 | =S-TAB= | Collapse all, or Expand all when all blocks are folded |
-| =w= then =w=, =b=, =p=, =s=, or =d= | copy the selected block's text, a part of it, the agent's ID, the session ID, or the working directory. A closed agent's page has no =w p= |
+| =w= then =w=, =b=, =i=, =s=, or =d= | copy the selected block's text, a part of it, the agent's ID, the session ID, or the working directory. A closed agent's page has no =w i= |
 | =C-g= | open the selected block's text read-only with ~conversation.block-viewer~, on the server's machine |
 | =t= then =s= | Show the summary on or off: the whole header line. Every conversation page keeps the choice |
 | =t= then =c= | Show context on or off |
+| =t= then =t= | Show tool calls on or off, with their runs |
+| =t= then =T= | Show thinking on or off |
 | =RET=, =s-n= | go to the prompt box, or to the question form while the agent is blocked; =s-n= only with ~windmove-prompts~ |
 | =q= | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
 | =s= | open the list of the agent's subagents, with the focus on its first row |
@@ -1560,7 +1577,7 @@ In the block editor, =C-c C-c= saves the edit, and =ESC=, =C-c k=, and =C-c C-k=
 
 =C-g= opens the same text read-only with =config.yaml='s ~conversation.block-viewer~ on the server's machine, as =o= opens a file with ~file-opener~ (see [[*Files]]). The server writes the text to a read-only ~.md~ file in =$XDG_RUNTIME_DIR/ama-blocks/= and runs the viewer on it. It answers after a second, or sooner with the viewer's error. A viewer such as ~emacsclient -n~ returns at once, so the server cannot tell when it is done with the file. It deletes the files older than a day at each open instead. The echo area names the file. In the list, =C-g= so takes the place of cancel, which has nothing to cancel there. It still ends a pending key sequence and closes the help, and in a text field it cancels as on the overview. The prompt box has the focus when the page loads, unless ~conversation.focus-prompt~ is ~false~, and there =C-g= opens the prompt in =$EDITOR=, so =ESC= comes first.
 
-The panel at the bottom has the keys of the overview's panel. =RET=, =C-RET=, =s-RET=, and =C-c C-c= send the prompt, and =M-RET= steers it into the running turn. =C-c C-k= stops the agent's turn, and =C-j= and =S-RET= start a new line. The Emacs keys edit text, =C-g= opens the prompt in =$EDITOR=, and =ESC= leaves the prompt box. With ~windmove-prompts~, =s-p= goes up to the conversation and keeps the prompt, and =s-n= in the conversation goes down to the prompt box again. =C-c C-r= inserts a recommended reply, and =M-r= searches the prompts sent before (see [[*Agent actions]]). =C-M-i=, =M-/=, and =TAB= complete words, and =TAB= expands snippets and moves through their fields, as on the overview. The question form has the keys it has on the overview. =PgDn= and =PgUp= scroll the conversation one screen, as the wheel does: the focus and the selection stay. =S-↓= and =S-↑= scroll it a few lines in the same way, in the list and in every text field, so they select no text there. When the panel first shows, the prompt box takes the focus, or the question form while the agent is blocked. So Robert can type at once, and he reaches the page's keys with =ESC=. With =config.yaml='s ~conversation.focus-prompt~ ~false~, the page's keys have it instead (see [[*Config file]]), except on the page of an agent that Robert just started: the overview opens it with the hash =#started=, which the page drops, since a new agent has nothing to read yet. A touch screen skips that, since its keyboard would cover half the page. A closed agent's page at =/closed/<id>= has no panel, so =RET= does nothing there. The palette lists the page's commands.
+The panel at the bottom has the keys of the overview's panel. =RET=, =C-RET=, =s-RET=, and =C-c C-c= send the prompt, and =M-RET= steers it into the running turn. =C-c C-k= stops the agent's turn, and =C-j= and =S-RET= start a new line. The Emacs keys edit text, =C-g= opens the prompt in =$EDITOR=, and =ESC= leaves the prompt box. With ~windmove-prompts~, =s-p= goes up to the conversation and keeps the prompt, and =s-n= in the conversation goes down to the prompt box again. =C-c C-r= inserts a recommended reply, and =M-r= searches the prompts sent before (see [[*Agent actions]]). =/btw= asks a side question, =C-c b= sets the side chat aside or opens it again, =C-c B= closes it, and =C-c f= forks with it while it is open, as =F= does outside the prompt box (see "Side question" in [[*Agent actions]]). =C-M-i=, =M-/=, and =TAB= complete words, and =TAB= expands snippets and moves through their fields, as on the overview. The question form has the keys it has on the overview. =PgDn= and =PgUp= scroll the conversation one screen, as the wheel does: the focus and the selection stay. =S-↓= and =S-↑= scroll it a few lines in the same way, in the list and in every text field, so they select no text there. When the panel first shows, the prompt box takes the focus, or the question form while the agent is blocked. So Robert can type at once, and he reaches the page's keys with =ESC=. With =config.yaml='s ~conversation.focus-prompt~ ~false~, the page's keys have it instead (see [[*Config file]]), except on the page of an agent that Robert just started: the overview opens it with the hash =#started=, which the page drops, since a new agent has nothing to read yet. A touch screen skips that, since its keyboard would cover half the page. A closed agent's page at =/closed/<id>= has no panel, so =RET= does nothing there. The palette lists the page's commands.
 
 In the open list of subagents, =↓= and =C-n= move the focus to the next row, and =↑= and =C-p= to the previous one. =RET= opens the focused subagent, and =ESC= closes the list.
 
@@ -1799,7 +1816,8 @@ Each action that changes an agent sends one request to the agent's runner. The m
 - Restart :: ~restart~ in the palette, and the Restart button of a row that offers it. The server stops the agent's runner, also one that hangs, and resumes the agent with the code that ~ama~ has now ([[*Closed agents, Resume, Restart, and a reboot]]). A Restart loses the agent's background tasks and MCP connections. A silence and an up-to-date summary carry over.
 - Restart all :: the overview's ~restart-all~ in the palette restarts at once every agent on an online machine whose row offers Restart. When some of them work on a turn, the palette first asks whether to restart those too, or only the others, since a Restart cuts the turn. The echo area counts the restarted agents, and the notice names each that failed.
 - Resume a conversation :: for a Claude Code or Codex agent, sending ~/resume~ alone from the prompt box, and =R= on the overview and on the conversation page. The palette lists the conversations that the program can resume in the agent's folder, newest first, in place of sending the command. ~/resume~ with more text, and ~/resume~ to another program, goes to the agent as typed. Each entry names the conversation by its title, or else by its first prompt, with its age, and "another agent runs it" when another open agent runs it. Below come its first prompt, when the title names it, and the start of its ID, so typed words find it by either. When Robert picks one, the server checks that the program lists the session, and sends the runner's ~switch~ to it. The runner refuses a switch while a turn runs or the queue holds a prompt, and a switch onto a conversation that another open agent holds fails with that agent's name. The echo area says "Resuming …" and then "Resumed …", and the conversation page shows the resumed conversation, as for any new session.
-- Fork :: the command ~fork~, on the key =F= and in the palette, on the overview and on a live agent's conversation page. It has no button. A fork is a second agent that starts from a copy of the agent's conversation, so both can go on from there. The Fork dialog names the workspace and asks for the new agent's name. Its field holds the agent's name with " fork", selected, so typing replaces it. An empty name gives the new agent its folder's name. =RET= or the Fork button forks, and =ESC= or =C-g= cancels. The server starts a new agent in the agent's workspace with the agent's profile, model, and effort, on a copy of its conversation (~forkRunner~ in =src/server/resume.ts=, [[*Agents][F20]]). The server types nothing into the forked agent, so an agent that works or waits on a request forks too, with what its program has saved of the conversation by then. Once the machine lists the new agent, the page opens its conversation page.
+- Side question :: on a live agent's conversation page, =/btw QUESTION= in the prompt box asks the agent a side question instead of sending a prompt, also during a turn (=src/page/side.ts=). The server sends the runner's ~side~ (~POST side~), and the agent's harness answers from a copy of the conversation and keeps nothing ([[*The harness adapters]]). The answer shows in a box above the prompt box, with the question, and its Markdown as a reply's. While the box is open, the prompt box asks follow-ups, which send the earlier questions and answers along, and its placeholder and its border say so. =/btw= alone opens the box. =C-c b= (~side-question~) and a click on the box's head set the side chat aside: the box folds into one line with the count of questions and the last question, and the prompt box sends prompts again. The same key, or a click on the line, opens it again, and =/btw= with a question adds to it. Once the agent ended turns since the last answer, the line says that the conversation went on, and the box counts the turns. The =✕= button and =C-c B= (~close-side-question~) end the side chat. Its "Keep as fork" button, and =F= or =C-c f= while the side chat is open with an answer, fork the agent with the side chat: the Fork dialog says so, and its field holds the agent's name with " side". The new agent starts with the side questions and their answers as its first prompt, which asks it to say where they leave things and to wait, and the side chat closes here once the fork took it. The page keeps one side chat per agent, for the browser tab, in ~sessionStorage~, so it lasts over a reload and in every window of the tab, and nothing runs while it is set aside. =ESC= keeps its meaning, so it ends no side chat. A question on its way shows as "answering…", and a failed one shows its error in the box. The overview has no side questions.
+- Fork :: the command ~fork~, on the keys =F= and =C-c f= and in the palette, on the overview and on a live agent's conversation page. It has no button. A fork is a second agent that starts from a copy of the agent's conversation, so both can go on from there. The Fork dialog names the workspace and asks for the new agent's name. Its field holds the agent's name with " fork", selected, so typing replaces it. An empty name gives the new agent its folder's name. =RET= or the Fork button forks, and =ESC= or =C-g= cancels. The server starts a new agent in the agent's workspace with the agent's profile, model, and effort, on a copy of its conversation (~forkRunner~ in =src/server/resume.ts=, [[*Agents][F20]]). The server types nothing into the forked agent, so an agent that works or waits on a request forks too, with what its program has saved of the conversation by then. Once the machine lists the new agent, the page opens its conversation page.
 - Close :: the entry Close of a row's =⋯= menu on the overview, the Close button of the conversation page, and =k=. Closing ends the agent's process and everything that it started, so each only opens a confirmation. The page first asks the server what to name (~GET close~). The confirmation names the agent by its work line, its program and name, its workspace, its ID, and its machine. Cancel has the focus, and Escape cancels. On Close, the server sends the runner's ~close~. A workspace stays when its last agent closes. On a live agent's conversation page, =k= opens the same confirmation for the page's agent. Once an agent that the page closed is gone, after a close or after a close-and-cleanup, each window that shows its page shows its previous page, or else the overview. The overview selects the header of the agent's workspace, unless the workspace has no other open agent, the filters hide it, or the overview does not group by workspace. The hash of the overview's URL, such as =#workspace=storm%3Aw1=, names the workspace, and the overview drops it after it reads it. Both pages take the dialog from =src/page/close-dialog.ts=. There is no CLI command of the dashboard for it: ~ama agent close~ closes an agent on its machine.
 - Close and clean up :: the command ~close-and-cleanup~, on the key =K= and in the palette, on the overview and on a live agent's conversation page. It has no button. It opens the Close dialog, titled "Clean up and close this agent?". On confirm, the server queues the prompt ~/cleanup~ for the agent and keeps a pending close (=src/server/cleanup.ts=). The cleanup skill passes the cleanup on to the agent's workers and closes them. Meanwhile the agent can wait at idle, so idle alone does not mean done.
   - Each end of a turn, when the agent's state turns idle from another state, starts a check: the server reads the agent's transcript excerpt and asks Codex with the summaries' settings whether the cleanup is ~CLEANUP_DONE~ or ~CLEANUP_IN_PROGRESS~. A turn that ends during a check starts another check after it.
@@ -1881,18 +1899,19 @@ Each agent has a page of its own at =/agents/<machine>/<agent ID>=, such as =/ag
 
 Content:
 - Prompts and replies, rendered as Markdown with code highlighting (markdown-it and highlight.js with 14 languages, which the question form's plan uses too). A prompt that Claude got during its turn, with a tool result, shows as absorbed. A prompt that waited until the turn ended shows without a mark. A double click on inline code selects all of it, not one word: code such as ~dorny/paths-filter~ holds characters that end a word.
-- Tool calls with their results, thinking, and diffs of file edits. Tool calls and thinking start collapsed. A run of tool calls between two replies folds into one block, such as "14 tool calls (Bash ×9, Read ×4, Edit)".
+- Tool calls with their results, thinking, and diffs of file edits. Tool calls and thinking start collapsed. A run of tool calls between two replies folds into one block, such as "14 tool calls (Bash ×9, Read ×4, Edit)". A "Show tool calls" switch hides the tool calls, runs too, and a "Show thinking" switch the thinking. Each load starts as =config.yaml='s ~conversation.show-tools~ and ~conversation.show-thinking~ say, by default with both shown.
 - A shell command that Robert ran in Claude Code after =!= shows as a call of the tool =!=, with its output as the result.
 - Dividers for compactions, interruptions, and new sessions. Pi branch summaries keep their text.
 - A rewind folds the entries it dropped into one closed, dimmed block, such as "Rewound · 3 prompts, 4 replies, 41 tool calls · not in the agent's context". The block selects, opens, and copies like a run of tool calls. The shared history walk handles nested rewinds and restores entries when Pi returns to an abandoned branch. Entries that load with older pages use the same walk.
 - Injected context, such as system reminders, hook output, and skill listings, hides behind a "Show context" switch. So does a built-in command that the agent's program runs itself, which never reaches the agent. It shows as typed.
 - Thinking only when the transcript holds its text. Claude stores most thinking as a signature only, and Codex encrypts its reasoning.
+- The pages and pictures that the agent showed with ~ama show~, each below its command, in a sandboxed frame ([[*Artifacts]]).
 - Images below 1 MB load with their page. Larger ones, and any transcript line above 1 MB, load on a click. Codex keeps a prompt's images in the line before the prompt's own. When the reader cut that line, the prompt shows a button such as "Load the image (3.6 MB)", which loads the prompt's line parsed with that one, and the cut line shows no block of its own.
 - Each line parses with the line before it, also across the windows of a page: the reader collects the windows and parses their lines oldest first. An older page also brings the newer page's first line again, parsed with the line before it. Only a follower's first line lacks it.
 - Prompts and replies show whole. Other text above 4,000 characters, such as a tool's output, shows its first and last 2,000, with a button that loads the whole entry.
 - A mode line at the top. Each segment is a button that opens or does what it names:
   - =◀=, the back link of =q=. Its tooltip names where it goes: "All agents", "Recently closed" on a closed agent's page, and "Parent agent" on a subagent's.
-  - The agent's workspace and its name in Ama Sans semibold, with its labels as =:a:b:=. Its menu lists the workspace, the agent's ID, the machine, the working directory, and the labels, and offers Labels (=l=), copies of the agent's ID, the session ID, and the folder (=w p=, =w s=, =w d=), and Refresh the summary (=g=). Its View part holds Show summary (=t s=) and Show context (=t c=), each with a check mark while on, and Expand all or Collapse all (=S-TAB=), the only place of these toggles besides their keys. A closed agent's and a subagent's menu have no refresh.
+  - The agent's workspace and its name in Ama Sans semibold, with its labels as =:a:b:=. Its menu lists the workspace, the agent's ID, the machine, the working directory, and the labels, and offers Labels (=l=), copies of the agent's ID, the session ID, and the folder (=w i=, =w s=, =w d=), and Refresh the summary (=g=). Its View part holds Show summary (=t s=) and Show context (=t c=), each with a check mark while on, and Expand all or Collapse all (=S-TAB=), the only place of these toggles besides their keys. A closed agent's and a subagent's menu have no refresh.
   - The merged status with a square in its color, then the agent's state and a pending close-and-cleanup, as on the overview, such as "Done idle". The state does not repeat Blocked and Working. Its menu is the overview's status menu: Needs you, In progress, Done, and Silence, with the note that a status set by hand lasts until the next summary and ends a silence, and Stop while the agent works. Mark unread is not in it, since the page marks its agent read at the next key or click. A closed agent shows "Closed" with when and why it closed, a gone agent "Gone", and a subagent "Subagent" with whether it finished. Those have no menu.
   - The model and effort that the record names, or "model". Its menu switches the model and then its effort (see [[*Agent actions]]). =m= lists the same choices in the palette, where typing filters them.
   - How full the context is: the word "context", a gauge, the percentage, and "122k of 200k", with the counts and the exact counts in the tooltip.
@@ -1932,6 +1951,7 @@ Guards, on top of [[*HTTP API]]'s:
 - The page renders Markdown with HTML off and allows only ~http~, ~https~, and ~mailto~ links. Another link, such as a link to a local file, shows its text with its address as the title. The page also takes two forms of link that Markdown does not: an Org link, as =[[file:~/a.org::*Heading][Text]]= or =[[target]]=, and a Markdown link whose address holds spaces, as =[Text](~/a.org::*A heading)=. Markdown images render as links, so a transcript cannot make the page load a remote URL. Everything else goes in as text.
 - Every page carries a Content Security Policy in a meta tag: scripts and connections from the page's own origin only, images and fonts from it or from ~data:~ URLs. The fonts come as ~data:~ URLs inside the page's own stylesheet, since Bun's bundler inlines assets that small.
 - Images show only as PNG, JPEG, GIF, or WebP data URLs in an ~<img>~.
+- An artifact's page runs in a frame with an origin of its own and a policy of its own, which lets it load its own data and ~https~ URLs only ([[*Artifacts]]).
 - Transcript routes send ~Cache-Control: no-store~.
 
 Subagents:
@@ -1947,6 +1967,37 @@ Subagents:
   - A Claude fork starts with its parent's ~Agent~ call, and a fork of a subagent also with that subagent's history. Its own part starts at its first prompt, the line whose text opens with ~<fork-boilerplate>~. Its meta file has ~isFork: true~.
 
 ~ama agent read~ prints an agent's newest replies from the transcript on its machine ([[*The machine commands]]).
+
+** Artifacts
+
+An agent shows an HTML page, with its own scripts and styles, or a picture inside its conversation ([[*Machine commands and skills][F84]]). Such a page is an artifact. T3 Code's HTML renders were the model: a page in a sandboxed frame of the thread, with its local images in it.
+
+The agent's side (=src/runner/artifacts.ts=):
+- ~ama show FILE [--title TITLE]~ takes an HTML file or a picture: PNG, JPEG, GIF, WebP, SVG, or AVIF. The agent runs it with its shell tool, so it works the same in every harness. It needs ~AMA_AGENT~, which the runner gives its agent, and fails without it.
+- It makes one page that needs no local file. Each local file that the HTML names goes into the page as a data URL: the value of a ~src~, a ~poster~, an ~href~ other than a link's, and a CSS ~url()~, also in a linked stylesheet, which counts from its own folder. A path counts from the HTML file's folder, or is absolute, or starts with =~/=. A picture becomes a page that holds only the picture. An ~https~ URL stays, and loads each time the page shows. A URL without a scheme, as =//cdn.example.com/a.js=, gets ~https~. An ~http~ URL and a path that names no file stay as they are, and the command warns about each.
+- It saves the page as =artifacts/<ID>.html= in the agent's folder on its machine. The ID is the start of the page's SHA-256, so the same page keeps its ID. A page may take 16 MB.
+- Its last line is the marker =ama-artifact: <agent ID>/<ID> <title>=. The title is ~--title~, else the page's own =<title>=, else the file's name.
+- Every agent has the skill ~show~ next to ~spawn~, in the same plugin folder (=src/runner/skills/show/SKILL.md=). ~ama skill show~ prints it.
+
+The conversation page:
+- The marker stays in the transcript, in the output of the command's tool call. A result whose output holds a marker line makes an artifact block below its call (=src/shared/artifacts.ts=, =src/page/blocks.ts=). The block ends a run of tool calls, as a reply does, and shows also while the tool calls hide. An output that other items repeat, as a Codex script's, counts once.
+- The block names the agent's harness and the time in the gutter, and shows the title and Open above the frame. Open shows the page in a tab of its own.
+- The frame takes the column's width and its page's height, up to 80% of its window's height, and then scrolls inside. A script that the server adds to the page posts its height, and an ESC that the page did not take. That ESC gives the keys back to the conversation, with the artifact's block selected. A click outside the frame does that too.
+- A page without colors of its own shows on a white page. A picture, and a page with =<meta name="color-scheme" content="light dark">=, show on the dashboard's background, and such a page follows its theme through ~prefers-color-scheme~.
+- The marker names the agent whose folder holds the page. So a fork, an edited copy, and a subagent show the artifacts of the conversation that they continue. A page shows as long as that folder is there: while the agent is open, and after it closed, until a Forget.
+
+The server and the sandbox (=src/server/artifacts.ts=):
+- ~GET /api/artifacts/<machine>/<agent>/<ID>~ reads the page with ~ama agent artifact~ on the agent's machine, here or over SSH. It adds the frame's script and =<base target="_blank">=. It checks both IDs first, since SSH joins a command's words for the remote shell.
+- The answer's Content Security Policy sandboxes the page, also when it opens in a tab of its own: ~sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads~, without ~allow-same-origin~. The frame's ~sandbox~ attribute says the same. So the page has an origin of its own. It cannot read the dashboard's pages or storage, nor its answers, which carry no CORS headers. Its requests carry the ~Origin~ =null=, which the checks of [[*HTTP API]] refuse for an action.
+- The rest of the policy allows inline scripts and styles, ~eval~, ~data:~ and ~blob:~ URLs, and ~https~ URLs, as Robert decided on 2026-11-25. So the page loads a library from a CDN, and fetches from a site that allows it with CORS. Plain ~http~ stays out, so the page reaches no service on =127.0.0.1=. An ~https~ request to the dashboard over the tailnet gets no answer that the page can read and changes nothing, as above. Unlike the conversation's own text, a transcript can thus make an artifact's page load a remote URL, but only inside the sandbox. A link opens in a new tab, outside the sandbox.
+- The page's scripts, forms, dialogs, and downloads work, but its forms send nowhere. ~localStorage~, cookies, and a module that imports another file do not work.
+- The browser may keep the answer for good, since the ID names the page's bytes.
+
+What works where, as checked on 2026-11-25:
+- Claude Code 2.1.331, Codex 0.171.0, and Pi 1.6.0 each found the skill ~show~ and ran ~ama show~ in a live run, in the mode that asks nothing, and the page's parser made an artifact block of each result. Claude Code ran the skill through its Skill tool, and Codex and Pi read the skill's file. In Codex's sandboxed modes, the sandbox may refuse the write into the agent's folder, and Codex then asks for an approval. No check ran that.
+- An agent on another machine saves the page there, and the dashboard reads it over SSH, as it reads a runner's log. That machine needs a package with ~ama show~ and ~ama agent artifact~, so agent-1 and the Macs need a deploy first. No check read an artifact over a real SSH connection yet.
+- A harness may read its skills only when it starts. So an agent that started before the skill came may get it only after a Restart, but it can run ~ama show~ when told to. On storm that works at once, since ~ama~ there runs the live code.
+- Grok runs no agent of ama, so it shows no artifacts.
 
 ** Recently closed agents
 
@@ -2011,6 +2062,7 @@ The state and the view:
 |--------+------+---------|
 | GET | ~/api/state~ | full state: targets, workspaces, agents, summaries, settings, and the code that the server runs ([[*The live commit, the snapshots, and the apply]]) |
 | GET | ~/api/agents~ | the page's view as JSON, for the filters in the query |
+| GET | ~/api/closed/references~ | the machine-qualified agent ID and title of each closed conversation in the dashboard's index, newest first |
 | GET | ~/api/events~ | Server-Sent Events with changes, and the frame's code, for the reload of a changed frame ([[*The pages across an apply]]) |
 | GET | ~/api/code~ | the stream of the code for a tab that still shows a page from before the frame, so that it reloads into the frame |
 | GET | ~/api/pages~ | the code that the server serves, and the open pages with their IDs, for ~ama live eval page/<id>~ |
@@ -2046,7 +2098,8 @@ An agent's actions, under ~/api/agents/<machine>/<agent>/~ (see [[*Agent actions
 | POST | ~resume~ | ~{session}~: switches the agent to a conversation of that list. Answers ~{session}~. 400 for a session that the list does not hold, 409 when the agent runs that session already |
 | POST | ~edit~ | ~{session, at, n, text}~: copies the agent's conversation with the text of the prompt or reply at byte offset ~at~, item ~n~, the entry's place on the page, replaced by ~text~, and switches the agent to the copy. Answers ~{session}~, the copy's ID. 409 when the agent runs another conversation than ~session~, when the line holds no such entry, or when the transcript keeps the text in another form |
 | POST | ~rewind~ | ~{at, files}~: takes the agent back to just before the prompt at byte offset ~at~, the offset of its entry on the page. ~files: true~ also restores the files that Claude edited since, for Claude only. A working agent stops first. Answers ~{text, prompts, files}~: the prompt's text from the transcript, the prompts that the stop took out of the queue, as the runner's ~interrupt~ answers them, and whether files were restored. 409 when the line at ~at~ holds no prompt that the harness can go back to. An error answer holds ~prompts~ |
-| POST | ~fork~ | ~{name}~: forks the agent into a new agent of its workspace. Answers ~{workspace, agentId, conversation}~, with the path of the new agent's conversation page once the machine lists it, or null when it does not within 10 s |
+| POST | ~side~ | ~{question, history}~: asks a side question, with the side chat's earlier questions and answers as ~[{question, response}]~. Answers ~{ok, answer}~ once the harness answered, which can take minutes. 400 for an empty question or a history of another shape |
+| POST | ~fork~ | ~{name, prompt?}~: forks the agent into a new agent of its workspace, and sends it ~prompt~ as its first prompt, under an ID of the request, so a fork sent twice sends it once. Answers ~{workspace, agentId, conversation}~, with the path of the new agent's conversation page once the machine lists it, or null when it does not within 10 s |
 | POST | ~reply~ | ~{draft}~: answers ~{text}~, a recommended reply for the agent, from its summary, its transcript excerpt, and the draft, written by the harness of =config.yaml='s reply section. 502 when the harness fails |
 | POST | ~status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something |
 | POST | ~labels~ | ~{add, remove}~, either or both, each a list of label names: changes the labels stored on the agent (see [[*Labels]]). Answers ~{labels}~, the labels then stored on it. 400 for a bad name |
@@ -2090,6 +2143,7 @@ The prompt box and the files:
 | POST | ~/api/files~ | ~{machine, cwd, paths}~: answers ~{files}~, the full paths of those paths that name a file on the machine, in their order, each once (see [[*Files]]). ~cwd~ is the agent's working directory, or null. It checks the first 500. ~{files: []}~ while ~open-files~ is off |
 | GET | ~/api/folders/<machine>~ | the machine's home folder and the folders under it, as ~{home, folders}~, each folder as =~/…/=, for the completion of the Start dialog's folder field (see [[*Starting agents]]). Up to 50,000 folders |
 | POST | ~/api/files/open~ | ~{machine, path}~: opens the file or the folder at the full path with ~file-opener~, for a command line another machine's as =/ssh:<SSH target>:<path>=. Answers ~{file}~, the path that the opener got. 404 when the machine has no such file or folder, 502 when the opener fails within a second, 409 while ~open-files~ is off, and for ~desktop~ for another machine's file or without an opener |
+| GET | ~/api/artifacts/<machine>/<agent>/<ID>~ | the page of an artifact that the agent showed with ~ama show~, with the frame's script, under a policy that sandboxes it and lets it load its own data and ~https~ URLs only (see [[*Artifacts]]). 400 for a bad agent or artifact ID, 404 for an unknown machine, and 502 with the reason as text when the machine has no such page or does not answer |
 | POST | ~/api/blocks/open~ | ~{text}~: writes a conversation block's text to a read-only ~.md~ file and opens it with ~conversation.block-viewer~. Answers ~{file}~, the file's path. 502 when the viewer fails within a second, 409 for ~desktop~ without an opener |
 | POST | ~/api/links/open~ | ~{url}~: opens the =http= or =https= URL with the desktop's default on the server's machine, =xdg-open= on Linux and =open= on macOS. Answers ~{url}~. 400 for another scheme, 502 when the opener fails within a second, 409 while ~open-links~ is ~browser~ |
 
@@ -2154,7 +2208,8 @@ These commands ask the running dashboard over HTTP for its view (=src/cli.ts=):
 The other commands need no dashboard:
 - ~ama agent~ and ~ama workspace~ start and drive agents on a machine ([[*The machine commands]]). ~ama agent --help~ prints their usage, and ~ama skill spawn~ shows how an agent starts and drives another.
 - ~ama live~ changes the code that the running app runs ([[*Design of the live changes]]).
-- ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, and ~live~, which tells a meta agent how it changes the running app.
+- ~ama show FILE [--title TITLE]~ shows an HTML page or a picture in the conversation of the agent that runs it ([[*Artifacts]]).
+- ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, and ~live~, which tells a meta agent how it changes the running app.
 - ~ama run~ is an agent's runner, which only its unit starts.
 
 ** User service

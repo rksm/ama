@@ -412,13 +412,15 @@
     font-weight: 600;
     color: var(--text);
   }
-  /* A prompt's and a reply's head stand in the gutter, next to the column, with its marks under them. */
+  /* A prompt's, a reply's, and an artifact's head stand in the gutter, next to the column, with its marks under them. */
   .prompt,
-  .reply {
+  .reply,
+  .artifact {
     position: relative;
   }
   .prompt > .head,
-  .reply > .head {
+  .reply > .head,
+  .artifact > .head {
     position: absolute;
     left: max(
       var(--gutter-start),
@@ -436,7 +438,7 @@
   .head .harness::before {
     content: var(--harness);
   }
-  :where(:scope.narrow) :is(.prompt, .reply) > .head {
+  :where(:scope.narrow) :is(.prompt, .reply, .artifact) > .head {
     position: static;
     width: auto;
   }
@@ -558,6 +560,41 @@
     text-align: center;
     color: var(--dim);
     font-size: 13px;
+  }
+
+  /*
+   * A page that the agent showed with ama show (artifactNode): its title and
+   * Open, and its frame, which takes its page's height, up to most of the
+   * window, and then scrolls inside.
+   */
+  .artifact {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .artifact-bar {
+    display: flex;
+    align-items: baseline;
+    gap: 1.5ch;
+    font-size: 14px;
+    line-height: 25px;
+  }
+  .artifact-bar .title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  /* An outline takes no room, so the frame's height is its page's. */
+  .artifact iframe {
+    display: block;
+    width: 100%;
+    height: 160px;
+    max-height: 80cqh;
+    border: none;
+    outline: 1px solid var(--edge);
+    border-radius: 3px;
+    margin: 4px 0 8px;
   }
 
   .large {
@@ -866,6 +903,114 @@
     margin: 6px 0 0;
   }
 
+  /* The side chat above the prompt box (side.ts): its questions and answers, which stay out of the conversation, or one line while it is set aside. */
+  .side-box {
+    margin-bottom: 6px;
+    max-height: 38cqh;
+    overflow-y: auto;
+    background: var(--hdr);
+    border: 1px solid var(--dim);
+    border-left: 3px solid var(--focus);
+    border-radius: 3px;
+  }
+  .side-box button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .side-head {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 8px;
+    font-size: 13px;
+    background: var(--hdr);
+    border-bottom: 1px solid var(--rule);
+  }
+  .side-head .side-title {
+    flex: 1;
+    text-align: left;
+  }
+  .side-box .muted,
+  .side-box .side-close {
+    color: var(--dim);
+  }
+  .side-box .side-close:hover,
+  .side-box .side-fork:hover {
+    color: var(--text);
+  }
+  .side-box .side-fork {
+    color: var(--focus);
+  }
+  .side-q {
+    padding: 8px 10px 2px;
+    font-family: var(--prose);
+    font-weight: 600;
+    white-space: pre-wrap;
+  }
+  .side-a {
+    padding: 2px 10px 8px;
+    font-family: var(--prose);
+  }
+  .side-note {
+    margin: 0;
+    padding: 2px 10px 8px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .side-note.error {
+    color: var(--blocked);
+  }
+  .side-box hr {
+    margin: 4px 10px;
+    border: 0;
+    border-top: 1px dashed var(--rule);
+  }
+  .side-box.aside {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 8px;
+    overflow: hidden;
+    font-size: 13px;
+  }
+  .side-box[hidden] {
+    display: none;
+  }
+  .side-line {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    text-align: left;
+    color: var(--dim);
+  }
+  .side-line b {
+    color: var(--text);
+  }
+  .side-line .last {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--prose);
+    color: var(--text);
+  }
+  .side-line .went {
+    color: var(--focus);
+  }
+  /* The prompt box asks the open side chat. */
+  .side-mode .prompt-box {
+    border-color: var(--focus);
+  }
+
   /* Code colors from the theme's status colors, so they follow light and dark. */
   .hljs-keyword,
   .hljs-literal,
@@ -1048,6 +1193,60 @@
   .block-editor .overtype-preview em {
     /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
     font-style: inherit !important;
+  }
+  /*
+   * Clippy's box (clippy.ts): the mode line is the box's bar, with minimize
+   * and close at its end, and a drag of its free room moves the box. The box
+   * has no way back, folder, summary, or keys' hints, and the name stands
+   * without its workspace and labels.
+   */
+  :scope:not(.box) .box-only,
+  :scope.box
+    :is(
+      #back,
+      #commands,
+      #folder,
+      #subagents-button,
+      #workspace,
+      #labels,
+      .header-line
+    ),
+  :scope.box #dock .hints {
+    display: none;
+  }
+  /* The box's status shows Clippy's state and sets nothing, but stays in the bar. */
+  :scope.box .page-head #status:disabled {
+    order: 0;
+    flex-basis: auto;
+    border-top: 0;
+    border-left: 1px solid var(--ml-sep);
+  }
+  :scope.box .page-head > .mode-line {
+    cursor: grab;
+  }
+  :scope.box .box-only {
+    min-width: 30px;
+    justify-content: center;
+  }
+  /* The view block of a prompt from Clippy's box, folded into a chip. */
+  #entries .prompt > details.view > summary {
+    width: fit-content;
+    list-style: none;
+    padding: 0 5px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    color: var(--dim);
+    font: 12px / 18px var(--mono);
+    cursor: pointer;
+  }
+  #entries .prompt > details.view > pre {
+    margin: 6px 0 2px;
+    padding: 8px 10px;
+    border-radius: 4px;
+    background: var(--code);
+    color: var(--dim);
+    font: 12px / 17px var(--mono);
+    white-space: pre-wrap;
   }
 }
 

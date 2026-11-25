@@ -21,6 +21,13 @@ import { skillsDir } from "./skills.ts";
 
 type Line = Record<string, unknown>;
 
+/** The start of the notification that carries a side question's answer. */
+const SIDE_MARK = "ama-side:";
+
+/** What a side question tells the model first, after Claude's /btw. */
+const SIDE_REMINDER =
+  "This is a side question from the user. Answer it directly in a single response, from what the conversation so far holds. You have no tools here: if the answer needs reading files or running commands, say that the side question cannot check it.";
+
 /**
  * The package's own Pi extension. The runner writes it into the agent's
  * folder at each start and loads it with -e, which works also with
@@ -29,12 +36,40 @@ type Line = Record<string, unknown>;
  * the session's leaf to the prompt's parent, and the label line keeps that
  * across a restart (E7).
  */
-const EXTENSION = `export default function (pi) {
+const EXTENSION = `import { convertToLlm } from "@earendil-works/pi-coding-agent";
+
+export default function (pi) {
   pi.registerCommand("ama-rewind", {
     description: "Go back to before a prompt, given by its entry ID (all-my-agents)",
     handler: async (args, ctx) => {
       const result = await ctx.navigateTree(args.trim(), { summarize: false, label: "ama-rewind" });
       if (result.cancelled) throw new Error("an extension cancelled the rewind");
+    },
+  });
+  // A side question: the active branch's messages, the side chat so far,
+  // and the question go to the model without tools, and the session gets
+  // no entry. The answer goes back as a notification.
+  pi.registerCommand("ama-side", {
+    description: "Answer a side question without keeping it (all-my-agents)",
+    handler: async (args, ctx) => {
+      const { id, question, history } = JSON.parse(args);
+      const reply = (body) => ctx.ui.notify("${SIDE_MARK}" + JSON.stringify({ id, ...body }), "info");
+      try {
+        const model = ctx.model;
+        const text = (t) => [{ type: "text", text: t }];
+        const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+        const earlier = history.flatMap((h) => [
+          { role: "user", content: text(h.question), timestamp: Date.now() },
+          { role: "assistant", content: text(h.response), timestamp: Date.now(), api: model.api, provider: model.provider, model: model.id, usage, stopReason: "stop" },
+        ]);
+        const ask = { role: "user", content: text("<system-reminder>${SIDE_REMINDER}</system-reminder>\\n" + question), timestamp: Date.now() };
+        const messages = [...convertToLlm(ctx.sessionManager.buildSessionContext().messages), ...earlier, ask];
+        const response = await ctx.modelRegistry.complete(model, { systemPrompt: ctx.getSystemPrompt(), messages });
+        const answer = response.content.filter((c) => c.type === "text").map((c) => c.text).join("\\n").trim();
+        reply(answer ? { answer } : { error: response.errorMessage || "Pi's model gave no answer (" + response.stopReason + ")" });
+      } catch (err) {
+        reply({ error: String(err?.message ?? err) });
+      }
     },
   });
 }
@@ -85,6 +120,10 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   >();
   /** The error of the newest /ama-rewind. */
   let rewindError: string | null = null;
+  /** The answers of side questions, by their IDs, until their prompt's response. */
+  const sideAnswers = new Map<string, { answer?: string; error?: string }>();
+  /** Whether the Pi that runs has /ama-side, which a Pi from before it lacks. */
+  let hasSide: boolean | undefined;
 
   async function write(line: Line): Promise<void> {
     if (exited) throw new Error("pi has ended");
@@ -151,7 +190,15 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   function onDialog(line: Line, at: number) {
     const id = String(line.id);
     const method = String(line.method);
-    if (method === "notify") return log(`pi notes: ${line.message}`);
+    if (method === "notify") {
+      const message = String(line.message);
+      if (!message.startsWith(SIDE_MARK)) return log(`pi notes: ${message}`);
+      const { id: sideId, ...body } = JSON.parse(
+        message.slice(SIDE_MARK.length),
+      );
+      sideAnswers.set(String(sideId), body);
+      return;
+    }
     // setStatus, setWidget, setTitle, and set_editor_text have no place here.
     if (!DIALOGS.includes(method)) return;
     const choices =
@@ -466,6 +513,33 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         throw new Error("Pi has no /ama-rewind: its extension did not load");
       }
       await readContext();
+    },
+    // The extension's /ama-side, which runs at once, also during a turn,
+    // and notifies its answer before the prompt's response (docs/side-questions).
+    side: async (question, history) => {
+      if (hasSide === undefined) {
+        const { commands } = await call("get_commands");
+        hasSide = (commands as { name: string }[]).some(
+          (c) => c.name === "ama-side",
+        );
+      }
+      // Pi would send the command's text to the model as a prompt.
+      if (!hasSide) {
+        throw new Error(
+          "this agent's Pi started before side questions: restart the agent",
+        );
+      }
+      const id = `${tag}-side-${++count}`;
+      try {
+        await call("prompt", {
+          message: `/ama-side ${JSON.stringify({ id, question, history })}`,
+        });
+        const body = sideAnswers.get(id);
+        if (body?.answer) return body.answer;
+        throw new Error(body?.error ?? "Pi gave no answer");
+      } finally {
+        sideAnswers.delete(id);
+      }
     },
     stop: async () => {
       const timer = setTimeout(() => child.kill("SIGKILL"), 5000);

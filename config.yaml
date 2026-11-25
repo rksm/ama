@@ -47,6 +47,12 @@ conversation:
   # or s-n goes to the box. The page of an agent that the overview just
   # started focuses the box either way. A touch screen never focuses it.
   focus-prompt: true
+  # Whether a conversation opens with its tool calls and their runs shown:
+  # true or false. t t shows or hides them on the page.
+  show-tools: true
+  # Whether a conversation opens with its thinking shown: true or false.
+  # t T shows or hides it on the page.
+  show-thinking: true
 
 # The AI summaries, which a Refresh asks for. Each Codex call reads these
 # settings as they are right then.
@@ -256,6 +262,12 @@ completion:
 # the profiles below. Its button comes first there.
 default-agent: claude
 
+# The profile that Clippy starts with: the one agent that answers about the
+# app and acts in it for you, in a box over the windows (CLIPPY.org). The
+# command clippy (C-c c) starts it. It can be any profile of the profiles
+# below.
+clippy-profile: claude
+
 # The profiles that new agents start with. Each has a name, its key here,
 # and these keys:
 # - harness: claude, codex, pi, or fake, the stand-in of the tests.
@@ -386,12 +398,12 @@ keys:
     close-and-cleanup: [K]
     stop: [C-c C-k]
     resume: [R]
-    fork: [F]
+    fork: [F, C-c f]
     restart: []
     rename-agent: []
     move-agent: []
     permission-mode: []
-    copy-pane: [w p]
+    copy-agent-id: [w i]
     copy-session: [w s]
     copy-folder: [w d]
     open-link: [o]
@@ -422,6 +434,9 @@ keys:
     previous-buffer: [C-x ←]
     next-buffer: [C-x →]
     kill-buffer: [C-x k]
+    clippy: [C-c c]
+    clippy-close: []
+    clippy-promote: []
     display-other-window: [C-o]
     send: [RET, C-RET, s-RET, C-c C-c]
     steer: [M-RET]
@@ -429,6 +444,7 @@ keys:
     newline: [C-j, S-RET]
     edit: [C-g]
     search-prompts: [M-r]
+    insert-conversation: [C-x i]
     previous-sent-prompt: [↑]
     next-sent-prompt: [↓]
     stage-prompt: [C-M-s]
@@ -553,6 +569,8 @@ keys:
     view-block: [C-g]
     show-summary: [t s]
     show-context: [t c]
+    show-tools: [t t]
+    show-thinking: [t T]
     prompt: [RET]
     back: [q]
     subagents: [s]
@@ -561,6 +579,8 @@ keys:
     edit-block: [e]
     rewind: [r]
     generate-recommended-reply: [C-c C-r]
+    side-question: [C-c b]
+    close-side-question: [C-c B]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
     save-edit: [C-c C-c]

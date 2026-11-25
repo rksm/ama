@@ -50,6 +50,22 @@ test("a snapshot fills the target's workspaces in order and its agents", () => {
   expect(changes.map((c) => c.type)).toEqual(["target", "agents"]);
 });
 
+test("Clippy's mark goes into the state, the saved state, and one change per change of the mark", () => {
+  const { store, changes } = storeWithLog();
+  const clippy = { target: "local", agent: "clippy-k7m2x" };
+  store.setClippy(clippy);
+  store.setClippy({ ...clippy });
+  expect(store.state().clippy).toEqual(clippy);
+  expect(store.saved().clippy).toEqual(clippy);
+  store.setClippy(null);
+  expect(changes).toEqual([
+    { type: "clippy", clippy },
+    { type: "clippy", clippy: null },
+  ]);
+  const saved = { ...store.saved(), clippy };
+  expect(new Store(7, [], saved).clippy()).toEqual(clippy);
+});
+
 test("a machine that config.yaml adds or drops comes and goes with its agents", () => {
   const { store, changes } = storeWithLog();
   store.changeTargets([], [{ id: "airy", label: "airy" }]);

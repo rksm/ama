@@ -7,6 +7,7 @@
 // so no adapter has a call of its own for it.
 
 import type { Answer } from "../conversation/question.ts";
+import type { SideExchange } from "../shared/side.ts";
 import type { HarnessProcess } from "./held.ts";
 import type { HarnessSpec } from "./holder.ts";
 import type {
@@ -152,6 +153,13 @@ export interface Adapter {
   set(settings: Settings): Promise<void>;
   /** Goes back to before a prompt, given by its ID in the transcript. */
   rewind(promptId: string, files: boolean): Promise<void>;
+  /**
+   * Answers a side question from a copy of the conversation, after the
+   * earlier questions and answers of its side chat, and drops the copy: the
+   * conversation, its transcript, and a running turn stay as they are. It
+   * changes no files. It runs also during a turn and while a request waits.
+   */
+  side(question: string, history: SideExchange[]): Promise<string>;
   /** Ends the harness. Resolves when its process has ended. */
   stop(): Promise<void>;
 }

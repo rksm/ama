@@ -11,7 +11,13 @@
 
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
-import { clip, type Entry, type Item, largeItem } from "./entries.ts";
+import {
+  clip,
+  type Entry,
+  type Item,
+  largeItem,
+  withoutView,
+} from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import {
@@ -84,12 +90,18 @@ export type Ssh = readonly string[] | null;
  */
 type Parse = (line: unknown, previous: unknown) => Item[];
 
-const PARSERS: Record<string, Parse> = {
-  claude: claudeItems,
-  codex: codexItems,
-  pi: piItems,
-  grok: grokItems,
-};
+/** Each harness's parser, with the view blocks of Clippy's prompts split off (entries.ts). */
+const PARSERS: Record<string, Parse> = Object.fromEntries(
+  Object.entries({
+    claude: claudeItems,
+    codex: codexItems,
+    pi: piItems,
+    grok: grokItems,
+  }).map(([format, parse]): [string, Parse] => [
+    format,
+    (line, previous) => withoutView(parse(line, previous)),
+  ]),
+);
 
 const MB = 1_048_576;
 /** The first window of a page. Each further window is twice as large. */

@@ -203,7 +203,7 @@ test("a start with a session continues it with the profile whose folder holds it
   const claude = "0b7c1e2a-0000-4000-8000-000000000001";
   const codex = "0b7c1e2a-0000-4000-8000-000000000002";
   const pi = "0b7c1e2a-0000-4000-8000-000000000003";
-  write(join(home, "claude/projects/-a/" + claude + ".jsonl"), [
+  write(join(home, `claude/projects/-a/${claude}.jsonl`), [
     { type: "permission-mode" },
     { type: "user", cwd: '/a "b"' },
     { type: "user", cwd: "/later" },

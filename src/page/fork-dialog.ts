@@ -1,7 +1,8 @@
 // The Fork dialog of the overview and the conversation page. A fork starts
 // a second agent from a copy of the agent's conversation, in its workspace
 // (forkRunner in src/server/resume.ts). The dialog asks for the new agent's
-// name, and the window then shows the new agent's conversation. This module
+// name, and the window then shows the new agent's conversation. A fork can
+// keep the open side chat, as its first prompt. This module
 // adds the dialog to the page, so no page holds its markup.
 
 import type { RecordView } from "../server/records.ts";
@@ -17,6 +18,7 @@ forkDialog.innerHTML = `
   <form method="dialog">
     <strong id="fork-title">Fork this agent</strong>
     <p id="fork-where" class="muted"></p>
+    <p id="fork-side" hidden>The new agent starts with the side questions and their answers as its first prompt, and the side question closes here.</p>
     <label>
       Name
       <input type="text" id="fork-tab" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
@@ -28,6 +30,7 @@ forkDialog.innerHTML = `
   </form>`;
 document.body.append(forkDialog);
 const tabField = forkDialog.querySelector("input") as HTMLInputElement;
+const sideNote = forkDialog.querySelector("#fork-side") as HTMLElement;
 
 /** The agent that the open dialog forks, and the notice and the signal of the buffer that asked. */
 let forking: {
@@ -37,6 +40,8 @@ let forking: {
   pane: string;
   notice: (text: string) => void;
   signal: AbortSignal;
+  /** The side chat that the fork keeps (side.ts), or null. */
+  side: { prompt: string; close: () => void } | null;
 } | null = null;
 
 /**
@@ -46,7 +51,10 @@ let forking: {
  * failure shows in `notice`, and the fork in the window of `root`, the
  * calling buffer's. When the buffer's
  * `signal` aborts, the dialog closes without a fork, and a fork that the
- * server still makes shows nowhere.
+ * server still makes shows nowhere. With `side`, the fork keeps the open
+ * side chat: its first prompt holds the side questions and their answers,
+ * the field holds the name with " side", and the side chat closes once the
+ * fork took it.
  */
 export function askFork(
   root: HTMLElement,
@@ -56,12 +64,13 @@ export function askFork(
   record: RecordView,
   name: string | null,
   where: string,
+  side: { prompt: string; close: () => void } | null = null,
 ): void {
   if (!record.conversation) {
     echo("This agent has no conversation to fork yet");
     return;
   }
-  const asked = { root, machine, pane: record.id, notice, signal };
+  const asked = { root, machine, pane: record.id, notice, signal, side };
   forking = asked;
   signal.addEventListener("abort", () => {
     if (forking !== asked) return;
@@ -69,7 +78,11 @@ export function askFork(
     forkDialog.close();
   });
   (forkDialog.querySelector("#fork-where") as HTMLElement).textContent = where;
-  tabField.value = name ? `${name} fork` : "";
+  (forkDialog.querySelector("#fork-title") as HTMLElement).textContent = side
+    ? "Fork this agent with the side questions"
+    : "Fork this agent";
+  sideNote.hidden = side === null;
+  tabField.value = name ? `${name} ${side ? "side" : "fork"}` : "";
   forkDialog.showModal();
   tabField.select();
 }
@@ -87,8 +100,9 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
     // The server answers once it lists the new agent.
     const { conversation } = await postJson<{ conversation: string | null }>(
       agentUrl(fork.machine, fork.pane, "fork"),
-      { name: tabField.value },
+      { name: tabField.value, ...(fork.side && { prompt: fork.side.prompt }) },
     );
+    fork.side?.close();
     if (signal.aborted) return;
     // A runner's fork that closed at once has no page.
     if (conversation) return go(fork.root, conversation);

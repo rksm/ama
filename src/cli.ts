@@ -71,11 +71,19 @@ export const USAGE = `Usage:
   ama label delete NAME [--url URL]
       Renames a label, or takes it off, on every agent, workspace, and
       closed agent.
+  ama show FILE [--title TITLE]
+      Shows an HTML page or a picture inside the conversation of the agent
+      that runs it, below the command. The page gets each local file that
+      it names, such as an image, a script, or a stylesheet, and may load
+      https URLs, but no http URL. Only an agent that ama runs can show
+      one: ama skill show says more.
+
   ama skill NAME
       Prints the text of one of the app's own skills, as the code that runs
-      has it. spawn says how an agent starts another agent, and live how a
-      meta agent changes the running app. A skill of the same name in the
-      user's own skills can pass on to it this way.
+      has it. spawn says how an agent starts another agent, show how it
+      shows a page or a picture in its conversation, and live how a meta
+      agent changes the running app. A skill of the same name in the user's
+      own skills can pass on to it this way.
 
 Filters, as on the page and in GET /api/agents:
   --show all|open|done|you|turn

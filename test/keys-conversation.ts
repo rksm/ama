@@ -303,8 +303,8 @@ test("the mode line names the machine and the working directory, and a click or 
   await untilClipboard(cwd);
 });
 
-test("w p copies the pane ID, and w s the session ID", async () => {
-  await press("w p");
+test("w i copies the agent's ID, and w s the session ID", async () => {
+  await press("w i");
   await untilClipboard(pane);
   await press("w s");
   await untilClipboard(sessionId);
@@ -320,13 +320,15 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     ),
   ).toEqual([
     "Labels…l",
-    "Copy the agent's IDw p",
+    "Copy the agent's IDw i",
     "Copy the session IDw s",
     "Copy the folderw d",
     "Refresh the summaryg",
     "View",
     "✓Show summaryt s",
     "Show contextt c",
+    "✓Show tool callst t",
+    "✓Show thinkingt T",
     "Expand allS-TAB",
   ]);
   await js(`navigator.clipboard.writeText("")`);
@@ -589,6 +591,68 @@ test("t c shows the context, and the selection stays", async () => {
   expect(await selected()).toEqual(before);
   await press("t c");
   expect(await blocks()).toHaveLength(6);
+});
+
+test("t t hides the tool calls and their runs, and shows them again", async () => {
+  const all = await blocks();
+  await press("t t");
+  // The prompts and the replies stay: the call t1 and the run of t2 and t3 go.
+  expect(await blocks()).toEqual([all[0], all[2], all[3], all[5]]);
+  await press("t t");
+  expect(await blocks()).toEqual(all);
+});
+
+test("t T hides the thinking, and shows it again", async () => {
+  const saved = await Bun.file(transcript).text();
+  try {
+    appendFileSync(
+      transcript,
+      line({
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "A thought.", signature: "s" },
+          ],
+        },
+      }) + reply("After the thought."),
+    );
+    await waitFor(async () => (await blocks()).length === 8, "the thinking");
+    const all = await blocks();
+    await press("t T");
+    expect(await blocks()).toEqual(all.filter((_, i) => i !== 6));
+    await press("t T");
+    expect(await blocks()).toEqual(all);
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+});
+
+test("with config.yaml's conversation.show-tools false, a conversation opens without its tool calls, and t t shows them", async () => {
+  const all = await blocks();
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const showTools = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation?.showTools`,
+    );
+  await Bun.write(file, `${saved}conversation:\n  show-tools: false\n`);
+  try {
+    await waitFor(async () => (await showTools()) === false, "the setting");
+    // load clears the saved view, so the page opens without it.
+    const detour = new URL("/not-a-page", page).href;
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await cdp("Page.navigate", { url: page });
+    await waitFor(async () => (await blocks()).length === 4, "the blocks");
+    expect(await blocks()).toEqual([all[0], all[2], all[3], all[5]]);
+    await leavePromptBox();
+    await press("t t");
+    expect(await blocks()).toEqual(all);
+  } finally {
+    await Bun.write(file, saved);
+  }
+  await waitFor(async () => (await showTools()) === true, "the setting back");
 });
 
 test("g and the summary's time ask for a new summary, also without new activity, and the time shows its progress", async () => {
@@ -1364,6 +1428,100 @@ test("the prompt box keeps its text over a reload and selects it, and a sent pro
   await reload();
   expect(await js<string>(`document.querySelector("${box}").value`)).toBe("");
 });
+
+test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat aside and opens it again, and it lasts over a reload", async () => {
+  const box = "#dock textarea";
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+  const answers = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock .side-a")].map((a) => a.textContent.trim())`,
+    );
+  const aside = () =>
+    js<boolean>(`document.querySelector("#dock .side-box").matches(".aside")`);
+  await press("RET");
+  await type("/btw Why the cap?");
+  await press("RET");
+  await waitFor(async () => (await answers()).length === 1, "the answer");
+  expect(await answers()).toEqual(["Side answer 1: Why the cap?"]);
+  expect(await prompt()).toBe("");
+  // The open chat takes the next question, with the first as its history.
+  await type("And the reset?");
+  await press("RET");
+  await waitFor(async () => (await answers()).length === 2, "the follow-up");
+  expect((await answers())[1]).toBe("Side answer 2: And the reset?");
+  expect(await text("#dock .side-box .side-head")).toContain("Side question");
+  // Set aside: one line, and the box sends prompts again.
+  await press("C-c b");
+  expect(await aside()).toBe(true);
+  expect(await text("#dock .side-line")).toContain("2 asked");
+  expect(await js<string>(`document.querySelector("${box}").placeholder`)).toBe(
+    "Prompt for this agent.",
+  );
+  await reload();
+  expect(await aside()).toBe(true);
+  await press("RET");
+  await press("C-c b");
+  expect(await aside()).toBe(false);
+  expect(await answers()).toHaveLength(2);
+  // A /btw adds to the open chat, and the close button ends it.
+  await type("/btw Third?");
+  await press("RET");
+  await waitFor(async () => (await answers()).length === 3, "the third");
+  await js(`document.querySelector("#dock .side-close").click()`);
+  expect(
+    await js<boolean>(`document.querySelector("#dock .side-box").hidden`),
+  ).toBe(true);
+});
+
+test("C-c f, as F, with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
+  const answers = () => count("#dock .side-a");
+  const sideShown = () =>
+    js<boolean>(`!document.querySelector("#dock .side-box").hidden`);
+  // C-c B ends a side chat.
+  await press("RET");
+  await type("/btw First?");
+  await press("RET");
+  await waitFor(async () => (await answers()) === 1, "the answer");
+  await press("C-c B");
+  expect(await sideShown()).toBe(false);
+
+  await type("/btw Why the cap?");
+  await press("RET");
+  await waitFor(async () => (await answers()) === 1, "the answer");
+  expect(await text("#dock .side-fork")).toBe("Keep as fork");
+  // C-c f forks from the prompt box, where F types (as in "First?" above).
+  await press("C-c f");
+  await until(`document.getElementById("fork-dialog").open`);
+  expect(await text("#fork-title")).toBe(
+    "Fork this agent with the side questions",
+  );
+  expect(await js<boolean>(`document.getElementById("fork-side").hidden`)).toBe(
+    false,
+  );
+  expect(await js<string>(`document.getElementById("fork-tab").value`)).toBe(
+    "chat side",
+  );
+  await press("RET");
+  await waitFor(
+    () => js<boolean>(`location.href !== ${JSON.stringify(page)}`),
+    "the conversation page of the fork",
+    30_000,
+  );
+  const fork = decodeURIComponent(
+    (await js<string>("location.pathname")).split("/")[3] ?? "",
+  );
+  // The side chat went to the fork, as its first prompt.
+  expect(
+    await js<string | null>(
+      `sessionStorage.getItem(${JSON.stringify(`ama-side:local/${pane}`)})`,
+    ),
+  ).toBeNull();
+  await waitFor(async () => {
+    const record = JSON.parse(await session.ama(["agent", "get", fork]));
+    return record.turns === 1;
+  }, "the fork's first turn");
+  await session.ama(["agent", "close", fork]);
+}, 45_000);
 
 test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
   const box = "#dock textarea";
@@ -4167,7 +4325,7 @@ test("a buffer's sticky echo goes with the buffer, and another text stays", asyn
     `document.getElementById("echo").textContent === "Reading the prompts…"`,
   );
   await press("ESC");
-  await press("w p");
+  await press("w i");
   await until(
     `document.getElementById("echo").textContent.startsWith("Copied")`,
   );

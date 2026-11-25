@@ -1,0 +1,24 @@
+#+TITLE: Side questions: the experiments
+#+DATE: [2026-11-25 Wed]
+
+S1 of steps.org. Each experiment ran once, in a scratch folder under ~$XDG_RUNTIME_DIR~, with a config folder of its own and a cheap model: Claude Code 2.1.331 through the Agent SDK 0.3.331, Codex 0.171.0 (~codex app-server~, ~gpt-6-luna~), and Pi 1.6.0 (~pi --mode rpc~, ~z-ai/glm-5.3-flash~). Each first told the agent "my favourite colour is teal" in a turn that ran a command, and asked during the turn what the colour was and what the agent did, and then a follow-up about the first side question.
+
+* Claude Code
+- ~Query.askSideQuestion(question, { history })~ answered in 1.5 to 3 s, during a turn and while a background task ran. The answer knew the colour and what the agent did.
+- The transcript held no line of either side question.
+- The SDK's path calls Claude's side question with ~threadHistory: false~ and the history that the caller passes, so Claude's own ~/btw~ history does not leak into it. Each earlier exchange goes to the model as a user message and an assistant message, before the question with Claude's system reminder.
+- During a turn, the side question sees the conversation up to the turn's last message that Claude finished. With Haiku, a follow-up during a turn once claimed that it saw no question. With Sonnet the same run answered right.
+- Claude sends ~system~ messages of the subtype ~control_request_progress~ while it answers. The adapter skips them.
+
+* Codex
+- ~thread/fork~ with ~ephemeral: true~, ~excludeTurns: true~, and the boundary as ~developerInstructions~, and then ~turn/start~ on the new thread, answered in 4 s during the main turn. The main turn ended as usual.
+- The fork wrote no rollout file and no row in ~state_5.sqlite~.
+- The fork's events name its own thread ID. The adapter drops every event of another thread and declines its requests already, so the fork cannot ask for an approval.
+- ~thread/archive~ and ~thread/delete~ refuse an ephemeral thread. ~thread/unsubscribe~ works, and Codex shuts a thread down that has no subscriber and is idle after ~thread_unload_delay_secs~.
+- A paginated thread needs ~excludeTurns: true~ for an ephemeral fork.
+
+* Pi
+- Pi has no side question, and ~--fork~ cannot go with ~--no-session~. Way A worked: a command of the package's extension, ~/ama-side <JSON>~, builds the messages with ~ctx.sessionManager.buildSessionContext()~ and ~convertToLlm~, adds the history and the question, and asks ~ctx.modelRegistry.complete(ctx.model, { systemPrompt: ctx.getSystemPrompt(), messages })~ without tools.
+- An extension command runs at once, also during a turn. The answer came back in 1.5 s as an ~extension_ui_request~ of the method ~notify~, whose message starts with ~ama-side:~. The response of the ~prompt~ command came after it, with the disposition ~handled~.
+- The session file held no entry of either side question, and the turn ended as usual.
+- Way B, a second Pi process on a copy of the session, was not needed.

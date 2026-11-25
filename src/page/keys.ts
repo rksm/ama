@@ -96,7 +96,10 @@ export function typedChar(name: string): string | undefined {
  * "everywhere": also in other text fields. Modal dialogs handle their own
  * keys, and leave the others to "text" in a text field. A sequence that
  * starts with C-x applies in every context, whatever its section, as
- * Emacs's C-x map is global (see GLOBAL).
+ * Emacs's C-x map is global (see GLOBAL). In a text field, a sequence whose
+ * first key types its character, such as "F", never applies: the key types.
+ * So a command can sit in the panel's section with keys of the list, as
+ * fork's F and C-c f do, and only C-c f runs it there.
  */
 export type Context =
   | "list"
@@ -115,7 +118,10 @@ const applies = (
   context: Context,
   sequence: string,
   contexts: readonly Context[],
-) => contexts.includes(context) || GLOBAL.test(sequence);
+) =>
+  GLOBAL.test(sequence) ||
+  (contexts.includes(context) &&
+    !(contexts.includes("text") && typesText(sequence.split(" ")[0] ?? "")));
 
 export interface Section {
   title: string;
@@ -204,8 +210,9 @@ export const EVERYWHERE = {
 } as const satisfies Section;
 
 /**
- * The frame's window commands, as in Emacs (WINDOWS.org, "Keys"). The frame
- * runs them (frame.ts), on every page and also in text fields.
+ * The frame's window commands, as in Emacs (WINDOWS.org, "Keys"), and those
+ * of Clippy's box (CLIPPY.org). The frame runs them (frame.ts), on every page
+ * and also in text fields.
  */
 export const WINDOWS = {
   title: "Windows",
@@ -289,6 +296,23 @@ export const WINDOWS = {
         "Kill the buffer: each window that shows it shows its previous one",
       keys: ["C-x k"],
     },
+    // Clippy's box is a window of the frame too (src/page/clippy.ts).
+    {
+      name: "clippy",
+      label: "Open Clippy, start it first if it does not run, or minimize it",
+      keys: ["C-c c"],
+    },
+    {
+      name: "clippy-close",
+      label: "Close Clippy: its agent ends, and its box and pill go",
+      keys: [],
+    },
+    {
+      name: "clippy-promote",
+      label:
+        "Promote Clippy to an ordinary agent with a name: it runs on in the overview",
+      keys: [],
+    },
   ],
 } as const satisfies Section;
 
@@ -337,6 +361,12 @@ export const SEARCH_PROMPTS = {
   name: "search-prompts",
   label: "Search the prompts sent before, in this folder or in all folders",
   keys: ["M-r"],
+} as const;
+
+const INSERT_CONVERSATION = {
+  name: "insert-conversation",
+  label: "Insert conversation references into the prompt",
+  keys: ["C-x i"],
 } as const;
 
 /**
@@ -555,8 +585,9 @@ export const RESUME = {
  */
 export const FORK = {
   name: "fork",
-  label: "Fork the agent into a new agent of its workspace",
-  keys: ["F"],
+  label:
+    "Fork the agent into a new agent of its workspace, with the open side question, if any",
+  keys: ["F", "C-c f"],
 } as const;
 
 /**
@@ -984,7 +1015,7 @@ export const OVERVIEW = [
         label: "Resume all that the restart closed",
         keys: [],
       },
-      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
+      { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -1102,6 +1133,7 @@ export const OVERVIEW = [
       STEER,
       STOP,
       SEARCH_PROMPTS,
+      INSERT_CONVERSATION,
       ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,
@@ -1189,7 +1221,7 @@ export const CONVERSATION = [
         label: "Copy the block, or a code block, quote, or table of it",
         keys: ["w b"],
       },
-      { name: "copy-pane", label: "Copy the agent's ID", keys: ["w p"] },
+      { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -1215,6 +1247,12 @@ export const CONVERSATION = [
         keys: ["t s"],
       },
       { name: "show-context", label: "Show context on or off", keys: ["t c"] },
+      { name: "show-tools", label: "Show tool calls on or off", keys: ["t t"] },
+      {
+        name: "show-thinking",
+        label: "Show thinking on or off",
+        keys: ["t T"],
+      },
     ],
   },
   {
@@ -1317,10 +1355,23 @@ export const CONVERSATION = [
         keys: ["C-c C-r"],
       },
       SEARCH_PROMPTS,
+      INSERT_CONVERSATION,
       ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,
       ...IMMEDIATE_SEND,
+      {
+        name: "side-question",
+        label:
+          "Open the side question, whose answers stay out of the conversation, or set it aside",
+        keys: ["C-c b"],
+      },
+      {
+        name: "close-side-question",
+        label: "Close the side question, with its answers",
+        keys: ["C-c B"],
+      },
+      FORK,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -1643,6 +1694,13 @@ export function keyProblems(table: Table): string[] {
     .flatMap((s) => s.commands)
     .filter((c) => c.name === "cancel")
     .flatMap((c) => c.keys);
+  // A command of a list section takes its typing keys there, and they do
+  // not apply in its text field sections (applies).
+  const inList = new Set(
+    table
+      .filter((s) => s.context === "list")
+      .flatMap((s) => s.commands.map((c) => c.name)),
+  );
   for (const { context, commands } of table) {
     for (const { name, keys } of commands) {
       for (const sequence of keys) {
@@ -1658,7 +1716,7 @@ export function keyProblems(table: Table): string[] {
           found.add(
             `"${sequence}" (${name}) is a chord, which works only in text fields`,
           );
-        if (context !== "list" && typesText(first))
+        if (context !== "list" && typesText(first) && !inList.has(name))
           found.add(
             `"${sequence}" (${name}) applies in text fields, so it must not start with a key that types a character`,
           );
@@ -1674,7 +1732,7 @@ export function keyProblems(table: Table): string[] {
 export type Lookup<C extends string> =
   /** Run the command. `arg` says whether the prefix argument C-u came first. */
   | { type: "run"; command: C; arg: boolean }
-  /** Wait for the next key. `next` lists the keys that can follow. */
+  /** Wait for the next key. `next` lists each key sequence that can follow, to its end, such as "t 0" after C-x. */
   | { type: "prefix"; next: { key: string; label: string }[] }
   /** C-g or ESC ended the pending keys. */
   | { type: "quit" }
@@ -1728,11 +1786,12 @@ export function lookup<T extends Table>(
   }
   if (command) return { type: "run", command, arg };
   const start = `${keys.join(" ")} `;
+  // The first binding of a sequence wins, as in commandOf.
   const next = new Map<string, string>();
   for (const b of bindings) {
-    if (!b.sequence.startsWith(start)) continue;
-    const [following = "", ...rest] = b.sequence.slice(start.length).split(" ");
-    next.set(following, rest.length ? "+prefix" : b.label);
+    const rest = b.sequence.slice(start.length);
+    if (b.sequence.startsWith(start) && !next.has(rest))
+      next.set(rest, b.label);
   }
   if (next.size) {
     return {

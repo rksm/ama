@@ -118,6 +118,7 @@ type Reply = {
   queued?: { id: string; rev: number };
   prompts?: QueuedPrompt[];
   result?: unknown;
+  answer?: string;
 };
 
 /**
@@ -358,6 +359,25 @@ test("the read mark moves forward, and unread marks the last turn", async () => 
   expect(await readTurns()).toBe(1);
   await call(agent, { type: "read", turns: 9 });
   expect(await readTurns()).toBe(2);
+});
+
+test("a side question gets the harness's answer during a turn, and changes nothing", async () => {
+  const { agent } = await idleAgent();
+  await call(agent, { type: "prompt", text: "work 2000" });
+  await until(agent, (r) => r.activity === "working");
+  const history = [{ question: "first?", response: "one" }];
+  expect(
+    await call(agent, { type: "side", question: "second?", history }),
+  ).toEqual({ ok: true, answer: "Side answer 2: second?" });
+  // The turn runs on, and the queue holds no prompt.
+  const record = (await call(agent, { type: "get" })).record;
+  expect(record).toMatchObject({ activity: "working", turns: 0, queue: [] });
+  expect(
+    await call(agent, { type: "side", question: " ", history: [] }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
+  expect(
+    await call(agent, { type: "side", question: "q", history: [{}] }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
 });
 
 test("set changes the settings, the name, and the workspace", async () => {

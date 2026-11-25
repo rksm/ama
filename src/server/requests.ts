@@ -48,6 +48,7 @@ import type {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId } from "../shared/ids.ts";
+import { sideError } from "../shared/side.ts";
 import { placeholder } from "../view/attachments.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
@@ -91,6 +92,7 @@ const ACTIONS = new Set([
   "resume",
   "edit",
   "fork",
+  "side",
   "model",
   "mode",
   "cancel-cleanup",
@@ -398,16 +400,49 @@ export async function runnerRoute(
       }
       // The answer waits for the new agent's first state.
       server.timeout(req, 0);
+      // The first prompt of a fork that keeps a side chat (side.ts).
+      const prompt = body?.prompt;
+      if (
+        prompt !== undefined &&
+        (typeof prompt !== "string" ||
+          !prompt.trim() ||
+          prompt.length > MAX_TEXT)
+      ) {
+        return errorResponse(
+          400,
+          `prompt must hold up to ${MAX_TEXT} characters`,
+        );
+      }
       // The request's ID seeds the new agent's ID, so a fork that is sent
       // twice starts one agent.
       const id = agentId(name ?? "", { seed: String(made.id ?? "") });
-      return forkRunner(
+      const forked = await forkRunner(
         found.agent.record,
         name?.trim() || null,
         found.target,
         machine,
         store,
         id,
+      );
+      if (!forked.ok || prompt === undefined) return forked;
+      // Under an ID of the request, so that a fork sent twice sends it once.
+      const sent = await callRunner(
+        machine,
+        id,
+        {
+          id: `${made.id ?? id} fork prompt`,
+          type: "prompt",
+          text: prompt,
+          images: [],
+          mode: "queue",
+        },
+        () => {},
+      );
+      if (sent.ok) return forked;
+      const { error } = await sent.json();
+      return errorResponse(
+        sent.status,
+        `The fork ${id} started, but its first prompt failed: ${error}`,
       );
     }
     case "restart":
@@ -422,6 +457,14 @@ export async function runnerRoute(
         store,
         save,
       );
+    case "side": {
+      const { question, history } = body ?? {};
+      const error = sideError(question, history);
+      if (error) return errorResponse(400, error);
+      // The harness's answer can take minutes.
+      server.timeout(req, 0);
+      return call({ type: "side", question, history });
+    }
     case "cleanup": {
       if (!codexOptions(store)) return errorResponse(409, SUMMARIES_OFF);
       const request = typeof made.id === "string" ? made.id : null;

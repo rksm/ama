@@ -27,6 +27,7 @@ import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import { artifactFile } from "./artifacts.ts";
 import { lines } from "./lines.ts";
 import {
   agentDir,
@@ -113,6 +114,13 @@ export const USAGE = `Usage:
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
       Sends TEXT, or stdin without TEXT. It waits in the queue for the turn's
       end, or with --steer goes into the running turn.
+  ama agent side ID [--history FILE] [QUESTION...]
+      Asks the agent a side question, QUESTION or stdin without it, and
+      prints the answer. The harness answers from a copy of the
+      conversation, without changing files, and drops the copy: the
+      conversation does not keep the question, and a running turn goes on.
+      FILE holds the earlier questions and answers of the same side chat as
+      JSON: [{"question": Q, "response": A}, ...].
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
   ama agent save ID NAME
@@ -150,6 +158,8 @@ export const USAGE = `Usage:
       those that closed at TIME or later, in ms since 1970 or as a date.
   ama agent log ID
       Prints the end of the runner's log.
+  ama agent artifact ID ARTIFACT
+      Prints the page of an artifact that the agent showed with ama show.
   ama agent resume ID [--profile NAME|-]
       Starts the runner of a closed agent, with the agent's profile or the
       one given, and prints the record.
@@ -359,6 +369,24 @@ const AGENT_COMMANDS: Record<string, Command> = {
     );
   },
 
+  async side(args, env) {
+    const { values, positionals } = parse(args, {
+      history: { type: "string" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [id, ...words] = positionals;
+    if (id === undefined) throw new UsageError("give the agent's ID");
+    const question =
+      words.length > 0 ? words.join(" ") : await Bun.stdin.text();
+    const history = values.history
+      ? JSON.parse(await Bun.file(values.history).text())
+      : [];
+    const answer = await send(paths, id, { type: "side", question, history });
+    if (!answer.ok) return printAnswer(answer);
+    console.log(answer.answer);
+    return 0;
+  },
+
   async stop(args, env) {
     const { values, positionals } = parse(args, {});
     const { paths } = sessionOf(values, env);
@@ -526,6 +554,22 @@ const AGENT_COMMANDS: Record<string, Command> = {
     for (const record of await closedAgents(session, since, env)) {
       console.log(JSON.stringify(record));
     }
+    return 0;
+  },
+
+  async artifact(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    const [id, artifact, ...extra] = positionals;
+    if (id === undefined || artifact === undefined) {
+      throw new UsageError("give the agent's ID and the artifact's");
+    }
+    noPositionals(extra);
+    const file = artifactFile(agentDir(paths, id), artifact);
+    const page = await readFile(file).catch(() => {
+      throw new Error(`the agent ${id} has no artifact ${artifact}`);
+    });
+    process.stdout.write(page);
     return 0;
   },
 

@@ -19,8 +19,11 @@ import { runningScript, takeCode } from "./reload.ts";
 import { timerMs } from "./timers.ts";
 
 const DOWN_MS = 3_000;
-/** The page's ID for ama live eval, which each of its streams names until the page loads again. */
-const pageId = crypto.randomUUID().slice(0, 8);
+/**
+ * The page's ID for ama live eval, which each of its streams names until
+ * the page loads again. Clippy's view block names it as the tab's (frame.ts).
+ */
+export const pageId = crypto.randomUUID().slice(0, 8);
 const REOPEN_MS = 250;
 
 export interface PageStream {

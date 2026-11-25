@@ -1493,3 +1493,34 @@ test("a Claude attach that fails leaves the agent and its Claude to the next log
   expect((await sent()).filter((l) => l.args)).toHaveLength(1);
   await holder.end();
 });
+
+test("a side question asks Claude's /btw with the history, and no answer fails", async () => {
+  const { adapter, events } = await start(
+    join(FIXTURES, "side-question.jsonl"),
+  );
+  await adapter.prompt({
+    text: "My favourite colour is teal. Reply with the word OK only.",
+    images: [],
+  });
+  await until(() => count(events, "turn-end") === 1);
+  const question = "What is my favourite colour? One word.";
+  expect(await adapter.side(question, [])).toBe("Teal");
+  const history = [{ question, response: "Teal" }];
+  expect(
+    await adapter.side("What did I ask in my previous side question?", history),
+  ).toBe(
+    'Your previous side question was: "What is my favourite colour? One word."',
+  );
+  expect(await requested()).toEqual([
+    { subtype: "side_question", question },
+    {
+      subtype: "side_question",
+      question: "What did I ask in my previous side question?",
+      history,
+    },
+  ]);
+  // The recording holds no more answers, so the fake answers with nothing.
+  await expect(adapter.side("And now?", [])).rejects.toThrow(
+    "Claude gave no answer",
+  );
+});

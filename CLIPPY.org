@@ -1,0 +1,272 @@
+#+TITLE: all-my-agents: Clippy
+#+DATE: [2026-11-25 Wed]
+#+TODO: TODO DOING BLOCKED | DONE DROPPED
+#+STARTUP: overview
+
+* How to use this file
+
+This file is the spec and the plan of one change. The change adds Clippy, an agent that works on the app's own state and on Robert's view of it. It holds the decisions, the design, the facts, and the steps. =BRIEF.org= stays the spec of the app. Where the two disagree about Clippy, this file wins, until the last step brings =BRIEF.org= up to date.
+
+To track progress:
+
+1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
+2. Tick each box when its part works and its check passes.
+3. After the last box, set the step to ~DONE~. Write the commit and what you found into its line "Result", in a few sentences.
+4. Put each new fact into [[*Facts]], with its source and date.
+5. When a step shows that the design cannot work, set the step to ~BLOCKED~ and say why in "Result". Do not work around the design.
+6. A changed decision gets a new row in [[*Decisions]]. Strike the old row with ~+…+~ and keep it.
+
+* Where it stands
+
+Planned on 2026-11-25 by the meta agent ~ama-noble-lynx-as39n~. The mockups are in =/tmp/clippy-mockups/index.html=. Robert approved the mockups and the plan the same day, picked the pill and ~C-c c~, and asked for steps 1 to 3 first. Steps 1 to 3 are live since 2026-11-25, as f4872bc on ~live~, not merged into ~main~. Step 4 is next.
+
+* Goal
+
+Robert's words, on 2026-11-25:
+
+#+BEGIN_QUOTE
+I want another kind of agent that should really focus on the ~all-my-agents~ app and its app state itself. Let's call it ~clippy~.
+
+E.g. things that agent should do:
+- answer me: What agents are currently working on hyper PRs?
+- it should be able to run commands and modify the app state, including the view: "open all ama agents in windows. display all of these windows side by side" etc.
+- "watch if any agent opens a new PR, then update my PR list" etc.
+
+This means ~clippy~ really needs to be able to see my view (at least some representation of it) and it needs to be able to run commands as I do. This means its context needs to be kept up to date with the current UI. Maybe one way to do this is to send necessary information as a prefix of my prompts but clearly delimited so that it can be parsed by the agent.
+
+The UI in which Clippy is displayed should not be a normal buffer, but it should be displayed inside an overlay box that floats on top of all windows and the normal "all my agents" UI. Popping this view open, or minimizing it, or completely shutting Clippy down should be commands that I can run. The actual conversation UI of Clippy can be minimal. It does not have to have all the same UI features as normal agents have. I should still be able to see things like the selected model and also be able to change the model, and so on. The box should also be resizable.
+#+END_QUOTE
+
+Meta agents change the app's code. Clippy changes nothing in the code: it reads and drives the running app for Robert, as he would with the pages and the CLI.
+
+* Terms
+
+- Clippy :: the one agent per dashboard that answers Robert about the app and acts in it for him. An ama agent like any other: a runner, a harness, a transcript.
+- Box :: the floating window that shows Clippy's conversation on top of the frame's windows.
+- Tab :: one browser tab of the dashboard, the frame (=WINDOWS.org=). It has an ID that lasts across its reloads.
+- View block :: the text that the box puts before each of Robert's prompts. It names the tab and says what the tab's windows show.
+- UI command :: an order from ~ama ui~ to one tab, such as "show these windows". The tab runs it and answers with its view.
+
+* Decisions
+
+| Topic | Decision |
+|-------+----------|
+| Name | Clippy. |
+| What Clippy is | An ama agent with a runner, started by the dashboard. Its model switch, question form, Stop, and queue are the ones every agent has. |
+| Which agent | 2026-11-25: the server keeps the ID of the agent that it started as Clippy in its saved state. An ID prefix would also match an ordinary agent named "Clippy". |
+| Only one | 2026-11-25, Robert: "There should only ever be one clippy." A start while Clippy runs opens that one, and one start runs at a time. |
+| Promote | 2026-11-25, Robert wants to promote Clippy's conversation to a full agent. Promote drops the server's mark: the same agent, with its process and conversation, becomes an ordinary agent, and the next start makes a new Clippy. No fork and no restart. |
+| Running | 2026-11-25, Robert: by default Clippy does not run, and no pill shows. Only ~clippy~ starts it. Closing Clippy ends its agent, and the box and the pill go away. |
+| How many | 2026-11-25: one Clippy per dashboard, shared by every tab and browser. Each prompt names the tab that it came from, so Clippy acts on that tab. |
+| Visibility | 2026-11-25: Clippy shows only in its box. The overview, ~GET /api/agents~, ~ama agents~, the counts, the buffer menu, and the AI summaries leave it out. A closed Clippy shows on the Recently closed page like any closed agent. |
+| Box content | 2026-11-25: the box shows Clippy's conversation with the conversation page's own code, in a compact form. No chat component of its own. |
+| The box | A floating window over all windows. It is not part of the layout, the buffer menu, or the history. Robert moves it by its bar and resizes it by its edges. |
+| States | Open, minimized, and closed. Closed means that the agent closed. |
+| Pill | 2026-11-25, Robert: the minimized box is a pill that floats over the windows. He can drag it anywhere, and the browser keeps its place. |
+| Context | Robert's idea: the box puts a view block before each prompt, between clear delimiters. The page hides the block in Clippy's conversation, and a chip shows it on a click. |
+| Acting on the view | A small set of UI commands through ~ama ui~, run by the tab: its view, a new layout, and a page command by name. No evaluated code. |
+| Acting on agents | The CLI that exists (~ama agents~, ~ama closed~, ~ama label~, ~ama refresh~, ~ama agent~), and ~ama api~ for each HTTP route that has no command. |
+| Watches | Clippy watches with its harness's own background tools, such as Claude Code's Monitor, over ~ama agents --format json~ or ~gh~. The app adds no watch of its own. |
+| PR list | 2026-11-25: Robert's "PR list" is the skill ~my-prs~ in =~/Documents/workspace/.agents/skills/my-prs/=, which the closed agent ~6ea9f109~ used. Clippy should find such things itself, from the closed agents and their conversations, or else ask. |
+| Asking first | Clippy asks Robert in a question before it closes, stops, restarts, rewinds, or prompts another agent, and before it forgets a closed one. It reads freely. |
+| +Minimized look+ | +Open: a pill in the bottom right corner, or a tab on the right edge (mockup C).+ |
+| Toggle key | 2026-11-25: ~C-c c~. |
+
+* Design
+
+** The idea in one sentence
+
+Clippy is an ordinary agent in a floating window, and each prompt carries the tab's view, so Clippy acts with the CLI as Robert would.
+
+** Clippy, the agent
+
+- "Start Clippy" starts an agent on this machine through ~POST /api/clippy~, as "Start meta agent" does (=src/server/meta.ts=). The new file =src/server/clippy.ts= holds it.
+- The server keeps Clippy's machine and ID in =summaries.json=, as ~clippy~, and sends them to the pages in the state and in a change ~clippy~. Clippy runs while the store lists that agent. A second start while it runs answers with that agent. One start runs at a time, and it answers only once the store lists the new agent, so a second start then finds it.
+- It runs in the workspace ~clippy~, with that fixed ID, which the first start makes. The workspace never shows, since none of its agents show.
+- Its folder is =clippy/= in the dashboard's state folder (~--state-dir~). Each start writes =AGENTS.md= there, the text of the app's skill ~clippy~ (=src/runner/skills/clippy/SKILL.md=), and =CLAUDE.md=, which says ~@AGENTS.md~. So each harness reads the instructions, and they match the code that runs. Claude Code keeps its memory by folder, so the next Clippy remembers what this one learned, such as where the PR report lives.
+- =config.yaml='s new key ~clippy-profile~ names the profile that Clippy starts with. The default is ~claude~. The start takes ~agent-models~ for the profile's harness, as any new agent does. The box's model switch changes the model later.
+- =src/view/view.ts= leaves Clippy out of the rows, the groups, the counts, and the workspaces, so the overview, ~GET /api/agents~, and ~ama agents~ agree. The automatic summaries skip it (=src/server/auto.ts=), and the buffer menu leaves it out (=src/page/buffer-menu.ts=). ~/api/state~ keeps it, so the frame finds it.
+
+** The box
+
+The box is a floating window of the frame (=src/page/frame.ts=), with the window ID ~clippy~. It is not a leaf of the layout, so the window commands, the layout's =sessionStorage=, and the browser's history do not see it. It shows the buffer of Clippy's conversation, =/agents/<machine>/<Clippy's ID>=, with a view of its own, as a second window on one buffer does (=docs/windows/shared-buffers.org=).
+
+- Its view starts compact (~ViewStart.compact~). The conversation's mode line becomes the box's one bar: the paperclip and "Clippy", the state, the model switch, how full the context is, minimize (=–=), and close (=✕=). The header line with the summary, the key hints under the prompt box, the back arrow, and the folder segment go. Tool calls start folded, as ~conversation.show-tools: false~ does, and =t t= still shows them.
+- The model segment stays in the view's own markup, as on the conversation page. The view finds its segments by ID in its root. In the mockups, a segment that moved out of the root broke the view's render.
+- A drag of the bar moves the box. A drag of its left edge, top edge, or top left corner resizes it. It keeps at least 320 by 240 px, and stays inside the browser window when the browser window shrinks. The browser keeps the box's place and size in =localStorage=, so every tab of the browser opens it there.
+- Each tab keeps whether its box is open or minimized in =sessionStorage=, with its layout, so a reload brings the box back. The reload snapshot holds the box's view under the window ID ~clippy~, as for any window.
+- Keys: the box is a window, so it takes the keys while it has the focus, and the layout's windows go gray. 2026-11-25, Robert: =ESC= in the box minimizes it, and the focus goes to a layout window. So in the box, cancel (=ESC=, =C-g=) minimizes the box once nothing else is left to cancel, such as selected text, a completion list, or a snippet's fields, and so does =q=, which leaves a conversation elsewhere. A click into the box gives it the focus. =C-x o= and the windmoves go from the box to the layout's last active window. The layout's window commands, such as =C-x 3=, act on the layout as if the box were not there. The address bar, the title, Back, and Forward follow the layout's last active window, also while the box has the keys. A link in Clippy's reply opens in that window.
+- Commands of every page, in the keys section ~general~:
+  - ~clippy~ (=C-c c=): opens the box and puts the focus in its prompt box. In the box, it minimizes the box. Without a Clippy, it starts one and opens the box once the machine lists it.
+  - ~clippy-close~: opens the Close dialog (=src/page/close-dialog.ts=) for Clippy. On Close, Clippy's agent closes, and the box and the pill go away in every tab. The bar's =✕= does the same.
+  - ~clippy-promote~: asks in the palette for a name, renames Clippy when the name is not empty, and promotes it (~POST /api/clippy/promote~). The box goes, and the agent's conversation shows in the layout's active window. It stays in the workspace ~clippy~, which then shows in the overview.
+- Minimized, the box is a pill that floats over the windows, with Clippy's state, such as "working", "asks you", or "1 unread". A click opens the box. A drag moves the pill, and the browser keeps its place in =localStorage=. The pill shows only while Clippy runs.
+- Clippy reads its turn as any conversation page does: the box marks it read while it has the focus.
+- Below 700 px, the open box takes the screen, as the active window does there. Its bar drops the state word and the context.
+
+** The view block
+
+Before each prompt from the box, the page puts the tab's view, then a blank line, then Robert's text:
+
+#+BEGIN_EXAMPLE
+<ama-view>
+{"tab": "k3f9", "at": "2026-11-25T15:01:12+01:00",
+ "layout": {"row": [{"share": 0.5, "window": "1"}, {"share": 0.5, "window": "2"}]},
+ "active": "1",
+ "windows": {
+   "1": {"address": "/?show=all&label=hyper", "page": "overview", "selected": "local:upload-retry"},
+   "2": {"address": "/agents/local/player-seek", "page": "agent", "agent": "local:player-seek"}}}
+</ama-view>
+
+Which agents work on hyper PRs right now?
+#+END_EXAMPLE
+
+- One function of the frame builds it, ~tabView()~, and ~ama ui state~ returns the same JSON.
+- It holds what only the tab knows: the tab's ID, the time, the layout as a tree, the active window, and per window its address, the kind of its page, its agent, and the selected agent. It holds no agent list. An overview's address names its filters with the API's names, so ~ama agents~ with the same filters lists what Robert sees in that window.
+- The agent panel gets the option ~prefix~, a function that it calls at each send. Only the box passes it.
+- The conversation reader splits a leading view block off each prompt, in one place: the ~PARSERS~ table of =src/conversation/read.ts=. The prompt's text is then Robert's text, so the sent marks, the summaries, the word completion, and the prompt search (=M-r=) see no block. The entry keeps the block as ~view~.
+- The box shows a chip ~view~ in each prompt's head. A click opens the block under it.
+
+** ~ama ui~
+
+~ama ui~ sends a UI command to one tab, and prints the tab's answer: its view after the command, as JSON.
+
+- ~ama ui state --tab ID~ prints the tab's view.
+- ~ama ui layout --tab ID~ reads a layout from stdin and shows it. A layout is a tree: an address is a window, and ~{"row": [...]}~ or ~{"column": [...]}~ splits, with an optional ~"shares"~ list and ~"active"~, the index of the active window. The frame gives the new windows the IDs 1, 2, …, and each window that had that ID before keeps its old buffer as its previous one, so =C-x ←= goes back. The frame checks the result with ~parseLayout~, as it checks the layout of =sessionStorage=.
+- ~ama ui command --tab ID [--window N] NAME~ runs a page command by its name in a window, the active one by default, as =M-x= does. A command that opens a dialog, such as ~close~, opens it for Robert.
+
+The way there:
+
+1. The tab keeps its ID in =sessionStorage=, so the ID lasts across reloads. Today a page makes a new ID at each load (=src/server/page-streams.ts=). ~ama live eval page/<id>~ uses the same ID and gains from the change.
+2. The CLI sends ~POST /api/tabs/<tab>/ui~ with the command, with the Origin header, as the other CLI commands do.
+3. The server sends the event ~ui~ with a token on that tab's stream, and waits up to 10 s for the tab's answer on ~POST /api/ui/<token>~. It reuses the waiting of evaluations in =page-streams.ts=. A tab that has no open stream gives 404.
+4. The frame runs the command and posts its view.
+
+** ~ama api~
+
+~ama api METHOD PATH [BODY]~ calls a route of the dashboard's HTTP API with the Origin header and a JSON body, and prints the answer. It gives Clippy the actions of the pages that the CLI lacks. Examples are a status set by hand, a silence, a rename, and a closed agent's conversation. The routes keep their checks.
+
+** Links to the app's pages
+
+=src/page/markdown.ts= shows a link whose target is not a web link as plain text. It will link an address of one of the app's pages, such as =/agents/local/upload-retry= or =/?label=hyper=. A click shows it in the window of the reply, or for the box in the layout's last active window. So Clippy can link the agents that it names. This holds for every conversation.
+
+** The skill ~clippy~
+
+=src/runner/skills/clippy/SKILL.md=, which ~ama skill clippy~ prints and the start writes as Clippy's =AGENTS.md=. It says:
+
+- who Clippy is: Robert's helper for the app and its agents, which answers short, since the box is small
+- the view block, and that the tab of the last block is the one to act on
+- the commands: ~ama agents~ with the filters, ~ama closed~, ~ama label~, ~ama refresh~, ~ama agent~ and the skill ~spawn~, ~ama ui~, ~ama api~ with the routes that matter
+- how to find things: search the closed agents (~ama closed --search~), read a closed agent's conversation (~ama api GET /api/closed/<id>/conversation~), and read a folder's skills, as for Robert's "PR list". Then remember the answer.
+- how to watch: a background monitor over ~ama agents --format json~ or ~gh~, and what to do on an event
+- where to start agents for Robert: with ~--standalone~ and the workspace that fits, so they show as his own agents, and plain workers for Clippy's own help
+- the rules: ask before closing, stopping, restarting, rewinding, prompting another agent, or forgetting a closed one. Never run ~ama live~. Never touch the app's code, config, or state files.
+
+** The three examples
+
+- "What agents are currently working on hyper PRs?" :: ~ama agents --label hyper --format json~ gives each agent's work, status, and links, and the summaries name the PRs.
+- "Open all ama agents in windows, side by side" :: ~ama agents --label ama --format json~ gives the agents, and ~ama ui layout --tab k3f9~ shows them in a row.
+- "Watch if any agent opens a new PR, then update my PR list" :: Clippy finds the skill ~my-prs~ through the closed agent that last used it. It starts a monitor that compares the PR links of ~ama agents --format json~ every few minutes. On a new PR, it starts an agent in =~/Documents/workspace= with ~/my-prs~, or runs ~just my-prs-pi~ there.
+
+** What the design rejected
+
+- A chat component of its own for the box: Robert chose the conversation page's code.
+- One Clippy per tab: Robert chose one per dashboard.
+- An ID prefix such as ~clippy-~ to tell Clippy: an ordinary agent named "Clippy" gets such an ID too.
+- Promote as a fork into a new agent: the fork restarts the harness and leaves two copies of the conversation. Dropping the mark keeps the one agent as it runs.
+- Clippy as a profile: a profile shows as a button in the Start dialog, and a worker inherits its caller's profile, so the profile cannot say which agent is Clippy.
+- ~ama live eval page/<id>~ for the view: it runs code, reaches only the active window's buffer, and is a meta agent's tool. Named UI commands stay stable when the code changes.
+- A stream of every change of the view into Clippy's context: each change would cost tokens. The block per prompt and ~ama ui state~ on demand are enough.
+
+* Facts
+
+Found on 2026-11-25 while rendering the mockups, with a test dashboard on fake agents:
+
+- The conversation page lays out well in a window of 480 by 600 px, with its own container rules for narrow windows (=conversation.css=, =@container (max-width: 480px)=). The question form, the model menu, and the prompt box fit.
+- The view finds its parts by ID inside its root. A copy of the model segment outside the root broke ~renderHeader~ (=conversation.ts=, line 1380). The box's bar must be the view's own mode line.
+- A menu opens under its anchor (=src/page/menu.ts=), also under a segment at the top of the box.
+- =src/page/markdown.ts= shows a link to =/agents/…= as plain text, since only web links become links.
+- The fake harness ends a background task with a turn of its own, "as Claude does" (=src/runner/fake-harness.ts=). So a Claude Clippy wakes up for a background task's end.
+- Robert's PR report is the skill =~/Documents/workspace/.agents/skills/my-prs/SKILL.md=. The closed agent ~6ea9f109-ba08-43db-a257-3e50efa8ce17~ ran it last, in =~/Documents/workspace=. ~ama closed --search~ finds that agent by its ID, and its summary names the report.
+
+** Not checked yet
+
+- Whether each event of Claude Code's Monitor starts a turn of a runner's Claude while it is idle, as a background task's end does.
+- Whether Codex or Pi can watch in the background at all. Without that, a Codex or Pi Clippy watches only during a turn.
+
+* Steps
+
+How the work runs:
+
+- A meta agent works in its worktree and applies each step on its own after its checks, as the skill ~live~ says. UI steps apply only after Robert's word on their screenshots.
+- =AGENTS.md='s ground rules hold: test servers and browser checks run on fake agents, with a session, a state folder, a config, and a port of their own. Clippy's own rules come from its skill: the ground rules bind the agents that work on this repo, not Clippy.
+
+** DONE 1: Clippy, the agent [6/6]
+- Needs: nothing
+- Who: meta agent ama-noble-lynx-as39n, 2026-11-25
+- Result: afb2389. The server keeps Clippy's mark in =summaries.json=, so the ID can be anything: ~agentId("Clippy")~. Promote only drops the mark. ~just check~, the unit tests next to the changes, the whole ~just test~ (969), and the new smoke check passed.
+- [X] ~POST /api/clippy~ in =src/server/clippy.ts=: the workspace ~clippy~, the folder in the state folder with =AGENTS.md= and =CLAUDE.md=, the profile of ~clippy-profile~, and the mark in the saved state. A second start finds the running Clippy, and one start runs at a time.
+- [X] ~POST /api/clippy/promote~ drops the mark.
+- [X] ~clippy-profile~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file".
+- [X] The skill ~clippy~, first version, and ~ama skill clippy~.
+- [X] ~State.clippy~ and the change ~clippy~. =view.ts=, =auto.ts=, and =buffer-menu.ts= leave Clippy out. ~/api/state~ keeps it.
+- [X] Unit tests of the view and of the start, and ~just smoke~ with a fake Clippy.
+
+** DONE 2: The box [7/7]
+- Needs: 1
+- Who: meta agent ama-noble-lynx-as39n, 2026-11-25
+- Result: The box's view runs the conversation page with ~?box~, its mode line as the bar. The frame keeps the layout's active window, and ~boxActive~ says when the box has the keys. A new agent's live stream ended with a retry of 5 s, above the page's 3 s, so every new agent's page said "reconnecting…" until its first prompt: the retry is 2 s now. The box is a window outside =.windows=, the layout's element, which the checks and the frame read as the layout's windows (6c00097). =test/keys-clippy.ts=, =keys-windows.ts=, =keys-buffers.ts=, =keys-shared.ts=, and =keys-conversation.ts= pass.
+- [X] The floating window ~clippy~ in =frame.ts=: open, minimized, and gone. Its state per tab in =sessionStorage=, its place and size per browser in =localStorage=, and its view in the reload snapshot.
+- [X] The compact view of the conversation page: its mode line as the bar, with minimize and close. No header line, key hints, back arrow, or folder. Tool calls start folded.
+- [X] Move by the bar, resize by the left and top edges, within the limits.
+- [X] Keys and focus: the box as the active window, the way back to the layout, window commands on the layout, links into the layout's window, the address bar and the history unchanged.
+- [X] The commands ~clippy~, ~clippy-close~, and ~clippy-promote~, in =keys.ts= and =config.yaml=, and the start of a new Clippy.
+- [X] The pill with Clippy's state, which a drag moves, and the phone's full screen.
+- [X] =test/keys-clippy.ts= in ~just keys~: open, minimize, close, promote, move the box and the pill, resize, a reload, a send, the model menu, and a question. =test/keys-widths.ts= with the box open.
+
+** DONE 3: The view block [4/4]
+- Needs: 2
+- Who: meta agent ama-noble-lynx-as39n, 2026-11-25
+- Result: The block is one line of JSON between ~<ama-view>~ and ~</ama-view>~, and a prompt that starts with =/= or =$= goes without it, so its command still works. The tab's ID is the page's ID of =stream.ts= for now, which a reload changes; step 4 keeps it in =sessionStorage=. The prompt's chip is a =<details>= element. lessismore: an edit (=e=) of a prompt with a block fails, since the transcript's text holds the block.
+- [X] ~tabView()~ in =frame.ts=, checked through =test/keys-clippy.ts=, which reads the block at Clippy's runner.
+- [X] The agent panel's option ~prefix~, which only the box passes.
+- [X] The split in =read.ts='s ~PARSERS~, the entry's ~view~, and the prompt search without the block. Unit tests for Claude, Codex, and Pi lines.
+- [X] The chip ~view~ in the box's prompt heads.
+
+** TODO 4: ~ama ui~ [0/4]
+- Needs: 3
+- Who:
+- Result:
+- [ ] The tab's ID in =sessionStorage=, also for ~ama live eval page/<id>~.
+- [ ] ~POST /api/tabs/<tab>/ui~ and ~POST /api/ui/<token>~, with the checks of every route.
+- [ ] The frame's ~state~, ~layout~, and ~command~, and the CLI ~ama ui~.
+- [ ] Unit tests of the layout tree, and a browser check: ~ama ui layout~ puts three windows in a row.
+
+** TODO 5: ~ama api~ [0/2]
+- Needs: nothing
+- Who:
+- Result:
+- [ ] ~ama api METHOD PATH [BODY]~ in =src/cli.ts=, with the CLI's exit codes.
+- [ ] A check in ~just smoke~.
+
+** TODO 6: Links to the app's pages [0/2]
+- Needs: 2
+- Who:
+- Result:
+- [ ] =markdown.ts= links the addresses of the app's pages, and a click shows the page in a window of the layout.
+- [ ] Unit tests in =markdown.test.ts=, and a browser check of the click.
+
+** TODO 7: Clippy at work [0/3]
+- Needs: 4, 5, 6, and Robert's word for a live check
+- Who:
+- Result:
+- [ ] The skill's full text, with the commands, the routes, the rules, and the watch recipe.
+- [ ] A live check in a scratch folder with copied configs: the three examples on a test dashboard with fake agents, and Claude Code's Monitor waking a runner's Claude ([[*Not checked yet]]).
+- [ ] =HARNESS-FEATURE-MATRIX.md=: a row for Clippy's watches.
+
+** TODO 8: Into BRIEF.org [0/2]
+- Needs: 7
+- Who:
+- Result:
+- [ ] BRIEF.org gets Clippy: its features, the box, the config key, the routes, the CLI, and the keys. This file's steps move to =docs/clippy/steps.org=.
+- [ ] ~just checks~ passes, and the merge into ~main~.

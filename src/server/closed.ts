@@ -28,6 +28,7 @@ import {
   parseClosedQuery,
 } from "../view/closed.ts";
 import {
+  conversationReference,
   findMachine,
   iso,
   labelError,
@@ -112,6 +113,22 @@ export class ClosedList {
     if (kept.length === this.entries.length) return;
     this.entries = kept;
     this.save();
+  }
+
+  /** Prompt references use the runner ID. Listing them needs no transcript reads on the machines. */
+  references(targets: Target[]) {
+    this.prune();
+    return this.entries.toSorted(newestFirst).flatMap((entry) => {
+      const target = targets.find((t) => t.id === entry.target);
+      if (!target || !entry.record.conversation) return [];
+      return [
+        conversationReference(
+          target.label,
+          entry.record,
+          entry.summary?.summary.work,
+        ),
+      ];
+    });
   }
 
   /** The entries of the machine's agents. */

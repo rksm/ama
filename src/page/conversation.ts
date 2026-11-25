@@ -34,6 +34,7 @@ import {
   type Image,
   imageFromUrl,
   rewindRanges,
+  viewPrefix,
 } from "../conversation/entries.ts";
 import type { Subagent } from "../conversation/subagents.ts";
 import type { BackgroundTask, Tasks } from "../conversation/tasks.ts";
@@ -52,6 +53,7 @@ import type {
   ManualStatus,
   State,
 } from "../server/state.ts";
+import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
@@ -80,6 +82,7 @@ import {
 } from "./agent-panel.ts";
 import { renderAnsi } from "./ansi.ts";
 import {
+  type ArtifactBlock,
   blocks,
   type CallBlock,
   copyText,
@@ -87,11 +90,13 @@ import {
   dropped,
   type EntryBlock,
   entriesOf,
+  type ItemBlock,
   keyOf,
   localRewind,
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
+import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
   type CloseMode,
@@ -107,6 +112,7 @@ import {
   killBufferOf,
   remount,
   setAddress,
+  tabView,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
@@ -146,6 +152,8 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedShowThinking,
+  savedShowTools,
   showSavedColumn,
 } from "./start.ts";
 import { store } from "./store.ts";
@@ -154,6 +162,13 @@ import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
 import { timerMs } from "./timers.ts";
 
+// In Clippy's box, the address has the argument ?box (clippy.ts), and the
+// view is compact: its mode line is the box's bar, with minimize and close,
+// and the way back, the folder, the summary, and the keys' hints go
+// (conversation.css). The model and the context stay in the bar, also in a
+// narrow box, and the tab's title follows the layout's window. The buffer
+// starts with its tool calls folded.
+//
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
 // page with the next live reload.
@@ -180,6 +195,9 @@ const MARKUP = `
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
       <button type="button" class="segment folder" id="folder" hidden><span class="path clip" id="folder-path"></span><span class="path" id="folder-short"></span></button>
+      <!-- In Clippy's box only (clippy.ts): the mode line is the box's bar. -->
+      <button type="button" class="segment box-only" data-command="clippy" title="Minimize Clippy (C-c c)" aria-label="Minimize Clippy">–</button>
+      <button type="button" class="segment box-only" data-command="clippy-close" title="Close Clippy: its agent ends" aria-label="Close Clippy">✕</button>
     </div>
   </nav>
   <!-- The header line: the summary, with its time in the gutter, which refreshes it. t s hides it. -->
@@ -837,6 +855,20 @@ export function openConversation(
     update();
   }
 
+  /** Whether tool calls and runs of them show (see render): t t and the name's menu switch it, and each load starts with config.yaml's conversation.show-tools. Clippy's box starts without them. */
+  let showTools = !address.searchParams.has("box") && savedShowTools();
+  function toggleTools(): void {
+    showTools = !showTools;
+    update();
+  }
+
+  /** Whether thinking shows (see render): t T and the name's menu switch it, and each load starts with config.yaml's conversation.show-thinking. Clippy's box starts without it. */
+  let showThinking = !address.searchParams.has("box") && savedShowThinking();
+  function toggleThinking(): void {
+    showThinking = !showThinking;
+    update();
+  }
+
   /**
    * Loads one transcript line in full and puts its entries in place of the
    * clipped ones. With `previous`, the line before it, which holds a Codex
@@ -1239,6 +1271,9 @@ export function openConversation(
     start: ViewStart,
   ): ViewHandle {
     root.classList.add("conversation");
+    /** Whether the view is Clippy's box (see the markup's comment). */
+    const boxed = start.address.searchParams.has("box");
+    root.classList.toggle("box", boxed);
     root.innerHTML = MARKUP;
     bindReferences(root);
     // A reload or a copied link would count as a start again.
@@ -1291,7 +1326,7 @@ export function openConversation(
           line.classList.toggle(`fit-${step}`, i < count);
       };
       const fits = () =>
-        view.offsetWidth <= 480 ||
+        (!boxed && view.offsetWidth <= 480) ||
         (facts.offsetTop === where.offsetTop &&
           where.scrollWidth <= where.clientWidth + 1);
       line.classList.remove("two-lines");
@@ -1339,7 +1374,8 @@ export function openConversation(
       if (closedId !== null && !closedEntry) return;
       const shown = shownAgent();
       const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
-      if (!signal.aborted && inActiveWindow(root)) showTitle(headerTitle());
+      if (!signal.aborted && !boxed && inActiveWindow(root))
+        showTitle(headerTitle());
       // The mode line may shorten these (.clip), so their titles say them in full.
       const workspace = shown.workspace ? `${shown.workspace} /` : "";
       const labels = shown.labels.length ? `:${shown.labels.join(":")}:` : "";
@@ -1357,15 +1393,30 @@ export function openConversation(
       );
 
       const status = byId<HTMLButtonElement>("status");
-      status.disabled = !agent;
-      status.title = shown.status.title;
+      // Clippy gets no summary, so its box shows only its state, and sets no status.
+      status.disabled = !agent || boxed;
+      status.title = boxed ? "Clippy's state" : shown.status.title;
       status.replaceChildren(
-        el("span", `square ${shown.status.kind}`),
-        el("span", "word", shown.status.word),
-        ...(shown.status.detail
-          ? [el("span", "muted agent-state", shown.status.detail)]
-          : []),
-        ...(agent ? [el("span", "drop", "▾")] : []),
+        ...(boxed && agent
+          ? [
+              el(
+                "span",
+                `square ${agent.record.status === "idle" ? "s-unsummarized" : `s-${agent.record.status}`}`,
+              ),
+              el(
+                "span",
+                "word",
+                stateLabel(agent.record.status, agent.record.unread),
+              ),
+            ]
+          : [
+              el("span", `square ${shown.status.kind}`),
+              el("span", "word", shown.status.word),
+              ...(shown.status.detail
+                ? [el("span", "muted agent-state", shown.status.detail)]
+                : []),
+              ...(agent ? [el("span", "drop", "▾")] : []),
+            ]),
       );
 
       const model = byId<HTMLButtonElement>("model");
@@ -1560,7 +1611,7 @@ export function openConversation(
         byId("name"),
         [
           command("edit-labels", "Labels…", readOnly || gone),
-          command("copy-pane", "Copy the agent's ID", closedId !== null),
+          command("copy-agent-id", "Copy the agent's ID", closedId !== null),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
           // A closed agent and a subagent have no refresh.
@@ -1570,6 +1621,8 @@ export function openConversation(
           { label: "View", className: "part", disabled: true, run: () => {} },
           toggle("show-summary", "Show summary", summaryShown),
           toggle("show-context", "Show context", showContext),
+          toggle("show-tools", "Show tool calls", showTools),
+          toggle("show-thinking", "Show thinking", showThinking),
           command(
             "toggle-fold-all",
             container.querySelector(OPEN_BLOCK) ? "Collapse all" : "Expand all",
@@ -1941,7 +1994,7 @@ export function openConversation(
       /** The open editor's block got a new node. */
       let mountLater = false;
       const place = (
-        block: CallBlock | EntryBlock,
+        block: ItemBlock,
         run: HTMLElement | null,
         open = true,
       ) => {
@@ -1968,7 +2021,13 @@ export function openConversation(
         else delete node.dataset.group;
         const context =
           block.kind === "entry" && block.entry.kind === "context";
-        node.hidden = !open || (context && !showContext);
+        const thinking =
+          block.kind === "entry" && block.entry.kind === "thinking";
+        node.hidden =
+          !open ||
+          (context && !showContext) ||
+          (block.kind === "call" && !showTools) ||
+          (thinking && !showThinking);
         order.add(node);
       };
       for (const block of blocks(sorted)) {
@@ -2001,10 +2060,15 @@ export function openConversation(
           opened.has(runKey(header, item.key)),
         );
         toggle.setAttribute("aria-expanded", String(open));
+        // Without tools, a run's header goes, and what else it holds, such
+        // as thinking, shows as if outside the run. The header stays in the
+        // order, so it keeps its folds for when the tools show again.
+        const hideRun = block.kind === "run" && !showTools;
+        header.hidden = hideRun;
         order.add(header);
         for (const item of block.items) {
           nextRuns.set(item.key, header);
-          place(item, header, open);
+          place(item, hideRun ? null : header, open || hideRun);
         }
       }
       const end = cutOffNode();
@@ -2068,7 +2132,7 @@ export function openConversation(
     }
 
     /** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
-    function isLocal(items: (CallBlock | EntryBlock)[]): boolean {
+    function isLocal(items: ItemBlock[]): boolean {
       const first = items[0] && entriesOf(items[0])[0];
       if (!local || !first) return false;
       const range = rewindRanges(loaded()).find(
@@ -2098,9 +2162,13 @@ export function openConversation(
       return node;
     }
 
-    function buildNode(block: CallBlock | EntryBlock): HTMLElement {
+    function buildNode(block: ItemBlock): HTMLElement {
       const node =
-        block.kind === "call" ? callNode(block) : entryNode(block.entry);
+        block.kind === "call"
+          ? callNode(block)
+          : block.kind === "artifact"
+            ? artifactNode(block)
+            : entryNode(block.entry);
       node.classList.add("entry");
       node.dataset.key = block.key;
       return node;
@@ -2145,6 +2213,63 @@ export function openConversation(
       });
     }
 
+    /**
+     * The view block that went before a prompt of Clippy's box, folded into
+     * a line that names its windows, as indented JSON (CLIPPY.org).
+     */
+    function viewDetails(view: string | undefined): HTMLElement[] {
+      if (view === undefined) return [];
+      let text = view;
+      let windows: number | undefined;
+      try {
+        const parsed = JSON.parse(view);
+        text = JSON.stringify(parsed, null, 1);
+        windows = Object.keys(parsed.windows ?? {}).length;
+      } catch {
+        // Not JSON: it shows as it came.
+      }
+      const node = el("details", "view");
+      const label =
+        windows === undefined
+          ? "view"
+          : `view · ${windows} window${windows === 1 ? "" : "s"}`;
+      const summary = el("summary", "", label);
+      summary.title = "What the prompt told Clippy about the tab";
+      node.append(summary, el("pre", "", text));
+      return [node];
+    }
+
+    /**
+     * A page that the agent showed with ama show, in a frame that the
+     * server's policy sandboxes (src/server/artifacts.ts). The frame's script
+     * posts its page's height (see the message listener below).
+     */
+    function artifactNode({ artifact, result }: ArtifactBlock): HTMLElement {
+      const host = closedId === null ? machine : (closedEntry?.machine ?? "");
+      const url = artifactUrl(host, artifact);
+      const node = el("div", "artifact");
+      const open = el("a", "", "Open");
+      open.href = url;
+      open.target = "_blank";
+      open.rel = "noopener";
+      open.title = "Open the page in a tab of its own";
+      const bar = el("div", "artifact-bar");
+      bar.append(el("span", "title", artifact.title), open);
+      const iframe = el("iframe");
+      iframe.src = url;
+      iframe.title = artifact.title;
+      // The server's policy sandboxes the page too. This holds also for an
+      // answer without it.
+      iframe.setAttribute(
+        "sandbox",
+        "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads",
+      );
+      iframe.referrerPolicy = "no-referrer";
+      iframe.loading = "lazy";
+      node.append(head(null, result.time), bar, iframe);
+      return node;
+    }
+
     function entryNode(entry: EntryBlock["entry"]): HTMLElement {
       const key = keyOf(entry);
       switch (entry.kind) {
@@ -2161,6 +2286,7 @@ export function openConversation(
             : [];
           node.append(
             head("you", entry.time, ...absorbed, rewindButton(entry.at)),
+            ...viewDetails(entry.view),
             html("markdown", markdown.prompt(entry.text)),
             ...images(entry.images),
             ...imageLineButton(entry),
@@ -2540,6 +2666,28 @@ export function openConversation(
         : "RET";
     }
 
+    /**
+     * Opens the Fork dialog for the page's live agent: with its open side
+     * chat as the fork's first prompt, when it has one with an answer.
+     */
+    function forkAgent(): void {
+      const message = gone ? null : agentMessage;
+      if (readOnly || !message?.agent) {
+        echo("Only a live agent's page forks its agent");
+        return;
+      }
+      askFork(
+        root,
+        lastingNotice,
+        signal,
+        machine,
+        message.agent.record,
+        message.name,
+        `In workspace "${message.workspace}" on ${message.machine}.`,
+        agentPanel.sideFork(),
+      );
+    }
+
     const agentPanel = createAgentPanel({
       notice,
       root,
@@ -2559,6 +2707,12 @@ export function openConversation(
       completion: savedCompletion,
       entries: loaded,
       recommendButton: true,
+      ...(boxed && {
+        placeholder: "Ask Clippy. It sees your windows.",
+        prefix: () => viewPrefix(JSON.stringify(tabView())),
+      }),
+      side: true,
+      forkSide: () => forkAgent(),
       resume: (machine, pane, program) =>
         openResume(lastingNotice, signal, machine, pane, program),
       signal,
@@ -2584,7 +2738,7 @@ export function openConversation(
     function placeFacts(): void {
       const facts = [byId("model"), byId("context"), byId("subagents-button")];
       const line = byId("dock-line");
-      const below = view.offsetWidth <= 480 && !byId("dock").hidden;
+      const below = !boxed && view.offsetWidth <= 480 && !byId("dock").hidden;
       // A move takes the focus from a segment, so they move only when their place changes.
       if (below === line.contains(facts[0] ?? null)) return;
       if (below) line.append(...facts);
@@ -2767,6 +2921,28 @@ export function openConversation(
     follow.observe(root.querySelector("main") as HTMLElement);
     follow.observe(byId("dock"));
     signal.addEventListener("abort", () => follow.disconnect());
+
+    // An artifact's frame posts its page's height, and an ESC that its page
+    // did not take (FRAME_SCRIPT in src/shared/artifacts.ts). Only a frame of
+    // this view counts, and its page can make up no more than a height and
+    // a step out of the frame. The CSS caps the height.
+    window.addEventListener(
+      "message",
+      (event) => {
+        const frame = [
+          ...root.querySelectorAll<HTMLIFrameElement>(".artifact iframe"),
+        ].find((f) => f.contentWindow === event.source);
+        const data = event.data as Partial<FrameMessage> | null;
+        if (!frame || typeof data !== "object" || data === null) return;
+        if (data.amaArtifact === "height" && Number.isFinite(data.height)) {
+          frame.style.height = `${Math.max(16, Math.ceil(data.height ?? 0))}px`;
+        } else if (data.amaArtifact === "escape") {
+          frame.blur();
+          select(frame.closest<HTMLElement>("[data-key]")?.dataset.key);
+        }
+      },
+      { signal },
+    );
 
     // The line above the prompt box hides while a phone's on-screen keyboard is
     // open (conversation.css), which leaves the visual viewport shorter than the
@@ -3313,7 +3489,7 @@ export function openConversation(
         : (agentMessage?.agent?.record.cwd ?? null);
     }
 
-    /** Copies a short value, such as the pane ID, and names it in the echo area. */
+    /** Copies a short value, such as the agent's ID, and names it in the echo area. */
     async function copyValue(value: string, what: string): Promise<void> {
       try {
         await navigator.clipboard.writeText(value);
@@ -3865,7 +4041,7 @@ export function openConversation(
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
       // A subagent's page copies its agent's ID.
-      "copy-pane": () => {
+      "copy-agent-id": () => {
         if (closedId !== null)
           echo("A closed agent's page has no agent ID to copy");
         else void copyValue(pane, "agent's ID");
@@ -3890,11 +4066,17 @@ export function openConversation(
           );
       },
       "show-context": toggleContext,
+      "show-tools": toggleTools,
+      "show-thinking": toggleThinking,
       "refresh-summary": () => void refreshSummary(),
 
       // A closed or gone agent and a subagent have no panel, so RET does nothing there.
       prompt: () => agentPanel.focus(),
-      back: () => go(root, byId<HTMLAnchorElement>("back").href),
+      // Clippy's box has no way back: q minimizes it, as cancel does.
+      back: () =>
+        boxed
+          ? minimizeClippy()
+          : go(root, byId<HTMLAnchorElement>("back").href),
       "recently-closed": () => go(root, "/closed"),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
@@ -3937,21 +4119,7 @@ export function openConversation(
             agent.record.harness,
           );
       },
-      fork: () => {
-        const message = gone ? null : agentMessage;
-        if (readOnly || !message?.agent)
-          echo("Only a live agent's page forks its agent");
-        else
-          askFork(
-            root,
-            lastingNotice,
-            signal,
-            machine,
-            message.agent.record,
-            message.name,
-            `In workspace "${message.workspace}" on ${message.machine}.`,
-          );
-      },
+      fork: forkAgent,
       restart: () =>
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),
@@ -3983,7 +4151,10 @@ export function openConversation(
         else if (!agentPanel.edit()) cancel();
       },
       "generate-recommended-reply": () => agentPanel.recommendReply(),
+      "side-question": () => agentPanel.toggleSide(),
+      "close-side-question": () => agentPanel.closeSide(),
       "search-prompts": () => agentPanel.searchPrompts(),
+      "insert-conversation": () => agentPanel.insertConversation(),
       "previous-sent-prompt": () => agentPanel.stepSentPrompts(1),
       "next-sent-prompt": () => agentPanel.stepSentPrompts(-1),
       "stage-prompt": () => agentPanel.stagePrompt(),
@@ -4034,6 +4205,15 @@ export function openConversation(
           return true;
         },
         editor: ".block-editor",
+        // In Clippy's box, cancel (ESC, C-g) minimizes the box once nothing
+        // else is left to cancel, such as selected text or a completion
+        // list, and the keys go back to the layout's window.
+        ...(boxed && {
+          closePanel: () => {
+            minimizeClippy();
+            return true;
+          },
+        }),
         // The Rewind dialog and the Close dialog: y confirms, n and C-g cancel,
         // as ESC does. The Fork dialog: C-g cancels.
         dialogKey: (name) => {

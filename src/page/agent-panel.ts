@@ -60,7 +60,7 @@ import {
   type Snippet,
   snippetNameProblem,
 } from "../view/snippets.ts";
-import { age, findMachine } from "../view/view.ts";
+import { age, conversationReference, findMachine } from "../view/view.ts";
 import {
   type Completion,
   type CompletionSettings,
@@ -72,10 +72,25 @@ import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
 import { markInsertion, PASS, echo as showEcho } from "./keyboard.ts";
 import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
-import { openPalette, paletteDialog } from "./palette.ts";
+import {
+  openActions,
+  openPalette,
+  paletteDialog,
+  updatePalette,
+} from "./palette.ts";
 import { createQuestionForm } from "./question-form.ts";
 import { type Field, saveOnReload, takePart, withoutReload } from "./reload.ts";
 import { addText, joinPrompts } from "./sent.ts";
+import {
+  askSide,
+  closeSide,
+  createSideBox,
+  sideAsking,
+  sideForkPrompt,
+  sideOpen,
+  sideQuestion,
+  toggleSide,
+} from "./side.ts";
 import { createSnippetFields } from "./snippets.ts";
 import type { PromptHeight } from "./start.ts";
 import { store } from "./store.ts";
@@ -586,7 +601,7 @@ export interface AgentPanel {
     status: AgentStatus | null,
     question: PendingQuestion | RequestView | null,
     program: string | undefined,
-    runner: Pick<RunnerFields, "queue" | "rev"> | undefined,
+    runner: Pick<RunnerFields, "queue" | "rev" | "turns"> | undefined,
   ): void;
   /** Puts the focus in the question form while the agent is blocked, else in the prompt box. */
   focus(): void;
@@ -642,6 +657,8 @@ export interface AgentPanel {
    * a shell's C-r does. The picked one takes the place of the box's text.
    */
   searchPrompts(): void;
+  /** Inserts the names and machine-qualified IDs of the conversations picked in the palette. */
+  insertConversation(): void;
   /**
    * Steps through the prompts of the agent's conversation that the page
    * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
@@ -692,6 +709,19 @@ export interface AgentPanel {
   >;
   /** Sets the prompt box's height limits. */
   setHeight(height: PromptHeight): void;
+  /**
+   * Opens the agent's side chat, a new one when it has none, or sets it
+   * aside (side.ts). Only a panel with `side` has one.
+   */
+  toggleSide(): void;
+  /** Ends the agent's side chat. */
+  closeSide(): void;
+  /**
+   * The first prompt of a fork that keeps the agent's open side chat, and
+   * the end of the chat once the fork took it, or null when the side chat is
+   * not open or holds no answer.
+   */
+  sideFork(): { prompt: string; close: () => void } | null;
 }
 
 /**
@@ -1097,6 +1127,9 @@ export function createTextEditor(options: {
   };
 }
 
+/** The empty prompt box's text, unless the panel names another. */
+const PLACEHOLDER = "Prompt for this agent.";
+
 export function createAgentPanel(options: {
   /** Shows a failed send whose agent the panel no longer shows. */
   notice: (text: string) => void;
@@ -1128,6 +1161,21 @@ export function createAgentPanel(options: {
   entries?: () => readonly Entry[];
   /** Shows the button for recommendReply() above Send. */
   recommendButton?: boolean;
+  /** The empty prompt box's text, by default "Prompt for this agent." */
+  placeholder?: string;
+  /**
+   * Text that goes before each prompt that the panel sends, but not before
+   * a command or a skill, which must start the prompt. Clippy's box sends
+   * the tab's view block this way (CLIPPY.org).
+   */
+  prefix?: () => string;
+  /**
+   * Asks side questions: /btw in the prompt box, and the side chat's box
+   * above it, whose open chat the box asks (side.ts).
+   */
+  side?: boolean;
+  /** Forks the agent, as the page's F does, for the side chat's Keep as fork. */
+  forkSide?: () => void;
   /**
    * Opens the dashboard's list of the agent's conversations in place of
    * sending /resume alone (openResume in resume.ts). Returns false for a
@@ -1211,6 +1259,16 @@ export function createAgentPanel(options: {
     },
   });
   promptForm.before(questionForm.node);
+  const sideBox = options.side
+    ? createSideBox({
+        changed: showSideMode,
+        fork: options.forkSide,
+        signal: options.signal,
+      })
+    : null;
+  if (sideBox) promptForm.before(sideBox.node);
+  /** The agent's turn count, as the last update named it, for the side chat. */
+  let turns = 0;
 
   /** The agent the panel shows, with its last state and program. */
   let agent: {
@@ -1263,7 +1321,7 @@ export function createAgentPanel(options: {
   const text = createTextEditor({
     parent: part("div.prompt-editor"),
     label: "Prompt",
-    placeholder: "Prompt for this agent.",
+    placeholder: options.placeholder ?? PLACEHOLDER,
     padding: paddingFor(false),
     // Also learns of OverType's own edits, such as a continued list.
     onChange: (value) => {
@@ -1295,6 +1353,18 @@ export function createAgentPanel(options: {
     owner: agentKey,
   });
   const { editor, box: promptBox } = text;
+
+  /** Says in the prompt box whether it asks the open side chat. */
+  function showSideMode(): void {
+    const side = agent !== null && sideOpen(agentKey());
+    const placeholder = side
+      ? "Side question about the conversation, not kept in it. C-c b sets it aside."
+      : (options.placeholder ?? PLACEHOLDER);
+    promptBox.placeholder = placeholder;
+    const shown = node.querySelector(".overtype-placeholder");
+    if (shown) shown.textContent = placeholder;
+    promptForm.classList.toggle("side-mode", side);
+  }
   part("div.prompt-box").before(text.completion.node);
   // A click places the caret after this, so only a focus by key or by the
   // page selects the draft.
@@ -2152,6 +2222,21 @@ export function createAgentPanel(options: {
     const { machine, pane } = agent;
     const typed = promptBox.value;
     if (!typed.trim()) return;
+    const question = sideBox ? sideQuestion(typed, sideOpen(key)) : null;
+    if (question !== null) {
+      if (question && sideAsking(key)) {
+        return echo("The side question's last question waits for its answer");
+      }
+      storeDraft(key, "");
+      editor.setValue("");
+      if (!question) {
+        if (!sideOpen(key)) toggleSide(key, turns);
+        return;
+      }
+      return void askSide(key, question, turns, (body) =>
+        postJson(agentUrl(machine, pane, "side"), body),
+      );
+    }
     // The harness's own picker has no screen to show on.
     if (
       typed.trim() === "/resume" &&
@@ -2195,7 +2280,15 @@ export function createAgentPanel(options: {
     options.onPrompt?.(mark, reached.promise);
     const { error, queued } = await postJson<{
       queued?: { id: string; rev: number };
-    }>(agentUrl(machine, pane, "prompt"), { ...prompt, id, at, mode }).then(
+    }>(agentUrl(machine, pane, "prompt"), {
+      ...prompt,
+      text:
+        (/^\s*[/$]/.test(prompt.text) ? "" : (options.prefix?.() ?? "")) +
+        prompt.text,
+      id,
+      at,
+      mode,
+    }).then(
       ({ queued }) => {
         retries.delete(key);
         return { error: undefined, queued };
@@ -2279,6 +2372,7 @@ export function createAgentPanel(options: {
       showAttachments(promptBox.value);
       if (agent) void updateAttachments(agentKey());
       showStaged();
+      sideBox?.show(agent ? agentKey() : null);
       pageEntries = [];
       pageLoad.abort();
       text.reset();
@@ -2292,6 +2386,8 @@ export function createAgentPanel(options: {
     update(status, question, program, runner) {
       if (!agent) return;
       queueRev = runner?.rev ?? 0;
+      turns = runner?.turns ?? 0;
+      sideBox?.setTurns(turns);
       showQueue(runner?.queue ?? []);
       followQueue();
       const blocked = status === "blocked";
@@ -2370,6 +2466,57 @@ export function createAgentPanel(options: {
       else if (editing.has(agentKey())) echo(EDITING, true);
       else void searchPrompts(false);
     },
+    insertConversation() {
+      if (!agent || promptForm.hidden)
+        return echo("The agent takes no prompt now");
+      const key = agentKey();
+      if (editing.has(key)) return echo(EDITING, true);
+      type Reference = ReturnType<typeof conversationReference>;
+      const entry = (section: string, ref: Reference) => ({
+        section,
+        label: ref.title,
+        detail: ref.id,
+      });
+      const open = [...store.targets.values()].flatMap(({ info, agents }) =>
+        [...agents.values()].map(({ record, summary }) =>
+          entry(
+            "Open",
+            conversationReference(info.label, record, summary?.summary.work),
+          ),
+        ),
+      );
+      selectDraft = false;
+      const menu = openActions(
+        open,
+        "Insert conversation references",
+        [
+          {
+            label: "Insert into prompt",
+            run(chosen) {
+              if (key !== agentKey() || promptForm.hidden || editing.has(key))
+                return;
+              promptBox.focus();
+              const refs = chosen.map(
+                (item) => `${item.label} (${item.detail})`,
+              );
+              document.execCommand("insertText", false, refs.join(", "));
+            },
+          },
+        ],
+        { signal: options.signal },
+      );
+      void getJson<Reference[]>("/api/closed/references", options.signal).then(
+        (closed) =>
+          updatePalette(menu, [
+            ...open,
+            ...closed.map((r) => entry("Closed", r)),
+          ]),
+        (err) => {
+          if (updatePalette(menu))
+            echo(`Could not list closed conversations: ${errorMessage(err)}`);
+        },
+      );
+    },
     stepSentPrompts(step) {
       const { value, selectionStart, selectionEnd } = promptBox;
       const edge = step === 1 ? 0 : value.length;
@@ -2426,6 +2573,18 @@ export function createAgentPanel(options: {
     setHeight(next) {
       height = next;
       text.fit();
+    },
+    toggleSide() {
+      if (sideBox && agent) toggleSide(agentKey(), turns);
+    },
+    closeSide() {
+      if (sideBox && agent) closeSide(agentKey());
+    },
+    sideFork() {
+      if (!sideBox || !agent) return null;
+      const key = agentKey();
+      const prompt = sideForkPrompt(key);
+      return prompt === null ? null : { prompt, close: () => closeSide(key) };
     },
   };
 }

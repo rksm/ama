@@ -1,0 +1,71 @@
+#+TITLE: Side questions
+#+DATE: [2026-11-24 Tue]
+
+Robert wants to ask an agent a quick question about its conversation, and get an answer that does not stay in the conversation. Claude Code's ~/btw~ does this. This file was the plan of that change, and is now its record: BRIEF.org holds the design (F39, "Side question" in "Agent actions", and the adapters' notes), and =experiments.org= the experiments of S1.
+
+* The idea
+
+A side question is an ephemeral fork: the harness answers from a copy of the conversation, and then drops the copy. The main conversation, its transcript, and its turn stay as they are.
+
+Each harness answers with its own means, in the agent's runner ("native fast path", Robert's pick of 2026-11-24). The server asks no model of its own for it.
+
+* Decisions
+
+- Native in each harness, not a forked agent and not a summary on the server. Robert's pick of 2026-11-24.
+- Only the plain side question for now. Robert's pick of 2026-11-24. Keeping a side chat as a fork came after all, on his word of 2026-11-25 (S7). Not in this change: fork from an earlier block, sending the answer back into the prompt box, a fork from a summary, and a model of its own for side questions.
+- The CLI gets ~ama agent side ID QUESTION~ too, for agents and scripts. Robert's word of 2026-11-25.
+- The page asks side questions on the conversation page only, not on the overview. Robert's word of 2026-11-25.
+- Mockups of the page come before the page's code. Robert's word of 2026-11-25.
+- The answer shows in a box above the prompt box (mockup A of 2026-11-25). A side chat can be set aside into a one-line strip and opened again later. The page keeps one side chat per agent, for the browser tab, as it keeps the prompt box's draft. Robert's pick of 2026-11-25.
+- The side question reads and answers. It changes no files. Claude's side question has no tools. A Codex fork keeps its tools, so its instructions forbid changes, as Codex's own side chats do.
+
+* What the harnesses offer
+
+Found in the installed binaries on 2026-11-24: Claude Code 2.1.331 with the Agent SDK 0.3.331, Codex 0.171.0, and Pi 1.6.0.
+
+** Claude Code
+- ~/btw~ sends the control request ~side_question~ with the question and the earlier questions and answers of the same side chat (~history~). The SDK calls it ~Query.askSideQuestion(question, { history })~. Its type files do not name it, so the adapter needs a cast.
+- Claude answers in one model call without tools (~maxTurns: 1~, every tool denied). The call reuses the prompt cache of the main conversation and writes nothing into the transcript (~skipTranscript~). It runs while a turn runs.
+- A system reminder tells the model that this is a side question, to answer it at once, and not to write tool calls as text.
+- The answer can be ~null~, or a stand-in text that Claude marks ~synthetic~. Claude ends a request after 11 minutes.
+
+** Codex
+- Codex's own side chat is a thread that ~thread/fork~ makes with ~ephemeral: true~. ~lastTurnId~ forks through a given turn. The fork keeps its tools.
+- Codex puts a boundary into the fork: the history before it is reference only, its instructions are not the task, and the model changes nothing unless the user asks for it in the side conversation.
+- To check: whether an ephemeral fork writes a rollout file, whether it works while the main thread runs a turn, and how the adapter ends the fork's thread afterwards.
+
+** Pi
+- Pi has no side question. ~--fork~ cannot go with ~--no-session~.
+- Way A: the extension that the adapter installs already (for rewinds) asks the model itself, with the active branch's messages and without tools, and adds no entry to the session.
+- Way B: a second ~pi --mode rpc~ with ~--fork <file> --session-dir <scratch folder>~, one prompt, and then the adapter removes the folder.
+- Way A is closer to Claude's side question and starts no process. The first step finds out whether Pi's extension API allows it.
+
+* Design
+
+** The runner
+- The adapter interface gets ~side(question, history)~, which resolves to the answer text. ~history~ holds the earlier questions and answers of the same side chat.
+- The runner takes a new request, ~side~, with the question and the history, and answers with the text. It takes the request also while a turn runs or a request waits. The record does not change, and the queue does not wait for it.
+- The fake harness answers a side question with a text that names the question, for the tests.
+
+** The server and the CLI
+- A new agent route, ~POST side~, sends the runner's ~side~ and answers with the text. It checks the request as every action does (~checkHost~, ~checkAction~).
+- The route waits long, so it calls ~server.timeout(req, 0)~, as a refresh with ~wait~ does.
+- ~ama agent side ID QUESTION~ sends the runner's ~side~ on the agent's machine and prints the answer. ~--history FILE~ passes earlier questions and answers as JSON.
+
+** The page
+- In the prompt box, ~/btw QUESTION~ asks the side question instead of sending a prompt, as ~/resume~ alone opens the palette now. A command ~side-question~ in the palette, with a key, opens the same.
+- The answer shows in a box above the prompt box, with the question. While the box is open, the prompt box asks follow-ups, which send the history along. =ESC= closes the box, and the side chat ends with it.
+- A key and a click on the box's head set the side chat aside: the box folds into one line above the prompt box, with the count of questions and the last question, and the prompt box sends prompts again. The same key or a click on the line opens it again. The line says when the conversation went on since the last answer, and the box marks how many turns. Nothing runs while a side chat is set aside: each question sends the history.
+- A ~/btw~ while a side chat is set aside adds to it.
+- The box belongs to the agent and not to one window, as the prompt box's text does (BRIEF.org, "Frame and buffers").
+- Open: whether the answer's text can stream in later.
+
+* Steps
+
+- [X] S1. Experiments, one per harness, in a scratch folder with copied configs: Claude's ~askSideQuestion~ during a turn, Codex's ephemeral fork during a turn, and Pi's ways A and B. Each notes the files that the harness writes and what the main conversation shows afterwards. Results go to ~docs/side-questions/~.
+- [X] S2. ~side~ in the adapter interface, the three adapters, and the fake harness, each with a fixture of its protocol lines.
+- [X] S3. The runner's request ~side~ and ~ama agent side~, with their check in =src/runner/runner.test.ts=, and a side question per harness in ~just live-harnesses~.
+- [X] S4. The server's route, with its check in =src/server/requests.test.ts=.
+- [X] S5. Mockups of the answer box for Robert, and then the page: ~/btw~, the palette command, and the answer box, with a check in ~just keys~.
+- [X] S6. BRIEF.org, HARNESS-FEATURE-MATRIX.md, the keys in ~config.yaml~, and one run of ~just live-harnesses~ with a side question per harness.
+- [X] S7. Robert's word of 2026-11-25: keep a side chat as a fork. "Keep as fork" and =F= while the side chat is open fork the agent with the side chat as the fork's first prompt (~POST fork~'s ~prompt~), and =C-c B= closes the side chat. The plain side question of the decisions above left this out at first.

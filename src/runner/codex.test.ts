@@ -1023,3 +1023,53 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
     result: { decision: "accept" },
   });
 });
+
+test("a side question runs in an ephemeral fork, read-only, and leaves the thread's turn alone", async () => {
+  const { adapter, events, sent, until } = await replay("side-question");
+  await adapter.prompt({
+    text: "My favourite colour is teal. Reply with the word OK only.",
+    images: [],
+  });
+  await until((e) => e.type === "turn-end");
+  const question = "What is my favourite colour? One word.";
+  expect(await adapter.side(question, [])).toBe("Teal");
+  const history = [{ question, response: "Teal" }];
+  expect(
+    await adapter.side("What did I ask in my previous side question?", history),
+  ).toBe("What is my favourite colour?");
+  const forks = sent().filter((m) => m.method === "thread/fork");
+  expect(forks[0].params).toMatchObject({
+    ephemeral: true,
+    excludeTurns: true,
+  });
+  expect(forks[0].params.developerInstructions).toContain(
+    "Side conversation boundary",
+  );
+  const [main, ...sides] = sent().filter((m) => m.method === "turn/start");
+  expect(sides.map((m) => m.params.threadId)).not.toContain(
+    main.params.threadId,
+  );
+  expect(sides[0].params).toMatchObject({
+    input: [{ type: "text", text: question }],
+    approvalPolicy: "never",
+    sandboxPolicy: { type: "readOnly" },
+  });
+  expect(sides[1].params.input[0].text).toContain("Your answer: Teal");
+  // Each fork's thread is let go, the last one without waiting.
+  const unsubscribed = () =>
+    sent()
+      .filter((m) => m.method === "thread/unsubscribe")
+      .map((m) => m.params.threadId);
+  for (let i = 0; i < 200 && unsubscribed().length < 2; i++)
+    await Bun.sleep(10);
+  expect(unsubscribed()).toEqual(sides.map((m) => m.params.threadId));
+  // The fork's turns neither end the agent's turn nor show its text.
+  expect(events.filter((e) => e.type === "turn-end")).toHaveLength(1);
+  expect(
+    events
+      .filter((e) => e.type === "text")
+      .map((e) => e.type === "text" && e.text)
+      .join(""),
+  ).toBe("OK");
+  await adapter.stop();
+});

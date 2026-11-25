@@ -20,6 +20,12 @@
 // shows (buffers.ts), in sessionStorage too. Back and Forward step through
 // the active window's buffers (see popstate), as C-x ← and C-x → do.
 //
+// Clippy's box (clippy.ts) is a window of its own, with the ID "clippy",
+// that floats over the layout and is no part of it. It shows Clippy's
+// conversation. While it has the keys, the layout's active window stays
+// the one that the address bar, the title, Back, and Forward name, and the
+// window commands act on the layout (CLIPPY.org, "The box").
+//
 // The frame owns what a tab has once: the theme, the title, the address
 // bar and the history, the reload snapshot, and the stream of the store,
 // /api/events, which also names new code. The title and the address bar
@@ -80,6 +86,7 @@ import {
   type TabBuffers,
   touchBuffer,
 } from "./buffers.ts";
+import { BOX, clippyCommand, startClippy, syncClippy } from "./clippy.ts";
 import { openClosed } from "./closed.ts";
 import { openConversation } from "./conversation.ts";
 import {
@@ -119,7 +126,7 @@ import {
   showTheme,
 } from "./start.ts";
 import { apply, store } from "./store.ts";
-import { openStream } from "./stream.ts";
+import { openStream, pageId } from "./stream.ts";
 
 /** What a buffer tells the frame (see the contract above). */
 export interface BufferHandle {
@@ -202,8 +209,12 @@ const MIN_SIZE = 120;
 const frame = document.querySelector(".windows") as HTMLElement;
 /** The tab's windows. */
 let layout: Layout;
-/** The ID of the active window, which takes the keys. */
+/** The ID of the layout's active window, which takes the keys unless the box has them. */
 let active: string;
+/** Whether Clippy's box has the keys, in place of the layout's active window. */
+let boxActive = false;
+/** The window that takes the keys: the box or the layout's active window. */
+const keysWindow = () => (boxActive ? BOX : active);
 /** The count of the browser's history entry that shows, which each show in the active window adds (see popstate). */
 let entry = 0;
 /** The open buffers by name (bufferOf), each with the controller whose abort ends it. */
@@ -247,11 +258,12 @@ function windowElement(id: string): HTMLElement {
 
 /**
  * The ID of the window that holds `element`, such as a buffer's root, or
- * undefined for a buffer that went. A window that closed left the frame, and
- * a new window can take its ID.
+ * undefined for a buffer that went. A window that closed left the document,
+ * and a new window can take its ID. The box is a window outside the frame's
+ * element (clippy.ts).
  */
 const windowOf = (element: Element): string | undefined =>
-  frame.contains(element)
+  element.isConnected
     ? element.closest<HTMLElement>(".window[data-window]")?.dataset.window
     : undefined;
 
@@ -282,7 +294,9 @@ function unmount(id: string): void {
   shown.delete(id);
   const place = placeOf(old.root);
   old.unmount.abort();
-  if (place && !viewed(old.name)) tab = rememberPlace(tab, old.name, place);
+  // The tab keeps no place of the box's buffer, which no list names.
+  if (place && !viewed(old.name) && id !== BOX)
+    tab = rememberPlace(tab, old.name, place);
   closeUnviewed(old.name);
 }
 
@@ -308,6 +322,11 @@ interface Saved {
   places: Record<string, Place>;
 }
 
+/** No part of a reload snapshot. */
+const NOTHING_SAVED: Saved = { buffers: {}, windows: {}, places: {} };
+/** The reload snapshot's parts, for the box's first view after the reload, which starts once the store lists Clippy. */
+let boxSaved = NOTHING_SAVED;
+
 /**
  * Makes the windows follow the layout: a window that went ends its view,
  * each window takes its box, a window without a view builds one of the
@@ -317,7 +336,7 @@ interface Saved {
  * active window, and the layout goes into sessionStorage.
  */
 function render(
-  saved: Saved = { buffers: {}, windows: {}, places: {} },
+  saved: Saved = NOTHING_SAVED,
   from: Record<string, string> = {},
 ): void {
   const all = windows(layout);
@@ -337,51 +356,88 @@ function render(
     style.setProperty("--top", percent(box.y));
     style.setProperty("--width", percent(box.width));
     style.setProperty("--height", percent(box.height));
-    classList.toggle("active", box.id === active);
+    classList.toggle("active", box.id === active && !boxActive);
   }
+  document
+    .querySelector(`.window[data-window="${BOX}"]`)
+    ?.classList.toggle("active", boxActive);
   // A view starts once its window has its size.
   for (const { id, address } of all) {
     if (shown.has(id)) continue;
-    const url = new URL(address, location.href);
-    const root = document.createElement("div");
-    root.className = "buffer";
-    windowElement(id).replaceChildren(root);
-    const name = bufferOf(address);
-    tab = touchBuffer(tab, name);
-    const place = saved.places[id] ?? placeFor(id, address);
-    let open = opened.get(name);
-    if (!open) {
-      const end = new AbortController();
-      // The layout names only buffers (see the start below).
-      const buffer = (openerOf(url) ?? OPENS.overview)(
-        url,
-        end.signal,
-        saved.buffers[name],
-      );
-      open = { buffer, end };
-      opened.set(name, open);
-    }
-    const unmountView = new AbortController();
-    const view = open.buffer.view(root, unmountView.signal, {
-      address: url,
-      place,
-      saved: saved.windows[id],
-      from: from[id],
-    });
-    // A view that went to another address while it started left its window
-    // to the buffer of that address.
-    if (root.isConnected)
-      shown.set(id, { name, root, view, unmount: unmountView });
-    else {
-      unmountView.abort();
-      closeUnviewed(name);
-    }
+    tab = touchBuffer(tab, bufferOf(address));
+    mount(id, windowElement(id), address, saved, from[id]);
   }
   renderDividers();
 
   showTitle(bufferIn(active)?.title());
   placeEcho();
   saveLayout();
+}
+
+/**
+ * Builds a view of the buffer of `address` for the window `id`, in a new
+ * root inside `holder`, which it replaces the holder's children with. The
+ * buffer opens when no other window shows it, with its part of `saved`,
+ * and the view starts where `placeFor` says, or at its part of `saved`.
+ */
+function mount(
+  id: string,
+  holder: HTMLElement,
+  address: string,
+  saved: Saved,
+  from?: string,
+): void {
+  const url = new URL(address, location.href);
+  const root = document.createElement("div");
+  root.className = "buffer";
+  holder.replaceChildren(root);
+  const name = bufferOf(address);
+  const place = saved.places[id] ?? placeFor(id, address);
+  let open = opened.get(name);
+  if (!open) {
+    const end = new AbortController();
+    // The layout names only buffers (see the start below), and so does the box.
+    const buffer = (openerOf(url) ?? OPENS.overview)(
+      url,
+      end.signal,
+      saved.buffers[name],
+    );
+    open = { buffer, end };
+    opened.set(name, open);
+  }
+  const unmountView = new AbortController();
+  const view = open.buffer.view(root, unmountView.signal, {
+    address: url,
+    place,
+    saved: saved.windows[id],
+    from,
+  });
+  // A view that went to another address while it started left its window
+  // to the buffer of that address.
+  if (root.isConnected)
+    shown.set(id, { name, root, view, unmount: unmountView });
+  else {
+    unmountView.abort();
+    closeUnviewed(name);
+  }
+}
+
+/**
+ * Shows the buffer of `address` in the box, in `holder`, or with null ends
+ * the box's view (clippy.ts). The first view after a reload starts at its
+ * part of the reload snapshot.
+ */
+function showInBox(holder: HTMLElement, address: string | null): void {
+  if (address === null || shown.get(BOX)?.root.parentElement !== holder)
+    unmount(BOX);
+  else if (bufferOf(address) !== shown.get(BOX)?.name) unmount(BOX);
+  if (address === null) {
+    if (boxActive) activate(active);
+    return;
+  }
+  if (shown.has(BOX)) return;
+  mount(BOX, holder, address, boxSaved);
+  boxSaved = NOTHING_SAVED;
 }
 
 /**
@@ -403,8 +459,11 @@ function activate(
   id: string,
   focused: EventTarget | null = document.activeElement,
 ): void {
-  if (id !== active) leave(focused);
-  active = id;
+  // The layout's window remembers its focus when the keys leave it, also
+  // for the box.
+  if (id !== keysWindow() && !boxActive) leave(focused);
+  boxActive = id === BOX;
+  if (!boxActive) active = id;
   const focus = document.activeElement;
   const from = focus instanceof HTMLElement && windowOf(focus);
   if (from && from !== id) focus.blur();
@@ -419,7 +478,7 @@ function activate(
  * this, so the focus stays where it went.
  */
 function enter(id: string, entry?: Window["focus"]): void {
-  const left = id !== active;
+  const left = id !== keysWindow();
   activate(id);
   const root = shown.get(id)?.root;
   if (left && root && (windowById(id)?.focus ?? entry) === "prompt")
@@ -502,6 +561,8 @@ function setWindows(changed: readonly Window[], killed = false): void {
  * popstate). The same buffer with other arguments takes the current entry.
  */
 function show(id: string, address: string): void {
+  // A link or a command in the box shows its buffer in the layout.
+  if (id === BOX) id = active;
   const window = windowById(id);
   if (!window) return;
   if (id === active && bufferOf(address) !== bufferOf(window.address)) {
@@ -589,9 +650,59 @@ export function setAddress(root: HTMLElement, address: string): void {
   saveLayout();
 }
 
+/**
+ * The tab's view, as the view block before each of Clippy's prompts names
+ * it (CLIPPY.org, "The view block"): the tab's ID, the time, the layout as
+ * a tree, the layout's active window, and for each window its address, the
+ * kind of its page, the agent that it shows, and the agent that its list
+ * selected, by the names of the view module, such as storm:quiet-otter-k7m2x.
+ */
+export function tabView(): object {
+  const tree = (node: Layout): object =>
+    "split" in node
+      ? {
+          [node.split]: node.children.map((child) => ({
+            share: Math.round(child.share * 100) / 100,
+            ...tree(child.node),
+          })),
+        }
+      : { window: node.id };
+  const label = (target: string) =>
+    store.targets.get(target)?.info.label ?? target;
+  const describe = ({ id, address }: Window) => {
+    const { pathname } = new URL(address, location.href);
+    const page = bufferKind(pathname);
+    const [, , machine = "", agent = "", , subagent] = pathname
+      .split("/")
+      .map(decodeURIComponent);
+    // The overview's agent rows are "agent <target ID>/<agent ID>".
+    const root = shown.get(id)?.root;
+    const key = (root && placeOf(root)?.selected) ?? "";
+    const row = /^agent ([^/]+)\/(.+)$/.exec(key);
+    return {
+      address,
+      page,
+      ...((page === "agent" || page === "subagent") && {
+        agent: `${machine}:${agent}`,
+      }),
+      ...(page === "subagent" && { subagent }),
+      ...(row && { selected: `${label(row[1] ?? "")}:${row[2]}` }),
+    };
+  };
+  return {
+    tab: pageId,
+    at: new Date().toISOString(),
+    layout: tree(layout),
+    active,
+    windows: Object.fromEntries(
+      windows(layout).map((window) => [window.id, describe(window)]),
+    ),
+  };
+}
+
 /** Whether the buffer whose root is `root` shows in the active window, which takes the keys. */
 export const inActiveWindow = (root: HTMLElement): boolean =>
-  windowOf(root) === active;
+  windowOf(root) === keysWindow();
 
 // The window commands (keys.ts, WINDOWS).
 /**
@@ -608,7 +719,8 @@ function otherWindowOf(id: string): string {
  * `root`, a buffer's root, which stays active, as ibuffer's C-o does.
  */
 export function displayOtherWindow(root: HTMLElement, address: string): void {
-  const id = windowOf(root);
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
   if (id) show(otherWindowOf(id), addressOf(new URL(address, location.href)));
 }
 
@@ -678,6 +790,14 @@ const shownBuffers = () =>
   new Set(windows(layout).map((window) => bufferOf(window.address)));
 
 setWindowCommand((command) => {
+  if (command.startsWith("clippy")) return clippyCommand(command);
+  // From the box, a move between windows goes back to the layout, and the
+  // other commands act on the layout's active window, which takes the keys.
+  if (boxActive) {
+    if (command === "other-window" || command.startsWith("windmove-"))
+      return enter(active);
+    activate(active);
+  }
   const run = BUFFER_COMMANDS[command];
   if (run) return run();
   if (command === "other-window") return enter(otherWindow(layout, active));
@@ -730,7 +850,7 @@ for (const type of ["pointerdown", "focusin"])
       // The focus that enters the window left the element that had it.
       const focused =
         e instanceof FocusEvent ? e.relatedTarget : document.activeElement;
-      if (id && id !== active) activate(id, focused);
+      if (id && id !== keysWindow()) activate(id, focused);
     },
     true,
   );
@@ -777,7 +897,8 @@ frame.addEventListener("pointerdown", (e) => {
 // lessismore: at another reload, two windows on one buffer come back at the
 // place of one of them. Revisit when that bothers Robert.
 addEventListener("pagehide", () => {
-  for (const { root, name } of shown.values()) {
+  for (const [id, { root, name }] of shown) {
+    if (id === BOX) continue;
     const place = placeOf(root);
     if (place) tab = rememberPlace(tab, name, place);
   }
@@ -897,7 +1018,7 @@ queueMicrotask(() => {
   type Parts = Record<string, unknown>;
   const views = savedPart<Parts>("windows");
   const phase2 = views ? undefined : savedPart<Parts>("buffers");
-  render({
+  boxSaved = {
     buffers: phase2
       ? Object.fromEntries(
           windows(layout).map(({ id, address }) => [
@@ -908,6 +1029,16 @@ queueMicrotask(() => {
       : (savedPart<Parts>("buffers") ?? {}),
     windows: views ?? phase2 ?? {},
     places: savedPart<Record<string, Place>>("places") ?? {},
+  };
+  render(boxSaved);
+  startClippy({
+    showInBox,
+    enterBox: () => enter(BOX, "prompt"),
+    leaveBox: () => {
+      if (boxActive) enter(active);
+    },
+    boxActive: () => boxActive,
+    showInLayout: (address) => show(active, address),
   });
   // The next reload waits until every view restored its part.
   void Promise.allSettled(
@@ -942,11 +1073,13 @@ queueMicrotask(() => {
       apply(change);
       for (const address of closed) dropClosed(address);
       for (const { buffer } of opened.values()) buffer.changed?.(change);
+      syncClippy();
     },
     state: (up) => {
       store.down = !up;
       for (const { buffer } of opened.values()) buffer.changed?.();
+      syncClippy();
     },
-    live: () => bufferIn(active)?.live(),
+    live: () => bufferIn(keysWindow())?.live(),
   });
 });

@@ -1,8 +1,8 @@
 // The live checks of the harnesses. Each real harness that the runners
 // start, at the version that flake.lock pins (the input llm-agents), runs a
 // few tiny turns through `ama agent`, as a systemd user unit: a reply and its
-// transcript, a permission request, a stop, and a resume that keeps the
-// conversation. Only a real harness shows a change of its protocol or of its
+// transcript, a side question that stays out of it, a permission request, a
+// stop, and a resume that keeps the conversation. Only a real harness shows a change of its protocol or of its
 // transcript, so `just update-harnesses` runs these before an update goes
 // live (AGENTS.md, "Updating the harnesses").
 //
@@ -201,7 +201,7 @@ async function allow(id: string, request: AgentRecord["requests"][number]) {
 }
 
 for (const harness of Object.keys(HARNESSES) as Harness[]) {
-  test.concurrent(`${harness}: a reply and its transcript, a permission request, a stop, and a resume that keeps the conversation`, async () => {
+  test.concurrent(`${harness}: a reply and its transcript, a side question, a permission request, a stop, and a resume that keeps the conversation`, async () => {
     const id = `live-${harness}`;
     const dir = join(root, harness);
     const folder = join(dir, "folder");
@@ -241,6 +241,15 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     const { excerpt } = await readTranscript(agentOf(now), null);
     expect(excerpt).toContain("Reply with exactly one word: pong");
     expect(excerpt?.toLowerCase()).toContain("pong");
+
+    // A side question sees the conversation, and stays out of it.
+    const side = await ama(
+      ["agent", "side", id],
+      "Which one word did you reply with? Reply with that word only.",
+    );
+    expect(side.toLowerCase()).toContain("pong");
+    const after = await readTranscript(agentOf(await settle(id)), null);
+    expect(after.excerpt).not.toContain("Which one word did you reply with?");
 
     // A command that writes asks first, and runs once allowed. Codex's cheap
     // model often stops when its read-only sandbox blocks the command, instead

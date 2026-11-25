@@ -217,11 +217,13 @@ export function openPalette(
  * and returns whether it does. A list whose entries come late, such as the
  * buffer menu's closed agents, so never shows over the palette's next list.
  */
-export function updatePalette(
-  list: PaletteList,
-  all?: PaletteEntry[],
-): boolean {
-  if (list !== shown || !paletteDialog.open) return false;
+export function updatePalette(list: PaletteList, all?: ShownEntry[]): boolean {
+  if (!paletteDialog.open) return false;
+  if (back?.list === list && all) {
+    back.list.entries = all;
+    return true;
+  }
+  if (list !== shown) return false;
   if (!all) return true;
   const was = matching[active];
   shown.entries = all;
@@ -243,19 +245,18 @@ export function openActions<E extends ShownEntry>(
     resume,
     signal,
   }: Pick<ListOptions, "start" | "resume" | "signal"> = {},
-): void {
-  open(
-    {
-      entries: all,
-      actions,
-      acting: true,
-      marked: new Set(),
-      placeholder,
-      resume,
-      signal,
-    },
-    start,
-  );
+): PaletteList {
+  const list: List = {
+    entries: all,
+    actions,
+    acting: true,
+    marked: new Set(),
+    placeholder,
+    resume,
+    signal,
+  };
+  open(list, start);
+  return list;
 }
 
 function open(next: List, start: number): void {

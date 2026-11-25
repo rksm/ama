@@ -2,6 +2,7 @@
 // SSE stream of changes, the agent actions and conversations, the statuses
 // set by hand, the refreshes, and the closed agents.
 
+import { join } from "node:path";
 import type { Server } from "bun";
 import { writeReply } from "../ai/reply.ts";
 import { readPromptHistory } from "../conversation/history.ts";
@@ -21,6 +22,7 @@ import {
   viewJson,
 } from "../view/view.ts";
 import { trackActivity } from "./activity.ts";
+import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
   checkAction,
@@ -29,6 +31,7 @@ import {
   type Tailnet,
 } from "./checks.ts";
 import { Cleaner, type CleanupClient } from "./cleanup.ts";
+import { clippyRoutes } from "./clippy.ts";
 import {
   ClosedList,
   closedFile,
@@ -268,6 +271,7 @@ export async function startDashboard(options: DashboardOptions) {
     listSessions: options.listSessions,
     askCopilot: options.askCopilot,
     pages,
+    clippyFolder: join(options.stateDir, "clippy"),
   });
   // In dev mode, Bun builds a page again after each edit, in the same
   // process, and reloads the open pages itself. Hashes from the start would
@@ -358,6 +362,8 @@ export interface ServeOptions {
   askCopilot?: CopilotAsker;
   /** The code of the pages and the open pages. Without it, the streams name no code. */
   pages?: PageStreams;
+  /** Clippy's folder (clippy.ts). Without it, the server starts no Clippy. */
+  clippyFolder?: string;
 }
 
 /**
@@ -412,6 +418,16 @@ export function serve(options: ServeOptions): Server<undefined> {
     req: Request & { params: { machine: string; workspace?: string } },
     server: Server<undefined>,
   ) => startRoute(req, server, req.params, store, targets, machines, save);
+  const clippy =
+    options.clippyFolder !== undefined
+      ? clippyRoutes({
+          store,
+          targets,
+          machines,
+          save,
+          folder: options.clippyFolder,
+        })
+      : undefined;
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -550,6 +566,16 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         startMetaAgent(req, server, store, targets, machines),
+      "/api/clippy": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        clippy?.start(req, server) ??
+        errorResponse(404, "Not found"),
+      "/api/clippy/promote": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        clippy?.promote() ??
+        errorResponse(404, "Not found"),
       "/api/resume-after-restart": (req, server) => {
         const rejected =
           checkHost(req, server.port, tailnet) ?? checkAction(req);
@@ -611,9 +637,17 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         openLink(req, store, opener, browser),
+      "/api/artifacts/:machine/:agent/:id": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        serveArtifact(req, req.params, targets, machines),
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
+      "/api/closed/references": {
+        GET: (req, server) =>
+          checkHost(req, server.port, tailnet) ??
+          Response.json(closed.references(targets)),
+      },
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??

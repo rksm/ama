@@ -25,6 +25,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
+import type { SideExchange } from "../shared/side.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -749,12 +750,32 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       rewinding = rewind(promptId, files);
       return rewinding;
     },
+    // Claude's /btw: one model call on the conversation, without tools,
+    // which writes nothing into the transcript (docs/side-questions).
+    side: async (question, history) => {
+      const answer = await (live.q as unknown as SideQuery).askSideQuestion(
+        question,
+        { history },
+      );
+      if (!answer?.response) throw new Error("Claude gave no answer");
+      // A stand-in text, as when the model tried to call a tool.
+      if (answer.synthetic) throw new Error(answer.response);
+      return answer.response;
+    },
     stop: async () => {
       // A stop during a rewind would miss the query that the rewind starts.
       await rewinding.catch(() => {});
       await live.stop();
     },
   };
+}
+
+/** Claude's side question, which the SDK's typings do not name (docs/side-questions). */
+interface SideQuery {
+  askSideQuestion(
+    question: string,
+    options: { history: SideExchange[] },
+  ): Promise<{ response: string | null; synthetic: boolean } | null>;
 }
 
 /**

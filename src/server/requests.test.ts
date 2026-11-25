@@ -139,6 +139,29 @@ test("read sends the page's turn count with an ID and its time", async () => {
   expect(calls).toHaveLength(1);
 });
 
+test("side sends the question and the history, also while the agent works, and waits without a limit", async () => {
+  const { calls, route } = setup(
+    { activity: "working" },
+    { ok: true, answer: "Teal" },
+  );
+  unlimited.length = 0;
+  const history = [{ question: "Colour?", response: "Teal" }];
+  const res = await route("side", { question: "Again?", history });
+  expect(await res?.json()).toEqual({ ok: true, answer: "Teal" });
+  expect(calls[0]?.request).toMatchObject({
+    type: "side",
+    question: "Again?",
+    history,
+  });
+  expect(unlimited).toHaveLength(1);
+  // The server checks the body, and sends nothing for a bad one.
+  expect((await route("side", { question: "", history: [] }))?.status).toBe(
+    400,
+  );
+  expect((await route("side", { question: "Why?" }))?.status).toBe(400);
+  expect(calls).toHaveLength(1);
+});
+
 test("unread sends unread for an idle agent only", async () => {
   const idle = setup({ turns: 2, readTurns: 2 });
   expect((await idle.route("unread"))?.status).toBe(200);

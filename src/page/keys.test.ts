@@ -191,6 +191,7 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x ←" (previous-buffer)',
       '"C-x" (refresh) starts "C-x →" (next-buffer)',
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
+      '"C-x" (refresh) starts "C-x i" (insert-conversation)',
       '"C-x" (refresh) starts "C-x h" (select-all)',
       '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
     ]);
@@ -359,18 +360,20 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, [], "s", LIST)).toEqual({ type: "unbound" });
   });
 
-  test("a prefix waits, and lists the keys that can follow", () => {
+  test("a prefix waits, and lists the key sequences that can follow, to their ends", () => {
     expect(lookup(OVERVIEW, [], "C-x", LIST)).toEqual({
       type: "prefix",
       next: [
-        { key: "n", label: "+prefix" },
+        { key: "n s", label: "Narrow to the row's workspace" },
+        { key: "n w", label: "Widen: all machines and workspaces, no search" },
+        { key: "i", label: "Insert conversation references into the prompt" },
         // The text fields' C-x keys are global too, and do nothing here.
         { key: "h", label: "Select all text" },
         {
           key: "C-x",
           label: "Swap the cursor and the mark, and select the region",
         },
-        { key: "t", label: "+prefix" },
+        { key: "t 0", label: "Close the tab or window" },
         { key: "3", label: "Split the window side by side" },
         { key: "2", label: "Split the window one above the other" },
         { key: "0", label: "Close the window" },
@@ -381,7 +384,11 @@ describe("lookup", () => {
           key: "b",
           label: "Pick a buffer for the window from the buffer menu",
         },
-        { key: "4", label: "+prefix" },
+        {
+          key: "4 b",
+          label:
+            "Pick a buffer for the other window, which a split makes if needed",
+        },
         { key: "←", label: "Show the window's previous buffer" },
         {
           key: "→",
@@ -410,16 +417,40 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, ["C-c"], "C-c", PANEL)).toMatchObject({
       command: "send",
     });
-    // C-c in the list starts only C-c C-k, which stops in the panel too.
+    // C-c in the list starts C-c C-k, which stops in the panel too, C-c f,
+    // and C-c c, which opens Clippy everywhere.
     expect(lookup(OVERVIEW, [], "C-c", LIST)).toEqual({
       type: "prefix",
-      next: [{ key: "C-k", label: "Stop the agent's turn" }],
+      next: [
+        { key: "C-k", label: "Stop the agent's turn" },
+        {
+          key: "f",
+          label:
+            "Fork the agent into a new agent of its workspace, with the open side question, if any",
+        },
+        {
+          key: "c",
+          label:
+            "Open Clippy, start it first if it does not run, or minimize it",
+        },
+      ],
     });
     expect(lookup(OVERVIEW, ["C-c"], "C-k", PANEL)).toMatchObject({
       command: "stop",
     });
     expect(lookup(OVERVIEW, [], "s-RET", PANEL)).toMatchObject({
       command: "send",
+    });
+  });
+
+  test("in a text field, a key that types its character runs no command, also of a section that applies there", () => {
+    // fork sits in the conversation page's list and panel sections.
+    expect(lookup(CONVERSATION, [], "F", LIST)).toMatchObject({
+      command: "fork",
+    });
+    expect(lookup(CONVERSATION, [], "F", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(CONVERSATION, ["C-c"], "f", PANEL)).toMatchObject({
+      command: "fork",
     });
   });
 

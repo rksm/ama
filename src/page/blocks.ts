@@ -3,6 +3,7 @@
 // so older pages, live entries, and reloaded lines all take one path.
 
 import { type Entry, rewindRanges } from "../conversation/entries.ts";
+import { type ArtifactRef, artifactsIn } from "../shared/artifacts.ts";
 
 type Of<K extends Entry["kind"]> = Extract<Entry, { kind: K }>;
 
@@ -22,7 +23,22 @@ export interface EntryBlock {
   entry: Exclude<Entry, { kind: "call" | "result" | "rewind" }>;
 }
 
-/** Two or more calls between two prompts, replies, or dividers, with what sits between them. */
+/**
+ * A page that the agent showed with `ama show`, which the command's result
+ * names (src/shared/artifacts.ts). It shows below the call, also while the
+ * tool calls hide, so it ends a run of calls as a reply does.
+ */
+export interface ArtifactBlock {
+  kind: "artifact";
+  key: string;
+  result: Of<"result">;
+  artifact: ArtifactRef;
+}
+
+/** A block of its own in a run or a rewind fold. */
+export type ItemBlock = CallBlock | EntryBlock | ArtifactBlock;
+
+/** Two or more calls between two prompts, replies, dividers, or artifacts, with what sits between them. */
 export interface RunBlock {
   kind: "run";
   items: (CallBlock | EntryBlock)[];
@@ -30,10 +46,10 @@ export interface RunBlock {
 
 export interface RewindBlock {
   kind: "rewind";
-  items: (CallBlock | EntryBlock)[];
+  items: ItemBlock[];
 }
 
-export type Block = CallBlock | EntryBlock | RunBlock | RewindBlock;
+export type Block = ItemBlock | RunBlock | RewindBlock;
 
 export const keyOf = (entry: Entry) => `${entry.at} ${entry.n}`;
 
@@ -66,7 +82,7 @@ export function blocks(entries: Entry[]): Block[] {
   return out;
 }
 
-function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
+function groupBlocks(entries: Entry[]): (ItemBlock | RunBlock)[] {
   const results = new Map<string, Of<"result">>();
   const calls = new Set<string>();
   // The calls whose result other items repeat (entries.ts), and which
@@ -79,7 +95,7 @@ function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
       repeated.add(entry.id);
     }
   }
-  const out: (CallBlock | EntryBlock | RunBlock)[] = [];
+  const out: (ItemBlock | RunBlock)[] = [];
   let stretch: (CallBlock | EntryBlock)[] = [];
   const endStretch = () => {
     if (stretch.filter((b) => b.kind === "call").length >= 2) {
@@ -125,6 +141,12 @@ function groupBlocks(entries: Entry[]): (CallBlock | EntryBlock | RunBlock)[] {
           result: entry,
         });
       }
+      const artifacts = artifactsIn(entry.output);
+      if (artifacts.length) endStretch();
+      artifacts.forEach((artifact, i) => {
+        const key = `${keyOf(entry)} artifact ${i}`;
+        out.push({ kind: "artifact", key, result: entry, artifact });
+      });
     } else {
       stretch.push({ kind: "entry", key: keyOf(entry), entry });
     }
@@ -162,6 +184,7 @@ export function rewindLabel(block: RewindBlock): string {
 /** The entries a block shows. A block whose entries stay the same objects needs no new DOM. */
 export function entriesOf(block: Block): Entry[] {
   if (block.kind === "entry") return [block.entry];
+  if (block.kind === "artifact") return [block.result];
   if (block.kind === "call") {
     return [block.call, block.result].filter((e) => e !== null);
   }

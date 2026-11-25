@@ -143,6 +143,10 @@ export interface Config {
     blockViewer: string;
     /** Whether the prompt box takes the focus when a conversation opens. */
     focusPrompt: boolean;
+    /** Whether a conversation opens with its tool calls shown (t t switches them). */
+    showTools: boolean;
+    /** Whether a conversation opens with its thinking shown (t T switches it). */
+    showThinking: boolean;
   };
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
@@ -190,6 +194,8 @@ export interface Config {
   keys: Record<KeySection, KeyConfig>;
   /** The profile that RET starts in a text field of the Start dialog (see src/page/main.ts). */
   defaultAgent: string;
+  /** The profile that Clippy starts with (see src/server/clippy.ts). */
+  clippyProfile: string;
   /**
    * The model and the effort that each new agent starts with. Null leaves
    * the program's own. A resume and a fork start with those of their
@@ -223,6 +229,8 @@ export const DEFAULT_CONFIG: Config = {
     promptHeight: DEFAULT_PROMPT_HEIGHT,
     blockViewer: "desktop",
     focusPrompt: true,
+    showTools: true,
+    showThinking: true,
   },
   summaries: {
     provider: "codex",
@@ -241,6 +249,7 @@ export const DEFAULT_CONFIG: Config = {
   completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
   defaultAgent: "claude",
+  clippyProfile: "claude",
   agentModels: {
     claude: { model: null, effort: null },
     codex: { model: null, effort: null },
@@ -309,6 +318,9 @@ export function parseConfig(text: string): Config {
     } else if (key === "default-agent") {
       // Checked against the profiles below, which may come later in the file.
       config.defaultAgent = value;
+    } else if (key === "clippy-profile") {
+      // Checked against the profiles below, as default-agent is.
+      config.clippyProfile = value;
     } else if (key === "agent-models") {
       config.agentModels = parseAgentModels(value, problems);
     } else if (key === "labels") {
@@ -340,6 +352,14 @@ export function parseConfig(text: string): Config {
   )
     problems.push(
       `default-agent must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.defaultAgent)}`,
+    );
+  const clippyProfile: unknown = config.clippyProfile;
+  if (
+    typeof clippyProfile !== "string" ||
+    !Object.hasOwn(config.profiles, clippyProfile)
+  )
+    problems.push(
+      `clippy-profile must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.clippyProfile)}`,
     );
   if (config.metaRepo !== null && !Object.hasOwn(config.profiles, "meta"))
     problems.push(
@@ -425,6 +445,12 @@ function parseConversation(
     } else if (key === "focus-prompt") {
       if (typeof v === "boolean") conversation.focusPrompt = v;
       else problems.push("conversation.focus-prompt must be true or false");
+    } else if (key === "show-tools") {
+      if (typeof v === "boolean") conversation.showTools = v;
+      else problems.push("conversation.show-tools must be true or false");
+    } else if (key === "show-thinking") {
+      if (typeof v === "boolean") conversation.showThinking = v;
+      else problems.push("conversation.show-thinking must be true or false");
     } else {
       problems.push(`unknown key "conversation.${key}"`);
     }

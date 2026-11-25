@@ -22,7 +22,7 @@
 
 import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
-import type { Item } from "./entries.ts";
+import { type Item, withoutView } from "./entries.ts";
 import { grokItems } from "./grok.ts";
 import { piItems } from "./pi.ts";
 import {
@@ -194,7 +194,7 @@ function parseHistory(
     folder: string | null,
   ) => {
     try {
-      for (const item of items(line, undefined))
+      for (const item of withoutView(items(line, undefined)))
         if (item.kind === "prompt")
           add(harness, item.text, Date.parse(item.time ?? ""), folder);
     } catch {

@@ -58,7 +58,9 @@ function shape(list: Block[]): string[] {
       ? `${block.kind}(${block.items.map(one).join(" ")})`
       : block.kind === "call"
         ? `${block.call ? "" : "?"}${block.id}${block.result ? "" : "…"}`
-        : block.entry.kind;
+        : block.kind === "artifact"
+          ? `artifact ${block.artifact.id}`
+          : block.entry.kind;
   return list.map(one);
 }
 
@@ -171,6 +173,47 @@ test("a call that other items repeat shows only without a result, or with images
   // An output on an older page than its script shows neither.
   expect(shape(blocks([output("s3"), reply()]))).toEqual(["reply"]);
   expect(shape(blocks([script("s4"), output("s4", true)]))).toEqual(["s4"]);
+});
+
+test("an artifact that a result names shows below its call, and ends a run", () => {
+  const marker = (id: string) =>
+    `ama-artifact: quiet-otter-k7m2x/${id.repeat(16)} A chart`;
+  const shown = (id: string, output: string) =>
+    Object.assign(result(id), { output }) as Entry;
+  const entries = [
+    prompt(),
+    call("a"),
+    result("a"),
+    call("b"),
+    shown("b", `warning: x\n${marker("1")}\n${marker("2")}`),
+    call("c"),
+    result("c"),
+    reply(),
+  ];
+  const list = blocks(entries);
+  expect(shape(list)).toEqual([
+    "prompt",
+    "run(a b)",
+    `artifact ${"1".repeat(16)}`,
+    `artifact ${"2".repeat(16)}`,
+    "c",
+    "reply",
+  ]);
+  const artifact = list[2];
+  expect(artifact?.kind === "artifact" && artifact.artifact.title).toBe(
+    "A chart",
+  );
+  // The output that other items repeat names it once.
+  const repeated = Object.assign(shown("d", marker("3")), {
+    repeated: true,
+  }) as Entry;
+  const twice = [
+    Object.assign(call("d", "exec"), { repeated: true }) as Entry,
+    call("e"),
+    shown("e", marker("3")),
+    repeated,
+  ];
+  expect(shape(blocks(twice))).toEqual(["e", `artifact ${"3".repeat(16)}`]);
 });
 
 test("a run's label counts the calls by tool, most used first, and the failures", () => {

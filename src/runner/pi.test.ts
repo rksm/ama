@@ -683,3 +683,66 @@ test("an attach asks Pi's state, and answers a dialog of the record", async () =
   );
   await second.adapter.stop();
 });
+
+test("a side question runs the extension's /ama-side, which answers in a notification", async () => {
+  const pi = await start(fixture("side-question"), {
+    model: null,
+    effort: null,
+  });
+  expect(await Bun.file(join(root, "pi-extension.ts")).text()).toContain(
+    'registerCommand("ama-side"',
+  );
+  await pi.adapter.prompt({
+    text: "My favourite colour is teal. Reply with the word OK only.",
+    images: [],
+  });
+  await pi.next("turn-end");
+  const question = "What is my favourite colour? One word.";
+  expect(await pi.adapter.side(question, [])).toBe("Teal");
+  const history = [{ question, response: "Teal" }];
+  expect(
+    await pi.adapter.side(
+      "What did I ask in my previous side question?",
+      history,
+    ),
+  ).toContain('you asked: "What is my favourite colour? One word."');
+  const sides = sent(pi.logs)
+    .filter((l) => l.type === "prompt" && l.message.startsWith("/ama-side "))
+    .map((l) => JSON.parse(l.message.slice("/ama-side ".length)));
+  expect(sides).toMatchObject([
+    { question, history: [] },
+    { question: "What did I ask in my previous side question?", history },
+  ]);
+  // The answers are no notes.
+  expect(pi.events.filter((e) => e.type === "note")).toEqual([]);
+  await pi.adapter.stop();
+});
+
+test("a Pi without /ama-side refuses a side question, so that it sends no prompt", async () => {
+  // The recording up to the list of commands, without ama-side.
+  const lines = (await readFile(fixture("side-question"), "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const end = lines.findIndex((l) => l.msg.command === "get_commands");
+  const recording = lines.slice(0, end + 1);
+  const commands = recording[end].msg.data.commands;
+  recording[end].msg.data.commands = commands.filter(
+    (c: { name: string }) => c.name !== "ama-side",
+  );
+  const file = join(root, "old-pi.jsonl");
+  await writeFile(
+    file,
+    recording.map((l: object) => JSON.stringify(l)).join("\n"),
+  );
+  const pi = await start(file, { model: null, effort: null });
+  await pi.adapter.prompt({
+    text: "My favourite colour is teal. Reply with the word OK only.",
+    images: [],
+  });
+  await pi.next("turn-end");
+  await expect(pi.adapter.side("Why?", [])).rejects.toThrow(
+    "this agent's Pi started before side questions",
+  );
+  await pi.adapter.stop();
+});

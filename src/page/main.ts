@@ -634,7 +634,7 @@ export function openOverview(
       return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
       <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-      <td data-label="Agent" class="pane"><span class="name">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-pane", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
+      <td data-label="Agent" class="pane"><span class="name">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
@@ -644,7 +644,7 @@ export function openOverview(
     }
 
     /**
-     * A button that copies `value` and shows `content`, such as the pane ID. For
+     * A button that copies `value` and shows `content`, such as the agent's ID. For
      * a second after a copy, it says "Copied"; renders keep that mark.
      */
     function copyButton(
@@ -2771,8 +2771,10 @@ export function openOverview(
                 r.target.label,
               ),
         ),
-      "copy-pane": () =>
-        withAgent((r) => copy(r.agent.record.id, copyButtonOf("copy-pane"))),
+      "copy-agent-id": () =>
+        withAgent((r) =>
+          copy(r.agent.record.id, copyButtonOf("copy-agent-id")),
+        ),
       "copy-session": () =>
         withAgent((r) => {
           const session = r.agent.record.conversation;
@@ -2844,6 +2846,7 @@ export function openOverview(
         if (!agentPanel.edit()) cancel();
       },
       "search-prompts": () => agentPanel.searchPrompts(),
+      "insert-conversation": () => agentPanel.insertConversation(),
       "previous-sent-prompt": () => agentPanel.stepSentPrompts(1),
       "next-sent-prompt": () => agentPanel.stepSentPrompts(-1),
       "stage-prompt": () => agentPanel.stagePrompt(),
@@ -2878,7 +2881,9 @@ export function openOverview(
     }
 
     /** The selected row's copy button, which then says "Copied". */
-    const copyButtonOf = (act: "copy-pane" | "copy-session" | "copy-folder") =>
+    const copyButtonOf = (
+      act: "copy-agent-id" | "copy-session" | "copy-folder",
+    ) =>
       byId("rows").querySelector<HTMLElement>(
         `tr.selected [data-act="${act}"]`,
       );

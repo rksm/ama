@@ -171,6 +171,9 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
       if (files) throw new Error("the fake harness restores no files");
       await write({ type: "rewind", prompt: promptId });
     },
+    // The answer names the question and how many came before it.
+    side: async (question, history) =>
+      `Side answer ${history.length + 1}: ${question}`,
     stop: async () => {
       // A closed stdin ends the fake, as it ends Pi.
       child.end();
