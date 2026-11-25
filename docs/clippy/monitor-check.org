@@ -30,5 +30,6 @@ At the end, the script closed Clippy, stopped the dashboard and the session's un
 * What changed after the check
 
 - A new start of the monitor would have told a need again. So ~ama watch~ now keeps the states that it told in a file of the runtime folder, and a new start of the same group by the same agent goes on from them (=src/group-watch.ts=, ~fileMemory~).
-- The line ~Watching …~ went: it only cost Clippy a turn.
+- The line ~Watching …~ went: it only cost Clippy a turn. So did ~Reachable again:~ and ~The dashboard answers again.~ later.
+- Later, each agent kept what the watch told apart from what it sees, so that an outage of the server or of a machine tells nothing twice, and a need of a summary's status got the record's ~seq~ as its key.
 - The skill says that ~ama agent read~ takes the agent's ID without its machine.

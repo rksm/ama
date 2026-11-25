@@ -121,10 +121,10 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Last activity                               | yes    | yes   | yes     | `readTranscript` in `src/ai/transcript.ts`, `src/server/activity.ts`  |
 | How full the context is                     | yes    | yes   | yes     | the record's `context`                                                |
 | AI summary of the agent                     | yes    | yes   | yes     | `summaryItems` in `read.ts`                                           |
+| Clippy's group watch: `ama watch` in a background monitor, whose lines wake the idle agent | yes | not checked | not checked | `src/group-watch.ts`, the skill `clippy`, `docs/clippy/monitor-check.org` |
 | Task list and its progress                  | partial | no   | no      | `src/conversation/tasks.ts`, `readTasks` in `read.ts`                 |
 | Background tasks and their output           | yes    | no    | no      | `tasks.ts`, `readTaskOutput` in `read.ts`, `src/server/conversation.ts` |
 | Background tasks in the record, which `ama agent wait` waits for | yes | not checked | n/a | `background_tasks_changed` in `src/runner/claude.ts`, `wait` in `src/runner/commands.ts` |
-| Clippy's group watch: `ama watch` in a background monitor, whose lines wake the idle agent | yes | not checked | not checked | `src/group-watch.ts`, the skill `clippy`, `docs/clippy/monitor-check.org` |
 
 - Transcript lookup: the record's conversation names the profile's config folder, and every reader of the harness's files takes it from there: the lookup, the closed list's check, the edit's copy, the resume list, the prompt search, and `ama agent read`. Claude names a session UUID, Codex a thread ID, and Pi the file's path. The palette's "Resume a session by its ID" also finds a Pi file by the ID at the end of its name.
 - Task list: Claude 2.1.327 offers its task tools to a Claude 5 model only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the profile's environment, in the SDK as in the terminal. Without it, no task list comes up (E3, S7.4).

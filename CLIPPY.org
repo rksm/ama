@@ -168,19 +168,21 @@ Since 2026-11-25, every agent, Clippy too, links an agent that it names as =[nam
 
 ** The group watch
 
-Robert asks Clippy to watch some agents, such as "tell me when these reviewers are done". Clippy runs ~ama watch MACHINE:ID...~ as a background monitor of its harness, with Claude Code's Monitor. The command polls ~GET /api/agents~ every 2 s (=src/group-watch.ts=). It prints one line per event, and each line wakes Clippy:
+Robert asks Clippy to watch some agents, such as "tell me when these reviewers are done". Clippy runs ~ama watch MACHINE:ID... 2>&1~ as a background monitor of its harness, with Claude Code's Monitor. The command polls ~GET /api/agents~ every 2 s (=src/group-watch.ts=). It prints one line per event, and each line wakes Clippy:
 
-- ~Needs you:~ a request waits for Robert's answer. An idle agent needs him too when the dashboard shows it as Needs you: by hand, or by a summary that is not outdated, as when its reply asks which option to take. The line names the question or the summary's next step. Each need prints once: a request by its ID, and a status by the turn that it is about.
+- ~Needs you:~ a request waits for Robert's answer. An idle agent needs him too when the dashboard shows it as Needs you: by hand, or by a summary that is not outdated, as when its reply asks which option to take. The line names the question or the summary's next step.
 - ~Finished:~ the agent is idle, with no prompt in the queue and nothing in the background, at a second look, as for ~ama agent wait~. While the "auto" switch is on, it also waits for the summary of its turn, for at most 3 minutes, since that summary may say Needs you.
-- ~Closed:~ the machine is online and no longer lists the agent.
-- ~Unreachable:~ the agent's machine is offline, or the dashboard hides it as a sub-agent. Then the dashboard's last state of the agent may be wrong, so the agent has neither finished nor closed. ~Reachable again:~ follows when the state shows again.
+- ~Closed:~ the machine is online and no longer lists the agent, which the watch saw before.
+- ~Unreachable:~ the agent's machine is offline or reports an error, as for a record that it cannot read, or the dashboard hides the agent as a sub-agent. Then the dashboard's last state of the agent may be wrong, so the agent has neither finished nor closed.
 - ~Done:~ every agent finished or closed. The command prints this one line with the agents' links and exits. Clippy then gives Robert one summary.
 
 The runner's facts come first: a request, a turn that runs, a queued prompt, and the record's background tasks. The AI's status counts only for an idle agent with none of these.
 
-A name that fits no agent, or names a sub-agent that the dashboard hides, fails at the start with exit code 2. A failed poll changes no state: when the view or a lookup of an agent that left it fails, every agent keeps its state, and after 30 s without an answer the command says so once.
+Each agent keeps what the watch told about it, apart from what the watch sees now, and a line prints only when the two differ. A need prints once: a request by its ID, and a status by the record's count of turns and requests (~seq~), which a restart of the server keeps. When the agent works again, the next end prints again. A machine that connects, as after a restart of the server, changes nothing. So an outage of the server or of a machine tells no state twice.
 
-Claude Code's Monitor ends after 30 minutes at most, and Clippy starts the watch again. So the command keeps the states that it told in a file of the runtime folder, by Clippy's session and ID and by the group, and the next start of the same group goes on from them. The file goes when the group ends.
+A name that fits no agent, or names a sub-agent that the dashboard hides, fails with exit code 2, as soon as the agent's machine is online. A failed poll changes no state: when the view or a lookup of an agent that left it fails, every agent keeps its state, also at the first poll, and after 30 s without an answer the command says so once.
+
+Claude Code's Monitor ends after 30 minutes at most, and Clippy starts the watch again. So the command keeps what it told in a file of the runtime folder, by Clippy's session and ID and by the group, and the next start of the same group goes on from it. The new start looks at each agent afresh: an end still needs its second look and its summary. The file goes when the group ends.
 
 ** The three examples
 
@@ -207,6 +209,7 @@ Found on 2026-11-25 while rendering the mockups, with a test dashboard on fake a
 - A menu opens under its anchor (=src/page/menu.ts=), also under a segment at the top of the box.
 - =src/page/markdown.ts= shows a link to =/agents/…= as plain text, since only web links become links.
 - The fake harness ends a background task with a turn of its own, "as Claude does" (=src/runner/fake-harness.ts=). So a Claude Clippy wakes up for a background task's end.
+- Robert's PR report is the skill =~/Documents/workspace/.agents/skills/my-prs/SKILL.md=. The closed agent ~6ea9f109-ba08-43db-a257-3e50efa8ce17~ ran it last, in =~/Documents/workspace=. ~ama closed --search~ finds that agent by its ID, and its summary names the report.
 
 Found on 2026-11-25 in the one live check of the group watch, with Claude Code 2.1.331 as a runner's Clippy, the model ~claude-sonnet-5-5~, a scratch config folder, and a test dashboard of fake agents (=docs/clippy/monitor-check.org=):
 
@@ -214,7 +217,6 @@ Found on 2026-11-25 in the one live check of the group watch, with Claude Code 2
 - The line came about 1 s after the change: the fake agent asked at 21:59:29, and Clippy's turn started at 21:59:30.
 - The runner's Claude offers Monitor as a deferred tool, which it loads with ToolSearch first. Monitor has no option ~persistent~ there, and its ~timeout_ms~ stops at 30 minutes. So a longer watch needs a new start of the monitor.
 - While the monitor runs, Clippy's record lists it under ~background~, as "ama watch of local:slow".
-- Robert's PR report is the skill =~/Documents/workspace/.agents/skills/my-prs/SKILL.md=. The closed agent ~6ea9f109-ba08-43db-a257-3e50efa8ce17~ ran it last, in =~/Documents/workspace=. ~ama closed --search~ finds that agent by its ID, and its summary names the report.
 
 ** Not checked yet
 
