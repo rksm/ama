@@ -429,6 +429,8 @@ export function openConversation(
   let readFailed = false;
   /** A closed agent's entry, once it loaded. The header then shows it. */
   let closedEntry: ClosedAgentJson | null = null;
+  /** Whether a resume of the closed agent runs, so a second R waits for it. */
+  let resumingClosed = false;
   /** The agent's subagents, as the server last listed them. On a subagent's page, the header shows its own. */
   let subagentList: SubagentList | null = null;
   /** The listed subagents by the ID of the call that started them. That call's block links to the subagent. */
@@ -2786,6 +2788,43 @@ export function openConversation(
      * Opens the Fork dialog for the page's live agent: with its open side
      * chat as the fork's first prompt, when it has one with an answer.
      */
+    /**
+     * Starts the closed agent again under its ID, as R on the Recently closed
+     * page does, and shows its conversation in this window.
+     */
+    async function resumeClosed(): Promise<void> {
+      const entry = closedEntry;
+      if (!entry?.resumable || entry.transcriptDeleted) {
+        echo("No runner continues this agent's conversation");
+        return;
+      }
+      if (resumingClosed) return;
+      resumingClosed = true;
+      echo(`Resuming ${entry.agent ?? "the agent"} in ${entry.cwd}…`, true);
+      try {
+        // A plain fetch, not postJson: a resend would resume the agent twice.
+        const res = await fetch(`${closedBase}/resume`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          signal,
+        });
+        const reply = await res.json().catch(() => undefined);
+        if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+        echo("");
+        // A runner's agent that closed again at once has no page.
+        if (reply.conversation) go(root, reply.conversation);
+        else
+          notice("The agent closed again at once. Its runner's log says why.");
+      } catch (err) {
+        if (signal.aborted) return;
+        echo("");
+        notice(`Could not resume the agent: ${errorMessage(err)}`);
+      } finally {
+        resumingClosed = false;
+      }
+    }
+
     function forkAgent(): void {
       const message = gone ? null : agentMessage;
       if (readOnly || !message?.agent) {
@@ -4372,7 +4411,12 @@ export function openConversation(
         if (prompt?.kind === "prompt") askRewind(prompt.at);
         else echo("Select a prompt to rewind to");
       },
+      // On a closed agent's page, R resumes the agent itself.
       resume: () => {
+        if (closedId !== null) {
+          void resumeClosed();
+          return;
+        }
         const agent = gone ? null : agentMessage?.agent;
         if (readOnly || !agent)
           echo("Only a live agent's page resumes a conversation");

@@ -1691,7 +1691,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =C-c C-k= | stop the agent's turn |
 | =e= | open the selected prompt or reply in the block editor, to change it or to copy from it (see [[*Agent actions]], Edit) |
 | =r= | rewind the agent to the selected prompt, after the Rewind dialog |
-| =R= | resume another conversation of a Claude or Codex agent, from a list in the palette |
+| =R= | resume another conversation of a Claude or Codex agent, from a list in the palette. On a closed agent's page: resume the agent under its ID and open its conversation, as on the Recently closed page |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
 | =l= | edit the agent's labels in the label picker (see [[*Labels]]) |
 | =k= | close the agent, after the Close dialog |
