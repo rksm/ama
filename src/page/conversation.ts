@@ -1588,6 +1588,11 @@ export function openConversation(
     ): void {
       const time = byId<HTMLButtonElement>("summary-time");
       const ran = summarized === null ? "" : when(summarized);
+      // The gutter wraps a summary of another day after "summary", and keeps its date and time on one line.
+      const stamp =
+        summarized === null
+          ? ""
+          : `summary ${clock(summarized).replaceAll(" ", "\u00a0")}`;
       const key = commandKey("refresh-summary");
       const refresh = `Refresh the summary${key ? ` (${key})` : ""}`;
       time.disabled = !agent;
@@ -1602,12 +1607,10 @@ export function openConversation(
         time.textContent = "refresh failed";
         time.title = `The last refresh failed: ${agent.error}. ${refresh}.`;
       } else if (agent) {
-        time.textContent =
-          summarized === null ? "summarize" : `summary ${clock(summarized)}`;
+        time.textContent = stamp || "summarize";
         time.title = ran ? `${refresh}. It ran ${ran}.` : refresh;
       } else {
-        time.textContent =
-          summarized === null ? "" : `summary ${clock(summarized)}`;
+        time.textContent = stamp;
         time.title = ran;
       }
     }
