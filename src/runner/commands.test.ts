@@ -517,6 +517,17 @@ test("save keeps a file in the agent's folder, and a prompt takes it as an image
   );
 });
 
+test("artifact prints the whole page into a pipe, also a large one", async () => {
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), "a1");
+  const id = "0123456789abcdef";
+  const page = `<p>${"x".repeat(1024 * 1024)}</p>`;
+  await mkdir(join(dir, "artifacts"), { recursive: true });
+  await writeFile(join(dir, "artifacts", `${id}.html`), page);
+  const printed = await ama(["agent", "artifact", "a1", id]);
+  expect(printed.code).toBe(0);
+  expect(printed.stdout).toBe(page);
+});
+
 test("get, a wait that runs out, and read with a request", async () => {
   const id = "a1";
   await startAgent(id);

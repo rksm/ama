@@ -41,7 +41,7 @@ if (args[0] === "skill") {
     console.error(`ama skill: give one of ${Object.keys(SKILLS).join(", ")}`);
     process.exit(2);
   }
-  process.stdout.write(text);
+  await Bun.write(Bun.stdout, text);
   process.exit(0);
 }
 if (COMMANDS.some((command) => command === args[0])) {

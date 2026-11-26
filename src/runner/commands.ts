@@ -616,7 +616,9 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const page = await readFile(file).catch(() => {
       throw new Error(`the agent ${id} has no artifact ${artifact}`);
     });
-    process.stdout.write(page);
+    // A process.stdout.write to a pipe can still run when main.ts exits,
+    // which cut a page at 8 kB. Bun.write returns once all of it went out.
+    await Bun.write(Bun.stdout, page);
     return 0;
   },
 
@@ -628,7 +630,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     // The text ends with a newline, so the last item is empty.
     // Codex colors its stderr, and the pages show the log as text.
     const tail = lines.slice(-LOG_LINES - 1).join("\n");
-    process.stdout.write(stripVTControlCharacters(tail));
+    await Bun.write(Bun.stdout, stripVTControlCharacters(tail));
     return 0;
   },
 
