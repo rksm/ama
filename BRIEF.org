@@ -301,6 +301,7 @@ Found on 2026-11-10 in the executables and the source (=src/server/sessions.ts=)
 
 - Claude Code :: a project's sessions are =<config folder>/projects/<name>/*.jsonl=, where the name is the folder's path with each character other than a letter or a digit as =-=. A name longer than 200 characters is cut and gets a hash. The ~custom-title~ line holds a title set with ~/rename~, and the ~ai-title~ line Claude's own title. Claude writes them again near the file's end, and its own list reads a file's head and tail.
 - Codex :: the app-server's ~thread/list~ with ~cwd~, ~sortKey: "updated_at"~, and ~useStateDbOnly: true~ lists a folder's interactive threads, newest first, each with ~name~ and ~preview~, the first prompt. It takes about 0.1 s on storm and reads Codex's state database without repairing it.
+- Antigravity :: the running agent's runner calls ~session/list~ on its ~agy acp~ process (=docs/antigravity/E11.org=). agy returns every non-empty top-level conversation in the agent's data folder (omitting empty and subagent sessions, and including edit copies), with ~sessionId~, ~cwd~, ~title~ (its generated title, or the first prompt for a copy), and ~updatedAt~. Because agy 1.5.17 ignores ~cwd~ in ~session/list~'s parameters, the server filters to the agent's folder client-side and sorts newest first. A pick switches the agent onto that conversation in the same data folder.
 
 ** Transcripts
 
@@ -505,6 +506,7 @@ From a scratch run with Antigravity CLI 1.5.16 on 2026-11-26 (E1, =docs/antigrav
   - ~agy acp~ keeps the trajectory cached in memory across ~session/close~ and ~session/resume~ in the same process, so a rewind must stop the process (which flushes and removes the WAL), delete rows from the target ~USER_INPUT~ step (~step_type~ 14) on in place (including behind a ~CHECKPOINT~ compaction, ~step_type~ 23), and resume in a new process. Neither =transcript_full.jsonl= nor project files change until the next prompt, which appends reusing ~step_index~ from the cut on.
   - A live fork takes a consistent ~VACUUM INTO~ snapshot of the SQLite file (safe while the source runs a turn with WAL active), copies =transcript_full.jsonl= up to its last newline (plus brain media) first, rewrites ~cascade_id~ and ~trajectory_id~ in ~trajectory_meta~ and ~trajectory_metadata_blob~, and resumes the new ID in the new agent's own data folder.
   - Editing a prompt (~CortexStepUserInput~ field 19: ~user_response~ f2 and ~items~ f3[].f1) or a reply (~CortexStepPlannerResponse~ field 20: ~response~ f1 and ~modified_response~ f8, including replies with thinking and unsigned tool calls) in an uncut copy works while keeping all later turns. Replies carrying ~signature~ (f4), ~thinking_signature~ (f14), structured ~steps~ (f21), or signed tool calls (~ChatToolCall~ f6/f7) were not seen on the gateway and are refused.
+- Session listing (~session/list~, checked on 2026-11-26 with agy 1.5.17, E11, =docs/antigravity/E11.org=, logs in =docs/antigravity/E11/=): ~session/list~ answers in a few milliseconds (also during a running turn) with every non-empty top-level conversation in the data folder (omitting empty and subagent sessions, and picking up new edit copies immediately) as ~{sessionId, cwd, title, updatedAt}~. agy 1.5.17 ignores the ~cwd~ parameter on ~session/list~, so callers filter by each entry's ~cwd~ field.
 
 ** systemd and the machines
 
@@ -840,6 +842,7 @@ One JSON line per connection, and one JSON line back, as Herdr's socket does tod
 |---------+------|
 | ~get~ | Returns the record. |
 | ~commands~ | Returns the slash commands that the harness announced in its session (kept in memory only; empty after a logic reload until the harness updates them). |
+| ~sessions~ | Returns the conversations in the harness's data folder when its adapter lists them (Antigravity's ACP ~session/list~). Changes nothing, so it needs no ID and runs also during a turn. |
 | ~stream~ | Keeps the connection, and sends the reply that the harness writes now: how it is, and then what each change adds, at most every 100 ms. See [[*The streamed reply]]. |
 | ~prompt~ | Sends text, images, and files. The mode ~queue~ waits for the turn's end, and ~steer~ goes into the running turn. An idle agent starts a turn either way. A prompt that waits in the queue answers ~queued~ with its ID there and the record's ~rev~ from which on the queue holds it. |
 | ~dequeue~ | Takes a prompt out of the queue. |
@@ -966,7 +969,7 @@ An adapter reports the reply's text only for a message of the agent's own whose 
   - A rewind refuses ~files: true~, verifies the target ~USER_INPUT~ step (~step_type~ 14) before stopping ~agy acp~, stops the process so SQLite flushes its WAL and drops in-memory state, deletes ~steps~ from ~idx >= N~ and matching ~gen_metadata~ and ~executor_metadata~ rows in one transaction (also behind a ~CHECKPOINT~ compaction), starts a new ~agy acp~ on ~session/resume~ with the current model and effort, and reports ~conversation.rewind~ until the next prompt (surviving close/resume while the transcript has not grown). In =src/conversation/read.ts=, a line whose ~step_index~ is not above the previous line's marks a rewind back to the latest earlier line with that index.
   - A fork starts in the new agent's own data folder (~ama/<agent ID>~), copies the source's transcript up to its last newline and brain media, snapshots the source's SQLite file with ~VACUUM INTO~ under a new UUID with rewritten ~trajectory_meta~ and ~trajectory_metadata_blob~, and calls ~session/resume~ on the copy.
   - An edit runs ~ama agent edit-copy~ on the agent's machine (~writeAntigravityEditedCopy~) to create a copy in the agent's data folder with the target prompt or reply changed in both the SQLite protobuf and the copied transcript (refusing signed replies, structured steps, signed tool calls, rewound or post-compaction entries, and pending rewinds), and switches the agent onto the copy.
-- A start from a history and a side question stay refused. The runner refuses a harness switch onto Antigravity before it stops the old harness (~TAKES_NO_HISTORY~ in =src/runner/profiles.ts=), and the model switch offers no Antigravity profile. The server asks ~<command> models~ for the model switch's list, without the profile's ~acp~ arguments, and groups the IDs by family. For command completion, the adapter passes ~available_commands_update~ to the runner as ~commands~, which the runner keeps in memory and answers on its ~commands~ request.
+- A start from a history and a side question stay refused. The runner refuses a harness switch onto Antigravity before it stops the old harness (~TAKES_NO_HISTORY~ in =src/runner/profiles.ts=), and the model switch offers no Antigravity profile. The server asks ~<command> models~ for the model switch's list, without the profile's ~acp~ arguments, and groups the IDs by family. For command completion, the adapter passes ~available_commands_update~ to the runner as ~commands~, which the runner keeps in memory and answers on its ~commands~ request. For ~R~ ("resume another conversation"), the runner's ~sessions~ request calls ~session/list~ on the running ~agy acp~ process (following ~nextCursor~ if set), and the server filters the list to the agent's folder.
 - The resume command of a closed agent is ~agy --conversation <ID>~, which finds the conversation only in agy's default data folder. So only an agent from before its own data folder has one.
 
 *** The fake adapter
@@ -1549,7 +1552,7 @@ In the list:
 | =A= | start an agent in a new workspace after the row's workspace, after the Start dialog |
 | =k= | close the agent, after the Close dialog |
 | =K= | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel |
-| =R= | resume another conversation of a Claude or Codex agent, from a list in the palette |
+| =R= | resume another conversation of a Claude, Codex, or Antigravity agent, from a list in the palette |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
 | =C-c C-k= | stop the agent's turn in its agent panel, which opens |
 | =w= then =i=, =s=, or =d= | copy the agent's ID, the session ID, or the working directory |
@@ -1766,7 +1769,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =C-c C-k= | stop the agent's turn |
 | =e= | open the selected prompt or reply in the block editor, to change it or to copy from it (see [[*Agent actions]], Edit) |
 | =r= | rewind the agent to the selected prompt, after the Rewind dialog |
-| =R= | resume another conversation of a Claude or Codex agent, from a list in the palette. On a closed agent's page: resume the agent under its ID and open its conversation, as on the Recently closed page |
+| =R= | resume another conversation of a Claude, Codex, or Antigravity agent, from a list in the palette. On a closed agent's page: resume the agent under its ID and open its conversation, as on the Recently closed page |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
 | =l= | edit the agent's labels in the label picker (see [[*Labels]]) |
 | =k= | close the agent, after the Close dialog |

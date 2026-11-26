@@ -112,3 +112,13 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
   - Re-verify that =transcript_full.jsonl= remains append-only with ~{"step_index":N,~ at the start of every line and repeating indices after a rewind, and that cut and copied SQLite databases still resume via ~session/resume~.
   - Check whether terminal ~/rewind~ adds a conversation-only option or exposes ~RevertToCascadeStep~ over ACP.
   - ~just live-harnesses~ now runs Antigravity rewind, fork, and edit on every ~agy~ update, verifying these points automatically.
+
+* 11. ~session/list~ ignores its ~cwd~ parameter (and per-agent folders isolate lists)
+
+- *What agy 1.5.17 does:* ACP ~session/list~ returns every non-empty top-level conversation in the process's data folder (with ~sessionId~, ~cwd~, ~title~, and ~updatedAt~, omitting empty and subagent sessions and picking up edit copies immediately), but ignores the ~cwd~ field in ~params~: passing ~{cwd: "/path/A"}~ or a nonexistent path returns conversations from every folder in the data dir.
+- *What it means for ama:*
+  - The runner's ~sessions~ request calls ~session/list~ on the agent's running ~agy acp~ process, and =src/server/sessions.ts= filters by each entry's ~cwd~ field client-side (mainly relevant for older agents sharing agy's default =antigravity-cli= folder).
+  - Because each new agent runs in its own data folder (~ama/<agent ID>~, shortcoming 7), ~R~ lists only the conversations in that agent's data folder (such as its edit copies), not conversations from terminal ~agy~ in =~/.gemini/antigravity-cli=.
+- *Evidence:* =docs/antigravity/E11.org= (=E11/wire.jsonl=, =E11/wire-subagent.jsonl=).
+- *How to check again:*
+  - Scratch run: create two conversations in different project folders inside one scratch data dir, call ~session/list~ with ~{cwd: projA}~, and check whether ~projB~ is omitted.
