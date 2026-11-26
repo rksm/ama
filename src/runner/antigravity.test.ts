@@ -467,6 +467,28 @@ test("an attach answers a permission of the record, and a steer after it ends th
   await second.adapter.stop();
 });
 
+test("a prompt with an image sends an ACP image block alongside its text", async () => {
+  const agy = await start(fixture("new-session"));
+  const pngPath = join(root, "dot.png");
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  await writeFile(pngPath, pngBytes);
+  await agy.adapter.prompt({
+    text: "What is this?",
+    images: [pngPath],
+  });
+  await agy.next("turn-end");
+  const sentPrompt = await agy.sentLine((l) => l.method === "session/prompt");
+  expect(sentPrompt.params.prompt).toEqual([
+    { type: "text", text: "What is this?" },
+    {
+      type: "image",
+      mimeType: "image/png",
+      data: pngBytes.toString("base64"),
+    },
+  ]);
+  await agy.adapter.stop();
+});
+
 test("a fork and a history from another harness are refused", async () => {
   await expect(
     start(fixture("new-session"), {

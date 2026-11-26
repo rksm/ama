@@ -22,6 +22,11 @@ export function splitLevel(id: string): { base: string; level: string | null } {
 
 type ToolCall = { name?: string; args?: Record<string, unknown> };
 
+type Media = {
+  mime_type?: string;
+  uri?: string;
+};
+
 type Step = {
   step_index?: number;
   source?: string;
@@ -31,6 +36,7 @@ type Step = {
   content?: string;
   thinking?: string;
   tool_calls?: ToolCall[];
+  media?: Media[];
   model?: string;
   input_tokens?: number;
   cache_read_tokens?: number;
@@ -40,6 +46,105 @@ type Step = {
   // ERROR_MESSAGE
   error?: string;
 };
+
+/**
+ * An image file that an Antigravity step names on disk, relative to the
+ * conversation's brain folder, with its MIME type.
+ */
+export type MediaRef = { mime: string; path: string };
+
+/** Extensions of offloaded tool-result files that hold images. */
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+};
+
+/**
+ * Relative path of an Antigravity media file inside its session's brain
+ * folder: `.user_uploaded/<file>`, `.system_generated/logs/media/<file>`,
+ * or `.system_generated/steps/<N>/<file>`. Anything else is rejected so a
+ * transcript line can never name a file outside the conversation's media.
+ */
+const BRAIN_MEDIA =
+  /(?:^|\/)(\.user_uploaded|\.system_generated\/logs\/media|\.system_generated\/steps\/\d+)\/([A-Za-z0-9][A-Za-z0-9._-]*)$/;
+
+/** An offloaded resource line that agy writes in an MCP tool result's content. */
+const OFFLOADED_RESOURCE = /^\[Resource offloaded to (file:\/\/[^\]]+)\]$/gm;
+
+function brainMediaPath(uri: string): string | null {
+  let path = uri;
+  if (path.startsWith("file://")) {
+    try {
+      path = decodeURIComponent(path.slice("file://".length));
+    } catch {
+      return null;
+    }
+  }
+  if (
+    path.includes("..") ||
+    path.includes("\0") ||
+    path.includes("\n") ||
+    path.includes("\r")
+  ) {
+    return null;
+  }
+  const match = BRAIN_MEDIA.exec(path);
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/**
+ * The image files that a parsed Antigravity step names on disk, in order,
+ * relative to the conversation's brain folder. Prompt steps name uploaded
+ * images in `media`; tool-result steps name images in `media` and, for
+ * oversized MCP images that agy omits from `media` (docs/antigravity/E9.org),
+ * in `[Resource offloaded to file://...]` lines of `content`. Non-image media
+ * such as PDFs are left out.
+ */
+export function antigravityMedia(line: unknown): MediaRef[] {
+  if (!line || typeof line !== "object") return [];
+  const step = line as Step;
+  if (
+    typeof step.step_index !== "number" ||
+    step.source === "SYSTEM" ||
+    step.type === "PLANNER_RESPONSE"
+  ) {
+    return [];
+  }
+  const refs: MediaRef[] = [];
+  const seen = new Set<string>();
+  const add = (mime: string, uri: string) => {
+    const path = brainMediaPath(uri);
+    if (!path || seen.has(path)) return;
+    seen.add(path);
+    refs.push({ mime, path });
+  };
+  if (Array.isArray(step.media)) {
+    for (const item of step.media) {
+      if (typeof item?.mime_type !== "string" || typeof item.uri !== "string") {
+        continue;
+      }
+      const mime = item.mime_type.split(";")[0]?.trim().toLowerCase() ?? "";
+      if (mime.startsWith("image/")) add(mime, item.uri);
+    }
+  }
+  if (step.type !== "USER_INPUT" && typeof step.content === "string") {
+    for (const match of step.content.matchAll(OFFLOADED_RESOURCE)) {
+      const uri = match[1];
+      if (!uri) continue;
+      const path = brainMediaPath(uri);
+      if (!path?.startsWith(".system_generated/steps/")) continue;
+      const dot = path.lastIndexOf(".");
+      const mime =
+        dot >= 0 ? IMAGE_EXTENSIONS[path.slice(dot).toLowerCase()] : undefined;
+      if (mime) add(mime, uri);
+    }
+  }
+  return refs;
+}
 
 /** The arguments that name what a call works on, for its one-line title. */
 const TITLE_ARGS = [

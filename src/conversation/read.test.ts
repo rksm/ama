@@ -7,6 +7,7 @@ import {
   mkdtemp,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1828,4 +1829,252 @@ test("Antigravity edit diffs work across newestPage, lineEntries, and mid-turn f
   expect(seen.find((e) => e.kind === "result" && e.id === "7")).toMatchObject({
     diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n-alpha\n+ALPHA",
   });
+});
+
+test("Antigravity prompt and tool-result images load from the brain folder with size limits", async () => {
+  // 1. Live scratch-run fixture under fixtures/home (E9): 1-image prompt,
+  //    2-image prompt, read_file PNG, and MCP PNG.
+  const fixtures = join(import.meta.dir, "fixtures", "home");
+  const fakeHome = ["env", `HOME=${fixtures}`];
+  const e7Id = "20f424f3-aca5-472f-85ac-7fdaa75405fe";
+  const e7Page = await newestPage(
+    { conversation: { agent: "antigravity", kind: "id", value: e7Id } },
+    fakeHome,
+  );
+  const e7Entries = e7Page?.entries ?? [];
+  const prompts = e7Entries.filter((e) => e.kind === "prompt");
+  expect(prompts[0]?.images).toHaveLength(1);
+  expect(prompts[0]?.images[0]?.mime).toBe("image/png");
+  expect(prompts[0]?.images[0]?.data).toStartWith(
+    "data:image/png;base64,iVBOR",
+  );
+  expect(prompts[1]?.images).toHaveLength(2);
+  expect(prompts[1]?.images[0]?.data).not.toBe(prompts[1]?.images[1]?.data);
+  const results = e7Entries.filter((e) => e.kind === "result");
+  const readFileResult = results.find((r) => r.id === "6");
+  expect(readFileResult?.images).toHaveLength(1);
+  expect(readFileResult?.images[0]?.data).toStartWith(
+    "data:image/png;base64,iVBOR",
+  );
+  const mcpResult = results.find((r) => r.id === "13");
+  expect(mcpResult?.images).toHaveLength(1);
+  expect(mcpResult?.images[0]?.data).toStartWith("data:image/png;base64,iVBOR");
+
+  // 2. Edge cases in a scratch brain folder: missing files, symlinks, PDFs,
+  //    SVGs, oversized (> 1 MB) deferred behind imageLine and loaded via
+  //    lineEntries, and live follow().
+  const sessionId = "img-edge-case-1";
+  const dataDir = join(home, ".gemini", "ama", "agy-img");
+  const brain = join(dataDir, "brain", sessionId);
+  await mkdir(join(brain, ".user_uploaded"), { recursive: true });
+  await mkdir(join(brain, ".system_generated", "logs", "media"), {
+    recursive: true,
+  });
+  await mkdir(join(brain, ".system_generated", "steps", "4"), {
+    recursive: true,
+  });
+  const smallPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const bigPng = Buffer.alloc(MB + 100, 0x41);
+  await writeFile(join(brain, ".user_uploaded", "small.png"), smallPng);
+  await writeFile(join(brain, ".user_uploaded", "big.png"), bigPng);
+  await writeFile(join(home, "outside.png"), smallPng);
+  await symlink(
+    join(home, "outside.png"),
+    join(brain, ".user_uploaded", "link.png"),
+  );
+  await writeFile(
+    join(brain, ".system_generated", "logs", "media", "step_2_media_0.pdf"),
+    "%PDF-1.4\n",
+  );
+  await writeFile(
+    join(brain, ".system_generated", "steps", "4", "media_0.png"),
+    bigPng,
+  );
+  await writeFile(
+    join(brain, ".system_generated", "steps", "4", "media_1.svg"),
+    "<svg/>",
+  );
+
+  const lines = [
+    // Step 0: prompt with valid PNG, missing PNG, and symlink (only valid PNG loads).
+    JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nsmall\n</USER_REQUEST>",
+      media: [
+        {
+          mime_type: "image/png",
+          uri: join(brain, ".user_uploaded/small.png"),
+        },
+        {
+          mime_type: "image/png",
+          uri: join(brain, ".user_uploaded/missing.png"),
+        },
+        { mime_type: "image/png", uri: join(brain, ".user_uploaded/link.png") },
+      ],
+    }),
+    // Step 1: prompt with > 1 MB image (deferred to imageLine on page, loaded via lineEntries).
+    JSON.stringify({
+      step_index: 1,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nbig prompt\n</USER_REQUEST>",
+      media: [
+        { mime_type: "image/png", uri: join(brain, ".user_uploaded/big.png") },
+      ],
+    }),
+    // Step 2: read_file on a PDF (ignored, not an image).
+    JSON.stringify({
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: "Showing binary file of type application/pdf",
+      media: [
+        {
+          mime_type: "application/pdf",
+          uri: `file://${join(brain, ".system_generated/logs/media/step_2_media_0.pdf")}`,
+        },
+      ],
+    }),
+    // Step 4: MCP result with oversized offloaded PNG (omitted from media) + SVG in media.
+    JSON.stringify({
+      step_index: 4,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: [
+        "Attached.",
+        `[Resource offloaded to file://${join(brain, ".system_generated/steps/4/media_0.png")}]`,
+        `[Resource offloaded to file://${join(brain, ".system_generated/steps/4/media_1.svg")}]`,
+      ].join("\n"),
+      media: [
+        {
+          mime_type: "image/svg+xml",
+          uri: `file://${join(brain, ".system_generated/steps/4/media_1.svg")}`,
+        },
+      ],
+    }),
+  ];
+  const transcriptPath = join(
+    brain,
+    ".system_generated",
+    "logs",
+    "transcript_full.jsonl",
+  );
+  await writeFile(transcriptPath, `${lines.join("\n")}\n`);
+
+  const agent: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: sessionId,
+      configDir: dataDir,
+    },
+  };
+  const page = await newestPage(agent, machine);
+  expect(page?.entries).toMatchObject([
+    {
+      kind: "prompt",
+      text: "small",
+      images: [
+        {
+          mime: "image/png",
+          data: `data:image/png;base64,${smallPng.toString("base64")}`,
+        },
+      ],
+    },
+    {
+      kind: "prompt",
+      text: "big prompt",
+      images: [],
+      imageLine: { bytes: bigPng.length, count: 1 },
+    },
+    {
+      kind: "result",
+      id: "2",
+      images: [],
+    },
+    {
+      kind: "result",
+      id: "4",
+      images: [{ mime: "image/svg+xml", bytes: 6, data: null }],
+      imageLine: { bytes: bigPng.length, count: 1 },
+    },
+  ]);
+
+  // Clicking Load calls lineEntries(agent, machine, at) without previous and loads > 1 MB images.
+  const bigPromptAt = page?.entries[1]?.at ?? -1;
+  const loadedPrompt = await lineEntries(agent, machine, bigPromptAt);
+  expect(loadedPrompt).toHaveLength(1);
+  expect(loadedPrompt?.[0]).toMatchObject({
+    kind: "prompt",
+    images: [
+      {
+        mime: "image/png",
+        data: `data:image/png;base64,${bigPng.toString("base64")}`,
+      },
+    ],
+  });
+  expect(loadedPrompt?.[0]).not.toHaveProperty("imageLine");
+
+  const mcpAt = page?.entries[3]?.at ?? -1;
+  const loadedMcp = await lineEntries(agent, machine, mcpAt);
+  expect(loadedMcp?.[0]).toMatchObject({
+    kind: "result",
+    images: [
+      { mime: "image/svg+xml", bytes: 6, data: null },
+      {
+        mime: "image/png",
+        data: `data:image/png;base64,${bigPng.toString("base64")}`,
+      },
+    ],
+  });
+  expect(loadedMcp?.[0]).not.toHaveProperty("imageLine");
+
+  // Live follow() loads small images as new lines arrive.
+  await writeFile(join(brain, ".user_uploaded", "live.png"), smallPng);
+  const liveEntries: Entry[] = [];
+  let resolveLive: () => void = () => {};
+  const gotLive = new Promise<void>((r) => {
+    resolveLive = r;
+  });
+  const follower = follow(agent, machine, page?.end ?? 0, (entries) => {
+    liveEntries.push(...entries);
+    resolveLive();
+  });
+  await appendFile(
+    transcriptPath,
+    `${JSON.stringify({
+      step_index: 5,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nlive\n</USER_REQUEST>",
+      media: [
+        { mime_type: "image/png", uri: join(brain, ".user_uploaded/live.png") },
+      ],
+    })}\n`,
+  );
+  await gotLive;
+  follower.stop();
+  await follower.ended;
+  expect(liveEntries).toMatchObject([
+    {
+      kind: "prompt",
+      text: "live",
+      images: [
+        {
+          mime: "image/png",
+          data: `data:image/png;base64,${smallPng.toString("base64")}`,
+        },
+      ],
+    },
+  ]);
 });

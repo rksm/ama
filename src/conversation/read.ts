@@ -11,9 +11,11 @@
 
 import {
   antigravityItems,
+  antigravityMedia,
   antigravityNeedsCall,
   coversAntigravityStep,
   isAntigravityPlanner,
+  type MediaRef,
 } from "./antigravity.ts";
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
@@ -21,7 +23,10 @@ import {
   clip,
   type Entry,
   forPage,
+  IMAGE_TYPES,
+  type Image,
   type Item,
+  image,
   largeItem,
   withoutView,
 } from "./entries.ts";
@@ -663,10 +668,18 @@ async function readPage(
       signal,
     );
     const entries: Entry[] = [];
-    for (const line of collected)
-      entries.push(
-        ...(await reader(line.at, line.text, line.bytes)).entries.map(clip),
-      );
+    const parsed: { line: unknown; entries: Entry[] }[] = [];
+    for (const line of collected) {
+      const one = await reader(line.at, line.text, line.bytes);
+      const clipped = one.entries.map(clip);
+      entries.push(...clipped);
+      parsed.push({ line: one.line, entries: clipped });
+    }
+    await loadAntigravityImages(file, parsed, ssh, signal, {
+      maxBytes: LINE_BYTES,
+      pageBytes: PAGE_BYTES,
+      defer: true,
+    });
     return { entries, before, end, ...(file.chain && { chain: file.chain }) };
   };
   let end = before; // where the next window ends; null for the file's end
@@ -798,7 +811,16 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
     if (previous + Buffer.byteLength(before) + 1 !== at) return null;
     await reader(previous, before, 0);
   }
-  return (await reader(at, lines.at(-1) ?? "", 0)).entries.map(forPage);
+  const parsed = await reader(at, lines.at(-1) ?? "", 0);
+  const entries = parsed.entries.map(forPage);
+  await loadAntigravityImages(
+    file,
+    [{ line: parsed.line, entries }],
+    ssh,
+    signal,
+    { maxBytes: ENTRY_BYTES, defer: false },
+  );
+  return entries;
 }
 
 /**
@@ -1146,6 +1168,7 @@ ${watch}`;
       // keeps only 1 MB. Revisit when screenshots slow a remote connection.
       for await (const chunk of running.stdout) {
         const entries: Entry[] = [];
+        const batch: { line: unknown; entries: Entry[] }[] = [];
         let start = 0;
         for (;;) {
           const newline = chunk.indexOf(10, start);
@@ -1165,17 +1188,23 @@ ${watch}`;
             ];
             reader = await branchReader(file, from, ssh, controller.signal);
           } else {
-            entries.push(
-              ...(await reader(offset, text, bytes)).entries.map(clip),
-            );
+            const parsed = await reader(offset, text, bytes);
+            const clipped = parsed.entries.map(clip);
+            entries.push(...clipped);
+            batch.push({ line: parsed.line, entries: clipped });
             offset += bytes + 1;
           }
           kept = [];
           bytes = 0;
           start = newline + 1;
         }
-        if (entries.length && !controller.signal.aborted)
-          onEntries(entries, offset);
+        if (entries.length && !controller.signal.aborted) {
+          await loadAntigravityImages(file, batch, ssh, controller.signal, {
+            maxBytes: LINE_BYTES,
+            defer: true,
+          });
+          if (!controller.signal.aborted) onEntries(entries, offset);
+        }
       }
       const code = await running.exited;
       if (controller.signal.aborted) return { reason: "stopped", fresh: false };
@@ -1215,6 +1244,118 @@ ${watch}`;
       proc?.kill();
     },
   };
+}
+
+/**
+ * Fills the external image files that Antigravity transcript lines name in
+ * `media` (and offloaded MCP step resources), in one script on the agent's
+ * machine. Only validated files inside the conversation's brain folder are
+ * read, and symlinks are skipped. On pages and live updates (`defer: true`),
+ * an entry whose shown images exceed `maxBytes` or the page's remaining
+ * `pageBytes` budget keeps its size and count in `imageLine`, to load on a
+ * click via lineEntries (`maxBytes: ENTRY_BYTES`). Unsupported image types
+ * and images above ENTRY_BYTES carry `data: null`.
+ */
+export async function loadAntigravityImages(
+  file: Source,
+  lines: { line: unknown; entries: Entry[] }[],
+  ssh: Ssh,
+  signal: AbortSignal | undefined,
+  options: { maxBytes: number; pageBytes?: number; defer: boolean },
+): Promise<void> {
+  if (file.format !== "antigravity" || !file.find) return;
+  const targets: {
+    entry: Extract<Entry, { kind: "prompt" | "result" }>;
+    refs: MediaRef[];
+  }[] = [];
+  for (const { line, entries } of lines) {
+    const refs = antigravityMedia(line);
+    if (!refs.length) continue;
+    const entry = entries.find(
+      (e): e is Extract<Entry, { kind: "prompt" | "result" }> =>
+        e.kind === "prompt" || e.kind === "result",
+    );
+    if (entry) targets.push({ entry, refs });
+  }
+  if (!targets.length) return;
+
+  // Walk newest first so the newest entries on a page win the page budget.
+  const blocks: string[] = [];
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const { refs } = targets[i] as {
+      entry: Extract<Entry, { kind: "prompt" | "result" }>;
+      refs: MediaRef[];
+    };
+    const checks: string[] = [];
+    const emits: string[] = [];
+    for (const [k, ref] of refs.entries()) {
+      const p = `"$brain"/${shellQuote(ref.path)}`;
+      const shown = IMAGE_TYPES.has(ref.mime);
+      checks.push(
+        `s_${k}=-1\nif [ -f ${p} ] && [ ! -L ${p} ] && [ -r ${p} ]; then\n  s_${k}=$(($(wc -c < ${p}) + 0))${shown ? `\n  [ "$s_${k}" -gt 0 ] && total=$((total + s_${k}))` : ""}\nfi`,
+      );
+      if (shown) {
+        emits.push(
+          `if [ "$s_${k}" -gt 0 ]; then\n  if [ "$load" -eq 1 ]; then\n    printf '%s\\t%s\\t%s\\t' ${i} ${k} "$s_${k}"\n    base64 < ${p} | tr -d '\\n\\r'\n    printf '\\n'\n  else\n    printf '%s\\t%s\\t%s\\t\\n' ${i} ${k} "$s_${k}"\n  fi\nfi`,
+        );
+      } else {
+        emits.push(
+          `if [ "$s_${k}" -gt 0 ]; then\n  printf '%s\\t%s\\t%s\\t\\n' ${i} ${k} "$s_${k}"\nfi`,
+        );
+      }
+    }
+    const budgetCheck =
+      options.pageBytes === undefined ? "" : ' && [ "$total" -le "$budget" ]';
+    const budgetSub =
+      options.pageBytes === undefined ? "" : "\n  budget=$((budget - total))";
+    blocks.push(
+      `total=0\n${checks.join("\n")}\nload=0\nif [ "$total" -gt 0 ] && [ "$total" -le ${options.maxBytes} ]${budgetCheck}; then\n  load=1${budgetSub}\nfi\n${emits.join("\n")}`,
+    );
+  }
+
+  const script = `${file.find}
+brain=\${f%/.system_generated/logs/transcript_full.jsonl}
+${options.pageBytes === undefined ? "" : `budget=${options.pageBytes}`}
+${blocks.join("\n")}
+:`;
+
+  const output = await runScript(script, ssh, signal, "reading images");
+  if (!output) return;
+
+  const loaded = new Map<string, { bytes: number; data: string }>();
+  for (const row of output.split("\n")) {
+    if (!row) continue;
+    const t1 = row.indexOf("\t");
+    const t2 = row.indexOf("\t", t1 + 1);
+    const t3 = row.indexOf("\t", t2 + 1);
+    if (t1 < 0 || t2 < 0 || t3 < 0) continue;
+    const key = `${row.slice(0, t1)}:${row.slice(t1 + 1, t2)}`;
+    const bytes = Number(row.slice(t2 + 1, t3));
+    if (!Number.isFinite(bytes) || bytes <= 0) continue;
+    loaded.set(key, { bytes, data: row.slice(t3 + 1) });
+  }
+
+  for (const [i, { entry, refs }] of targets.entries()) {
+    const images: Image[] = [];
+    let deferredBytes = 0;
+    let deferredCount = 0;
+    for (const [k, ref] of refs.entries()) {
+      const got = loaded.get(`${i}:${k}`);
+      if (!got) continue;
+      if (got.data) {
+        images.push(image(ref.mime, got.data));
+      } else if (options.defer && IMAGE_TYPES.has(ref.mime)) {
+        deferredBytes += got.bytes;
+        deferredCount += 1;
+      } else {
+        images.push({ mime: ref.mime, bytes: got.bytes, data: null });
+      }
+    }
+    entry.images = images;
+    if (deferredCount > 0) {
+      entry.imageLine = { bytes: deferredBytes, count: deferredCount };
+    }
+  }
 }
 
 /**

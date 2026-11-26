@@ -21,9 +21,11 @@ import {
   type Agent,
   branchReader,
   type ConversationRef,
+  ENTRY_BYTES,
   type Follower,
   follow,
   lineEntries,
+  loadAntigravityImages,
   newestPage,
   olderPage,
   type Page,
@@ -182,7 +184,10 @@ function placed(
   return entries.map((e) => {
     if (e.kind === "rewind")
       return { ...e, at: page(e.at), after: Math.max(page(e.after), at - 1) };
-    if (e.kind === "prompt" && e.imageLine)
+    if (
+      (e.kind === "prompt" || e.kind === "result") &&
+      e.imageLine?.at !== undefined
+    )
       return {
         ...e,
         at: page(e.at),
@@ -459,6 +464,7 @@ bytes 0 ${part.end} | LC_ALL=C grep -a -b ''`,
   if (output === null) return none;
   const reader = await branchReader(file, 0, ssh, signal);
   const all: Entry[] = [];
+  const parsedLines: { line: unknown; entries: Entry[] }[] = [];
   const lines: Lines = { ids: new Map(), compactions: [] };
   for (const row of output.split("\n")) {
     const colon = row.indexOf(":");
@@ -467,6 +473,7 @@ bytes 0 ${part.end} | LC_ALL=C grep -a -b ''`,
     // A size of 0: the line came whole, so it parses also above LINE_BYTES.
     const parsed = await reader(at, row.slice(colon + 1), 0);
     all.push(...parsed.entries);
+    parsedLines.push({ line: parsed.line, entries: parsed.entries });
     const line = parsed.line as Line | undefined;
     const id = line?.uuid ?? line?.id;
     if (typeof id === "string")
@@ -492,7 +499,20 @@ bytes 0 ${part.end} | LC_ALL=C grep -a -b ''`,
     (e) => e.at >= part.start && isCompaction(e),
   );
   const divider = active[from];
-  if (!divider) return { entries, compacted: null };
+  const load = async (used: Entry[]) => {
+    const keptSet = new Set(used);
+    await loadAntigravityImages(
+      file,
+      parsedLines.filter((p) => p.entries.some((e) => keptSet.has(e))),
+      ssh,
+      signal,
+      { maxBytes: ENTRY_BYTES, defer: false },
+    );
+  };
+  if (!divider) {
+    await load(entries);
+    return { entries, compacted: null };
+  }
   // Claude Code's boundary is the line before its summary's.
   const compaction = lines.compactions.findLast((c) => c.at <= divider.at);
   // The kept range can hold an older compaction, as Pi's can, whose
@@ -508,9 +528,11 @@ bytes 0 ${part.end} | LC_ALL=C grep -a -b ''`,
         lines,
       ).filter((e) => !isCompaction(e))
     : [];
+  const compacted = [divider, ...kept, ...active.slice(from + 1)];
+  await load(compacted);
   return {
     entries,
-    compacted: [divider, ...kept, ...active.slice(from + 1)],
+    compacted,
   };
 }
 

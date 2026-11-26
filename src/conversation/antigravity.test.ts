@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { antigravityItems } from "./antigravity.ts";
+import { antigravityItems, antigravityMedia } from "./antigravity.ts";
 import type { Item } from "./entries.ts";
 import { parseLines } from "./read.ts";
 
@@ -569,4 +569,137 @@ test("replace_file_content uses CODE_ACTION diff block directly and falls back t
     id: "31",
     diff: "--- /tmp/demo.rs\n+++ /tmp/demo.rs\n-let x = 1;\n+let x = 2;",
   });
+});
+
+test("antigravityMedia extracts validated brain-relative image paths from prompts and tool results", () => {
+  const imagesFixture = readFileSync(
+    join(
+      import.meta.dir,
+      "fixtures",
+      "home",
+      ".gemini",
+      "antigravity-cli",
+      "brain",
+      "20f424f3-aca5-472f-85ac-7fdaa75405fe",
+      ".system_generated",
+      "logs",
+      "transcript_full.jsonl",
+    ),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+
+  const mediaAt = (index: number) =>
+    antigravityMedia(imagesFixture.find((s) => s.step_index === index));
+
+  // Prompt with one uploaded PNG (plain path without file://).
+  expect(mediaAt(0)).toEqual([
+    {
+      mime: "image/png",
+      path: ".user_uploaded/uploaded_media_1795703287452.png",
+    },
+  ]);
+  // Prompt with two uploaded PNGs.
+  expect(mediaAt(2)).toEqual([
+    {
+      mime: "image/png",
+      path: ".user_uploaded/uploaded_media_0_1795703291660.png",
+    },
+    {
+      mime: "image/png",
+      path: ".user_uploaded/uploaded_media_1_1795703291660.png",
+    },
+  ]);
+  // read_file on an image (file:// URI under .system_generated/logs/media/).
+  expect(mediaAt(6)).toEqual([
+    {
+      mime: "image/png",
+      path: ".system_generated/logs/media/step_6_media_0.png",
+    },
+  ]);
+  // MCP tool result returning an image (file:// URI under .system_generated/steps/<N>/),
+  // deduplicated against the [Resource offloaded to ...] line in content.
+  expect(mediaAt(13)).toEqual([
+    {
+      mime: "image/png",
+      path: ".system_generated/steps/13/media_0.png",
+    },
+  ]);
+
+  // Oversized MCP image omitted from `media` is recovered from [Resource offloaded to ...],
+  // while non-image media (PDF) and unsafe paths are ignored.
+  expect(
+    antigravityMedia({
+      step_index: 4,
+      source: "MODEL",
+      type: "GENERIC",
+      content: [
+        "Created At: x",
+        "Big PNG and SVG attached.",
+        "[Resource offloaded to file:///tmp/b/brain/s/.system_generated/steps/4/media_0.png]",
+        "[Resource offloaded to file:///tmp/b/brain/s/.system_generated/steps/4/media_1.svg]",
+        "[Resource offloaded to file:///tmp/b/brain/s/.system_generated/steps/4/notes.txt]",
+        "[Resource offloaded to file:///etc/passwd.png]",
+      ].join("\n"),
+      media: [
+        {
+          mime_type: "image/svg+xml",
+          uri: "file:///tmp/b/brain/s/.system_generated/steps/4/media_1.svg",
+        },
+        {
+          mime_type: "application/pdf",
+          uri: "file:///tmp/b/brain/s/.system_generated/logs/media/step_4_media_0.pdf",
+        },
+        {
+          mime_type: "image/png",
+          uri: "/tmp/b/brain/s/.user_uploaded/../../etc/secret.png",
+        },
+        {
+          mime_type: "image/png",
+          uri: "/etc/secret.png",
+        },
+      ],
+    }),
+  ).toEqual([
+    {
+      mime: "image/svg+xml",
+      path: ".system_generated/steps/4/media_1.svg",
+    },
+    {
+      mime: "image/png",
+      path: ".system_generated/steps/4/media_0.png",
+    },
+  ]);
+
+  // Prompt text mentioning [Resource offloaded to ...] is never treated as tool media.
+  expect(
+    antigravityMedia({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      content:
+        "<USER_REQUEST>\n[Resource offloaded to file:///tmp/x/.system_generated/steps/4/media_0.png]\n</USER_REQUEST>",
+    }),
+  ).toEqual([]);
+
+  // Image-only prompt parses with empty text.
+  expect(
+    antigravityItems(
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA/>",
+        media: [
+          {
+            mime_type: "image/png",
+            uri: "/tmp/x/.user_uploaded/uploaded_media_1.png",
+          },
+        ],
+      },
+      undefined,
+    ),
+  ).toMatchObject([{ kind: "prompt", text: "", images: [] }]);
 });

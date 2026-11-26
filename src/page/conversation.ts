@@ -2104,7 +2104,9 @@ export function openConversation(
       // large block would be a second one.
       const imageLines = new Set(
         [...entries.values()].flatMap((e) =>
-          e.kind === "prompt" && e.imageLine ? [e.imageLine.at] : [],
+          e.kind === "prompt" && e.imageLine?.at !== undefined
+            ? [e.imageLine.at]
+            : [],
         ),
       );
       const sorted = loaded()
@@ -2363,10 +2365,14 @@ export function openConversation(
                 result.output,
               ),
             );
-          } else if (!result.diff && !result.images.length) {
+          } else if (
+            !result.diff &&
+            !result.images.length &&
+            !result.imageLine
+          ) {
             body.append(el("p", "muted", "No output."));
           }
-          body.append(...images(result.images));
+          body.append(...images(result.images), ...imageLineButton(result));
         }
         body.append(...showAll([call, result]));
       });
@@ -2658,11 +2664,15 @@ export function openConversation(
     }
 
     /**
-     * The button that loads a prompt's images from the line before it, when
-     * that line was too large to come with the page (see ImageLine).
+     * The button that loads a prompt's or tool result's images when they were
+     * too large to come with the page (see ImageLine).
      */
     function imageLineButton(entry: Entry): HTMLElement[] {
-      if (entry.kind !== "prompt" || !entry.imageLine) return [];
+      if (
+        (entry.kind !== "prompt" && entry.kind !== "result") ||
+        !entry.imageLine
+      )
+        return [];
       const { at, bytes, count } = entry.imageLine;
       const what = count === 1 ? "the image" : `the ${count} images`;
       return [lineButton(entry.at, `Load ${what} (${size(bytes)})`, at)];
