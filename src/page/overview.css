@@ -102,10 +102,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* The dot shows the status, so an unread agent's mark is its bold work. */
-  tr.compact.unread .line .what {
-    font-weight: 600;
-  }
   tr.compact .line .age {
     color: var(--dim);
     font-size: 13px;
@@ -148,9 +144,8 @@
     font: 13px / 1.5 var(--mono);
     overflow-wrap: anywhere;
   }
-  #agents .unread {
-    color: var(--text);
-    font-weight: 600;
+  #agents b.unread {
+    color: var(--unread);
   }
   #agents td.status {
     white-space: nowrap;
@@ -267,9 +262,6 @@
     display: inline-flex;
     align-items: center;
     gap: 0.6ch;
-  }
-  .heading .count.unread {
-    font-weight: 600;
   }
   .heading .progress-mark {
     margin: 0;
@@ -440,10 +432,6 @@
     #agents td.pane .labels {
       flex: 0 1000 auto;
       min-width: 3ch;
-    }
-    /* An unread agent's text reads bold, as in the compact view. */
-    #agents tr.agent:has(b.unread) td.text {
-      font-weight: 600;
     }
   }
   @container (min-width: 481px) and (max-width: 800px) {

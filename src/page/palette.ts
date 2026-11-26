@@ -54,7 +54,7 @@ export interface ShownEntry {
   aside?: string;
   /** A word in an outline after the label, such as "shown". */
   tag?: string;
-  /** The label reads bold, with a dot after it, as an unread agent's does. */
+  /** The label starts with a blue dot, as an unread agent's name does. */
   unread?: boolean;
   /**
    * Shows the entry as a switch that is on or off, as the label pickers do,
@@ -460,15 +460,14 @@ function showMatching(): void {
     }
     const label = document.createElement("span");
     label.className = "label";
-    label.append(withMatches("span", entry.label));
+    const name = withMatches("span", entry.label);
     if (entry.unread) {
-      li.classList.add("unread");
       const dot = document.createElement("span");
-      dot.className = "dot";
+      dot.className = "unread-dot";
       dot.title = "unread";
-      dot.textContent = " ●";
-      label.append(dot);
+      name.prepend(dot);
     }
+    label.append(name);
     if (entry.tag) {
       const tag = document.createElement("span");
       tag.className = "tag";
