@@ -1162,10 +1162,11 @@ export const OVERVIEW = [
       },
       {
         name: "chip-silenced",
-        label: `Toggle ${STATUS.silenced.label}`,
-        keys: ["t s"],
+        label: "Toggle Hidden: the silenced agents",
+        keys: ["t h"],
       },
       { name: "unread-only", label: "Toggle Unread only", keys: ["t r"] },
+      { name: "hide-stale", label: "Toggle Hide stale", keys: ["t s"] },
       SUB_AGENTS,
       { name: "compact", label: "Toggle Compact rows", keys: ["t c"] },
       { name: "filter-label", label: "Filter by label", keys: ["t l"] },
@@ -1417,7 +1418,7 @@ export const CONVERSATION = [
       {
         name: "prompt",
         label:
-          "Go to the prompt box, or to the question form while the agent is blocked",
+          "Follow the link at the cursor in a block's text, or else go to the prompt box, or to the question form while the agent is blocked",
         keys: ["RET"],
       },
       {

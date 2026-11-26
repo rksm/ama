@@ -4700,8 +4700,17 @@ export function openConversation(
       "show-thinking": toggleThinking,
       "refresh-summary": () => void refreshSummary(),
 
-      // A closed or gone agent and a subagent have no panel, so RET does nothing there.
-      prompt: () => agentPanel.focus(),
+      // With the cursor on a link in a block's text, RET follows it, as a
+      // click does. A closed or gone agent and a subagent have no panel, so
+      // otherwise RET does nothing there.
+      prompt: () => {
+        const at = point.shown()
+          ? document.getSelection()?.focusNode?.parentElement
+          : null;
+        const link = at?.closest<HTMLAnchorElement>("a[href]");
+        if (link) link.click();
+        else agentPanel.focus();
+      },
       back: goBack,
       "mark-unread": markUnread,
       "recently-closed": () => go(root, "/closed"),

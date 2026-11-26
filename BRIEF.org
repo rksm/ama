@@ -1580,8 +1580,9 @@ In the list:
 | =C-x n w= | widen: Machine and Workspace back to All, and no search |
 | =g= | Refresh all |
 | =1= =2= =3= =4= =5= | the presets All, Not done, Your turn, Done, Needs attention |
-| =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced |
+| =t= then =b= =w= =y= =i= =d= =u= =h= | turn a status on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced (the hidden agents) |
 | =t= then =r= | Unread only on or off |
+| =t= then =s= | Hide stale on or off |
 | =t= then =a= | Show sub-agents on or off, for every page of the dashboard, as its chip does |
 | =t= then =c= | Compact on or off |
 | =t= then =l= | filter by label: the labels in the palette (see [[*Labels]]) |
@@ -1711,7 +1712,7 @@ In the Start dialog, each profile's button has a key that starts it. In the dial
 
 The command palette lists every command with its keys. It also lists these settings, which have no keys of their own:
 - Group by, Sort by, Machine, Workspace, and Theme
-- Hide stale, Show sub-agents, Auto summaries, and the force switch
+- Show sub-agents, Auto summaries, and the force switch
 - Unsilence all, and Start meta agent (with ~meta-repo~)
 - Resume a session by its ID (see [[*Starting agents]])
 - Rename a label, and Remove a label everywhere (see [[*Labels]])
@@ -1787,7 +1788,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =t= then =t= | Show tool calls on or off, with their runs |
 | =t= then =T= | Show thinking on or off |
 | =t= then =a= | Show sub-agents on or off, as on the overview |
-| =RET=, =s-n= | go to the prompt box, or to the question form while the agent is blocked; =s-n= only with ~windmove-prompts~ |
+| =RET=, =s-n= | go to the prompt box, or to the question form while the agent is blocked; =s-n= only with ~windmove-prompts~. With the cursor in a block's text on a link, =RET= follows the link, as a click does |
 | =q= | back to the overview, for a closed agent to the Recently closed page, or for a subagent to its agent's page |
 | =s= | open the list of the agent's subagents, with the focus on its first row |
 | =o= | open a link or a file: the summary's first, then those of the loaded prompts and replies, newest first, the links before the files, and last the working directory. With several, pick one in the palette |
@@ -1834,6 +1835,7 @@ The list has a cursor in the text of its blocks, so that the keyboard can select
 - =C-SPC= sets the mark, also without ~emacs-selection~, and each move then selects from the mark. Pressed again at the mark, it turns the region off. =C-u C-SPC= goes back through the marks, as in a text field: to where =C-SPC= set the mark, and where a search or an avy pick started. A mark whose block the page built again drops out. =C-x C-x= swaps the cursor and the mark. =M-@= selects to the end of the word, =M-l= the line, =M-h= the paragraph, and =C-x h= the block's text. With a region, the first three keep its start and add a word, a line, or a paragraph after its end. =M-w= copies the region and turns it off. It also copies text that the mouse selected.
 - The chord =v m= selects the next larger unit of the block's text, and =d h= goes back to the selection before, with the units of a text field (see [[*Keyboard]]): a paragraph of the block is a paragraph there, and all text is the block's text. As a trial, these chords work in the list while the cursor shows. The list's letters type nothing to take back, so while the cursor shows, =v=, =m=, =d=, and =h= wait 100 ms for the chord's other key before they run their own commands, such as =m='s model switch.
 - =C-s= and =C-r= search forward and backward, with and without a cursor, with the keys of the search in a text field (see [[*Keyboard]]). The search runs over the text of all loaded blocks, as the page shows it: not over a folded block's text, and not over older entries that the page did not load. Each white space counts as a space. It starts at the cursor, or without one where =SPC= would show it. A match shows as the selected text, and its block is the selected block. A search that ends at a match shows the cursor there. =C-g= and =ESC= go back to where it started, and without a cursor before it, there is none after it.
+- =RET= on a link follows it, as a click does. Elsewhere it goes to the prompt box, as without a cursor.
 - =n=, =p=, and the other moves by blocks take the cursor to the start of the block they select. After =C-v= and =M-v=, a cursor that left the view goes to the first line in view.
 - The page draws the cursor, since a browser draws none outside a text field: a block over the character with ~emacs-selection~, and else a line. It hides while the keys go to the panel, a text field, or another window. A document has one selection, so one window has a cursor at a time.
 - A block whose node the page builds again loses a cursor inside it. =SPC= no longer scrolls this page by a screen.
