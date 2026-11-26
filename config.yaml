@@ -617,6 +617,7 @@ keys:
     refresh-summary: [g]
     edit-block: [e]
     rewind: [r]
+    mark-unread: [C-M-u]
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
     close-side-question: [C-c B]

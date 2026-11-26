@@ -1196,6 +1196,16 @@ const POINT: readonly string[] = [
   "set-mark-command",
 ];
 
+/**
+ * Marks the agent unread and goes back to the overview, to come back to it
+ * later. The conversation page binds it in the list and in the panel.
+ */
+const MARK_UNREAD = {
+  name: "mark-unread",
+  label: "Mark the agent unread, and go back to the overview",
+  keys: ["C-M-u"],
+} as const;
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   {
@@ -1412,6 +1422,7 @@ export const CONVERSATION = [
       MOVE_AGENT,
       PERMISSION_MODE,
       EDIT_LABELS,
+      MARK_UNREAD,
       CLOSE,
       CLOSE_AND_CLEANUP,
     ],
@@ -1448,6 +1459,7 @@ export const CONVERSATION = [
         label: "Insert a recommended reply at the cursor",
         keys: ["C-c C-r"],
       },
+      MARK_UNREAD,
       SEARCH_PROMPTS,
       INSERT_CONVERSATION,
       ...SENT_PROMPTS,

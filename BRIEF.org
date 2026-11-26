@@ -1783,6 +1783,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =R= | resume another conversation of a Claude, Codex, or Antigravity agent, from a list in the palette. On a closed agent's page: resume the agent under its ID and open its conversation, as on the Recently closed page |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
 | =l= | edit the agent's labels in the label picker (see [[*Labels]]) |
+| =C-M-u= | mark an idle agent unread and go back to the overview, also from the prompt box. The page goes first, since it marks its agent read while it shows it |
 | =k= | close the agent, after the Close dialog |
 | =K= | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel |
 | =?=, =M-x=, =s-R=, =C-u=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |

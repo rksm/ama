@@ -3967,6 +3967,30 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
   await waitFor(async () => (await unread()) === false, "read again");
 });
 
+test("C-M-u marks an idle agent unread and goes back to the overview, and the agent stays unread", async () => {
+  await session.workspace("marked", "marked", "/tmp");
+  const marked = await session.agent("marked", "marked", { folder: "/tmp" });
+  const unread = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups
+      .flatMap((g) => g.agents)
+      .find((a) => a.agentId === marked)?.unread;
+  };
+  // Only a turn makes an agent unread, and the page marks it read.
+  await waitFor(async () => (await unread()) !== undefined, "marked");
+  await session.prompt(marked, "hello");
+  await waitFor(async () => (await unread()) === true, "the turn");
+  await load(new URL(`agents/local/${encodeURIComponent(marked)}`, base).href);
+  await waitFor(async () => (await unread()) === false, "read on open");
+  await press("C-M-u");
+  await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");
+  await waitFor(async () => (await unread()) === true, "unread");
+  // The conversation is gone, so nothing marks it read again.
+  await Bun.sleep(1_000);
+  expect(await unread()).toBe(true);
+});
+
 test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {
   await session.workspace("switcher", "switcher", "/tmp");
   const switcher = await session.agent("switcher", "switcher", {
