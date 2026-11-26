@@ -147,9 +147,10 @@ export type Ssh = readonly string[] | null;
 
 /**
  * The items of one parsed line. `previous` is the parsed line before it, the
- * large entry of a line that the reader cut, or undefined.
+ * large entry of a line that the reader cut, or undefined. `at` is the line's
+ * byte offset in its file, when known.
  */
-type Parse = (line: unknown, previous: unknown) => Item[];
+type Parse = (line: unknown, previous: unknown, at?: number) => Item[];
 
 /** Each harness's parser, with the view blocks of Clippy's prompts split off (entries.ts). */
 const PARSERS: Record<string, Parse> = Object.fromEntries(
@@ -161,7 +162,7 @@ const PARSERS: Record<string, Parse> = Object.fromEntries(
     antigravity: antigravityItems,
   }).map(([format, parse]): [string, Parse] => [
     format,
-    (line, previous) => withoutView(parse(line, previous)),
+    (line, previous, at) => withoutView(parse(line, previous, at)),
   ]),
 );
 
@@ -1462,7 +1463,7 @@ function parseLine(
     line = JSON.parse(text);
     // The parsers trust the field types that the agents write. A line with
     // a wrong type counts as a line that does not parse.
-    items = parse(line, previous);
+    items = parse(line, previous, at);
   } catch {
     return { entries: [], items: [], line: undefined }; // such as a line a crash left
   }

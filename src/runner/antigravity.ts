@@ -130,6 +130,13 @@ export async function startAntigravity(
   /** While a turn runs: a prompt waits for its answer. */
   let running = attach?.working ?? false;
   /**
+   * The byte offset in `transcript_full.jsonl` of the reply that agy writes
+   * now, null between replies, or "skip" while waiting for a step boundary
+   * (after an attach during a running turn, or when no transcript exists yet)
+   * so no reply shows from its middle on (docs/antigravity/E12.org).
+   */
+  let writing: string | null | "skip" = attach?.working ? "skip" : null;
+  /**
    * The newest prompt of this logic. A steer is another prompt, which makes
    * Antigravity answer the earlier one at once, so only the newest one's
    * answer ends the turn. Null at an attach, when the earlier logic's
@@ -257,9 +264,26 @@ export async function startAntigravity(
   function endTurn() {
     running = false;
     latest = null;
+    writing = null;
     for (const id of [...permissions.keys()]) dropPermission(id);
     for (const id of [...elicitations.keys()]) dropElicitation(id);
     onEvent({ type: "turn-end" });
+  }
+
+  /**
+   * The byte offset where the current PLANNER_RESPONSE line will land in
+   * `transcript_full.jsonl`. agy writes every earlier step before calling the
+   * model and holds steers and background notices until this step finishes
+   * (docs/antigravity/E12.org). Null when no transcript exists yet.
+   */
+  function replyOffset(): string | null {
+    if (!sessionId) return null;
+    try {
+      const size = antigravityTranscriptBytes(configDir, sessionId);
+      return size > 0 ? String(size) : null;
+    } catch {
+      return null;
+    }
   }
 
   function dropPermission(id: string) {
@@ -364,6 +388,7 @@ export async function startAntigravity(
   function onUpdate(update: Line) {
     switch (update.sessionUpdate) {
       case "tool_call":
+        writing = null;
         onEvent({
           type: "call-start",
           call: {
@@ -377,11 +402,17 @@ export async function startAntigravity(
         }
         return;
       case "tool_call_update":
+        // A background task's update can arrive mid-reply (E12), so it does not
+        // end `writing`.
         if (isDone(update.status)) {
           onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
         }
         return;
       case "usage_update":
+        // Marks the end of each completed PLANNER_RESPONSE step, including
+        // before a steer or background wakeup when no tool call runs between
+        // replies (E12).
+        writing = null;
         if (
           typeof update.used === "number" &&
           typeof update.size === "number"
@@ -394,12 +425,28 @@ export async function startAntigravity(
         }
         return;
       // agy writes a failed model call into the reply only, not into the
-      // transcript (E2), so a note keeps it for `ama agent read`.
+      // transcript (E2), so a note keeps it for `ama agent read`. Normal
+      // chunks stream under the byte offset where PLANNER_RESPONSE will land.
       case "agent_message_chunk": {
-        const text = String(update.content?.text ?? "");
-        if (/^\s*⚠ request failed/.test(text)) {
-          onEvent({ type: "note", text: `agy: ${text.trim()}` });
+        const raw = String(update.content?.text ?? "");
+        if (/^\s*⚠ request failed/.test(raw)) {
+          onEvent({ type: "note", text: `agy: ${raw.trim()}` });
+          return;
         }
+        if (!raw || writing === "skip") return;
+        let text = raw;
+        if (writing === null) {
+          const offset = replyOffset();
+          if (offset === null) {
+            writing = "skip";
+            return;
+          }
+          writing = offset;
+          // agy prepends "\n\n" to a second or later reply in one ACP turn,
+          // while transcript_full.jsonl stores content without it (E12).
+          if (text.startsWith("\n\n")) text = text.slice(2);
+        }
+        if (text) onEvent({ type: "text", id: writing, text });
         return;
       }
       case "available_commands_update": {
@@ -666,6 +713,7 @@ export async function startAntigravity(
       params: { sessionId, prompt: blocks },
     });
     if (!running) {
+      writing = null;
       running = true;
       onEvent({ type: "activity", activity: "working" });
     }

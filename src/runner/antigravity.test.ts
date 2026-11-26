@@ -5,6 +5,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -14,9 +15,11 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { newestPage } from "../conversation/read.ts";
+import { nextReply, type Streamed, shownReply } from "../page/streamed.ts";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
 import { pickModel, startAntigravity } from "./antigravity.ts";
-import { holderHere } from "./held.ts";
+import { type HarnessProcess, holderHere } from "./held.ts";
 import { INSTRUCTIONS } from "./skills.ts";
 
 const REPLAY = new URL("replay-harness.ts", import.meta.url).pathname;
@@ -1087,4 +1090,411 @@ test("sessions calls ACP session/list and parses its sessions, including paginat
     { id: "s-2", cwd: null, title: null, updatedAt: 0 },
   ]);
   await agy2.adapter.stop();
+});
+
+const E12_SESSION = "ad9e6dff-4838-4fb8-b8a4-00854bd33335";
+
+/** In-memory HarnessProcess for stepping ACP updates alongside transcript writes. */
+function makeMockAgy() {
+  const queue: { text: string; at: number }[] = [];
+  let pull: ((item: { text: string; at: number } | null) => void) | null = null;
+  let closed = false;
+  let finishExit: (exit: {
+    code: number | null;
+    signal: string | null;
+  }) => void = () => {};
+  const exited = new Promise<{ code: number | null; signal: string | null }>(
+    (resolve) => {
+      finishExit = resolve;
+    },
+  );
+  const written: Record<string, unknown>[] = [];
+  let onWrite: ((msg: Record<string, unknown>) => void) | null = null;
+
+  const emit = (msg: Record<string, unknown>) => {
+    const item = {
+      text: JSON.stringify({ jsonrpc: "2.0", ...msg }),
+      at: Date.now(),
+    };
+    if (pull) {
+      const fn = pull;
+      pull = null;
+      fn(item);
+    } else {
+      queue.push(item);
+    }
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (pull) {
+      const fn = pull;
+      pull = null;
+      fn(null);
+    }
+    finishExit({ code: 0, signal: null });
+  };
+  const proc: HarnessProcess = {
+    pid: 12345,
+    lines: {
+      async *[Symbol.asyncIterator]() {
+        while (true) {
+          if (queue.length > 0) {
+            yield queue.shift() as { text: string; at: number };
+            continue;
+          }
+          if (closed) return;
+          const next = await new Promise<{ text: string; at: number } | null>(
+            (resolve) => {
+              pull = resolve;
+            },
+          );
+          if (next === null) return;
+          yield next;
+        }
+      },
+    },
+    stderr: {
+      async *[Symbol.asyncIterator]() {},
+    },
+    write(line: string) {
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      written.push(parsed);
+      onWrite?.(parsed);
+    },
+    end: close,
+    kill: close,
+    exited,
+  };
+  return {
+    proc,
+    emit,
+    close,
+    written,
+    setOnWrite(fn: (msg: Record<string, unknown>) => void) {
+      onWrite = fn;
+    },
+  };
+}
+
+test("recorded E12 stream fixture: tools between replies, mid-reply steer, and mid-reply cancel", async () => {
+  const gemini = join(root, "gemini-e12");
+  const dataDir = join(gemini, "ama", basename(root));
+  const logsDir = join(
+    dataDir,
+    "brain",
+    E12_SESSION,
+    ".system_generated",
+    "logs",
+  );
+  const tPath = join(logsDir, "transcript_full.jsonl");
+  await mkdir(logsDir, { recursive: true });
+  const seed = `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\nstart\n</USER_REQUEST>" })}\n`;
+  await writeFile(tPath, seed);
+  const seedBytes = String(Buffer.byteLength(seed));
+
+  const agy = await start(fixture("stream"), {
+    args: [fixture("stream"), "--gemini-dir", gemini],
+    model: "gemini-3.8-flash-high",
+    effort: null,
+  });
+
+  // Turn 1: progress reply -> write_file -> "\n\nStep two..." -> read_file -> "\n\nThe contents..."
+  let mark = agy.events.length;
+  await agy.adapter.prompt({ text: "Do the three steps.", images: [] });
+  await agy.next("turn-end");
+  const turn1Text = agy.events
+    .slice(mark)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  expect(turn1Text.map((e) => e.text)).toEqual([
+    "Step one: creating alpha.txt.",
+    "Step two: reading alpha.",
+    "txt.",
+    "The contents of [alpha.txt](file:///tmp/ama-agy-e12/",
+    "project/alpha.txt) are `hello alpha`.",
+  ]);
+  expect(turn1Text.every((e) => e.id === seedBytes)).toBe(true);
+
+  // Turn 2: steer mid-reply keeps the essay streaming (including mid-reply "\n\n"
+  // paragraph breaks) until usage_update, then starts PINEAPPLE with "\n\n" stripped.
+  const turn2Seed = `${JSON.stringify({ step_index: 14, type: "USER_INPUT", content: "<USER_REQUEST>\nessay\n</USER_REQUEST>" })}\n`;
+  await appendFile(tPath, turn2Seed);
+  const essayOffset = String(Buffer.byteLength(seed + turn2Seed));
+  mark = agy.events.length;
+  await agy.adapter.prompt({ text: "Write an essay.", images: [] });
+  await agy.until(() =>
+    agy.events
+      .slice(mark)
+      .some((e) => e.type === "text" && e.text.includes("global scale")),
+  );
+  await agy.adapter.steer({ text: "Stop and say PINEAPPLE.", images: [] });
+  await agy.next("turn-end");
+  const turn2Text = agy.events
+    .slice(mark)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  const essay = turn2Text
+    .slice(0, -1)
+    .map((e) => e.text)
+    .join("");
+  expect(essay).toStartWith("Deep ocean currents,");
+  expect(essay).toContain("\n\nThe primary engine");
+  expect(turn2Text.slice(0, -1).every((e) => e.id === essayOffset)).toBe(true);
+  expect(turn2Text.at(-1)?.text).toBe("PINEAPPLE");
+
+  // Turn 3: mid-reply cancel streams chunks before cancel, then ends the turn.
+  mark = agy.events.length;
+  await agy.adapter.prompt({ text: "Write another essay.", images: [] });
+  await agy.until(() =>
+    agy.events
+      .slice(mark)
+      .some((e) => e.type === "text" && e.text.includes("temperature")),
+  );
+  await agy.adapter.interrupt();
+  await agy.next("turn-end");
+  const turn3Text = agy.events
+    .slice(mark)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  expect(turn3Text.map((e) => e.text).join("")).toStartWith(
+    "Alpine mountain weather",
+  );
+
+  await agy.adapter.stop();
+  await agy.next("exit");
+});
+
+test("streamed replies match transcript byte offsets end-to-end across tools, background updates, steers, attach, errors, and legacy folders", async () => {
+  const gemini = join(root, "gemini-live");
+  const dataDir = join(gemini, "ama", basename(root));
+  const session = E12_SESSION;
+  const logsDir = join(dataDir, "brain", session, ".system_generated", "logs");
+  const tPath = join(logsDir, "transcript_full.jsonl");
+  await mkdir(logsDir, { recursive: true });
+
+  const mock = makeMockAgy();
+  mock.setOnWrite((msg) => {
+    if (msg.method === "initialize") {
+      mock.emit({ id: msg.id, result: { protocolVersion: 1 } });
+    } else if (msg.method === "session/new") {
+      mock.emit({
+        id: msg.id,
+        result: { sessionId: session, configOptions: [] },
+      });
+    } else if (msg.method === "session/close") {
+      mock.emit({ id: msg.id, result: {} });
+    }
+  });
+
+  const events: AdapterEvent[] = [];
+  const adapter = await startAntigravity({
+    command: "agy",
+    args: ["--gemini-dir", gemini],
+    cwd: root,
+    dir: root,
+    env: {},
+    from: null,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    onEvent: (e) => events.push(e),
+    log: () => {},
+    spawn: () => mock.proc,
+    attach: null,
+  });
+
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  const update = (u: Record<string, unknown>) =>
+    mock.emit({
+      method: "session/update",
+      params: { sessionId: session, update: u },
+    });
+  const agentRef = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: session,
+      configDir: dataDir,
+    },
+  };
+
+  // Before transcript exists: chunks emit nothing, even if the file appears mid-reply.
+  await adapter.prompt({ text: "First", images: [] });
+  const firstPromptId = mock.written.at(-1)?.id;
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "Too early " },
+  });
+  await tick();
+  const step0 = `${JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: "<USER_REQUEST>\nFirst\n</USER_REQUEST>" })}\n`;
+  await writeFile(tPath, step0);
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "still mid-message" },
+  });
+  await tick();
+  expect(events.filter((e) => e.type === "text")).toEqual([]);
+
+  // usage_update resets the boundary so the next reply streams under the exact byte offset.
+  update({ sessionUpdate: "usage_update", used: 100, size: 1048576 });
+  await tick();
+  const off1 = Buffer.byteLength(step0);
+  update({
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "thinking..." },
+  });
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "Hello " },
+  });
+  // A background task's tool_call_update mid-reply must NOT split the reply.
+  update({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "bg-1",
+    name: "run_command",
+    status: "completed",
+  });
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "world." },
+  });
+  await tick();
+
+  const text1 = events.filter(
+    (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+  );
+  expect(text1).toEqual([
+    { type: "text", id: String(off1), text: "Hello " },
+    { type: "text", id: String(off1), text: "world." },
+  ]);
+  let streamed: Streamed | null = null;
+  for (const e of text1) {
+    streamed = nextReply(streamed, {
+      id: e.id,
+      at: streamed?.id === e.id ? streamed.text.length : 0,
+      text: e.text,
+    });
+  }
+  const pageBefore1 = await newestPage(agentRef, null);
+  expect(shownReply(streamed, true, pageBefore1?.entries ?? [])).toEqual({
+    id: String(off1),
+    text: "Hello world.",
+  });
+
+  // agy finishes step 1, writes PLANNER_RESPONSE at off1, plus a tool result and
+  // an invisible SYSTEM_MESSAGE before step 4 streams.
+  update({ sessionUpdate: "usage_update", used: 200, size: 1048576 });
+  const step1 = `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", content: "Hello world." })}\n`;
+  await appendFile(tPath, step1);
+  const pageAfter1 = await newestPage(agentRef, null);
+  expect(shownReply(streamed, true, pageAfter1?.entries ?? [])).toBeNull();
+
+  const step2 = `${JSON.stringify({ step_index: 2, source: "MODEL", type: "GENERIC", status: "DONE", content: "OK" })}\n`;
+  const step3 = `${JSON.stringify({ step_index: 3, source: "SYSTEM", type: "SYSTEM_MESSAGE", content: "Task finished." })}\n`;
+  await appendFile(tPath, step2 + step3);
+  const off4 = Buffer.byteLength(step0 + step1 + step2 + step3);
+
+  // Subsequent reply starts with "\n\n" on the wire; adapter strips it and uses off4.
+  const mark2 = events.length;
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "\n\nAfter " },
+  });
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "notice." },
+  });
+  // Gateway error chunk emits only a note, never text.
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "\n⚠ request failed (code 500): boom" },
+  });
+  mock.emit({ id: firstPromptId, result: { stopReason: "end_turn" } });
+  await tick();
+
+  const text2 = events
+    .slice(mark2)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  expect(text2).toEqual([
+    { type: "text", id: String(off4), text: "After " },
+    { type: "text", id: String(off4), text: "notice." },
+  ]);
+  expect(events.slice(mark2)).toContainEqual({
+    type: "note",
+    text: "agy: ⚠ request failed (code 500): boom",
+  });
+  await adapter.stop();
+
+  // Attach while working: skips mid-reply chunks until usage_update, then streams
+  // the next reply from its start, also for a legacy configDir (antigravity-cli/).
+  const legacyGemini = join(root, "legacy-gemini");
+  const legacyLogs = join(
+    legacyGemini,
+    "antigravity-cli",
+    "brain",
+    session,
+    ".system_generated",
+    "logs",
+  );
+  await mkdir(legacyLogs, { recursive: true });
+  const legacyTranscript = join(legacyLogs, "transcript_full.jsonl");
+  await writeFile(legacyTranscript, step0);
+  // The store finds a legacy folder by its conversation's database.
+  const legacyDbs = join(legacyGemini, "antigravity-cli", "conversations");
+  await mkdir(legacyDbs, { recursive: true });
+  await writeFile(join(legacyDbs, `${session}.db`), "");
+
+  const mockAttach = makeMockAgy();
+  mockAttach.setOnWrite((msg) => {
+    if (msg.method === "session/close")
+      mockAttach.emit({ id: msg.id, result: {} });
+  });
+  const attachEvents: AdapterEvent[] = [];
+  const attached = await startAntigravity({
+    command: "agy",
+    args: ["--gemini-dir", legacyGemini],
+    cwd: root,
+    dir: root,
+    env: {},
+    from: {
+      conversation: conversation(session, legacyGemini),
+      fork: false,
+    },
+    model: null,
+    effort: null,
+    permissionMode: null,
+    onEvent: (e) => attachEvents.push(e),
+    log: () => {},
+    spawn: () => mockAttach.proc,
+    attach: { requests: [], working: true },
+  });
+  const emitAttach = (u: Record<string, unknown>) =>
+    mockAttach.emit({
+      method: "session/update",
+      params: { sessionId: session, update: u },
+    });
+  emitAttach({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "middle of old reply" },
+  });
+  emitAttach({ sessionUpdate: "usage_update", used: 300, size: 1048576 });
+  emitAttach({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "\n\nFresh reply" },
+  });
+  await tick();
+  expect(
+    attachEvents.filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    ),
+  ).toEqual([
+    { type: "text", id: String(Buffer.byteLength(step0)), text: "Fresh reply" },
+  ]);
+  await attached.stop();
 });

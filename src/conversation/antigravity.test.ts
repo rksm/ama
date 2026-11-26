@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { nextReply, shownReply } from "../page/streamed.ts";
 import { antigravityItems, antigravityMedia } from "./antigravity.ts";
 import type { Item } from "./entries.ts";
-import { parseLines } from "./read.ts";
+import { newestPage, parseLines } from "./read.ts";
 
 // The transcript of a scratch session of Antigravity CLI 1.5.16
 // (docs/antigravity/E1.org): a reply, a file write, a cancelled command, a
@@ -702,4 +705,106 @@ test("antigravityMedia extracts validated brain-relative image paths from prompt
       undefined,
     ),
   ).toMatchObject([{ kind: "prompt", text: "", images: [] }]);
+});
+
+test("a reply entry takes its line's byte offset as id, staying unique across a rewind", async () => {
+  // Without `at`, antigravityItems omits `id`. With `at`, reply gets String(at).
+  const step = {
+    step_index: 3,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    content: "Second answer.",
+    created_at: "2026-11-26T18:50:00Z",
+  };
+  expect(antigravityItems(step, undefined)[0]).not.toHaveProperty("id");
+  expect(antigravityItems(step, undefined, 4044)[0]).toMatchObject({
+    kind: "reply",
+    id: "4044",
+    text: "Second answer.",
+  });
+
+  // Across a rewind, step_index 3 appears twice in the append-only file.
+  // Byte-offset IDs keep the two replies distinct so shownReply never hides
+  // the post-rewind streamed reply behind the rewound entry.
+  const dir = await mkdtemp(join(tmpdir(), "ama-agy-reply-id-"));
+  try {
+    const id = "11111111-2222-3333-4444-555555555555";
+    const logsDir = join(dir, "brain", id, ".system_generated", "logs");
+    await mkdir(logsDir, { recursive: true });
+    const file = join(logsDir, "transcript_full.jsonl");
+    const lines = [
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nFirst\n</USER_REQUEST>",
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        content: "Reply one",
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nOld branch\n</USER_REQUEST>",
+      }),
+      JSON.stringify({
+        step_index: 3,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        content: "Old reply at step 3",
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nNew branch\n</USER_REQUEST>",
+      }),
+    ];
+    const beforeNewReply = `${lines.join("\n")}\n`;
+    await writeFile(file, beforeNewReply);
+    const nextOffset = Buffer.byteLength(beforeNewReply);
+    const agent = {
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value: id,
+        configDir: dir,
+      },
+    };
+    const pageBefore = await newestPage(agent, null);
+    expect(pageBefore).not.toBeNull();
+    const streamed = nextReply(null, {
+      id: String(nextOffset),
+      at: 0,
+      text: "New reply at step 3",
+    });
+    // Still shown even though an earlier rewound reply at step_index 3 is loaded.
+    expect(shownReply(streamed, true, pageBefore?.entries ?? [])).toEqual(
+      streamed,
+    );
+    // Once the new PLANNER_RESPONSE lands at nextOffset, shownReply drops it.
+    const newReplyLine = `${JSON.stringify({
+      step_index: 3,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      content: "New reply at step 3",
+    })}\n`;
+    await writeFile(file, beforeNewReply + newReplyLine);
+    const pageAfter = await newestPage(agent, null);
+    const replies = (pageAfter?.entries ?? []).filter(
+      (e) => e.kind === "reply",
+    );
+    expect(replies.map((r) => r.id)).toEqual([
+      String(Buffer.byteLength(`${lines[0]}\n`)),
+      String(Buffer.byteLength(`${lines.slice(0, 3).join("\n")}\n`)),
+      String(nextOffset),
+    ]);
+    expect(shownReply(streamed, true, pageAfter?.entries ?? [])).toBeNull();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
