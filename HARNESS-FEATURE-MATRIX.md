@@ -197,7 +197,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Send a prompt, queue it, take it out           | yes    | yes   | yes | yes         | `src/server/requests.ts`, `src/page/agent-panel.ts`           |
 | Steer with `M-RET`                             | yes    | yes   | yes | yes         | `STEER` in `src/page/keys.ts`                                 |
 | Images and other files in a prompt             | yes    | yes   | yes | not checked | `requests.ts`, `src/view/attachments.ts`                      |
-| Complete commands in the prompt box            | yes    | yes   | yes | no          | `claudeInfo`, `codexInfo`, `piInfo` in `src/server/programs.ts` |
+| Complete commands in the prompt box            | yes    | yes   | yes | yes         | `claudeInfo`, `codexInfo`, `piInfo`, `answerCommands` in `src/server/programs.ts`; the runner's `commands` |
 | Complete files with `C-x C-f`                  | yes    | yes   | yes | yes         | `listFiles` in `src/server/files.ts`                          |
 | Switch the model and effort (`m`)              | yes    | yes   | yes | yes         | `src/server/models.ts`, the runner's `set`                    |
 | Switch to another profile (`m`, then confirm)  | yes    | yes   | yes | not checked | `profileChoices` in `src/page/conversation.ts`, `src/page/switch-dialog.ts`, `GET`/`POST harness` in `src/server/requests.ts`, the runner's `harness` |
@@ -221,7 +221,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | The runner's log                               | yes    | yes   | yes | yes         | `show-log` on the Recently closed page, `ama agent log`       |
 | Forget a closed agent                          | yes    | yes   | yes | yes         | `src/server/closed.ts`, the agent's folder                    |
 
-- Complete commands: the server asks the agent's program, run with the profile's variables (`programRun`). Claude answers its SDK `initialize`, which names `/config` and `/context` too. Codex's `app-server` answers its `skills/list`, which the prompt takes after `$`, and `CODEX_COMMANDS` adds `/compact`. Pi's RPC mode answers its `get_commands`. No list holds the commands that only a terminal has.
+- Complete commands: the server asks the agent's program, run with the profile's variables (`programRun`). Claude answers its SDK `initialize`, which names `/config` and `/context` too. Codex's `app-server` answers its `skills/list`, which the prompt takes after `$`, and `CODEX_COMMANDS` adds `/compact`. Pi's RPC mode answers its `get_commands`. For Antigravity, whose `agy acp` announces commands only inside a session (`available_commands_update`), the adapter passes the newest list to the runner, which keeps it in memory and answers the server's `commands` request (empty after a logic reload until the next update). No list holds the commands that only a terminal has.
 - Switch to another profile: the model switch lists the other profiles after the program's models, and the confirmation names what the next model gets and the permission mode after the switch. It is the same for every harness, but over 90% of the next model's window the page offers "Compact first" for Claude Code and Codex only, and a Pi agent switches without the choice. An agent that holds nothing yet switches without the confirmation. The row on "Compact first" under "Conversation page" says how far each ran live. The page and the routes ran on the fake harness only (`test/keys-switch.ts`, `test/dashboard-units.ts`), and the runner's request ran live (`just live-harnesses`).
 - Model switch: Codex lists only the models that are not hidden. Pi takes only the models of `enabledModels` in its `settings.json`. A fork and a resume go on with the model and effort of the conversation.
 - Resume another conversation: Claude's list comes from its files in the profile's config folder, and Codex's from `codex app-server`'s `thread/list`. The list marks a conversation that another open agent holds, and a pick of it fails with that agent's name. Pi has no list: the runner's switch works for Pi, and the edit uses it.
@@ -250,7 +250,7 @@ These calls use a harness as a tool on the dashboard's machine. They are not sup
 | List the conversations to resume                   | no     | yes   | no  | no          | `listCodex` in `src/server/sessions.ts`                       |
 
 - Summaries and cleanup checks: `summaries.provider` in `config.yaml` is `codex` or `none`.
-- Program asks run on the agent's machine, here or over SSH, with the agent's profile, and send no prompt. For Antigravity, the server runs `<command> models` (without the profile's `acp` arguments) to list the models, grouped by family with efforts weakest first. Commands stay empty because `agy acp` names them only in a session, and a `session/new` leaves a conversation on the disk.
+- Program asks run on the agent's machine, here or over SSH, with the agent's profile, and send no prompt. For Antigravity, the server runs `<command> models` (without the profile's `acp` arguments) to list the models, grouped by family with efforts weakest first. The probe's commands stay empty because `agy acp` names them only in a session; the commands route asks the running agent's runner for them instead.
 
 ## Outside this repo
 

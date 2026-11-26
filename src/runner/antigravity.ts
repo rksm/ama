@@ -10,6 +10,7 @@ import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
   AdapterOptions,
+  HarnessCommand,
   HarnessRequest,
   Prompt,
   Settings,
@@ -118,6 +119,8 @@ export async function startAntigravity(
   let latest: string | null = null;
   /** The permissions that wait for an answer, by Antigravity's ID, with the IDs of their options. */
   const permissions = new Map<string, string[]>();
+  /** The newest command list that the adapter reported, as JSON, to skip identical repeats. */
+  let lastCommands = "";
 
   function write(line: Line): void {
     if (exited) throw new Error("agy has ended");
@@ -247,6 +250,33 @@ export async function startAntigravity(
         if (/^\s*⚠ request failed/.test(text)) {
           onEvent({ type: "note", text: `agy: ${text.trim()}` });
         }
+        return;
+      }
+      case "available_commands_update": {
+        if (!Array.isArray(update.availableCommands)) return;
+        const seen = new Set<string>();
+        const commands: HarnessCommand[] = [];
+        for (const entry of update.availableCommands) {
+          const item =
+            entry && typeof entry === "object" ? (entry as Line) : null;
+          if (
+            typeof item?.name !== "string" ||
+            !item.name ||
+            seen.has(item.name)
+          ) {
+            continue;
+          }
+          seen.add(item.name);
+          commands.push({
+            name: item.name,
+            description:
+              typeof item.description === "string" ? item.description : "",
+          });
+        }
+        const key = JSON.stringify(commands);
+        if (key === lastCommands) return;
+        lastCommands = key;
+        onEvent({ type: "commands", commands });
         return;
       }
       // A config_option_update follows each setting of the adapter's, whose

@@ -34,7 +34,7 @@ import type { Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { currentProfile } from "./start.ts";
 import type { Store } from "./state.ts";
@@ -157,7 +157,9 @@ export function askProgram(
 
 /**
  * Handles GET commands. The caller has checked the request's Host. An agent
- * of another program has none.
+ * of another program has none. For Antigravity, whose `agy acp` announces its
+ * commands only inside a session, the server asks the agent's runner instead
+ * of the probe.
  */
 export async function answerCommands(
   req: Request,
@@ -166,6 +168,7 @@ export async function answerCommands(
   store: Store,
   targets: Target[],
   ask: ProgramAsker,
+  machines?: Map<string, MachineClient>,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = findAgent(path, store, targets);
@@ -176,6 +179,16 @@ export async function answerCommands(
   // A first answer over SSH can outlast Bun's 10 s limit for a request without traffic.
   server.timeout(req, 0);
   try {
+    if (program === "antigravity") {
+      const machine = machines?.get(target.id);
+      if (!machine) return errorResponse(502, "the machine has no client");
+      const answer = await machine.call(agent.record.id, { type: "commands" });
+      if (!answer.ok) {
+        if (answer.error === "unknown_request") return Response.json([]);
+        return errorResponse(502, `${answer.message ?? answer.error}`);
+      }
+      return Response.json(commandsOf(answer.commands, "/"));
+    }
     const info = await ask(
       program,
       target,
@@ -570,8 +583,8 @@ const PI_BUILT_IN = table([
 /**
  * Runs `<command> models` without the profile's `args`: those belong to
  * `agy acp` (such as `--gemini-dir`), and the top-level `agy` refuses them.
- * Commands stay empty because `agy acp` lists them only inside a session, and
- * a `session/new` leaves a conversation on disk.
+ * Commands stay empty here because `agy acp` lists them only inside a
+ * session; `answerCommands` asks the running agent's runner for them instead.
  */
 async function askAntigravity(
   ssh: Ssh,

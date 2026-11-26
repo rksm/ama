@@ -123,6 +123,25 @@ test("a new session: the app's instructions, the settings, and a turn", async ()
     type: "conversation",
     conversation: conversation(FIRST),
   });
+  const commands = agy.events.find((e) => e.type === "commands");
+  expect(
+    commands?.type === "commands" ? commands.commands.slice(0, 3) : [],
+  ).toEqual([
+    {
+      name: "goal",
+      description: "Run until the specified goal is completely finished.",
+    },
+    {
+      name: "compact",
+      description:
+        "Compact the conversation now (summarize history to free up the context window).",
+    },
+    {
+      name: "schedule",
+      description:
+        "Run an instruction on a recurring schedule or as a one-time timer.",
+    },
+  ]);
   expect(agy.events).toContainEqual({
     type: "settings",
     settings: {

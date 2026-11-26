@@ -292,7 +292,7 @@ Each program lists its models and its commands for a program that drives it, and
 - Pi :: ~pi --mode rpc --no-session~ answers ~get_available_models~ with every model that has a key: 391 on storm. Pi takes only the models in ~enabledModels~ of its settings, when that names any, and no answer holds that setting, so the server reads the settings file. The ask takes about 2.7 s on storm and 2 to 10 s on agent-1.
   - ~get_commands~ answers its extension commands, its prompt templates, and its skills as ~skill:<name>~. No answer holds its built-in commands. Its =docs/slash-commands.md= lists them.
   - Pi calls the effort the thinking level. A model's levels come from ~off~, ~minimal~, ~low~, ~medium~, ~high~, ~xhigh~, and ~max~: none without ~reasoning~, none that its ~thinkingLevelMap~ maps to null, and ~xhigh~ and ~max~ only when the map names them.
-- Antigravity :: ~agy models~ lists the available models without opening a session, one per line as ~<ID><TAB><name>~ (after a status line "Fetching available models..."). The server runs the profile's command with ~models~ alone, since the profile's arguments belong to ~agy acp~, and groups the IDs by family with their efforts weakest first (~splitLevel~). Commands stay empty: ~agy acp~ names them only inside a session, and a ~session/new~ leaves a conversation on the disk.
+- Antigravity :: ~agy models~ lists the available models without opening a session, one per line as ~<ID><TAB><name>~ (after a status line "Fetching available models..."). The server runs the profile's command with ~models~ alone, since the profile's arguments belong to ~agy acp~, and groups the IDs by family with their efforts weakest first (~splitLevel~). The probe's commands stay empty: ~agy acp~ names them only inside a session (~available_commands_update~), so the commands route asks the running agent's runner for the newest list instead.
 - Other programs :: Grok and the rest are not checked. The dashboard asks only these four.
 
 ** Conversations to resume
@@ -819,6 +819,7 @@ One JSON line per connection, and one JSON line back, as Herdr's socket does tod
 | Request | Does |
 |---------+------|
 | ~get~ | Returns the record. |
+| ~commands~ | Returns the slash commands that the harness announced in its session (kept in memory only; empty after a logic reload until the harness updates them). |
 | ~stream~ | Keeps the connection, and sends the reply that the harness writes now: how it is, and then what each change adds, at most every 100 ms. See [[*The streamed reply]]. |
 | ~prompt~ | Sends text, images, and files. The mode ~queue~ waits for the turn's end, and ~steer~ goes into the running turn. An idle agent starts a turn either way. A prompt that waits in the queue answers ~queued~ with its ID there and the record's ~rev~ from which on the queue holds it. |
 | ~dequeue~ | Takes a prompt out of the queue. |
@@ -941,7 +942,7 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 - An attach goes on from the record: a ~session/resume~ would cancel the turn that runs. It takes the record's permissions, and the answer of a prompt that runs ends the turn.
 - A stop interrupts a turn that runs, closes the session with ~session/close~, and closes agy's stdin, after which agy ends.
 - ~usage_update~ gives the context. agy's reply chunks name no message ID, so the adapter streams no reply. A chunk with a failed model call becomes a note, since the transcript does not keep it, and ~ama agent read~ shows the notes of a turn without a reply.
-- A fork, a start from a history, a rewind, and a side question are refused. The runner refuses a harness switch onto Antigravity before it stops the old harness (~TAKES_NO_HISTORY~ in =src/runner/profiles.ts=), and the model switch offers no Antigravity profile. The server refuses a fork before it starts the new agent. The server asks ~<command> models~ for the model switch's list, without the profile's ~acp~ arguments, and groups the IDs by family; commands stay empty, since ~agy acp~ names them only in a session, and a ~session/new~ leaves a conversation on the disk.
+- A fork, a start from a history, a rewind, and a side question are refused. The runner refuses a harness switch onto Antigravity before it stops the old harness (~TAKES_NO_HISTORY~ in =src/runner/profiles.ts=), and the model switch offers no Antigravity profile. The server refuses a fork before it starts the new agent. The server asks ~<command> models~ for the model switch's list, without the profile's ~acp~ arguments, and groups the IDs by family. For command completion, the adapter passes ~available_commands_update~ to the runner as ~commands~, which the runner keeps in memory and answers on its ~commands~ request.
 - The resume command of a closed agent is ~agy --conversation <ID>~, which finds the conversation only in the default folder.
 
 *** The fake adapter

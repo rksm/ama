@@ -14,7 +14,7 @@ import { pickModel } from "../runner/antigravity.ts";
 import { FAKE_HARNESS } from "../runner/fake.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, RunnerAnswer, Target } from "./machine.ts";
 import {
   type AgentCommand,
   answerCommands,
@@ -542,7 +542,10 @@ test("askProgram asks the fake harness of the checks, which answers with its mod
 
 const local: Target = { id: "local", label: "storm", ssh: null };
 
-function setup(agents: Partial<RecordView>[]) {
+function setup(
+  agents: Partial<RecordView>[],
+  runnerAnswer?: RunnerAnswer | Error,
+) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
@@ -569,6 +572,20 @@ function setup(agents: Partial<RecordView>[]) {
       ],
     };
   };
+  const called: { id: string; request: Record<string, unknown> }[] = [];
+  const machine: MachineClient = {
+    async call(id, request) {
+      called.push({ id, request });
+      if (runnerAnswer instanceof Error) throw runnerAnswer;
+      return runnerAnswer ?? { ok: true, commands: [] };
+    },
+    async run() {
+      return "";
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  const machines = new Map([["local", machine]]);
   const get = (pane: string) =>
     answerCommands(
       new Request("http://127.0.0.1/"),
@@ -577,8 +594,9 @@ function setup(agents: Partial<RecordView>[]) {
       store,
       [local],
       ask,
+      machines,
     );
-  return { get, asked };
+  return { get, asked, called };
 }
 
 test("GET commands answers the commands of the agent's program in its folder that work without the terminal UI", async () => {
@@ -587,6 +605,40 @@ test("GET commands answers the commands of the agent's program in its folder tha
   expect(res.status).toBe(200);
   expect(names(await res.json())).toEqual(["/compact"]);
   expect(asked).toEqual(["local claude /home/sample/project"]);
+});
+
+test("GET commands asks an Antigravity agent's runner instead of the probe", async () => {
+  const { get, asked, called } = setup([{ harness: "antigravity" }], {
+    ok: true,
+    commands: [
+      { name: "compact", description: "Compact now" },
+      { name: "cleanup", description: "Clean up" },
+      { name: "bad name", description: "Ignored" },
+    ],
+  });
+  const res = await get("w1:p1");
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual([
+    { name: "/compact", description: "Compact now" },
+    { name: "/cleanup", description: "Clean up" },
+  ]);
+  expect(asked).toEqual([]);
+  expect(called).toEqual([{ id: "w1:p1", request: { type: "commands" } }]);
+
+  // An older runner that does not know `commands` yet leaves the list empty.
+  const older = setup([{ harness: "antigravity" }], {
+    ok: false,
+    error: "unknown_request",
+    message: 'no request "commands"',
+  });
+  expect(await (await older.get("w1:p1")).json()).toEqual([]);
+
+  const failed = setup([{ harness: "antigravity" }], {
+    ok: false,
+    error: "not_open",
+    message: "closed",
+  });
+  expect((await failed.get("w1:p1")).status).toBe(502);
 });
 
 test("The tables mark the commands of the terminal UI, all but what a runner's adapter takes", () => {
