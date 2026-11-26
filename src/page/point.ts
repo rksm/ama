@@ -371,6 +371,28 @@ export function createPoint(options: {
       if (to) goTo(selection, to);
     });
 
+  /** The first and the last text of the selected block. */
+  function blockEnds(): { first: Text; last: Text } | null {
+    const block = options.block();
+    const text = block && textOf(block);
+    let first: Text | undefined;
+    let last: Text | undefined;
+    for (const node of text ? texts(text, "forward") : []) {
+      if (!text?.contains(node)) break;
+      first ??= node;
+      last = node;
+    }
+    return first && last ? { first, last } : null;
+  }
+
+  // M-< and M->, which without the point go to the first and the last block.
+  const blockEdge = (direction: Direction) =>
+    move((selection) => {
+      const ends = blockEnds();
+      const text = direction === "backward" ? ends?.first : ends?.last;
+      if (text) goTo(selection, edgeOf(text, direction));
+    });
+
   /**
    * A select command, as in a text field: it selects from the point, or
    * with selected text keeps its start and adds after its end. The mark
@@ -493,6 +515,8 @@ export function createPoint(options: {
     "end-of-line": () => modify("forward", "lineboundary"),
     "next-line": () => line("forward"),
     "previous-line": () => line("backward"),
+    "beginning-of-buffer": () => blockEdge("backward"),
+    "end-of-buffer": () => blockEdge("forward"),
     "forward-paragraph": () => paragraph("forward"),
     "backward-paragraph": () => paragraph("backward"),
     "isearch-forward": () => search(false),
@@ -529,15 +553,11 @@ export function createPoint(options: {
     // All text of the selected block.
     "select-all": () => {
       const all = (selection: Selection) => {
-        const text = textOf(options.block() ?? container);
-        const inside = [...texts(text, "forward")].filter((node) =>
-          text.contains(node),
-        );
-        const [first, last] = [inside[0], inside.at(-1)];
-        if (first && last)
+        const ends = blockEnds();
+        if (ends)
           selection.setBaseAndExtent(
-            ...edgeOf(first, "backward"),
-            ...edgeOf(last, "forward"),
+            ...edgeOf(ends.first, "backward"),
+            ...edgeOf(ends.last, "forward"),
           );
       };
       select(all, all);

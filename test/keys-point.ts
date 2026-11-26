@@ -268,6 +268,12 @@ test("SPC shows the cursor, the arrows move it, and ESC hides it at once, also w
   expect((await point()).at).toBe("|line one\nline two\n");
   await press("<up>");
   expect((await point()).at).toBe("|alpha beta gamma delta");
+  // M-> and M-< stay in the block, where they go to the last and the first block without the cursor.
+  await press("M->");
+  expect((await point()).at).toBe("item two|");
+  expect(await selected()).toEqual([first]);
+  await press("M-<");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
   await press("C-SPC M-f");
   expect((await point()).region).toBe("alpha");
   await press("ESC");

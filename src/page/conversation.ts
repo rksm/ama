@@ -229,8 +229,8 @@ const MARKUP = `
     <button type="button" data-command="open-link">open a file <kbd data-key="open-link"></kbd></button>
   </nav>
 </main>
-<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there, as its key does. -->
-<button type="button" id="new-below" data-command="last-block" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
+<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as its key does without the cursor in a block's text. -->
+<button type="button" id="new-below" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
 <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
 <div id="dock" class="dock" hidden>
   <!-- On a phone, the model, the context, and the subagents move here, above the prompt box (placeFacts in conversation.ts). -->
@@ -3069,6 +3069,7 @@ export function openConversation(
     let glide = false;
     /** The marker of new entries below, which goes once the page follows the bottom again. */
     const newBelow = byId("new-below");
+    newBelow.addEventListener("click", toBottom, { signal });
     const atBottom = () =>
       view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
     view.addEventListener(
@@ -3120,6 +3121,13 @@ export function openConversation(
     view.addEventListener("pointerdown", (e) => {
       if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
     });
+
+    /** Selects the last block and follows new entries again. A cursor in a block's text goes along. */
+    function toBottom(): void {
+      moveSelection("last-row");
+      followBottom(false);
+      point.follow();
+    }
 
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
     function followBottom(smooth: boolean): void {
@@ -4506,13 +4514,14 @@ export function openConversation(
       "previous-block": () => hold(() => moveSelection("previous-row")),
       "next-prompt": () => hold(() => moveSelection("next-prompt")),
       "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
-      "first-block": () => hold(() => moveSelection("first-row")),
+      // With the cursor in a block's text, they go to the start and the end of that text.
+      "first-block": () =>
+        point.shown()
+          ? point.commands["beginning-of-buffer"]?.()
+          : hold(() => moveSelection("first-row")),
       "text-cursor": point.enter,
-      "last-block": () => {
-        moveSelection("last-row");
-        followBottom(false);
-        point.follow();
-      },
+      "last-block": () =>
+        point.shown() ? point.commands["end-of-buffer"]?.() : toBottom(),
       "page-down": () => hold(() => scrollScreen(1)),
       "page-up": () => hold(() => scrollScreen(-1)),
       recenter: () => hold(recenter),
