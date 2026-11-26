@@ -1189,6 +1189,8 @@ const POINT: readonly string[] = [
   "select-word",
   "select-line",
   "select-paragraph",
+  "er/expand-region",
+  "er/contract-region",
   "isearch-forward",
   "isearch-backward",
   "set-mark-command",
@@ -1683,7 +1685,9 @@ function isKeyName(name: string): boolean {
  * A chord, as Emacs's key-chord writes it: "<key-chord> h ," runs its
  * command when h and , come right after each other, in either order. Both
  * keys type characters, so a chord works only in text fields, and the first
- * key types its character before the second one comes (see keyboard.ts).
+ * key types its character before the second one comes (see keyboard.ts). In
+ * the conversation's list, the commands of the cursor in a block's text
+ * (POINT) take chords too, on trial: their first key waits for the second.
  */
 const CHORD = /^<key-chord> (\S+) (\S+)$/u;
 
@@ -1715,6 +1719,21 @@ export function chordCommand<T extends Table>(
       }
   }
   return undefined;
+}
+
+/** Whether a key is one of the two keys of a chord in the contexts. */
+export function inChord(
+  table: Table,
+  key: string,
+  contexts: readonly Context[],
+): boolean {
+  return table.some(
+    ({ context, commands }) =>
+      contexts.includes(context) &&
+      commands.some(({ keys }) =>
+        keys.some((sequence) => CHORD.exec(sequence)?.slice(1).includes(key)),
+      ),
+  );
 }
 
 /** The commands that keyboard.ts and lookup read as one key. */
@@ -1805,9 +1824,9 @@ export function keyProblems(table: Table): string[] {
           found.add(
             `"${sequence}" (${name}) holds ${cancel}, which cancels a sequence`,
           );
-        if (context === "list" && CHORD.test(sequence))
+        if (context === "list" && CHORD.test(sequence) && !POINT.includes(name))
           found.add(
-            `"${sequence}" (${name}) is a chord, which works only in text fields`,
+            `"${sequence}" (${name}) is a chord, which works only in text fields and for the cursor in a block's text`,
           );
         if (context !== "list" && typesText(first) && !inList.has(name))
           found.add(

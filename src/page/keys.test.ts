@@ -245,7 +245,7 @@ describe("configured keys", () => {
     expect(
       keyProblems(withKeys(OVERVIEW, { "next-row": ["n", "<key-chord> j k"] })),
     ).toEqual([
-      '"<key-chord> j k" (next-row) is a chord, which works only in text fields',
+      `"<key-chord> j k" (next-row) is a chord, which works only in text fields and for the cursor in a block's text`,
     ]);
   });
 

@@ -22,6 +22,7 @@ import {
   type Context,
   chordCommand,
   type EDITING,
+  inChord,
   type KeyConfig,
   keepSelection,
   keyName,
@@ -2073,7 +2074,11 @@ function units(value: string, start: number): Region[] {
  * selection and are larger, the one that starts last, and of those the one
  * that ends first. All text when no unit fits.
  */
-function expandRegion(value: string, start: number, end: number): Region {
+export function expandRegion(
+  value: string,
+  start: number,
+  end: number,
+): Region {
   // From a cursor amid white space, it starts at the next text.
   const blank = (char: string | undefined) => /^\s?$/.test(char ?? "");
   if (start === end && blank(value[start - 1]) && blank(value[start])) {
@@ -2573,6 +2578,7 @@ document.addEventListener("keydown", (e) => {
   }
   const page = active();
   if (!page) return;
+  if (listChord(e, name, page)) return;
   const where = contexts();
   // The second key of a chord takes back the first one's character and
   // runs the chord's command. A held key that repeats starts no chord.
@@ -2639,12 +2645,22 @@ document.addEventListener("keydown", (e) => {
       !(where[0] === "question" && commandOf(name, ["question"]));
     if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
   }
+  pressKey(page, name, where, () => e.preventDefault());
+});
+
+/** Runs a key's command, or goes on with a sequence. `prevent` takes the key from the browser. */
+function pressKey(
+  page: Registered,
+  name: string,
+  where: Context[],
+  prevent: () => void,
+): void {
   const found = lookup(page.table, pending, name, where);
   if (found.type !== "prefix") commandCount++;
   if (found.type === "unbound") {
     const scroll = where[0] === "list" && SCROLL_KEYS[name];
     if (scroll) {
-      e.preventDefault();
+      prevent();
       scroll(page.root);
     }
     return;
@@ -2656,14 +2672,64 @@ document.addEventListener("keydown", (e) => {
     const passed = run(page, found.command, found.arg) === PASS;
     // The keys before the last of a sequence went to the page, so only a
     // single key passes.
-    if (!passed || keys.length > 1) e.preventDefault();
+    if (!passed || keys.length > 1) prevent();
     return;
   }
-  e.preventDefault();
+  prevent();
   if (found.type === "prefix") echo(prefixHelp(keys, found.next), true);
   else if (found.type === "quit") echo("Quit");
   else echo(`${keys.join(" ")} is undefined`);
-});
+}
+
+/**
+ * A key of the list that may start one of its chords, which waits for the
+ * chord's other key while the cursor shows in a block's text (point.ts).
+ */
+let held:
+  | {
+      page: Registered;
+      name: string;
+      time: number;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  | undefined;
+
+/**
+ * The list's chords, a trial: while the cursor shows in a block's text, a
+ * key that is part of a chord of the list, such as v of "<key-chord> v m",
+ * waits CHORD_DELAY for the other key, and then runs its own command. The
+ * list's plain letters type nothing, so the wait takes the place of the
+ * text field's take-back. Returns whether the key started or ended a chord.
+ */
+function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
+  const first = held;
+  held = undefined;
+  if (first) clearTimeout(first.timer);
+  const chords =
+    !pending.length &&
+    !e.repeat &&
+    !isTextField(document.activeElement) &&
+    page.page.point?.shown() === true;
+  const command =
+    chords &&
+    first?.page === page &&
+    e.timeStamp - first.time < CHORD_DELAY &&
+    chordCommand(page.table, first.name, name, ["list"]);
+  if (command) {
+    e.preventDefault();
+    run(page, command, false);
+    return true;
+  }
+  if (first) pressKey(first.page, first.name, contexts(), () => {});
+  if (!chords || !inChord(page.table, name, ["list"])) return false;
+  e.preventDefault();
+  const timer = setTimeout(() => {
+    held = undefined;
+    pressKey(page, name, contexts(), () => {});
+  }, CHORD_DELAY);
+  held = { page, name, time: e.timeStamp, timer };
+  return true;
+}
 
 /**
  * The browser's scroll keys, where no command of the page binds them and no

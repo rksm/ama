@@ -8,8 +8,9 @@
 // editing keys show the cursor in the selected block, and the keys move it,
 // also into the next block and by sentences and paragraphs, and select text
 // from the mark and by words, lines, and paragraphs, which M-w copies and
-// w > quotes. C-u C-SPC goes back through the marks. C-s and C-r search all
-// blocks and leave the cursor at the match. It stops only its own units.
+// w > quotes. C-u C-SPC goes back through the marks, and the chords v m and
+// d h expand and contract the selection. C-s and C-r search all blocks and
+// leave the cursor at the match. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -364,6 +365,27 @@ test("M-e and M-a move by sentences, also into the next and the previous block",
     "Second question. |Is it clear? Yes.",
     "|Second question. Is it clear? Yes.",
   ]);
+});
+
+test("while the cursor shows, the chords v m and d h expand and contract the selection, and m alone still runs its command", async () => {
+  await open();
+  await press("SPC C-f");
+  const seen: string[] = [];
+  for (const chord of ["v m", "m v", "v m", "d h", "h d", "d h"]) {
+    await press(chord);
+    seen.push((await point()).region);
+  }
+  expect(seen[0]).toBe("alpha");
+  expect(seen[1]).toBe("alpha beta gamma delta");
+  expect(seen[2]).toStartWith("alpha beta gamma delta");
+  expect(seen[2]).toEndWith("item two");
+  expect(seen.slice(3)).toEqual(["alpha beta gamma delta", "alpha", ""]);
+  // The last contract leaves the cursor where it was before the expands.
+  expect((await point()).at).toBe("a|lpha beta gamma delta");
+  // A lone key of a chord runs its own command after the wait.
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  await press("ESC");
 });
 
 test("C-s and C-r search all blocks, an accepted search leaves the cursor at its match, and a quit goes back", async () => {

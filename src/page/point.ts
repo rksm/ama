@@ -9,6 +9,8 @@
 import { popAvy } from "./avy-ui.ts";
 import {
   type CursorText,
+  expandRegion,
+  type Region,
   sentenceEnd,
   sentenceStart,
   startIsearch,
@@ -185,28 +187,61 @@ export function createPoint(options: {
   }
 
   /**
-   * The text of a node's paragraph and of the next paragraph in a
-   * direction, as it reads, with a blank line between them, and where each
-   * of its texts starts in it. The sentence moves of a text field
-   * (keyboard.ts) find their way in it.
+   * Texts in the order of the page as one string, as it reads, with a
+   * blank line between paragraphs, so that the moves and units of a text
+   * field (keyboard.ts) find their way in it. White space between
+   * paragraphs drops out. Places map to indexes into it and back.
    */
+  function readText(texts: Iterable<Text>) {
+    const nodes: { node: Text; start: number }[] = [];
+    let value = "";
+    let last: Element | null = null;
+    for (const node of texts) {
+      const paragraph = paragraphOf(node);
+      if (paragraph !== last && !node.data.trim()) continue;
+      if (value && paragraph !== last) value += "\n\n";
+      last = paragraph;
+      nodes.push({ node, start: value.length });
+      value += node.data.replace(/\s/g, " ");
+    }
+    return {
+      value,
+      /** The index of a place, if it is in these texts. */
+      indexOf: (node: Node, offset: number) => {
+        const found = nodes.find((n) => n.node === node);
+        return found && found.start + offset;
+      },
+      /** The place of an index. An end stays in the text that it ends. */
+      placeOf: (index: number, end: boolean): Place | null => {
+        const found = nodes.findLast(({ start }) =>
+          end ? start < index : start <= index,
+        );
+        if (!found) return null;
+        const offset = Math.min(index - found.start, found.node.length);
+        return [found.node, Math.max(0, offset)];
+      },
+    };
+  }
+
+  /** The rendered texts under a node. */
+  function* textsIn(root: Node): Generator<Text> {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let at = walker.nextNode(); at; at = walker.nextNode())
+      if (rendered(at)) yield at as Text;
+  }
+
+  /** The text of a node's paragraph and of the next paragraph in a direction, for the moves by sentences. */
   function twoParagraphs(node: Text, direction: Direction) {
     const next = reach(node, direction).next;
     const paragraphs = [paragraphOf(node), next && paragraphOf(next)];
     if (direction === "backward") paragraphs.reverse();
-    const nodes: { node: Text; start: number }[] = [];
-    let value = "";
-    for (const paragraph of paragraphs) {
-      if (!paragraph) continue;
-      if (value) value += "\n\n";
-      const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-      for (let at = walker.nextNode(); at; at = walker.nextNode()) {
-        if (!rendered(at) || paragraphOf(at) !== paragraph) continue;
-        nodes.push({ node: at as Text, start: value.length });
-        value += (at as Text).data.replace(/\s/g, " ");
-      }
-    }
-    return { value, nodes };
+    return readText(
+      paragraphs.flatMap((paragraph) =>
+        paragraph
+          ? [...textsIn(paragraph)].filter((t) => paragraphOf(t) === paragraph)
+          : [],
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -439,24 +474,57 @@ export function createPoint(options: {
     move((selection) => {
       const { focusNode, focusOffset } = selection;
       if (!(focusNode instanceof Text)) return;
-      const { value, nodes } = twoParagraphs(focusNode, direction);
-      const here = nodes.find(({ node }) => node === focusNode);
-      if (!here) return;
+      const text = twoParagraphs(focusNode, direction);
+      const index = text.indexOf(focusNode, focusOffset);
+      if (index === undefined) return;
       const forward = direction === "forward";
-      const index = here.start + focusOffset;
       const to = forward
-        ? sentenceEnd(value, index)
-        : sentenceStart(value, index);
-      // An end stays in the text that it ends.
-      const there = nodes.findLast(({ start }) =>
-        forward ? start < to : start <= to,
-      );
-      if (there)
-        goTo(selection, [
-          there.node,
-          Math.min(to - there.start, there.node.length),
-        ]);
+        ? sentenceEnd(text.value, index)
+        : sentenceStart(text.value, index);
+      const there = text.placeOf(to, forward);
+      if (there) goTo(selection, there);
     });
+
+  /**
+   * The last expand of the selection: the block's text then, the region it
+   * selected, and the selections before, newest last. It counts only while
+   * the block shows that text and that selection, so a move starts afresh.
+   */
+  let expanded: { value: string; region: Region; history: Region[] } | null =
+    null;
+
+  /** The selected block's text, and the selection as a region of it. */
+  function selectedRegion() {
+    const selection = enter()?.selection;
+    const block = blockOf(selection?.focusNode ?? null);
+    if (!selection || !block) return null;
+    const text = readText(textsIn(textOf(block)));
+    const range = selection.getRangeAt(0);
+    const start = text.indexOf(range.startContainer, range.startOffset);
+    const end = text.indexOf(range.endContainer, range.endOffset);
+    if (start === undefined || end === undefined) return null;
+    const last =
+      expanded?.value === text.value &&
+      expanded.region[0] === start &&
+      expanded.region[1] === end
+        ? expanded
+        : null;
+    return { selection, text, region: [start, end] as Region, last };
+  }
+
+  /** Selects a region with the point at its start and the mark at its end, as expand-region leaves it. */
+  function selectRegion(
+    selection: Selection,
+    text: ReturnType<typeof readText>,
+    [start, end]: Region,
+  ): void {
+    const from = text.placeOf(start, false);
+    const to = text.placeOf(end, true);
+    if (!from || !to) return;
+    selection.setBaseAndExtent(...to, ...from);
+    marked = start !== end;
+    settle();
+  }
 
   /** The first and the last text of the selected block. */
   function blockEnds(): { first: Text; last: Text } | null {
@@ -672,6 +740,26 @@ export function createPoint(options: {
     "end-of-buffer": () => blockEdge("forward"),
     "forward-sentence": () => sentence("forward"),
     "backward-sentence": () => sentence("backward"),
+    "er/expand-region": () => {
+      const at = selectedRegion();
+      if (!at) return;
+      const [start, end] = at.region;
+      const region = expandRegion(at.text.value, start, end);
+      if (region[0] === start && region[1] === end) return;
+      const history = at.last?.history ?? [];
+      history.push(at.region);
+      expanded = { value: at.text.value, region, history };
+      selectRegion(at.selection, at.text, region);
+    },
+    // Back at an empty region, the history ends, as in Emacs.
+    "er/contract-region": () => {
+      const at = selectedRegion();
+      const region = at?.last?.history.pop();
+      if (!at?.last || !region) return;
+      at.last.region = region;
+      if (region[0] === region[1]) expanded = null;
+      selectRegion(at.selection, at.text, region);
+    },
     "forward-paragraph": () => paragraph("forward"),
     "backward-paragraph": () => paragraph("backward"),
     "isearch-forward": () => search(false),
