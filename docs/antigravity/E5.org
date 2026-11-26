@@ -25,3 +25,27 @@ Task logs are available at: file:///tmp/ama-agy-e5/gemini/ama/e5/brain/62b864ba-
 - A killed task also appends a ~SYSTEM_MESSAGE~ with ~content=Task id "<session ID>/task-N" was canceled with result:\nTool execution was canceled~.
 - A server restart appends a ~SYSTEM_MESSAGE~ with ~[Notice] All your (subagents and )?background tasks have been stopped due to server restart.~, which stops any still-running background tasks.
 - The dashboard uses the short ID (~task-N~) as ~BackgroundTask.id~, the ~run_command~ call's ~toolSummary~ (or its command line) as ~title~, and reads the log file from the path named in the transcript or from both agy data folders (~<folder>/brain/...~ and ~<folder>/antigravity-cli/brain/...~).
+
+* Findings: subagents
+
+- ~invoke_subagent~ in a ~PLANNER_RESPONSE~ takes ~TypeName~, ~Role~, and ~Prompt~. Its ~GENERIC~ result (at ~step_index + 1 + k~) names the child's ~conversationId~ and log URI:
+
+#+BEGIN_EXAMPLE
+Created the following subagent:
+{
+  "conversationId":  "57d2eeb1-c7df-4910-8dc8-75ac75b590a8",
+  "logAbsoluteUri":  "file:///tmp/ama-agy-e5/gemini/ama/e5/brain/57d2eeb1-c7df-4910-8dc8-75ac75b590a8/.system_generated/logs/transcript.jsonl",
+  "workspaceUris":  [
+    "file:///tmp/ama-agy-e5/project"
+  ]
+}
+#+END_EXAMPLE
+
+- The child's full transcript sits in the same data folder's =brain/= directory, =<data folder>/brain/<child ID>/.system_generated/logs/transcript_full.jsonl=, in the same step format as a top-level conversation. Both the parent and child transcripts from this scratch run are saved under =src/conversation/fixtures/home/.gemini/antigravity-cli/brain/=.
+- Step 0 of a subagent transcript is a ~SYSTEM_MESSAGE~ (never ~USER_INPUT~) whose header names the parent as ~sender=<parent ID> priority=MESSAGE_PRIORITY_HIGH content=<Prompt>~. Checking ~sender=<parent ID> priority=~ in the first 2 kB of line 1 verifies that a child belongs to its parent, and ~antigravityItems~ parses step 0 as the subagent's opening ~prompt~ entry.
+- The child runs its own tools (~read_file~, ~send_message~ back to the parent ID) and ends with a normal ~PLANNER_RESPONSE~.
+- In the parent's transcript:
+  - A child reply arrives as a ~SYSTEM_MESSAGE~ with ~sender=<child ID> ~.
+  - A failed child produces a ~SYSTEM_MESSAGE~ with ~sender=system~ and ~with id "<child ID>" encountered an error~.
+  - ~manage_subagents~ (~Action: "kill"~ with ~ConversationIds~, or ~Action: "kill_all"~) and a server restart notice (~All your subagents and background tasks have been stopped due to server restart~) end children; a later ~send_message~ to ~Recipient: <child ID>~ puts a completed child's ~done~ back to unknown (~null~) until it replies again.
+- ~src/page/conversation.ts~ adds ~invoke_subagent~ to ~SPAWN_TOOLS~ so live entries reload the subagent list and link the call block to the child's page.

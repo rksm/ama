@@ -196,3 +196,52 @@ test("the readers parse the whole file in order", () => {
     "Which single word did you reply with to my very first message? Answer in one word.",
   ]);
 });
+
+test("a subagent transcript parses with its opening parent message as a prompt", () => {
+  const child = readFileSync(
+    join(
+      import.meta.dir,
+      "fixtures",
+      "home",
+      ".gemini",
+      "antigravity-cli",
+      "brain",
+      "57d2eeb1-c7df-4910-8dc8-75ac75b590a8",
+      ".system_generated",
+      "logs",
+      "transcript_full.jsonl",
+    ),
+    "utf8",
+  );
+  const items = parseLines(child, "antigravity");
+  expect(items[0]).toEqual({
+    kind: "prompt",
+    text: "Please read note.txt in the workspace and return the secret word found inside it.",
+    absorbed: false,
+    images: [],
+    id: "0",
+    time: "2026-11-26T13:38:59Z",
+  });
+  expect(items.filter((i) => i.kind === "call").map((c) => c.tool)).toEqual([
+    "read_file",
+    "send_message",
+  ]);
+  expect(items.find((i) => i.kind === "reply")).toMatchObject({
+    kind: "reply",
+    final: true,
+    text: 'I have read `note.txt` and reported the secret word ("sapphire") back to the caller.',
+  });
+  // Later messages or sender=system stay context, not prompts.
+  const later = antigravityItems(
+    {
+      step_index: 36,
+      source: "SYSTEM",
+      type: "SYSTEM_MESSAGE",
+      status: "DONE",
+      content:
+        "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T13:39:05Z sender=57d2eeb1-c7df-4910-8dc8-75ac75b590a8 priority=MESSAGE_PRIORITY_HIGH content=hi\n</SYSTEM_MESSAGE>",
+    },
+    undefined,
+  );
+  expect(later[0]?.kind).toBe("context");
+});

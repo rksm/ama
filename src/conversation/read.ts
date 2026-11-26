@@ -1283,9 +1283,10 @@ function claudeFork(id: string, folder: string): string {
  * whose ID is in $id, or exit with 1 when the agent has no such subagent,
  * and with 3 when the user cannot read it. They run after the agent's own
  * find lines, which set $f to the agent's transcript. Each format checks
- * that the file belongs to the agent: Claude and Grok by its place, Codex
- * and Pi by the parent that the file's first line names. Null for a format
- * without subagents. See BRIEF.org, "Agent conversation page", Subagents.
+ * that the file belongs to the agent: Claude and Grok by its place, Codex,
+ * Pi, and Antigravity by the parent that the file's first line names. Null
+ * for a format without subagents. See BRIEF.org, "Agent conversation page",
+ * Subagents.
  */
 export function findSubagent(session: ConversationRef): string | null {
   // The JSON of a field in the child's first line that names the parent.
@@ -1306,6 +1307,9 @@ head -n 1 "$f" | grep -q -F ${names("parentSession")} || exit 1`;
     case "grok":
       return `[ -f "\${f%/*}/subagents/$id/meta.json" ] || exit 1
 ${newest(idPaths(session, '"$id"'))}`;
+    case "antigravity":
+      return `${newest(idPaths(session, '"$id"'))}
+head -n 1 "$f" | head -c 2048 | grep -q -F ${shellQuote(`sender=${session.value} priority=`)} || exit 1`;
     default:
       return null;
   }

@@ -368,6 +368,170 @@ test("pi: the sessions whose first line names the agent's session", async () => 
   ).toBeNull();
 });
 
+test("antigravity: subagents from invoke_subagent, verified by sender on line 1", async () => {
+  const parentId = "62b864ba-0e74-4077-899d-e460e46a54ed";
+  const childId = "57d2eeb1-c7df-4910-8dc8-75ac75b590a8";
+  const parent = agent("antigravity", "id", parentId);
+  const list = await listSubagents(parent, machine);
+  expect(withoutTimes(list)).toEqual([
+    {
+      id: childId,
+      label: "Note Reader",
+      description:
+        "Please read note.txt in the workspace and return the secret word found inside it.",
+      startedAt: Date.parse("2026-11-26T13:38:59Z"),
+      bytes: bytes(
+        `.gemini/antigravity-cli/brain/${childId}/.system_generated/logs/transcript_full.jsonl`,
+      ),
+      done: true,
+      depth: 1,
+      parent: null,
+      call: "28",
+    },
+  ]);
+  expect(await texts(parent, machine, childId)).toEqual([
+    "Please read note.txt in the workspace and return the secret word found inside it.",
+    'I have read `note.txt` and reported the secret word ("sapphire") back to the caller.',
+  ]);
+  // The parent itself has no sender=<parent> on line 1, so it cannot be opened as a subagent.
+  expect(
+    await newestPage({ ...parent, subagent: parentId }, machine),
+  ).toBeNull();
+});
+
+test("antigravity: per-agent data folder and subagent done states", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ama-agy-subagents-"));
+  const dataDir = join(root, "ama", "agy-1");
+  const writeSession = async (id: string, lines: object[]) => {
+    const dir = join(dataDir, "brain", id, ".system_generated", "logs");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "transcript_full.jsonl"),
+      lines.map((l) => `${JSON.stringify(l)}\n`).join(""),
+    );
+  };
+  const childLine0 = (parentId: string, created: string) => ({
+    step_index: 0,
+    source: "SYSTEM",
+    type: "SYSTEM_MESSAGE",
+    status: "DONE",
+    created_at: created,
+    content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${created} sender=${parentId} priority=MESSAGE_PRIORITY_HIGH content=Do work.\n</SYSTEM_MESSAGE>`,
+  });
+  const parentId = "p0000000-0000-4000-8000-000000000000";
+  const [running, asked, errored, killed, other] = [
+    "c1000000-0000-4000-8000-000000000001",
+    "c2000000-0000-4000-8000-000000000002",
+    "c3000000-0000-4000-8000-000000000003",
+    "c4000000-0000-4000-8000-000000000004",
+    "c5000000-0000-4000-8000-000000000005",
+  ];
+  await writeSession(parentId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-11-26T14:00:00Z",
+      content: "<USER_REQUEST>\nStart children.\n</USER_REQUEST>",
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "invoke_subagent",
+          args: { TypeName: "research", Role: "Running", Prompt: "Check A" },
+        },
+        {
+          name: "invoke_subagent",
+          args: { TypeName: "research", Role: "Asked", Prompt: "Check B" },
+        },
+        {
+          name: "invoke_subagent",
+          args: { TypeName: "research", Role: "Errored", Prompt: "Check C" },
+        },
+        {
+          name: "invoke_subagent",
+          args: { TypeName: "research", Role: "Killed", Prompt: "Check D" },
+        },
+      ],
+    },
+    ...[running, asked, errored, killed].map((id, i) => ({
+      step_index: 2 + i,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: `Created At: x\nCreated the following subagent:\n{\n  "conversationId":  "${id}"\n}`,
+    })),
+    {
+      step_index: 6,
+      source: "SYSTEM",
+      type: "SYSTEM_MESSAGE",
+      status: "DONE",
+      content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T14:01:00Z sender=${asked} priority=MESSAGE_PRIORITY_HIGH content=Done B.\n</SYSTEM_MESSAGE>`,
+    },
+    {
+      step_index: 7,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "send_message",
+          args: { Recipient: asked, Message: "One more thing" },
+        },
+        {
+          name: "manage_subagents",
+          args: { Action: "kill", ConversationIds: [killed] },
+        },
+      ],
+    },
+    {
+      step_index: 10,
+      source: "SYSTEM",
+      type: "SYSTEM_MESSAGE",
+      status: "DONE",
+      content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T14:02:00Z sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent Errored (research) with id "${errored}" encountered an error and has either stopped or failed.\n</SYSTEM_MESSAGE>`,
+    },
+  ]);
+  await writeSession(running, [childLine0(parentId, "2026-11-26T14:00:01Z")]);
+  await writeSession(asked, [childLine0(parentId, "2026-11-26T14:00:02Z")]);
+  await writeSession(errored, [childLine0(parentId, "2026-11-26T14:00:03Z")]);
+  await writeSession(killed, [childLine0(parentId, "2026-11-26T14:00:04Z")]);
+  // Child of another parent sits in the same brain/ folder and must be rejected.
+  await writeSession(other, [
+    childLine0("99999999-9999-4999-8999-999999999999", "2026-11-26T14:00:05Z"),
+  ]);
+
+  const parent: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: parentId,
+      configDir: dataDir,
+    },
+  };
+  const list = await listSubagents(parent, null);
+  expect(
+    list.map((s) => ({
+      id: s.id,
+      label: s.label,
+      call: s.call,
+      done: s.done,
+    })),
+  ).toEqual([
+    { id: running, label: "Running", call: "2", done: false },
+    { id: asked, label: "Asked", call: "3", done: null },
+    { id: errored, label: "Errored", call: "4", done: true },
+    { id: killed, label: "Killed", call: "5", done: true },
+  ]);
+  expect(await newestPage({ ...parent, subagent: other }, null)).toBeNull();
+  await rm(root, { recursive: true });
+});
+
 test("an agent without a transcript, or of an unknown format, has no subagents", async () => {
   for (const a of [
     agent("claude", "id", "00000000-0000-4000-8000-000000000000"),

@@ -1117,12 +1117,13 @@ export function openConversation(
    */
   const listsSubagents = () => subagentId !== null || transcript === true;
 
-  /** The tools that start a subagent, by the last part of their names: Claude's and Pi's Agent and Task, Codex's spawn_agent (also as collaboration.spawn_agent), and Grok's spawn_subagent. */
+  /** The tools that start a subagent, by the last part of their names: Claude's and Pi's Agent and Task, Codex's spawn_agent (also as collaboration.spawn_agent), Grok's spawn_subagent, and Antigravity's invoke_subagent. */
   const SPAWN_TOOLS = new Set([
     "Agent",
     "Task",
     "spawn_agent",
     "spawn_subagent",
+    "invoke_subagent",
   ]);
 
   /**

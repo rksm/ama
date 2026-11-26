@@ -52,6 +52,13 @@ const TITLE_ARGS = [
   "toolSummary",
 ];
 
+/**
+ * A subagent's opening prompt arrives as step 0, a SYSTEM_MESSAGE whose
+ * sender is the parent's conversation ID (docs/antigravity/E5.org).
+ */
+const SUBAGENT_PROMPT =
+  /^[\s\S]*?<SYSTEM_MESSAGE>\n\[Message\] [^\n]*sender=(?!system )[^\s/]+ priority=\S+ content=([\s\S]*)\n<\/SYSTEM_MESSAGE>$/;
+
 /** The items of one parsed transcript line. */
 export function antigravityItems(line: unknown, _previous: unknown): Item[] {
   const step = line as Step;
@@ -96,10 +103,26 @@ export function antigravityItems(line: unknown, _previous: unknown): Item[] {
         return [
           { kind: "divider", label: "Error", text: step.error ?? "", time },
         ];
-      default:
-        return step.content
-          ? [{ kind: "context", label: "system", text: step.content, time }]
-          : [];
+      default: {
+        if (!step.content) return [];
+        const prompt =
+          index === 0 && step.type === "SYSTEM_MESSAGE"
+            ? step.content.match(SUBAGENT_PROMPT)?.[1]
+            : undefined;
+        if (prompt !== undefined) {
+          return [
+            {
+              kind: "prompt",
+              text: prompt,
+              absorbed: false,
+              images: [],
+              id: String(index),
+              time,
+            },
+          ];
+        }
+        return [{ kind: "context", label: "system", text: step.content, time }];
+      }
     }
   }
   if (step.type === "PLANNER_RESPONSE") return modelItems(step, index, time);
