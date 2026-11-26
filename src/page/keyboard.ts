@@ -62,6 +62,7 @@ import {
   savedLinksOnDesktop,
   savedWindmovePrompts,
 } from "./start.ts";
+import { store } from "./store.ts";
 
 /**
  * What a command returns when it does not apply now, such as
@@ -504,6 +505,23 @@ async function openOnServer(
     echo(opened);
   } catch (err) {
     echo(`Opening ${what} failed: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+/** Turns the server's "Show sub-agents" switch, which every page of the dashboard follows. */
+async function toggleSubAgents(): Promise<void> {
+  const on = !store.settings.showSubAgents;
+  try {
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ showSubAgents: on }),
+    });
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    echo(on ? "Sub-agents shown" : "Sub-agents hidden");
+  } catch (err) {
+    echo(`Could not change the setting: ${errorMessage(err)}`);
   }
 }
 
@@ -2254,6 +2272,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
       "Opened config.yaml in the editor",
     ),
   "edit-snippet": () => void editSnippets(),
+  "sub-agents": () => void toggleSubAgents(),
   ...(Object.fromEntries(
     WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
   ) as Record<WindowCommand, () => void>),

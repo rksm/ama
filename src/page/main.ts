@@ -2825,9 +2825,6 @@ export function openOverview(
       "chip-unsummarized": (solo) => toggleChip("unsummarized", solo),
       "chip-silenced": (solo) => toggleChip("silenced", solo),
       "unread-only": () => setView({ unreadOnly: !view.unreadOnly }),
-      // The server owns the switch, which its checkbox sends.
-      "sub-agents": () =>
-        void setSetting("showSubAgents", !store.settings.showSubAgents),
       compact: () => setView({ compact: !view.compact }),
       "filter-label": () => filterByLabel(),
       "group-by": () =>
