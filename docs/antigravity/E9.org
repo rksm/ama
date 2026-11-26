@@ -15,7 +15,7 @@
 
 ** No inline base64 in transcript_full.jsonl
 
-agy never writes base64 image data into =transcript_full.jsonl=. Instead, it writes each image as a file inside the conversation's brain folder, =\u003cdata folder\u003e/brain/\u003csession ID\u003e/=, and names it in the step's ~media~ array:
+agy never writes base64 image data into =transcript_full.jsonl=. Instead, it writes each image as a file inside the conversation's brain folder, =<data folder>/brain/<session ID>/=, and names it in the step's ~media~ array:
 
 #+BEGIN_EXAMPLE
 "media": [{"mime_type": "image/png", "uri": "..."}]
@@ -24,26 +24,26 @@ agy never writes base64 image data into =transcript_full.jsonl=. Instead, it wri
 ** Prompt images (~USER_INPUT~)
 
 - ~agy acp~ accepts ACP ~{type: "image", mimeType, data}~ blocks in ~session/prompt~ (the form ~src/runner/antigravity.ts~ sends), with one image, several images, or an empty text block alongside an image. The model named the attached colors in every case.
-- agy saves each prompt image under =.user_uploaded/uploaded_media_\u003cms\u003e.\u003cext\u003e= (single image) or =.user_uploaded/uploaded_media_\u003cindex\u003e_\u003cms\u003e.\u003cext\u003e= (multiple images).
-- In the ~USER_INPUT~ step, ~media~ names each file with its ~mime_type~ and a plain absolute path in ~uri~ (no ~file://~ scheme). ~content~ also lists the uploaded paths inside ~\u003cADDITIONAL_METADATA\u003e~, outside ~\u003cUSER_REQUEST\u003e~.
+- agy saves each prompt image under =.user_uploaded/uploaded_media_<ms>.<ext>= (single image) or =.user_uploaded/uploaded_media_<index>_<ms>.<ext>= (multiple images).
+- In the ~USER_INPUT~ step, ~media~ names each file with its ~mime_type~ and a plain absolute path in ~uri~ (no ~file://~ scheme). ~content~ also lists the uploaded paths inside ~<ADDITIONAL_METADATA>~, outside ~<USER_REQUEST>~.
 - Large prompt images are re-encoded before saving: the 1.27 MB noisy PNG was saved as a 324 kB JPEG (=.user_uploaded/uploaded_media_….jpg=, ~mime_type: "image/jpeg"~).
 
 ** ~read_file~ on images and other binary files (~GENERIC~)
 
-- For PNG and GIF files, agy copies the image to =.system_generated/logs/media/step_\u003cN\u003e_media_\u003cK\u003e.\u003cext\u003e=, sets ~content~ to ~Showing binary file of type \u003cmime\u003e~, and records ~media: [{mime_type, uri: "file:///..."}]~ with a ~file://~ URI.
+- For PNG and GIF files, agy copies the image to =.system_generated/logs/media/step_<N>_media_<K>.<ext>=, sets ~content~ to ~Showing binary file of type <mime>~, and records ~media: [{mime_type, uri: "file:///..."}]~ with a ~file://~ URI.
 - Large images are re-encoded here too: ~read_file~ on the 1.27 MB PNG wrote ~Showing binary file of type image/png~ in ~content~, but saved a 324 kB JPEG as =step_29_media_0.jpg~ with ~mime_type: "image/jpeg"~.
 - ~read_file~ on a PDF also adds an entry to ~media~ (~mime_type: "application/pdf"~), so readers must keep only ~image/*~ entries.
 - ~read_file~ on an SVG reads it as plain text lines (~Showing lines 1-1 of 1~), with no ~media~ entry.
 
 ** MCP tool results returning images (~GENERIC~)
 
-- When an MCP tool returns an ~image~ content block, agy writes it to =.system_generated/steps/\u003cN\u003e/media_\u003cK\u003e.\u003cext\u003e= and appends ~[Resource offloaded to file:///...]~ to ~content~.
+- When an MCP tool returns an ~image~ content block, agy writes it to =.system_generated/steps/<N>/media_<K>.<ext>= and appends ~[Resource offloaded to file:///...]~ to ~content~.
 - Small images (the 80-byte blue PNG and the 113-byte SVG) also appear in ~media~ with their ~mime_type~ and ~file://~ URI.
 - The 1.27 MB PNG was written to =.system_generated/steps/4/media_0.png= at full size and named in ~content~'s ~[Resource offloaded to file://...]~ line, but omitted from ~media~ (only the small ~image/svg+xml~ entry appeared in ~media~). Reading offloaded image lines in tool-result ~content~ recovers it too.
 
 ** What agy does not keep
 
-- *Inline image data in the transcript*: if the files under =.user_uploaded/=, =.system_generated/logs/media/=, or =.system_generated/steps/\u003cN\u003e/= are deleted, =transcript_full.jsonl= holds no image bytes of its own.
+- *Inline image data in the transcript*: if the files under =.user_uploaded/=, =.system_generated/logs/media/=, or =.system_generated/steps/<N>/= are deleted, =transcript_full.jsonl= holds no image bytes of its own.
 - *Original uncompressed bytes of large prompt or ~read_file~ images*: agy re-encodes them as JPEG before saving.
-- *Oversized MCP images in ~media~*: the 1.27 MB MCP PNG was omitted from ~step.media~ and kept only as an offloaded file under =.system_generated/steps/\u003cN\u003e/=.
+- *Oversized MCP images in ~media~*: the 1.27 MB MCP PNG was omitted from ~step.media~ and kept only as an offloaded file under =.system_generated/steps/<N>/=.
 - *Browser screenshots*: ~agy acp~ declares no built-in browser tool in these runs (browser automation runs through external skills or MCP tools, not a built-in ACP tool), so no browser-tool screenshot format was observed.
