@@ -7,12 +7,14 @@
 /**
  * A cursor: its point, the other end of its selection, and whether its
  * mark is active, as with config.yaml's emacs-selection. While the mark is
- * active, the anchor is the mark.
+ * active, the anchor is the mark. `kill` is the cursor's own last kill,
+ * which a yank gives it back, as mc keeps a kill ring per cursor.
  */
 export interface Caret {
   anchor: number;
   point: number;
   active: boolean;
+  kill?: string;
 }
 
 /** The real cursor, the field's own selection, and the others, in the order of their points. */

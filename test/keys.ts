@@ -2352,7 +2352,7 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await press("ESC");
 });
 
-test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, C-v and M-v go round them, and keys, moves, undo, C-y, and RET act at each until C-g", async () => {
+test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, C-v and M-v go round them, and keys, moves, undo, kills, C-y, and RET act at each until C-g", async () => {
   const setting = () =>
     js<unknown>(
       `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").emacsSelection`,
@@ -2453,6 +2453,34 @@ test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, C-v and M
     expect(await value()).toBe("b-Y\nar one\nb-Y\nar two\nb-Y\nar three");
     await press("ESC");
     expect(await drawn()).toBe(0);
+    // Each cursor keeps its own kill, and C-y gives it back. The kill ring
+    // and the clipboard get all of them, one per line, so after the
+    // cursors C-y inserts them all.
+    await setText("ab\ncd\nef");
+    await at(0);
+    await press("C-M-n");
+    await press("C-M-n");
+    await press("C-k");
+    expect(await value()).toBe("\n\n");
+    await untilClipboard("ab\ncd\nef");
+    await press("C-y");
+    await waitFor(
+      async () => (await value()) === "ab\ncd\nef",
+      "each cursor's own kill",
+    );
+    await press("C-y");
+    await waitFor(
+      async () => (await value()) === "abab\ncdcd\nefef",
+      "each cursor's own kill again",
+    );
+    await press("C-g");
+    expect(await drawn()).toBe(0);
+    await at(14);
+    await press("C-y");
+    await waitFor(
+      async () => (await value()) === "abab\ncdcd\nefefab\ncd\nef",
+      "all kills after the cursors",
+    );
     // Without other cursors, C-v keeps the browser's paste.
     expect(await prevented("C-v")).toBe(false);
   } finally {

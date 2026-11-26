@@ -1377,10 +1377,12 @@ let copying = Promise.resolve();
  * the newest kill, which it extends, and on the clipboard, as Emacs does.
  */
 function keepKill(kill: typeof killed, append: boolean): void {
-  // lessismore: a kill at another cursor than the real one is lost, and a
-  // yank inserts the same text at each cursor. Revisit when Robert wants
-  // each cursor's own kill back, as mc keeps it.
-  if (atFake) return;
+  // During a run at each cursor, the cursor keeps its kill, and the ring
+  // gets all of them after the run (forEachCursor).
+  if (replaying) {
+    cursorKilled = kill.text;
+    return;
+  }
   killed = kill;
   saveKillRing([kill.text, ...killRing().kills.slice(append ? 1 : 0)], 0);
   copying = navigator.clipboard.writeText(kill.text).catch((err) => {
@@ -1430,13 +1432,15 @@ function kill(at: Cursor, start: number, end: number): void {
   // Another tab's kill, or text from the clipboard, at the front of the
   // ring starts a new kill.
   const same = at.value === killed.value && killRing().kills[0] === killed.text;
-  const after = same && start === killed.start;
-  const before = same && end === killed.start;
+  // During a run at each cursor, the cursor's own last kill.
+  const last = replaying ? cursorKill : same ? killed : null;
+  const after = last !== null && start === last.start;
+  const before = last !== null && end === last.start;
   at.field.setSelectionRange(start, end);
   document.execCommand("delete");
   keepKill(
     {
-      text: after ? killed.text + text : before ? text + killed.text : text,
+      text: after ? last.text + text : before ? text + last.text : text,
       value: at.field.value,
       start,
     },
@@ -1705,7 +1709,8 @@ function goToKey(
     if (!state.char) echo("");
     state.char = char;
     const cursors = cursorsOf(field);
-    if (cursors) forEachCursor(cursors.field, cursors.fakes, () => jump(state));
+    if (cursors)
+      forEachCursor(cursors.field, cursors.carets, () => jump(state));
     else jump(state);
     return true;
   }
@@ -2227,6 +2232,7 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   "kill-region": onCursor((at) => {
     if (at.start === at.end) return;
     killed.start = -1;
+    cursorKill = null;
     kill(at, at.start, at.end);
   }),
   // A copy starts a new kill, and the selection goes, as the region does
@@ -2336,10 +2342,21 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
 // the real cursor only, and the cursors follow their edits too. A cancel
 // key drops the regions first, then the other cursors.
 
-/** The field's other cursors, and its text as they last saw it. */
+/**
+ * The kill ring's text that the cursors' last kills made, each cursor's
+ * kill on a line of its own in the order of the cursors, and the command
+ * that made it (commandCount). A yank of that text gives each cursor its
+ * own kill back, and the next command's kills add to them.
+ */
+interface CursorKills {
+  joined: string;
+  count: number;
+}
+
+/** The field's other cursors, its text as they last saw it, the real cursor's own kill, and the cursors' last kills. */
 const fieldCursors = new WeakMap<
   HTMLTextAreaElement,
-  { fakes: Caret[]; value: string }
+  { fakes: Caret[]; value: string; realKill?: string; kills?: CursorKills }
 >();
 
 /**
@@ -2372,10 +2389,16 @@ const atEachCursor = (command: string) =>
  */
 function cursorsOf(
   field: Element | null = document.activeElement,
-): { field: HTMLTextAreaElement; fakes: Caret[] } | undefined {
+):
+  | { field: HTMLTextAreaElement; carets: Carets; kills?: CursorKills }
+  | undefined {
   if (!(field instanceof HTMLTextAreaElement)) return undefined;
   const cursors = fieldCursors.get(field);
-  if (cursors?.value === field.value) return { field, fakes: cursors.fakes };
+  if (cursors?.value === field.value) {
+    const real = { ...caretOf(field), kill: cursors.realKill };
+    const carets = { real, fakes: cursors.fakes };
+    return { field, carets, kills: cursors.kills };
+  }
   fieldCursors.delete(field);
   return undefined;
 }
@@ -2399,8 +2422,12 @@ function selectCaret(field: TextField, { anchor, point }: Caret): void {
   );
 }
 
-/** Makes `carets` the field's cursors, with the real cursor's mark as it says. */
-function setCarets(field: HTMLTextAreaElement, { real, fakes }: Carets): void {
+/** Makes `carets` the field's cursors, with the real cursor's mark as it says, and keeps the cursors' last kills. */
+function setCarets(
+  field: HTMLTextAreaElement,
+  { real, fakes }: Carets,
+  kills = fieldCursors.get(field)?.kills,
+): void {
   selectCaret(field, real);
   const marks = marksOf(field);
   if (real.active && marks) {
@@ -2408,41 +2435,54 @@ function setCarets(field: HTMLTextAreaElement, { real, fakes }: Carets): void {
     marks.active = true;
   } else if (real.active) pushMark(field, real.anchor);
   else if (marks) marks.active = false;
-  if (fakes.length) fieldCursors.set(field, { fakes, value: field.value });
+  const value = field.value;
+  if (fakes.length)
+    fieldCursors.set(field, { fakes, value, realKill: real.kill, kills });
   else fieldCursors.delete(field);
   drawCursors(field);
 }
 
 /** Whether a run at the cursors goes on, so that the field's input events leave the cursors to it. */
 let replaying = false;
-/** Whether a run is at another cursor than the real one, whose kills stay out of the kill ring. */
-let atFake = false;
+/** During a run at each cursor, the kill of the cursor that a kill extends, and the kill that it made. */
+let cursorKill: { text: string; start: number } | null = null;
+let cursorKilled: string | undefined;
 
 /**
  * Runs `action` at the real cursor, as it is, and then at each other cursor
  * of the field, in the order of their points, or with `reverse` the other
  * way round, as undo does to take back the edits in their order. Each
  * cursor takes the selection and the mark that the action leaves, and the
- * others follow its edit. Returns what the real cursor's run returned.
+ * others follow its edit. Each cursor keeps its own kill, and the kill ring
+ * gets them all, one per line. Kills in a row add up at each cursor while
+ * the ring keeps their text. Returns what the real cursor's run returned.
  */
 function forEachCursor(
   field: HTMLTextAreaElement,
-  fakes: Caret[],
-  action: () => unknown,
+  { real, fakes }: Carets,
+  action: (caret: Caret) => unknown,
   reverse = false,
 ): unknown {
   let realMarks = fieldMarks.get(field);
+  const kills = fieldCursors.get(field)?.kills;
+  const inRow =
+    kills?.count === commandCount - 1 && killRing().kills[0] === kills.joined;
+  const lastKilled = killed;
   const runs = [
-    { caret: caretOf(field), real: true },
-    ...fakes.map((caret) => ({ caret, real: false })),
+    { caret: real, real: true, kill: undefined as string | undefined },
+    ...fakes.map((caret) => ({ caret, real: false, kill: undefined })),
   ];
   if (reverse) runs.reverse();
   let result: unknown;
   replaying = true;
   try {
     for (const run of runs) {
-      atFake = !run.real;
       const { caret } = run;
+      cursorKill =
+        inRow && caret.kill !== undefined
+          ? { text: caret.kill, start: caret.point }
+          : null;
+      cursorKilled = undefined;
       if (run.real && realMarks) {
         realMarks.value = field.value;
         fieldMarks.set(field, realMarks);
@@ -2454,13 +2494,14 @@ function forEachCursor(
         });
       selectCaret(field, caret);
       const before = field.value;
-      const returned = action();
+      const returned = action(caret);
       if (run.real) {
         result = returned;
         // The action may have set the real cursor's first mark.
         realMarks = fieldMarks.get(field);
       }
-      run.caret = caretOf(field);
+      run.kill = cursorKilled;
+      run.caret = { ...caretOf(field), kill: caret.kill };
       if (field.value === before) continue;
       const moved = follow(before, field.value, ...regionOf(caret));
       for (const other of runs)
@@ -2474,15 +2515,27 @@ function forEachCursor(
     }
   } finally {
     replaying = false;
-    atFake = false;
+    cursorKill = null;
   }
   if (realMarks) {
     realMarks.value = field.value;
     fieldMarks.set(field, realMarks);
   } else fieldMarks.delete(field);
-  const real = runs.find((run) => run.real)?.caret ?? caretOf(field);
+  killed = lastKilled;
+  let newKills = kills;
+  if (runs.some((run) => run.kill !== undefined)) {
+    // A cursor that killed nothing now keeps its last kill.
+    for (const run of runs) run.caret.kill = run.kill ?? run.caret.kill ?? "";
+    const inOrder = runs
+      .map((run) => run.caret)
+      .sort((a, b) => a.point - b.point);
+    const joined = inOrder.map((caret) => caret.kill).join("\n");
+    keepKill({ text: joined, value: "", start: -1 }, inRow);
+    newKills = { joined, count: commandCount };
+  }
+  const realCaret = runs.find((run) => run.real)?.caret ?? caretOf(field);
   const others = runs.filter((run) => !run.real).map((run) => run.caret);
-  setCarets(field, merge({ real, fakes: others }));
+  setCarets(field, merge({ real: realCaret, fakes: others }), newKills);
   return result;
 }
 
@@ -2490,7 +2543,7 @@ function forEachCursor(
 function atCursors(command: string, act: () => unknown): unknown {
   const cursors = cursorsOf();
   if (!cursors || !atEachCursor(command)) return act();
-  return forEachCursor(cursors.field, cursors.fakes, act, command === "undo");
+  return forEachCursor(cursors.field, cursors.carets, act, command === "undo");
 }
 
 /** What a key that the page leaves to the browser types at each cursor. */
@@ -2513,7 +2566,7 @@ function typeAtCursors(name: string): boolean {
       ? TYPED_EDITS[name]
       : () => document.execCommand("insertText", false, char);
   if (!cursors || !edit) return false;
-  forEachCursor(cursors.field, cursors.fakes, edit);
+  forEachCursor(cursors.field, cursors.carets, edit);
   return true;
 }
 
@@ -2524,16 +2577,12 @@ function typeAtCursors(name: string): boolean {
 function dropCursors(): boolean {
   const cursors = cursorsOf();
   if (!cursors) return false;
-  const { field, fakes } = cursors;
-  const real = caretOf(field);
+  const { field } = cursors;
+  const { real, fakes } = cursors.carets;
   const regions = [real, ...fakes].some(
     (c) => c.active || c.anchor !== c.point,
   );
-  const collapse = (c: Caret) => ({
-    anchor: c.point,
-    point: c.point,
-    active: false,
-  });
+  const collapse = (c: Caret) => ({ ...c, anchor: c.point, active: false });
   setCarets(
     field,
     regions
@@ -2553,8 +2602,11 @@ function onCarets(
   return onCursor(({ field, value }) => {
     if (!(field instanceof HTMLTextAreaElement) || !previewOf(field))
       return PASS;
-    const fakes = cursorsOf(field)?.fakes ?? [];
-    const result = change(value, { real: caretOf(field), fakes });
+    const carets = cursorsOf(field)?.carets ?? {
+      real: caretOf(field),
+      fakes: [],
+    };
+    const result = change(value, carets);
     if (typeof result === "string") return echo(result);
     setCarets(field, result);
   });
@@ -2576,8 +2628,7 @@ const cycleCursors = (step: 1 | -1) =>
   onCursor(({ field }) => {
     const cursors = cursorsOf(field);
     if (!cursors) return PASS;
-    const carets = { real: caretOf(field), fakes: cursors.fakes };
-    setCarets(cursors.field, cycle(carets, step, true));
+    setCarets(cursors.field, cycle(cursors.carets, step, true));
   });
 
 const cursorCommands: Record<
@@ -2612,7 +2663,7 @@ const previewOf = (field: TextField) =>
 export function drawCursors(field: HTMLTextAreaElement): void {
   const preview = previewOf(field);
   preview?.querySelector(".cursor-layer")?.remove();
-  const fakes = cursorsOf(field)?.fakes;
+  const fakes = cursorsOf(field)?.carets.fakes;
   if (!preview || !fakes) return;
   const { value } = field;
   const layer = document.createElement("span");
@@ -2653,14 +2704,16 @@ document.addEventListener("input", (e) => {
 });
 
 // A paste goes in at each cursor, also a yank's (insertKill), after the
-// prompt box took the images of its own (agent-panel.ts).
+// prompt box took the images of its own (agent-panel.ts). The text that
+// the cursors' last kills made gives each cursor its own kill back.
 document.addEventListener("paste", (e) => {
   const cursors = cursorsOf(e.target as Element);
   const text = e.clipboardData?.getData("text/plain");
   if (!cursors || !text || e.defaultPrevented) return;
   e.preventDefault();
-  forEachCursor(cursors.field, cursors.fakes, () =>
-    document.execCommand("insertText", false, text),
+  const own = text === cursors.kills?.joined;
+  forEachCursor(cursors.field, cursors.carets, (caret) =>
+    document.execCommand("insertText", false, own ? (caret.kill ?? "") : text),
   );
 });
 
