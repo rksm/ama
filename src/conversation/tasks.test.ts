@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseLines } from "./read.ts";
-import { type BackgroundTask, foldTasks, TASK_LINES } from "./tasks.ts";
+import {
+  ANTIGRAVITY_TASK_LINES,
+  type BackgroundTask,
+  foldTasks,
+  TASK_LINES,
+} from "./tasks.ts";
 
 // An invented session in Claude Code 2.1.321's line shapes: two tasks, a
 // background shell and a monitor, a failing shell, a new list, and TodoWrite.
@@ -163,4 +168,216 @@ test("the grep's patterns keep every line that the fold needs", () => {
     const prefix = lines.slice(0, n);
     expect(fold(prefix.filter((l) => kept.includes(l)))).toEqual(fold(prefix));
   }
+});
+
+test("Antigravity's update_steps calls fold into the task list, and its grep keeps every needed line", () => {
+  const agyLines = readFileSync(
+    join(import.meta.dir, "fixtures", "antigravity", "tasks.jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n");
+  const fold = (some: string[]) =>
+    foldTasks(parseLines(some.join("\n"), "antigravity"), NOW);
+  // Before the first update_steps result (step 2), the list is empty.
+  expect(fold(agyLines.slice(0, 2)).list).toEqual([]);
+  // After step 2: step 1 in_progress, steps 2-3 pending.
+  expect(fold(agyLines.slice(0, 3)).list).toEqual([
+    { id: "1", subject: "Write a.txt", active: null, status: "in_progress" },
+    { id: "2", subject: "Write b.txt", active: null, status: "pending" },
+    {
+      id: "3",
+      subject: "Verify both files exist",
+      active: null,
+      status: "pending",
+    },
+  ]);
+  // After step 5: step 1 done (completed), step 2 in_progress, step 3 pending.
+  expect(fold(agyLines.slice(0, 6)).list.map((t) => t.status)).toEqual([
+    "completed",
+    "in_progress",
+    "pending",
+  ]);
+  // At the end: all 3 completed, and no background tasks.
+  expect(fold(agyLines)).toEqual({
+    list: [
+      { id: "1", subject: "Write a.txt", active: null, status: "completed" },
+      { id: "2", subject: "Write b.txt", active: null, status: "completed" },
+      {
+        id: "3",
+        subject: "Verify both files exist",
+        active: null,
+        status: "completed",
+      },
+    ],
+    background: [],
+  });
+  // Skipped maps to completed; failed stays pending so the list stays open; a failed call changes nothing.
+  const statuses = fold([
+    JSON.stringify({
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "update_steps",
+          args: {
+            steps: [
+              { title: "One", status: "done" },
+              { title: "Two", status: "skipped" },
+              { title: "Three", status: "failed" },
+            ],
+          },
+        },
+      ],
+    }),
+    JSON.stringify({
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: "Created At: x\nOK",
+    }),
+    JSON.stringify({
+      step_index: 3,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "update_steps",
+          args: { steps: [{ title: "Ignored", status: "done" }] },
+        },
+      ],
+    }),
+    JSON.stringify({
+      step_index: 4,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "ERROR",
+      content: "bad steps",
+    }),
+  ]);
+  expect(statuses.list).toEqual([
+    { id: "1", subject: "One", active: null, status: "completed" },
+    { id: "2", subject: "Two", active: null, status: "completed" },
+    { id: "3", subject: "Three", active: null, status: "pending" },
+  ]);
+  // Every prefix matches after filtering with ANTIGRAVITY_TASK_LINES.
+  const kept = agyLines.filter((line) =>
+    ANTIGRAVITY_TASK_LINES.some((p) => line.includes(p)),
+  );
+  for (let n = 1; n <= agyLines.length; n++) {
+    const prefix = agyLines.slice(0, n);
+    expect(fold(prefix.filter((l) => kept.includes(l)))).toEqual(fold(prefix));
+  }
+});
+
+test("Antigravity's update_steps replaces the list on each OK result, and its grep keeps every line needed", () => {
+  // Real transcript of a 3-step task in agy 1.5.17 (docs/antigravity/E3.org).
+  const agyLines = readFileSync(
+    join(import.meta.dir, "fixtures", "antigravity", "tasks.jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n");
+  const at = (n: number) =>
+    foldTasks(parseLines(agyLines.slice(0, n).join("\n"), "antigravity"));
+
+  // Step 1 calls update_steps without its result yet: no tasks yet.
+  expect(at(2).list).toEqual([]);
+  // Step 2 is the OK result of step 1's update_steps.
+  expect(at(3).list).toEqual([
+    { id: "1", subject: "Write a.txt", active: null, status: "in_progress" },
+    { id: "2", subject: "Write b.txt", active: null, status: "pending" },
+    {
+      id: "3",
+      subject: "Verify both files exist",
+      active: null,
+      status: "pending",
+    },
+  ]);
+  // After the second update_steps result (step 5): step 1 done, step 2 in_progress.
+  expect(at(6).list.map((t) => t.status)).toEqual([
+    "completed",
+    "in_progress",
+    "pending",
+  ]);
+  // At the end (step 10 result): all 3 completed.
+  expect(at(agyLines.length).list.map((t) => t.status)).toEqual([
+    "completed",
+    "completed",
+    "completed",
+  ]);
+  expect(at(agyLines.length).background).toEqual([]);
+
+  // The grep patterns match every line that changes the fold at every prefix.
+  const kept = agyLines.filter((line) =>
+    ANTIGRAVITY_TASK_LINES.some((p) => line.includes(p)),
+  );
+  for (let n = 1; n <= agyLines.length; n++) {
+    const prefix = agyLines.slice(0, n);
+    expect(
+      foldTasks(
+        parseLines(
+          prefix.filter((l) => kept.includes(l)).join("\n"),
+          "antigravity",
+        ),
+      ),
+    ).toEqual(at(n));
+  }
+
+  // Status mapping (skipped -> completed, failed -> pending) and a failed result changes nothing.
+  const extra = [
+    JSON.stringify({
+      step_index: 0,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "update_steps",
+          args: {
+            steps: [
+              { title: "One", status: "done" },
+              { title: "Two", status: "skipped" },
+              { title: "Three", status: "failed" },
+            ],
+          },
+        },
+      ],
+    }),
+    JSON.stringify({
+      step_index: 1,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: "Created At: x\nCompleted At: y\nOK",
+    }),
+    JSON.stringify({
+      step_index: 2,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "update_steps",
+          args: { steps: [{ title: "Ignored", status: "done" }] },
+        },
+      ],
+    }),
+    JSON.stringify({
+      step_index: 3,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "ERROR",
+      content: "bad steps",
+    }),
+  ].join("\n");
+  expect(foldTasks(parseLines(extra, "antigravity")).list).toEqual([
+    { id: "1", subject: "One", active: null, status: "completed" },
+    { id: "2", subject: "Two", active: null, status: "completed" },
+    { id: "3", subject: "Three", active: null, status: "pending" },
+  ]);
 });

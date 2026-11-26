@@ -210,14 +210,24 @@ test("the tasks of a working Claude agent are read again while it works", async 
         status: "working",
         conversation: { ...claude, agent: "codex", value: "t1" },
       }),
+      agent("w1:p4", {
+        harness: "antigravity",
+        status: "working",
+        conversation: { ...claude, agent: "antigravity", value: "a1" },
+      }),
     ],
   });
   await Bun.sleep(35);
   stop();
-  // Each agent once at its first sight; then only the working Claude agent.
-  expect(polls.filter((p) => p !== "w1:p1").sort()).toEqual(["w1:p2", "w1:p3"]);
+  // Each agent once at its first sight; then only the working Claude and Antigravity agents.
+  expect(polls.filter((p) => p !== "w1:p1" && p !== "w1:p4").sort()).toEqual([
+    "w1:p2",
+    "w1:p3",
+  ]);
   expect(polls.filter((p) => p === "w1:p1").length).toBeGreaterThan(2);
+  expect(polls.filter((p) => p === "w1:p4").length).toBeGreaterThan(2);
   expect(store.agent("local", "w1:p1")?.tasks?.list[0]?.subject).toBe("Build");
+  expect(store.agent("local", "w1:p4")?.tasks?.list[0]?.subject).toBe("Build");
 });
 
 test("a runner's agent takes its request, context, and model from its record", async () => {

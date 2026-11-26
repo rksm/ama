@@ -1594,6 +1594,35 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
     ),
   ).toBeNull();
 
+  // Antigravity's readTasks greps transcript_full.jsonl for update_steps.
+  const agyId = "1d22bb28-b3d8-4ab2-9746-c0e1a551c234";
+  const agyLogs = join(
+    home,
+    ".gemini",
+    "antigravity-cli",
+    "brain",
+    agyId,
+    ".system_generated",
+    "logs",
+  );
+  await mkdir(agyLogs, { recursive: true });
+  await writeFile(
+    join(agyLogs, "transcript_full.jsonl"),
+    readFileSync(
+      join(import.meta.dir, "fixtures", "antigravity", "tasks.jsonl"),
+      "utf8",
+    ),
+  );
+  const agyTasks = await readTasks(
+    { conversation: { agent: "antigravity", kind: "id", value: agyId } },
+    machine,
+  );
+  expect(agyTasks?.list.map((t) => [t.subject, t.status])).toEqual([
+    ["Write a.txt", "completed"],
+    ["Write b.txt", "completed"],
+    ["Verify both files exist", "completed"],
+  ]);
+
   // Claude keeps the output under its temp folder, in the folder of the
   // session that ran the task.
   const temp = join(home, "temp");

@@ -7,10 +7,11 @@
 // transcript gives the model and effort that it names last
 // (src/conversation/model.ts).
 //
-// The same reads give a Claude agent's task list and background tasks
-// (src/conversation/tasks.ts). The status stays "working" through a whole
-// turn, while the agent works through its tasks, so the tracker also reads
-// the tasks of each working Claude agent every TASKS_POLL_MS.
+// The same reads give a Claude or Antigravity agent's task list and
+// background tasks (src/conversation/tasks.ts). The status stays "working"
+// through a whole turn, while the agent works through its tasks, so the
+// tracker also reads the tasks of each working agent whose format has them
+// every TASKS_POLL_MS.
 //
 // An agent's seq counts the starts and ends of its turns and the changes of
 // its requests. Another conversation, as after a switch, is another
@@ -23,7 +24,7 @@
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import { type ModelSetting, readModel } from "../conversation/model.ts";
 import { readTasks } from "../conversation/read.ts";
-import type { Tasks } from "../conversation/tasks.ts";
+import { TASK_AGENTS, type Tasks } from "../conversation/tasks.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
@@ -154,7 +155,7 @@ export function trackActivity(
         const pane = `${target.id} ${record.id}`;
         if (
           record.status !== "working" ||
-          record.conversation?.agent !== "claude" ||
+          !TASK_AGENTS.includes(record.conversation?.agent ?? "") ||
           polling.has(pane)
         ) {
           continue;

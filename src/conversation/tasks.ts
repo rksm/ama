@@ -1,13 +1,15 @@
-// Claude Code's task list and its background tasks, folded from the items
-// of its whole transcript (readTasks in read.ts).
+// An agent's task list and background tasks, folded from the items of its
+// whole transcript (readTasks in read.ts).
 //
-// - The task list is what Claude keeps with its TaskCreate and TaskUpdate
-//   tools, or with TodoWrite in older versions. A TaskCreate result names
-//   the new task's ID, and TaskUpdate names the task by it.
-// - A background task is a shell command that Bash runs with
-//   run_in_background, or a Monitor watch. Its result names its ID. Claude
-//   reports its end in a <task-notification> with a status, and TaskStop
-//   ends it too. A monitor's events come as notifications without a status.
+// - Claude Code keeps its task list with TaskCreate and TaskUpdate (or
+//   TodoWrite in older versions), where a TaskCreate result names the new
+//   task's ID and TaskUpdate names the task by it. Its background tasks are
+//   Bash calls with run_in_background and Monitor watches, whose ends come in
+//   <task-notification> or TaskStop.
+// - Antigravity keeps a step checklist with update_steps, which replaces the
+//   whole list on each call (`steps: [{title, status}]`, where `status` is
+//   pending, in_progress, done, skipped, or failed; done and skipped count as
+//   completed for the task list, failed stays open so the list stays visible).
 //
 // The fold reads the parser's items, so a call's result applies the call:
 // a failed call changes nothing. A monitor ends at its timeout, at most an
@@ -70,10 +72,10 @@ const MONITOR_TIMEOUT_MS = 300_000;
 const MONITOR_MAX_MS = 3_600_000;
 
 /**
- * Text that each transcript line the fold needs holds, as the transcript
- * stores it: the calls, the results that succeeded, and the notifications.
- * read.ts greps the transcript for them. A call whose result the grep
- * misses, such as a failed one, changes nothing.
+ * Text that each transcript line the fold needs holds, as Claude stores it:
+ * the calls, the results that succeeded, and the notifications. read.ts greps
+ * the transcript for them. A call whose result the grep misses, such as a
+ * failed one, changes nothing.
  */
 export const TASK_LINES = [
   '"name":"TaskCreate"',
@@ -91,10 +93,27 @@ export const TASK_LINES = [
   "<task-notification>",
 ];
 
+/**
+ * Text that each Antigravity transcript line the fold needs holds: the
+ * PLANNER_RESPONSE lines with an `update_steps` call, and the `GENERIC`
+ * result steps that answer it with `OK` (docs/antigravity/E3.org).
+ */
+export const ANTIGRAVITY_TASK_LINES = ['"name":"update_steps"', '\\nOK"'];
+
+/** The harnesses whose transcripts `readTasks` reads for a task list. */
+export const TASK_AGENTS: readonly string[] = ["claude", "antigravity"];
+
 const STATUSES: readonly string[] = ["pending", "in_progress", "completed"];
 const isStatus = (s: unknown): s is TaskStatus =>
   typeof s === "string" && STATUSES.includes(s);
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+
+/** Maps an Antigravity `update_steps` status onto the dashboard's task status. */
+function stepStatus(status: unknown): TaskStatus {
+  if (status === "in_progress") return "in_progress";
+  if (status === "done" || status === "skipped") return "completed";
+  return "pending";
+}
 
 export function foldTasks(items: readonly Item[], now = Date.now()): Tasks {
   let list: Task[] = [];
@@ -145,6 +164,20 @@ export function foldTasks(items: readonly Item[], now = Date.now()): Tasks {
                 subject,
                 active: text(todo.activeForm),
                 status: isStatus(todo.status) ? todo.status : "pending",
+              },
+            ]
+          : [];
+      });
+    } else if (call.tool === "update_steps" && Array.isArray(input.steps)) {
+      list = input.steps.flatMap((step: Record<string, unknown>, i) => {
+        const subject = text(step?.title);
+        return subject
+          ? [
+              {
+                id: String(i + 1),
+                subject,
+                active: null,
+                status: stepStatus(step.status),
               },
             ]
           : [];

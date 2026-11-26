@@ -23,8 +23,10 @@ import {
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import {
+  ANTIGRAVITY_TASK_LINES,
   type BackgroundTask,
   foldTasks,
+  TASK_AGENTS,
   TASK_LINES,
   type Tasks,
 } from "./tasks.ts";
@@ -801,11 +803,12 @@ export async function promptsWith(
 }
 
 /**
- * Claude Code's task list and background tasks (tasks.ts). One grep on the
- * agent's machine finds the lines of the whole transcript that name them,
- * since a task can start long before its last update. It leaves out
- * Claude's records of API requests and of its queue, which repeat the
- * conversation. Null for other agents and without a transcript.
+ * Claude Code's or Antigravity's task list (and Claude's background tasks,
+ * tasks.ts). One grep on the agent's machine finds the lines of the whole
+ * transcript that name them, since a task can start long before its last
+ * update. For Claude it leaves out records of API requests and of its queue,
+ * which repeat the conversation. Null for other agents and without a
+ * transcript.
  */
 // lessismore: each read greps the whole transcript, up to about 0.7 MB of
 // lines for the largest ones. Revisit when the polls of remote agents get
@@ -816,15 +819,21 @@ export async function readTasks(
   signal?: AbortSignal,
 ): Promise<Tasks | null> {
   const file = transcript(agent);
-  if (!file || agent.conversation?.agent !== "claude") return null;
-  const patterns = TASK_LINES.map((p) => `-e ${shellQuote(p)}`).join(" ");
+  const format = agent.conversation?.agent;
+  if (!file || !format || !TASK_AGENTS.includes(format)) return null;
+  const lines = format === "claude" ? TASK_LINES : ANTIGRAVITY_TASK_LINES;
+  const patterns = lines.map((p) => `-e ${shellQuote(p)}`).join(" ");
+  const skip =
+    format === "claude"
+      ? ` | LC_ALL=C grep -a -v -e '^{"type":"api-request-' -e '^{"type":"queue-operation"'`
+      : "";
   const text = await runScript(
     `${file.find}
-LC_ALL=C grep -a -F ${patterns} -- "$f" | LC_ALL=C grep -a -v -e '^{"type":"api-request-' -e '^{"type":"queue-operation"' | LC_ALL=C cut -b 1-${LINE_BYTES}`,
+LC_ALL=C grep -a -F ${patterns} -- "$f"${skip} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
     ssh,
     signal,
   );
-  return text === null ? null : foldTasks(parseLines(text, "claude"));
+  return text === null ? null : foldTasks(parseLines(text, format));
 }
 
 /** How much of a background task's output the page gets: its end. */
