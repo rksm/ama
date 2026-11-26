@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
 import { DEFAULT_PROFILES } from "../runner/profiles.ts";
 import type { AgentRecord, Conversation } from "../runner/record.ts";
-import { Cleaner, type CleanupClient } from "./cleanup.ts";
+import { Cleaner, type CleanupClient, realCleanupClient } from "./cleanup.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
@@ -270,6 +270,126 @@ test("close-and-cleanup queues /cleanup, and closes through the runner once the 
     { type: "close" },
   ]);
   expect(store.agent("local", "a1")?.cleanup).toBeNull();
+});
+
+test("close-and-cleanup reads an Antigravity transcript and closes once Codex reports CLEANUP_DONE", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-agy-cleanup-"));
+  const sessionId = "251d48de-9a55-4ef3-b0ed-f73d8ab69066";
+  const logs = join(
+    dir,
+    "antigravity-cli",
+    "brain",
+    sessionId,
+    ".system_generated",
+    "logs",
+  );
+  await mkdir(logs, { recursive: true });
+  await writeFile(
+    join(logs, "transcript_full.jsonl"),
+    `${[
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-11-26T12:00:00Z",
+        content: "<USER_REQUEST>\n/cleanup\n</USER_REQUEST>",
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-11-26T12:00:05Z",
+        model: "gemini-3.8-flash-high",
+        content: "Cleanup complete. Removed scratch files; no workers left.",
+      }),
+    ].join("\n")}\n`,
+  );
+  try {
+    const fields: Partial<AgentRecord> = {
+      harness: "antigravity",
+      conversation: {
+        source: "ama:antigravity",
+        agent: "antigravity",
+        kind: "id",
+        value: sessionId,
+        configDir: dir,
+      },
+    };
+    const store = new Store(7, [local]);
+    store.applySnapshot("local", snapshot(fields));
+    const calls: { id: string; request: Record<string, unknown> }[] = [];
+    const machine: MachineClient = {
+      async call(id, request) {
+        calls.push({ id, request });
+        return { ok: true };
+      },
+      async run() {
+        return "";
+      },
+      stream: () => ({ stop() {} }),
+      stop() {},
+    };
+    const machines = new Map([["local", machine]]);
+    const classified: { harness: string | null | undefined; text: string }[] =
+      [];
+    const cleaner = new Cleaner(
+      store,
+      {
+        readTranscript: realCleanupClient.readTranscript,
+        classifyCleanup: async ({ agent, text }) => {
+          classified.push({ harness: agent.harness, text });
+          return "CLEANUP_DONE";
+        },
+      },
+      machines,
+    );
+    const res = await runnerRoute(
+      new Request("http://127.0.0.1/", {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1",
+          origin: "http://127.0.0.1",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      }),
+      server,
+      { machine: "box", pane: "a1", action: "cleanup" },
+      store,
+      [local],
+      machines,
+      cleaner,
+      new Switcher(store, machines),
+      () => {},
+      { lineEntries: async () => [] },
+      async () => [],
+      async () => ({ models: [], commands: [] }),
+    );
+    expect(res.status).toBe(200);
+    expect(calls[0]?.request).toMatchObject({
+      type: "prompt",
+      text: "/cleanup",
+      images: [],
+      mode: "queue",
+    });
+    store.applySnapshot(
+      "local",
+      snapshot({ ...fields, activity: "idle", turns: 1, seq: 2 }),
+    );
+    await until(() => calls.length === 2, "the Antigravity close");
+    expect(classified).toEqual([
+      {
+        harness: "antigravity",
+        text: "User:\n/cleanup\n\nAgent:\nCleanup complete. Removed scratch files; no workers left.",
+      },
+    ]);
+    expect(calls[1]?.request).toMatchObject({ type: "close" });
+    expect(store.agent("local", "a1")?.cleanup).toBeNull();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a close-and-cleanup that the page sends again under its ID sends /cleanup again, which the runner runs once", async () => {

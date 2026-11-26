@@ -484,6 +484,7 @@ From a scratch run with Antigravity CLI 1.5.16 on 2026-11-26 (E1, =docs/antigrav
 - Through a model gateway, as Robert's wrapper =agy= sets one with ~AGY_LLM_GATEWAY_URL~ for CLIProxyAPI, the option ~model~ offers IDs that end in their effort, such as ~gemini-3.8-flash-high~, there is no ~thought_level~, and the modes lack ~auto~ (E2, =docs/antigravity/E2.org=, with agy 1.5.17). A failed model call shows only in the reply's chunks, and the transcript keeps the prompt alone.
 - In a folder that agy does not trust, a command asks for a permission as in a trusted one, and no prompt to trust the folder comes. ~--dangerously-skip-permissions~ approves every permission for the process's life, whatever the mode (E2).
 - The transcript, =<folder>/antigravity-cli/brain/<ID>/.system_generated/logs/transcript_full.jsonl=, starts with the first prompt, holds one line per step, and only grows, through a cancel, a resume, ~/compact~, and a close. A tool call names no ID, and its result is the next step.
+- After ~session/new~, ~available_commands_update~ lists agy's commands and the skills in the Gemini folder's =skills/=, including ~cleanup~, so close-and-cleanup's ~/cleanup~ prompt matches agy's command.
 
 ** systemd and the machines
 

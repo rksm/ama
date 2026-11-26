@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { cpSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -309,6 +309,59 @@ test("a hostile session value does not run as shell code", async () => {
     });
   }
   expect(existsSync(`${marker}-1`) || existsSync(`${marker}-2`)).toBe(false);
+});
+
+test("antigravity: prompts, replies, latest time, and context from transcript_full.jsonl", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-agy-transcript-"));
+  const id = "114600cd-f536-4576-9d7e-f41f20897926";
+  const logs = join(
+    dir,
+    "antigravity-cli",
+    "brain",
+    id,
+    ".system_generated",
+    "logs",
+  );
+  await mkdir(logs, { recursive: true });
+  cpSync(
+    join(
+      import.meta.dir,
+      "..",
+      "conversation",
+      "fixtures",
+      "antigravity",
+      "transcript_full.jsonl",
+    ),
+    join(logs, "transcript_full.jsonl"),
+  );
+  try {
+    const agy: Agent = {
+      harness: "antigravity",
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value: id,
+        configDir: dir,
+      },
+      id: "w1:p1",
+      cwd: "/tmp/demo",
+      status: "idle",
+    };
+    const transcript = await readTranscript(agy, null);
+    expect(transcript.firstPrompt).toBe("Reply with the single word pong.");
+    expect(transcript.lastActivity).toBe("2026-11-26T00:06:03.000Z");
+    expect(transcript.excerpt).toContain("User:\n/compact");
+    expect(transcript.excerpt).toContain(
+      "User:\nWhich single word did you reply with to my very first message?",
+    );
+    expect(transcript.excerpt).toContain("Agent:\npong");
+    expect(transcript.context).toEqual({
+      tokens: 4942 + 10_862 + 1902,
+      window: null,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a failing remote command is an error, not a missing transcript", async () => {

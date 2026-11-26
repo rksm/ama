@@ -214,7 +214,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Rename and move an agent                       | yes    | yes   | yes | yes         | `src/page/runner-actions.ts`, the runner's `set`              |
 | Mark read and unread                           | yes    | yes   | yes | yes         | the record's `readTurns`                                      |
 | Close                                          | yes    | yes   | yes | yes         | the runner's `close`                                          |
-| Close and clean up                             | yes    | not checked | not checked | no          | `src/server/cleanup.ts`                             |
+| Close and clean up                             | yes    | not checked | not checked | not checked | `src/server/cleanup.ts`                             |
 | Restart an open agent                          | yes    | yes   | yes | not checked | `src/server/resume.ts`, `ama agent restart`                   |
 | Resume a closed agent                          | yes    | yes   | yes | yes         | `src/server/resume.ts`, `ama agent resume`                    |
 | Resume command of a closed agent               | yes    | yes   | yes | partial     | `RESUME_COMMANDS` in `src/server/closed.ts`                       |
@@ -227,7 +227,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 - Resume another conversation: Claude's list comes from its files in the profile's config folder, and Codex's from `codex app-server`'s `thread/list`. The list marks a conversation that another open agent holds, and a pick of it fails with that agent's name. Pi has no list: the runner's switch works for Pi, and the edit uses it.
 - Edit: the server writes a copy of the transcript under a new conversation, and the runner's `switch` moves the agent onto it. `src/conversation/edited-copy.ts` holds the details of each format.
 - Antigravity's resume command is `agy --conversation <ID>`. agy takes `--gemini-dir` only after `acp`, so the command is right only for a profile with the default folder.
-- Close and clean up: the server queues `/cleanup` as a prompt, which runs Claude's skill. Codex takes a skill after `$`, and Pi as `/skill:<name>`, so the cleanup may not run there.
+- Close and clean up: the server queues `/cleanup` as a prompt, which runs Claude's skill. Antigravity's `agy acp` lists `cleanup` in `available_commands_update` when the skill is in its Gemini folder, so `/cleanup` matches its command, and `readTranscript` reads its `transcript_full.jsonl`, though no live `/cleanup` turn ran. Codex takes a skill after `$`, and Pi as `/skill:<name>`, so the cleanup may not run there.
 - Rename and move: only an open agent. A workspace's rename writes only its own file, so the closed list takes the workspace's name from the workspace that the machine has, and the record's name only for a workspace that is gone.
 
 ### Small differences
