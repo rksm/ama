@@ -96,7 +96,7 @@ let agyProfile: object;
 let agyNextProfile: object;
 
 beforeAll(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "ama-live-harnesses-")));
+  root = await realpath(await mkdtemp(join(tmpdir(), "ama-live-")));
   // The caller's own agent variables would make a parent or pick a session.
   const own = Object.entries(process.env).filter(
     ([key]) => !/^(AMA_|HERDR_)/.test(key),
@@ -425,8 +425,8 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
 }
 
 test.concurrent("antigravity: a reply and its transcript, a stop, a resume, a fork, a rewind, an edit, and a switch away onto claude", async () => {
-  const id = "live-antigravity";
-  const forkId = "live-antigravity-fork";
+  const id = "live-agy";
+  const forkId = "live-agy-f";
   const folder = join(root, "antigravity", "folder");
   await mkdir(folder);
   started.push(id);

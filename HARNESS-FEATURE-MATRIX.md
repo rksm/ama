@@ -14,10 +14,10 @@ The harnesses that run are those that `flake.lock` pins, through the input `llm-
 | Harness     | Kind     | Checked against                                       | Date       |
 |-------------|----------|-------------------------------------------------------|------------|
 | Claude Code | `claude` | 2.1.327, through the Agent SDK 0.3.327, 2.1.329 for the streamed reply, and 2.1.331, through the SDK 0.3.331, for the harness switch | 2026-11-25 |
-| Codex       | `codex`  | 0.169.1, `codex app-server`, 0.170.0 for the streamed reply, and 0.171.0 for the harness switch | 2026-11-25 |
+| Codex       | `codex`  | 0.169.1, `codex app-server`, 0.170.0 for the streamed reply, 0.171.0 for the harness switch, and 0.172.0 (`just live-harnesses` + `app-server` schema diff) | 2026-11-26 |
 | Pi          | `pi`     | 1.5.2, `pi --mode rpc`, also for the streamed reply, and 1.6.0 for choice questions and the harness switch | 2026-11-25 |
 | Grok        | `grok`   | 1.0, transcripts of closed agents from before the move from Herdr only | 2026-11-03 |
-| Antigravity | `antigravity` | 1.5.16, `agy acp` (ACP v1), and its `transcript_full.jsonl`; 1.5.17 through CLIProxyAPI's model gateway for the models, a turn, a permission, choice questions (`elicitation/create`), edits/images, rewind/fork/edit (`E10.org`), and errors | 2026-11-26 |
+| Antigravity | `antigravity` | 1.5.16, `agy acp` (ACP v1), and its `transcript_full.jsonl`; 1.5.17 through CLIProxyAPI's model gateway for the models, a turn, a permission, choice questions (`elicitation/create`), edits/images, rewind/fork/edit (`E10.org`), and errors; 1.5.18 (`just live-harnesses` + scratch ACP check) | 2026-11-26 |
 
 `just live-harnesses` runs Antigravity too: a reply and its transcript, a stop, a resume, a fork, a rewind, an edit, and a switch away onto Claude Code (without side questions, permission requests, or switches onto it). Its other rows ran once by hand: the protocol in scratch runs (`docs/antigravity/E1.org` to `E10.org`), and the adapter as a systemd user unit through `ama agent` on a test session, with a start, a turn, a permission across a reload of the runner's logic, a stop during a permission, a close, and a resume. When updating `agy`, recheck `docs/antigravity/SHORTCOMINGS.org`, which lists each gap in agy 1.5.17's ACP and CLI behavior, its workaround in ama, and how to test whether a newer release fixed it.
 

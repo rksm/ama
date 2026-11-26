@@ -3,6 +3,8 @@
 
 Things that Antigravity CLI 1.5.17 (~agy acp~ and top-level ~agy~) does not offer a client such as ama, what each gap means for ama, where it was seen, and how to check whether a newer ~agy~ release fixes it.
 
+*Recheck against 1.5.18 (2026-11-26):* All 10 items remain unchanged. ~agy changelog~ for 1.5.18 lists only image-corruption validation on file view, Windows cross-drive plugins, ~file:///~ permission checks, and four Remote Control browser UI fixes. Verified directly in a scratch run on 1.5.18: ~initialize~ capabilities (~sessionCapabilities~: ~resume~, ~close~, ~load~, ~list~, ~additionalDirectories~; ~_meta.antigravity~: ~tier~, ~systemPrompt.append~), ~session/fork~ and ~session/rewind~ (~-32601 Method not found~), ~available_commands_update~ (no ~btw~, ~rewind~, or ~fork~), ~agent_message_chunk~ (still no message/step ID), absent ~presence/~ dir during ACP, ~agy --help~ (no ~--app-data-dir~, ~--gemini-dir~, ~commands~, or ~skills~), and ~AGY_LLM_GATEWAY_*~ binary strings (no timeout env var). SQLite-backed rewind, fork, and edit passed in ~just live-harnesses~ on 1.5.18.
+
 Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= passed with ~--gemini-dir~ and its own ~--app-data-dir~ so it never touches Robert's =~/.gemini= or running agents.
 
 * 1. Choice questions (~ask_question~): chat mode without ~elicitation.form~, and no steer while waiting
@@ -109,4 +111,4 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
   - Re-verify the SQLite schema and protobuf layout against a scratch conversation: tables ~trajectory_meta~, ~trajectory_metadata_blob~, ~steps~, ~gen_metadata~, and ~executor_metadata~; ~step_type~ 14 (~USER_INPUT~), 15 (~PLANNER_RESPONSE~), and 23 (~CHECKPOINT~); ~gen_metadata~ field 2; ~executor_metadata~ fields 2 and 3; ~CortexStepUserInput~ f19.f2/f3[].f1; ~CortexStepPlannerResponse~ f20.f1/f8/f4/f14/f21 and ~ChatToolCall~ f6/f7.
   - Re-verify that =transcript_full.jsonl= remains append-only with ~{"step_index":N,~ at the start of every line and repeating indices after a rewind, and that cut and copied SQLite databases still resume via ~session/resume~.
   - Check whether terminal ~/rewind~ adds a conversation-only option or exposes ~RevertToCascadeStep~ over ACP.
-  - Once Antigravity joins ~just live-harnesses~, add rewind and fork checks there so every ~agy~ update verifies these points automatically.
+  - ~just live-harnesses~ now runs Antigravity rewind, fork, and edit on every ~agy~ update, verifying these points automatically.
