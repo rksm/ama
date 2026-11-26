@@ -1,0 +1,70 @@
+#+TITLE: E6: Choice questions, plan approvals, MCP forms, and /btw over ACP
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.17 (~agy --version~) through Robert's gateway wrapper on storm's PATH.
+- Scratch copy of =~/.gemini= under =/tmp/ama-agy-e6/gemini= (without hooks or MCP servers, passed with ~--gemini-dir~), a separate ~--app-data-dir ama/e6-<case>~ per run, and a scratch workspace =/tmp/ama-agy-e6/project=.
+- Model: ~gemini-3.8-flash-high~.
+- For the MCP test, a small local Bun stdio MCP server (=formtest=) passed in ~session/new~'s ~mcpServers~, offering one tool (~pick_color~) that sends an MCP ~elicitation/create~ form request back to the client.
+
+The wire logs are in =docs/antigravity/E6/=, in the same JSONL format as E1 (~at~, ~dir~, ~line~):
+
+| File | Case |
+|------+------|
+| =E6/choice.jsonl= | ~ask_question~ without ~--dangerously-skip-permissions~, plus a follow-up ~session/prompt~ answering ~"Blue"~ (a run with ~--dangerously-skip-permissions~ behaved the same) |
+| =E6/plan.jsonl= | ~session/set_config_option~ with ~mode: "plan"~, without ~--dangerously-skip-permissions~ |
+| =E6/mcp-form.jsonl= | ~session/new~ with the local stdio MCP server ~formtest~, calling ~mcp_formtest_pick_color~ without ~--dangerously-skip-permissions~ |
+| =E6/mcp-server.log= | The MCP server's own stdin/stdout log during =E6/mcp-form.jsonl= |
+| =E6/btw.jsonl= | A normal turn, ~/btw~ while idle, and ~/btw~ during a running ~sleep 8 && echo AFTER-SLEEP~ turn |
+
+* Findings
+
+** 1. Choice questions (~ask_question~)
+
+agy sends no client request over ACP for choice questions (not ~session/request_permission~ and no other request), either with or without ~--dangerously-skip-permissions~.
+
+Instead, when the model calls ~ask_question~ (~args: {questions: [{is_multi_select: false, options: ["(Recommended) Red", "Blue"], question: "..."}]}~):
+
+1. agy emits ~tool_call~ (~status: "in_progress"~) and ~tool_call_update~ (~status: "pending"~) with the structured ~args.questions~.
+2. agy writes the question and numbered options as plain text in an ~agent_message_chunk~:
+
+#+BEGIN_EXAMPLE
+Which color would you like for color.txt?
+- [1] (Recommended) Red
+- [2] Blue
+#+END_EXAMPLE
+
+3. The ~session/prompt~ RPC answers with ~stopReason: "end_turn"~. In ~transcript_full.jsonl~, the ~PLANNER_RESPONSE~ step records the ~ask_question~ call with no result step yet.
+4. When the client sends the next ~session/prompt~ (~"Blue"~), agy completes the pending ~ask_question~ tool call (~tool_call_update~ ~in_progress~ then ~completed~), records step 2 ~GENERIC~ with ~A1: Blue~ (no ~USER_INPUT~ step), and continues the model's turn.
+
+** 2. Plan approvals (~mode: "plan"~)
+
+Setting ~mode: "plan"~ through ~session/set_config_option~ works, emits ~current_mode_update~ (~plan~), and prefixes the user prompt with ~/plan ~ in ~transcript_full.jsonl~.
+
+Even without ~--dangerously-skip-permissions~, agy sends no plan-approval request over ACP:
+
+- A shell command (~ls -la~) asked ~session/request_permission~ as usual.
+- Writing the plan artifact (~write_file~ with ~ArtifactMetadata: {RequestFeedback: true, UserFacing: true, Summary: ...}~) sent no request; it ran directly and completed.
+- The turn ended with ~stopReason: "end_turn"~ and plain text linking the plan markdown file and asking the user to approve proceeding.
+
+** 3. MCP forms (~elicitation/create~)
+
+Passing a stdio MCP server in ~session/new~'s ~mcpServers~ works. On startup, agy's MCP client first sends ~server/discover~ (falling back to ~initialize~ when the server answers ~-32601~) and advertises ~capabilities.elicitation: {form: {}, url: {}}~ to the MCP server (=E6/mcp-server.log=).
+
+When the model calls ~mcp_formtest_pick_color~ (after ~session/request_permission~ is allowed), the MCP server sends ~elicitation/create~ with a form schema. agy does not forward any request or update to the ACP client: within 1 ms it answers the MCP server itself with:
+
+#+BEGIN_EXAMPLE
+{"jsonrpc":"2.0","id":"elicit-1","result":{"action":"cancel"}}
+#+END_EXAMPLE
+
+So MCP elicitation forms are not exposed over ACP in agy 1.5.17.
+
+** 4. ~/btw~ and side questions (F13)
+
+~available_commands_update~ lists no ~btw~ command, and ~initialize~ advertises no side-question capability. Over ~agy acp~, ~/btw <question>~ is treated as an ordinary prompt:
+
+- *While idle:* ~session/prompt~ with ~"/btw What is the secret code I told you? Answer in one word."~ streamed ordinary ~agent_thought_chunk~ and ~agent_message_chunk~ (~"COBALT-42"~), answered ~stopReason: "end_turn"~ with no ~_meta~, and wrote two new steps into ~transcript_full.jsonl~ (step 2 ~USER_INPUT~ and step 3 ~PLANNER_RESPONSE~).
+- *During a running turn:* while ~turn-long~ ran ~sleep 8 && echo AFTER-SLEEP~, sending ~/btw ...~ at 3,501 ms made agy answer ~turn-long~ 4 ms later (3,505 ms) with ~stopReason: "end_turn"~ — acting as a normal steer, as in E1. It wrote step 7 ~USER_INPUT~ (~/btw ...~) and step 8 ~PLANNER_RESPONSE~ (~"COBALT-42"~) into ~transcript_full.jsonl~, and delivered the background command's reply (~"AFTER-SLEEP"~) under the ~/btw~ prompt's turn (ending at 19,534 ms).
+
+Because ~/btw~ writes into the transcript, steers a running turn, and has no separate side-question channel, it does not meet ama's side-question contract. ~side~ in =src/runner/antigravity.ts= stays refused.
