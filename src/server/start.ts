@@ -268,6 +268,8 @@ async function findSession(
   for (const name of names) {
     const profile = profiles[name] as ProfileConfig;
     if (isPath && profile.harness !== "pi") continue;
+    // Its transcript names no folder to start in.
+    if (profile.harness === "antigravity") continue;
     const variable = CONFIG_VARIABLES[profile.harness];
     const find = findTranscript({
       agent: profile.harness,

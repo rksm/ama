@@ -16,7 +16,11 @@ import { createServer, type Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { activeEntries, readChain } from "../conversation/chain.ts";
-import { markerText, newMarkerId } from "../conversation/marker.ts";
+import {
+  harnessName,
+  markerText,
+  newMarkerId,
+} from "../conversation/marker.ts";
 import {
   fieldError,
   offersChat,
@@ -59,7 +63,7 @@ import {
   socketFile,
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
-import { META_PROFILE, switchedMode } from "./profiles.ts";
+import { META_PROFILE, switchedMode, TAKES_NO_HISTORY } from "./profiles.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -1292,6 +1296,12 @@ export async function startRunner(
         }
         if ("preview" in r && typeof r.preview !== "boolean") {
           return refuse("bad_request", "preview is true or false");
+        }
+        if (TAKES_NO_HISTORY.includes(profile.harness as Harness)) {
+          return refuse(
+            "bad_request",
+            `no harness switch goes onto ${harnessName(profile.harness as string)} yet`,
+          );
         }
         if (profile.name === record.profile.name) {
           return refuse(

@@ -125,6 +125,10 @@ export async function startAntigravity(
     }
     // Only the newest prompt's answer ends the turn. After an attach, until
     // this logic sends a prompt, the earlier logic's prompt does.
+    // lessismore: a reload between a steer and agy's answer to the earlier
+    // prompt ends the turn early, and so does an error answer to a steer
+    // while the first prompt runs on. Revisit when an agent shows idle
+    // while agy works.
     const id = String(line.id);
     if (running && (id === latest || latest === null)) endTurn();
   }
@@ -188,12 +192,12 @@ export async function startAntigravity(
             harnessId: String(update.toolCallId),
           },
         });
-        if (!isOpen(update.status)) {
+        if (isDone(update.status)) {
           onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
         }
         return;
       case "tool_call_update":
-        if (!isOpen(update.status)) {
+        if (isDone(update.status)) {
           onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
         }
         return;
@@ -311,11 +315,14 @@ export async function startAntigravity(
           `Antigravity has no permission mode ${permissionMode}: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
         );
       }
-      mode = permissionMode;
       configOptions = await configure(
         "mode",
-        mode === ANTIGRAVITY_ASKS_NOTHING ? "default" : mode,
+        permissionMode === ANTIGRAVITY_ASKS_NOTHING
+          ? "default"
+          : permissionMode,
       );
+      // Only once agy took it, so that a failed switch allows nothing.
+      mode = permissionMode;
     }
     return configOptions;
   }
@@ -462,14 +469,18 @@ export async function startAntigravity(
   };
 }
 
-/** Whether a tool call's status says that it has not ended. */
-function isOpen(status: unknown): boolean {
-  return status === "in_progress" || status === "pending";
+/** Whether a tool call's status says that it ended. An update may name none. */
+function isDone(status: unknown): boolean {
+  return status === "completed" || status === "failed";
 }
 
 /**
  * What the session's system prompt gets on top: the app's instructions, and
  * where the app's skills are. agy takes no folder of skills for one session.
+ * lessismore: the session keeps the text of its start, also through a
+ * Restart, since a second append adds to the first (E1), so a change of the
+ * instructions reaches only new conversations. Revisit when they change in
+ * a way that an older conversation must follow.
  */
 function appended(dir: string): string {
   const skills = skillsDir(dir);
@@ -484,9 +495,10 @@ function appended(dir: string): string {
  */
 function geminiDir(args: string[], env: Record<string, string>): string {
   for (const [i, arg] of args.entries()) {
-    const [flag, value] = arg.split("=", 2);
+    const at = arg.indexOf("=");
+    const flag = at < 0 ? arg : arg.slice(0, at);
     if (flag !== "--gemini-dir" && flag !== "--gemini_dir") continue;
-    const dir = value ?? args[i + 1];
+    const dir = at < 0 ? args[i + 1] : arg.slice(at + 1);
     if (dir) return dir;
   }
   return join(env.HOME || homedir(), ".gemini");

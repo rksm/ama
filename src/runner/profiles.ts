@@ -59,6 +59,13 @@ export const PERMISSION_MODES: Record<
 };
 
 /**
+ * The harnesses whose adapter takes no history yet, so that no harness
+ * switch goes onto them. The runner refuses such a switch before it stops
+ * the old harness, and the model switch does not offer their profiles.
+ */
+export const TAKES_NO_HISTORY: readonly Harness[] = ["antigravity"];
+
+/**
  * The permission mode after a harness switch (D7): the next profile's, but
  * plan stays plan where the next harness has it.
  */

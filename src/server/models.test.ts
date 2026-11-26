@@ -134,7 +134,7 @@ test("GET models names the other profiles, also one of the agent's own harness, 
   expect(answer.profiles).toEqual([
     { name: "codex", harness: "codex" },
     { name: "pi", harness: "pi" },
-    { name: "antigravity", harness: "antigravity" },
+    // No harness switch goes onto Antigravity yet.
     { name: "claude-work", harness: "claude" },
     { name: "pi-router", harness: "pi" },
   ]);
@@ -195,7 +195,7 @@ test("GET models of the agent's own profile answers as without it, and of an unk
   const { get, listed } = withProfiles();
   const own = await (await get("w1:p1", "?profile=claude")).json();
   expect(own.program).toBe("claude");
-  expect(own.profiles).toHaveLength(5);
+  expect(own.profiles).toHaveLength(4);
   expect((await get("w1:p1", "?profile=gone")).status).toBe(400);
   expect((await get("w1:p1", "?profile=")).status).toBe(400);
   expect(listed).toEqual(["local claude /home/sample/project"]);

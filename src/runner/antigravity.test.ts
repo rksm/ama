@@ -222,6 +222,10 @@ test("the mode that asks nothing allows each request itself", async () => {
   await agy.adapter.steer({ text: "Also, say the word banana.", images: [] });
   await agy.next("turn-end");
   expect(agy.events.some((e) => e.type === "request")).toBe(false);
+  const answer = await agy.sentLine((l) => l.id === "2");
+  expect(answer.result).toEqual({
+    outcome: { outcome: "selected", optionId: "allow" },
+  });
   const mode = await agy.sentLine((l) => l.params?.configId === "mode");
   expect(mode.params.value).toBe("default");
   await agy.adapter.stop();
@@ -273,24 +277,24 @@ test("a resume opens the session by its ID, and sets the model again", async () 
   await agy.adapter.stop();
 });
 
-test("an attach answers a permission of the record, and ends the turn of the earlier prompt", async () => {
+/**
+ * Starts a logic on the recording, sends its prompt, and lets it die with
+ * the permission open, so that a second logic attaches to the same agy.
+ */
+async function attached(recording: string) {
   const holder = holderHere();
   const passed = holder.link();
   passed.ready();
-  const first = await start(fixture("permission-steer"), {
-    spawn: passed.spawn,
-  });
+  const first = await start(recording, { spawn: passed.spawn });
   await first.adapter.prompt({
     text: "Run the shell command: sleep 20 && echo done.",
     images: [],
   });
   const asked = (await first.next("request")).request;
-  // The first logic dies with the permission open.
   holder.detach();
-
   const link = holder.link();
   let held = link.held;
-  const second = await start(fixture("permission-steer"), {
+  const second = await start(recording, {
     spawn: (spec) => {
       const taken = held?.process;
       held = null;
@@ -299,6 +303,32 @@ test("an attach answers a permission of the record, and ends the turn of the ear
     attach: { requests: [asked], working: true },
     from: { conversation: conversation(FIRST), fork: false },
   });
+  return second;
+}
+
+test("after an attach, the earlier logic's prompt ends the turn", async () => {
+  // The recording without the steer: the first prompt's answer comes next.
+  const lines = (await readFile(fixture("permission-steer"), "utf8"))
+    .trim()
+    .split("\n");
+  const steer = lines.findLastIndex((l) => l.includes('"session/prompt"'));
+  const close = lines.findIndex((l) => l.includes('"session/close"'));
+  const file = join(root, "no-steer.jsonl");
+  await writeFile(
+    file,
+    [...lines.slice(0, steer), lines[steer + 1], ...lines.slice(close)].join(
+      "\n",
+    ),
+  );
+  const second = await attached(file);
+  await second.adapter.answer("2", [{ picks: [0], text: "" }]);
+  await second.next("turn-end");
+  expect(second.events.filter((e) => e.type === "turn-end")).toHaveLength(1);
+  await second.adapter.stop();
+});
+
+test("an attach answers a permission of the record, and a steer after it ends the turn", async () => {
+  const second = await attached(fixture("permission-steer"));
   expect(second.events).toEqual([
     { type: "state", working: null, requests: ["2"] },
   ]);

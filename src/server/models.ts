@@ -14,7 +14,11 @@
 // window: the store remembers it from the records (Store.modelWindow).
 
 import type { ModelSetting } from "../conversation/model.ts";
-import { META_PROFILE, type ProfileConfig } from "../runner/profiles.ts";
+import {
+  META_PROFILE,
+  type ProfileConfig,
+  TAKES_NO_HISTORY,
+} from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
@@ -88,8 +92,11 @@ export async function answerModels(
     const current = agent.model ?? { model: null, effort: null };
     const profiles = Object.entries(store.getConfig().profiles)
       .filter(
-        ([name]) =>
-          own !== META_PROFILE && name !== own && name !== META_PROFILE,
+        ([name, { harness }]) =>
+          own !== META_PROFILE &&
+          name !== own &&
+          name !== META_PROFILE &&
+          !TAKES_NO_HISTORY.includes(harness),
       )
       .map(([name, { harness }]) => ({ name, harness }));
     return Response.json({

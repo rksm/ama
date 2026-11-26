@@ -25,6 +25,7 @@ const NAMES: Record<string, string> = {
   codex: "Codex",
   pi: "Pi",
   grok: "Grok",
+  antigravity: "Antigravity",
   fake: "the fake harness",
 };
 

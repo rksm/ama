@@ -83,6 +83,25 @@ test("a call takes the index of the step that holds its result", () => {
   });
 });
 
+test("the calls of one step take the indexes of the steps after it, in order", () => {
+  const calls = antigravityItems(
+    {
+      step_index: 3,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      tool_calls: [
+        { name: "search_web", args: { query: "one" } },
+        { name: "search_web", args: { query: "two" } },
+      ],
+    },
+    undefined,
+  );
+  expect(calls).toMatchObject([
+    { kind: "call", id: "4", title: "one" },
+    { kind: "call", id: "5", title: "two" },
+  ]);
+});
+
 test("a cancelled call has no result: its step never shows", () => {
   expect(itemsOf(7)[0]).toMatchObject({ kind: "call", id: "8" });
   expect(steps.some((s) => s.step_index === 8)).toBe(false);
