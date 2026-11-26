@@ -1,0 +1,69 @@
+#+TITLE: E10: Rewind, fork, and edit for Antigravity
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.17 (~agy --version~) through Robert's gateway wrapper on storm's PATH, model ~gemini-3.8-flash-high~.
+- Two rounds of scratch runs, each on its own isolated copy of =~/.gemini= under =/tmp= passed with ~--gemini-dir~, its own ~--app-data-dir~, ~--dangerously-skip-permissions~, and a scratch git workspace:
+  1. Initial research (2026-11-26):
+     - ACP method probes (~session/fork~, ~session/rewind~, ~session/revert~, ~session/truncate~, ~session/delete~) and slash prompts (~/rewind~, ~/rewind 2~, ~/fork~, ~/fork 2~) (=E10/wire-acp.jsonl=).
+     - Terminal ~/rewind~ and ~/fork~ in copied ~HOME~ folders (=E10/tui-rewind-log.txt=, =E10/tui-fork-log.txt=, =E10/transcript-tui-after-rewind-and-prompt.jsonl=).
+     - SQLite copy cut at step 2 (=E10/wire-exp3-sqlite-rewind.jsonl=), in-place SQLite cut on the same session ID (=E10/wire-exp3b-inplace-rewind.jsonl=, =E10/transcript-exp3b-inplace-rewind.jsonl=, saved as =src/conversation/fixtures/antigravity/rewind.jsonl=), same-length prompt edit in SQLite (=E10/wire-exp4-edit-db.jsonl=), and edge cases: cross-data-dir fork with pre-copied transcript, variable-length prompt and reply edits on a cut copy, and rewind to step 0 leaving an empty ~steps~ table (=E10/wire-exp-edges.jsonl=).
+  2. Follow-up runs on the open points (2026-11-26):
+     - Point 1 (same-process rewind): ~session/close~, in-place SQLite cut at step 2, then ~session/resume~ in the same ~agy acp~ process (=E10/wire-p1-same-proc.jsonl=, =E10/transcript-p1-same-proc.jsonl=).
+     - Point 2 (rewind behind a compaction): two prompts (SAFFRON, VELVET), ~/compact~ (which writes a ~CHECKPOINT~ step), a prompt after compaction (QUARTZ), process stop, cut at step 2 (before ~CHECKPOINT~), new process ~session/resume~ (=E10/wire-p2-compaction.jsonl=, =E10/transcript-p2-compaction.jsonl=, saved as =src/conversation/fixtures/antigravity/rewind-compaction.jsonl=).
+     - Point 3 (before-prompt side effects): process stop, check no WAL/SHM, cut at step 2, new process ~session/resume~, check =transcript_full.jsonl= and project files before sending any prompt, then prompt (=E10/wire-p3-before-prompt.jsonl=).
+     - Point 4 (live fork without cut during a turn): source runs ~sleep 8 && echo SLEPT_OK~; while that tool call is running with WAL active, copy =transcript_full.jsonl= up to its last newline and snapshot the SQLite file with ~VACUUM INTO~ under a new ID in another data folder, resume and prompt the fork in a second ~agy acp~ process while the source still runs, then let the source finish and prompt it again (=E10/wire-p4-fork-src.jsonl=, =E10/wire-p4-fork-dst.jsonl=, =E10/transcript-p4-fork-dst.jsonl=).
+     - Point 5 (edit keeping later steps, thinking, tool calls, and prompt images): a 3-turn base conversation with a thinking final reply (step 1), a thinking progress reply alongside a ~read_file~ tool call (step 3), and a prompt with a 16x16 PNG (step 6) (=E10/wire-p5-base.jsonl=, =E10/transcript-p5-base.jsonl=, saved as =src/conversation/fixtures/antigravity/edit.jsonl=). Four uncut copies each edited one step and resumed (=E10/wire-p5-edit.jsonl=): (5a) prompt 0, (5b) step 1 reply with thinking, (5c) step 3 progress reply with thinking and tool call, and (5d) step 6 prompt with an image.
+
+* Findings
+
+** No ACP rewind or fork; SQLite is the model's store
+
+- ~initialize~ advertises session capabilities ~resume~, ~close~, ~load~, ~list~, and ~additionalDirectories~ — no fork or rewind (=E10/wire-acp.jsonl=).
+- ~session/fork~, ~session/rewind~, ~session/revert~, ~session/truncate~, and ~session/delete~ each return ~-32601 Method not found=. ~/rewind~ and ~/fork~ sent as prompts go to the model as ordinary text, and ~available_commands_update~ lists neither.
+- The binary holds internal ~RevertToCascadeStep~, ~RevertToStep~, and ~ForkConversation~ handlers (used by terminal ~/rewind~ and ~/fork~), but no ACP request reaches them.
+- The model reads its conversation history from =\u003cdata folder\u003e/conversations/\u003cID\u003e.db= (SQLite in WAL mode), not from =transcript_full.jsonl=. The tables relevant to rewind, fork, and edit are:
+  - ~trajectory_meta~ (~trajectory_id~, ~cascade_id~, ~trajectory_type~, ~source~).
+  - ~trajectory_metadata_blob~ (~id = 'main'~, protobuf ~data~ holding ~cascade_id~ in field 6 and ~acp_system_prompt~).
+  - ~steps~ (~idx~, ~step_type~, ~status~, ~metadata~, ~step_payload~, ...): ~step_type~ 14 is ~USER_INPUT~ (payload field 19 = ~CortexStepUserInput~), 15 is ~PLANNER_RESPONSE~ (payload field 20 = ~CortexStepPlannerResponse~), 23 is ~CHECKPOINT~.
+  - ~gen_metadata~ (~idx~, ~data~): protobuf field 2 holds the step indices (packed or unpacked varints) covered by that generation.
+  - ~executor_metadata~ (~idx~, ~data~): protobuf field 2 holds the first step index and field 3 holds the last step index (on a compaction's row, field 2 was empty and field 3 held the ~CHECKPOINT~ index).
+
+** Point 1: Rewind requires a new ~agy acp~ process
+
+- Sending ~session/close~, cutting SQLite in place, and calling ~session/resume~ in the *same* ~agy acp~ process did *not* rewind (=E10/wire-p1-same-proc.jsonl=, =E10/transcript-p1-same-proc.jsonl=):
+  - After ~session/close~, the =-wal= and =-shm= files stayed on disk.
+  - ~session/resume~ succeeded, and the model answered with Turn 2's context ("yes, you previously asked me to create note.txt"), appending step 14 instead of step 2. ~agy acp~ keeps the trajectory cached in memory inside the process across ~session/close~ / ~session/resume~.
+- Stopping the process (~session/close~, closing stdin, waiting for exit) flushed and removed the =-wal= and =-shm= files (=E10/wire-p3-before-prompt.jsonl=). Cutting SQLite in place while stopped and resuming in a new ~agy acp~ process rewound cleanly: the model kept Turn 1 (INDIGO) and forgot Turn 2 (=p3.txt=), and the next prompt reused ~step_index: 2~.
+- Cutting all steps (~idx >= 0~, empty ~steps~ table) also resumed cleanly and started again at ~step_index: 0= (=E10/wire-exp-edges.jsonl=).
+
+** Point 2: Rewind behind a compaction (~CHECKPOINT~) works in place
+
+- ~/compact~ wrote ~USER_INPUT~ (step 4, ~step_type: 14~) and ~CHECKPOINT~ (step 5, ~step_type: 23~), with ~executor_metadata~ row 2 having field 2 empty and field 3 = 5 (=E10/wire-p2-compaction.jsonl=).
+- Cutting ~steps~ at ~idx >= 2~ (before the compaction), dropping ~gen_metadata~ rows with any field-2 value ~>= 2~ and ~executor_metadata~ rows with any field-3 value ~>= 2~, and resuming in a new process worked cleanly: the model remembered SAFFRON (step 0) and forgot VELVET (step 2), the compaction (step 5), and QUARTZ (step 6).
+
+** Point 3: Transcript and project files do not change before the next prompt
+
+- After stopping agy, cutting SQLite at step 2, and calling ~session/resume~ in a new process (=E10/wire-p3-before-prompt.jsonl=):
+  - =transcript_full.jsonl= kept its exact inode, byte length (2189 bytes), and contents until the next prompt arrived.
+  - Project files (=p3.txt=) were untouched (unlike terminal ~/rewind~, which reverts file edits).
+- Once the next prompt ran, agy appended to the same =transcript_full.jsonl= starting at ~step_index: 2~ without truncating earlier lines. Within one branch step indices only rise (they may skip after failed calls or cancelled steps), so a line whose ~step_index~ is less than or equal to the previous line's marks a rewind back to the latest earlier line with that same ~step_index~.
+
+** Point 4: Live fork without a cut works while the source runs a turn
+
+- While the source agent was mid-turn executing ~sleep 8 && echo SLEPT_OK~ (step 4 had ~status: 2~ / running, and =-wal= was active), copying =transcript_full.jsonl= up to its last newline and snapshotting =\u003csrcId\u003e.db= via ~VACUUM INTO~ into another data folder under a new UUID (updating ~trajectory_meta~ and replacing ~oldId~ in ~trajectory_metadata_blob~) produced a consistent copy (=E10/wire-p4-fork-src.jsonl=, =E10/wire-p4-fork-dst.jsonl=).
+- A second ~agy acp~ process resumed the fork *while the source was still running*, marked the in-flight step 4 as cancelled (~status: 6~) without re-running ~sleep 8~, and answered the fork's prompt with AMBER starting at ~step_index: 5~ (=E10/transcript-p4-fork-dst.jsonl=).
+- The source finished its ~sleep 8~ turn ("FINISHED") and answered a follow-up prompt ("AMBER") undisturbed.
+
+** Point 5: Editing prompts and replies while keeping later steps
+
+- In ~CortexStepUserInput~ (~step_type: 14~, payload field 19), the prompt text lives in ~user_response~ (field 2, string) and inside ~items~ (repeated field 3, ~TextOrScopeItem~ message whose field 1 is the text string). Prompt images live in ~media~ (field 9, holding both MIME/path and inline image bytes).
+- In ~CortexStepPlannerResponse~ (~step_type: 15~, payload field 20), the reply text lives in ~response~ (field 1, string) and ~modified_response~ (field 8, string); thinking lives in ~thinking~ (field 3), tool calls in ~tool_calls~ (field 7), and signed thoughts / structured steps (when returned by a provider) in ~signature~ (field 4), ~thinking_signature~ (field 14), and ~steps~ (field 21).
+- Through Robert's OpenAI-wire gateway with ~gemini-3.8-flash-high~, neither step 1 (300-char thinking, final reply) nor step 3 (251-char thinking, progress reply + ~read_file~ call) carried ~signature~ (field 4), ~thinking_signature~ (field 14), or ~steps~ (field 21).
+- All four uncut edited copies resumed cleanly and kept all later turns (=E10/wire-p5-edit.jsonl=):
+  - *5a (prompt 0 edited, later turns kept)*: CRIMSON -> TURQUOISE; the model named TURQUOISE and Turn 3's 4242.
+  - *5b (step 1 final reply with thinking edited, later turns kept)*: otter -> falcon; the model named falcon and Turn 3's 4242.
+  - *5c (step 3 progress reply with thinking and ~read_file~ call edited, later turns kept)*: replaced progress text with a ZEBRA marker; the model named ZEBRA and Turn 3's 4242.
+  - *5d (step 6 prompt with attached PNG edited)*: 4242 -> 9999; the model answered 9999.
+- Because no scratch run produced ~signature~ (field 4), ~thinking_signature~ (field 14), or ~steps~ (field 21) on a ~PLANNER_RESPONSE~, ama refuses to edit a reply that carries any of those fields rather than risking a rejected signature on direct Google or Claude models.
