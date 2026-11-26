@@ -1,0 +1,92 @@
+#+TITLE: Antigravity (agy) shortcomings for ama
+#+DATE: [2026-11-26 Thu]
+
+Things that Antigravity CLI 1.5.17 (~agy acp~ and top-level ~agy~) does not offer a client such as ama, what each gap means for ama, where it was seen, and how to check whether a newer ~agy~ release fixes it.
+
+Rewind and fork are tracked separately and will be added here once researched.
+
+Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= passed with ~--gemini-dir~ and its own ~--app-data-dir~ so it never touches Robert's =~/.gemini= or running agents.
+
+* 1. Choice questions (~ask_question~): chat fallback without ~elicitation.form~, and no steer while waiting
+
+- *What agy 1.5.17 does:*
+  - Without ~clientCapabilities.elicitation: { form: {} }~ in ~initialize~ (for example an ~agy~ started by an older runner logic before a live reload), agy sends no ACP request for ~ask_question~: it emits a ~tool_call_update~ with ~status: "pending"~, writes numbered options as plain text, ends the turn with ~stopReason: "end_turn"~, and takes the next ~session/prompt~ as the answer — duplicating that entire prompt string into ~A1~, ~A2~, … when there are several questions.
+  - When ~initialize~ advertises ~clientCapabilities.elicitation: { form: {} }~, agy 1.5.17 sends a structured ~elicitation/create~ request (~q1~, ~q1_other~, …) and keeps the turn open. However, sending another ~session/prompt~ (steer) while ~elicitation/create~ waits fails with JSON-RPC ~-32603~ ("the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again"), and there is no "Chat about this" outcome that drops the question and lets the user talk without sending ~User Skipped~.
+- *What it means for ama:*
+  - ~src/runner/antigravity.ts~ advertises ~clientCapabilities.elicitation: { form: {} }~ and handles ~elicitation/create~ directly for new sessions, while keeping a chat-fallback path (~endsWithPrompt: true~) for processes started before that capability.
+  - Answering in the question form works for single-select, multi-select, and write-in ("Other"), and ~interrupt~ cancels cleanly. Steering while a question waits is rejected by agy until the question is answered or cancelled.
+- *Evidence:* =docs/antigravity/E6.org= (=E6/choice.jsonl=), =docs/antigravity/E7-questions.org= (=E7-questions/form.jsonl=, =E7-questions/chat.jsonl=, =E7-questions/form-steer.jsonl=).
+- *How to check again:*
+  - Watch ~agy changelog~ for ~ask_question~ or ACP elicitation changes (e.g., steering while a question waits, or native chat-about-this).
+  - Re-run the =form-steer= scratch probe: send ~session/prompt~ while an ~elicitation/create~ is open and check whether agy still answers ~-32603~. Once no older ~agy~ processes without ~elicitation.form~ remain, the chat-fallback path can also be rechecked or dropped.
+
+* 2. No plan approval request over ACP
+
+- *What agy 1.5.17 does:* Setting ~mode: "plan"~ via ~session/set_config_option~ works and prefixes prompts with ~/plan ~, but writing a plan artifact (~write_file~ with ~ArtifactMetadata: {RequestFeedback: true, UserFacing: true}~) runs directly without sending any ACP request — even without ~--dangerously-skip-permissions~ and even with ~clientCapabilities.elicitation: { form: {} }~. The turn ends with ~stopReason: "end_turn"~ and plain text asking the user to approve the plan.
+- *What it means for ama:* Plan approval cannot show in ama's question form (F42 is ~no~ for Antigravity). Robert reads the plan in the conversation and replies in the prompt box.
+- *Evidence:* =docs/antigravity/E6.org= (=E6/plan.jsonl=), =docs/antigravity/E7-questions.org= (=E7-questions/form-plan.jsonl=).
+- *How to check again:*
+  - Watch ~agy changelog~ for ACP plan approval or ~ArtifactMetadata~ / ~RequestFeedback~ over ACP.
+  - Scratch run: open ~agy acp~ (without ~--dangerously-skip-permissions~, with ~clientCapabilities.elicitation: { form: {} }~), set ~mode: "plan"~, ask for a 2-line plan artifact, and check whether agy sends a JSON-RPC request (~session/request_permission~, ~elicitation/create~, or a new method) before ending the turn.
+
+* 3. MCP elicitation forms cancelled by agy itself
+
+- *What agy 1.5.17 does:* agy's MCP client advertises ~capabilities.elicitation: { form: {}, url: {} }~ to MCP servers. When an MCP tool sends ~elicitation/create~ back to agy, agy forwards nothing to the ACP client and replies ~{"action":"cancel"}~ to the MCP server within 1 ms — even when the ACP client advertises ~clientCapabilities.elicitation: { form: {} }~.
+- *What it means for ama:* MCP forms cannot show in ama's question form for Antigravity, and any MCP tool that relies on elicitation gets cancelled immediately.
+- *Evidence:* =docs/antigravity/E6.org= (=E6/mcp-form.jsonl=, =E6/mcp-server.log=), =docs/antigravity/E7-questions.org= (=E7-questions/form-mcp.jsonl=).
+- *How to check again:*
+  - Watch ~agy changelog~ for MCP elicitation forwarding in ~agy acp~.
+  - Scratch run: start ~agy acp~ with ~clientCapabilities.elicitation: { form: {} }~ and a tiny stdio MCP server (as in E6/E7) whose tool sends ~elicitation/create~. Check whether the ACP client receives ~elicitation/create~ instead of the MCP server receiving ~{"action":"cancel"}~.
+
+* 4. ~/btw~ runs as a normal prompt that steers (no side questions)
+
+- *What agy 1.5.17 does:* ~available_commands_update~ lists no ~btw~ command, and ~initialize~ advertises no side-question capability. Sending ~/btw <question>~ over ~session/prompt~ runs as an ordinary prompt: it appends ~USER_INPUT~ and ~PLANNER_RESPONSE~ steps to =transcript_full.jsonl=, and during a running turn it acts as a normal steer (immediately answering the earlier ~session/prompt~ with ~end_turn~).
+- *What it means for ama:* Side questions (~side~ in =src/runner/antigravity.ts=) stay refused because ~/btw~ mutates the transcript and interrupts/steers running turns.
+- *Evidence:* =docs/antigravity/E6.org= (=E6/btw.jsonl=).
+- *How to check again:*
+  - Watch ~agy changelog~ for ACP side questions or ~/btw~ support in ~agy acp~.
+  - Check ~initialize~'s ~agentCapabilities~ / ~_meta.antigravity~ and ~available_commands_update~ in a scratch run, or check binary strings (~strings $(readlink -f $(which agy)) | grep -E 'acp.*btw|side_question'~).
+  - If a side-question RPC or ~/btw~ channel appears, verify in a scratch run that it neither writes to =transcript_full.jsonl= nor answers a running ~session/prompt~ early.
+
+* 5. No message IDs in reply chunks (no streamed reply)
+
+- *What agy 1.5.17 does:* ~agent_message_chunk~ (and ~agent_thought_chunk~) updates carry only ~content: { type: "text", text }~ with no message or step ID, and =transcript_full.jsonl= records steps by ~step_index~ with no matching wire ID.
+- *What it means for ama:* ama's streamed reply deduplicates live chunks against transcript entries by message ID (=BRIEF.org=, "The streamed reply"), so =src/runner/antigravity.ts= emits no ~text~ events and the conversation page shows replies only once =transcript_full.jsonl= has them.
+- *Evidence:* =docs/antigravity/E1.org= (=E1/wire1.jsonl=).
+- *How to check again:*
+  - Inspect ~agent_message_chunk~ lines in any scratch ~agy acp~ wire log (or check ~AgentMessageChunkSessionUpdate~ fields in the binary) for a message/step ID that matches a field written into =transcript_full.jsonl=.
+
+* 6. Commands and skills announced only inside an ACP session
+
+- *What agy 1.5.17 does:* ~agy models~ lists available models without opening a session, but there is no standalone CLI subcommand or ACP handshake field that lists slash commands and skills without opening a session. Commands arrive only in ~available_commands_update~ after ~session/new~ (or ~session/resume~).
+- *What it means for ama:* =src/server/programs.ts= returns an empty command list from ~askAntigravity~; the dashboard instead asks the running agent's runner for the last ~available_commands_update~ kept in memory (which is empty after a runner logic reload until agy sends another update).
+- *Evidence:* =docs/antigravity/E1.org=, =src/server/programs.ts=, =src/runner/antigravity.ts=.
+- *How to check again:*
+  - Run ~agy --help~ and ~agy acp --help~ to check for a ~commands~ / ~skills~ subcommand or flag, or inspect ~initialize~'s result in a scratch run to see whether commands are listed before ~session/new~.
+
+* 7. No presence lock for ACP sessions
+
+- *What agy 1.5.17 does:* Terminal ~agy~ holds per-conversation lock files in =<data folder>/presence/=, but ~agy acp~ holds none. When a second ~agy~ process starts on the same data folder while an ACP turn is running, it logs ="Resuming 1 conversation(s) interrupted by server restart"=, cancels the running step, posts a server-restart notice, and runs the first conversation concurrently alongside the first process (duplicating step indexes and commands). Even ~agy models~ logs that resume at startup.
+- *What it means for ama:* Every Antigravity agent must run with its own data folder (~--app-data-dir ama/<agent ID>~), which costs 1.5–4.5 MB per agent and keeps conversations out of agy's default =antigravity-cli= folder (compounding shortcoming 8).
+- *Evidence:* =docs/antigravity/E4.org= (=E4/transcript-A-taken-over.jsonl=, =E4/wire-own-folder.jsonl=).
+- *How to check again:*
+  - Watch ~agy changelog~ for ACP presence locks or concurrent ~agy acp~ sessions on one data folder.
+  - Scratch run (as in E4): run a ~sleep 20~ turn in process A on a scratch data folder, check whether =<data folder>/presence/= gets a lock file, and start process B on the same data folder 6 s later. Verify B does not log ="Resuming ... interrupted by server restart"= and A's transcript has no restart notice or duplicate step indexes.
+
+* 8. Top-level ~agy~ takes no data folder or Gemini folder
+
+- *What agy 1.5.17 does:* ~--app-data-dir~ and ~--gemini-dir~ exist only on ~agy acp~, not on top-level ~agy~. Top-level ~agy~ also ignores ~ANTIGRAVITY_APP_DATA_DIR~: running ~ANTIGRAVITY_APP_DATA_DIR=ama/x agy --conversation <ID>~ looks only in the default =antigravity-cli= folder and fails with ='conversation "<ID>" not found'=.
+- *What it means for ama:* Because each agent lives in =<Gemini folder>/ama/<agent ID>= (shortcoming 7), a terminal cannot resume an ama Antigravity agent. Closed agents in their own data folders have no resume command (=src/server/closed.ts=), and terminal hand-off (and ~agy models~ reading a non-default Gemini folder) is unavailable.
+- *Evidence:* =docs/antigravity/E4.org=, ~agy --help~ vs ~agy acp --help~.
+- *How to check again:*
+  - Run ~agy --help~ and look for ~--app-data-dir~ and ~--gemini-dir~ (or an environment variable in ~agy changelog~).
+  - Scratch run: create a conversation with ~agy acp --gemini-dir /tmp/... --app-data-dir ama/test~, then try to resume it with top-level ~agy --conversation <ID>~ using the new flag or env var.
+
+* 9. 60 s HTTP response-header timeout through a model gateway
+
+- *What agy 1.5.17 does:* agy's HTTP transport sets a 60 s ~ResponseHeaderTimeout~ on requests through ~AGY_LLM_GATEWAY_URL~. Large prompts (roughly 200k+ tokens, where the upstream model or gateway takes longer than 60 s before sending response headers) fail with ~net/http: timeout awaiting response headers~ — and because failed model calls appear only as ~⚠ request failed ...~ in ~agent_message_chunk~ (E2), the turn fails without writing an error step to =transcript_full.jsonl=.
+- *What it means for ama:* Long Antigravity conversations routed through CLIProxyAPI (~AGY_LLM_GATEWAY_URL~) can time out before the first token arrives; ama can only surface the chunk as a runner note and cannot raise the timeout from outside ~agy~.
+- *Evidence:* Observed on long gateway sessions (~200k+ tokens) in the E4/gateway context; =docs/antigravity/E2.org= (gateway error handling); binary strings ~ResponseHeaderTimeout~ and ~net/http: timeout awaiting response headers~.
+- *How to check again:*
+  - Watch ~agy changelog~ for gateway timeout / ~ResponseHeaderTimeout~ changes or an env var to configure it (check ~strings $(readlink -f $(which agy)) | grep AGY_LLM_GATEWAY~ for new timeout env vars).
+  - Scratch run: point ~AGY_LLM_GATEWAY_URL~ at a tiny local HTTP server that sleeps 65 s before writing HTTP 200 headers, send one prompt to ~agy acp~, and check whether agy still aborts at 60 s with ~timeout awaiting response headers~.

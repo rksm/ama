@@ -17,9 +17,9 @@ The harnesses that run are those that `flake.lock` pins, through the input `llm-
 | Codex       | `codex`  | 0.169.1, `codex app-server`, 0.170.0 for the streamed reply, and 0.171.0 for the harness switch | 2026-11-25 |
 | Pi          | `pi`     | 1.5.2, `pi --mode rpc`, also for the streamed reply, and 1.6.0 for choice questions and the harness switch | 2026-11-25 |
 | Grok        | `grok`   | 1.0, transcripts of closed agents from before the move from Herdr only | 2026-11-03 |
-| Antigravity | `antigravity` | 1.5.16, `agy acp` (ACP v1), and its `transcript_full.jsonl`; 1.5.17 through CLIProxyAPI's model gateway for the models, a turn, a permission, and errors | 2026-11-26 |
+| Antigravity | `antigravity` | 1.5.16, `agy acp` (ACP v1), and its `transcript_full.jsonl`; 1.5.17 through CLIProxyAPI's model gateway for the models, a turn, a permission, choice questions (`elicitation/create` and chat fallback), and errors | 2026-11-26 |
 
-`just live-harnesses` does not run Antigravity yet. Its rows ran once by hand: the protocol in a scratch run (`docs/antigravity/E1.org`), and the adapter as a systemd user unit through `ama agent` on a test session, with a start, a turn, a permission across a reload of the runner's logic, a stop during a permission, a close, and a resume.
+`just live-harnesses` does not run Antigravity yet. Its rows ran once by hand: the protocol in scratch runs (`docs/antigravity/E1.org` to `E7-questions.org`), and the adapter as a systemd user unit through `ama agent` on a test session, with a start, a turn, a permission across a reload of the runner's logic, a stop during a permission, a close, and a resume. When updating `agy`, recheck `docs/antigravity/SHORTCOMINGS.org`, which lists each gap in agy 1.5.17's ACP and CLI behavior, its workaround in ama, and how to test whether a newer release fixed it.
 
 Each adapter ran each of its rows once with a real harness, as a systemd user unit, through `ama agent` (S2.6, S4.5, S5.4). The live pass of S7.4 then ran the features through the dashboard's pages, the HTTP API, and the CLI. `docs/runtime/live-pass.org` holds its results.
 
