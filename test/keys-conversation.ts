@@ -1524,7 +1524,7 @@ test("C-c f, as F, with an open side chat forks with its questions as the first 
   await session.ama(["agent", "close", fork]);
 }, 45_000);
 
-test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
+test("C-M-s stages the prompt, C-M-S takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
   const staged = () =>
@@ -1551,12 +1551,12 @@ test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the 
   await type("second");
   await press("C-M-s");
   expect(await staged()).toBe("2 staged");
-  // With text in the box, C-M-p swaps it with the newest staged prompt.
+  // With text in the box, C-M-S swaps it with the newest staged prompt.
   await type("third");
-  await press("C-M-p");
+  await press("C-M-S");
   expect(await prompt()).toBe("second");
   expect(await staged()).toBe("2 staged");
-  await press("C-M-p");
+  await press("C-M-S");
   expect(await prompt()).toBe("third");
   // The stack outlives a reload, which selects the draft.
   await reload();
@@ -1573,7 +1573,7 @@ test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the 
   expect(await staged()).toBe("");
   // The send of "second" kept the image that a staged prompt names.
   await waitFor(async () => (await thumbnails()) === 1, "the image back");
-  await press("C-M-p");
+  await press("C-M-S");
   expect(await prompt()).toBe("[Image #1] first");
 });
 

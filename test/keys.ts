@@ -2352,7 +2352,7 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await press("ESC");
 });
 
-test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, and keys, moves, undo, and RET act at each until C-g", async () => {
+test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, C-v and M-v go round them, and keys, moves, undo, C-y, and RET act at each until C-g", async () => {
   const setting = () =>
     js<unknown>(
       `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").emacsSelection`,
@@ -2410,6 +2410,14 @@ test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, and keys,
     await press("C->");
     expect(await text("#echo")).toBe("No more matches found");
     expect(await drawn()).toBe(2);
+    // C-v and M-v move the real cursor round the cursors.
+    await press("C-v");
+    expect(await selection()).toEqual([0, 3, "forward"]);
+    await press("M-v");
+    expect(await selection()).toEqual([16, 19, "forward"]);
+    await press("C-v");
+    await press("C-v");
+    expect(await selection()).toEqual([8, 11, "forward"]);
     await type("bar");
     expect(await value()).toBe("bar one\nbar two\nbar three");
     await press("C-g");
@@ -2433,11 +2441,20 @@ test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, and keys,
     expect(await drawn()).toBe(2);
     await type("-");
     expect(await value()).toBe("b-ar one\nb-ar two\nb-ar three");
+    // C-y inserts the kill at each cursor.
+    await js(`navigator.clipboard.writeText("Y")`);
+    await press("C-y");
+    await waitFor(
+      async () => (await value()) === "b-Yar one\nb-Yar two\nb-Yar three",
+      "the yank at each cursor",
+    );
     // RET starts a new line at each cursor and sends nothing.
     await press("RET");
-    expect(await value()).toBe("b-\nar one\nb-\nar two\nb-\nar three");
+    expect(await value()).toBe("b-Y\nar one\nb-Y\nar two\nb-Y\nar three");
     await press("ESC");
     expect(await drawn()).toBe(0);
+    // Without other cursors, C-v keeps the browser's paste.
+    expect(await prevented("C-v")).toBe(false);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }

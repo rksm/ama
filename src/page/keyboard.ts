@@ -1494,8 +1494,10 @@ function insertKill(field: TextField, text: string, images: File[]): boolean {
   const data = new DataTransfer();
   data.setData("text/plain", text);
   for (const image of images) data.items.add(image);
+  // It bubbles as a real paste does, so that it goes in at each cursor.
   const event = new ClipboardEvent("paste", {
     clipboardData: data,
+    bubbles: true,
     cancelable: true,
   });
   if (!field.dispatchEvent(event)) return false;
@@ -2565,6 +2567,19 @@ const markAndCycle = (step: 1 | -1) =>
     return typeof marked === "string" ? marked : cycle(marked, step);
   });
 
+/**
+ * mc/cycle-forward and mc/cycle-backward, round from the last cursor to the
+ * first and back. Without other cursors, the key keeps its browser meaning,
+ * as C-v's paste.
+ */
+const cycleCursors = (step: 1 | -1) =>
+  onCursor(({ field }) => {
+    const cursors = cursorsOf(field);
+    if (!cursors) return PASS;
+    const carets = { real: caretOf(field), fakes: cursors.fakes };
+    setCarets(cursors.field, cycle(carets, step, true));
+  });
+
 const cursorCommands: Record<
   Commands<[typeof MULTIPLE_CURSORS]>,
   () => unknown
@@ -2578,6 +2593,8 @@ const cursorCommands: Record<
   "mc/mark-next-like-this": markAndCycle(1),
   "mc/mark-previous-like-this": markAndCycle(-1),
   "mc/edit-lines": onCarets(editLines),
+  "mc/cycle-forward": cycleCursors(1),
+  "mc/cycle-backward": cycleCursors(-1),
 };
 
 /** OverType's copy of the field's text, where the layers draw. */

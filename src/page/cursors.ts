@@ -154,14 +154,20 @@ export function markLikeThis(
 /**
  * mc/cycle-forward and mc/cycle-backward: the real cursor goes to the next
  * cursor after it, or the one before, and leaves a cursor where it was. At
- * the last or the first cursor, it stays, as with Robert's
- * mc/cycle-looping-behaviour stop.
+ * the last or the first cursor, it goes round to the first or the last with
+ * `wrap`, and else stays, as with Robert's mc/cycle-looping-behaviour stop.
  */
-export function cycle({ real, fakes }: Carets, step: 1 | -1): Carets {
+export function cycle(
+  { real, fakes }: Carets,
+  step: 1 | -1,
+  wrap = false,
+): Carets {
   const next =
     step === 1
-      ? fakes.find((c) => c.point > real.point)
-      : fakes.findLast((c) => c.point < real.point);
+      ? (fakes.find((c) => c.point > real.point) ??
+        (wrap ? fakes[0] : undefined))
+      : (fakes.findLast((c) => c.point < real.point) ??
+        (wrap ? fakes.at(-1) : undefined));
   if (!next) return { real, fakes };
   return merge({
     real: next,

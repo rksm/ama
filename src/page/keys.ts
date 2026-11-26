@@ -764,6 +764,16 @@ export const MULTIPLE_CURSORS = {
       label: "Add a cursor to each line of the region",
       keys: ["C-x R"],
     },
+    {
+      name: "mc/cycle-forward",
+      label: "Move to the next cursor, after the last to the first",
+      keys: ["C-v"],
+    },
+    {
+      name: "mc/cycle-backward",
+      label: "Move to the previous cursor, before the first to the last",
+      keys: ["M-v"],
+    },
   ],
 } as const satisfies Section;
 

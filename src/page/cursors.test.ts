@@ -67,9 +67,13 @@ describe("multiple cursors", () => {
     ).toEqual({ real: 1, fakes: [4] });
   });
 
-  test("cycle stops at the last cursor", () => {
-    const carets = { real: at(5), fakes: [at(1)] };
+  test("cycle stops at the last cursor, or with wrap goes round", () => {
+    const carets = { real: at(5), fakes: [at(1), at(3)] };
     expect(cycle(carets, 1)).toEqual(carets);
+    expect(points(cycle(carets, 1, true))).toEqual({ real: 1, fakes: [3, 5] });
+    expect(
+      points(cycle({ real: at(1), fakes: [at(3), at(5)] }, -1, true)),
+    ).toEqual({ real: 5, fakes: [1, 3] });
   });
 
   test("edit-lines puts a cursor on each line from the mark to the point's line", () => {

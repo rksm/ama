@@ -506,6 +506,8 @@ keys:
     mc/mark-next-like-this: [C->]
     mc/mark-previous-like-this: [C-<]
     mc/edit-lines: [C-x R]
+    mc/cycle-forward: [C-v]
+    mc/cycle-backward: [M-v]
     beginning-of-line: [C-a]
     end-of-line: [C-e]
     next-line: [C-n]
