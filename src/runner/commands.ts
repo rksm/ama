@@ -162,7 +162,8 @@ export const USAGE = `Usage:
       Prints the final replies of the newest turn, or of the newest N turns,
       from the transcript, and the requests that the agent waits on. A turn
       without a final reply, such as one that runs, shows its progress notes,
-      and a turn without any reply the runner's notes since its prompt.
+      and a turn without any reply its newest error line and the runner's
+      notes since its prompt.
   ama agent watch [--once]
       Prints a snapshot of the open agents and the workspaces as a JSON
       line, and then a line for each change, until stdin closes. With

@@ -154,6 +154,52 @@ test("a turn without any reply shows the runner's notes since its prompt", async
   rmSync(folder, { recursive: true });
 });
 
+test("a turn without any reply shows its newest error line, as after agy's last retry", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ama-replies-"));
+  const id = "48484848-4848-4848-8848-484848484848";
+  const logs = join(folder, "brain", id, ".system_generated", "logs");
+  mkdirSync(logs, { recursive: true });
+  const step = (index: number, fields: object) =>
+    JSON.stringify({
+      step_index: index,
+      status: "DONE",
+      created_at: "2026-11-26T14:20:00Z",
+      ...fields,
+    });
+  const failed = (index: number, attempt: number) =>
+    step(index, {
+      source: "SYSTEM",
+      type: "ERROR_MESSAGE",
+      error: `API error (attempt ${attempt}): request failed: timeout`,
+    });
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[
+      step(0, {
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nWrite the report.\n</USER_REQUEST>",
+      }),
+      failed(1, 1),
+      failed(2, 2),
+    ].join("\n")}\n`,
+  );
+  const record = {
+    conversation: {
+      source: "ama:antigravity",
+      agent: "antigravity",
+      kind: "id",
+      value: id,
+      configDir: folder,
+    },
+    notes: [],
+  } as unknown as AgentRecord;
+  expect(await newestReplies(record, 1)).toBe(
+    "Error: API error (attempt 2): request failed: timeout",
+  );
+  rmSync(folder, { recursive: true });
+});
+
 test("an agent without a transcript has no replies", async () => {
   const missing = {
     conversation: { ...record.conversation, value: "/nowhere/x.jsonl" },

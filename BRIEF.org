@@ -974,7 +974,7 @@ A start from a history starts a new conversation. When the profile's arguments n
 | ~ama agent prompt~, ~stop~, ~answer~, ~close~ | Short forms of ~call~ for people and skills. |
 | ~ama agent side <id>~ | Asks a side question, from its arguments or stdin, and prints the answer. ~--history FILE~ passes the earlier questions and answers as JSON. |
 | ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue and no task in the background, for a second, waits on a request, or closes. |
-| ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. A turn without any reply shows the record's notes since its prompt. |
+| ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. A turn without any reply shows its newest error line and the record's notes since its prompt. |
 | ~ama agent log <id>~ | Prints the end of the runner's log. |
 | ~ama agent artifact <id> <artifact>~ | Prints the page of an artifact that the agent showed with ~ama show~ ([[*Artifacts]]). |
 | ~ama agent resume <id>~ | Starts a runner for a closed agent. It kills an old unit of that name that still stops its leftover processes. |

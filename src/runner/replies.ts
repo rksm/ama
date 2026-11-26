@@ -14,9 +14,10 @@ import type { AgentRecord, AgentRequest } from "./record.ts";
  * starts with a prompt that the agent did not take in during a running turn.
  * Progress notes, such as Claude's text before a tool call, show only for a
  * turn without a final reply, such as one that still runs. A turn without
- * any reply shows the record's notes since its prompt instead, such as the
- * error of a model call that Antigravity writes into no transcript. Null
- * while the agent has no transcript that the readers know.
+ * any reply shows its newest error line instead, such as a model call that
+ * failed after its retries, and the record's notes since its prompt, such
+ * as the error of a model call that Antigravity writes into no transcript.
+ * Null while the agent has no transcript that the readers know.
  * lessismore: reads the transcript's last 8 MB, as the summaries do, so a
  * turn that started before them shows only the replies within them, as in
  * a transcript full of screenshots, or turns that background tasks started.
@@ -35,29 +36,39 @@ export async function newestReplies(
   );
   // The first entry holds the replies of a turn that started before the
   // window, and counts only when it holds one.
-  const replies: { final: string[]; notes: string[] }[] = [
-    { final: [], notes: [] },
-  ];
+  const replies: { final: string[]; notes: string[]; error: string | null }[] =
+    [{ final: [], notes: [], error: null }];
   /** When the newest turn's prompt came, in ms. */
   let promptAt = Number.NaN;
   for (const item of kept) {
     if (item.kind === "prompt" && !item.absorbed) {
-      replies.push({ final: [], notes: [] });
+      replies.push({ final: [], notes: [], error: null });
       promptAt = Date.parse(item.time ?? "");
     }
     if (item.kind === "reply") {
       replies.at(-1)?.[item.final ? "final" : "notes"].push(item.text);
     }
+    // The parsers' dividers of a failed model call, such as Claude's "API
+    // error" and Antigravity's "Error". A retry repeats it, so the newest one
+    // counts.
+    const turn = replies.at(-1);
+    if (item.kind === "divider" && /error/i.test(item.label) && turn) {
+      turn.error = `${item.label}: ${item.text}`.trim();
+    }
   }
+  const quiet = (r: (typeof replies)[number] | undefined) =>
+    r?.final.length === 0 && r.notes.length === 0;
   const newest = replies.at(-1);
-  if (newest?.final.length === 0 && newest.notes.length === 0) {
+  if (newest && quiet(newest)) {
+    if (newest.error) newest.notes.push(newest.error);
     for (const note of record.notes ?? []) {
       if (note.at >= promptAt) newest.notes.push(`Note: ${note.text}`);
     }
   }
-  if (replies[0]?.final.length === 0 && replies[0].notes.length === 0) {
-    replies.shift();
+  for (const turn of replies.slice(0, -1)) {
+    if (quiet(turn) && turn.error) turn.notes.push(turn.error);
   }
+  if (quiet(replies[0])) replies.shift();
   return replies
     .slice(-turns)
     .map(({ final, notes }) => (final.length > 0 ? final : notes).join("\n\n"))

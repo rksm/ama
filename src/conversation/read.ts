@@ -992,7 +992,9 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
     const parsed = await reader(at, row.slice(colon + 1), 0);
     items.push(
       ...parsed.items
-        .filter((i) => ["prompt", "reply", "usage", "rewind"].includes(i.kind))
+        .filter((i) =>
+          ["prompt", "reply", "usage", "rewind", "divider"].includes(i.kind),
+        )
         .map((i) => ({ ...i, at })),
     );
   }
