@@ -23,6 +23,7 @@ import type {
   AdapterOptions,
   HarnessCommand,
   HarnessRequest,
+  HarnessSession,
   Prompt,
   Settings,
 } from "./adapter.ts";
@@ -799,6 +800,25 @@ export async function startAntigravity(
     side: async () => {
       throw new Error("Antigravity has no side questions yet");
     },
+    sessions: async () => {
+      await rewinding.catch(() => {});
+      const all: HarnessSession[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page++) {
+        const result = await live.call(
+          "session/list",
+          cursor ? { cursor } : {},
+        );
+        all.push(...parseAcpSessions(result.sessions));
+        const next =
+          typeof result.nextCursor === "string" && result.nextCursor
+            ? result.nextCursor
+            : undefined;
+        if (!next || next === cursor) break;
+        cursor = next;
+      }
+      return all;
+    },
     stop: async () => {
       // A stop during a rewind waits for the new process so it stops that too.
       await rewinding.catch(() => {});
@@ -810,6 +830,31 @@ export async function startAntigravity(
 /** Whether a tool call's status says that it ended. An update may name none. */
 function isDone(status: unknown): boolean {
   return status === "completed" || status === "failed";
+}
+
+/** Parses the `sessions` array returned by ACP `session/list` (docs/antigravity/E11.org). */
+function parseAcpSessions(list: unknown): HarnessSession[] {
+  if (!Array.isArray(list)) return [];
+  const sessions: HarnessSession[] = [];
+  for (const entry of list) {
+    if (
+      !isObject(entry) ||
+      typeof entry.sessionId !== "string" ||
+      !entry.sessionId
+    ) {
+      continue;
+    }
+    const parsed =
+      typeof entry.updatedAt === "string" ? Date.parse(entry.updatedAt) : NaN;
+    sessions.push({
+      id: entry.sessionId,
+      cwd: typeof entry.cwd === "string" && entry.cwd ? entry.cwd : null,
+      title:
+        typeof entry.title === "string" && entry.title ? entry.title : null,
+      updatedAt: Number.isFinite(parsed) ? parsed : 0,
+    });
+  }
+  return sessions;
 }
 
 /** One ask_question field in agy's ACP elicitation/create schema. */

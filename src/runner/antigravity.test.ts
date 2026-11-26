@@ -1038,3 +1038,102 @@ exec ${process.execPath} ${REPLAY} "$@"
   // Both replacement and recovery timed out, so exit was emitted cleanly.
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(1);
 });
+
+test("sessions calls ACP session/list and parses its sessions, including pagination", async () => {
+  const agy = await start(fixture("list-sessions"), {
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await agy.next("activity");
+  expect(await agy.adapter.sessions?.()).toEqual([
+    {
+      id: "ba3ccda2-87a8-4519-b1a1-0ee9dfd1b5b4",
+      cwd: "/tmp/ama-agy-e11/projA",
+      title: "Remembering the Word Cedar",
+      updatedAt: Date.parse("2026-11-26T18:49:29Z"),
+    },
+    {
+      id: "6555fe0e-6cfb-471b-80c9-fbf8e8c05b29",
+      cwd: "/tmp/ama-agy-e11/projA",
+      title: "Remember the word CEDAR. Reply with OK only.",
+      updatedAt: Date.parse("2026-11-26T18:49:28Z"),
+    },
+    {
+      id: "888afd90-5dc8-43d7-bf37-d2549ef4802d",
+      cwd: "/tmp/ama-agy-e11/projB",
+      title: "Remembering The Word Maple",
+      updatedAt: Date.parse("2026-11-26T18:49:21Z"),
+    },
+  ]);
+  await agy.adapter.stop();
+
+  // Follows nextCursor when a server paginates session/list, and drops malformed entries.
+  const baseLines = (await readFile(fixture("list-sessions"), "utf8"))
+    .trim()
+    .split("\n");
+  const paged = join(root, "paged-sessions.jsonl");
+  await writeFile(
+    paged,
+    [
+      ...baseLines.slice(0, 6),
+      JSON.stringify({
+        dir: "in",
+        msg: { jsonrpc: "2.0", id: "p-1", method: "session/list", params: {} },
+      }),
+      JSON.stringify({
+        dir: "out",
+        msg: {
+          jsonrpc: "2.0",
+          id: "p-1",
+          result: {
+            sessions: [
+              {
+                sessionId: "s-1",
+                cwd: "/proj",
+                title: "First",
+                updatedAt: "2026-11-26T18:00:00Z",
+              },
+              { sessionId: "" },
+            ],
+            nextCursor: "c2",
+          },
+        },
+      }),
+      JSON.stringify({
+        dir: "in",
+        msg: {
+          jsonrpc: "2.0",
+          id: "p-2",
+          method: "session/list",
+          params: { cursor: "c2" },
+        },
+      }),
+      JSON.stringify({
+        dir: "out",
+        msg: {
+          jsonrpc: "2.0",
+          id: "p-2",
+          result: {
+            sessions: [{ sessionId: "s-2", title: "", updatedAt: "bad" }],
+          },
+        },
+      }),
+      ...baseLines.slice(8),
+    ].join("\n"),
+  );
+  const agy2 = await start(paged, {
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await agy2.next("activity");
+  expect(await agy2.adapter.sessions?.()).toEqual([
+    {
+      id: "s-1",
+      cwd: "/proj",
+      title: "First",
+      updatedAt: Date.parse("2026-11-26T18:00:00Z"),
+    },
+    { id: "s-2", cwd: null, title: null, updatedAt: 0 },
+  ]);
+  await agy2.adapter.stop();
+});

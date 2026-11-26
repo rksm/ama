@@ -130,6 +130,12 @@ type Reply = {
   error?: string;
   record?: AgentRecord;
   commands?: { name: string; description: string }[];
+  sessions?: {
+    id: string;
+    cwd: string | null;
+    title: string | null;
+    updatedAt: number;
+  }[];
   prompt?: QueuedPrompt;
   queued?: { id: string; rev: number };
   prompts?: QueuedPrompt[];
@@ -146,7 +152,9 @@ function call(
   request: { type: string } & Record<string, unknown>,
 ): Promise<Reply> {
   const line =
-    request.type === "get" || request.type === "commands"
+    request.type === "get" ||
+    request.type === "commands" ||
+    request.type === "sessions"
       ? request
       : { id: crypto.randomUUID(), at: Date.now(), ...request };
   return new Promise((resolve, reject) => {
@@ -2083,5 +2091,124 @@ test("commands answers the harness's newest session commands from memory, and cl
   expect(await call(agent, { type: "commands" })).toEqual({
     ok: true,
     commands: [],
+  });
+});
+
+test("sessions asks an Antigravity adapter for session/list, also after a logic reload, and refuses harnesses without it", async () => {
+  const replay = new URL("replay-harness.ts", import.meta.url).pathname;
+  const baseLines = (
+    await readFile(
+      new URL("fixtures/antigravity/list-sessions.jsonl", import.meta.url)
+        .pathname,
+      "utf8",
+    )
+  )
+    .trim()
+    .split("\n");
+  // Two session/list calls (before and after a logic reload) plus close.
+  const recording = join(root, "list-sessions-twice.jsonl");
+  await writeFile(
+    recording,
+    [
+      ...baseLines.slice(0, 8),
+      JSON.stringify({
+        dir: "in",
+        msg: { jsonrpc: "2.0", id: "t-4b", method: "session/list", params: {} },
+      }),
+      JSON.stringify({
+        dir: "out",
+        msg: {
+          jsonrpc: "2.0",
+          id: "t-4b",
+          result: {
+            sessions: [
+              {
+                sessionId: "6555fe0e-6cfb-471b-80c9-fbf8e8c05b29",
+                cwd: "/tmp/ama-agy-e11/projA",
+                title: "After reload",
+                updatedAt: "2026-11-26T18:50:00Z",
+              },
+            ],
+          },
+        },
+      }),
+      ...baseLines.slice(8),
+    ].join("\n"),
+  );
+  const agy = join(root, "agy-sessions");
+  await writeFile(
+    agy,
+    `#!/bin/sh\nshift 2\nif [ "$1" = --app-data-dir ]; then shift 2; fi\nexec ${process.execPath} ${replay} "$@"\n`,
+  );
+  await chmod(agy, 0o755);
+
+  const agent = await newAgent({
+    harness: "antigravity",
+    profile: {
+      name: "antigravity",
+      command: agy,
+      args: [recording, "--gemini-dir", "/g"],
+      env: {},
+    },
+    model: "gemini-3.8-flash",
+    effort: "high",
+    permissionMode: null,
+  });
+  const holder = holderHere();
+  const first = await startRunner(
+    agent.id,
+    agent.session,
+    agent.env,
+    holder.link(),
+  );
+  await until(agent, (r) => r.activity === "idle");
+
+  const got = await call(agent, { type: "sessions" });
+  expect(got).toEqual({
+    ok: true,
+    sessions: [
+      {
+        id: "ba3ccda2-87a8-4519-b1a1-0ee9dfd1b5b4",
+        cwd: "/tmp/ama-agy-e11/projA",
+        title: "Remembering the Word Cedar",
+        updatedAt: Date.parse("2026-11-26T18:49:29Z"),
+      },
+      {
+        id: "6555fe0e-6cfb-471b-80c9-fbf8e8c05b29",
+        cwd: "/tmp/ama-agy-e11/projA",
+        title: "Remember the word CEDAR. Reply with OK only.",
+        updatedAt: Date.parse("2026-11-26T18:49:28Z"),
+      },
+      {
+        id: "888afd90-5dc8-43d7-bf37-d2549ef4802d",
+        cwd: "/tmp/ama-agy-e11/projB",
+        title: "Remembering The Word Maple",
+        updatedAt: Date.parse("2026-11-26T18:49:21Z"),
+      },
+    ],
+  });
+
+  // Still works after a logic reload on the attached agy process.
+  const { runner } = await reload(agent, first, holder);
+  runners.push(runner);
+  expect(await call(agent, { type: "sessions" })).toEqual({
+    ok: true,
+    sessions: [
+      {
+        id: "6555fe0e-6cfb-471b-80c9-fbf8e8c05b29",
+        cwd: "/tmp/ama-agy-e11/projA",
+        title: "After reload",
+        updatedAt: Date.parse("2026-11-26T18:50:00Z"),
+      },
+    ],
+  });
+
+  // A harness without adapter.sessions refuses cleanly.
+  const plain = await newAgent({});
+  await run(plain);
+  await until(plain, (r) => r.activity === "idle");
+  expect(await call(plain, { type: "sessions" })).toMatchObject({
+    ok: false,
+    error: "unsupported",
   });
 });
