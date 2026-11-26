@@ -1,0 +1,67 @@
+#+TITLE: E12: Antigravity streamed replies and transcript write timing
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.17 (~agy --version~) through Robert's gateway wrapper on storm's PATH, model ~gemini-3.8-flash-high~, with ~--dangerously-skip-permissions~.
+- Isolated scratch copy of =~/.gemini= under =/tmp/ama-agy-e12/gemini= (Robert's =settings.json= without hooks, =config/config.json=, and an empty =mcp_config.json=), passed with ~--gemini-dir~, a separate ~--app-data-dir~ per run (~ama/e12~ and ~ama/e12b~), and a scratch git folder =/tmp/ama-agy-e12/project=.
+- Each driver polled =transcript_full.jsonl= every 10 ms (and before logging every ACP line) to record the exact millisecond each transcript line appeared on disk alongside the ACP wire messages.
+- Two runs, with their logs in =docs/antigravity/E12/=:
+
+| File | Case |
+|------+------|
+| =E12/wire.jsonl=, =E12/timeline.jsonl=, =E12/transcript.jsonl= | Session =ad9e6dff-4838-4fb8-b8a4-00854bd33335= (~ama/e12~): (1) long multi-chunk reply with thinking, (2) progress text + ~write_file~ -> progress text + ~read_file~ -> final reply with an invisible ~SYSTEM_MESSAGE~ between steps 6 and 8, (3) steer during a running ~run_command~, (4) steer mid-reply after 4 chunks (543 chars), (5) ~session/cancel~ mid-reply after 4 chunks (592 chars), (6) prompt after cancel |
+| =E12/wire-bg.jsonl=, =E12/timeline-bg.jsonl=, =E12/transcript-bg.jsonl= | Session =0eac9bdc-4c72-4037-9ee7-15fbc5b25bdb= (~ama/e12b~): background ~run_command~ (~sleep 10 && echo BG_MID~, ~WaitMsBeforeAsync: 500~) completing while the model is mid-turn writing a steered 300-word essay |
+
+* Findings
+
+** 1. ~transcript_full.jsonl~ writes every prior step before the reply streams, and writes ~PLANNER_RESPONSE~ only at the end
+
+Across all 11 non-empty ~PLANNER_RESPONSE~ steps in both runs:
+
+- Prior steps (~USER_INPUT~, tool results, and ~SYSTEM_MESSAGE~) appeared in =transcript_full.jsonl= 2–40 ms after their trigger and 2.3–38.6 s *before* the first ~agent_message_chunk~ of the following reply.
+- While a ~PLANNER_RESPONSE~ step streamed (~agent_thought_chunk~ and ~agent_message_chunk~), nothing was appended to =transcript_full.jsonl= — even when a steer prompt arrived mid-reply (Case 4) or a background command finished mid-turn (=wire-bg.jsonl=):
+  - Case 4 (steer mid-reply): the steer ~session/prompt~ arrived at +75,178 ms after 4 chunks (543 chars) of the essay; the earlier prompt answered ~end_turn~ at +75,180 ms, the essay kept streaming 14 more chunks until +76,789 ms, ~step 15 PLANNER_RESPONSE~ (2,444 chars) and ~usage_update~ landed at +76,899 ms, and only *then* did ~step 16 USER_INPUT~ (the steer) appear at +76,909 ms, followed 3.4 s later by ~step 17~ (~PINEAPPLE~).
+  - Background task finishing mid-turn (=timeline-bg.jsonl=): ~tool_call_update~ (~status: "completed"~) arrived at +15,235 ms while the model was thinking for ~step 5~; agy held ~step 6 SYSTEM_MESSAGE~ until ~step 5 PLANNER_RESPONSE~ finished at +27,132 ms, appending step 5 first (at byte offset 2,797) and step 6 right after it (ending at byte offset 7,415), 3.6 s before ~step 7~ started streaming.
+- Every completed ~PLANNER_RESPONSE~ landed in =transcript_full.jsonl= at the exact byte offset where the file ended when its first ~agent_message_chunk~ arrived:
+
+| Run | Step | File size before first chunk | Actual line byte offset | Match |
+|-----+------+------------------------------+-------------------------+-------|
+| E12 | 1 | 662 | 662 | exact |
+| E12 | 3 | 2910 | 2910 | exact |
+| E12 | 5 | 4044 | 4044 | exact |
+| E12 | 8 (after ~SYSTEM_MESSAGE~ step 7) | 5424 | 5424 | exact |
+| E12 | 13 (after steer during tool) | 7606 | 7606 | exact |
+| E12 | 15 (steered mid-reply) | 8271 | 8271 | exact |
+| E12 | 17 (reply to steer) | 14183 | 14183 | exact |
+| E12 | 21 (after mid-reply cancel) | 15085 | 15085 | exact |
+| E12b | 3 (after background start) | 1931 | 1931 | exact |
+| E12b | 5 (background finished mid-turn) | 2797 | 2797 | exact |
+| E12b | 7 (report background output) | 7415 | 7415 | exact |
+
+** 2. ~usage_update~ marks the end of every ~PLANNER_RESPONSE~ step
+
+- Every completed ~PLANNER_RESPONSE~ — whether it had reply text, thinking only, tool calls, or ended before a steer — emitted one ~usage_update~ right as the step finished (0–3 ms before the line appeared in =transcript_full.jsonl=).
+- Checking all 29 earlier ACP wire logs (=E1=–=E10=) confirmed this across every normal reply group: the only ~agent_message_chunk~ groups not followed by ~usage_update~ were gateway error messages (~\n⚠ request failed ...~, =E2/wire3.jsonl=), chat-mode ~ask_question~ prompts without ~elicitation.form~ (=E6/choice.jsonl=, =E7/chat.jsonl=), and a cancelled turn (Case 5), all of which end the turn immediately.
+- In Case 4 (steer mid-reply) and E12b (background task), two ~PLANNER_RESPONSE~ replies arrived in one turn with no ~tool_call~ between them; ~usage_update~ was the only ACP boundary separating them.
+- Conversely, a background task's ~tool_call_update~ (~status: "completed"~) arrived asynchronously in the middle of a running ~PLANNER_RESPONSE~ (=timeline-bg.jsonl=, +15,235 ms), so ~tool_call_update~ must *not* end the current reply.
+
+** 3. Leading ~\n\n~ separator on subsequent replies within a turn
+
+- Whenever agy emitted a second or later ~PLANNER_RESPONSE~ text within the same ACP prompt turn (steps 5, 8, and 17 in E12; step 7 in E12b), its first ~agent_message_chunk~ began with ~\n\n~ (e.g. ~\n\nStep two: reading alpha.~, ~\n\nPINEAPPLE~), while =transcript_full.jsonl= stored ~content~ without that prefix.
+- Stripping a single leading ~\n\n~ from the first chunk of a reply made every streamed reply match its transcript ~content~ byte-for-byte. Mid-reply chunks can legitimately begin with ~\n\n~ for paragraph breaks (Case 4, +75,459 ms), so only the first chunk of a reply strips it.
+
+** 4. Cancel mid-reply drops the step
+
+- In Case 5, ~session/cancel~ after 4 chunks (592 chars) ended the turn 11 ms later with ~stopReason: "cancelled"~, no ~usage_update~, and no ~PLANNER_RESPONSE~ written to =transcript_full.jsonl= (~step_index~ 19 was skipped; Case 6's ~USER_INPUT~ took ~step_index~ 20 at the same byte offset).
+
+** 5. Why byte offset beats ~step_index~
+
+- Both ~last_step_index + 1~ and the transcript file's current byte size match every normal reply, but =transcript_full.jsonl= is append-only and reuses ~step_index~ after a rewind (=E10.org=). A bare ~step_index~ ID would collide with the earlier rewound reply already loaded in the page's entries (especially before the new branch's rewind marker arrives).
+- The raw byte offset of the line in =transcript_full.jsonl= is strictly increasing across every write, rewind, steer, and cancel, needs only ~statSync~ (no tail read or JSON parse) in the adapter, and is already the offset ~parseLine~ passes to parsers in =src/conversation/read.ts=.
+
+* What ama uses
+
+- =src/conversation/antigravity.ts= accepts the line's raw byte offset ~at~ (passed by =src/conversation/read.ts=) and sets ~id: String(at)~ on each ~PLANNER_RESPONSE~ reply item.
+- =src/runner/antigravity.ts= reads the current byte size of =transcript_full.jsonl= when the first ~agent_message_chunk~ of a reply arrives (requiring size > 0 so nothing streams before the transcript exists), strips a single leading ~\n\n~ on that first chunk, and emits ~{ type: "text", id, text }~ events.
+- ~usage_update~, ~tool_call~, and ~endTurn()~ end the active reply; ~tool_call_update~ and mid-turn steers leave it running. On an attach while ~working~, chunks are skipped until the next ~usage_update~, ~tool_call~, or ~endTurn()~ so no reply shows from its middle on. Gateway error chunks (~\s*⚠ request failed~) still emit only a ~note~.
