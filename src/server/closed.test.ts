@@ -881,9 +881,11 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     effort: "low",
     runMs: 1,
   };
+  // The resume checks the agent's folder on its machine, here this one.
+  const work = await mkdtemp(join(tmpdir(), "ama-closed-work-"));
   const runner = entry({
     closedAt: NOW - 1_000,
-    record: closedRunner(NOW - 1_000),
+    record: { ...closedRunner(NOW - 1_000), cwd: work },
     summary,
   });
   const other = entry({
@@ -933,6 +935,15 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     log: "the log\n",
   });
 
+  // An agent whose folder is gone resumes only in another one, which the
+  // page asks for.
+  const refused = await post(`/api/closed/${gone.id}/resume`);
+  expect([refused.status, await refused.json()]).toEqual([
+    409,
+    { error: "storm has no folder /work", folderGone: true },
+  ]);
+  expect(runs).toEqual([["agent", "log", "a1"]]);
+
   // The answer waits until the watch lists the agent again. The default
   // config names no profile "fake", so the record's own stays.
   store.setSummary("local a1", summary);
@@ -960,7 +971,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     ["workspace", "create", "--json"],
     ["agent", "resume", "a1"],
   ]);
-  expect(creates).toEqual([{ id: "w1", name: "demo", folder: "/work" }]);
+  expect(creates).toEqual([{ id: "w1", name: "demo", folder: work }]);
   // The open agent leaves the closed list.
   expect((await get(`/api/closed/${runner.id}`)).status).toBe(404);
 
@@ -983,6 +994,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   fails = "ama agent forget: no agent a3";
   expect((await post(`/api/closed/${gone.id}/forget`)).status).toBe(200);
   expect((await get(`/api/closed/${gone.id}`)).status).toBe(404);
+  await rm(work, { recursive: true });
 });
 
 test("a runner's agent that closed in a turn names the turn and the call that ran", async () => {

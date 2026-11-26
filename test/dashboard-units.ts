@@ -587,6 +587,50 @@ test("Resume brings a closed agent back under its ID, with its labels and held p
   expect((await taken.json()).prompt).toMatchObject({ text: "after the turn" });
 }, 60_000);
 
+test("Resume says that the agent's folder is gone, and resumes it in another one", async () => {
+  const listed = async () =>
+    (await get<ClosedAgentsJson>("api/closed")).entries;
+  const gone = join(root, "gone");
+  await mkdir(gone);
+  started.push("moved");
+  await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      "moved",
+      "--name",
+      "agent moved",
+      "--profile",
+      "-",
+      "--folder",
+      gone,
+      "--workspace",
+      "w1",
+    ],
+    fake,
+  );
+  await waitFor(async () => !!(await agentView("moved")), "the started agent");
+  await ama(["agent", "close", "moved"]);
+  await waitFor(
+    async () => (await listed()).some((e) => e.name === "agent moved"),
+    "the closed entry",
+  );
+  await rm(gone, { recursive: true });
+  const entry = (await listed()).find((e) => e.name === "agent moved");
+  const route = `api/closed/${entry?.id}/resume`;
+  const refused = await post(route, {});
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ folderGone: true });
+  // A picked folder that is gone too gets the same answer.
+  expect((await post(route, { folder: gone })).status).toBe(409);
+  expect((await post(route, { folder: "relative" })).status).toBe(400);
+  const resumed = await post(route, { folder });
+  expect(resumed.status).toBe(200);
+  expect((await resumed.json()).conversation).toBe("/agents/box/moved");
+  expect((await agentView("moved"))?.record.cwd).toBe(folder);
+}, 60_000);
+
 test("an open agent gets a new name and workspace through its runner, and a workspace a new name and place", async () => {
   expect(
     (await post("api/agents/box/again/rename", { name: "renamed one" })).status,

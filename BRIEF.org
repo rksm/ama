@@ -1074,6 +1074,7 @@ The harness process gets no ~HERDR_*~, ~CLAUDECODE~, or ~CLAUDE_CODE_*~ variable
 - A closed record from before the move from Herdr can name a workspace whose file is gone. Its Resume makes a workspace under that ID, with the old name.
 - A workspace file stays when its last agent closes. The overview lists a workspace while it has an open agent. A resumed agent comes back into its workspace.
 - A resumed agent does not send its old queue. The page offers those prompts for the prompt box.
+- A Resume first checks the agent's folder on its machine. When the folder is gone, the palette asks for another one: a folder under the machine's home folder, as the Start dialog lists them, or a typed path. ~ama agent resume --folder~ then hands the runner that folder, which the record keeps as the agent's from then on. The agent's workspace keeps its own folder. Claude Code, Codex, and Pi find a conversation by its ID or its file, also from another folder.
 - A reboot closes an agent in one of two ways: its runner wrote ~shutdown~, or it died and its ~run~ names an older boot. The palette's "Resume all that the restart closed" runs ~ama agent resume-after-boot~ on each machine. With =config.yaml='s ~resume-after-restart~ on, the dashboard runs it by itself, and the marker file lets only the first run of a boot resume anything.
 - The marker file of a boot names the boot whose agents it resumes: the newest one among the records that a reboot closed. Every run of the boot resumes only those. So an agent of an older reboot that Robert left closed stays closed.
 
@@ -2437,7 +2438,7 @@ The closed agents:
 |--------+------+---------|
 | GET | ~/api/closed?machine=<machine>&search=<text>&before=<cursor>~ | the newest 100 closed agents that match: ~{machines, entries, before}~, with ~before~ the cursor of the next page, or null after the last |
 | GET | ~/api/closed/<id>~ | one closed agent |
-| POST | ~/api/closed/<id>/resume~ | starts the agent again under its ID (see [[*Recently closed agents]]). Answers ~{workspace, agentId, conversation}~ as a fork does |
+| POST | ~/api/closed/<id>/resume~ | ~{folder?}~: starts the agent again under its ID, in ~folder~ or else its own (see [[*Closed agents, Resume, Restart, and a reboot]]). Answers ~{workspace, agentId, conversation}~ as a fork does, or 409 with ~folderGone: true~ when the machine has no such folder |
 | POST | ~/api/closed/<id>/refresh~ | summarizes the agent again from its transcript and answers the entry. 409 when the dashboard reads no transcript of it or the summaries are off |
 | POST | ~/api/closed/<id>/forget~ | deletes the agent's folder on its machine and removes the entry |
 | GET | ~/api/closed/<id>/log~ | ~{log}~: the end of the runner's log. 409 for an agent whose runner never ran |

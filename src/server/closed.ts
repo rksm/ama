@@ -35,6 +35,7 @@ import {
   sessionJson,
   webLinks,
 } from "../view/view.ts";
+import { findFolder, isFolder } from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -337,12 +338,37 @@ export async function resumeClosed(
     return errorResponse(404, `the dashboard no longer lists ${entry.machine}`);
   const machine = machines.get(target.id);
   if (!machine) return errorResponse(502, "the machine has no client");
+  // Without its own folder, the agent resumes in the record's.
+  const body = await req.json().catch(() => ({}));
+  const asked: unknown = body?.folder;
+  if (asked !== undefined && !isFolder(asked)) {
+    return errorResponse(
+      400,
+      "folder must be an absolute path, or ~ or a path that starts with ~/",
+    );
+  }
   // ama agent resume waits for direnv and the harness.
   server.timeout(req, 0);
+  const { workspaceId, cwd: old } = entry.record;
+  const wanted = asked ?? old;
+  let cwd: string | null | undefined = old;
+  if (wanted) {
+    try {
+      cwd = await findFolder(target, wanted);
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+    // The page then asks for another folder (src/page/resume.ts).
+    if (cwd === null) {
+      return Response.json(
+        { error: `${target.label} has no folder ${wanted}`, folderGone: true },
+        { status: 409 },
+      );
+    }
+  }
   // A record can name a workspace whose file is gone, as those of Herdr's
   // closed agents do. Then the agent resumes in a new workspace of the old
   // name. A create with the ID of a workspace that exists changes nothing.
-  const { workspaceId, cwd } = entry.record;
   if (cwd) {
     try {
       await machine.run(
@@ -365,6 +391,7 @@ export async function resumeClosed(
     machine,
     store,
     save,
+    cwd !== old ? cwd : undefined,
   );
 }
 

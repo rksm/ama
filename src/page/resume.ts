@@ -4,9 +4,14 @@
 // the overview and on the conversation page. A pick resumes the
 // conversation in the agent. The conversation page then shows it, once the
 // runner switched to it, as it shows any new conversation.
+//
+// It also resumes a closed agent, as R on the Recently closed page and on
+// the closed agent's conversation page do: in its own folder, or in another
+// one that the palette asks for when its own is gone.
 
 import type { SessionsAnswer } from "../server/sessions.ts";
 import { errorMessage } from "../shared/errors.ts";
+import type { ClosedAgentJson } from "../view/closed.ts";
 import { age } from "../view/view.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
@@ -112,3 +117,70 @@ async function resume(
 }
 
 const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
+
+/**
+ * Starts the closed agent again under its ID, in `folder` or else in its
+ * own. The server answers once the agent runs, with the address of its
+ * conversation, or null when the agent closed again at once, or says that
+ * the folder is gone. Other failures throw.
+ */
+export async function resumeClosed(
+  entry: ClosedAgentJson,
+  folder: string | undefined,
+  signal: AbortSignal,
+): Promise<{ conversation: string | null; folderGone?: true }> {
+  // A plain fetch, not postJson: a resend would resume the agent twice.
+  const res = await fetch(
+    `/api/closed/${encodeURIComponent(entry.id)}/resume`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(folder === undefined ? {} : { folder }),
+      signal,
+    },
+  );
+  const reply = await res.json().catch(() => undefined);
+  if (reply?.folderGone) return { conversation: null, folderGone: true };
+  if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  return { conversation: reply.conversation ?? null };
+}
+
+/**
+ * Asks in the palette for the folder to resume the closed agent in, since
+ * its own is gone: one of the folders under the machine's home folder, as
+ * the Start dialog lists them, or a typed path. The pick goes to `resume`.
+ * After the buffer's `signal` aborted, the list does not open.
+ */
+export async function askResumeFolder(
+  entry: ClosedAgentJson,
+  signal: AbortSignal,
+  resume: (folder: string) => void,
+): Promise<void> {
+  echo(`Loading the folders of ${entry.machine}…`, true, signal);
+  let folders: string[] = [];
+  try {
+    const res = await fetch(
+      `/api/folders/${encodeURIComponent(entry.machine)}`,
+      {
+        signal,
+      },
+    );
+    if (res.ok) folders = (await res.json()).folders;
+  } catch {
+    // A typed folder still works.
+  }
+  echo("", false, signal);
+  openPalette(
+    folders.map((folder) => ({ label: folder, run: () => resume(folder) })),
+    `${entry.cwd ?? "The folder"} is gone. Resume ${entry.name ?? entry.agent ?? "the agent"} in`,
+    {
+      forTyped: (typed) => {
+        const folder = typed.trim();
+        return folder
+          ? { label: `Resume in ${folder}`, run: () => resume(folder) }
+          : undefined;
+      },
+      signal,
+    },
+  );
+}

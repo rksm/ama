@@ -50,6 +50,7 @@ import { CLOSED } from "./keys.ts";
 import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
 import { metaAgentEntries } from "./meta-agent.ts";
 import type { PaletteEntry } from "./palette.ts";
+import { askResumeFolder, resumeClosed } from "./resume.ts";
 import { savedKeys, savedOpenFiles, showSavedMaxWidth } from "./start.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
@@ -317,27 +318,26 @@ export function openClosed(
     });
 
   /**
-   * Starts the agent again, in its workspace. The server answers once the
-   * agent runs, with the address of its conversation, which this returns.
+   * Starts the agent again, in its workspace, in `folder` or else its own.
+   * Returns the server's answer, unless it failed.
    */
   async function resumeAgent(
     entry: ClosedAgentJson,
-  ): Promise<string | undefined> {
+    folder: string | undefined,
+  ): Promise<Awaited<ReturnType<typeof resumeClosed>> | undefined> {
     if (resuming.has(entry.id)) return;
     resuming.add(entry.id);
     update();
-    echo(`Resuming ${entry.agent ?? "the agent"} in ${entry.cwd}…`);
+    echo(`Resuming ${entry.agent ?? "the agent"} in ${folder ?? entry.cwd}…`);
     try {
-      const res = await post(
-        `/api/closed/${encodeURIComponent(entry.id)}/resume`,
-      );
-      const reply = await res.json().catch(() => undefined);
-      if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-      // A runner's agent that closed again at once has no page.
-      if (reply.conversation) return reply.conversation;
+      const answer = await resumeClosed(entry, folder, signal);
       echo("");
-      notice = "The agent closed again at once. Its runner's log says why.";
-      void load(false);
+      // A runner's agent that closed again at once has no page.
+      if (!answer.conversation && !answer.folderGone) {
+        notice = "The agent closed again at once. Its runner's log says why.";
+        void load(false);
+      }
+      return answer;
     } catch (err) {
       if (signal.aborted) return;
       echo("");
@@ -535,10 +535,18 @@ export function openClosed(
       { signal },
     );
 
-    /** Resumes the agent and opens its conversation in this window. */
-    async function resume(entry: ClosedAgentJson): Promise<void> {
-      const conversation = await resumeAgent(entry);
-      if (conversation) go(root, conversation);
+    /**
+     * Resumes the agent and opens its conversation in this window. When its
+     * folder is gone, the palette asks for another one.
+     */
+    async function resume(
+      entry: ClosedAgentJson,
+      folder?: string,
+    ): Promise<void> {
+      const answer = await resumeAgent(entry, folder);
+      if (answer?.folderGone)
+        void askResumeFolder(entry, signal, (f) => void resume(entry, f));
+      else if (answer?.conversation) go(root, answer.conversation);
     }
 
     /** Shows the end of the log of the entry's runner above the list. */
