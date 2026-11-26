@@ -1,0 +1,35 @@
+#+TITLE: E11: Antigravity session/list over ACP
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.17 (~agy --version~) through Robert's gateway wrapper on storm's PATH.
+- Isolated scratch copy of =~/.gemini= under =/tmp/ama-agy-e11/gemini= (empty =settings.json= without hooks, Robert's =config/config.json=, empty =config/mcp_config.json= and =config/hooks.json=), passed with ~--gemini-dir~, data folder ~--app-data-dir ama/e11~, ~--dangerously-skip-permissions~, and two scratch project folders =/tmp/ama-agy-e11/projA= and =/tmp/ama-agy-e11/projB=.
+- Model: ~gemini-3.8-flash-high~.
+- Two wire logs in =docs/antigravity/E11/=, in the same JSONL format as E1 (~at~, ~dir~, ~line~):
+
+| File | Case |
+|------+------|
+| =E11/wire.jsonl= | Process 1: ~session/list~ on an empty data folder; Session 1 in =projA= (CEDAR), Session 2 in =projB= (MAPLE), Session 3 in =projA= without a prompt; ~session/list~ with ~{}~, ~{cwd: projA}~, ~{cwd: projB}~, ~{cwd: nowhere}~; ~session/list~ during a running ~sleep 2~ turn; close. Copy Session 1 via ~copyAntigravityConversation~ into the same data folder. Process 2: ~session/list~ after the copy, ~session/resume~ on the copy, prompt asking for the remembered word (answered ~CEDAR~), ~session/list~ again. |
+| =E11/wire-subagent.jsonl= | New session in =projA= that invokes a ~research~ subagent (~invoke_subagent~), then ~session/list~, then a live copy via ~copyAntigravityConversation~ while the same ~agy acp~ process stays running, then ~session/list~ again. |
+
+* Findings
+
+** What ~session/list~ returns
+
+- ~session/list~ answers ~{"sessions": [{"sessionId", "cwd", "title", "updatedAt"}, ...]}~, sorted newest first by ~updatedAt~ (ISO 8601 UTC timestamp, e.g. ~"2026-11-26T18:49:21Z"~).
+- ~title~ is agy's generated title (e.g. ~"Remembering the Word Cedar"~) when present, or the first user prompt (truncated with ~...~ around 80 characters) when no generated title exists (as on a copied conversation).
+- Empty sessions (no prompts yet, ~step_count: 0~ in =conversation_summaries.db=) are omitted: Session 3 (~cae0f12f-...~) had a =.db= file and a =conversation_summaries= row, but did not appear in ~session/list~.
+- Subagent sessions are omitted: the child session (~cfecf3d0-...~, ~parent_conversation_id: "61d19ed8-..."~, ~nesting_depth: 1~) did not appear in ~session/list~.
+- ~session/list~ answers while a turn is running (2 ms during the ~sleep 2~ turn in =E11/wire.jsonl=).
+- Copied conversations (such as edit copies made by ~copyAntigravityConversation~, which write =conversations/<id>.db= without touching =conversation_summaries.db=) appear immediately in ~session/list~ — both in a new ~agy acp~ process and in an already-running process — with their ~cwd~ intact and their first prompt as ~title~.
+- Resuming the copy via ~session/resume~ in Process 2 preserved full context (the model answered ~CEDAR~) and updated its ~updatedAt~ in ~session/list~.
+
+** ~cwd~ parameter is ignored by agy 1.5.17
+
+- Passing ~{cwd: "/tmp/ama-agy-e11/projA"}~, ~{cwd: "/tmp/ama-agy-e11/projB"}~, or ~{cwd: "/tmp/ama-agy-e11/nowhere"}~ to ~session/list~ returned the exact same unfiltered list of every non-empty top-level session in the data folder, including sessions from other folders.
+- Each entry in ~sessions~ carries its own ~cwd~ string (a plain filesystem path, matching the first URI in ~workspace_uris~ of =conversation_summaries.db=), so the caller can filter by ~cwd~ client-side.
+
+** On-disk summary database
+
+- agy keeps =<data folder>/conversation_summaries.db= with table ~conversation_summaries~ (~conversation_id~, ~title~, ~preview~, ~step_count~, ~last_modified_time~, ~workspace_uris~, ~parent_conversation_id~, ~nesting_depth~, ...). Asking the running ~agy acp~ process via ~session/list~ avoids depending on that private SQLite schema, picks up newly copied =conversations/*.db= files immediately, and works over SSH through the runner's socket.
