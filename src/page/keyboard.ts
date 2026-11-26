@@ -2295,7 +2295,7 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   // After an avy pick from another text, it goes back there, also without
   // emacs-selection.
   "pop-to-mark-command": onCursor((at) => {
-    if (popAvy(false)) return undefined;
+    if (popAvy()) return undefined;
     if (!savedEmacsSelection()) return PASS;
     const marks = marksOf(at.field);
     const [mark, ...ring] = marks?.marks ?? [];

@@ -356,8 +356,9 @@ test("C-' in a search labels the search's matches, and C-u C-SPC goes back to wh
   // Back in the blocks: to the search's end, where avy started.
   await press("C-u C-SPC");
   expect((await point()).at).toBe("line| one\nline two\n");
+  // The blocks' mark ring holds only that place, so it stays there.
   await press("C-u C-SPC");
-  expect(await text("#echo")).toBe("No mark set");
+  expect((await point()).at).toBe("line| one\nline two\n");
   // From the prompt box into a block, and back into the box.
   await press("RET");
   expect(await box()).toEqual({ focus: true, at: "hello|" });

@@ -8,8 +8,8 @@
 // editing keys show the cursor in the selected block, and the keys move it,
 // also into the next block and by sentences and paragraphs, and select text
 // from the mark and by words, lines, and paragraphs, which M-w copies and
-// w > quotes. C-s and C-r search all blocks and leave the cursor at the
-// match. It stops only its own units.
+// w > quotes. C-u C-SPC goes back through the marks. C-s and C-r search all
+// blocks and leave the cursor at the match. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -178,6 +178,29 @@ test("C-SPC sets the mark, the moves select from it, M-w copies, and C-g drops t
   await press("C-g");
   expect((await point()).cursor).toBe(false);
   expect(await js<number>(`getSelection().rangeCount`)).toBe(0);
+});
+
+test("C-u C-SPC goes back through the marks that C-SPC and a search set", async () => {
+  await open();
+  await press("SPC C-SPC C-e C-SPC C-n C-SPC C-SPC C-a");
+  expect((await point()).at).toBe("|line one\nline two\n");
+  const seen: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    await press("C-u C-SPC");
+    seen.push((await point()).at);
+  }
+  expect(seen).toEqual([
+    "line one|\nline two\n",
+    "alpha beta gamma delta|",
+    "|alpha beta gamma delta",
+    "line one|\nline two\n",
+  ]);
+  expect((await point()).region).toBe("");
+  // A search sets the mark where it started.
+  await press("C-s");
+  await type("item");
+  await press("RET C-u C-SPC");
+  expect((await point()).at).toBe("line one|\nline two\n");
 });
 
 test("C-n and C-p move by blocks until the cursor shows, then by lines and into the next block, and n takes the cursor along", async () => {

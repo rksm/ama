@@ -19,6 +19,9 @@ type Direction = "forward" | "backward";
 /** A place in the text: a text node and an offset in it. */
 type Place = [node: Text, offset: number];
 
+/** Emacs's mark-ring-max. */
+const MARK_RING = 16;
+
 /** The room between the point and the edge of the reading area after a move scrolled, in pixels. */
 const MARGIN = 40;
 
@@ -71,6 +74,12 @@ export function createPoint(options: {
   let on = false;
   /** Whether the mark is active, so that a move selects from it, also while the selection is still empty. */
   let marked = false;
+  /**
+   * The marks, newest first, which C-u C-SPC goes back through, as a text
+   * field's mark ring: where C-SPC set the mark, and where a search or an
+   * avy pick started. A mark whose node the page built again drops out.
+   */
+  let marks: Place[] = [];
 
   // The cursor stands after the blocks' container, in its parent, so it
   // scrolls with the text and no render of the blocks removes it.
@@ -340,6 +349,26 @@ export function createPoint(options: {
     settle();
   }
 
+  const pushMark = (place: Place) =>
+    (marks = [place, ...marks].slice(0, MARK_RING + 1));
+
+  /** C-u C-SPC: the point goes to the newest mark, which goes to the ring's end. */
+  function popMark(): void {
+    marks = marks.filter(([node]) => container.contains(node));
+    const [mark, ...ring] = marks;
+    const selection = document.getSelection();
+    if (!mark || !selection) {
+      options.echo("No mark set");
+      return;
+    }
+    marks = [...ring, mark];
+    const [node, offset] = mark;
+    selection.collapse(node, Math.min(offset, node.length));
+    marked = false;
+    show(true);
+    settle();
+  }
+
   /** A move that the browser knows (Selection.modify). */
   const modify = (direction: Direction, by: string) =>
     move((selection) => {
@@ -594,7 +623,9 @@ export function createPoint(options: {
         if (focusNode) selection?.collapse(focusNode, focusOffset);
       },
       // A search that found its text leaves the point there.
-      ended: () => {
+      ended: (start) => {
+        const from = placeOf(start);
+        if (from && mark === null) pushMark(from);
         show(true);
         marked = mark !== null;
         settle();
@@ -688,10 +719,11 @@ export function createPoint(options: {
     },
     // The mark is the selection's anchor, so an empty selection has the mark
     // at the point. Pressed again there, it turns the region off, as in Emacs.
-    // With C-u, it goes back to where the last avy pick started (avy-ui.ts).
+    // With C-u, it goes back through the mark ring, or first back into the
+    // text field where the last avy pick started (avy-ui.ts).
     "set-mark-command": (arg?: boolean) => {
       if (arg) {
-        if (!popAvy(true)) options.echo("No mark set");
+        if (!popAvy()) popMark();
         return;
       }
       const first = !shown();
@@ -703,6 +735,8 @@ export function createPoint(options: {
       }
       selection.collapse(selection.focusNode, selection.focusOffset);
       marked = true;
+      if (selection.focusNode instanceof Text)
+        pushMark([selection.focusNode, selection.focusOffset]);
       options.echo("Mark set");
     },
     "exchange-point-and-mark": () => {

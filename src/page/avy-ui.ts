@@ -163,13 +163,13 @@ function jump({ text, index }: Match): void {
 
 /**
  * C-u C-SPC: goes back to where the cursor was before the last pick moved
- * it, once. With `same` false, only into another text than the one that
- * has the keys, since a text field goes back in its own text by its mark
- * ring. Returns whether it went.
+ * it, once, only into another text than the one that has the keys: a
+ * text field and the blocks (point.ts) go back in their own text by their
+ * mark rings. Returns whether it went.
  */
-export function popAvy(same: boolean): boolean {
+export function popAvy(): boolean {
   const back = before;
-  if (!back || (!same && back.text.here())) return false;
+  if (!back || back.text.here()) return false;
   before = undefined;
   jump(back);
   return true;
