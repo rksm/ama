@@ -268,7 +268,7 @@ test("ESC in the frame gives the keys back to the conversation, on the artifact'
     targetInfos: { type: string; url: string; targetId: string }[];
   }>("Target.getTargets", {}, "");
   const target = targetInfos.find(
-    (t) => t.type === "iframe" && t.url.endsWith(artifact.id),
+    (t) => t.type === "iframe" && t.url.endsWith(`${artifact.id}?v=2`),
   );
   const { sessionId: frame } = await cdp<{ sessionId: string }>(
     "Target.attachToTarget",
