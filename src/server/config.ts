@@ -29,6 +29,7 @@ import {
 } from "../ai/summary.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import { CONFIG_VARIABLES } from "../conversation/read.ts";
+import { type AvySettings, DEFAULT_AVY } from "../page/avy.ts";
 import {
   type CompletionSettings,
   DEFAULT_COMPLETION,
@@ -179,6 +180,8 @@ export interface Config {
   keyHints: boolean;
   /** Whether s-n and s-p step through a window's prompt box on their way between windows (see src/page/keyboard.ts). */
   windmovePrompts: boolean;
+  /** Avy's label keys, its pause, and whether it dims the text (see src/page/avy-ui.ts). */
+  avy: AvySettings;
   /**
    * The automatic summaries: whether their switch is on when the server
    * starts, and their times in seconds. See src/server/auto.ts.
@@ -246,6 +249,7 @@ export const DEFAULT_CONFIG: Config = {
   emacsSelection: false,
   keyHints: true,
   windmovePrompts: true,
+  avy: DEFAULT_AVY,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   completion: DEFAULT_COMPLETION,
   keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
@@ -311,6 +315,8 @@ export function parseConfig(text: string): Config {
     } else if (key === "windmove-prompts") {
       if (typeof value === "boolean") config.windmovePrompts = value;
       else problems.push("windmove-prompts must be true or false");
+    } else if (key === "avy") {
+      config.avy = parseAvy(value, problems);
     } else if (key === "auto-summaries") {
       config.autoSummaries = parseAutoSummaries(value, problems);
     } else if (key === "completion") {
@@ -402,6 +408,44 @@ function parseWidth(
   problems.push(
     `${name} must be a whole number of pixels, such as 1600, or none, not ${JSON.stringify(value)}`,
   );
+}
+
+/** The avy section. A missing key keeps its default. */
+function parseAvy(value: unknown, problems: string[]): AvySettings {
+  const avy = { ...DEFAULT_CONFIG.avy };
+  if (value === null) return avy;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("avy must hold keys, such as timeout: 0.4");
+    return avy;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "keys") {
+      const keys = typeof v === "string" ? [...v] : [];
+      // Two keys at the least make a label for every count of matches.
+      if (
+        keys.length >= 2 &&
+        new Set(keys).size === keys.length &&
+        !/\s/.test(String(v))
+      )
+        avy.keys = String(v);
+      else
+        problems.push(
+          `avy.keys must be two or more different characters without spaces, such as asdfghjkl, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "timeout") {
+      if (typeof v === "number" && v > 0 && v <= 10) avy.timeout = v;
+      else
+        problems.push(
+          `avy.timeout must be a number of seconds up to 10, such as 0.5, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "background") {
+      if (typeof v === "boolean") avy.background = v;
+      else problems.push("avy.background must be true or false");
+    } else {
+      problems.push(`unknown key "avy.${key}"`);
+    }
+  }
+  return avy;
 }
 
 /** The conversation section. A missing key keeps its default. */

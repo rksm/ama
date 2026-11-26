@@ -6,7 +6,7 @@
 // and whether the mark is active, and draws the cursor, since a browser
 // draws none outside a text field.
 
-import { type SearchText, startIsearch } from "./keyboard.ts";
+import { type CursorText, startIsearch } from "./keyboard.ts";
 import type { Commands, EDITING } from "./keys.ts";
 
 type Direction = "forward" | "backward";
@@ -25,6 +25,8 @@ export interface Point {
   commands: Record<string, () => unknown>;
   /** Shows the point in the selected block's text. */
   enter(): void;
+  /** The text of all blocks, with the point as its cursor, for avy (avy-ui.ts). */
+  text(): CursorText;
   /** Whether the point shows in this view. */
   shown(): boolean;
   /**
@@ -434,20 +436,28 @@ export function createPoint(options: {
   // The search (startIsearch in keyboard.ts)
 
   /**
-   * The text of all blocks as the page shows it, for a search: each white
-   * space is a space, and a space parts the blocks. The search starts at
-   * the point, or without one where the point would show.
+   * The text of all blocks as the page shows it, for a search or avy: each
+   * white space is a space, and a space parts the blocks. Its cursor is the
+   * point, or without one the place where the point would show.
    */
-  function searchText(): SearchText {
+  function searchText(): CursorText {
+    const here = () => !view.classList.contains("keys-elsewhere");
+    // The selection goes into the selected block only while the keys are
+    // here: a text field that has them keeps its own selection.
+    if (here() && !shown()) there();
     const nodes: { node: Text; start: number }[] = [];
+    /** Each block's texts, as places in `nodes`. */
+    const blocks: { block: Element; from: number; to: number }[] = [];
     let value = "";
     for (const block of container.children) {
+      const from = nodes.length;
       const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (!rendered(node)) continue;
         nodes.push({ node: node as Text, start: value.length });
         value += (node as Text).data.replace(/\s/g, " ");
       }
+      blocks.push({ block, from, to: nodes.length });
       value += " ";
     }
     /** The place of an index. An end stays in the text that it ends. */
@@ -468,7 +478,38 @@ export function createPoint(options: {
         : null;
     return {
       value,
-      here: () => !view.classList.contains("keys-elsewhere"),
+      here,
+      focus: () => (document.activeElement as HTMLElement | null)?.blur(),
+      // The texts in the reading area, of the blocks there. Texts in a row
+      // make one part, so a match can pass from one into the next.
+      visible: () => {
+        const { top, bottom } = options.area();
+        const shows = (box: DOMRect) =>
+          box.height > 0 && box.bottom > top && box.top < bottom;
+        const range = document.createRange();
+        const parts: [number, number][] = [];
+        let last = -2;
+        for (const { block, from, to } of blocks) {
+          if (!shows(block.getBoundingClientRect())) continue;
+          for (let i = from; i < to; i++) {
+            const text = nodes[i];
+            if (!text) continue;
+            range.selectNodeContents(text.node);
+            if (!shows(range.getBoundingClientRect())) continue;
+            const part = last === i - 1 ? parts.at(-1) : undefined;
+            if (part) part[1] = text.start + text.node.length;
+            else parts.push([text.start, text.start + text.node.length]);
+            last = i;
+          }
+        }
+        return parts;
+      },
+      boxAt: (index) => {
+        const place = placeOf(index);
+        const box = place && boxAt(...place);
+        const { top, bottom } = options.area();
+        return box && box.top >= top && box.bottom <= bottom ? box : null;
+      },
       point: () => {
         const { focusNode, focusOffset } = inText() ?? {};
         const found = nodes.find(({ node }) => node === focusNode);
@@ -501,10 +542,7 @@ export function createPoint(options: {
     };
   }
 
-  function search(backward: boolean): void {
-    if (!shown()) there();
-    startIsearch(searchText(), backward);
-  }
+  const search = (backward: boolean) => startIsearch(searchText(), backward);
 
   const commands = {
     "forward-char": () => modify("forward", "character"),
@@ -629,6 +667,7 @@ export function createPoint(options: {
       ]),
     ),
     enter: () => options.hold(enter),
+    text: searchText,
     shown,
     drop(all) {
       const selection = shown() ? inText() : null;

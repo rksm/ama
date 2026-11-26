@@ -1235,6 +1235,28 @@ export const CONVERSATION = [
     ],
   },
   {
+    title: "Avy: jump to text on screen, in the blocks and the text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "avy-goto-char-timer",
+        label:
+          "Type characters and pause, then jump to one of their matches by its label",
+        keys: ["C-'"],
+      },
+      {
+        name: "avy-goto-char-2-above",
+        label: "Type two characters, then jump to a match before the cursor",
+        keys: ["C-;", "<key-chord> b f"],
+      },
+      {
+        name: "avy-goto-char-2-below",
+        label: "Type two characters, then jump to a match after the cursor",
+        keys: ["<key-chord> p n"],
+      },
+    ],
+  },
+  {
     title: "Scrolling, also in text fields",
     context: "everywhere",
     commands: [

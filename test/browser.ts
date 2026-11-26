@@ -357,6 +357,8 @@ export const PAGE_TIMERS: Record<TimerName, number> = {
   openFocus: 1_000,
   // Longer than a restart of keys-live.ts's server.
   resend: 3_000,
+  // Longer than the pause between two keys of a check.
+  avy: 400,
 };
 
 /**
@@ -409,6 +411,8 @@ const KEYS: Record<string, [string, string, number]> = {
   "<": ["<", "Comma", 188],
   ">": [">", "Period", 190],
   ":": [":", "Semicolon", 186],
+  ";": [";", "Semicolon", 186],
+  "'": ["'", "Quote", 222],
   "@": ["@", "Digit2", 50],
   "`": ["`", "Backquote", 192],
   "+": ["+", "Equal", 187],

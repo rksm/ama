@@ -1696,6 +1696,34 @@ a.work:focus-visible {
   font: 13px / 1.5 var(--mono);
   white-space: pre-wrap;
 }
+/* Avy's marks (avy-ui.ts), in a layer over the windows: the matches while
+   Robert types, then a label at each match, and with avy.background a
+   veil that dims the window's text behind them. */
+#avy {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+#avy > * {
+  position: fixed;
+}
+#avy .veil {
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+#avy .match {
+  background: color-mix(in srgb, var(--needs) 40%, transparent);
+  border-radius: 2px;
+}
+#avy .label {
+  padding: 0 1px;
+  background: var(--blocked);
+  color: var(--bg);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-weight: 600;
+  white-space: pre;
+}
 #echo:empty {
   display: none;
 }

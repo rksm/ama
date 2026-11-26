@@ -14,6 +14,7 @@ import type { Link } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
 import { agentAddress, agentName } from "./agent-links.ts";
+import { avyKey, avyRuns, measureField } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import { esc, iconButton } from "./html.ts";
 import {
@@ -1737,13 +1738,20 @@ interface SearchStep {
 }
 
 /**
- * What a search runs on: a text field, or a page's text, as the
- * conversation page's blocks (point.ts). The search counts in `value`.
+ * A text with a cursor, which a search or avy (avy-ui.ts) runs on: a text
+ * field's, or a page's own, as the conversation page's blocks (point.ts).
+ * A place is an index into `value`.
  */
-export interface SearchText {
+export interface CursorText {
   value: string;
-  /** Whether the search still has the keys and its text. */
+  /** Whether the text has the keys, and is still the text of `value`. */
   here(): boolean;
+  /** Takes the keys, for a jump from another text. */
+  focus(): void;
+  /** The parts of the text that show on screen now, or more. */
+  visible(): Region[];
+  /** Where the character at a place shows, as getBoundingClientRect measures, or null where it does not show. */
+  boxAt(index: number): DOMRect | null;
   /** The cursor. */
   point(): number;
   /** Shows a match as the selection, with the cursor at its end, or with `backward` at its start. */
@@ -1752,16 +1760,18 @@ export interface SearchText {
   moveTo(at: number): void;
   /** Drops the match's selection and keeps the cursor, when the search ends. */
   collapse(): void;
-  /** After a search that ended with the cursor away from `start`. */
+  /** After a search or a jump that left the cursor away from `start`. */
   ended(start: number): void;
 }
 
-/** A text field as a search's text. With emacs-selection, the end sets the mark where the search started. */
-const fieldText = (field: TextField): SearchText => {
+/** A text field as a text with a cursor. With emacs-selection, a search or a jump sets the mark where it started. */
+export const fieldText = (field: TextField): CursorText => {
   const { value } = field;
   return {
     value,
     here: () => document.activeElement === field && field.value === value,
+    focus: () => field.focus(),
+    ...measureField(field),
     point: () => pointOf(field),
     select: (match, backward) =>
       field.setSelectionRange(...match, backward ? "backward" : "forward"),
@@ -1777,7 +1787,7 @@ const fieldText = (field: TextField): SearchText => {
 };
 
 interface Isearch {
-  text: SearchText;
+  text: CursorText;
   /** The cursor when it started. */
   start: number;
   step: SearchStep;
@@ -1791,7 +1801,7 @@ let isearch: Isearch | undefined;
 let lastSearch = "";
 
 /** Starts a search in a text, forward from its cursor or backward. */
-export function startIsearch(text: SearchText, backward: boolean): void {
+export function startIsearch(text: CursorText, backward: boolean): void {
   isearch = {
     text,
     start: text.point(),
@@ -2447,12 +2457,14 @@ function editingKey(name: string): boolean {
 document.addEventListener(
   "keydown",
   (e) => {
-    const name = (goTo || isearch) && keyName(e, true);
+    const name = (avyRuns() || goTo || isearch) && keyName(e, true);
     if (!name) return;
     const command = commandOf(name, contexts());
-    const took = goTo
-      ? goToKey(name, command, quits(name))
-      : isearchKey(name, command, quits(name));
+    const took = avyRuns()
+      ? avyKey(name, quits(name))
+      : goTo
+        ? goToKey(name, command, quits(name))
+        : isearchKey(name, command, quits(name));
     if (!took) return;
     e.preventDefault();
     e.stopPropagation();

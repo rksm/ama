@@ -169,6 +169,16 @@ emacs-selection: false
 # window to window, also from inside a prompt box, and RET goes to the box.
 windmove-prompts: true
 
+# Avy on the conversation page: jumps to text on screen, in the blocks and
+# in the prompt box. keys are the keys of the labels, each a character, as
+# Emacs's avy-keys. timeout is how long avy-goto-char-timer waits for another
+# character, in seconds, as avy-timeout-seconds. background dims the text
+# behind the labels: true or false, as avy-background.
+avy:
+  keys: asdfghjkl
+  timeout: 0.5
+  background: false
+
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
 auto-summaries:
@@ -572,6 +582,9 @@ keys:
     next-block: [n, ↓]
     previous-block: [p, ↑]
     text-cursor: [SPC]
+    avy-goto-char-timer: ["C-'"]
+    avy-goto-char-2-above: [C-;, "<key-chord> b f"]
+    avy-goto-char-2-below: ["<key-chord> p n"]
     next-prompt: [M-n]
     previous-prompt: [M-p]
     first-block: [M-<, Home]

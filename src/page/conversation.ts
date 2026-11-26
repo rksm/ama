@@ -84,6 +84,7 @@ import {
   type TextEditor,
 } from "./agent-panel.ts";
 import { renderAnsi } from "./ansi.ts";
+import { startAvy } from "./avy-ui.ts";
 import {
   type ArtifactBlock,
   blocks,
@@ -129,6 +130,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  fieldText,
   openLinks,
   type Run,
   registerKeys,
@@ -3891,6 +3893,18 @@ export function openConversation(
       keyScrolled = view.scrollTop !== top;
     }
 
+    /** The texts that avy labels (avy-ui.ts), in the page's order: the blocks, and the text fields that show, as the prompt box and the block editor. */
+    const avyTexts = () => [
+      point.text(),
+      ...[
+        ...root.querySelectorAll<HTMLTextAreaElement>(
+          "textarea.overtype-input",
+        ),
+      ]
+        .filter((field) => field.checkVisibility())
+        .map(fieldText),
+    ];
+
     /** The cursor in a block's text, which the editing keys move while no text field has the focus (point.ts). */
     const point = createPoint({
       view,
@@ -4529,6 +4543,9 @@ export function openConversation(
           ? point.commands["beginning-of-buffer"]?.()
           : hold(() => moveSelection("first-row")),
       "text-cursor": point.enter,
+      "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
+      "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
+      "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
       "last-block": () =>
         point.shown() ? point.commands["end-of-buffer"]?.() : toBottom(),
       "page-down": () => hold(() => scrollScreen(1)),
