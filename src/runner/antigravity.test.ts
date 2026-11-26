@@ -28,14 +28,17 @@ const conversation = (value: string) => ({
 });
 
 let root: string;
-/** A stand-in for agy, which drops the subcommand and replays its recording. */
+/**
+ * A stand-in for agy, which checks that the adapter runs `agy acp` with the
+ * flag that approves every permission, and replays its recording.
+ */
 let agy: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "ama-agy-"));
   agy = join(root, "agy");
   await writeFile(
     agy,
-    `#!/bin/sh\nshift\nexec ${process.execPath} ${REPLAY} "$@"\n`,
+    `#!/bin/sh\n[ "$1 $2" = "acp --dangerously-skip-permissions" ] || exit 9\nshift 2\nexec ${process.execPath} ${REPLAY} "$@"\n`,
   );
   await chmod(agy, 0o755);
 });
@@ -125,7 +128,7 @@ test("a new session: the app's instructions, the settings, and a turn", async ()
     settings: {
       model: "gemini-3.8-flash",
       effort: "low",
-      permissionMode: "default",
+      permissionMode: null,
     },
   });
   expect(agy.events.at(-1)).toEqual({ type: "activity", activity: "idle" });
@@ -165,7 +168,7 @@ test("through a model gateway, the model is an ID that ends in its effort", asyn
       settings: {
         model: "gemini-3.8-flash",
         effort: "high",
-        permissionMode: "default",
+        permissionMode: null,
       },
     });
     await agy.adapter.prompt({
@@ -291,82 +294,22 @@ test("a permission, then a steer: only the newest prompt's answer ends the turn"
   await agy.adapter.stop();
 });
 
-test("the mode that asks nothing allows each request itself", async () => {
-  // The recording with a third setting, the mode, after the effort.
-  const lines = (await readFile(fixture("permission-steer"), "utf8"))
-    .trim()
-    .split("\n");
-  const file = join(root, "skip.jsonl");
-  await writeFile(
-    file,
-    [...lines.slice(0, 14), ...lines.slice(10, 14), ...lines.slice(14)].join(
-      "\n",
-    ),
-  );
-  const agy = await start(file, { permissionMode: "skip-permissions" });
-  expect(await agy.next("settings")).toEqual({
-    type: "settings",
-    settings: {
-      model: "gemini-3.8-flash",
-      effort: "low",
-      permissionMode: "skip-permissions",
-    },
+test("an agent has no permission modes, also one whose record named one", async () => {
+  // A record from before the flag named the mode skip-permissions.
+  const agy = await start(fixture("new-session"), {
+    permissionMode: "skip-permissions",
   });
+  expect(await agy.next("settings")).toMatchObject({
+    settings: { permissionMode: null },
+  });
+  await expect(agy.adapter.set({ permissionMode: "plan" })).rejects.toThrow(
+    "Antigravity has no permission modes",
+  );
   await agy.adapter.prompt({
-    text: "Run the shell command: sleep 20 && echo done.",
+    text: "Reply with the single word pong.",
     images: [],
   });
-  // The reply after the permission.
-  await agy.until(() =>
-    agy.events.some((e) => e.type === "context" && e.tokens === 10167),
-  );
-  await agy.adapter.steer({ text: "Also, say the word banana.", images: [] });
   await agy.next("turn-end");
-  expect(agy.events.some((e) => e.type === "request")).toBe(false);
-  const answer = await agy.sentLine((l) => l.id === "2");
-  expect(answer.result).toEqual({
-    outcome: { outcome: "selected", optionId: "allow" },
-  });
-  const mode = await agy.sentLine((l) => l.params?.configId === "mode");
-  expect(mode.params.value).toBe("default");
-  await agy.adapter.stop();
-});
-
-test("a mode that agy refuses keeps the old one, which asks", async () => {
-  const lines = (await readFile(fixture("permission-steer"), "utf8"))
-    .trim()
-    .split("\n");
-  const refusal = [
-    { dir: "in", msg: { id: 99, method: "session/set_config_option" } },
-    {
-      dir: "out",
-      msg: { jsonrpc: "2.0", id: 99, error: { code: -32603, message: "no" } },
-    },
-  ].map((line) => JSON.stringify(line));
-  const file = join(root, "refused.jsonl");
-  await writeFile(
-    file,
-    [...lines.slice(0, 14), ...refusal, ...lines.slice(14)].join("\n"),
-  );
-  const agy = await start(file);
-  await expect(
-    agy.adapter.set({ permissionMode: "skip-permissions" }),
-  ).rejects.toThrow("agy: no");
-  await agy.adapter.prompt({
-    text: "Run the shell command: sleep 20 && echo done.",
-    images: [],
-  });
-  expect((await agy.next("request")).request.harnessId).toBe("2");
-  await agy.adapter.answer("2", [{ picks: [0], text: "" }]);
-  await agy.adapter.steer({ text: "Also, say the word banana.", images: [] });
-  await agy.next("turn-end");
-  // A set with null, or with a mode that agy lacks, sends agy nothing.
-  await expect(agy.adapter.set({ permissionMode: null })).rejects.toThrow(
-    "no mode null",
-  );
-  await expect(
-    agy.adapter.set({ model: "gemini-3.8-flash", permissionMode: "yolo" }),
-  ).rejects.toThrow("no permission mode yolo");
   await agy.adapter.stop();
 });
 

@@ -314,8 +314,9 @@ profiles:
     command: agy
     args: []
     env: {}
-    # The mode that asks nothing: the runner allows each request itself.
-    permission-mode: skip-permissions
+    # agy runs with --dangerously-skip-permissions, so it has no permission
+    # modes.
+    permission-mode: null
 
 # The machines that run agents besides this one, each with a label, an SSH
 # target, and the session that the dashboard follows there. This machine is

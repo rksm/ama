@@ -15,21 +15,6 @@ import type {
 } from "./adapter.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
-/**
- * The mode that asks nothing, which a new agent gets by default. ACP has
- * none, so in it the adapter allows each request itself.
- */
-export const ANTIGRAVITY_ASKS_NOTHING = "skip-permissions";
-
-/** The modes of an Antigravity agent: Antigravity's own, and the one that asks nothing. */
-export const ANTIGRAVITY_MODES = [
-  "default",
-  "accept-edits",
-  "auto",
-  "plan",
-  ANTIGRAVITY_ASKS_NOTHING,
-];
-
 // biome-ignore lint/suspicious/noExplicitAny: a JSON-RPC line, read by the fields that the adapter needs
 type Line = Record<string, any>;
 
@@ -98,8 +83,14 @@ export async function startAntigravity(
   }
   if (from?.fork) throw new Error("Antigravity cannot fork a conversation");
   // The folder flags are those of `agy acp`, so the profile's arguments
-  // come after the subcommand.
-  const fixed = [options.command, "acp", ...options.args];
+  // come after the subcommand. agy asks nothing, in every mode, for the
+  // process's life (E2), so an agent has no permission modes.
+  const fixed = [
+    options.command,
+    "acp",
+    "--dangerously-skip-permissions",
+    ...options.args,
+  ];
   const child = options.spawn({
     argv: fixed,
     cwd: options.cwd,
@@ -130,8 +121,6 @@ export async function startAntigravity(
    * prompt may still run.
    */
   let latest: string | null = null;
-  /** The permission mode as the record names it. */
-  let mode = options.permissionMode;
   /** The permissions that wait for an answer, by Antigravity's ID, with the IDs of their options. */
   const permissions = new Map<string, string[]>();
 
@@ -187,21 +176,12 @@ export async function startAntigravity(
 
   /**
    * A permission becomes a request whose options are the answers that
-   * Antigravity offers. The question's ID holds the options' IDs, which the
-   * answer names, so that an attach can answer the request of the record.
+   * Antigravity offers, should agy ask despite its flag. The question's ID
+   * holds the options' IDs, which the answer names, so that an attach can
+   * answer the request of the record.
    */
   function onPermission(id: string, params: Line) {
     const offered = (params.options ?? []) as Line[];
-    if (mode === ANTIGRAVITY_ASKS_NOTHING) {
-      const allow =
-        offered.find((o) => o.kind === "allow_once") ??
-        offered.find((o) => String(o.kind).startsWith("allow"));
-      if (allow) {
-        return reply(id, {
-          outcome: { outcome: "selected", optionId: allow.optionId },
-        });
-      }
-    }
     const tool = (params.toolCall ?? {}) as Line;
     const optionIds = offered.map((o) => String(o.optionId));
     permissions.set(id, optionIds);
@@ -292,8 +272,7 @@ export async function startAntigravity(
     return {
       model: split ? split.base : model,
       effort: split ? split.level : value("thought_level"),
-      // Antigravity's mode is "default" while the adapter asks nothing.
-      permissionMode: mode === ANTIGRAVITY_ASKS_NOTHING ? mode : value("mode"),
+      permissionMode: null,
     };
   }
 
@@ -375,28 +354,13 @@ export async function startAntigravity(
    * the default model (E1), so each start sets them again. A model of
    * another family may offer other efforts, so the effort goes after it.
    */
-  async function apply({ model, effort, permissionMode }: Settings) {
-    if (permissionMode && !ANTIGRAVITY_MODES.includes(permissionMode)) {
-      throw new Error(
-        `Antigravity has no permission mode ${permissionMode}: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
-      );
-    }
+  async function apply({ model, effort }: Settings) {
     if (model || effort) {
       const name = model ?? settingsOf().model;
       if (!name) throw new Error("agy takes an effort here only with a model");
       const picked = pickModel(name, effort ?? null, configOptions ?? []);
       await configure("model", picked.model);
       if (picked.level) await configure("thought_level", picked.level);
-    }
-    if (permissionMode) {
-      await configure(
-        "mode",
-        permissionMode === ANTIGRAVITY_ASKS_NOTHING
-          ? "default"
-          : permissionMode,
-      );
-      // Only once agy took it, so that a failed switch allows nothing.
-      mode = permissionMode;
     }
   }
 
@@ -515,11 +479,9 @@ export async function startAntigravity(
       });
     },
     set: async (settings) => {
-      // A profile's null leaves agy its own mode at a start, but agy has no
-      // way back to it.
-      if (settings.permissionMode === null) {
+      if (settings.permissionMode) {
         throw new Error(
-          `Antigravity has no mode null: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
+          "Antigravity has no permission modes: agy runs with --dangerously-skip-permissions",
         );
       }
       await apply(settings);
