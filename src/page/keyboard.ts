@@ -1267,7 +1267,7 @@ function sentenceEnds(text: string): number[] {
  * The end of the sentence after the index, where Emacs's M-e stops. A
  * paragraph's end ends its last sentence.
  */
-function sentenceEnd(value: string, index: number): number {
+export function sentenceEnd(value: string, index: number): number {
   let i = index;
   while (i < value.length && /\s/.test(value[i] ?? "")) i++;
   const end = paragraphEnd(value, i);
@@ -1279,7 +1279,7 @@ function sentenceEnd(value: string, index: number): number {
  * The start of the sentence before the index, where Emacs's M-a stops. A
  * paragraph's start starts its first sentence.
  */
-function sentenceStart(value: string, index: number): number {
+export function sentenceStart(value: string, index: number): number {
   let i = index;
   while (i > 0 && /\s/.test(value[i - 1] ?? "")) i--;
   const start = paragraphStart(value, i);

@@ -7,7 +7,12 @@
 // draws none outside a text field.
 
 import { popAvy } from "./avy-ui.ts";
-import { type CursorText, startIsearch } from "./keyboard.ts";
+import {
+  type CursorText,
+  sentenceEnd,
+  sentenceStart,
+  startIsearch,
+} from "./keyboard.ts";
 import type { Commands, EDITING } from "./keys.ts";
 
 type Direction = "forward" | "backward";
@@ -168,6 +173,31 @@ export function createPoint(options: {
     if (edge && !(node === last && past)) return edge;
     const beyond = next && (reach(next, direction).last ?? next);
     return beyond && edgeOf(beyond, direction);
+  }
+
+  /**
+   * The text of a node's paragraph and of the next paragraph in a
+   * direction, as it reads, with a blank line between them, and where each
+   * of its texts starts in it. The sentence moves of a text field
+   * (keyboard.ts) find their way in it.
+   */
+  function twoParagraphs(node: Text, direction: Direction) {
+    const next = reach(node, direction).next;
+    const paragraphs = [paragraphOf(node), next && paragraphOf(next)];
+    if (direction === "backward") paragraphs.reverse();
+    const nodes: { node: Text; start: number }[] = [];
+    let value = "";
+    for (const paragraph of paragraphs) {
+      if (!paragraph) continue;
+      if (value) value += "\n\n";
+      const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+      for (let at = walker.nextNode(); at; at = walker.nextNode()) {
+        if (!rendered(at) || paragraphOf(at) !== paragraph) continue;
+        nodes.push({ node: at as Text, start: value.length });
+        value += (at as Text).data.replace(/\s/g, " ");
+      }
+    }
+    return { value, nodes };
   }
 
   // ---------------------------------------------------------------------------
@@ -372,6 +402,31 @@ export function createPoint(options: {
       const { focusNode, focusOffset } = selection;
       const to = focusNode && paragraphEdge(focusNode, focusOffset, direction);
       if (to) goTo(selection, to);
+    });
+
+  // As in a text field, the moves go on into the next or the previous
+  // paragraph, also of another block.
+  const sentence = (direction: Direction) =>
+    move((selection) => {
+      const { focusNode, focusOffset } = selection;
+      if (!(focusNode instanceof Text)) return;
+      const { value, nodes } = twoParagraphs(focusNode, direction);
+      const here = nodes.find(({ node }) => node === focusNode);
+      if (!here) return;
+      const forward = direction === "forward";
+      const index = here.start + focusOffset;
+      const to = forward
+        ? sentenceEnd(value, index)
+        : sentenceStart(value, index);
+      // An end stays in the text that it ends.
+      const there = nodes.findLast(({ start }) =>
+        forward ? start < to : start <= to,
+      );
+      if (there)
+        goTo(selection, [
+          there.node,
+          Math.min(to - there.start, there.node.length),
+        ]);
     });
 
   /** The first and the last text of the selected block. */
@@ -584,6 +639,8 @@ export function createPoint(options: {
     "previous-line": () => line("backward"),
     "beginning-of-buffer": () => blockEdge("backward"),
     "end-of-buffer": () => blockEdge("forward"),
+    "forward-sentence": () => sentence("forward"),
+    "backward-sentence": () => sentence("backward"),
     "forward-paragraph": () => paragraph("forward"),
     "backward-paragraph": () => paragraph("backward"),
     "isearch-forward": () => search(false),

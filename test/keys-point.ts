@@ -6,10 +6,10 @@
 // Claude conversation the check writes: two prompts and two replies, the
 // first reply with a paragraph, a code block, and a list. SPC and the
 // editing keys show the cursor in the selected block, and the keys move it,
-// also into the next block and by paragraphs, and select text from the mark
-// and by words, lines, and paragraphs, which M-w copies and w > quotes. C-s
-// and C-r search all blocks and leave the cursor at the match. It stops only
-// its own units.
+// also into the next block and by sentences and paragraphs, and select text
+// from the mark and by words, lines, and paragraphs, which M-w copies and
+// w > quotes. C-s and C-r search all blocks and leave the cursor at the
+// match. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -70,7 +70,7 @@ beforeAll(async () => {
     join(transcripts, `${conversation}.jsonl`),
     prompt("First question") +
       reply(FIRST) +
-      prompt("Second question") +
+      prompt("Second question. Is it clear? Yes.") +
       reply("The last answer."),
   );
   dashboard = await startTestDashboard(session);
@@ -203,7 +203,7 @@ test("C-n and C-p move by blocks until the cursor shows, then by lines and into 
     "line one\n|line two\n",
     "|item one",
     "|item two",
-    "|Second question",
+    "|Second question. Is it clear? Yes.",
   ]);
   expect(await selected()).toEqual([second]);
   // Chrome's own move up would jump over the code block. The column is the
@@ -319,6 +319,27 @@ test("M-@, M-l, M-h, and C-x h select a word, a line, a paragraph, and the block
     "item one|",
     "|item one",
     "|line one\nline two\n",
+  ]);
+});
+
+test("M-e and M-a move by sentences, also into the next and the previous block", async () => {
+  await open();
+  await press("n SPC");
+  expect((await point()).at).toBe("|Second question. Is it clear? Yes.");
+  const seen: string[] = [];
+  for (const key of ["M-e", "M-e", "M-e", "M-e", "M-a", "M-a", "M-a", "M-a"]) {
+    await press(key);
+    seen.push((await point()).at);
+  }
+  expect(seen).toEqual([
+    "Second question.| Is it clear? Yes.",
+    "Second question. Is it clear?| Yes.",
+    "Second question. Is it clear? Yes.|",
+    "The last answer.|",
+    "|The last answer.",
+    "Second question. Is it clear? |Yes.",
+    "Second question. |Is it clear? Yes.",
+    "|Second question. Is it clear? Yes.",
   ]);
 });
 

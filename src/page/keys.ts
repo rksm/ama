@@ -1181,6 +1181,8 @@ const POINT: readonly string[] = [
   "backward-char",
   "forward-word",
   "backward-word",
+  "forward-sentence",
+  "backward-sentence",
   "forward-paragraph",
   "backward-paragraph",
   "kill-ring-save",
