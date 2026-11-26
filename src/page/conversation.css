@@ -438,20 +438,31 @@
     font-weight: 600;
     color: var(--text);
   }
-  /* A prompt's, a reply's, and an artifact's head stand in the gutter, next to the column, with its marks under them. */
+  /*
+   * A prompt's, a reply's, and an artifact's head stand in the gutter, next
+   * to the column, with its marks under them. The head floats in the block's
+   * left padding, and its margins take back all of its width, so the text
+   * keeps its place. The block is a flow root, so it grows to hold a head
+   * that wraps onto more lines than the text has, such as a prompt's with
+   * its Rewind button.
+   */
   .prompt,
   .reply,
   .artifact {
     position: relative;
+    display: flow-root;
   }
   .prompt > .head,
   .reply > .head,
   .artifact > .head {
-    position: absolute;
-    left: max(
+    /* Where the head starts in the block's padding, which is the gutter's. */
+    --head-left: max(
       var(--gutter-start),
       calc(var(--gutter) - var(--head-gap) - 13ch)
     );
+    float: left;
+    margin-left: calc(var(--head-left) - var(--gutter));
+    margin-right: calc(var(--gutter) - var(--head-left) - 13ch);
     width: 13ch;
     display: flex;
     flex-wrap: wrap;
@@ -465,7 +476,9 @@
     content: var(--harness);
   }
   :where(:scope.narrow) :is(.prompt, .reply, .artifact) > .head {
-    position: static;
+    float: none;
+    margin-left: 0;
+    margin-right: 0;
     width: auto;
   }
   /* A prompt starts a turn: a rule above it, and its text a little heavier. */

@@ -27,7 +27,6 @@ export function startTestDashboard(
   return startDashboard({
     targets: [session.target],
     port,
-    staleDays: 7,
     concurrency: 1,
     stateDir: join(session.dir, "state"),
     // The defaults, unless a check writes this file.

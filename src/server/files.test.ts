@@ -49,7 +49,7 @@ const request = (body: unknown) =>
   });
 
 test("POST /api/files answers with the paths that name files, unless open-files is off", async () => {
-  const store = new Store(7, targets);
+  const store = new Store(targets);
   const body = {
     machine: "storm",
     cwd: dir,
@@ -76,7 +76,7 @@ test("POST /api/files answers with the paths that name files, unless open-files 
 
 test("POST /api/files/open runs file-opener's command line on the file, and on a remote file's TRAMP path", async () => {
   const log = join(dir, "command.log");
-  const store = new Store(7, targets);
+  const store = new Store(targets);
   // A stand-in command line that writes down the path it gets.
   store.setConfig(
     { ...DEFAULT_CONFIG, fileOpener: `printf '%s\\n' >>${log}` },
@@ -127,7 +127,7 @@ test("POST /api/files/open runs file-opener's command line on the file, and on a
 
 test("POST /api/files/open opens a file of this machine with the desktop's opener by default", async () => {
   const log = join(dir, "opener.log");
-  const store = new Store(7, targets);
+  const store = new Store(targets);
   // A stand-in for xdg-open that writes down the path it gets.
   const opener = ["sh", "-c", 'printf "%s\\n" "$1" >>"$0"', log];
   const file = join(dir, "WIP.org");
@@ -161,7 +161,7 @@ test("POST /api/files/open opens a file of this machine with the desktop's opene
 
 test("POST /api/files/open with browser: true opens a file of this machine with the browser, whatever file-opener says", async () => {
   const log = join(dir, "browser.log");
-  const store = new Store(7, targets);
+  const store = new Store(targets);
   store.setConfig({ ...DEFAULT_CONFIG, fileOpener: "false" }, null);
   // A stand-in for the browser that writes down the path it gets.
   const browser = ["sh", "-c", 'printf "%s\\n" "$1" >>"$0"', log];
@@ -184,7 +184,7 @@ test("POST /api/blocks/open writes the text to a read-only file, opens it with b
   process.env.XDG_RUNTIME_DIR = dir;
   try {
     const log = join(dir, "viewer.log");
-    const store = new Store(7, targets);
+    const store = new Store(targets);
     // A stand-in command line that writes down the path it gets.
     store.setConfig(
       {
@@ -251,7 +251,7 @@ test("GET files lists the files in the agent's folder, and their folders, as git
   await writeFile(join(plain, ".cache/x"), "");
   await writeFile(join(plain, "a/b.txt"), "");
 
-  const store = new Store(7, targets);
+  const store = new Store(targets);
   const snapshot = (cwds: string[]) => ({
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
     agents: cwds.map((cwd, i) => ({
@@ -291,7 +291,7 @@ test("GET files?folder= lists what an absolute folder holds, hidden files too", 
   await mkdir(join(folder, ".hidden"), { recursive: true });
   await mkdir(join(folder, "sub/deeper"), { recursive: true });
   await writeFile(join(folder, "a file.txt"), "");
-  const store = new Store(7, targets);
+  const store = new Store(targets);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
     agents: [
@@ -346,7 +346,7 @@ test("GET files?folder= expands ~/ and environment variables, and $ lists the va
       "WORD=sub",
     ],
   };
-  const store = new Store(7, [machine]);
+  const store = new Store([machine]);
   store.applySnapshot("m3", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
     agents: [

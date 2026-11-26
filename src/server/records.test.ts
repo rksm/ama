@@ -142,7 +142,7 @@ test("the snapshot orders agents by workspace and start, and lists the workspace
 });
 
 function storeWith(records: AgentRecord[]): Store {
-  const store = new Store(7, [{ id: "box", label: "box" }]);
+  const store = new Store([{ id: "box", label: "box" }]);
   store.applySnapshot(
     "box",
     machineSnapshot(byId(records), byId([workspace("w1", 1)])),
@@ -187,7 +187,7 @@ test("a summary of another conversation than the agent's counts as none", () => 
       byId([record("a1", { conversation: conversation(value) })]),
       byId([workspace("w1", 1)]),
     );
-  const store = new Store(7, [{ id: "box", label: "box" }]);
+  const store = new Store([{ id: "box", label: "box" }]);
   store.applySnapshot("box", records("c1"));
   const summary: StoredSummary = {
     summary: { work: "w", status: "done", next: "n", links: [], files: [] },
@@ -248,7 +248,7 @@ test("a dashboard that learns of a close after its restart keeps the agent's sil
   const view = store.agent("box", "a1");
   if (!view) throw new Error("no agent");
   store.silence("box a1", view);
-  const restarted = new Store(7, [{ id: "box", label: "box" }], store.saved());
+  const restarted = new Store([{ id: "box", label: "box" }], store.saved());
   // The close raised the record's count, as each close does.
   const closed = record("a1", {
     seq: 4,
@@ -292,7 +292,7 @@ esac
   );
   await chmod(join(dir, "ama"), 0o755);
   const list = new ClosedList([]);
-  const store = new Store(7, [{ id: "box", label: "box" }], undefined, list);
+  const store = new Store([{ id: "box", label: "box" }], undefined, list);
   const target = {
     id: "box",
     label: "box",
@@ -337,7 +337,7 @@ esac
   );
   await chmod(join(dir, "ama"), 0o755);
   const list = new ClosedList([]);
-  const store = new Store(7, [{ id: "box", label: "box" }], undefined, list);
+  const store = new Store([{ id: "box", label: "box" }], undefined, list);
   const target = {
     id: "box",
     label: "box",

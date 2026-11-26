@@ -71,10 +71,6 @@ const concurrency = positiveInteger(
   "--concurrency",
   values.concurrency ?? env.AMA_CONCURRENCY ?? "6",
 );
-const staleDays = positiveInteger(
-  "--stale-days",
-  values["stale-days"] ?? env.AMA_STALE_DAYS ?? "7",
-);
 // The dashboard's saved state, next to the machine's sessions.
 const stateDir = values["state-dir"] ?? dashboardStateDir(env);
 // Robert's settings. Each key that the file leaves out keeps its default, which the repo's config.yaml lists.
@@ -105,7 +101,6 @@ const targets = [here, ...machines];
 const dashboard = await startDashboard({
   targets,
   port,
-  staleDays,
   concurrency,
   stateDir,
   configFile,
@@ -164,7 +159,6 @@ function serverFlags(args: string[]) {
         session: { type: "string" },
         port: { type: "string" },
         concurrency: { type: "string" },
-        "stale-days": { type: "string" },
         "state-dir": { type: "string" },
         config: { type: "string" },
         "tailnet-host": { type: "string" },

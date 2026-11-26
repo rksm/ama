@@ -144,10 +144,16 @@ import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { metaAgentEntries } from "./meta-agent.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint } from "./point.ts";
 import { quoteText } from "./quote.ts";
-import { openResume, resumeCommand } from "./resume.ts";
+import {
+  askResumeFolder,
+  openResume,
+  resumeClosed,
+  resumeCommand,
+} from "./resume.ts";
 import {
   moveAgent,
   renameAgent,
@@ -2898,10 +2904,11 @@ export function openConversation(
      * chat as the fork's first prompt, when it has one with an answer.
      */
     /**
-     * Starts the closed agent again under its ID, as R on the Recently closed
-     * page does, and shows its conversation in this window.
+     * Starts the closed agent again under its ID, in `folder` or else its
+     * own, as R on the Recently closed page does, and shows its conversation
+     * in this window.
      */
-    async function resumeClosed(): Promise<void> {
+    async function resumeClosedAgent(folder?: string): Promise<void> {
       const entry = closedEntry;
       if (!entry?.resumable || entry.transcriptDeleted) {
         echo("No runner continues this agent's conversation");
@@ -2909,20 +2916,18 @@ export function openConversation(
       }
       if (resumingClosed) return;
       resumingClosed = true;
-      echo(`Resuming ${entry.agent ?? "the agent"} in ${entry.cwd}…`, true);
+      echo(
+        `Resuming ${entry.agent ?? "the agent"} in ${folder ?? entry.cwd}…`,
+        true,
+      );
       try {
-        // A plain fetch, not postJson: a resend would resume the agent twice.
-        const res = await fetch(`${closedBase}/resume`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-          signal,
-        });
-        const reply = await res.json().catch(() => undefined);
-        if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+        const answer = await resumeClosed(entry, folder, signal);
         echo("");
+        // When the folder is gone, the palette asks for another one.
+        if (answer.folderGone)
+          void askResumeFolder(entry, signal, (f) => void resumeClosedAgent(f));
+        else if (answer.conversation) go(root, answer.conversation);
         // A runner's agent that closed again at once has no page.
-        if (reply.conversation) go(root, reply.conversation);
         else
           notice("The agent closed again at once. Its runner's log says why.");
       } catch (err) {
@@ -4699,7 +4704,7 @@ export function openConversation(
       // On a closed agent's page, R resumes the agent itself.
       resume: () => {
         if (closedId !== null) {
-          void resumeClosed();
+          void resumeClosedAgent();
           return;
         }
         const agent = gone ? null : agentMessage?.agent;
@@ -4795,6 +4800,9 @@ export function openConversation(
         followsBottom: () => pinned,
         run: RUN,
         items: BLOCKS,
+        // Clippy's box shows only Clippy's conversation.
+        paletteEntries: () =>
+          boxed ? [] : metaAgentEntries(view, lastingNotice, signal),
         panel: byId("dock"),
         focusPanel: () => {
           if (byId("dock").hidden) return false;

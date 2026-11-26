@@ -37,7 +37,7 @@ function setup(
   autoSummaries = true,
   summaries: Record<string, StoredSummary> = {},
 ) {
-  const store = new Store(7, [{ id: "local", label: "storm" }], {
+  const store = new Store([{ id: "local", label: "storm" }], {
     summaries,
     lines: {},
     manualStatuses: {},

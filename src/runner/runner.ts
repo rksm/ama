@@ -317,6 +317,7 @@ export async function startRunner(
           // This runner's protocol, which a reader checks for Restart.
           proto: PROTO,
           profile: resume?.profile ?? old.profile,
+          cwd: resume?.cwd ?? old.cwd,
           activity: "starting",
           requests: [],
           // A resumed agent does not send its old queue: the page offers it.
@@ -1690,7 +1691,9 @@ function newRecord(
 
 /** The file resume.json in a closed agent's folder, from `ama agent resume`. */
 export interface ResumeParams {
-  profile: Profile;
+  profile?: Profile;
+  /** The agent's new folder, when its old one is gone. */
+  cwd?: string;
 }
 
 async function readResume(dir: string): Promise<ResumeParams | null> {

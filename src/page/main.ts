@@ -113,6 +113,7 @@ import {
 import { move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
+import { metaAgentEntries } from "./meta-agent.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
@@ -2181,32 +2182,6 @@ export function openOverview(
       { signal },
     );
 
-    /**
-     * Starts a meta agent on this machine, in a worktree of config.yaml's
-     * meta-repo and a new workspace at the end (src/server/meta.ts), and opens
-     * its conversation as the Start dialog does.
-     */
-    async function startMetaAgent(): Promise<void> {
-      echo("Starting a meta agent…");
-      try {
-        const body = {
-          id: agentId("", { meta: true }),
-          workspaceId: randomId(),
-        };
-        const { agentId: pane } = await postJson<{ agentId: string }>(
-          "/api/meta-agents",
-          body,
-        );
-        if (signal.aborted) return;
-        openWhenListed("local", pane);
-        echo(
-          "Started a meta agent. Its conversation opens once its row shows.",
-        );
-      } catch (err) {
-        notice(`Starting a meta agent failed: ${(err as Error).message}`);
-      }
-    }
-
     /** Opens the conversation of the agent that a start began, once its row shows, for a minute at most. */
     function openWhenListed(machine: string, pane: string): void {
       started = { key: `agent ${machine}/${pane}`, until: Date.now() + 60_000 };
@@ -2956,10 +2931,8 @@ export function openOverview(
         [...t.agents.values()].some((a) => a.silenced),
       );
       if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
-      if (store.config?.metaRepo) {
-        entries.push({ label: "Start meta agent", run: startMetaAgent });
-      }
       entries.push(
+        ...metaAgentEntries(root, notice, signal),
         { label: "Resume a session by its ID", run: askSession },
         {
           label: "Rename a label",

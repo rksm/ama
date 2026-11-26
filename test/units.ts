@@ -451,6 +451,19 @@ test("a resume ends an old unit that still stops, and takes a new profile", asyn
   if (alive(pid)) process.kill(pid, "SIGKILL");
 });
 
+test("a resume with --folder moves the agent into that folder", async () => {
+  const agent = await start();
+  await ama(["agent", "close", agent.id]);
+  const other = join(root, "other");
+  const refused = await ama(["agent", "resume", agent.id, "--folder", other]);
+  expect(refused.stderr).toContain(`no folder ${other}`);
+  await mkdir(other);
+  const resumed = await ama(["agent", "resume", agent.id, "--folder", other]);
+  expect(resumed.code, resumed.stderr).toBe(0);
+  expect(resumed.json()).toMatchObject({ cwd: other, closed: null });
+  expect((await recordOf(agent.id))?.cwd).toBe(other);
+});
+
 test("of two resumes at once, the second kills no runner of the first", async () => {
   const agent = await start();
   await ama(["agent", "close", agent.id]);

@@ -84,6 +84,7 @@ export function apply(change: Change): void {
     const { config } = change;
     store.config = config;
     store.configError = change.error;
+    store.staleDays = config.staleDays;
     // The pages read these through start.ts, and so does the next load.
     saveView({
       maxWidth: config.maxWidth,

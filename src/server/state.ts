@@ -336,7 +336,6 @@ export class Store {
   >();
 
   constructor(
-    readonly staleDays: number,
     targets: { id: string; label: string }[],
     saved: Saved = {
       summaries: {},
@@ -395,7 +394,7 @@ export class Store {
       agents: [...t.agents.values()],
     }));
     return {
-      staleDays: this.staleDays,
+      staleDays: this.config.staleDays,
       ...this.settings,
       targets,
       clippy: this.clippyMark,

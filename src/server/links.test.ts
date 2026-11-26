@@ -21,7 +21,7 @@ const request = (body: unknown) =>
   });
 
 test("POST /api/links/open runs the opener on an http or https URL, only while open-links is desktop", async () => {
-  const store = new Store(7, []);
+  const store = new Store([]);
   const log = join(dir, "opener.log");
   // A stand-in opener that writes down the URL it gets.
   const opener = ["sh", "-c", `printf '%s\\n' "$1" >>${log}`, "opener"];
@@ -65,7 +65,7 @@ test("POST /api/links/open runs the opener on an http or https URL, only while o
 });
 
 test("POST /api/links/open with browser: true runs the browser, whatever open-links says", async () => {
-  const store = new Store(7, []);
+  const store = new Store([]);
   const log = join(dir, "browser.log");
   const browser = ["sh", "-c", `printf '%s\\n' "$1" >>${log}`, "browser"];
   const url = "https://example.com/report";

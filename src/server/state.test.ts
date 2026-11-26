@@ -24,7 +24,7 @@ function agent(paneId: string, patch: Partial<RecordView> = {}): RecordView {
 }
 
 function storeWithLog() {
-  const store = new Store(7, [{ id: "local", label: "storm" }]);
+  const store = new Store([{ id: "local", label: "storm" }]);
   store.applySnapshot("local", { workspaces: [], agents: [] });
   const changes: Change[] = [];
   store.listen((change) => changes.push(change));
@@ -63,7 +63,7 @@ test("Clippy's mark goes into the state, the saved state, and one change per cha
     { type: "clippy", clippy: null },
   ]);
   const saved = { ...store.saved(), clippy };
-  expect(new Store(7, [], saved).clippy()).toEqual(clippy);
+  expect(new Store([], saved).clippy()).toEqual(clippy);
 });
 
 test("a machine that config.yaml adds or drops comes and goes with its agents", () => {
@@ -269,7 +269,7 @@ test("a summary is outdated when the agent did something after it ran", () => {
 test("a saved summary hangs on its agent's ID", () => {
   const key = summaryKey("local", agent("w1:p9"));
   expect(key).toBe("local w1:p9");
-  const store = new Store(7, [{ id: "local", label: "storm" }], {
+  const store = new Store([{ id: "local", label: "storm" }], {
     summaries: { [key]: stored(5) },
     lines: {},
     manualStatuses: {},
@@ -348,7 +348,7 @@ test("a new status count ends a silence, and so does a status set by hand", () =
 test("a saved silence holds after a restart until the agent did something", () => {
   const key = summaryKey("local", agent("w1:p1"));
   const restart = (seq: number) => {
-    const store = new Store(7, [{ id: "local", label: "storm" }], {
+    const store = new Store([{ id: "local", label: "storm" }], {
       summaries: {},
       lines: {},
       manualStatuses: {},
@@ -673,7 +673,7 @@ test("a label of the AI stays off once taken off, comes back when added by hand,
 });
 
 test("The store remembers each model's window from the records, open and closed, under either name", () => {
-  const store = new Store(7, [{ id: "local", label: "storm" }]);
+  const store = new Store([{ id: "local", label: "storm" }]);
   const ran = (id: string, fields: Parameters<typeof record>[0]) =>
     agentOf(record({ id, ...fields }));
   store.applySnapshot("local", {

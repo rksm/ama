@@ -59,7 +59,7 @@ let stop = () => {};
 afterEach(() => stop());
 
 function setup(waitMs = 5_000) {
-  const store = new Store(7, [local, remote]);
+  const store = new Store([local, remote]);
   store.applySnapshot("local", {
     workspaces: [
       { id: "w1", label: "alpha", number: 1 },

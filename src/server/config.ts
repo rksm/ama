@@ -217,6 +217,8 @@ export interface Config {
   machines: MachineConfig[];
   /** The profiles by name. */
   profiles: Record<string, ProfileConfig>;
+  /** After how many days without activity an agent counts as stale, which "Hide stale" hides. */
+  staleDays: number;
   /** Whether the dashboard resumes the agents that a reboot closed, once per boot. */
   resumeAfterRestart: boolean;
   /**
@@ -267,6 +269,7 @@ export const DEFAULT_CONFIG: Config = {
   labels: { rules: [], ai: true, aiExclude: [] },
   machines: [],
   profiles: DEFAULT_PROFILES,
+  staleDays: 7,
   resumeAfterRestart: false,
   metaRepo: null,
 };
@@ -340,6 +343,12 @@ export function parseConfig(text: string): Config {
       config.machines = parseMachines(value, problems);
     } else if (key === "profiles") {
       config.profiles = parseProfiles(value, problems);
+    } else if (key === "stale-days") {
+      if (typeof value === "number" && value > 0) config.staleDays = value;
+      else
+        problems.push(
+          `stale-days must be a number of days above 0, such as 7 or 0.5, not ${JSON.stringify(value)}`,
+        );
     } else if (key === "resume-after-restart") {
       if (typeof value === "boolean") config.resumeAfterRestart = value;
       else problems.push("resume-after-restart must be true or false");

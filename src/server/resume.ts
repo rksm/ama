@@ -35,6 +35,8 @@ export async function reopenRunner(
   machine: MachineClient,
   store: Store,
   save: () => void,
+  /** The agent's new folder, for a resume whose old one is gone. */
+  folder?: string,
 ): Promise<Response> {
   const id = agent.id;
   const key = summaryKey(target.id, agent);
@@ -45,7 +47,13 @@ export async function reopenRunner(
   let record: AgentRecord;
   try {
     const output = await machine.run(
-      ["agent", how, id, ...(current ? ["--profile", "-"] : [])],
+      [
+        "agent",
+        how,
+        id,
+        ...(current ? ["--profile", "-"] : []),
+        ...(folder ? ["--folder", folder] : []),
+      ],
       current ? JSON.stringify(runnerProfile(name, current)) : "",
     );
     record = JSON.parse(output);

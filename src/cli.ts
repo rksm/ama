@@ -43,8 +43,8 @@ export const COMMANDS = [
 
 export const USAGE = `Usage:
   ama serve [--session NAME] [--port N] [--concurrency N]
-            [--stale-days N] [--state-dir DIR]
-            [--config FILE] [--tailnet-host HOST --tailnet-user LOGIN]
+            [--state-dir DIR] [--config FILE]
+            [--tailnet-host HOST --tailnet-user LOGIN]
       Runs the dashboard server on 127.0.0.1, by default on port 4781, and
       fails when another process holds the port. It
       keeps its saved state in DIR, by default in the folder dashboard of
@@ -53,7 +53,7 @@ export const USAGE = `Usage:
       that file under $XDG_CONFIG_HOME when set, and reloads them when the
       file changes. A key that the file leaves out keeps its default. The
       flags after --session, in their order, also read $AMA_PORT,
-      $AMA_CONCURRENCY, $AMA_STALE_DAYS, $AMA_DASHBOARD_STATE_DIR,
+      $AMA_CONCURRENCY, $AMA_DASHBOARD_STATE_DIR,
       $AMA_CONFIG, $AMA_TAILNET_HOST, and $AMA_TAILNET_USER. It follows the agents
       of the session NAME on this machine, or of $AMA_SESSION, or of the
       session "default". With the tailnet flags, it also takes requests that

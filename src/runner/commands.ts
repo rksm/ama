@@ -185,9 +185,9 @@ export const USAGE = `Usage:
       Prints the end of the runner's log.
   ama agent artifact ID ARTIFACT
       Prints the page of an artifact that the agent showed with ama show.
-  ama agent resume ID [--profile NAME|-]
+  ama agent resume ID [--profile NAME|-] [--folder DIR]
       Starts the runner of a closed agent, with the agent's profile or the
-      one given, and prints the record.
+      one given, and in its folder or DIR, and prints the record.
   ama agent restart ID [--profile NAME|-]
       Stops the agent's runner, also one that hangs, and resumes the agent
       with the code that ama has now.
@@ -720,12 +720,16 @@ const AGENT_COMMANDS: Record<string, Command> = {
   async resume(args, env) {
     const { values, positionals } = parse(args, {
       profile: { type: "string" },
+      folder: { type: "string" },
     });
     const { session, paths } = sessionOf(values, env);
     const id = oneId(positionals);
-    return printStarted(
-      await resumeClosed(paths, session, id, values.profile, env),
-    );
+    const { profile, folder } = values;
+    const given = {
+      profile,
+      folder: folder === undefined ? undefined : resolve(folder),
+    };
+    return printStarted(await resumeClosed(paths, session, id, given, env));
   },
 
   async restart(args, env) {
@@ -744,7 +748,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     }
     await killUnit(session, id, env);
     return printStarted(
-      await resumeAgent(paths, session, id, values.profile, env),
+      await resumeAgent(paths, session, id, { profile: values.profile }, env),
     );
   },
 
@@ -764,7 +768,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       .map((r) => r.id);
     // All at once: each waits for its harness, which can take half a minute.
     const results = await Promise.allSettled(
-      ids.map((id) => resumeClosed(paths, session, id, undefined, env)),
+      ids.map((id) => resumeClosed(paths, session, id, {}, env)),
     );
     let failed = 0;
     results.forEach((result, i) => {
@@ -1078,7 +1082,7 @@ async function resumeClosed(
   paths: SessionPaths,
   session: string,
   id: string,
-  profileValue: string | undefined,
+  given: ResumeGiven,
   env: Env,
 ): Promise<AgentRecord> {
   if (await runnerLives(session, id, env)) {
@@ -1092,7 +1096,7 @@ async function resumeClosed(
   if (state === "deactivating" || state === "failed") {
     await killUnit(session, id, env);
   }
-  return resumeAgent(paths, session, id, profileValue, env);
+  return resumeAgent(paths, session, id, given, env);
 }
 
 /**
@@ -1148,30 +1152,41 @@ async function markBoot(
   }
 }
 
+/** What a resume can change: the profile, as --profile takes it, and the folder, as an absolute path. */
+interface ResumeGiven {
+  profile?: string;
+  folder?: string;
+}
+
 /**
  * Starts the runner of an agent whose unit is gone: hands the runner the
- * profile, when one is given, and waits for the first state.
+ * profile and the folder, when given, and waits for the first state.
  */
 async function resumeAgent(
   paths: SessionPaths,
   session: string,
   id: string,
-  profileValue: string | undefined,
+  given: ResumeGiven,
   env: Env,
 ): Promise<AgentRecord> {
   const record = await recordOf(paths, id);
-  if (profileValue !== undefined) {
-    const { harness, profile } = await readProfile(profileValue, env);
+  const params: ResumeParams = {};
+  if (given.profile !== undefined) {
+    const { harness, profile } = await readProfile(given.profile, env);
     if (harness !== record.harness) {
       throw new UsageError(
         `the agent runs ${record.harness}, so a profile of ${harness} cannot resume it`,
       );
     }
-    const params: ResumeParams = { profile };
+    params.profile = profile;
+  }
+  const folder = given.folder ?? record.cwd;
+  await checkFolder(folder);
+  if (folder !== record.cwd) params.cwd = folder;
+  if (params.profile || params.cwd) {
     await writeWhole(join(agentDir(paths, id), RESUME), params);
   }
-  await checkFolder(record.cwd);
-  await startUnit(session, id, record.cwd, env);
+  await startUnit(session, id, folder, env);
   return firstState(session, id, record.rev, env);
 }
 

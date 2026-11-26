@@ -43,7 +43,7 @@ const question: PendingQuestion = {
 };
 
 function setup() {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   const reads: string[] = [];
   const read = async (a: RecordView): Promise<Transcript> => {
     reads.push(a.id);
@@ -97,7 +97,7 @@ test("the transcript is read when an agent appears and after a status change onl
 });
 
 test("a status change sets the last activity only for an agent whose transcript gives no time", async () => {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   const message = "2026-11-02T10:00:00.000Z";
   const read = async (a: RecordView): Promise<Transcript> => ({
     lastActivity: a.id === "w1:p1" ? message : null,
@@ -136,7 +136,7 @@ test("hidden sub-agents are never read", async () => {
 });
 
 test("queued reads of agents that left are dropped, and stop drops the rest", async () => {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   const reads: string[] = [];
   let release = () => {};
   const read = async (a: RecordView): Promise<Transcript> => {
@@ -169,7 +169,7 @@ test("queued reads of agents that left are dropped, and stop drops the rest", as
 });
 
 test("the tasks of a working Claude agent are read again while it works", async () => {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   const polls: string[] = [];
   const tasks = async (a: RecordView): Promise<Tasks | null> => {
     polls.push(a.id);

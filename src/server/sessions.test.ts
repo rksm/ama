@@ -191,7 +191,7 @@ function setup(
     runner: agentOf(record({})).runner,
     ...patch,
   })) as RecordView[];
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
     agents: records,
@@ -334,7 +334,7 @@ test("GET sessions asks an Antigravity agent's runner, filters own and other fol
       },
       runner: agentOf(record({ harness: "antigravity" })).runner,
     }) as RecordView;
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
     agents: [agyAgent("a1", A), agyAgent("a2", B)],
