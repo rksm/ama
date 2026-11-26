@@ -455,7 +455,8 @@ test("the short forms reach the runner", async () => {
   expect(refused.code).toBe(1);
   expect(refused.json().error).toBe("unknown_request");
 
-  // The fake writes no transcript, so the switch and its preview refuse.
+  // The fake writes no transcript, and the agent ended turns, so the switch
+  // and its preview refuse.
   const profile = { ...JSON.parse(fakeProfile), name: "other" };
   for (const preview of [[], ["--preview"]]) {
     const switched = await ama(
@@ -481,6 +482,19 @@ test("the short forms reach the runner", async () => {
   expect(notOpen.json()).toMatchObject({ ok: false, error: "not_open" });
   expect((await ama(["agent", "forget", id])).code).toBe(0);
   expect((await ama(["agent", "wait", id])).stderr).toContain("no agent a1");
+});
+
+test("harness switches an agent that holds nothing yet, and the preview says so", async () => {
+  const id = "a1";
+  await startAgent(id);
+  const profile = JSON.stringify({ ...JSON.parse(fakeProfile), name: "other" });
+  const harness = ["agent", "harness", id, "--profile", "-"];
+  expect((await ama([...harness, "--preview"], profile)).json()).toMatchObject({
+    ok: true,
+    empty: true,
+  });
+  expect((await ama(harness, profile)).json()).toEqual({ ok: true });
+  expect((await ama(["agent", "get", id])).json().profile.name).toBe("other");
 });
 
 test("save keeps a file in the agent's folder, and a prompt takes it as an image", async () => {

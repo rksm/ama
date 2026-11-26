@@ -906,6 +906,7 @@ test("GET harness answers the preview's counts and estimate, the next model's wi
     background: ["a shell"],
     // claude-work's own mode (switchedMode).
     permissionMode: "plan",
+    empty: false,
     refused: null,
   });
   expect(calls[0]?.request).toMatchObject({ ...TO_WORK, preview: true });
@@ -915,6 +916,18 @@ test("GET harness answers the preview's counts and estimate, the next model's wi
   );
   expect((await route("harness", { model: "opus" }, "GET")).status).toBe(400);
   expect(calls).toHaveLength(1);
+});
+
+test("GET harness passes on that the agent holds nothing yet", async () => {
+  const zero = { prompts: 0, replies: 0, calls: 0 };
+  const { route } = switching({
+    ok: true,
+    counts: zero,
+    estimate: 0,
+    empty: true,
+  });
+  const plan = await (await route("harness", PICK, "GET")).json();
+  expect(plan).toMatchObject({ counts: zero, estimate: 0, empty: true });
 });
 
 test("GET harness names the mode after the switch: plan stays plan where the next harness has it, and another mode takes the next profile's", async () => {
@@ -945,6 +958,7 @@ test("GET harness names the runner's refusal, and a Pi agent cannot compact firs
     canCompact: true,
     background: [],
     permissionMode: "plan",
+    empty: false,
     refused: "the agent is working",
   });
   const pi = switching(

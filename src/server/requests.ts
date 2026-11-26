@@ -207,6 +207,7 @@ export async function runnerRoute(
         runner.permissionMode,
         built.request.permissionMode,
       ),
+      empty: previewed.ok && answer.empty === true,
       refused: previewed.ok ? null : answer.error,
     };
     return Response.json(plan);

@@ -455,11 +455,15 @@ export function openConversation(
         const next = message.page?.stints ?? [];
         const to =
           next.length > Math.max(stints.length, 1) ? next.at(-1) : undefined;
-        notice(
-          to
-            ? `Switched to ${sideName(to)}. The page shows the whole conversation.`
-            : "A new session started. The page shows it from here on.",
-        );
+        const keep = failedFrom === session;
+        failedFrom = null;
+        if (!keep) {
+          notice(
+            to
+              ? `Switched to ${sideName(to)}. The page shows the whole conversation.`
+              : "A new session started. The page shows it from here on.",
+          );
+        }
         local = null;
         // The old session's reply would lose the entry that hides it.
         streamedReply = null;
@@ -609,6 +613,19 @@ export function openConversation(
   signal.addEventListener("abort", () => clearTimeout(noticeTimer));
   /** The notice of the shared modules' errors (labels.ts, resume.ts, and the like), which stays. */
   const lastingNotice = (text: string) => notice(text, true);
+  /**
+   * The conversation of a failed switch of an agent that held nothing yet.
+   * Its old harness starts new, and the failure's notice stays over that
+   * one new session.
+   * lessismore: any error of the switch's request counts as its failure, so
+   * a switch that went through while its answer got lost keeps the notice
+   * too. Revisit when that shows in use.
+   */
+  let failedFrom: string | null = null;
+  const noticeOfSwitch = (text: string, from?: string) => {
+    failedFrom = from ?? null;
+    lastingNotice(text);
+  };
 
   /** A failed request, with the server's error and the HTTP status. */
   class RequestError extends Error {
@@ -4116,7 +4133,7 @@ export function openConversation(
             model,
             effort,
           },
-          lastingNotice,
+          noticeOfSwitch,
           signal,
         );
       listModelChoices(
