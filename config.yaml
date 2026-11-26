@@ -270,10 +270,13 @@ clippy-profile: claude
 
 # The profiles that new agents start with. Each has a name, its key here,
 # and these keys:
-# - harness: claude, codex, pi, or fake, the stand-in of the tests.
+# - harness: claude, codex, pi, antigravity, or fake, the stand-in of the
+#   tests.
 # - command: the program, which the agent's runner finds in its PATH. It
 #   may be a wrapper script.
-# - args: the arguments that the program gets before the runner's own.
+# - args: the arguments that the program gets before the runner's own. An
+#   antigravity profile's go after acp, such as --gemini-dir for another
+#   account's folder.
 # - env: variables for the program, which win over the folder's direnv.
 # - permission-mode: the mode of a new agent, or null for the program's own.
 # A profile here replaces the default of its name, and the others stay. A
@@ -306,6 +309,13 @@ profiles:
     env: {}
     # Pi has no permission modes.
     permission-mode: null
+  antigravity:
+    harness: antigravity
+    command: agy
+    args: []
+    env: {}
+    # The mode that asks nothing: the runner allows each request itself.
+    permission-mode: skip-permissions
 
 # The machines that run agents besides this one, each with a label, an SSH
 # target, and the session that the dashboard follows there. This machine is
@@ -332,8 +342,9 @@ meta-repo: null
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
-# and --effort, codex's -m and model_reasoning_effort, and pi's --model and
-# --thinking. An agent or a key left out keeps the program's own. Resume and
+# and --effort, codex's -m and model_reasoning_effort, pi's --model and
+# --thinking, and agy's model and thinking level, such as gemini-3.8-flash
+# and low. An agent or a key left out keeps the program's own. Resume and
 # Fork do not use these: they go on with the model and effort of their
 # conversation. For example:
 #   agent-models:
@@ -567,9 +578,8 @@ keys:
     scroll-line-up: [S-↑]
     copy-block: [w w]
     copy-block-part: [w b]
+    copy-quote: [w >]
     view-block: [C-g]
-    quote-into-prompt: [">"]
-    quote-into-other-prompt: []
     show-summary: [t s]
     show-context: [t c]
     show-tools: [t t]

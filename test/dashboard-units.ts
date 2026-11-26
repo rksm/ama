@@ -712,6 +712,7 @@ test("a harness switch moves a fake agent to another profile through the routes,
     background: [],
     // The fake harness has no permission modes.
     permissionMode: null,
+    empty: false,
     refused: null,
   });
   expect(plan.estimate).toBeGreaterThan(0);
@@ -791,6 +792,44 @@ test("a harness switch moves a fake agent to another profile through the routes,
     "divider",
   ]);
   expect(three.stints?.map((s) => s.model)).toEqual([null, "quick", "slow"]);
+}, 60_000);
+
+test("a harness switch of a new fake agent, which holds nothing yet, starts the next profile new", async () => {
+  await start("empty", "w1");
+  await waitFor(
+    async () => !!(await agentView("empty"))?.record.conversation,
+    "the agent's conversation",
+  );
+  const base = "api/agents/box/empty";
+  expect(
+    await get<SwitchPlan>(
+      `${base}/harness?profile=fake-b&model=quick&effort=high`,
+    ),
+  ).toMatchObject({
+    counts: { prompts: 0, replies: 0, calls: 0 },
+    estimate: 0,
+    empty: true,
+    refused: null,
+  });
+  const conversation = (await agentView("empty"))?.record.conversation?.value;
+  const res = await post(`${base}/harness`, {
+    profile: "fake-b",
+    model: "quick",
+    effort: "high",
+    conversation,
+    id: crypto.randomUUID(),
+  });
+  expect(await res.json()).toEqual({ ok: true });
+  await waitFor(
+    async () => (await agentView("empty"))?.record.runner.profile === "fake-b",
+    "the switch",
+  );
+  const after = (await agentView("empty"))?.record.conversation as
+    | Conversation
+    | undefined;
+  expect(after?.value).not.toBe(conversation);
+  expect(after).not.toHaveProperty("marker");
+  expect(after).not.toHaveProperty("earlier");
 }, 60_000);
 
 /**

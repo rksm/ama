@@ -82,6 +82,10 @@ export async function forkRunner(
   if (!conversation || !agent.cwd) {
     return errorResponse(409, "the agent names no conversation to fork yet");
   }
+  // Its adapter would refuse the fork only in the new agent's start.
+  if (agent.harness === "antigravity") {
+    return errorResponse(409, "an Antigravity agent cannot fork yet");
+  }
   const profileName = agent.runner.profile;
   const profile = currentProfile(agent, store.getConfig().profiles);
   if (!profile) {

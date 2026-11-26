@@ -133,8 +133,11 @@ export const USAGE = `Usage:
       after a rewind of Claude Code a prompt first. It leaves the profile
       meta alone, and plan stays plan where the next harness has it. When
       the next harness does not start, the agent goes on in the old one.
+      An agent that holds nothing yet, without an earlier stint, an ended
+      turn, or a transcript, starts the next harness as a new agent would.
       With --preview, it switches nothing, and prints what the next model
-      would get: the counts, and the estimate of its tokens.
+      would get: the counts, the estimate of its tokens, and whether the
+      agent holds nothing yet (empty).
   ama agent save ID NAME
       Saves stdin as the file NAME in a new folder of the agent's folder,
       for a prompt that names it, and prints the file's path.

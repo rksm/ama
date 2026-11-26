@@ -1669,15 +1669,120 @@ test("a harness switch refuses what it cannot switch", async () => {
       profile: { harness: "fake", ...claudeFake("fake-b"), name: "meta" },
     }),
   ).toBe("bad_request");
+  // No switch goes onto Antigravity yet, and it is refused before the old
+  // harness stops.
+  const before = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(
+    await call(agent, {
+      ...request,
+      profile: {
+        harness: "antigravity",
+        name: "antigravity",
+        command: "agy",
+        args: [],
+        env: {},
+      },
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: "bad_request",
+    message: "no harness switch goes onto Antigravity yet",
+  });
+  expect((await call(agent, { type: "get" })).record?.rev).toBe(before.rev);
   await call(agent, { type: "prompt", text: "work 2000" });
   await until(agent, (r) => r.activity === "working");
   expect(await refused({})).toBe("busy");
   expect(await refused({ preview: true })).toBe("busy");
   await call(agent, { type: "interrupt" });
+});
 
-  // A conversation without a transcript.
-  const { agent: plain, record: none } = await idleAgent();
-  expect(await call(plain, toProfile(none, "fake-b"))).toMatchObject({
+test("a harness switch of an agent that holds nothing yet starts the next harness new", async () => {
+  // The fake writes no transcript.
+  const { agent, record: first } = await idleAgent();
+  expect(
+    await call(agent, { ...toProfile(first, "fake-b"), preview: true }),
+  ).toMatchObject({
+    ok: true,
+    counts: { prompts: 0, replies: 0, calls: 0, tokens: 0 },
+    estimate: 0,
+    empty: true,
+  });
+
+  const request = { ...toProfile(first, "fake-b"), id: "h", at: Date.now() };
+  expect(await call(agent, request)).toEqual({ ok: true });
+  expect(await call(agent, request)).toEqual({ ok: true });
+  const { record: after } = await call(agent, { type: "get" });
+  expect(after).toMatchObject({
+    id: first.id,
+    harness: "fake",
+    profile: { name: "fake-b" },
+    model: "fake-b-model",
+    effort: "high",
+    permissionMode: "plan",
+    activity: "idle",
+    turns: 0,
+  });
+  expect(after?.conversation?.value).not.toBe(first.conversation?.value);
+  expect(after?.conversation).not.toHaveProperty("marker");
+  expect(after?.conversation).not.toHaveProperty("earlier");
+  // No history: the fake writes one only for a start from a history.
+  expect(await Array.fromAsync(new Bun.Glob("**/*.jsonl").scan(root))).toEqual(
+    [],
+  );
+  await nextTurnIsOurs(agent, 0);
+});
+
+test("a harness switch of an agent that holds nothing yet goes back to a new start of the old harness", async () => {
+  const { agent, record } = await idleAgent();
+  const failed = await call(agent, {
+    ...toProfile(record, "gone"),
+    profile: { harness: "fake", ...claudeFake("gone"), command: "no-harness" },
+  });
+  expect(failed).toMatchObject({ ok: false, error: "failed" });
+  const back = await until(agent, (r) => r.activity === "idle");
+  expect(back).toMatchObject({
+    profile: record.profile,
+    model: record.model,
+    closed: null,
+  });
+  // A new conversation, not a resume of the one that holds nothing.
+  expect(back.conversation?.value).not.toBe(record.conversation?.value);
+  await nextTurnIsOurs(agent, 0);
+});
+
+test("a harness switch refuses an agent that worked and whose transcript is missing", async () => {
+  // A turn ended.
+  const { agent } = await idleAgent();
+  await call(agent, { type: "prompt", text: "hi" });
+  const worked = await until(agent, (r) => r.turns === 1);
+  for (const preview of [false, true]) {
+    expect(
+      await call(agent, { ...toProfile(worked, "fake-b"), preview }),
+    ).toMatchObject({ ok: false, error: "no_transcript" });
+  }
+
+  // An earlier stint, whose newest transcript is missing.
+  const earlier = {
+    conversation: claudeConversation("fake-z", "old"),
+    marker: null,
+    start: 0,
+    end: 10,
+    profile: "fake-z",
+    model: null,
+    switchedAt: 1,
+  };
+  const { agent: chained, record: none } = await idleAgent({
+    from: {
+      conversation: {
+        ...claudeConversation("fake-a", "c1"),
+        marker: `hs-${crypto.randomUUID()}`,
+        earlier: [earlier],
+      },
+      fork: false,
+    },
+  });
+  expect(none.turns).toBe(0);
+  expect(await call(chained, toProfile(none, "fake-b"))).toMatchObject({
     ok: false,
     error: "no_transcript",
   });

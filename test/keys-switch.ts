@@ -10,14 +10,16 @@
 // agent's program answers every profile with the same models
 // (startTestDashboard). A plan over 90% of the window comes from a stand-in
 // of the page's fetch, since a fake model's window is large. Last, the
-// agent switches to fake-b, and the page starts over on the chain. It stops
-// only its own units.
+// agent switches to fake-b, and the page starts over on the chain. A second
+// fake agent, new and without a transcript, holds nothing yet, so it
+// switches without the confirmation. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import {
+  cdp,
   js,
   load,
   press,
@@ -91,6 +93,23 @@ beforeAll(async () => {
     ],
     JSON.stringify(profile),
   );
+  await session.ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      "fresh",
+      "--name",
+      "fresh",
+      "--profile",
+      "-",
+      "--folder",
+      "/tmp",
+      "--workspace",
+      workspace,
+    ],
+    JSON.stringify(profile),
+  );
   dashboard = await startTestDashboard(session);
   page = new URL("agents/local/mover", dashboard.url).href;
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
@@ -137,6 +156,12 @@ async function open() {
 
 /** m, the profile, its model opus, and the effort high: the confirmation opens. */
 async function confirmation(profile = "fake-b") {
+  await pickSwitch(profile);
+  await waitFor(dialogOpen, "the confirmation");
+}
+
+/** m, the profile, its model opus, and the effort high. */
+async function pickSwitch(profile: string) {
   // Each list comes after an ask, so the check waits for its note first.
   await press("m");
   await asks("Switch fake to a model");
@@ -149,7 +174,6 @@ async function confirmation(profile = "fake-b") {
   // The efforts start on the model's default.
   expect(await entries()).toEqual(["low", "high · default"]);
   await press("RET");
-  await waitFor(dialogOpen, "the confirmation");
 }
 
 /** A stand-in for the page's GET harness, whose plan holds `change`. */
@@ -380,4 +404,82 @@ test("y switches the agent, and the page starts over on the chain with a notice 
     "opus",
     "high",
   ]);
+});
+
+test("an agent that holds nothing yet switches without the confirmation, and a failed switch says why after its old harness started new", async () => {
+  // The sessions of the live stream's pages, recorded before the page's own
+  // script runs. Chrome runs such a script only while the Page domain is on.
+  await cdp("Page.enable");
+  const { identifier } = await cdp<{ identifier: string }>(
+    "Page.addScriptToEvaluateOnNewDocument",
+    {
+      source: `
+        window.sessions = [];
+        window.EventSource = class extends EventSource {
+          constructor(url, options) {
+            super(url, options);
+            this.addEventListener("message", (e) => {
+              try {
+                const message = JSON.parse(e.data);
+                if (message.type === "page") sessions.push(message.session);
+              } catch {}
+            });
+          }
+        };`,
+    },
+  );
+  try {
+    await load(new URL("agents/local/fresh", dashboard?.url).href);
+  } finally {
+    await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await cdp("Page.disable");
+  }
+  await until(`document.activeElement.matches("#dock textarea")`);
+  await press("ESC");
+  const fresh = async () =>
+    JSON.parse(await session.ama(["agent", "call", "fresh"], '{"type":"get"}'))
+      .record;
+  const first = (await fresh()).conversation.value;
+  await pickSwitch("broken");
+  const failed = `document.getElementById("notice").textContent.startsWith("Switching to broken (the fake harness) failed: ")`;
+  await until(failed);
+  // The old harness started new, and its new session reaches the page.
+  await waitFor(
+    async () => (await fresh()).conversation.value !== first,
+    "the new session",
+  );
+  const next = (await fresh()).conversation.value;
+  await waitFor(
+    async () => (await js<string[]>(`window.sessions`)).includes(next),
+    "the new session on the page",
+  );
+  expect(await js<boolean>(failed)).toBe(true);
+
+  // Each dialog that opens, by its ID.
+  await js(`(() => {
+    const real = HTMLDialogElement.prototype.showModal;
+    window.shownDialogs = [];
+    HTMLDialogElement.prototype.showModal = function () {
+      window.shownDialogs.push(this.id);
+      return real.call(this);
+    };
+    return true;
+  })()`);
+  await pickSwitch("fake-b");
+  await until(
+    `document.getElementById("notice").textContent === "A new session started. The page shows it from here on."`,
+  );
+  expect(await js<string[]>(`window.shownDialogs`)).not.toContain(
+    "switch-dialog",
+  );
+  const record = JSON.parse(
+    await session.ama(["agent", "call", "fresh"], '{"type":"get"}'),
+  ).record;
+  expect([record.profile.name, record.model, record.effort]).toEqual([
+    "fake-b",
+    "opus",
+    "high",
+  ]);
+  expect(record.conversation).not.toHaveProperty("marker");
+  expect(record.conversation).not.toHaveProperty("earlier");
 });

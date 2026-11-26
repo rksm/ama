@@ -16,7 +16,11 @@ import { createServer, type Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { activeEntries, readChain } from "../conversation/chain.ts";
-import { markerText, newMarkerId } from "../conversation/marker.ts";
+import {
+  harnessName,
+  markerText,
+  newMarkerId,
+} from "../conversation/marker.ts";
 import {
   fieldError,
   offersChat,
@@ -38,6 +42,7 @@ import type {
   Settings,
   StartAdapter,
 } from "./adapter.ts";
+import { startAntigravity } from "./antigravity.ts";
 import { startClaude } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { harnessSetup } from "./environment.ts";
@@ -58,7 +63,7 @@ import {
   socketFile,
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
-import { META_PROFILE, switchedMode } from "./profiles.ts";
+import { META_PROFILE, switchedMode, TAKES_NO_HISTORY } from "./profiles.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -95,6 +100,7 @@ import {
 } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
+  antigravity: startAntigravity,
   claude: startClaude,
   codex: startCodex,
   fake: startFake,
@@ -737,11 +743,11 @@ export async function startRunner(
    * conversation, or attaches to the harness that the holder holds. An
    * attach takes the harness's environment as it runs: a new one would run
    * direnv, which can take longer than the holder waits. A harness switch
-   * starts the next harness from a history, with its setup, and its
-   * conversation brings that setup into the record (naming). Each start of
-   * a switch, also the one back to the old harness, runs `switching`: the
-   * request waits for it, so it has a time limit, and it fails when its
-   * harness ends before it is ready.
+   * starts the next harness from a history, or new for an agent that holds
+   * nothing yet, with its setup, and its conversation brings that setup
+   * into the record (naming). Each start of a switch, also the one back to
+   * the old harness, runs `switching`: the request waits for it, so it has a
+   * time limit, and it fails when its harness ends before it is ready.
    */
   async function startHarness(
     from: AdapterOptions["from"],
@@ -1291,6 +1297,12 @@ export async function startRunner(
         if ("preview" in r && typeof r.preview !== "boolean") {
           return refuse("bad_request", "preview is true or false");
         }
+        if (TAKES_NO_HISTORY.includes(profile.harness as Harness)) {
+          return refuse(
+            "bad_request",
+            `no harness switch goes onto ${harnessName(profile.harness as string)} yet`,
+          );
+        }
         if (profile.name === record.profile.name) {
           return refuse(
             "bad_request",
@@ -1325,8 +1337,12 @@ export async function startRunner(
         // A turn or a request that came and went during the reads.
         const seq = record.seq;
         const own = record.conversation as Conversation;
-        // Without its file, the newest stint's own part is empty.
-        if (!(await readChain(own, null)).at(-1)?.end) {
+        // Without its file, the newest stint's own part is empty. An agent
+        // that holds nothing yet starts the next harness new (D21). One that
+        // worked would lose its conversation without a word.
+        const written = (await readChain(own, null)).at(-1)?.end;
+        const empty = !written && !own.earlier?.length && record.turns === 0;
+        if (!written && !empty) {
           return refuse(
             "no_transcript",
             `the conversation ${own.value} has no transcript`,
@@ -1348,7 +1364,11 @@ export async function startRunner(
           await activeEntries(own, record.model, null),
         );
         if (r.preview === true) {
-          return ok({ counts, estimate: switchEstimate(counts, next.harness) });
+          return ok({
+            counts,
+            estimate: switchEstimate(counts, next.harness),
+            empty,
+          });
         }
         refused =
           refusal() ??
@@ -1356,12 +1376,6 @@ export async function startRunner(
             ? refuse("busy", "the agent worked while the switch read it")
             : null);
         if (refused) return refused;
-        const id = newMarkerId();
-        const text = markerText(
-          id,
-          { harness: record.harness, model: record.model },
-          { harness: next.harness, model: next.model },
-        );
         // The record names the old harness until the next one names its
         // conversation, so a runner that dies meanwhile starts the old one.
         const before = {
@@ -1383,27 +1397,35 @@ export async function startRunner(
         await endHarness(old);
         let failure: string | null = null;
         try {
-          // The old transcript's size now that its harness ended.
-          const ended = (await readChain(own, null)).at(-1);
-          const { source, agent, kind, value, configDir } = own;
-          const stint: Stint = {
-            conversation: { source, agent, kind, value, configDir },
-            marker: own.marker ?? null,
-            start: ended?.start ?? 0,
-            end: ended?.end ?? 0,
-            profile: record.profile.name,
-            model: record.model,
-            switchedAt: Date.now(),
-          };
-          const earlier = [...(own.earlier ?? []), stint];
-          await startHarness(
-            { history: { items, marker: { id, text } } },
-            {
-              switching: true,
-              next: { chain: { marker: id, earlier }, setup: next, request: r },
-            },
-          );
-          if (record.conversation?.marker !== id) {
+          let from: AdapterOptions["from"] = null;
+          let chain: Chain = {};
+          if (!empty) {
+            // The old transcript's size now that its harness ended.
+            const ended = (await readChain(own, null)).at(-1);
+            const { source, agent, kind, value, configDir } = own;
+            const stint: Stint = {
+              conversation: { source, agent, kind, value, configDir },
+              marker: own.marker ?? null,
+              start: ended?.start ?? 0,
+              end: ended?.end ?? 0,
+              profile: record.profile.name,
+              model: record.model,
+              switchedAt: Date.now(),
+            };
+            const id = newMarkerId();
+            const text = markerText(
+              id,
+              { harness: record.harness, model: record.model },
+              { harness: next.harness, model: next.model },
+            );
+            from = { history: { items, marker: { id, text } } };
+            chain = { marker: id, earlier: [...(own.earlier ?? []), stint] };
+          }
+          await startHarness(from, {
+            switching: true,
+            next: { chain, setup: next, request: r },
+          });
+          if (record.conversation === own) {
             failure = `${next.profile.name} named no conversation`;
           }
         } catch (err) {
@@ -1411,7 +1433,7 @@ export async function startRunner(
         }
         if (failure === null) return accept(r);
         if (closing) return refuse("closed", "the agent closed");
-        // Back to the old harness, on the old conversation.
+        // Back to the old harness, on the old conversation, or new as well.
         log(`the switch to ${next.profile.name} failed: ${failure}`);
         // A harness that started without naming its conversation.
         const started = adapter as Adapter | null;
@@ -1426,7 +1448,7 @@ export async function startRunner(
         );
         try {
           await startHarness(
-            { conversation: own, fork: false },
+            empty ? null : { conversation: own, fork: false },
             { switching: true },
           );
         } catch (err) {

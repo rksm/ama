@@ -1242,6 +1242,12 @@ export const CONVERSATION = [
         label: "Copy the block, or a code block, quote, or table of it",
         keys: ["w b"],
       },
+      {
+        name: "copy-quote",
+        label:
+          "Copy the selected text, or else the block, as a quote with a link to the block",
+        keys: ["w >"],
+      },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
@@ -1254,18 +1260,6 @@ export const CONVERSATION = [
         label:
           "Open the block's text read-only, with config.yaml's conversation.block-viewer",
         keys: ["C-g"],
-      },
-      {
-        name: "quote-into-prompt",
-        label:
-          "Quote the selected text, or else the block, into this agent's prompt; with C-u, into another agent's",
-        keys: [">"],
-      },
-      {
-        name: "quote-into-other-prompt",
-        label:
-          "Quote the selected text, or else the block, into another open agent's prompt",
-        keys: [],
       },
     ],
   },

@@ -603,6 +603,7 @@ test("a harness switch refuses while a turn runs, and moves a fake agent to anot
   );
   expect(await plan()).toMatchObject({
     counts: { prompts: 1, replies: 1 },
+    empty: false,
     refused: null,
   });
 

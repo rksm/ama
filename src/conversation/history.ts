@@ -14,12 +14,15 @@
 // - A runner's agent writes no history file either: neither Claude's SDK nor
 //   Codex's app-server does. So the script greps the prompt lines out of the
 //   transcripts of the machine's runner agents, in the config folder of each
-//   agent's profile, and the record names the folder.
+//   agent's profile, and the record names the folder. The search reads
+//   Antigravity's prompts only from the runner agents' transcripts, not
+//   from agy in a terminal.
 //
 // These files sit in the default config folders: the read ignores
 // CLAUDE_CONFIG_DIR, CODEX_HOME, PI_CODING_AGENT_DIR, and GROK_HOME of a
 // terminal's agent. A prompt that several files hold lists once.
 
+import { antigravityItems } from "./antigravity.ts";
 import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
 import { type Item, withoutView } from "./entries.ts";
@@ -39,7 +42,7 @@ export interface PastPrompt {
   text: string;
   /** When it was sent, in ms since the epoch. */
   time: number;
-  harness: "claude" | "codex" | "pi" | "grok";
+  harness: "claude" | "codex" | "pi" | "grok" | "antigravity";
   /** The agent's working folder, or null when the record does not say. */
   folder: string | null;
 }
@@ -65,6 +68,7 @@ const RUNNER_PROMPTS: Record<
     items: codexItems,
   },
   pi: { lines: ['"role":"user"'], items: piItems },
+  antigravity: { lines: ['"type":"USER_INPUT"'], items: antigravityItems },
 };
 
 /**

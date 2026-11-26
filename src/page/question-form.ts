@@ -50,6 +50,7 @@ const AGENT_NAMES: Record<Asked["agent"], string> = {
   claude: "Claude",
   codex: "Codex",
   pi: "Pi",
+  antigravity: "Antigravity",
   fake: "The fake harness",
 };
 

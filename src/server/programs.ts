@@ -80,6 +80,10 @@ const PROBES: Record<Harness, Probe> = {
   claude: askClaude,
   codex: askCodex,
   pi: askPi,
+  // lessismore: agy acp names its models and commands only in a session,
+  // and a session/new leaves a conversation on the disk, so it gets no
+  // probe. Revisit when agy lists them without a session.
+  antigravity: async () => ({ models: [], commands: [] }),
   fake: askFake,
 };
 type Probe = (

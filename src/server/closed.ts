@@ -289,12 +289,18 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
 // ---------------------------------------------------------------------------
 // Resuming, and the transcript check
 
-/** What each program takes after its name to resume a session. */
-const RESUME_ARGS = new Map<string, (id: string) => string>([
-  ["claude", (id) => `--resume ${id}`],
-  ["codex", (id) => `resume ${id}`],
-  ["pi", (id) => `--session ${id}`],
-  ["grok", (id) => `--resume ${id}`],
+/**
+ * The command that resumes a session in each program.
+ * lessismore: agy takes no Gemini folder outside of acp, so an Antigravity
+ * agent of a profile with --gemini-dir resumes in the default folder, which
+ * lacks its conversation. Revisit when a profile sets one.
+ */
+const RESUME_COMMANDS = new Map<string, (id: string) => string>([
+  ["claude", (id) => `claude --resume ${id}`],
+  ["codex", (id) => `codex resume ${id}`],
+  ["pi", (id) => `pi --session ${id}`],
+  ["grok", (id) => `grok --resume ${id}`],
+  ["antigravity", (id) => `agy --conversation ${id}`],
 ]);
 
 /**
@@ -304,11 +310,11 @@ const RESUME_ARGS = new Map<string, (id: string) => string>([
  */
 export function resumeCommand(record: RecordView): string | null {
   const session = record.conversation;
-  const args = session && RESUME_ARGS.get(session.agent);
-  if (!session || !args) return null;
+  const resume = session && RESUME_COMMANDS.get(session.agent);
+  if (!session || !resume) return null;
   const configDir = runnerConfigDir(record);
   const variable = CONFIG_VARIABLES[session.agent];
-  const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${session.agent} ${args(shellQuote(session.value))}`;
+  const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${resume(shellQuote(session.value))}`;
   return record.cwd ? `cd ${shellQuote(record.cwd)} && ${command}` : command;
 }
 

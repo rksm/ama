@@ -76,11 +76,9 @@ import {
 import { blockLink, blockOfHash, blockPart } from "./agent-links.ts";
 import {
   act,
-  addToDraft,
   agentUrl,
   createAgentPanel,
   createTextEditor,
-  draftKey,
   type Prompt,
   postJson,
   type TextEditor,
@@ -101,7 +99,6 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
-import { conversationAgent } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
@@ -117,7 +114,6 @@ import {
   go,
   inActiveWindow,
   killBufferOf,
-  pickAgent,
   remount,
   setAddress,
   tabView,
@@ -459,11 +455,15 @@ export function openConversation(
         const next = message.page?.stints ?? [];
         const to =
           next.length > Math.max(stints.length, 1) ? next.at(-1) : undefined;
-        notice(
-          to
-            ? `Switched to ${sideName(to)}. The page shows the whole conversation.`
-            : "A new session started. The page shows it from here on.",
-        );
+        const keep = failedFrom === session;
+        failedFrom = null;
+        if (!keep) {
+          notice(
+            to
+              ? `Switched to ${sideName(to)}. The page shows the whole conversation.`
+              : "A new session started. The page shows it from here on.",
+          );
+        }
         local = null;
         // The old session's reply would lose the entry that hides it.
         streamedReply = null;
@@ -613,6 +613,19 @@ export function openConversation(
   signal.addEventListener("abort", () => clearTimeout(noticeTimer));
   /** The notice of the shared modules' errors (labels.ts, resume.ts, and the like), which stays. */
   const lastingNotice = (text: string) => notice(text, true);
+  /**
+   * The conversation of a failed switch of an agent that held nothing yet.
+   * Its old harness starts new, and the failure's notice stays over that
+   * one new session.
+   * lessismore: any error of the switch's request counts as its failure, so
+   * a switch that went through while its answer got lost keeps the notice
+   * too. Revisit when that shows in use.
+   */
+  let failedFrom: string | null = null;
+  const noticeOfSwitch = (text: string, from?: string) => {
+    failedFrom = from ?? null;
+    lastingNotice(text);
+  };
 
   /** A failed request, with the server's error and the HTTP status. */
   class RequestError extends Error {
@@ -1458,8 +1471,8 @@ export function openConversation(
         "--harness",
         JSON.stringify(shown.harness ?? "agent"),
       );
-      // A quote from this view's blocks names its agent, also a quote into
-      // another window's agent (quoteFrom). A subagent's blocks have no
+      // A quote from this view's blocks names its agent, also one that
+      // another window copies (quoteFrom). A subagent's blocks have no
       // agent link of their own, so its quotes link its agent alone.
       root.dataset.quoteSource = [
         shown.workspace,
@@ -3426,15 +3439,13 @@ export function openConversation(
     }
 
     // ---------------------------------------------------------------------------
-    // Quote into prompt (quote.ts)
+    // Copy as a quote (quote.ts)
     //
-    // > quotes the text that Robert selected inside one block, also in
-    // another window's conversation, or else this view's selected block, into
-    // this agent's prompt box. C-u > and quote-into-other-prompt put the quote
-    // into the draft of an open agent that Robert picks in the buffer menu, and
-    // so does > on a page without a prompt box. Nothing gets sent. Each view
-    // names its agent on its root (renderHeader), and each block what it is
-    // (blockWhat), so a selection in another window quotes from there.
+    // w > copies the text that Robert selected inside one block, also in
+    // another window's conversation, or else this view's selected block, as a
+    // quote with a link to the block. Each view names its agent on its root
+    // (renderHeader), and each block what it is (blockWhat), so a selection in
+    // another window quotes from there.
 
     /** The quote of the selected text or block, or null once the echo area said why there is none. */
     async function quoteFrom(): Promise<string | null> {
@@ -3511,24 +3522,9 @@ export function openConversation(
       });
     }
 
-    async function quote(other: boolean): Promise<void> {
+    async function copyQuote(): Promise<void> {
       const text = await quoteFrom();
-      if (text === null || signal.aborted) return;
-      /** This agent's draft, or null for a page without a prompt box. */
-      const own = readOnly || gone ? null : draftKey(machine, pane);
-      if (own && !other) return agentPanel.quote(text);
-      pickAgent("Quote into the prompt of", (address) => {
-        const agent = conversationAgent(address);
-        if (!agent || signal.aborted) return;
-        const key = draftKey(agent.machine, agent.id);
-        if (key === own) return agentPanel.quote(text);
-        // Without storage, no panel learns of the draft, which holds the quote.
-        if (addToDraft(key, text)?.stored === false)
-          lastingNotice(
-            `Could not quote into the prompt of ${agent.id}: the browser stores no draft`,
-          );
-        else echo(`Quoted into the prompt of ${agent.id}`);
-      });
+      if (text !== null) await copyLong(text, "quote");
     }
 
     // ---------------------------------------------------------------------------
@@ -4137,7 +4133,7 @@ export function openConversation(
             model,
             effort,
           },
-          lastingNotice,
+          noticeOfSwitch,
           signal,
         );
       listModelChoices(
@@ -4527,6 +4523,7 @@ export function openConversation(
 
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
+      "copy-quote": () => void copyQuote(),
       // A subagent's page copies its agent's ID.
       "copy-agent-id": () => {
         if (closedId !== null)
@@ -4585,8 +4582,6 @@ export function openConversation(
         else agentPanel.stop();
       },
       "edit-block": openEditor,
-      "quote-into-prompt": (arg) => void quote(arg),
-      "quote-into-other-prompt": () => void quote(true),
       "save-edit": () => void saveEdit(),
       "cancel-edit": closeEditor,
       rewind: () => {

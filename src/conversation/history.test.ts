@@ -167,6 +167,27 @@ test("readPromptHistory reads the prompts of runner agents from their transcript
     `codex-work/sessions/2026/11/10/rollout-2026-11-10T11-30-00-${thread}_01a1c246-6344-70d2-85ca-000000000001.jsonl`,
     lines(prompt(11, "After the rewind")),
   );
+  const session = "bc56e7fb-2640-48be-b17f-454545454545";
+  await write(
+    `gemini-work/antigravity-cli/brain/${session}/.system_generated/logs/transcript_full.jsonl`,
+    lines(
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        created_at: iso(12),
+        content:
+          "<USER_REQUEST>\nFrom a runner's Antigravity\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe time.\n</ADDITIONAL_METADATA>",
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        created_at: iso(12),
+        content: "A reply, no prompt",
+      },
+    ),
+  );
   const runner = (agent: string, value: string, folder: string) => ({
     conversation: {
       agent,
@@ -179,10 +200,12 @@ test("readPromptHistory reads the prompts of runner agents from their transcript
   const prompts = await readPromptHistory("/p/runner", machine, undefined, [
     runner("claude", id, "claude-work"),
     runner("codex", thread, "codex-work"),
+    runner("antigravity", session, "gemini-work"),
     // An agent without a conversation yet reads nothing.
     { conversation: null, cwd: "/p/runner" },
   ]);
   expect(prompts.map((p) => [p.text, p.harness, p.time])).toEqual([
+    ["From a runner's Antigravity", "antigravity", at(12)],
     ["After the rewind", "codex", at(11)],
     ["From a runner's Codex", "codex", at(10)],
     ["From a runner's Claude", "claude", at(9)],

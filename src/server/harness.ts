@@ -44,6 +44,11 @@ export interface SwitchPlan {
    * names none, as Pi's default profile.
    */
   permissionMode: string | null;
+  /**
+   * The agent holds nothing yet, so the next harness starts as for a new
+   * agent (D21), and the page switches without the confirmation.
+   */
+  empty: boolean;
   /** Why the agent cannot switch now, such as a turn that runs (D8), or null. */
   refused: string | null;
 }

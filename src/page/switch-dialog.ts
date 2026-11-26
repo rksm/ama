@@ -2,7 +2,8 @@
 // switch's pick of another profile, a model, and an effort comes here
 // (HARNESS-SWITCH.org, "The server and the pages", D20). The server says
 // what the next model gets (GET harness), and the dialog names it, as
-// Rewind's and Close's dialogs do. Over 90% of the next model's window it
+// Rewind's and Close's dialogs do. An agent that holds nothing yet
+// switches without it (D21). Over 90% of the next model's window it
 // offers "Compact first", which has the agent's own harness compact, and
 // "Switch anyway". The server sends the runner's request harness (POST
 // harness), and the page then starts over with the new conversation.
@@ -82,12 +83,13 @@ const listed = (items: string[]) =>
 /**
  * Asks the server what the switch hands over, and opens the dialog. When
  * the agent cannot switch now, as while a turn runs, and when a request
- * fails, `notice` says why, the calling buffer's. When the buffer's
+ * fails, `notice` says why, the calling buffer's, with the conversation
+ * when the switch of an agent that holds nothing yet failed. When the buffer's
  * `signal` aborts, the dialog does not open, or closes without a switch.
  */
 export async function askSwitch(
   pick: SwitchPick,
-  notice: (text: string) => void,
+  notice: (text: string, from?: string) => void,
   signal: AbortSignal,
 ): Promise<void> {
   const ask = ++asks;
@@ -117,6 +119,17 @@ export async function askSwitch(
   echo("");
   if (!plan.counts || plan.estimate === null) {
     notice(`The agent cannot switch now: ${plan.refused ?? "no counts"}`);
+    return;
+  }
+  // An agent that holds nothing yet loses nothing, so no confirmation. When
+  // its switch fails, its old harness starts new, in a new session.
+  if (plan.empty) {
+    await sendSwitch(
+      pick,
+      false,
+      (text) => notice(text, pick.conversation),
+      signal,
+    );
     return;
   }
   const to = harnessName(pick.profile.harness);
@@ -179,11 +192,20 @@ switchDialog.addEventListener("close", async () => {
   const asked = switching;
   switching = null;
   if (!asked || switchDialog.returnValue !== "switch") return;
-  const { pick, notice, signal } = asked;
   const compact =
     asked.compacts &&
     switchDialog.querySelector<HTMLInputElement>("input[value=compact]")
       ?.checked === true;
+  await sendSwitch(asked.pick, compact, asked.notice, asked.signal);
+});
+
+/** Sends the switch, or with `compact` its compaction first, and says how it went. */
+async function sendSwitch(
+  pick: SwitchPick,
+  compact: boolean,
+  notice: (text: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
   const where = `${pick.profile.name} (${harnessName(pick.profile.harness)})`;
   echo(
     compact
@@ -218,7 +240,7 @@ switchDialog.addEventListener("close", async () => {
     echo("");
     notice(`Switching to ${where} failed: ${errorMessage(err)}`);
   }
-});
+}
 
 /** The dialog's keys while it is open: y confirms, n and C-g cancel, as ESC does. Returns whether it took the key. */
 export function switchDialogKey(name: string): boolean {

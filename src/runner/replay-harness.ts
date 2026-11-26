@@ -6,7 +6,7 @@
 //
 // Each line of the recording is {"dir": "in" | "out" | "exit", "msg": …}.
 // The replay writes each "out" line, waits at each "in" line for the next
-// line on stdin, and checks that its type is the recorded one. An "out" line
+// line on stdin, and checks that its type or method is the recorded one. An "out" line
 // that answers a recorded command gets the ID that the adapter sent this
 // time, and an ID inside a message's text the tag of this time's IDs. "exit"
 // ends the process with its code. At the end of the recording
@@ -47,7 +47,8 @@ for (const { dir, msg } of recording) {
     if (next.done) fail(`stdin closed before ${JSON.stringify(msg)}`);
     console.error(`in: ${next.value.slice(0, 500)}`);
     const got = JSON.parse(next.value);
-    if (got.type !== msg.type) {
+    // Pi's lines name their type, and JSON-RPC's lines their method.
+    if (got.type !== msg.type || got.method !== msg.method) {
       fail(`expected ${JSON.stringify(msg)}, got ${next.value}`);
     }
     if (msg.id !== undefined) ids.set(msg.id, got.id);

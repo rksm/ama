@@ -9,6 +9,7 @@
 //
 // The server calls these functions; the page never names a file.
 
+import { antigravityItems } from "./antigravity.ts";
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import {
@@ -143,6 +144,7 @@ const PARSERS: Record<string, Parse> = Object.fromEntries(
     codex: codexItems,
     pi: piItems,
     grok: grokItems,
+    antigravity: antigravityItems,
   }).map(([format, parse]): [string, Parse] => [
     format,
     (line, previous) => withoutView(parse(line, previous)),
@@ -1384,6 +1386,10 @@ function idPaths(session: ConversationRef, id: string): string[] {
       ];
     case "grok":
       return [`${folder}/sessions/*/${id}/updates.jsonl`];
+    case "antigravity":
+      return [
+        `${folder}/antigravity-cli/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
+      ];
     case "pi":
       // A Pi agent names its session by the file, but a resume by ID finds
       // the file by the ID at the end of its name (src/server/start.ts).
@@ -1406,6 +1412,7 @@ const DEFAULT_FOLDERS: Record<string, string> = {
   codex: "~/.codex",
   pi: "~/.pi/agent",
   grok: "~/.grok",
+  antigravity: "~/.gemini",
 };
 
 /**

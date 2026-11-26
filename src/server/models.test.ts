@@ -134,6 +134,7 @@ test("GET models names the other profiles, also one of the agent's own harness, 
   expect(answer.profiles).toEqual([
     { name: "codex", harness: "codex" },
     { name: "pi", harness: "pi" },
+    // No harness switch goes onto Antigravity yet.
     { name: "claude-work", harness: "claude" },
     { name: "pi-router", harness: "pi" },
   ]);
@@ -242,7 +243,7 @@ test("pickedProfile answers the profile, the model, and the effort that its prog
     await pick({ profile: "claude", model: "opus", effort: "high" }),
   ).toMatchObject({ name: "claude" });
   expect(await pick({ profile: "gone", model: "opus" })).toBe(
-    "400 profile must be one of claude, codex, pi, claude-work, pi-router, meta",
+    "400 profile must be one of claude, codex, pi, antigravity, claude-work, pi-router, meta",
   );
   expect(await pick({ profile: "codex" })).toBe(
     "400 model must be the ID of a model",

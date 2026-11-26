@@ -467,6 +467,8 @@ test("the resume command changes to the directory and resumes the session", () =
     "cd '/tmp' && pi --session '/home/r/.pi/s.jsonl'",
   );
   expect(resume("grok", "4444")).toBe("grok --resume '4444'");
+  // The program is agy, not the harness's name.
+  expect(resume("antigravity", "bc56")).toBe("agy --conversation 'bc56'");
   expect(resume("omp", "x")).toBeNull();
   expect(resume("constructor", "x")).toBeNull();
   expect(
