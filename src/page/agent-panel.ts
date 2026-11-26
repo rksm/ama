@@ -189,9 +189,6 @@ const OTHERS_MS = 60_000;
  */
 const draftItem = (key: string) => `herdr-dashboard-draft:${key}`;
 
-/** The key of an agent's draft, staged prompts, and attachments: the machine's label and the agent's ID. */
-export const draftKey = (machine: string, id: string) => `${machine}/${id}`;
-
 function loadDraft(key: string): string {
   try {
     return localStorage.getItem(draftItem(key)) ?? "";
@@ -346,8 +343,7 @@ const takingOut = new Map<string, number>();
  * Every panel of the agent keeps its box read-only meanwhile, also one that
  * opens later, so the editor's text replaces no newer draft.
  * lessismore: a box in another tab stays editable, and the editor's text
- * replaces what it typed meanwhile, or a quote that it put in. Revisit when
- * that loses a draft in use.
+ * replaces what it typed meanwhile. Revisit when that loses a draft in use.
  */
 const editing = new Map<string, string>();
 /** By agent: the files that a paste, a drop, or an upload is still reading or storing. A send waits for them. */
@@ -437,30 +433,6 @@ async function changeAttachments(
     transaction.onabort = () => reject(transaction.error);
   });
   return next;
-}
-
-/**
- * Puts text after the draft of the agent `key` (draftKey), as a stop, a
- * rewind, and a quote do, also for an agent that no panel shows. While the
- * prompt is open in $EDITOR, the text waits for the editor's text. Every
- * panel of the agent but `from` takes the new draft (CHANGES_CHANNEL).
- * Returns the new draft and whether the browser stored it, or undefined
- * while the editor has it.
- */
-export function addToDraft(
-  key: string,
-  text: string,
-  from = "page",
-): { draft: string; stored: boolean } | undefined {
-  const moved = editing.get(key);
-  if (moved !== undefined) {
-    editing.set(key, addText(moved, text));
-    return undefined;
-  }
-  const draft = addText(loadDraft(key), text);
-  const stored = saveDraft(key, draft);
-  if (stored) tell({ from, part: "draft", key });
-  return { draft, stored };
 }
 
 export function agentUrl(machine: string, pane: string, action: string) {
@@ -688,12 +660,6 @@ export interface AgentPanel {
   searchPrompts(): void;
   /** Inserts the names and machine-qualified IDs of the conversations picked in the palette. */
   insertConversation(): void;
-  /**
-   * Puts a quote (quote.ts) after the draft, and the cursor after it in the
-   * prompt box, which takes the focus, so Robert writes on below it. Sends
-   * nothing. Says in the echo area when the box does not show it now.
-   */
-  quote(text: string): void;
   /**
    * Steps through the prompts of the agent's conversation that the page
    * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
@@ -1346,7 +1312,7 @@ export function createAgentPanel(options: {
   /** A recommended reply is on its way. */
   let recommending = false;
 
-  const agentKey = () => (agent ? draftKey(agent.machine, agent.pane) : "");
+  const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
 
   /** The prompt box's padding on the right, clear of the buttons: Send and the paperclip, and Stop between them while it shows. */
   const paddingFor = (stop: boolean) =>
@@ -1737,10 +1703,19 @@ export function createAgentPanel(options: {
     sendingChanged(key);
   }
 
-  /** Puts text after an agent's draft (addToDraft), also when the panel shows another agent. */
+  /**
+   * Puts text after an agent's draft, also when the panel shows another
+   * agent. While the prompt is open in the editor, the text waits for it.
+   */
   function putText(key: string, text: string): void {
-    const next = addToDraft(key, text, self);
-    if (next && agentKey() === key) editor.setValue(next.draft);
+    const moved = editing.get(key);
+    if (moved !== undefined) {
+      editing.set(key, addText(moved, text));
+      return;
+    }
+    const next = addText(loadDraft(key), text);
+    storeDraft(key, next);
+    if (agentKey() === key) editor.setValue(next);
   }
 
   /**
@@ -2549,30 +2524,6 @@ export function createAgentPanel(options: {
           if (updatePalette(menu))
             echo(`Could not list closed conversations: ${errorMessage(err)}`);
         },
-      );
-    },
-    quote(quoted) {
-      if (!agent) return;
-      const key = agentKey();
-      if (editing.has(key) || promptForm.hidden || touch) {
-        putText(key, quoted);
-        if (editing.has(key)) return echo(EDITING, true);
-        if (promptForm.hidden) return echo("Quoted into the draft");
-      }
-      // The draft stays unselected, so typing goes after the quote.
-      selectDraft = false;
-      promptBox.focus();
-      const end = promptBox.value.length;
-      if (touch) return promptBox.setSelectionRange(end, end);
-      // After the draft and a blank line, as addText puts it. insertText
-      // keeps the box's undo history, so undo takes the quote back, and
-      // sends the input event that OverType redraws and saves the draft on.
-      const draft = promptBox.value.trimEnd();
-      promptBox.setSelectionRange(draft.length, end);
-      document.execCommand(
-        "insertText",
-        false,
-        draft ? `\n\n${quoted}` : quoted,
       );
     },
     stepSentPrompts(step) {

@@ -76,11 +76,9 @@ import {
 import { blockLink, blockOfHash, blockPart } from "./agent-links.ts";
 import {
   act,
-  addToDraft,
   agentUrl,
   createAgentPanel,
   createTextEditor,
-  draftKey,
   type Prompt,
   postJson,
   type TextEditor,
@@ -101,7 +99,6 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
-import { conversationAgent } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
@@ -117,7 +114,6 @@ import {
   go,
   inActiveWindow,
   killBufferOf,
-  pickAgent,
   remount,
   setAddress,
   tabView,
@@ -1458,8 +1454,8 @@ export function openConversation(
         "--harness",
         JSON.stringify(shown.harness ?? "agent"),
       );
-      // A quote from this view's blocks names its agent, also a quote into
-      // another window's agent (quoteFrom). A subagent's blocks have no
+      // A quote from this view's blocks names its agent, also one that
+      // another window copies (quoteFrom). A subagent's blocks have no
       // agent link of their own, so its quotes link its agent alone.
       root.dataset.quoteSource = [
         shown.workspace,
@@ -3426,15 +3422,13 @@ export function openConversation(
     }
 
     // ---------------------------------------------------------------------------
-    // Quote into prompt (quote.ts)
+    // Copy as a quote (quote.ts)
     //
-    // > quotes the text that Robert selected inside one block, also in
-    // another window's conversation, or else this view's selected block, into
-    // this agent's prompt box. C-u > and quote-into-other-prompt put the quote
-    // into the draft of an open agent that Robert picks in the buffer menu, and
-    // so does > on a page without a prompt box. Nothing gets sent. Each view
-    // names its agent on its root (renderHeader), and each block what it is
-    // (blockWhat), so a selection in another window quotes from there.
+    // w > copies the text that Robert selected inside one block, also in
+    // another window's conversation, or else this view's selected block, as a
+    // quote with a link to the block. Each view names its agent on its root
+    // (renderHeader), and each block what it is (blockWhat), so a selection in
+    // another window quotes from there.
 
     /** The quote of the selected text or block, or null once the echo area said why there is none. */
     async function quoteFrom(): Promise<string | null> {
@@ -3511,24 +3505,9 @@ export function openConversation(
       });
     }
 
-    async function quote(other: boolean): Promise<void> {
+    async function copyQuote(): Promise<void> {
       const text = await quoteFrom();
-      if (text === null || signal.aborted) return;
-      /** This agent's draft, or null for a page without a prompt box. */
-      const own = readOnly || gone ? null : draftKey(machine, pane);
-      if (own && !other) return agentPanel.quote(text);
-      pickAgent("Quote into the prompt of", (address) => {
-        const agent = conversationAgent(address);
-        if (!agent || signal.aborted) return;
-        const key = draftKey(agent.machine, agent.id);
-        if (key === own) return agentPanel.quote(text);
-        // Without storage, no panel learns of the draft, which holds the quote.
-        if (addToDraft(key, text)?.stored === false)
-          lastingNotice(
-            `Could not quote into the prompt of ${agent.id}: the browser stores no draft`,
-          );
-        else echo(`Quoted into the prompt of ${agent.id}`);
-      });
+      if (text !== null) await copyLong(text, "quote");
     }
 
     // ---------------------------------------------------------------------------
@@ -4527,6 +4506,7 @@ export function openConversation(
 
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
+      "copy-quote": () => void copyQuote(),
       // A subagent's page copies its agent's ID.
       "copy-agent-id": () => {
         if (closedId !== null)
@@ -4585,8 +4565,6 @@ export function openConversation(
         else agentPanel.stop();
       },
       "edit-block": openEditor,
-      "quote-into-prompt": (arg) => void quote(arg),
-      "quote-into-other-prompt": () => void quote(true),
       "save-edit": () => void saveEdit(),
       "cancel-edit": closeEditor,
       rewind: () => {

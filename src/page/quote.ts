@@ -1,9 +1,9 @@
-// Quote into prompt: the conversation page's > puts the text that Robert
-// selected in a block, or else the whole selected block, into an agent's
-// draft, with a link back to the block (BRIEF.org, "Agent conversation
-// page"). The link is an agent link to the block (agent-links.ts), so a click
-// on it in the sent prompt opens the source conversation at the block, also
-// after the source agent closed. No DOM code here.
+// Copy as a quote: the conversation page's w > copies the text that Robert
+// selected in a block, or else the whole selected block, with a link back
+// to the block (BRIEF.org, "Agent conversation page"). The link is an agent
+// link to the block (agent-links.ts), so a click on it in a sent prompt
+// opens the source conversation at the block, also after the source agent
+// closed. No DOM code here.
 
 import { QUOTE_INFO } from "../view/attachments.ts";
 

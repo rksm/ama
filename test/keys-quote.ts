@@ -3,12 +3,12 @@
 //
 // It starts a session of fake agents (test/fake-session.ts): "source", whose
 // Claude conversation the check writes, with more prompts than the newest
-// page holds, an Edit with its diff, and a last reply; "target", which takes
-// quotes; and "old", which closes with a conversation of its own. > quotes
-// the selected block or the selected text into the prompt box, C-u > into a
-// picked agent's draft, also across windows, and a quote's block link opens
-// the conversation at its block, also on an older page and for a closed
-// agent. Nothing gets sent. It stops only its own units.
+// page holds, an Edit with its diff, and a last reply; "target", whose
+// window sits next to source's; and "old", which closes with a conversation
+// of its own. w > copies the selected block or the selected text as a quote,
+// also from another window and from M-x, and a quote's block link opens the
+// conversation at its block, also on an older page and for a closed agent.
+// It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -230,6 +230,23 @@ const linkOf = async (agent: string, key: string) =>
     `${rootIn("1")}.querySelector('#entries > [data-key=${JSON.stringify(key)}]').dataset.block`,
   )})`;
 
+/** Runs `run`, which copies a quote, and returns what it copied. */
+async function copied(run: () => Promise<void>): Promise<string> {
+  await js(`navigator.clipboard.writeText("")`);
+  await run();
+  await until(`navigator.clipboard.readText().then((t) => t !== "")`);
+  return js<string>("navigator.clipboard.readText()");
+}
+const copyQuote = () => copied(() => press("w >"));
+/** Copies a quote through M-x, of the text selected before the palette opened. */
+const copyQuoteFromPalette = () =>
+  copied(async () => {
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    await type("as a quote");
+    await press("RET");
+  });
+
 /** Opens the conversation of `agent`, once its prompt box has the focus, and for source its last reply shows. */
 async function open(agent: string) {
   await load(new URL(`/agents/local/${agent}`, base).href);
@@ -237,7 +254,7 @@ async function open(agent: string) {
   await until(`document.activeElement === ${box()}`);
 }
 
-test("> quotes the selected block after the draft into this agent's prompt box, and sends nothing", async () => {
+test("w > copies the selected block as a quote, and the prompt box keeps its draft", async () => {
   await open(source);
   await type("My draft");
   await press("ESC");
@@ -245,27 +262,15 @@ test("> quotes the selected block after the draft into this agent's prompt box, 
   expect(await js<string>(`${blockWith("The fix is in.")}.dataset.key`)).toBe(
     key ?? "",
   );
-  await press(">");
-  await until(`document.activeElement === ${box()}`);
-  const value = await js<string>(`${box()}.value`);
-  expect(value).toStartWith(
-    `My draft\n\nFrom [quote · source]${await linkOf(source, key ?? "")}, reply at `,
+  const quote = await copyQuote();
+  expect(quote).toStartWith(
+    `From [quote · source]${await linkOf(source, key ?? "")}, reply at `,
   );
-  expect(value).toEndWith(":\n\n```quote\nThe fix is in.\n```\n\n");
-  expect(
-    await js<boolean>(
-      `${box()}.selectionStart === ${box()}.value.length && ${box()}.selectionEnd === ${box()}.value.length`,
-    ),
-  ).toBe(true);
-  // A send would empty the box.
-  await new Promise((done) => setTimeout(done, 500));
-  expect(await js<string>(`${box()}.value`)).toBe(value);
-  // Undo takes the quote back.
-  await press("C-z");
-  await until(`${box()}.value === "My draft"`);
+  expect(quote).toEndWith(":\n\n```quote\nThe fix is in.\n```\n\n");
+  expect(await js<string>(`${box()}.value`)).toBe("My draft");
 });
 
-test("> on a block whose output the page clips quotes the whole output", async () => {
+test("w > on a block whose output the page clips copies the whole output", async () => {
   await open(source);
   await press("ESC");
   const call = blockWith("cat log");
@@ -273,13 +278,11 @@ test("> on a block whose output the page clips quotes the whole output", async (
   await js(`${call}.querySelector("summary").click()`);
   await js(`getSelection().removeAllRanges(); document.activeElement.blur()`);
   expect(await selected()).toEqual([key]);
-  await press(">");
-  await until(`${box()}.value !== ""`);
-  const value = await js<string>(`${box()}.value`);
-  expect(value).toStartWith(
+  const quote = await copyQuote();
+  expect(quote).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, Bash call at `,
   );
-  expect(value).toContain(`\n${LONG}\n`);
+  expect(quote).toContain(`\n${LONG}\n`);
 });
 
 test("a triple-click on a reply quotes its text, though the selection reaches the next block", async () => {
@@ -309,16 +312,14 @@ test("a triple-click on a reply quotes its text, though the selection reaches th
       `!${answer}.contains(getSelection().getRangeAt(0).endContainer)`,
     ),
   ).toBe(true);
-  const quoted = await js<string>("String(getSelection())");
-  expect(quoted).toStartWith("Answer 68");
+  const selection = await js<string>("String(getSelection())");
+  expect(selection).toStartWith("Answer 68");
   await js(`document.activeElement.blur()`);
-  await press(">");
-  await until(`${box()}.value !== ""`);
-  const value = await js<string>(`${box()}.value`);
-  expect(value).toStartWith(
+  const quote = await copyQuote();
+  expect(quote).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, reply at `,
   );
-  expect(value).toEndWith(`:\n\n\`\`\`quote\n${quoted}\n\`\`\`\n\n`);
+  expect(quote).toEndWith(`:\n\n\`\`\`quote\n${selection}\n\`\`\`\n\n`);
 });
 
 test("a selection of diff lines quotes those lines, with their spaces, linked to the Edit's block", async () => {
@@ -334,13 +335,11 @@ test("a selection of diff lines quotes those lines, with their spaces, linked to
   );
   await js(`document.activeElement.blur()`);
   const key = await js<string>(`${call}.dataset.key`);
-  await press(">");
-  await until(`${box()}.value !== ""`);
-  const value = await js<string>(`${box()}.value`);
-  expect(value).toStartWith(
+  const quote = await copyQuote();
+  expect(quote).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, Edit call at `,
   );
-  expect(value).toEndWith(
+  expect(quote).toEndWith(
     ":\n\n```quote\n-  old line  \n+    new line\n\n```\n\n",
   );
 });
@@ -355,11 +354,7 @@ test("a selection of spaces alone quotes the spaces, not the whole block", async
   const old = `${call}.querySelectorAll("pre.diff span")[1].firstChild`;
   await selectText(`[${old}, 11]`, `[${old}, 13]`);
   await js(`document.activeElement.blur()`);
-  await press(">");
-  await until(`${box()}.value !== ""`);
-  expect(await js<string>(`${box()}.value`)).toEndWith(
-    ":\n\n```quote\n  \n```\n\n",
-  );
+  expect(await copyQuote()).toEndWith(":\n\n```quote\n  \n```\n\n");
 });
 
 test("a selection across two blocks quotes nothing and says why", async () => {
@@ -369,13 +364,14 @@ test("a selection across two blocks quotes nothing and says why", async () => {
     `[${blockWith("Answer 68")}.querySelector(".markdown p").firstChild, 0]`,
     `[${blockWith("Answer 69")}.querySelector(".markdown p").firstChild, 3]`,
   );
-  await press(">");
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w >");
   await waitFor(
     async () =>
       (await text("#echo")) === "Select text inside one block to quote it",
     "the echo",
   );
-  expect(await js<string>(`${box()}.value`)).toBe("");
+  expect(await js<string>("navigator.clipboard.readText()")).toBe("");
 });
 
 /** Shows source in window 1 and target in a second window, with the keys on window 1's blocks. */
@@ -393,26 +389,8 @@ async function twoWindows(): Promise<string> {
   return other;
 }
 
-test("C-u > puts the quote into the draft of the agent picked in the buffer menu, which the other window's box shows", async () => {
-  const other = await twoWindows();
-  await press("C-u >");
-  await until(`document.getElementById("palette").open`);
-  await type("target");
-  await press("RET");
-  await waitFor(
-    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
-    "the echo",
-  );
-  const draft = await js<string>(
-    `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
-  );
-  expect(draft).toContain("```quote\nThe fix is in.\n```");
-  await until(`${box(other)}.value === ${JSON.stringify(draft)}`);
-  expect(await js<string>(`${box()}.value`)).toBe("");
-});
-
-test("text selected in another window goes into the prompt of the active window's agent", async () => {
-  const other = await twoWindows();
+test("text selected in another window copies as a quote from there", async () => {
+  await twoWindows();
   const answer = blockWith("Answer 69");
   await selectText(
     `[${answer}.querySelector(".markdown p").firstChild, 0]`,
@@ -420,16 +398,11 @@ test("text selected in another window goes into the prompt of the active window'
   );
   const key = await js<string>(`${answer}.dataset.key`);
   await press("C-x o");
-  await press(">");
-  await until(`${box(other)}.value !== ""`);
-  const value = await js<string>(`${box(other)}.value`);
-  expect(value).toStartWith(
+  const quote = await copyQuote();
+  expect(quote).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, reply at `,
   );
-  expect(value).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
-  expect(await js<boolean>(`document.activeElement === ${box(other)}`)).toBe(
-    true,
-  );
+  expect(quote).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
 });
 
 /** The first prompt's link part, from its line's time in the transcript. */
@@ -442,7 +415,7 @@ const firstPart = () =>
     ).timestamp,
   });
 
-test("quote-into-other-prompt from M-x quotes the text selected before the palette opened", async () => {
+test("copy-quote from M-x quotes the text selected before the palette opened", async () => {
   await open(source);
   await press("ESC");
   const answer = blockWith("Answer 69");
@@ -452,24 +425,9 @@ test("quote-into-other-prompt from M-x quotes the text selected before the palet
   );
   const key = await js<string>(`${answer}.dataset.key`);
   const link = await linkOf(source, key);
-  await press("M-x");
-  await until(`document.getElementById("palette").open`);
-  await type("into another open");
-  await press("RET");
-  await until(
-    `document.getElementById("palette-input").placeholder === "Quote into the prompt of"`,
-  );
-  await type("target");
-  await press("RET");
-  await waitFor(
-    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
-    "the echo",
-  );
-  const draft = await js<string>(
-    `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
-  );
-  expect(draft).toStartWith(`From [quote · source]${link}, reply at `);
-  expect(draft).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
+  const quote = await copyQuoteFromPalette();
+  expect(quote).toStartWith(`From [quote · source]${link}, reply at `);
+  expect(quote).toEndWith(":\n\n```quote\nAnswer\n```\n\n");
 });
 
 test("M-x also quotes the selected text while a call's header has the focus", async () => {
@@ -481,24 +439,9 @@ test("M-x also quotes the selected text while a call's header has the focus", as
   const line = `${call}.querySelectorAll("pre.diff span")[2].firstChild`;
   await selectText(`[${line}, 0]`, `[${line}, 6]`);
   await js(`${call}.querySelector("summary").focus()`);
-  await press("M-x");
-  await until(`document.getElementById("palette").open`);
-  await type("into another open");
-  await press("RET");
-  await until(
-    `document.getElementById("palette-input").placeholder === "Quote into the prompt of"`,
+  expect(await copyQuoteFromPalette()).toEndWith(
+    ":\n\n```quote\n+    n\n```\n\n",
   );
-  await type("target");
-  await press("RET");
-  await waitFor(
-    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
-    "the echo",
-  );
-  expect(
-    await js<string>(
-      `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
-    ),
-  ).toEndWith(":\n\n```quote\n+    n\n```\n\n");
 });
 
 test("a block link into the conversation that the window shows keeps its buffer, with its open folds", async () => {
@@ -572,7 +515,7 @@ test("a link to another line at the same offset, as after /clear, says that the 
   expect(await selected()).not.toContain("0 0");
 });
 
-test("a closed agent's page quotes into a picked agent's draft, and the quote's link opens the closed page at the block", async () => {
+test("a closed agent's page copies a quote, and the quote's link opens the closed page at the block", async () => {
   await load(new URL(closedPage, base).href);
   await until(`!!${blockWith("Old answer")}`);
   await js(`document.activeElement.blur()`);
@@ -580,23 +523,13 @@ test("a closed agent's page quotes into a picked agent's draft, and the quote's 
   await press("p");
   const key = await js<string>(`${blockWith("Old question")}.dataset.key`);
   expect(await selected()).toEqual([key]);
-  await press(">");
-  await until(`document.getElementById("palette").open`);
-  await type("target");
-  await press("RET");
-  await waitFor(
-    async () => (await text("#echo")) === `Quoted into the prompt of ${target}`,
-    "the echo",
-  );
-  const draft = await js<string>(
-    `localStorage.getItem("herdr-dashboard-draft:local/${target}")`,
-  );
-  expect(draft).toStartWith(
+  const quote = await copyQuote();
+  expect(quote).toStartWith(
     `From [quote · old]${await linkOf("old", key)}, prompt at `,
   );
   // A click on the quote's link, as markdown.ts renders it in a sent
   // prompt, from another agent's page.
-  const name = draft.match(/\(ama:([^)]+)\)/)?.[1] ?? "";
+  const name = quote.match(/\(ama:([^)]+)\)/)?.[1] ?? "";
   await open(source);
   await js(`(() => {
     const a = document.createElement("a");
