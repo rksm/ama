@@ -6,6 +6,7 @@
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { splitLevel } from "../conversation/antigravity.ts";
+import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
@@ -15,6 +16,7 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
+import { isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: a JSON-RPC line, read by the fields that the adapter needs
@@ -130,6 +132,17 @@ export async function startAntigravity(
   let latest: string | null = null;
   /** The permissions that wait for an answer, by Antigravity's ID, with the IDs of their options. */
   const permissions = new Map<string, string[]>();
+  /** The structured ask_question elicitations that wait for an answer, by Antigravity's ID. */
+  const elicitations = new Map<string, ElicitField[]>();
+  /**
+   * Choice questions that agy fell back to asking in chat (without
+   * clientCapabilities.elicitation.form, as in a process started by an older
+   * logic), keyed by toolCallId. Answered by the next session/prompt.
+   */
+  const chatQuestions = new Map<string, Question[]>();
+  /** Pending ask_question call in the running turn, used only if agy falls back to chat. */
+  let pendingChatAsk: { toolCallId: string; questions: Question[] } | null =
+    null;
   /** The newest command list that the adapter reported, as JSON, to skip identical repeats. */
   let lastCommands = "";
 
@@ -157,13 +170,27 @@ export async function startAntigravity(
   function endTurn() {
     running = false;
     latest = null;
+    pendingChatAsk = null;
     for (const id of [...permissions.keys()]) dropPermission(id);
+    for (const id of [...elicitations.keys()]) dropElicitation(id);
     onEvent({ type: "turn-end" });
   }
 
   function dropPermission(id: string) {
     if (!permissions.delete(id)) return;
     onEvent({ type: "request-gone", harnessId: id });
+  }
+
+  function dropElicitation(id: string) {
+    if (!elicitations.delete(id)) return;
+    onEvent({ type: "request-gone", harnessId: id });
+  }
+
+  function dropChatQuestions() {
+    for (const id of [...chatQuestions.keys()]) {
+      chatQuestions.delete(id);
+      onEvent({ type: "request-gone", harnessId: id });
+    }
   }
 
   function onPromptAnswer(line: Line) {
@@ -180,7 +207,15 @@ export async function startAntigravity(
     // while the first prompt runs on. Revisit when an agent shows idle
     // while agy works.
     const id = String(line.id);
-    if (running && (id === latest || latest === null)) endTurn();
+    if (running && (id === latest || latest === null)) {
+      const chat =
+        !line.error && line.result?.stopReason === "end_turn"
+          ? pendingChatAsk
+          : null;
+      pendingChatAsk = null;
+      if (chat) askChat(chat.toolCallId, chat.questions);
+      endTurn();
+    }
   }
 
   /**
@@ -222,26 +257,98 @@ export async function startAntigravity(
     onEvent({ type: "request", request });
   }
 
+  /**
+   * With clientCapabilities.elicitation.form advertised, agy asks
+   * ask_question through an elicitation/create request (q1, q1_other, ...)
+   * while keeping the turn open (docs/antigravity/E7-questions.org). Each
+   * question's ID holds its field mapping so an attach can answer from the
+   * record. Any unrecognized elicitation shape is declined with a note.
+   */
+  function onElicitation(id: string, params: Line) {
+    const parsed = parseElicitationQuestions(params);
+    if (!parsed) {
+      reply(id, { action: "decline" });
+      onEvent({
+        type: "note",
+        text: "declined Antigravity's elicitation request: unsupported form schema",
+      });
+      return;
+    }
+    pendingChatAsk = null;
+    elicitations.set(id, parsed.fields);
+    const request: HarnessRequest = {
+      kind: "choice",
+      harnessId: id,
+      question: {
+        agent: "antigravity",
+        tool: "ask_question",
+        callId: String(params.toolCallId ?? id),
+        questions: parsed.questions,
+      },
+      endsAt: null,
+      endsWithPrompt: false,
+    };
+    onEvent({ type: "request", request });
+  }
+
+  /**
+   * Fallback for ask_question when agy runs without elicitation.form (e.g.
+   * an agy started by an older runner logic before reload): the turn ended
+   * with a pending call, and the next session/prompt answers it.
+   */
+  function askChat(toolCallId: string, questions: Question[]) {
+    chatQuestions.set(toolCallId, questions);
+    const request: HarnessRequest = {
+      kind: "choice",
+      harnessId: toolCallId,
+      question: {
+        agent: "antigravity",
+        tool: "ask_question",
+        callId: toolCallId,
+        questions,
+      },
+      endsAt: null,
+      endsWithPrompt: true,
+    };
+    onEvent({ type: "request", request });
+  }
+
+  function maybeTrackChatAsk(update: Line) {
+    if (update.name !== "ask_question" || update.status !== "pending") return;
+    const questions = parseChatQuestions(update.args?.questions);
+    if (questions) {
+      pendingChatAsk = { toolCallId: String(update.toolCallId), questions };
+    }
+  }
+
   function onUpdate(update: Line) {
     switch (update.sessionUpdate) {
-      case "tool_call":
+      case "tool_call": {
+        const callId = String(update.toolCallId);
         onEvent({
           type: "call-start",
           call: {
             tool: String(update.name ?? update.kind ?? "tool"),
             title: String(update.title ?? "").slice(0, 200),
-            harnessId: String(update.toolCallId),
+            harnessId: callId,
           },
         });
         if (isDone(update.status)) {
-          onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
+          onEvent({ type: "call-end", harnessId: callId });
         }
+        maybeTrackChatAsk(update);
         return;
-      case "tool_call_update":
+      }
+      case "tool_call_update": {
+        const callId = String(update.toolCallId);
         if (isDone(update.status)) {
-          onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
+          if (pendingChatAsk?.toolCallId === callId) pendingChatAsk = null;
+          onEvent({ type: "call-end", harnessId: callId });
+        } else {
+          maybeTrackChatAsk(update);
         }
         return;
+      }
       case "usage_update":
         if (
           typeof update.used === "number" &&
@@ -321,6 +428,9 @@ export async function startAntigravity(
       }
       if (line.method === "session/request_permission") {
         return onPermission(String(line.id), line.params ?? {});
+      }
+      if (line.method === "elicitation/create") {
+        return onElicitation(String(line.id), line.params ?? {});
       }
       // The client offers no files and no terminal, so nothing else should come.
       write({
@@ -407,8 +517,15 @@ export async function startAntigravity(
     // handled leaves the agent working. Revisit when an agent stays working
     // after a reload.
     for (const r of attach.requests) {
-      const ids = JSON.parse(r.question.questions[0]?.id ?? "[]");
-      permissions.set(r.harnessId, Array.isArray(ids) ? ids.map(String) : []);
+      if (r.kind === "permission") {
+        const ids = JSON.parse(r.question.questions[0]?.id ?? "[]");
+        permissions.set(r.harnessId, Array.isArray(ids) ? ids.map(String) : []);
+      } else if (r.kind === "choice" && r.endsWithPrompt) {
+        chatQuestions.set(r.harnessId, r.question.questions);
+      } else if (r.kind === "choice") {
+        const fields = restoreElicitFields(r.question.questions);
+        if (fields) elicitations.set(r.harnessId, fields);
+      }
     }
     // No state event: agy cannot say how it is, and the record holds it.
   } else {
@@ -418,6 +535,7 @@ export async function startAntigravity(
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          elicitation: { form: {} },
         },
         clientInfo: { name: "all-my-agents", version: "1" },
       });
@@ -465,7 +583,7 @@ export async function startAntigravity(
     onEvent({ type: "exit", ...(await child.exited) }),
   );
 
-  async function prompt({ text, images }: Prompt): Promise<void> {
+  async function sendPrompt({ text, images }: Prompt): Promise<void> {
     const blocks: Line[] = [{ type: "text", text }];
     for (const path of images) {
       const file = Bun.file(path);
@@ -488,12 +606,21 @@ export async function startAntigravity(
     }
   }
 
+  async function prompt(p: Prompt): Promise<void> {
+    dropChatQuestions();
+    await sendPrompt(p);
+  }
+
   async function interrupt(): Promise<void> {
     write({ method: "session/cancel", params: { sessionId } });
-    // ACP asks the client to answer each waiting permission so.
+    // ACP asks the client to answer each waiting permission and elicitation so.
     for (const id of [...permissions.keys()]) {
       reply(id, { outcome: { outcome: "cancelled" } });
       dropPermission(id);
+    }
+    for (const id of [...elicitations.keys()]) {
+      reply(id, { action: "cancel" });
+      dropElicitation(id);
     }
   }
 
@@ -504,15 +631,39 @@ export async function startAntigravity(
     interrupt,
     answer: async (harnessId, answers) => {
       const optionIds = permissions.get(harnessId);
-      if (!optionIds) return;
-      permissions.delete(harnessId);
-      const pick = answers === "chat" ? undefined : answers[0]?.picks[0];
-      const optionId = pick === undefined ? undefined : optionIds[pick];
-      reply(harnessId, {
-        outcome: optionId
-          ? { outcome: "selected", optionId }
-          : { outcome: "cancelled" },
-      });
+      if (optionIds) {
+        permissions.delete(harnessId);
+        const pick = answers === "chat" ? undefined : answers[0]?.picks[0];
+        const optionId = pick === undefined ? undefined : optionIds[pick];
+        reply(harnessId, {
+          outcome: optionId
+            ? { outcome: "selected", optionId }
+            : { outcome: "cancelled" },
+        });
+        return;
+      }
+      const fields = elicitations.get(harnessId);
+      if (fields) {
+        elicitations.delete(harnessId);
+        if (answers === "chat") {
+          reply(harnessId, { action: "cancel" });
+          return;
+        }
+        reply(harnessId, {
+          action: "accept",
+          content: elicitContent(fields, answers),
+        });
+        return;
+      }
+      const asked = chatQuestions.get(harnessId);
+      if (asked) {
+        chatQuestions.delete(harnessId);
+        if (answers === "chat") return;
+        await sendPrompt({
+          text: formatChatAnswers(asked, answers),
+          images: [],
+        });
+      }
     },
     set: async (settings) => {
       if (settings.permissionMode) {
@@ -545,6 +696,196 @@ export async function startAntigravity(
 /** Whether a tool call's status says that it ended. An update may name none. */
 function isDone(status: unknown): boolean {
   return status === "completed" || status === "failed";
+}
+
+/** One ask_question field in agy's ACP elicitation/create schema. */
+type ElicitField = {
+  key: string;
+  other: string | null;
+  values: string[];
+  multi: boolean;
+};
+
+/**
+ * Parses agy's ask_question elicitation/create schema (q1, q1_other, ...) into
+ * dashboard questions and their wire mapping, or null if the schema does not
+ * match. Each Question.id holds its serialized ElicitField for logic reload.
+ */
+function parseElicitationQuestions(
+  params: Line,
+): { questions: Question[]; fields: ElicitField[] } | null {
+  if ((params.mode ?? "form") !== "form") return null;
+  const schema = params.requestedSchema;
+  if (!isObject(schema) || !isObject(schema.properties)) return null;
+  const props = schema.properties;
+  const numbered: [number, string][] = [];
+  for (const key of Object.keys(props)) {
+    const match = /^q(\d+)$/.exec(key);
+    if (match) numbered.push([Number(match[1]), key]);
+  }
+  if (numbered.length === 0) return null;
+  numbered.sort((a, b) => a[0] - b[0]);
+  const allowed = new Set(numbered.flatMap(([, key]) => [key, `${key}_other`]));
+  if (!Object.keys(props).every((key) => allowed.has(key))) return null;
+
+  const questions: Question[] = [];
+  const fields: ElicitField[] = [];
+  for (const [, key] of numbered) {
+    const prop = props[key];
+    if (!isObject(prop)) return null;
+    const multi = prop.type === "array";
+    if (!multi && prop.type !== "string") return null;
+    const choices = schemaChoices(multi ? prop.items : prop);
+    if (!choices) return null;
+    const otherKey = `${key}_other`;
+    const other = Object.hasOwn(props, otherKey) ? otherKey : null;
+    const field: ElicitField = {
+      key,
+      other,
+      values: choices.values,
+      multi,
+    };
+    fields.push(field);
+    questions.push({
+      id: JSON.stringify(field),
+      header: "",
+      question: typeof prop.title === "string" && prop.title ? prop.title : key,
+      options: choices.labels.map((label) => ({
+        label,
+        description: "",
+        preview: "",
+      })),
+      multiSelect: multi,
+      other: other !== null,
+    });
+  }
+  return { questions, fields };
+}
+
+/** Reads {const, title} options from oneOf/anyOf or string enum values. */
+function schemaChoices(
+  node: unknown,
+): { values: string[]; labels: string[] } | null {
+  if (!isObject(node)) return null;
+  if (
+    Array.isArray(node.enum) &&
+    node.enum.every((v) => typeof v === "string")
+  ) {
+    return { values: node.enum, labels: node.enum };
+  }
+  const list = node.oneOf ?? node.anyOf;
+  if (!Array.isArray(list)) return null;
+  const values: string[] = [];
+  const labels: string[] = [];
+  for (const entry of list) {
+    if (!isObject(entry) || typeof entry.const !== "string") return null;
+    values.push(entry.const);
+    labels.push(typeof entry.title === "string" ? entry.title : entry.const);
+  }
+  return values.length > 0 ? { values, labels } : null;
+}
+
+/** Turns the question form's answers into elicitation/create accept content. */
+function elicitContent(
+  fields: ElicitField[],
+  answers: Answer[],
+): Record<string, string | string[]> {
+  const content: Record<string, string | string[]> = {};
+  fields.forEach((f, i) => {
+    const a = answers[i];
+    if (!a) return;
+    if (f.multi) {
+      const picked = a.picks.flatMap((p) => {
+        const v = f.values[p];
+        return v !== undefined ? [v] : [];
+      });
+      if (picked.length > 0) content[f.key] = picked;
+      if (a.text && f.other) content[f.other] = a.text;
+    } else if (a.text && f.other) {
+      content[f.other] = a.text;
+    } else {
+      const v = a.picks[0] === undefined ? undefined : f.values[a.picks[0]];
+      if (v !== undefined) content[f.key] = v;
+    }
+  });
+  return content;
+}
+
+/** Rebuilds elicitation field mappings from a reloaded record's questions. */
+function restoreElicitFields(questions: Question[]): ElicitField[] | null {
+  const fields: ElicitField[] = [];
+  for (const q of questions) {
+    try {
+      const parsed = JSON.parse(q.id);
+      if (
+        !isObject(parsed) ||
+        typeof parsed.key !== "string" ||
+        (parsed.other !== null && typeof parsed.other !== "string") ||
+        !Array.isArray(parsed.values) ||
+        !parsed.values.every((v) => typeof v === "string") ||
+        typeof parsed.multi !== "boolean"
+      ) {
+        return null;
+      }
+      fields.push({
+        key: parsed.key,
+        other: parsed.other,
+        values: parsed.values,
+        multi: parsed.multi,
+      });
+    } catch {
+      return null;
+    }
+  }
+  return fields.length > 0 ? fields : null;
+}
+
+/** Parses ask_question tool args.questions for the chat-fallback path. */
+function parseChatQuestions(raw: unknown): Question[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const questions: Question[] = [];
+  for (const [i, entry] of raw.entries()) {
+    if (
+      !isObject(entry) ||
+      typeof entry.question !== "string" ||
+      !entry.question
+    ) {
+      return null;
+    }
+    const options = Array.isArray(entry.options)
+      ? entry.options.map((o) => ({
+          label: String(o),
+          description: "",
+          preview: "",
+        }))
+      : [];
+    questions.push({
+      id: String(i),
+      header: "",
+      question: entry.question,
+      options,
+      multiSelect: entry.is_multi_select === true,
+      other: true,
+    });
+  }
+  return questions;
+}
+
+/** Formats question-form answers as the follow-up prompt text for chat fallback. */
+function formatChatAnswers(questions: Question[], answers: Answer[]): string {
+  const parts = questions.map((q, i) => {
+    const a = answers[i];
+    if (!a) return "";
+    const labels = a.picks.flatMap((p) => {
+      const label = q.options[p]?.label;
+      return label !== undefined ? [label] : [];
+    });
+    if (a.text) labels.push(a.text);
+    return labels.join(", ");
+  });
+  return parts.length === 1
+    ? (parts[0] ?? "")
+    : parts.map((text, i) => `${i + 1}. ${text}`).join("\n");
 }
 
 /**

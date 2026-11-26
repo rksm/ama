@@ -479,3 +479,298 @@ test("a fork and a history from another harness are refused", async () => {
     }),
   ).rejects.toThrow("no history");
 });
+
+test("choice questions via elicitation/create: picks, multi-select, write-in, and cancel", async () => {
+  const agy = await start(fixture("choice-form"), {
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  const init = await agy.sentLine((l) => l.method === "initialize");
+  expect(init.params.clientCapabilities.elicitation).toEqual({ form: {} });
+
+  // Turn 1: single-select + multi-select answered with option picks.
+  await agy.adapter.prompt({
+    text: "Ask 2 questions.",
+    images: [],
+  });
+  const req1 = (await agy.next("request")).request;
+  expect(req1).toMatchObject({
+    kind: "choice",
+    harnessId: "1",
+    endsWithPrompt: false,
+    question: {
+      agent: "antigravity",
+      tool: "ask_question",
+      callId: "call_15435289942638110178",
+      questions: [
+        {
+          question: "Which color?",
+          options: [{ label: "(Recommended) Red" }, { label: "Blue" }],
+          multiSelect: false,
+          other: true,
+        },
+        {
+          question: "Which toppings?",
+          options: [
+            { label: "Cheese" },
+            { label: "Olives" },
+            { label: "Peppers" },
+          ],
+          multiSelect: true,
+          other: true,
+        },
+      ],
+    },
+  });
+  await agy.adapter.answer("1", [
+    { picks: [1], text: "" },
+    { picks: [0, 2], text: "" },
+  ]);
+  await agy.next("turn-end");
+  const ans1 = await agy.sentLine((l) => l.id === "1");
+  expect(ans1.result).toEqual({
+    action: "accept",
+    content: { q1: "2", q2: ["1", "3"] },
+  });
+
+  // Turn 2: single-select + multi-select answered with write-in ("Other") text.
+  await agy.adapter.prompt({
+    text: "Ask again.",
+    images: [],
+  });
+  const req2 = (await agy.next("request")).request;
+  expect(req2.harnessId).toBe("2");
+  await agy.adapter.answer("2", [
+    { picks: [], text: "Custom purple" },
+    { picks: [], text: "Extra mushrooms" },
+  ]);
+  await agy.next("turn-end");
+  const ans2 = await agy.sentLine((l) => l.id === "2");
+  expect(ans2.result).toEqual({
+    action: "accept",
+    content: { q1_other: "Custom purple", q2_other: "Extra mushrooms" },
+  });
+
+  // Turn 3: interrupt cancels the waiting elicitation and ends the turn.
+  await agy.adapter.prompt({
+    text: "Pick A or B?",
+    images: [],
+  });
+  const req3 = (await agy.next("request")).request;
+  expect(req3.harnessId).toBe("3");
+  await agy.adapter.interrupt();
+  expect(await agy.next("request-gone")).toEqual({
+    type: "request-gone",
+    harnessId: "3",
+  });
+  await agy.next("turn-end");
+  const ans3 = await agy.sentLine((l) => l.id === "3");
+  expect(ans3.result).toEqual({ action: "cancel" });
+  await agy.adapter.stop();
+});
+
+test("an attach restores and answers a waiting elicitation choice question from the record", async () => {
+  // Keep turn 1 through its end, plus session/close.
+  const lines = (await readFile(fixture("choice-form"), "utf8"))
+    .trim()
+    .split("\n");
+  const turn2 = lines.findIndex((l) => l.includes('"prompt-t-5"'));
+  const close = lines.findIndex((l) => l.includes('"session/close"'));
+  const file = join(root, "elicit-attach.jsonl");
+  await writeFile(
+    file,
+    [...lines.slice(0, turn2), ...lines.slice(close)].join("\n"),
+  );
+  const holder = holderHere();
+  const passed = holder.link();
+  passed.ready();
+  const first = await start(file, {
+    spawn: passed.spawn,
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await first.adapter.prompt({ text: "Ask 2 questions.", images: [] });
+  const asked = (await first.next("request")).request;
+  holder.detach();
+
+  const link = holder.link();
+  let held = link.held;
+  const second = await start(file, {
+    spawn: (spec) => {
+      const taken = held?.process;
+      held = null;
+      return taken ?? link.spawn(spec);
+    },
+    attach: { requests: [asked], working: true },
+    from: {
+      conversation: conversation("a4d8807a-e2b7-488e-b80a-cbb120db7111"),
+      fork: false,
+    },
+  });
+  // Answer with single-select write-in and multi-select pick + write-in.
+  await second.adapter.answer("1", [
+    { picks: [], text: "Custom purple" },
+    { picks: [1], text: "Jalapenos" },
+  ]);
+  await second.next("turn-end");
+  const ans = await second.sentLine((l) => l.id === "1");
+  expect(ans.result).toEqual({
+    action: "accept",
+    content: { q1_other: "Custom purple", q2: ["2"], q2_other: "Jalapenos" },
+  });
+  await second.adapter.stop();
+});
+
+test("an unsupported elicitation/create schema is declined with a note", async () => {
+  const lines = (await readFile(fixture("choice-form"), "utf8"))
+    .trim()
+    .split("\n");
+  const turn2 = lines.findIndex((l) => l.includes('"prompt-t-5"'));
+  const close = lines.findIndex((l) => l.includes('"session/close"'));
+  const patched = [...lines.slice(0, turn2), ...lines.slice(close)].map((l) => {
+    if (!l.includes('"elicitation/create"')) return l;
+    const obj = JSON.parse(l);
+    obj.msg.params.requestedSchema = {
+      type: "object",
+      properties: { color: { type: "string", enum: ["red", "blue"] } },
+    };
+    return JSON.stringify(obj);
+  });
+  const file = join(root, "elicit-unsupported.jsonl");
+  await writeFile(file, patched.join("\n"));
+  const agy = await start(file, {
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await agy.adapter.prompt({ text: "Ask something.", images: [] });
+  const note = await agy.next("note");
+  expect(note.text).toContain("declined Antigravity's elicitation request");
+  await agy.next("turn-end");
+  const ans = await agy.sentLine((l) => l.id === "1");
+  expect(ans.result).toEqual({ action: "decline" });
+  expect(agy.events.filter((e) => e.type === "request")).toHaveLength(0);
+  await agy.adapter.stop();
+});
+
+test("chat-fallback ask_question emits endsWithPrompt choice, answers via prompt, and drops on manual prompt", async () => {
+  const agy = await start(fixture("choice-chat"), {
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await agy.adapter.prompt({ text: "Ask 2 questions.", images: [] });
+  await agy.next("turn-end");
+  const reqIdx = agy.events.findIndex((e) => e.type === "request");
+  const endIdx = agy.events.findIndex((e) => e.type === "turn-end");
+  expect(reqIdx).toBe(endIdx - 1);
+  const req1 = (await agy.next("request")).request;
+  expect(req1).toMatchObject({
+    kind: "choice",
+    harnessId: "call_1959545155618836609",
+    endsWithPrompt: true,
+    question: {
+      agent: "antigravity",
+      tool: "ask_question",
+      callId: "call_1959545155618836609",
+      questions: [
+        {
+          question: "Which color?",
+          options: [{ label: "Red" }, { label: "Blue" }],
+          multiSelect: false,
+          other: true,
+        },
+        {
+          question: "Which toppings?",
+          options: [
+            { label: "Cheese" },
+            { label: "Olives" },
+            { label: "Peppers" },
+          ],
+          multiSelect: true,
+          other: true,
+        },
+      ],
+    },
+  });
+
+  // Answering sends a formatted follow-up session/prompt.
+  await agy.adapter.answer(req1.harnessId, [
+    { picks: [1], text: "" },
+    { picks: [0, 2], text: "" },
+  ]);
+  await agy.next("turn-end");
+  const followUp = await agy.sentLine(
+    (l) =>
+      l.method === "session/prompt" &&
+      l.params?.prompt?.[0]?.text === "1. Blue\n2. Cheese, Peppers",
+  );
+  expect(followUp).toBeDefined();
+
+  // Turn 2: typing a prompt instead of answering drops the pending choice request.
+  await agy.adapter.prompt({ text: "Ask fruit.", images: [] });
+  await agy.next("turn-end");
+  const req2 = (await agy.next("request")).request;
+  expect(req2.harnessId).toBe("call_331672795998125707");
+  expect(req2.endsWithPrompt).toBe(true);
+  await agy.adapter.prompt({
+    text: "Never mind that question. Just reply with the single word MANGO.",
+    images: [],
+  });
+  expect(await agy.next("request-gone")).toEqual({
+    type: "request-gone",
+    harnessId: req2.harnessId,
+  });
+  await agy.next("turn-end");
+  await agy.adapter.stop();
+});
+
+test("an attach restores and answers a chat-fallback choice question from the record", async () => {
+  const lines = (await readFile(fixture("choice-chat"), "utf8"))
+    .trim()
+    .split("\n");
+  const turn2 = lines.findIndex((l) => l.includes('"prompt-t-6"'));
+  const close = lines.findIndex((l) => l.includes('"session/close"'));
+  const file = join(root, "chat-attach.jsonl");
+  await writeFile(
+    file,
+    [...lines.slice(0, turn2), ...lines.slice(close)].join("\n"),
+  );
+  const holder = holderHere();
+  const passed = holder.link();
+  passed.ready();
+  const first = await start(file, {
+    spawn: passed.spawn,
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await first.adapter.prompt({ text: "Ask 2 questions.", images: [] });
+  await first.next("turn-end");
+  const asked = (await first.next("request")).request;
+  holder.detach();
+
+  const link = holder.link();
+  let held = link.held;
+  const second = await start(file, {
+    spawn: (spec) => {
+      const taken = held?.process;
+      held = null;
+      return taken ?? link.spawn(spec);
+    },
+    attach: { requests: [asked], working: false },
+    from: {
+      conversation: conversation("5c3303e2-1deb-4440-b95b-b373ad91462e"),
+      fork: false,
+    },
+  });
+  await second.adapter.answer(asked.harnessId, [
+    { picks: [1], text: "" },
+    { picks: [0, 2], text: "" },
+  ]);
+  await second.next("turn-end");
+  const followUp = await second.sentLine(
+    (l) =>
+      l.method === "session/prompt" &&
+      l.params?.prompt?.[0]?.text === "1. Blue\n2. Cheese, Peppers",
+  );
+  expect(followUp).toBeDefined();
+  await second.adapter.stop();
+});

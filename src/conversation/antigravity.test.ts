@@ -245,3 +245,28 @@ test("a subagent transcript parses with its opening parent message as a prompt",
   );
   expect(later[0]?.kind).toBe("context");
 });
+
+test("ask_question calls take their questions as title and match their GENERIC answer step", () => {
+  const questionsText = readFileSync(
+    join(import.meta.dir, "fixtures", "antigravity", "questions.jsonl"),
+    "utf8",
+  );
+  const items = parseLines(questionsText, "antigravity");
+  const calls = items.filter(
+    (i): i is Extract<Item, { kind: "call" }> =>
+      i.kind === "call" && i.tool === "ask_question",
+  );
+  const results = items.filter(
+    (i): i is Extract<Item, { kind: "result" }> => i.kind === "result",
+  );
+  expect(calls.map((c) => ({ id: c.id, title: c.title }))).toEqual([
+    { id: "2", title: "Which color? · Which toppings?" },
+    { id: "6", title: "Which color? · Which toppings?" },
+    { id: "10", title: "Pick A or B?" },
+  ]);
+  expect(results.map((r) => ({ id: r.id, output: r.output }))).toEqual([
+    { id: "2", output: "A1: Blue\nA2: Cheese, Peppers" },
+    { id: "6", output: "A1: Custom purple\nA2: Extra mushrooms" },
+    { id: "10", output: "A1: User Skipped" },
+  ]);
+});

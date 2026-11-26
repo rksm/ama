@@ -161,9 +161,11 @@ function modelItems(step: Step, index: number, time: string | null): Item[] {
     const tool = call.name ?? "tool";
     const args = call.args ?? {};
     const command = args.CommandLine;
-    const named = TITLE_ARGS.map((key) => args[key]).find(
-      (value) => typeof value === "string" && value,
-    );
+    const named =
+      TITLE_ARGS.map((key) => args[key]).find(
+        (value) => typeof value === "string" && value,
+      ) ??
+      (tool === "ask_question" ? questionTitle(args.questions) : undefined);
     items.push({
       kind: "call",
       id: String(index + 1 + k),
@@ -188,6 +190,20 @@ function modelItems(step: Step, index: number, time: string | null): Item[] {
     });
   }
   return items;
+}
+
+function questionTitle(questions: unknown): string | undefined {
+  if (!Array.isArray(questions)) return undefined;
+  const titles = questions
+    .map((q) =>
+      q &&
+      typeof q === "object" &&
+      typeof (q as { question?: unknown }).question === "string"
+        ? (q as { question: string }).question.trim()
+        : "",
+    )
+    .filter(Boolean);
+  return titles.length > 0 ? titles.join(" · ") : undefined;
 }
 
 /**
