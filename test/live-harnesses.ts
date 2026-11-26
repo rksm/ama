@@ -1,11 +1,15 @@
 // The live checks of the harnesses. Each real harness that the runners
 // start, at the version that flake.lock pins (the input llm-agents), runs a
-// few tiny turns through `ama agent`, as a systemd user unit: a reply and its
-// transcript, a side question that stays out of it, a permission request, a
-// stop, a resume that keeps the conversation, and a harness switch onto the
-// next harness and back. After the switch, the next model names a word from
-// before it, runs a command, and names a reply from before it after a
-// resume. Only a real harness shows a change of its protocol or of its
+// few tiny turns through `ama agent`, as a systemd user unit. Claude Code,
+// Codex, and Pi run a reply and its transcript, a side question that stays
+// out of it, a permission request (Claude Code and Codex), a stop, a resume
+// that keeps the conversation, and a harness switch onto the next harness
+// and back. After the switch, the next model names a word from before it,
+// runs a command, and names a reply from before it after a resume.
+// Antigravity runs a reply and its transcript, a stop, a resume, a fork, a
+// rewind, an edit, and a switch away onto Claude Code; it has no side
+// questions, runs with --dangerously-skip-permissions, and refuses switches
+// onto it. Only a real harness shows a change of its protocol or of its
 // transcript, and a switch writes a history in each harness's own format,
 // so `just update-harnesses` runs these before an update goes live
 // (AGENTS.md, "Updating the harnesses"). docs/harness-switch/E-live.org
@@ -30,6 +34,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTranscript } from "../src/ai/transcript.ts";
+import { newestPage } from "../src/conversation/read.ts";
 import type { AgentRecord } from "../src/runner/record.ts";
 import { killUnit, SELF } from "../src/runner/units.ts";
 import { agentOf } from "../src/server/records.ts";
@@ -67,6 +72,10 @@ const NEXT: Record<Harness, Harness> = {
 const WORD = "quillmere";
 /** A made-up word that only a file holds, which the next model reads. */
 const FILE_WORD = "brindlewick";
+/** A made-up word that Antigravity's rewind drops. */
+const REWIND_WORD = "tanglewood";
+/** A made-up word that Antigravity's edit replaces WORD with. */
+const EDIT_WORD = "copperfinch";
 
 const REPO = new URL("..", import.meta.url).pathname;
 const session = `ama-test-${process.pid}-1`;
@@ -82,9 +91,12 @@ const profiles = {} as Record<Harness, object>;
  * its folder meanwhile.
  */
 const nextProfiles = {} as Record<Harness, object>;
+/** Antigravity's profile, with its own scratch --gemini-dir, and the Claude profile it switches onto. */
+let agyProfile: object;
+let agyNextProfile: object;
 
 beforeAll(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "ama-live-harnesses-")));
+  root = await realpath(await mkdtemp(join(tmpdir(), "ama-live-")));
   // The caller's own agent variables would make a parent or pick a session.
   const own = Object.entries(process.env).filter(
     ([key]) => !/^(AMA_|HERDR_)/.test(key),
@@ -116,7 +128,7 @@ beforeAll(async () => {
     profiles[harness] = {
       harness,
       name: harness,
-      command: await command(harness, dir),
+      command: await command(HARNESSES[harness].pkg, harness, dir),
       args: [],
       env: await configFolder(harness, dir),
     };
@@ -129,6 +141,22 @@ beforeAll(async () => {
       env: await configFolder(NEXT[harness], dir),
     };
   }
+  const agyDir = join(root, "antigravity");
+  const agyGemini = join(agyDir, "gemini");
+  const agyNextDir = join(agyDir, "next");
+  await mkdir(agyGemini, { recursive: true });
+  await mkdir(agyNextDir);
+  agyProfile = {
+    harness: "antigravity",
+    name: "antigravity",
+    command: await command("antigravity-cli", "agy", agyDir),
+    args: ["--gemini-dir", agyGemini, "--disable-telemetry"],
+    env: {},
+  };
+  agyNextProfile = {
+    ...profiles.claude,
+    env: await configFolder("claude", agyNextDir),
+  };
 }, 600_000);
 
 afterAll(async () => {
@@ -188,16 +216,16 @@ async function pinned(pkg: string): Promise<string> {
  * a copy of his wrapper with the pinned binary in its exec line, or the
  * pinned binary itself where the installed command is no such wrapper.
  */
-async function command(harness: Harness, dir: string): Promise<string> {
-  const binary = join(await pinned(HARNESSES[harness].pkg), "bin", harness);
-  const installed = Bun.which(harness);
+async function command(pkg: string, bin: string, dir: string): Promise<string> {
+  const binary = join(await pinned(pkg), "bin", bin);
+  const installed = Bun.which(bin);
   if (!installed) return binary;
   const script = await readFile(await realpath(installed), "utf8").catch(
     () => "",
   );
   const exec = /^(exec (?:-a "\$0" )?)"\/nix\/store\/[^"]+"/m;
   if (!script.startsWith("#!") || !exec.test(script)) return binary;
-  const wrapper = join(dir, harness);
+  const wrapper = join(dir, bin);
   await writeFile(wrapper, script.replace(exec, `$1"${binary}"`));
   await chmod(wrapper, 0o755);
   return wrapper;
@@ -395,3 +423,189 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     await ama(["agent", "close", id]);
   }, 600_000);
 }
+
+test.concurrent("antigravity: a reply and its transcript, a stop, a resume, a fork, a rewind, an edit, and a switch away onto claude", async () => {
+  const id = "live-agy";
+  const forkId = "live-agy-f";
+  const folder = join(root, "antigravity", "folder");
+  await mkdir(folder);
+  started.push(id);
+  await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      id,
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      "w1",
+      "--model",
+      "gemini-3.8-flash",
+    ],
+    JSON.stringify(agyProfile),
+  );
+
+  // A reply, and the transcript that the dashboard reads for it.
+  await ama(
+    ["agent", "prompt", id],
+    `Remember the made-up codeword ${WORD} for later. Reply with exactly one word: pong`,
+  );
+  let now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+  const { excerpt } = await readTranscript(agentOf(now), null);
+  expect(excerpt).toContain("Reply with exactly one word: pong");
+  expect(excerpt?.toLowerCase()).toContain("pong");
+
+  // A stop ends a long reply.
+  await ama(
+    ["agent", "prompt", id],
+    "Write the numbers from 1 to 3000, one per line, and nothing else.",
+  );
+  now = await settle(id, 3);
+  if (now.activity === "working") {
+    await ama(["agent", "stop", id]);
+    now = await settle(id, 30);
+  }
+  expect(now.activity).toBe("idle");
+
+  // A resume keeps the conversation.
+  await ama(["agent", "close", id]);
+  await ama(["agent", "resume", id]);
+  await ama(
+    ["agent", "prompt", id],
+    "Which one word did you reply with to my first message? Reply with that word only.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+
+  // A fork copies the SQLite store and transcript into its own data folder.
+  started.push(forkId);
+  await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({
+      id: forkId,
+      profile: agyProfile,
+      folder,
+      workspace: "w1",
+      model: "gemini-3.8-flash",
+      fork: now.conversation,
+    }),
+  );
+  const forked = await record(forkId);
+  expect(forked.conversation?.value).toBeTruthy();
+  expect(forked.conversation?.value).not.toBe(now.conversation?.value);
+  await ama(
+    ["agent", "prompt", forkId],
+    "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+  );
+  const forkedNow = await settle(forkId);
+  expect(forkedNow.activity).toBe("idle");
+  expect((await ama(["agent", "read", forkId])).toLowerCase()).toContain(WORD);
+  await ama(["agent", "close", forkId]);
+
+  // A rewind cuts SQLite in place and restarts agy acp so the next prompt
+  // forgets the dropped turn and keeps the earlier one.
+  await ama(
+    ["agent", "prompt", id],
+    `Remember the second made-up codeword ${REWIND_WORD} for later. Reply with exactly one word: noted`,
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain("noted");
+  const beforeRewind = await newestPage(agentOf(now), null);
+  const rewindEntry = beforeRewind?.entries.find(
+    (e) => e.kind === "prompt" && e.text.includes(REWIND_WORD),
+  );
+  const rewindPromptId =
+    rewindEntry?.kind === "prompt" ? rewindEntry.id : undefined;
+  expect(rewindPromptId).toBeTruthy();
+  await ama(
+    ["agent", "call", id],
+    JSON.stringify({
+      type: "rewind",
+      conversation: now.conversation?.value,
+      prompt: rewindPromptId,
+      files: false,
+    }),
+  );
+  expect((await record(id)).conversation?.rewind?.prompt).toBe(rewindPromptId);
+  await ama(
+    ["agent", "prompt", id],
+    "Without running any tool: list every made-up codeword I asked you to remember in this conversation, separated by spaces.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  const afterRewindReply = (await ama(["agent", "read", id])).toLowerCase();
+  expect(afterRewindReply).toContain(WORD);
+  expect(afterRewindReply).not.toContain(REWIND_WORD);
+  const afterRewindPage = await newestPage(agentOf(now), null);
+  expect(afterRewindPage?.entries.some((e) => e.kind === "rewind")).toBe(true);
+
+  // An edit copies the conversation, rewrites prompt 0 in SQLite and the
+  // transcript, and switches the agent onto the copy.
+  const firstPrompt = afterRewindPage?.entries.find(
+    (e) => e.kind === "prompt" && e.text.includes(WORD),
+  );
+  expect(firstPrompt).toBeDefined();
+  const own = now.conversation;
+  expect(own).toBeDefined();
+  const edited = JSON.parse(
+    await ama(
+      ["agent", "edit-copy"],
+      JSON.stringify({
+        configDir: own?.configDir,
+        session: own?.value,
+        at: firstPrompt?.at,
+        n: firstPrompt?.n,
+        text: `Remember the made-up codeword ${EDIT_WORD} for later. Reply with exactly one word: pong`,
+      }),
+    ),
+  ) as { ok: boolean; session?: string };
+  expect(edited.ok).toBe(true);
+  expect(edited.session).toBeTruthy();
+  if (!own || !edited.session) throw new Error("expected edited conversation");
+  await ama(
+    ["agent", "call", id],
+    JSON.stringify({
+      type: "switch",
+      conversation: own.value,
+      to: {
+        source: own.source,
+        agent: own.agent,
+        kind: own.kind,
+        value: edited.session,
+        configDir: own.configDir,
+      },
+    }),
+  );
+  expect((await record(id)).conversation?.value).toBe(edited.session);
+  await ama(
+    ["agent", "prompt", id],
+    "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  const afterEditReply = (await ama(["agent", "read", id])).toLowerCase();
+  expect(afterEditReply).toContain(EDIT_WORD);
+  expect(afterEditReply).not.toContain(WORD);
+
+  // A harness switch away from Antigravity hands its active entries onto Claude.
+  await ama(
+    ["agent", "harness", id, "--profile", "-", ...HARNESSES.claude.model],
+    JSON.stringify(agyNextProfile),
+  );
+  expect((await record(id)).harness).toBe("claude");
+  await ama(
+    ["agent", "prompt", id],
+    "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain(EDIT_WORD);
+  await ama(["agent", "close", id]);
+}, 600_000);
