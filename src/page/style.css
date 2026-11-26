@@ -36,6 +36,8 @@
   --working: light-dark(#1a65a8, #6cb6ff);
   --progress: light-dark(#5f45b8, #b79cf7);
   --done: light-dark(#276b43, #8ccb7e);
+  /* An unread agent's dot, brighter than Working's blue. */
+  --unread: light-dark(#0a6cff, #4c9dff);
   /* The ANSI colors of a background task's output (ansi.ts). Red, green,
      yellow, blue, and magenta are the status colors. */
   --ansi-fg: var(--text);
@@ -1948,11 +1950,16 @@ a.work:focus-visible {
   color: var(--dim);
   white-space: nowrap;
 }
-#palette-list li.unread .label > span:first-child {
-  font-weight: 700;
-}
-#palette-list .dot {
-  color: var(--working);
+/* An unread agent's mark, before its name or its count (UNREAD_DOT). */
+.unread-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--unread);
+  vertical-align: 1px;
 }
 #palette-list .tag {
   margin-left: 1ch;

@@ -38,6 +38,9 @@ export function cleanupLabel(cleanup: Cleanup): string {
   return cleanup.checking ? "checking cleanup" : "cleaning up";
 }
 
+/** An unread agent's blue dot, before its name or a count of unread agents. */
+export const UNREAD_DOT = `<span class="unread-dot" aria-hidden="true"></span>`;
+
 /** The tag of the agent's state. An unread agent's tag stands out. */
 export function stateTag(agent: AgentView): string {
   const unread = isUnread(agent);

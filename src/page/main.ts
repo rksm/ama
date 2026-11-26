@@ -97,6 +97,7 @@ import {
   noteHtml,
   setByHand,
   stateTag,
+  UNREAD_DOT,
   UNREAD_TITLE,
   workLink,
 } from "./html.ts";
@@ -597,7 +598,7 @@ export function openOverview(
           row.date === null
             ? ""
             : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${unread ? UNREAD_DOT : ""}${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -634,7 +635,7 @@ export function openOverview(
       return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
       <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-      <td data-label="Agent" class="pane"><span class="name">${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
+      <td data-label="Agent" class="pane"><span class="name">${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
@@ -684,7 +685,7 @@ export function openOverview(
       const unread = countUnread(rows);
       if (unread)
         counts.push(
-          `<span class="count unread" title="${unread === 1 ? "An agent" : `${unread} agents`} of this group finished a turn that nobody has read since">${unread} unread</span>`,
+          `<span class="count unread" title="${unread === 1 ? "An agent" : `${unread} agents`} of this group finished a turn that nobody has read since">${UNREAD_DOT}${unread} unread</span>`,
         );
       const name = workspace?.workspaceLabel ?? label ?? "";
       const machine = workspace
@@ -888,7 +889,7 @@ export function openOverview(
       const connection = store.down
         ? `<span class="segment down" role="status">reconnecting…</span>`
         : `<span class="segment" role="status">${targets.size ? "live" : "connecting…"}</span>`;
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
