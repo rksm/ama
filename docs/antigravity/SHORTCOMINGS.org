@@ -48,13 +48,14 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
   - Check ~initialize~'s ~agentCapabilities~ / ~_meta.antigravity~ and ~available_commands_update~ in a scratch run, or check binary strings (~strings $(readlink -f $(which agy)) | grep -E 'acp.*btw|side_question'~).
   - If a side-question RPC or ~/btw~ channel appears, verify in a scratch run that it neither writes to =transcript_full.jsonl= nor answers a running ~session/prompt~ early.
 
-* 5. No message IDs in reply chunks (no streamed reply)
+* 5. No message IDs in reply chunks (byte-offset workaround)
 
-- *What agy 1.5.17 does:* ~agent_message_chunk~ (and ~agent_thought_chunk~) updates carry only ~content: { type: "text", text }~ with no message or step ID, and =transcript_full.jsonl= records steps by ~step_index~ with no matching wire ID.
-- *What it means for ama:* ama's streamed reply deduplicates live chunks against transcript entries by message ID (=BRIEF.org=, "The streamed reply"), so =src/runner/antigravity.ts= emits no ~text~ events and the conversation page shows replies only once =transcript_full.jsonl= has them.
-- *Evidence:* =docs/antigravity/E1.org= (=E1/wire1.jsonl=).
+- *What agy 1.5.17 does:* ~agent_message_chunk~ (and ~agent_thought_chunk~) updates carry only ~content: { type: "text", text }~ with no message or step ID, and =transcript_full.jsonl= records steps by ~step_index~ with no matching wire ID. However, agy writes every prior step (~USER_INPUT~, tool results, ~SYSTEM_MESSAGE~) to =transcript_full.jsonl= before starting the next model call, holds concurrent steers and background-task notices until the running ~PLANNER_RESPONSE~ completes, ends every completed ~PLANNER_RESPONSE~ with ~usage_update~, and prepends ~\n\n~ to the first chunk of any second or later reply in one ACP turn.
+- *What it means for ama:* Streamed replies work via a byte-offset workaround (=BRIEF.org=, "The streamed reply" and "The Antigravity adapter"): ~src/runner/antigravity.ts~ reads the current byte size of =transcript_full.jsonl= when the first ~agent_message_chunk~ of a reply arrives (stripping a single leading ~\n\n~ and resetting on ~usage_update~, ~tool_call~, or turn end), and ~src/conversation/antigravity.ts~ sets the line's raw byte offset as ~reply.id~ (which stays unique even across rewinds where ~step_index~ repeats). If a newer agy ever writes another step to =transcript_full.jsonl= mid-reply or changes ~usage_update~ placement, the offset could stop matching; native wire IDs matching a transcript field would remove the filesystem dependency.
+- *Evidence:* =docs/antigravity/E1.org= (=E1/wire1.jsonl=), =docs/antigravity/E12.org= (=E12/wire.jsonl=, =E12/timeline.jsonl=, =E12/transcript.jsonl=, =E12/wire-bg.jsonl=, =E12/timeline-bg.jsonl=, =E12/transcript-bg.jsonl=).
 - *How to check again:*
   - Inspect ~agent_message_chunk~ lines in any scratch ~agy acp~ wire log (or check ~AgentMessageChunkSessionUpdate~ fields in the binary) for a message/step ID that matches a field written into =transcript_full.jsonl=.
+  - Re-verify in a scratch run that =transcript_full.jsonl= still receives prior steps before the first ~agent_message_chunk~, holds concurrent steers and background notices until ~PLANNER_RESPONSE~ lands, and emits ~usage_update~ at the end of every ~PLANNER_RESPONSE~.
 
 * 6. Commands and skills announced only inside an ACP session
 
