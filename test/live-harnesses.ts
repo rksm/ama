@@ -72,6 +72,13 @@ const NEXT: Record<Harness, Harness> = {
 
 /** A made-up word that only the conversation before the switch holds. */
 const WORD = "quillmere";
+/**
+ * Asks for the model's own reply to the first prompt. The first prompt holds
+ * WORD too, and a cheap model asked "which one word did you reply with"
+ * named WORD in most of five runs.
+ */
+const FIRST_REPLY =
+  "What did you reply to my first message? Not the codeword that it asked you to remember, but the one word that you replied with. Reply with that word only.";
 /** A made-up word that only a file holds, which the next model reads. */
 const FILE_WORD = "brindlewick";
 /** A made-up word that Antigravity's rewind drops. */
@@ -384,10 +391,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     // A resume keeps the conversation.
     await ama(["agent", "close", id]);
     await ama(["agent", "resume", id]);
-    await ama(
-      ["agent", "prompt", id],
-      "Which one word did you reply with to my first message? Reply with that word only.",
-    );
+    await ama(["agent", "prompt", id], FIRST_REPLY);
     now = await settle(id);
     expect(now.activity).toBe("idle");
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
@@ -427,7 +431,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     await ama(["agent", "resume", id]);
     await ama(
       ["agent", "prompt", id],
-      "Without running any tool: which one word did you reply with to my first message? Reply with that word only.",
+      `Without running any tool: ${FIRST_REPLY}`,
     );
     now = await settle(id);
     expect(now.activity).toBe("idle");
@@ -503,10 +507,7 @@ test.concurrent("antigravity: a reload and a resume before the first prompt, a r
   // A resume keeps the conversation.
   await ama(["agent", "close", id]);
   await ama(["agent", "resume", id]);
-  await ama(
-    ["agent", "prompt", id],
-    "Which one word did you reply with to my first message? Reply with that word only.",
-  );
+  await ama(["agent", "prompt", id], FIRST_REPLY);
   now = await settle(id);
   expect(now.activity).toBe("idle");
   expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
