@@ -308,24 +308,21 @@ const AGENT_COMMANDS: Record<string, Command> = {
   },
 
   async "edit-copy"(args) {
-    const flags = parse(args, {});
-    noPositionals(flags.positionals);
+    noPositionals(parse(args, {}).positionals);
     let data: unknown;
     try {
       data = JSON.parse(await Bun.stdin.text());
     } catch {
       throw new UsageError("edit-copy needs JSON on stdin");
     }
+    const isIndex = (v: unknown): v is number =>
+      typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
     if (
       !isObject(data) ||
       typeof data.configDir !== "string" ||
       typeof data.session !== "string" ||
-      typeof data.at !== "number" ||
-      !Number.isSafeInteger(data.at) ||
-      data.at < 0 ||
-      typeof data.n !== "number" ||
-      !Number.isSafeInteger(data.n) ||
-      data.n < 0 ||
+      !isIndex(data.at) ||
+      !isIndex(data.n) ||
       typeof data.text !== "string"
     ) {
       throw new UsageError(
@@ -342,13 +339,10 @@ const AGENT_COMMANDS: Record<string, Command> = {
       });
       console.log(JSON.stringify({ ok: true, session }));
     } catch (err) {
-      if (err instanceof EditRefused) {
-        console.log(
-          JSON.stringify({ ok: false, refused: true, error: err.message }),
-        );
-        return 0;
-      }
-      throw err;
+      if (!(err instanceof EditRefused)) throw err;
+      console.log(
+        JSON.stringify({ ok: false, refused: true, error: err.message }),
+      );
     }
     return 0;
   },

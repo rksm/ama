@@ -578,27 +578,28 @@ export async function runnerRoute(
               "the agent went back to a prompt: send a prompt before editing",
             );
           }
-          const raw = await machine.run(
-            ["agent", "edit-copy"],
-            JSON.stringify({
-              configDir: own.configDir,
-              session: own.value,
-              at: place.at,
-              n: edit.n,
-              text: edit.text,
-            }),
-          );
-          const result = JSON.parse(raw) as {
+          const result = JSON.parse(
+            await machine.run(
+              ["agent", "edit-copy"],
+              JSON.stringify({
+                configDir: own.configDir,
+                session: own.value,
+                at: place.at,
+                n: edit.n,
+                text: edit.text,
+              }),
+            ),
+          ) as {
             ok: boolean;
             session?: string;
             refused?: boolean;
             error?: string;
           };
           if (!result.ok || !result.session) {
-            if (result.refused) {
-              throw new EditRefused(result.error ?? "edit refused");
-            }
-            throw new Error(result.error ?? "edit copy failed");
+            const msg =
+              result.error ??
+              (result.refused ? "edit refused" : "edit copy failed");
+            throw result.refused ? new EditRefused(msg) : new Error(msg);
           }
           // lessismore: as for Claude, Codex, and Pi, a copy whose switch is
           // later refused stays in the agent's data folder unused.
