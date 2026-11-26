@@ -1,4 +1,4 @@
-#+TITLE: E7: Antigravity ask_question over ACP (elicitation forms and chat fallback)
+#+TITLE: E7: Antigravity ask_question over ACP (elicitation forms and chat mode)
 #+DATE: [2026-11-26 Thu]
 
 * What I ran
@@ -37,9 +37,9 @@ In E6, ~initialize~ advertised only ~fs~ and ~terminal~, so agy fell back to cha
 5. Answering ~{action: "cancel"}~ without ~session/cancel~ also completes the call with ~A1: User Skipped~ and lets the model continue the turn (=form-steer.jsonl=).
 6. Sending another ~session/prompt~ (steer) while ~elicitation/create~ waits fails at once with JSON-RPC error ~-32603~: ="Can't add this prompt to session ...: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again"= (=form-steer.jsonl=).
 
-** 2. Chat fallback without ~elicitation: { form: {} }~
+** 2. Chat mode without ~elicitation: { form: {} }~
 
-When a session initialized without ~clientCapabilities.elicitation.form~ (as in E6, or an already-running agy started by an older runner logic before a live reload):
+When a session initialized without ~clientCapabilities.elicitation.form~ (as in E6, or an agy that an older runner logic started):
 
 - agy emits ~tool_call~ (~in_progress~) and ~tool_call_update~ (~pending~) with ~args.questions~, writes the numbered options as plain ~agent_message_chunk~ text, and answers ~session/prompt~ with ~stopReason: "end_turn"~.
 - The next ~session/prompt~ completes the pending ~ask_question~ call (~in_progress~ then ~completed~) and writes only the ~GENERIC~ result step (no ~USER_INPUT~ step).
@@ -52,3 +52,7 @@ Advertising ~clientCapabilities.elicitation: { form: {} }~ affects only ~ask_que
 
 - =form-mcp.jsonl=: when the MCP tool ~pick_color~ sent ~elicitation/create~, agy still forwarded nothing to the ACP client and answered the MCP server itself with ~{"action":"cancel"}~.
 - =form-plan.jsonl=: in ~mode: "plan"~, writing a plan artifact with ~ArtifactMetadata.RequestFeedback: true~ still sent no ACP request and ended the turn with plain text asking for approval.
+
+* What ama uses
+
+ama uses only the form. Each new ~agy acp~ advertises ~clientCapabilities.elicitation: { form: {} }~ in ~initialize~, and each ~elicitation/create~ becomes a ~choice~ request in the question form (~onElicitation~ in =src/runner/antigravity.ts=). An agy that started without the capability asks in plain text, as in finding 2, and Robert answers in the prompt box. Robert decided on 2026-11-26 that ama keeps no path for it.

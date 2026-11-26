@@ -134,15 +134,6 @@ export async function startAntigravity(
   const permissions = new Map<string, string[]>();
   /** The structured ask_question elicitations that wait for an answer, by Antigravity's ID. */
   const elicitations = new Map<string, ElicitField[]>();
-  /**
-   * Choice questions that agy fell back to asking in chat (without
-   * clientCapabilities.elicitation.form, as in a process started by an older
-   * logic), keyed by toolCallId. Answered by the next session/prompt.
-   */
-  const chatQuestions = new Map<string, Question[]>();
-  /** Pending ask_question call in the running turn, used only if agy falls back to chat. */
-  let pendingChatAsk: { toolCallId: string; questions: Question[] } | null =
-    null;
   /** The newest command list that the adapter reported, as JSON, to skip identical repeats. */
   let lastCommands = "";
 
@@ -170,7 +161,6 @@ export async function startAntigravity(
   function endTurn() {
     running = false;
     latest = null;
-    pendingChatAsk = null;
     for (const id of [...permissions.keys()]) dropPermission(id);
     for (const id of [...elicitations.keys()]) dropElicitation(id);
     onEvent({ type: "turn-end" });
@@ -184,13 +174,6 @@ export async function startAntigravity(
   function dropElicitation(id: string) {
     if (!elicitations.delete(id)) return;
     onEvent({ type: "request-gone", harnessId: id });
-  }
-
-  function dropChatQuestions() {
-    for (const id of [...chatQuestions.keys()]) {
-      chatQuestions.delete(id);
-      onEvent({ type: "request-gone", harnessId: id });
-    }
   }
 
   function onPromptAnswer(line: Line) {
@@ -207,15 +190,7 @@ export async function startAntigravity(
     // while the first prompt runs on. Revisit when an agent shows idle
     // while agy works.
     const id = String(line.id);
-    if (running && (id === latest || latest === null)) {
-      const chat =
-        !line.error && line.result?.stopReason === "end_turn"
-          ? pendingChatAsk
-          : null;
-      pendingChatAsk = null;
-      if (chat) askChat(chat.toolCallId, chat.questions);
-      endTurn();
-    }
+    if (running && (id === latest || latest === null)) endTurn();
   }
 
   /**
@@ -274,7 +249,6 @@ export async function startAntigravity(
       });
       return;
     }
-    pendingChatAsk = null;
     elicitations.set(id, parsed.fields);
     const request: HarnessRequest = {
       kind: "choice",
@@ -291,64 +265,26 @@ export async function startAntigravity(
     onEvent({ type: "request", request });
   }
 
-  /**
-   * Fallback for ask_question when agy runs without elicitation.form (e.g.
-   * an agy started by an older runner logic before reload): the turn ended
-   * with a pending call, and the next session/prompt answers it.
-   */
-  function askChat(toolCallId: string, questions: Question[]) {
-    chatQuestions.set(toolCallId, questions);
-    const request: HarnessRequest = {
-      kind: "choice",
-      harnessId: toolCallId,
-      question: {
-        agent: "antigravity",
-        tool: "ask_question",
-        callId: toolCallId,
-        questions,
-      },
-      endsAt: null,
-      endsWithPrompt: true,
-    };
-    onEvent({ type: "request", request });
-  }
-
-  function maybeTrackChatAsk(update: Line) {
-    if (update.name !== "ask_question" || update.status !== "pending") return;
-    const questions = parseChatQuestions(update.args?.questions);
-    if (questions) {
-      pendingChatAsk = { toolCallId: String(update.toolCallId), questions };
-    }
-  }
-
   function onUpdate(update: Line) {
     switch (update.sessionUpdate) {
-      case "tool_call": {
-        const callId = String(update.toolCallId);
+      case "tool_call":
         onEvent({
           type: "call-start",
           call: {
             tool: String(update.name ?? update.kind ?? "tool"),
             title: String(update.title ?? "").slice(0, 200),
-            harnessId: callId,
+            harnessId: String(update.toolCallId),
           },
         });
         if (isDone(update.status)) {
-          onEvent({ type: "call-end", harnessId: callId });
+          onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
         }
-        maybeTrackChatAsk(update);
         return;
-      }
-      case "tool_call_update": {
-        const callId = String(update.toolCallId);
+      case "tool_call_update":
         if (isDone(update.status)) {
-          if (pendingChatAsk?.toolCallId === callId) pendingChatAsk = null;
-          onEvent({ type: "call-end", harnessId: callId });
-        } else {
-          maybeTrackChatAsk(update);
+          onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
         }
         return;
-      }
       case "usage_update":
         if (
           typeof update.used === "number" &&
@@ -520,8 +456,6 @@ export async function startAntigravity(
       if (r.kind === "permission") {
         const ids = JSON.parse(r.question.questions[0]?.id ?? "[]");
         permissions.set(r.harnessId, Array.isArray(ids) ? ids.map(String) : []);
-      } else if (r.kind === "choice" && r.endsWithPrompt) {
-        chatQuestions.set(r.harnessId, r.question.questions);
       } else if (r.kind === "choice") {
         const fields = restoreElicitFields(r.question.questions);
         if (fields) elicitations.set(r.harnessId, fields);
@@ -583,7 +517,7 @@ export async function startAntigravity(
     onEvent({ type: "exit", ...(await child.exited) }),
   );
 
-  async function sendPrompt({ text, images }: Prompt): Promise<void> {
+  async function prompt({ text, images }: Prompt): Promise<void> {
     const blocks: Line[] = [{ type: "text", text }];
     for (const path of images) {
       const file = Bun.file(path);
@@ -604,11 +538,6 @@ export async function startAntigravity(
       running = true;
       onEvent({ type: "activity", activity: "working" });
     }
-  }
-
-  async function prompt(p: Prompt): Promise<void> {
-    dropChatQuestions();
-    await sendPrompt(p);
   }
 
   async function interrupt(): Promise<void> {
@@ -652,16 +581,6 @@ export async function startAntigravity(
         reply(harnessId, {
           action: "accept",
           content: elicitContent(fields, answers),
-        });
-        return;
-      }
-      const asked = chatQuestions.get(harnessId);
-      if (asked) {
-        chatQuestions.delete(harnessId);
-        if (answers === "chat") return;
-        await sendPrompt({
-          text: formatChatAnswers(asked, answers),
-          images: [],
         });
       }
     },
@@ -838,54 +757,6 @@ function restoreElicitFields(questions: Question[]): ElicitField[] | null {
     }
   }
   return fields.length > 0 ? fields : null;
-}
-
-/** Parses ask_question tool args.questions for the chat-fallback path. */
-function parseChatQuestions(raw: unknown): Question[] | null {
-  if (!Array.isArray(raw) || raw.length === 0) return null;
-  const questions: Question[] = [];
-  for (const [i, entry] of raw.entries()) {
-    if (
-      !isObject(entry) ||
-      typeof entry.question !== "string" ||
-      !entry.question
-    ) {
-      return null;
-    }
-    const options = Array.isArray(entry.options)
-      ? entry.options.map((o) => ({
-          label: String(o),
-          description: "",
-          preview: "",
-        }))
-      : [];
-    questions.push({
-      id: String(i),
-      header: "",
-      question: entry.question,
-      options,
-      multiSelect: entry.is_multi_select === true,
-      other: true,
-    });
-  }
-  return questions;
-}
-
-/** Formats question-form answers as the follow-up prompt text for chat fallback. */
-function formatChatAnswers(questions: Question[], answers: Answer[]): string {
-  const parts = questions.map((q, i) => {
-    const a = answers[i];
-    if (!a) return "";
-    const labels = a.picks.flatMap((p) => {
-      const label = q.options[p]?.label;
-      return label !== undefined ? [label] : [];
-    });
-    if (a.text) labels.push(a.text);
-    return labels.join(", ");
-  });
-  return parts.length === 1
-    ? (parts[0] ?? "")
-    : parts.map((text, i) => `${i + 1}. ${text}`).join("\n");
 }
 
 /**

@@ -7,18 +7,18 @@ Rewind and fork are tracked separately and will be added here once researched.
 
 Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= passed with ~--gemini-dir~ and its own ~--app-data-dir~ so it never touches Robert's =~/.gemini= or running agents.
 
-* 1. Choice questions (~ask_question~): chat fallback without ~elicitation.form~, and no steer while waiting
+* 1. Choice questions (~ask_question~): chat mode without ~elicitation.form~, and no steer while waiting
 
 - *What agy 1.5.17 does:*
-  - Without ~clientCapabilities.elicitation: { form: {} }~ in ~initialize~ (for example an ~agy~ started by an older runner logic before a live reload), agy sends no ACP request for ~ask_question~: it emits a ~tool_call_update~ with ~status: "pending"~, writes numbered options as plain text, ends the turn with ~stopReason: "end_turn"~, and takes the next ~session/prompt~ as the answer — duplicating that entire prompt string into ~A1~, ~A2~, … when there are several questions.
+  - Without ~clientCapabilities.elicitation: { form: {} }~ in ~initialize~ (for example an ~agy~ that an older runner logic started), agy sends no ACP request for ~ask_question~: it emits a ~tool_call_update~ with ~status: "pending"~, writes numbered options as plain text, ends the turn with ~stopReason: "end_turn"~, and takes the next ~session/prompt~ as the answer — duplicating that entire prompt string into ~A1~, ~A2~, … when there are several questions.
   - When ~initialize~ advertises ~clientCapabilities.elicitation: { form: {} }~, agy 1.5.17 sends a structured ~elicitation/create~ request (~q1~, ~q1_other~, …) and keeps the turn open. However, sending another ~session/prompt~ (steer) while ~elicitation/create~ waits fails with JSON-RPC ~-32603~ ("the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again"), and there is no "Chat about this" outcome that drops the question and lets the user talk without sending ~User Skipped~.
 - *What it means for ama:*
-  - ~src/runner/antigravity.ts~ advertises ~clientCapabilities.elicitation: { form: {} }~ and handles ~elicitation/create~ directly for new sessions, while keeping a chat-fallback path (~endsWithPrompt: true~) for processes started before that capability.
+  - ~src/runner/antigravity.ts~ advertises ~clientCapabilities.elicitation: { form: {} }~ and uses only ~elicitation/create~. An ~agy~ started without that capability asks in plain text, and the next prompt answers it.
   - Answering in the question form works for single-select, multi-select, and write-in ("Other"), and ~interrupt~ cancels cleanly. Steering while a question waits is rejected by agy until the question is answered or cancelled.
 - *Evidence:* =docs/antigravity/E6.org= (=E6/choice.jsonl=), =docs/antigravity/E7.org= (=E7/form.jsonl=, =E7/chat.jsonl=, =E7/form-steer.jsonl=).
 - *How to check again:*
   - Watch ~agy changelog~ for ~ask_question~ or ACP elicitation changes (e.g., steering while a question waits, or native chat-about-this).
-  - Re-run the =form-steer= scratch probe: send ~session/prompt~ while an ~elicitation/create~ is open and check whether agy still answers ~-32603~. Once no older ~agy~ processes without ~elicitation.form~ remain, the chat-fallback path can also be rechecked or dropped.
+  - Re-run the =form-steer= scratch probe: send ~session/prompt~ while an ~elicitation/create~ is open and check whether agy still answers ~-32603~.
 
 * 2. No plan approval request over ACP
 
