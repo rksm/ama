@@ -467,61 +467,35 @@ async function previousPlanner(
 }
 
 /**
- * Finds the `step_index` of the last Antigravity transcript line before byte
- * `before`, for rewind detection when a read window starts after `file.base`.
- */
-async function previousAntigravityStep(
-  file: Source,
-  before: number,
-  ssh: Ssh,
-  signal?: AbortSignal,
-): Promise<number | undefined> {
-  let length = WINDOW_BYTES;
-  while (before > file.base) {
-    const start = Math.max(file.base, before - length);
-    const text = await runScript(
-      `${sourceScript(file)}\nbytes ${start} ${before - start} | LC_ALL=C grep -a -b -E '^\\{"step_index"[[:space:]]*:[[:space:]]*[0-9]+[,}]' | LC_ALL=C cut -b 1-128`,
-      ssh,
-      signal,
-    );
-    const rows = (text ?? "").trimEnd().split("\n");
-    for (const row of rows.toReversed()) {
-      const colon = row.indexOf(":");
-      if (colon < 0) continue;
-      const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(row.slice(colon + 1));
-      if (m) return Number(m[1]);
-    }
-    if (start === file.base) break;
-    length *= 2;
-  }
-  return undefined;
-}
-
-/**
- * Finds the byte offset of the latest Antigravity line before `before` whose
- * `step_index` equals `stepIndex`, or undefined if none lies in `[file.base, before)`.
+ * Finds the latest Antigravity line in `[file.base, before)` — either any step
+ * (`target` omitted, widening backwards from `before`) or a specific `step_index`.
  */
 async function findAntigravityStep(
   file: Source,
-  stepIndex: number,
   before: number,
   ssh: Ssh,
   signal?: AbortSignal,
-): Promise<number | undefined> {
-  if (before <= file.base) return undefined;
-  const pattern = `^\\{"step_index"[[:space:]]*:[[:space:]]*${stepIndex}[,}]`;
-  const found = await runScript(
-    `${sourceScript(file)}\nbytes "$base" ${before - file.base} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-128`,
-    ssh,
-    signal,
-  );
-  for (const row of (found ?? "").trimEnd().split("\n").toReversed()) {
-    const colon = row.indexOf(":");
-    if (colon < 0) continue;
-    const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(row.slice(colon + 1));
-    if (m && Number(m[1]) === stepIndex) {
-      return file.base + Number(row.slice(0, colon));
+  target?: number,
+): Promise<{ step: number; at: number } | undefined> {
+  const pattern = `^\\{"step_index"[[:space:]]*:[[:space:]]*${target ?? "[0-9]+"}[,}]`;
+  let length = target === undefined ? WINDOW_BYTES : before - file.base;
+  while (before > file.base) {
+    const start = Math.max(file.base, before - length);
+    const text = await runScript(
+      `${sourceScript(file)}\nbytes ${start} ${before - start} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-128`,
+      ssh,
+      signal,
+    );
+    for (const row of (text ?? "").trimEnd().split("\n").toReversed()) {
+      const colon = row.indexOf(":");
+      if (colon < 0) continue;
+      const step = antigravityStepIndexFromPrefix(row.slice(colon + 1));
+      if (step !== undefined && (target === undefined || step === target)) {
+        return { step, at: start + Number(row.slice(0, colon)) };
+      }
     }
+    if (start === file.base) break;
+    length *= 2;
   }
   return undefined;
 }
@@ -614,23 +588,20 @@ export async function branchReader(
           ? parsedStep
           : antigravityStepIndexFromPrefix(text);
       if (stepIndex !== undefined) {
-        if (prevStep === undefined && !checkedPrevStep) {
+        if (!checkedPrevStep) {
           checkedPrevStep = true;
           if (from > file.base) {
-            prevStep = await previousAntigravityStep(file, from, ssh, signal);
+            prevStep = (await findAntigravityStep(file, from, ssh, signal))
+              ?.step;
           }
         }
         if (prevStep !== undefined && stepIndex <= prevStep) {
-          let origin = stepOffsets.get(stepIndex);
-          if (origin === undefined && from > file.base) {
-            origin = await findAntigravityStep(
-              file,
-              stepIndex,
-              at,
-              ssh,
-              signal,
-            );
-          }
+          let origin =
+            stepOffsets.get(stepIndex) ??
+            (from > file.base
+              ? (await findAntigravityStep(file, at, ssh, signal, stepIndex))
+                  ?.at
+              : undefined);
           if (origin === undefined) {
             // Fall back to the earliest line in this batch at or after stepIndex.
             for (const [s, off] of stepOffsets) {
