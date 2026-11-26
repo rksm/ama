@@ -1418,7 +1418,7 @@ export const CONVERSATION = [
       {
         name: "prompt",
         label:
-          "Go to the prompt box, or to the question form while the agent is blocked",
+          "Follow the link at the cursor in a block's text, or else go to the prompt box, or to the question form while the agent is blocked",
         keys: ["RET"],
       },
       {

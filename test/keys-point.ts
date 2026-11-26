@@ -10,10 +10,11 @@
 // from the mark and by words, lines, and paragraphs, which M-w copies and
 // w < copies as a quote. C-u C-SPC goes back through the marks, and the chords v m and
 // d h expand and contract the selection. C-s and C-r search all blocks and
-// leave the cursor at the match. It stops only its own units.
+// leave the cursor at the match. RET follows a link at the cursor. It
+// stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
@@ -440,4 +441,31 @@ test("C-s and C-r search all blocks, an accepted search leaves the cursor at its
     region: "",
     cursor: true,
   });
+});
+
+// It runs last, since its reply changes which blocks the others select.
+test("RET follows the link at the cursor, and goes to the prompt box elsewhere", async () => {
+  appendFileSync(
+    join(CLAUDE_DIR, "projects", "-tmp", `${conversation}.jsonl`),
+    prompt("Where?") + reply("See [the docs](https://example.com/docs) there."),
+  );
+  await load(page);
+  await until(`!!${blockWith("See the docs there.")}`);
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  // The link's click goes nowhere but into window.followed.
+  await js(`window.addEventListener("click", (e) => {
+    const link = e.target.closest?.("a[href]");
+    if (!link) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    window.followed = link.href;
+  }, true)`);
+  await press("ESC M-> SPC M-f M-f");
+  expect((await point()).at).toBe("the| docs");
+  await press("RET");
+  expect(await js<string>("window.followed")).toBe("https://example.com/docs");
+  await press("C-e");
+  expect((await point()).at).toBe(" there.|");
+  await press("RET");
+  await until(`document.activeElement?.matches("#dock textarea")`);
 });
