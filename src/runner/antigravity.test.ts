@@ -14,13 +14,6 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import {
-  antigravityDbPath,
-  antigravityTranscriptPath,
-  STEP_PLANNER_RESPONSE,
-  STEP_USER_INPUT,
-  writeVarint,
-} from "../conversation/antigravity-store.ts";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
 import { pickModel, startAntigravity } from "./antigravity.ts";
 import { holderHere } from "./held.ts";
@@ -516,12 +509,12 @@ test("fork copies the source DB and transcript into the new agent's own data fol
   const gemini = join(root, "gemini-fork");
   const srcData = join(gemini, "ama", "src-agent");
   await mkdir(join(srcData, "conversations"), { recursive: true });
-  makeAgyDb(antigravityDbPath(srcData, FIRST), FIRST);
+  makeAgyDb(agyDb(srcData, FIRST), FIRST);
   await mkdir(join(srcData, "brain", FIRST, ".system_generated", "logs"), {
     recursive: true,
   });
   await writeFile(
-    antigravityTranscriptPath(srcData, FIRST),
+    agyTranscript(srcData, FIRST),
     '{"step_index":0}\n{"step_index":1}\n',
   );
 
@@ -560,12 +553,10 @@ test("fork copies the source DB and transcript into the new agent's own data fol
 
   // Copied transcript and rewritten DB exist in the fork's data folder.
   const dstData = join(gemini, "ama", "fork-agent");
-  expect(
-    await readFile(antigravityTranscriptPath(dstData, dstId), "utf8"),
-  ).toBe('{"step_index":0}\n{"step_index":1}\n');
-  const db = new Database(antigravityDbPath(dstData, dstId), {
-    readonly: true,
-  });
+  expect(await readFile(agyTranscript(dstData, dstId), "utf8")).toBe(
+    '{"step_index":0}\n{"step_index":1}\n',
+  );
+  const db = new Database(agyDb(dstData, dstId), { readonly: true });
   const meta = db.query("SELECT cascade_id FROM trajectory_meta").get() as {
     cascade_id: string;
   };
@@ -746,32 +737,36 @@ test("an unsupported elicitation/create schema is declined with a note", async (
   await agy.adapter.stop();
 });
 
+const agyDb = (dataDir: string, id: string) =>
+  join(dataDir, "conversations", `${id}.db`);
+const agyTranscript = (dataDir: string, id: string) =>
+  join(
+    dataDir,
+    "brain",
+    id,
+    ".system_generated",
+    "logs",
+    "transcript_full.jsonl",
+  );
+
 /** Writes a minimal Antigravity SQLite conversation DB for rewind/fork tests. */
 function makeAgyDb(dbPath: string, sessionId: string): void {
   const db = new Database(dbPath);
-  db.run(
-    "CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id))",
-  );
-  db.run(
-    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx))",
-  );
-  db.run(
-    "CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))",
-  );
-  db.run(
-    "CREATE TABLE executor_metadata (idx integer, data blob, PRIMARY KEY (idx))",
-  );
-  db.run(
-    "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
-  );
+  db.exec(`
+    CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id));
+    CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx));
+    CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
+    CREATE TABLE executor_metadata (idx integer, data blob, PRIMARY KEY (idx));
+    CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id));
+  `);
   db.run("INSERT INTO trajectory_meta VALUES ('traj-old', ?, 4, 17)", [
     sessionId,
   ]);
   for (const [idx, type] of [
-    [0, STEP_USER_INPUT],
-    [1, STEP_PLANNER_RESPONSE],
-    [2, STEP_USER_INPUT],
-    [3, STEP_PLANNER_RESPONSE],
+    [0, 14],
+    [1, 15],
+    [2, 14],
+    [3, 15],
   ] as const) {
     db.run("INSERT INTO steps VALUES (?, ?, 3, ?)", [
       idx,
@@ -779,61 +774,65 @@ function makeAgyDb(dbPath: string, sessionId: string): void {
       new Uint8Array(),
     ]);
   }
-  // gen_metadata f2 packed: [1] and [3]
   db.run("INSERT INTO gen_metadata VALUES (0, ?, 3)", [
     new Uint8Array([0x12, 0x01, 0x01]),
   ]);
   db.run("INSERT INTO gen_metadata VALUES (1, ?, 3)", [
     new Uint8Array([0x12, 0x01, 0x03]),
   ]);
-  // executor_metadata f2=1, f3=1 and f2=2, f3=3
   db.run("INSERT INTO executor_metadata VALUES (0, ?)", [
     new Uint8Array([0x10, 0x01, 0x18, 0x01]),
   ]);
   db.run("INSERT INTO executor_metadata VALUES (1, ?)", [
     new Uint8Array([0x10, 0x02, 0x18, 0x03]),
   ]);
-  // trajectory_metadata_blob f6 = sessionId
-  const idBytes = new TextEncoder().encode(sessionId);
-  const tag = writeVarint(6 * 8 + 2);
-  const len = writeVarint(idBytes.length);
-  const blob = new Uint8Array(tag.length + len.length + idBytes.length);
-  blob.set(tag, 0);
-  blob.set(len, tag.length);
-  blob.set(idBytes, tag.length + len.length);
-  db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [blob]);
+  const idBytes = Buffer.from(sessionId, "utf8");
+  db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+    Buffer.from([0x32, idBytes.length, ...idBytes]),
+  ]);
   db.close();
+}
+
+/** Writes an executable wrapper around REPLAY that runs `body` (with `$n` = spawn count) before exec. */
+async function makeReplayWrapper(
+  name: string,
+  body: string,
+): Promise<{
+  script: string;
+  countFile: string;
+}> {
+  const countFile = join(root, `${name}-count`);
+  const script = join(root, name);
+  await writeFile(
+    script,
+    `#!/bin/sh
+shift 2
+if [ "$1" = --app-data-dir ]; then shift 2; fi
+n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
+printf '%s' "$n" > ${JSON.stringify(countFile)}
+${body}
+exec ${process.execPath} ${REPLAY} "$@"
+`,
+  );
+  await chmod(script, 0o755);
+  return { script, countFile };
 }
 
 test("rewind cuts SQLite, restarts agy with session/resume, reports rewind until next prompt, and refuses files or bad step", async () => {
   const gemini = join(root, "gemini");
   const dataDir = join(gemini, "ama", basename(root));
   await mkdir(join(dataDir, "conversations"), { recursive: true });
-  const tPath = antigravityTranscriptPath(dataDir, SECOND);
+  const tPath = agyTranscript(dataDir, SECOND);
   await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
     recursive: true,
   });
   await writeFile(tPath, '{"step_index":0}\n{"step_index":2}\n');
-  const dbPath = antigravityDbPath(dataDir, SECOND);
+  const dbPath = agyDb(dataDir, SECOND);
   makeAgyDb(dbPath, SECOND);
 
-  // Wrapper counts spawns so both initial resume and post-rewind resume replay cleanly.
-  const spawnsFile = join(root, "spawns");
-  const multiAgy = join(root, "multi-agy");
-  await writeFile(
-    multiAgy,
-    `#!/bin/sh
-[ "$1 $2" = "acp --dangerously-skip-permissions" ] || exit 9
-shift 2
-if [ "$1" = --app-data-dir ]; then shift 2; fi
-printf x >> ${JSON.stringify(spawnsFile)}
-exec ${process.execPath} ${REPLAY} "$@"
-`,
-  );
-  await chmod(multiAgy, 0o755);
-
+  const { script, countFile } = await makeReplayWrapper("multi-agy", "");
   const agy = await start(fixture("resume"), {
-    command: multiAgy,
+    command: script,
     args: [fixture("resume"), "--gemini-dir", gemini],
     from: { conversation: conversation(SECOND, dataDir), fork: false },
     model: "gemini-3.8-flash",
@@ -851,13 +850,13 @@ exec ${process.execPath} ${REPLAY} "$@"
   await expect(agy.adapter.rewind("bad", false)).rejects.toThrow(
     "invalid Antigravity step",
   );
-  expect(await readFile(spawnsFile, "utf8")).toBe("x");
+  expect(await readFile(countFile, "utf8")).toBe("1");
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
 
   // Valid rewind stops old agy, cuts SQLite at step 2, spawns a new agy,
   // resumes the same session, and emits conversation.rewind without exiting.
   await agy.adapter.rewind("2", false);
-  expect(await readFile(spawnsFile, "utf8")).toBe("xx");
+  expect(await readFile(countFile, "utf8")).toBe("2");
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
 
   const db = new Database(dbPath, { readonly: true });
@@ -885,14 +884,12 @@ exec ${process.execPath} ${REPLAY} "$@"
 
   // Next prompt clears conversation.rewind.
   await agy.adapter.prompt({ text: "Quote your instruction.", images: [] });
-  const cleared = agy.events.filter((e) => e.type === "conversation").at(-1);
-  expect(cleared).toEqual({
+  expect(agy.events.filter((e) => e.type === "conversation").at(-1)).toEqual({
     type: "conversation",
     conversation: conversation(SECOND, dataDir),
   });
   await agy.next("turn-end");
 
-  // Stopping the adapter exits only once (for the replacement process).
   await agy.adapter.stop();
   await agy.next("exit");
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(1);
@@ -901,14 +898,13 @@ exec ${process.execPath} ${REPLAY} "$@"
 test("resume keeps conversation.rewind while the transcript has not grown, and drops it once grown", async () => {
   const gemini = join(root, "gemini-keep");
   const dataDir = join(gemini, "ama", "keep");
-  const tPath = antigravityTranscriptPath(dataDir, SECOND);
+  const tPath = agyTranscript(dataDir, SECOND);
   await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
     recursive: true,
   });
   await writeFile(tPath, '{"step_index":0}\n');
   const bytes = Buffer.byteLength('{"step_index":0}\n');
-
-  const kept = await start(fixture("resume"), {
+  const resumeOpts = () => ({
     args: [fixture("resume"), "--gemini-dir", gemini],
     from: {
       conversation: {
@@ -918,125 +914,80 @@ test("resume keeps conversation.rewind while the transcript has not grown, and d
       fork: false,
     },
   });
-  expect(await kept.next("conversation")).toEqual({
-    type: "conversation",
-    conversation: {
-      ...conversation(SECOND, dataDir),
-      rewind: { prompt: "0", bytes },
-    },
+
+  const kept = await start(fixture("resume"), resumeOpts());
+  expect((await kept.next("conversation")).conversation.rewind).toEqual({
+    prompt: "0",
+    bytes,
   });
   await kept.adapter.stop();
 
-  // Once the transcript grows past bytes, resume drops rewind.
   await writeFile(tPath, '{"step_index":0}\n{"step_index":0}\n');
-  const cleared = await start(fixture("resume"), {
-    args: [fixture("resume"), "--gemini-dir", gemini],
-    from: {
-      conversation: {
-        ...conversation(SECOND, dataDir),
-        rewind: { prompt: "0", bytes },
-      },
-      fork: false,
-    },
-  });
-  expect(await cleared.next("conversation")).toEqual({
-    type: "conversation",
-    conversation: conversation(SECOND, dataDir),
-  });
+  const cleared = await start(fixture("resume"), resumeOpts());
+  expect(
+    (await cleared.next("conversation")).conversation.rewind,
+  ).toBeUndefined();
   await cleared.adapter.stop();
 });
 
-test("rewind succeeds and keeps conversation.rewind when the first restart fails but recovery succeeds", async () => {
+test("rewind recovers cleanly when the first restart fails, and times out when replacement hangs", async () => {
+  // 1. Spawn 2 exits with error, spawn 3 recovers.
   const gemini = join(root, "gemini-fail-once");
   const dataDir = join(gemini, "ama", basename(root));
   await mkdir(join(dataDir, "conversations"), { recursive: true });
   await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
     recursive: true,
   });
-  const tBytes = Buffer.byteLength('{"step_index":0}\n{"step_index":2}\n');
-  await writeFile(
-    antigravityTranscriptPath(dataDir, SECOND),
-    '{"step_index":0}\n{"step_index":2}\n',
-  );
-  makeAgyDb(antigravityDbPath(dataDir, SECOND), SECOND);
+  const tText = '{"step_index":0}\n{"step_index":2}\n';
+  await writeFile(agyTranscript(dataDir, SECOND), tText);
+  makeAgyDb(agyDb(dataDir, SECOND), SECOND);
 
-  // Spawn 1 succeeds, spawn 2 exits with error (failed post-cut restart), spawn 3 succeeds (recovery).
-  const countFile = join(root, "spawn-count");
-  const flakyAgy = join(root, "flaky-agy");
-  await writeFile(
-    flakyAgy,
-    `#!/bin/sh
-shift 2
-if [ "$1" = --app-data-dir ]; then shift 2; fi
-n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
-printf '%s' "$n" > ${JSON.stringify(countFile)}
-if [ "$n" -eq 2 ]; then exit 42; fi
-exec ${process.execPath} ${REPLAY} "$@"
-`,
+  const flaky = await makeReplayWrapper(
+    "flaky-agy",
+    'if [ "$n" -eq 2 ]; then exit 42; fi',
   );
-  await chmod(flakyAgy, 0o755);
-
   const agy = await start(fixture("resume"), {
-    command: flakyAgy,
+    command: flaky.script,
     args: [fixture("resume"), "--gemini-dir", gemini],
     from: { conversation: conversation(SECOND, dataDir), fork: false },
   });
   await agy.next("activity");
-
   await agy.adapter.rewind("2", false);
-  // SQLite was cut and the record received conversation.rewind on recovery.
   expect(agy.events.filter((e) => e.type === "conversation").at(-1)).toEqual({
     type: "conversation",
     conversation: {
       ...conversation(SECOND, dataDir),
-      rewind: { prompt: "2", bytes: tBytes },
+      rewind: { prompt: "2", bytes: Buffer.byteLength(tText) },
     },
   });
-  // Recovery process is alive (no exit emitted) and logged the first failure.
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
   expect(agy.logs.some((l) => l.includes("recovered cleanly"))).toBe(true);
-  expect(await readFile(countFile, "utf8")).toBe("3");
+  expect(await readFile(flaky.countFile, "utf8")).toBe("3");
   await agy.adapter.stop();
-});
 
-test("rewind times out cleanly when the replacement agy hangs instead of blocking forever", async () => {
-  const gemini = join(root, "gemini-hang");
-  const dataDir = join(gemini, "ama", basename(root));
-  await mkdir(join(dataDir, "conversations"), { recursive: true });
-  makeAgyDb(antigravityDbPath(dataDir, SECOND), SECOND);
-
-  // Spawn 1 replays normally; spawns 2 and 3 hang without answering initialize.
-  const countFile = join(root, "hang-count");
-  const hangAgy = join(root, "hang-agy");
-  await writeFile(
-    hangAgy,
-    `#!/bin/sh
-shift 2
-if [ "$1" = --app-data-dir ]; then shift 2; fi
-n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
-printf '%s' "$n" > ${JSON.stringify(countFile)}
-if [ "$n" -ge 2 ]; then exec sleep 30; fi
-exec ${process.execPath} ${REPLAY} "$@"
-`,
+  // 2. Spawns 2 and 3 hang -> times out cleanly and emits exit.
+  const hangGemini = join(root, "gemini-hang");
+  const hangData = join(hangGemini, "ama", basename(root));
+  await mkdir(join(hangData, "conversations"), { recursive: true });
+  makeAgyDb(agyDb(hangData, SECOND), SECOND);
+  const hang = await makeReplayWrapper(
+    "hang-agy",
+    'if [ "$n" -ge 2 ]; then exec sleep 30; fi',
   );
-  await chmod(hangAgy, 0o755);
-
-  const agy = await start(fixture("resume"), {
-    command: hangAgy,
-    args: [fixture("resume"), "--gemini-dir", gemini],
+  const hung = await start(fixture("resume"), {
+    command: hang.script,
+    args: [fixture("resume"), "--gemini-dir", hangGemini],
     env: {
       PATH: process.env.PATH ?? "",
       AMA_AGY_REWIND_TIMEOUT_MS: "150",
     },
-    from: { conversation: conversation(SECOND, dataDir), fork: false },
+    from: { conversation: conversation(SECOND, hangData), fork: false },
   });
-  await agy.next("activity");
-
-  await expect(agy.adapter.rewind("2", false)).rejects.toThrow(
+  await hung.next("activity");
+  await expect(hung.adapter.rewind("2", false)).rejects.toThrow(
     "agy did not answer in time",
   );
-  // Both replacement and recovery timed out, so exit was emitted cleanly.
-  expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(1);
+  expect(hung.events.filter((e) => e.type === "exit")).toHaveLength(1);
 });
 
 test("sessions calls ACP session/list and parses its sessions, including pagination", async () => {

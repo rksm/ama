@@ -7,14 +7,11 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { splitLevel } from "../conversation/antigravity.ts";
 import {
-  antigravityDbPath,
   antigravityTranscriptBytes,
   checkAntigravityRewind,
   copyAntigravityConversation,
   cutAntigravityDb,
-  parseStepIndex,
   removeAntigravityConversation,
-  resolveAntigravityDataDir,
 } from "../conversation/antigravity-store.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -154,7 +151,6 @@ export async function startAntigravity(
       string,
       { resolve: (result: Line) => void; reject: (err: Error) => void }
     >;
-    exited: boolean;
     ended: Promise<void>;
     write(line: Line): void;
     call(method: string, params: Line): Promise<Line>;
@@ -190,13 +186,13 @@ export async function startAntigravity(
       string,
       { resolve: (result: Line) => void; reject: (err: Error) => void }
     >();
+    let exited = false;
     const proc: AgyProcess = {
       child,
       calls,
-      exited: false,
       ended: Promise.resolve(),
       write(line: Line): void {
-        if (proc.exited) throw new Error("agy has ended");
+        if (exited) throw new Error("agy has ended");
         child.write(JSON.stringify({ jsonrpc: "2.0", ...line }));
       },
       call(method: string, params: Line): Promise<Line> {
@@ -215,7 +211,7 @@ export async function startAntigravity(
         proc.write({ id, result });
       },
       async stop(): Promise<void> {
-        if (proc.exited) return;
+        if (exited) return;
         const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
         if (running && proc === owner) await interrupt().catch(() => {});
         // agy flushes the SQLite WAL at its close, and then ends with its stdin.
@@ -240,7 +236,7 @@ export async function startAntigravity(
           );
         }
       }
-      proc.exited = true;
+      exited = true;
       for (const waiting of calls.values()) {
         waiting.reject(new Error("agy has ended"));
       }
@@ -636,11 +632,12 @@ export async function startAntigravity(
     owner = live;
     // A rewind before the next prompt survives close/resume since SQLite is
     // already cut, until the transcript grows past its recorded byte size.
-    if (rewound && sessionId) {
-      const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
-      if (antigravityTranscriptBytes(dataRoot, sessionId) > rewound.bytes) {
-        rewound = null;
-      }
+    if (
+      rewound &&
+      sessionId &&
+      antigravityTranscriptBytes(configDir, sessionId) > rewound.bytes
+    ) {
+      rewound = null;
     }
     onEvent({ type: "conversation", conversation: currentConversation() });
     onEvent({ type: "settings", settings: settingsOf() });
@@ -700,31 +697,25 @@ export async function startAntigravity(
     if (!sessionId) {
       throw new Error("Antigravity has no conversation to rewind yet");
     }
-    const stepIndex = parseStepIndex(promptId);
-    const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
-    const dbPath = antigravityDbPath(dataRoot, sessionId);
-    checkAntigravityRewind(dbPath, stepIndex);
+    checkAntigravityRewind(configDir, sessionId, promptId);
 
     const old = live;
     owner = null;
     await old.stop();
-    const rewindStartMs =
-      Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS) > 0
-        ? Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS)
-        : REWIND_START_MS;
+    const envMs = Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS);
+    const rewindStartMs = envMs > 0 ? envMs : REWIND_START_MS;
     let cut = false;
     try {
-      cutAntigravityDb(dbPath, stepIndex);
+      cutAntigravityDb(configDir, sessionId, promptId);
       cut = true;
       // Commit the rewind state as soon as SQLite is cut so a failed restart
       // (or its recovery) never leaves the record out of step with the store.
       rewound = {
         prompt: promptId,
-        bytes: antigravityTranscriptBytes(dataRoot, sessionId),
+        bytes: antigravityTranscriptBytes(configDir, sessionId),
       };
       onEvent({ type: "conversation", conversation: currentConversation() });
-      const next = await openProcess("resume", rewindStartMs);
-      live = owner = next;
+      live = owner = await openProcess("resume", rewindStartMs);
       onEvent({ type: "settings", settings: settingsOf() });
     } catch (err) {
       const recovered = await openProcess("resume", rewindStartMs).catch(
