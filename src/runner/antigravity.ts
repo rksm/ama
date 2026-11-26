@@ -56,7 +56,9 @@ export async function startAntigravity(
     env: options.env,
     fixed,
   });
-  const configDir = geminiDir(options.args, options.env);
+  const configDir =
+    geminiDirFlag(options.args) ??
+    join(options.env.HOME || homedir(), ".gemini");
 
   // The IDs of this logic's requests. Antigravity answers whichever logic is
   // attached, so an answer to an earlier logic's request must find none,
@@ -306,15 +308,15 @@ export async function startAntigravity(
    * another family may offer other efforts, so the effort goes after it.
    */
   async function apply({ model, effort, permissionMode }: Settings) {
+    if (permissionMode && !ANTIGRAVITY_MODES.includes(permissionMode)) {
+      throw new Error(
+        `Antigravity has no permission mode ${permissionMode}: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
+      );
+    }
     let configOptions: ConfigOption[] | undefined;
     if (model) configOptions = await configure("model", model);
     if (effort) configOptions = await configure("thought_level", effort);
     if (permissionMode) {
-      if (!ANTIGRAVITY_MODES.includes(permissionMode)) {
-        throw new Error(
-          `Antigravity has no permission mode ${permissionMode}: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
-        );
-      }
       configOptions = await configure(
         "mode",
         permissionMode === ANTIGRAVITY_ASKS_NOTHING
@@ -337,11 +339,7 @@ export async function startAntigravity(
       const ids = JSON.parse(r.question.questions[0]?.id ?? "[]");
       permissions.set(r.harnessId, Array.isArray(ids) ? ids.map(String) : []);
     }
-    onEvent({
-      type: "state",
-      working: null,
-      requests: [...permissions.keys()],
-    });
+    // No state event: agy cannot say how it is, and the record holds it.
   } else {
     try {
       await call("initialize", {
@@ -446,6 +444,13 @@ export async function startAntigravity(
       });
     },
     set: async (settings) => {
+      // A profile's null leaves agy its own mode at a start, but agy has no
+      // way back to it.
+      if (settings.permissionMode === null) {
+        throw new Error(
+          `Antigravity has no mode null: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
+        );
+      }
       const configOptions = await apply(settings);
       if (configOptions) {
         onEvent({ type: "settings", settings: settingsOf(configOptions) });
@@ -488,12 +493,13 @@ function appended(dir: string): string {
 }
 
 /**
- * Antigravity's folder: the profile's --gemini-dir, or ~/.gemini. The
- * transcripts are in its antigravity-cli folder.
+ * The Gemini folder that a profile's arguments name with --gemini-dir, or
+ * null for agy's own, ~/.gemini. The transcripts are in its antigravity-cli
+ * folder. config.ts checks that it is absolute.
  * lessismore: a profile's --app-data-dir moves them, and the readers then
  * miss them. Revisit when a profile sets it.
  */
-function geminiDir(args: string[], env: Record<string, string>): string {
+export function geminiDirFlag(args: string[]): string | null {
   for (const [i, arg] of args.entries()) {
     const at = arg.indexOf("=");
     const flag = at < 0 ? arg : arg.slice(0, at);
@@ -501,5 +507,5 @@ function geminiDir(args: string[], env: Record<string, string>): string {
     const dir = at < 0 ? args[i + 1] : arg.slice(at + 1);
     if (dir) return dir;
   }
-  return join(env.HOME || homedir(), ".gemini");
+  return null;
 }

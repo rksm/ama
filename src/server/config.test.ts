@@ -543,6 +543,10 @@ test("profiles replace the defaults of their names, and take the rest from their
       "profiles.claude.env.CLAUDE_CONFIG_DIR must be an absolute path",
     ],
     [
+      "agy: {harness: antigravity, args: [--gemini-dir=~/.gemini-work]}",
+      "profiles.agy.args: --gemini-dir must be an absolute path",
+    ],
+    [
       "claude: {permission-mode: [x]}",
       "profiles.claude.permission-mode must be one word",
     ],

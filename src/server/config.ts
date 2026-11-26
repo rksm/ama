@@ -49,6 +49,7 @@ import {
   type MaxWidth,
   type PromptHeight,
 } from "../page/start.ts";
+import { geminiDirFlag } from "../runner/antigravity.ts";
 import { checkName } from "../runner/paths.ts";
 import { DEFAULT_PROFILES, type ProfileConfig } from "../runner/profiles.ts";
 import {
@@ -865,7 +866,20 @@ function parseProfiles(value: unknown, problems: string[]): Config["profiles"] {
         if (typeof v === "string" && /^\S+$/.test(v)) profile.command = v;
         else problems.push(`${where}.command must be one word, such as claude`);
       } else if (key === "args") {
-        if (Array.isArray(v) && v.every((word) => typeof word === "string"))
+        // Antigravity's config folder is an argument, as absolute as the
+        // variables of the others below.
+        const folder =
+          Array.isArray(v) && harness === "antigravity"
+            ? geminiDirFlag(v.map(String))
+            : null;
+        if (folder !== null && !folder.startsWith("/"))
+          problems.push(
+            `${where}.args: --gemini-dir must be an absolute path, such as /home/me/.gemini-work`,
+          );
+        else if (
+          Array.isArray(v) &&
+          v.every((word) => typeof word === "string")
+        )
           profile.args = v;
         else
           problems.push(

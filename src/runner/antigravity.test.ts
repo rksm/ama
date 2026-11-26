@@ -231,6 +231,44 @@ test("the mode that asks nothing allows each request itself", async () => {
   await agy.adapter.stop();
 });
 
+test("a mode that agy refuses keeps the old one, which asks", async () => {
+  const lines = (await readFile(fixture("permission-steer"), "utf8"))
+    .trim()
+    .split("\n");
+  const refusal = [
+    { dir: "in", msg: { id: 99, method: "session/set_config_option" } },
+    {
+      dir: "out",
+      msg: { jsonrpc: "2.0", id: 99, error: { code: -32603, message: "no" } },
+    },
+  ].map((line) => JSON.stringify(line));
+  const file = join(root, "refused.jsonl");
+  await writeFile(
+    file,
+    [...lines.slice(0, 14), ...refusal, ...lines.slice(14)].join("\n"),
+  );
+  const agy = await start(file);
+  await expect(
+    agy.adapter.set({ permissionMode: "skip-permissions" }),
+  ).rejects.toThrow("agy: no");
+  await agy.adapter.prompt({
+    text: "Run the shell command: sleep 20 && echo done.",
+    images: [],
+  });
+  expect((await agy.next("request")).request.harnessId).toBe("2");
+  await agy.adapter.answer("2", [{ picks: [0], text: "" }]);
+  await agy.adapter.steer({ text: "Also, say the word banana.", images: [] });
+  await agy.next("turn-end");
+  // A set with null, or with a mode that agy lacks, sends agy nothing.
+  await expect(agy.adapter.set({ permissionMode: null })).rejects.toThrow(
+    "no mode null",
+  );
+  await expect(
+    agy.adapter.set({ model: "gemini-3.8-flash", permissionMode: "yolo" }),
+  ).rejects.toThrow("no permission mode yolo");
+  await agy.adapter.stop();
+});
+
 test("an interrupt cancels the turn and its waiting permission", async () => {
   const agy = await start(fixture("cancel"));
   await agy.adapter.prompt({
@@ -329,9 +367,8 @@ test("after an attach, the earlier logic's prompt ends the turn", async () => {
 
 test("an attach answers a permission of the record, and a steer after it ends the turn", async () => {
   const second = await attached(fixture("permission-steer"));
-  expect(second.events).toEqual([
-    { type: "state", working: null, requests: ["2"] },
-  ]);
+  // The record holds the agent's state, and agy cannot say it.
+  expect(second.events).toEqual([]);
   await second.adapter.answer("2", [{ picks: [0], text: "" }]);
   await second.adapter.steer({
     text: "Also, say the word banana.",

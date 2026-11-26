@@ -14,8 +14,9 @@
 // - A runner's agent writes no history file either: neither Claude's SDK nor
 //   Codex's app-server does. So the script greps the prompt lines out of the
 //   transcripts of the machine's runner agents, in the config folder of each
-//   agent's profile, and the record names the folder. Antigravity's agents
-//   run only through a runner here.
+//   agent's profile, and the record names the folder. The search reads
+//   Antigravity's prompts only from the runner agents' transcripts, not
+//   from agy in a terminal.
 //
 // These files sit in the default config folders: the read ignores
 // CLAUDE_CONFIG_DIR, CODEX_HOME, PI_CODING_AGENT_DIR, and GROK_HOME of a

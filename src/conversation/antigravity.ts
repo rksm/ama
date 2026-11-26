@@ -47,12 +47,21 @@ export function antigravityItems(line: unknown, _previous: unknown): Item[] {
   const index = step.step_index;
   if (typeof index !== "number") return [];
   if (step.type === "USER_INPUT") {
+    // A prompt may quote the tags, so it ends at the last closing one.
     const text = step.content ?? "";
-    const request = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(text);
+    const open = text.indexOf("<USER_REQUEST>");
+    const close = text.lastIndexOf("</USER_REQUEST>");
+    const request =
+      open < 0 || close < open
+        ? text
+        : text
+            .slice(open + "<USER_REQUEST>".length, close)
+            .replace(/^\n/, "")
+            .replace(/\n$/, "");
     return [
       {
         kind: "prompt",
-        text: request?.[1] ?? text,
+        text: request,
         absorbed: false,
         images: [],
         id: String(index),

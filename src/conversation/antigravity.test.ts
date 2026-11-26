@@ -37,6 +37,23 @@ test("a prompt is the text of its user request", () => {
   ]);
 });
 
+test("a prompt that quotes the tags ends at the last closing one", () => {
+  const [prompt] = antigravityItems(
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      content:
+        "<USER_REQUEST>\nThe parser cuts <USER_REQUEST>x</USER_REQUEST> here.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe time.\n</ADDITIONAL_METADATA>",
+    },
+    undefined,
+  );
+  expect(prompt).toMatchObject({
+    kind: "prompt",
+    text: "The parser cuts <USER_REQUEST>x</USER_REQUEST> here.",
+  });
+});
+
 test("a model step gives its reply and how full the context is", () => {
   expect(itemsOf(1)).toEqual([
     {
