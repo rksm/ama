@@ -1,9 +1,9 @@
-// The conversations that a Claude or a Codex agent can resume, as its own
-// /resume lists them (src/server/sessions.ts). Sending /resume alone from
-// the agent panel opens them in the palette, and so does R on the overview
-// and on the conversation page. A pick resumes the conversation in the
-// agent. The conversation page then shows it, once the runner switched to
-// it, as it shows any new conversation.
+// The conversations that a Claude, Codex, or Antigravity agent can resume,
+// as its own /resume lists them (src/server/sessions.ts). Sending /resume
+// alone from the agent panel opens them in the palette, and so does R on
+// the overview and on the conversation page. A pick resumes the
+// conversation in the agent. The conversation page then shows it, once the
+// runner switched to it, as it shows any new conversation.
 
 import type { SessionsAnswer } from "../server/sessions.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -27,7 +27,12 @@ export function openResume(
   pane: string,
   program: string | undefined,
 ): boolean {
-  if (program !== "claude" && program !== "codex" && program !== "fake")
+  if (
+    program !== "claude" &&
+    program !== "codex" &&
+    program !== "antigravity" &&
+    program !== "fake"
+  )
     return false;
   void pickSession(notice, signal, machine, pane);
   return true;
@@ -42,7 +47,7 @@ export function resumeCommand(
   program: string | undefined,
 ): void {
   if (!openResume(notice, signal, machine, pane, program))
-    echo("Only Claude and Codex agents resume conversations");
+    echo("Only Claude, Codex, and Antigravity agents resume conversations");
 }
 
 async function pickSession(
@@ -84,7 +89,8 @@ async function pickSession(
       .join(" · "),
     run: () => void resume(notice, signal, machine, pane, s),
   }));
-  openPalette(entries, `Resume a ${program} conversation`, { signal });
+  const article = program === "antigravity" ? "an" : "a";
+  openPalette(entries, `Resume ${article} ${program} conversation`, { signal });
 }
 
 async function resume(

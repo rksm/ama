@@ -533,7 +533,10 @@ export async function runnerRoute(
       server.timeout(req, 0);
       const { program, cwd } = listed;
       try {
-        const sessions = await list(program, found.target, cwd, listed.run);
+        const sessions = await list(program, found.target, cwd, listed.run, {
+          machine,
+          agentId: pane,
+        });
         if (!sessions.some((s) => s.id === id)) {
           return errorResponse(
             400,

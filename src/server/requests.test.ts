@@ -19,7 +19,7 @@ import {
 import type { ModelChoice } from "./programs.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
-import type { Session } from "./sessions.ts";
+import { listSessions, type Session } from "./sessions.ts";
 import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
@@ -905,6 +905,102 @@ test("a switch onto a conversation that another agent holds names that agent", a
   const res = await route("resume", { session: "c2" });
   expect(res?.status).toBe(409);
   expect(await res?.json()).toEqual({ error: text });
+});
+
+test("an Antigravity resume checks the runner's session list and switches in the agent's data folder", async () => {
+  const own = {
+    source: "ama:antigravity",
+    agent: "antigravity" as const,
+    kind: "id" as const,
+    value: "s1",
+    configDir: "/g/ama/a1",
+    rewind: { prompt: "2", bytes: 42 },
+  };
+  const calls: { id: string; request: Record<string, unknown> }[] = [];
+  const machine: MachineClient = {
+    async call(id, request) {
+      calls.push({ id, request });
+      if (request.type === "sessions") {
+        return {
+          ok: true,
+          sessions: [
+            { id: "s1", cwd: "/work", title: "Current", updatedAt: 2 },
+            { id: "s2", cwd: "/work", title: "Previous", updatedAt: 1 },
+            { id: "s3", cwd: "/other", title: "Other folder", updatedAt: 3 },
+          ],
+        };
+      }
+      return { ok: true };
+    },
+    async run() {
+      return "";
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  const store = new Store(7, [local]);
+  store.applySnapshot(
+    "local",
+    snapshot({ harness: "antigravity", cwd: "/work", conversation: own }),
+  );
+  const machines = new Map([["local", machine]]);
+  const post = (body: unknown) =>
+    runnerRoute(
+      new Request("http://127.0.0.1/", {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1",
+          origin: "http://127.0.0.1",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      }),
+      server,
+      { machine: "box", pane: "a1", action: "resume" },
+      store,
+      [local],
+      machines,
+      new Cleaner(
+        store,
+        {
+          readTranscript: async () => ({
+            lastActivity: null,
+            excerpt: "",
+            firstPrompt: null,
+            context: null,
+          }),
+          classifyCleanup: async () => "CLEANUP_DONE",
+        },
+        machines,
+      ),
+      new Switcher(store, machines),
+      () => {},
+      { lineEntries: async () => [] },
+      listSessions,
+      async () => ({ models: [], commands: [] }),
+    );
+
+  const res = await post({ session: "s2" });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ session: "s2" });
+  expect(calls[0]).toEqual({ id: "a1", request: { type: "sessions" } });
+  expect(calls[1]?.request).toMatchObject({
+    type: "switch",
+    conversation: "s1",
+    to: {
+      source: "ama:antigravity",
+      agent: "antigravity",
+      kind: "id",
+      value: "s2",
+      configDir: "/g/ama/a1",
+    },
+  });
+  expect(calls[1]?.request.to).not.toHaveProperty("rewind");
+
+  // A session from another folder is not offered and is refused before switching.
+  expect((await post({ session: "s3" })).status).toBe(400);
+  expect((await post({ session: "s1" })).status).toBe(409);
+  expect(calls.filter((c) => c.request.type === "switch")).toHaveLength(1);
 });
 
 let configDir: string;
