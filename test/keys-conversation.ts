@@ -3412,6 +3412,57 @@ test("new entries below show a marker while the page does not follow the bottom,
   await motion("");
 }, 45_000);
 
+test("while the page follows the bottom, a selection on the newest reply moves on to each newer reply, and no other selection moves", async () => {
+  const replies = () => keysOf("#entries > .reply:not([hidden])");
+  const newest = async () => (await replies()).at(-1);
+  /** Appends to the transcript, and waits until the page shows one more reply. */
+  const append = async (text: string) => {
+    const before = (await replies()).length;
+    appendFileSync(transcript, text);
+    await waitFor(
+      async () => (await replies()).length > before,
+      "the new reply",
+      5_000,
+    );
+    await nextFrames();
+  };
+  // M-> selects the last block, here the newest reply, and follows the bottom.
+  await append(reply("The newest reply so far."));
+  await press("M->");
+  expect(await selected()).toEqual([await newest()]);
+  // A call comes before the next reply, and the selection skips it.
+  await append(call("toolu_follow", "Bash") + reply("A newer reply."));
+  expect(await selected()).toEqual([await newest()]);
+  // With an older block selected, the page follows the bottom, and the
+  // selection stays.
+  await press("M-<");
+  const first = await selected();
+  // The scroll of M-< ends first, so the wheel's own scroll reaches the bottom.
+  await nextFrames();
+  await wheel(100_000);
+  await waitFor(
+    () =>
+      js<boolean>(
+        `${SCROLLER}.scrollTop + ${SCROLLER}.clientHeight >= ${SCROLLER}.scrollHeight - 40`,
+      ),
+    "the bottom",
+  );
+  await nextFrames();
+  await append(reply("Followed, not selected."));
+  expect(await selected()).toEqual(first);
+  expect(await js<boolean>(`document.getElementById("new-below").hidden`)).toBe(
+    true,
+  );
+  // Scrolled up, the selection on the newest reply stays.
+  await press("M->");
+  await nextFrames();
+  await wheel(-200);
+  await nextFrames();
+  const last = await newest();
+  await append(reply("Not selected."));
+  expect(await selected()).toEqual([last]);
+});
+
 test("q goes back to the overview", async () => {
   await press("q");
   await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");

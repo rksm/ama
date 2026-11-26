@@ -2012,7 +2012,16 @@ export function openConversation(
         renderedSubagents = listed;
         renderSubagents();
       }
+      // While the page follows the bottom, a selection on the newest reply
+      // moves on to each newer reply.
+      const newestReply = () =>
+        [...root.querySelectorAll<HTMLElement>(`${BLOCKS}.reply`)].at(-1)
+          ?.dataset.key;
+      const newest = newestReply();
+      const followReply =
+        pinned && newest !== undefined && selectedItem()?.key === newest;
       renderEntries();
+      if (followReply) select(newestReply());
       // New entries below show the marker while the page does not follow the
       // bottom (see markNewBelow). Older entries and whole lines come above.
       const last = lastAt();

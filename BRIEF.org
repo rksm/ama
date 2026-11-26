@@ -1698,7 +1698,7 @@ The echo area shows a waiting prefix and the key sequences that can follow it, e
 
 *** The conversation page
 
-The selected item is a block, as the page groups the entries. A block is a prompt, a reply, thinking, a tool call, or a run of tool calls. The selection starts on the last block, since a new page opens at the bottom. A page that the tab showed before starts at its place, with its selection (see [[*Frame and buffers]]). New entries do not move the selection. Only =M->= and =End= make the page follow them again. The one-screen moves scroll by one screen. Then they select the first block whose top is in view, so a long reply shows in full.
+The selected item is a block, as the page groups the entries. A block is a prompt, a reply, thinking, a tool call, or a run of tool calls. The selection starts on the last block, since a new page opens at the bottom. A page that the tab showed before starts at its place, with its selection (see [[*Frame and buffers]]). New entries do not move the selection, with one exception: while the page follows the bottom, a selection on the newest reply moves on to each newer reply. Only =M->= and =End= make the page follow new entries again. The one-screen moves scroll by one screen. Then they select the first block whose top is in view, so a long reply shows in full.
 
 | Keys | Command |
 |------+---------|
