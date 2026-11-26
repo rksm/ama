@@ -20,6 +20,8 @@ export function splitLevel(id: string): { base: string; level: string | null } {
   return { base: level ? id.slice(0, -level.length - 1) : id, level };
 }
 
+type ToolCall = { name?: string; args?: Record<string, unknown> };
+
 type Step = {
   step_index?: number;
   source?: string;
@@ -28,7 +30,7 @@ type Step = {
   created_at?: string;
   content?: string;
   thinking?: string;
-  tool_calls?: { name?: string; args?: Record<string, unknown> }[];
+  tool_calls?: ToolCall[];
   model?: string;
   input_tokens?: number;
   cache_read_tokens?: number;
@@ -59,8 +61,8 @@ const TITLE_ARGS = [
 const SUBAGENT_PROMPT =
   /^[\s\S]*?<SYSTEM_MESSAGE>\n\[Message\] [^\n]*sender=(?!system )[^\s/]+ priority=\S+ content=([\s\S]*)\n<\/SYSTEM_MESSAGE>$/;
 
-/** The items of one parsed transcript line. */
-export function antigravityItems(line: unknown, _previous: unknown): Item[] {
+/** The items of one parsed transcript line. `previous` may be the step's PLANNER_RESPONSE. */
+export function antigravityItems(line: unknown, previous: unknown): Item[] {
   const step = line as Step;
   const time = step.created_at ?? null;
   const index = step.step_index;
@@ -127,17 +129,79 @@ export function antigravityItems(line: unknown, _previous: unknown): Item[] {
   }
   if (step.type === "PLANNER_RESPONSE") return modelItems(step, index, time);
   // Any other model step is the result of a call, whose ID is its index.
+  const output = resultText(step.content ?? "");
+  const error = step.status === "ERROR" || (step.exit_code ?? 0) !== 0;
   return [
     {
       kind: "result",
       id: String(index),
-      output: resultText(step.content ?? ""),
-      error: step.status === "ERROR" || (step.exit_code ?? 0) !== 0,
-      diff: null,
+      output,
+      error,
+      diff: error ? null : resultDiff(step, index, output, previous),
       images: [],
       time,
     },
   ];
+}
+
+/** Whether `line` is a PLANNER_RESPONSE step that holds tool calls for later results. */
+export function isAntigravityPlanner(line: unknown): boolean {
+  const step = line as Step | undefined;
+  return (
+    step?.type === "PLANNER_RESPONSE" &&
+    typeof step.step_index === "number" &&
+    Array.isArray(step.tool_calls) &&
+    step.tool_calls.length > 0
+  );
+}
+
+/** Whether `planner` is the PLANNER_RESPONSE whose tool_calls include `stepIndex`. */
+export function coversAntigravityStep(
+  planner: unknown,
+  stepIndex: number,
+): boolean {
+  const step = planner as Step | undefined;
+  if (
+    step?.type !== "PLANNER_RESPONSE" ||
+    typeof step.step_index !== "number" ||
+    !Array.isArray(step.tool_calls)
+  ) {
+    return false;
+  }
+  const k = stepIndex - step.step_index - 1;
+  return k >= 0 && k < step.tool_calls.length;
+}
+
+/**
+ * The step index of a succeeded result step that needs its PLANNER_RESPONSE
+ * call arguments to build a diff (edit_file, write_file, or a replace_file_content
+ * without an inline diff block), or null for any other line.
+ */
+export function antigravityNeedsCall(line: unknown): number | null {
+  const step = line as Step | undefined;
+  if (
+    typeof step?.step_index !== "number" ||
+    step.type === "PLANNER_RESPONSE" ||
+    step.type === "USER_INPUT" ||
+    step.source === "SYSTEM" ||
+    step.status === "ERROR" ||
+    (step.exit_code ?? 0) !== 0
+  ) {
+    return null;
+  }
+  const output = resultText(step.content ?? "");
+  if (step.type === "CODE_ACTION") {
+    return output.includes("[diff_block_start]") ? null : step.step_index;
+  }
+  if (
+    step.type === "GENERIC" &&
+    (output === "Created file." ||
+      EDIT_RESULT.test(output) ||
+      output.startsWith("The following changes were made by the "))
+  ) {
+    return step.step_index;
+  }
+  return null;
 }
 
 /**
@@ -217,4 +281,266 @@ function resultText(text: string): string {
     .replace(/^\t{4}(The command .*)\n\t{4}Output:\n\t{4}/m, "$1\nOutput:\n")
     .replace(/\r$/gm, "")
     .trim();
+}
+
+// edit_file reports "Made N replacement(s) in <Path> starting at line <L> (+A/-D lines)."
+// where <L> is the 1-based line where Target begins (docs/antigravity/E8.org).
+const EDIT_RESULT = /^Made (\d+) replacements? in .+? starting at line (\d+)\b/;
+const CODE_ACTION_PATH =
+  /^The following changes were made by the \S+ tool to: (.+?)\.(?:\s|$)/;
+const DIFF_BLOCK = /\[diff_block_start\]\n([\s\S]*?)\n\[diff_block_end\]/;
+
+/**
+ * The unified diff for a succeeded file-edit result step, or null when the
+ * call is not a file edit or its old text is not in the transcript (such as
+ * write_file with Overwrite: true; docs/antigravity/E8.org).
+ */
+function resultDiff(
+  step: Step,
+  index: number,
+  output: string,
+  previous: unknown,
+): string | null {
+  const call = callFor(index, previous);
+  const args = call?.args ?? {};
+  // Older agy's replace_file_content writes a CODE_ACTION step that already
+  // holds a real unified diff with context and line numbers.
+  if (step.type === "CODE_ACTION") {
+    const block = output.match(DIFF_BLOCK)?.[1];
+    if (block) {
+      const path =
+        output.match(CODE_ACTION_PATH)?.[1] ??
+        (typeof args.TargetFile === "string" ? args.TargetFile : null);
+      return path ? `--- ${path}\n+++ ${path}\n${block}` : block;
+    }
+  }
+  if (!call) return null;
+  switch (call.name) {
+    case "edit_file": {
+      if (
+        typeof args.Path !== "string" ||
+        typeof args.Target !== "string" ||
+        typeof args.Replacement !== "string"
+      ) {
+        return null;
+      }
+      // Only a single replacement has one known line number; multiple
+      // replacements report only the first occurrence's line.
+      const match = output.match(EDIT_RESULT);
+      const count = match ? Number(match[1]) : 0;
+      const line = match ? Number(match[2]) : 0;
+      const startLine = count === 1 && line >= 1 ? line : null;
+      return unifiedEditDiff(
+        args.Path,
+        args.Target,
+        args.Replacement,
+        startLine,
+      );
+    }
+    case "write_file": {
+      if (typeof args.Path !== "string" || typeof args.Content !== "string") {
+        return null;
+      }
+      // Overwrite may replace an existing file whose old text is not in the
+      // transcript, and agy prints "Created file." either way.
+      if (args.Overwrite === true) return null;
+      if (args.Append === true) return appendFileDiff(args.Path, args.Content);
+      return newFileDiff(args.Path, args.Content);
+    }
+    case "replace_file_content": {
+      if (
+        typeof args.TargetFile !== "string" ||
+        typeof args.TargetContent !== "string" ||
+        typeof args.ReplacementContent !== "string"
+      ) {
+        return null;
+      }
+      // StartLine is only a search-range bound, not guaranteed to be the exact
+      // first line of TargetContent, so omit hunk line numbers in the fallback.
+      return unifiedEditDiff(
+        args.TargetFile,
+        args.TargetContent,
+        args.ReplacementContent,
+        null,
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+/** The tool call in `previous` whose result lives at `index`, or null. */
+function callFor(index: number, previous: unknown): ToolCall | null {
+  if (!coversAntigravityStep(previous, index)) return null;
+  const prev = previous as Step;
+  return prev.tool_calls?.[index - (prev.step_index as number) - 1] ?? null;
+}
+
+function fileLines(text: string): string[] {
+  if (text === "") return [];
+  return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+}
+
+function newFileDiff(path: string, content: string): string {
+  const lines = fileLines(content);
+  if (lines.length === 0) return `--- /dev/null\n+++ ${path}`;
+  return [
+    "--- /dev/null",
+    `+++ ${path}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((l) => `+${l}`),
+  ].join("\n");
+}
+
+function appendFileDiff(path: string, content: string): string | null {
+  const lines = fileLines(content);
+  if (lines.length === 0) return null;
+  return [`--- ${path}`, `+++ ${path}`, ...lines.map((l) => `+${l}`)].join(
+    "\n",
+  );
+}
+
+type DiffOp = { kind: " " | "-" | "+"; text: string };
+
+/** Split old and new text into lines, dropping a trailing newline only when symmetric or against empty. */
+function splitPair(oldText: string, newText: string): [string[], string[]] {
+  if (oldText === "" && newText === "") return [[], []];
+  const trim =
+    oldText === "" ||
+    newText === "" ||
+    (oldText.endsWith("\n") && newText.endsWith("\n"));
+  const split = (text: string) =>
+    text === ""
+      ? []
+      : (trim && text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+  return [split(oldText), split(newText)];
+}
+
+/** Cap on LCS table cells so huge edits fall back cleanly without stalling. */
+const MAX_LCS_CELLS = 250_000;
+const CONTEXT_LINES = 3;
+
+function lineOps(oldLines: string[], newLines: string[]): DiffOp[] {
+  let prefix = 0;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] ===
+      newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const a = oldLines.slice(prefix, oldLines.length - suffix);
+  const b = newLines.slice(prefix, newLines.length - suffix);
+  const ops: DiffOp[] = oldLines
+    .slice(0, prefix)
+    .map((text) => ({ kind: " ", text }));
+
+  if (a.length === 0 || b.length === 0 || a.length * b.length > MAX_LCS_CELLS) {
+    for (const text of a) ops.push({ kind: "-", text });
+    for (const text of b) ops.push({ kind: "+", text });
+  } else {
+    const m = a.length;
+    const n = b.length;
+    const stride = n + 1;
+    const dp = new Uint32Array((m + 1) * stride);
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        dp[i * stride + j] =
+          a[i] === b[j]
+            ? (dp[(i + 1) * stride + j + 1] ?? 0) + 1
+            : Math.max(
+                dp[(i + 1) * stride + j] ?? 0,
+                dp[i * stride + j + 1] ?? 0,
+              );
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (a[i] === b[j]) {
+        ops.push({ kind: " ", text: a[i] as string });
+        i++;
+        j++;
+      } else if (
+        (dp[(i + 1) * stride + j] ?? 0) >= (dp[i * stride + j + 1] ?? 0)
+      ) {
+        ops.push({ kind: "-", text: a[i] as string });
+        i++;
+      } else {
+        ops.push({ kind: "+", text: b[j] as string });
+        j++;
+      }
+    }
+    while (i < m) ops.push({ kind: "-", text: a[i++] as string });
+    while (j < n) ops.push({ kind: "+", text: b[j++] as string });
+  }
+
+  for (const text of oldLines.slice(oldLines.length - suffix)) {
+    ops.push({ kind: " ", text });
+  }
+  return ops;
+}
+
+/**
+ * Line-level unified diff of `oldText` -> `newText` with up to 3 context lines
+ * per hunk. Includes `@@ -old,n +new,m @@` line numbers only when `startLine`
+ * is known (a single replacement with a reported start line).
+ */
+function unifiedEditDiff(
+  path: string,
+  oldText: string,
+  newText: string,
+  startLine: number | null,
+): string | null {
+  const [oldLines, newLines] = splitPair(oldText, newText);
+  const ops = lineOps(oldLines, newLines);
+  const ranges: { start: number; end: number }[] = [];
+  for (let i = 0; i < ops.length; i++) {
+    if (ops[i]?.kind === " ") continue;
+    const start = Math.max(0, i - CONTEXT_LINES);
+    const end = Math.min(ops.length - 1, i + CONTEXT_LINES);
+    const prev = ranges.at(-1);
+    if (prev && start <= prev.end + 1) prev.end = end;
+    else ranges.push({ start, end });
+  }
+  if (ranges.length === 0) return null;
+
+  // Track old/new offsets at each op index so hunk headers get exact line numbers.
+  const oldAt: number[] = [];
+  const newAt: number[] = [];
+  let o = 0;
+  let n = 0;
+  for (const op of ops) {
+    oldAt.push(o);
+    newAt.push(n);
+    if (op.kind !== "+") o++;
+    if (op.kind !== "-") n++;
+  }
+
+  const out = [`--- ${path}`, `+++ ${path}`];
+  for (const [r, range] of ranges.entries()) {
+    const slice = ops.slice(range.start, range.end + 1);
+    if (startLine !== null) {
+      const oldCount = slice.filter((op) => op.kind !== "+").length;
+      const newCount = slice.filter((op) => op.kind !== "-").length;
+      const oldBase = startLine + (oldAt[range.start] ?? 0);
+      const newBase = startLine + (newAt[range.start] ?? 0);
+      const oldStart = oldCount === 0 ? oldBase - 1 : oldBase;
+      const newStart = newCount === 0 ? newBase - 1 : newBase;
+      out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+    } else if (r > 0) {
+      out.push("@@");
+    }
+    for (const op of slice) out.push(`${op.kind}${op.text}`);
+  }
+  return out.join("\n");
 }

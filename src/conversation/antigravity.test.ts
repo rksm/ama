@@ -270,3 +270,303 @@ test("ask_question calls take their questions as title and match their GENERIC a
     { id: "10", output: "A1: User Skipped" },
   ]);
 });
+
+test("file edits from the scratch run produce honest unified diffs paired with their results", () => {
+  const editsText = readFileSync(
+    join(import.meta.dir, "fixtures", "antigravity", "edits.jsonl"),
+    "utf8",
+  );
+  const items = parseLines(editsText, "antigravity");
+  const resultOf = (id: string) =>
+    items.find((i) => i.kind === "result" && i.id === id);
+
+  // Step 2: write_file without Overwrite or Append creates a new file -> all lines added.
+  expect(resultOf("2")).toMatchObject({
+    kind: "result",
+    id: "2",
+    output: "Created file.",
+    error: false,
+    diff: [
+      "--- /dev/null",
+      "+++ /tmp/ama-agy-e7/project/notes.txt",
+      "@@ -0,0 +1,6 @@",
+      "+alpha",
+      "+beta",
+      "+gamma",
+      "+delta",
+      "+alpha",
+      "+omega",
+    ].join("\n"),
+  });
+
+  // Step 6: first of two parallel edit_file calls (1 replacement starting at line 2).
+  expect(resultOf("6")).toMatchObject({
+    kind: "result",
+    id: "6",
+    error: false,
+    diff: [
+      "--- /tmp/ama-agy-e7/project/notes.txt",
+      "+++ /tmp/ama-agy-e7/project/notes.txt",
+      "@@ -2,2 +2,3 @@",
+      "-beta",
+      "+BETA",
+      "+BETA-EXTRA",
+      " gamma",
+    ].join("\n"),
+  });
+
+  // Step 7: second parallel edit_file call (2 replacements -> omit hunk header).
+  expect(resultOf("7")).toMatchObject({
+    kind: "result",
+    id: "7",
+    error: false,
+    diff: [
+      "--- /tmp/ama-agy-e7/project/notes.txt",
+      "+++ /tmp/ama-agy-e7/project/notes.txt",
+      "-alpha",
+      "+ALPHA",
+    ].join("\n"),
+  });
+
+  // Step 11: failed edit_file has no diff.
+  expect(resultOf("11")).toMatchObject({
+    kind: "result",
+    id: "11",
+    error: true,
+    diff: null,
+  });
+
+  // Step 12: write_file with Append: true shows only the appended lines.
+  expect(resultOf("12")).toMatchObject({
+    kind: "result",
+    id: "12",
+    error: false,
+    diff: [
+      "--- /tmp/ama-agy-e7/project/notes.txt",
+      "+++ /tmp/ama-agy-e7/project/notes.txt",
+      "+tail",
+    ].join("\n"),
+  });
+
+  // Step 17: write_file with Overwrite: true cannot know the old text -> null diff.
+  expect(resultOf("17")).toMatchObject({
+    kind: "result",
+    id: "17",
+    output: "Created file.",
+    error: false,
+    diff: null,
+  });
+
+  // Step 18: read_file in the same turn is not an edit -> null diff.
+  expect(resultOf("18")).toMatchObject({
+    kind: "result",
+    id: "18",
+    error: false,
+    diff: null,
+  });
+});
+
+test("edit_file trims long unchanged context to 3 lines with exact line numbers, and handles deletions", () => {
+  const planner = {
+    step_index: 10,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    tool_calls: [
+      {
+        name: "edit_file",
+        args: {
+          Path: "/tmp/app.ts",
+          Target: "a\nb\nc\nd\nold\ne\nf\ng\nh",
+          Replacement: "a\nb\nc\nd\nnew\ne\nf\ng\nh",
+        },
+      },
+      {
+        name: "edit_file",
+        args: {
+          Path: "/tmp/app.ts",
+          Target: "remove me\n",
+          Replacement: "",
+        },
+      },
+    ],
+  };
+  const [edited] = antigravityItems(
+    {
+      step_index: 11,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content:
+        "Made 1 replacement in /tmp/app.ts starting at line 100 (+1/-1 lines).",
+    },
+    planner,
+  );
+  expect(edited).toMatchObject({
+    kind: "result",
+    diff: [
+      "--- /tmp/app.ts",
+      "+++ /tmp/app.ts",
+      "@@ -101,7 +101,7 @@",
+      " b",
+      " c",
+      " d",
+      "-old",
+      "+new",
+      " e",
+      " f",
+      " g",
+    ].join("\n"),
+  });
+
+  const [deleted] = antigravityItems(
+    {
+      step_index: 12,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content:
+        "Made 1 replacement in /tmp/app.ts starting at line 5 (+0/-1 lines).",
+    },
+    planner,
+  );
+  expect(deleted).toMatchObject({
+    kind: "result",
+    diff: "--- /tmp/app.ts\n+++ /tmp/app.ts\n@@ -5,1 +4,0 @@\n-remove me",
+  });
+
+  // Two changes separated by more than 6 unchanged lines split into two hunks.
+  const multi = {
+    step_index: 20,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    tool_calls: [
+      {
+        name: "edit_file",
+        args: {
+          Path: "/tmp/app.ts",
+          Target: "a\n1\n2\n3\n4\n5\n6\n7\nb",
+          Replacement: "A\n1\n2\n3\n4\n5\n6\n7\nB",
+        },
+      },
+      {
+        name: "write_file",
+        args: { Path: "/tmp/empty.txt", Content: "" },
+      },
+    ],
+  };
+  expect(
+    antigravityItems(
+      {
+        step_index: 21,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content:
+          "Made 1 replacement in /tmp/app.ts starting at line 10 (+2/-2 lines).",
+      },
+      multi,
+    )[0],
+  ).toMatchObject({
+    diff: [
+      "--- /tmp/app.ts",
+      "+++ /tmp/app.ts",
+      "@@ -10,4 +10,4 @@",
+      "-a",
+      "+A",
+      " 1",
+      " 2",
+      " 3",
+      "@@ -15,4 +15,4 @@",
+      " 5",
+      " 6",
+      " 7",
+      "-b",
+      "+B",
+    ].join("\n"),
+  });
+  expect(
+    antigravityItems(
+      {
+        step_index: 22,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: "Created file.",
+      },
+      multi,
+    )[0],
+  ).toMatchObject({
+    diff: "--- /dev/null\n+++ /tmp/empty.txt",
+  });
+});
+
+test("replace_file_content uses CODE_ACTION diff block directly and falls back to call arguments", () => {
+  const [fromCodeAction] = antigravityItems(
+    {
+      step_index: 21,
+      source: "MODEL",
+      type: "CODE_ACTION",
+      status: "DONE",
+      content: [
+        "Created At: 2026-11-26T10:00:00Z",
+        "The following changes were made by the replace_file_content tool to: /tmp/demo.rs. If relevant, run tests.",
+        "[diff_block_start]",
+        "@@ -10,3 +10,3 @@",
+        " fn main() {",
+        "-    let x = 1;",
+        "+    let x = 2;",
+        " }",
+        "[diff_block_end]",
+      ].join("\n"),
+    },
+    undefined,
+  );
+  expect(fromCodeAction).toMatchObject({
+    kind: "result",
+    id: "21",
+    diff: [
+      "--- /tmp/demo.rs",
+      "+++ /tmp/demo.rs",
+      "@@ -10,3 +10,3 @@",
+      " fn main() {",
+      "-    let x = 1;",
+      "+    let x = 2;",
+      " }",
+    ].join("\n"),
+  });
+
+  const planner = {
+    step_index: 30,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    tool_calls: [
+      {
+        name: "replace_file_content",
+        args: {
+          TargetFile: "/tmp/demo.rs",
+          TargetContent: "let x = 1;",
+          ReplacementContent: "let x = 2;",
+          StartLine: 10,
+          EndLine: 12,
+          AllowMultiple: false,
+        },
+      },
+    ],
+  };
+  const [fallback] = antigravityItems(
+    {
+      step_index: 31,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content:
+        "The following changes were made by the replace_file_content tool to: /tmp/demo.rs.",
+    },
+    planner,
+  );
+  expect(fallback).toMatchObject({
+    kind: "result",
+    id: "31",
+    diff: "--- /tmp/demo.rs\n+++ /tmp/demo.rs\n-let x = 1;\n+let x = 2;",
+  });
+});

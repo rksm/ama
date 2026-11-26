@@ -9,7 +9,12 @@
 //
 // The server calls these functions; the page never names a file.
 
-import { antigravityItems } from "./antigravity.ts";
+import {
+  antigravityItems,
+  antigravityNeedsCall,
+  coversAntigravityStep,
+  isAntigravityPlanner,
+} from "./antigravity.ts";
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import {
@@ -416,6 +421,44 @@ async function previousBranch(
   return undefined;
 }
 
+/**
+ * Find the Antigravity PLANNER_RESPONSE before byte `before` whose tool_calls
+ * cover `stepIndex`, when a read starts after the call line (mid-turn follow,
+ * page boundary, or single-line reload).
+ */
+async function previousPlanner(
+  file: Source,
+  before: number,
+  stepIndex: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  let end = before;
+  let length = WINDOW_BYTES;
+  while (end > file.base) {
+    const start = Math.max(file.base, end - length);
+    const text = await runScript(
+      `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -F 'PLANNER_RESPONSE' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      ssh,
+      signal,
+    );
+    const rows = (text ?? "").trimEnd().split("\n");
+    for (const row of rows.toReversed()) {
+      if (!row) continue;
+      try {
+        const step = JSON.parse(row);
+        if (coversAntigravityStep(step, stepIndex)) return step;
+      } catch {
+        // A cut line or non-JSON row; a wider window includes its start.
+      }
+    }
+    if (start === file.base) break;
+    length *= 2;
+    end = before;
+  }
+  return undefined;
+}
+
 /** Stateful only within a batch; parents outside it are looked up on the agent's machine. */
 export async function branchReader(
   file: Source,
@@ -468,8 +511,27 @@ export async function branchReader(
   let includesStart = false;
   return async (at: number, text: string, bytes: number) => {
     includesStart ||= at === file.base;
-    const parsed = parseLine(file.parse, at, text, bytes, previousLine);
-    previousLine = parsed.line;
+    let parsed = parseLine(file.parse, at, text, bytes, previousLine);
+    if (file.format === "antigravity") {
+      // A PLANNER_RESPONSE holds the arguments for all of its parallel calls'
+      // results, so keep it as `previousLine` across them, and look back when
+      // a read starts after the call line.
+      const stepIndex = antigravityNeedsCall(parsed.line);
+      if (
+        stepIndex !== null &&
+        at > file.base &&
+        !coversAntigravityStep(previousLine, stepIndex)
+      ) {
+        const planner = await previousPlanner(file, at, stepIndex, ssh, signal);
+        if (planner !== undefined) {
+          previousLine = planner;
+          parsed = parseLine(file.parse, at, text, bytes, previousLine);
+        }
+      }
+      if (isAntigravityPlanner(parsed.line)) previousLine = parsed.line;
+    } else {
+      previousLine = parsed.line;
+    }
     const node = branchNode(file.format, parsed.line, parsed.entries);
     let after = file.parts.find((part) => part.start === at)?.after;
     if (node) {
@@ -912,9 +974,14 @@ export function parseLines(text: string, format: string): Item[] {
     }
   });
   if (format === "pi") lines = activeBranch(lines);
+  let previous: unknown;
   return lines.flatMap((line) => {
     try {
-      return parse(line, undefined);
+      const items = parse(line, previous);
+      if (format === "antigravity" && isAntigravityPlanner(line)) {
+        previous = line;
+      }
+      return items;
     } catch {
       return []; // the parsers trust the field types, and this one was wrong
     }

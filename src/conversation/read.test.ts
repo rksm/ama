@@ -1751,3 +1751,81 @@ test("an Antigravity transcript is in the agent's own data folder, or in agy's d
     "'/h/.gemini/ama/agy-1'/antigravity-cli/brain/'bc56'/.system_generated/logs/transcript_full.jsonl",
   ]);
 });
+
+test("Antigravity edit diffs work across newestPage, lineEntries, and mid-turn follow", async () => {
+  const agyId = "e7-edits-test";
+  const configDir = join(home, ".gemini/ama/e7");
+  const logs = join(configDir, "brain", agyId, ".system_generated", "logs");
+  await mkdir(logs, { recursive: true });
+  const raw = readFileSync(
+    join(import.meta.dir, "fixtures", "antigravity", "edits.jsonl"),
+    "utf8",
+  );
+  const lines = raw.trim().split("\n");
+  const filePath = join(logs, "transcript_full.jsonl");
+  await writeFile(filePath, `${lines.join("\n")}\n`);
+
+  const agent: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: agyId,
+      configDir,
+    },
+  };
+
+  // newestPage pairs every edit result, including the second parallel edit_file (id "7").
+  const page = await newestPage(agent, machine);
+  const byId = (id: string) =>
+    page?.entries.find((e) => e.kind === "result" && e.id === id);
+  expect(byId("2")).toMatchObject({
+    diff: expect.stringContaining(
+      "--- /dev/null\n+++ /tmp/ama-agy-e7/project/notes.txt",
+    ),
+  });
+  expect(byId("6")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n@@ -2,2 +2,3 @@\n-beta\n+BETA\n+BETA-EXTRA\n gamma",
+  });
+  expect(byId("7")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n-alpha\n+ALPHA",
+  });
+  expect(byId("12")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n+tail",
+  });
+  expect(byId("17")).toMatchObject({ diff: null });
+
+  // lineEntries ("Show all") on a result line alone looks back to its PLANNER_RESPONSE.
+  const step7At = byId("7")?.at ?? -1;
+  expect(await lineEntries(agent, machine, step7At)).toMatchObject([
+    {
+      kind: "result",
+      id: "7",
+      diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n-alpha\n+ALPHA",
+    },
+  ]);
+
+  // follow starting right after step 5 (PLANNER_RESPONSE) still diffs steps 6 and 7.
+  const prefix = `${lines.slice(0, 6).join("\n")}\n`;
+  await writeFile(filePath, prefix);
+  const startAt = Buffer.byteLength(prefix);
+  const seen: Entry[] = [];
+  const gotBoth = new Promise<void>((resolve) => {
+    const follower = follow(agent, machine, startAt, (entries) => {
+      seen.push(...entries);
+      if (seen.some((e) => e.kind === "result" && e.id === "7")) {
+        follower.stop();
+        resolve();
+      }
+    });
+    setTimeout(() => {
+      void appendFile(filePath, `${lines.slice(6, 8).join("\n")}\n`);
+    }, 100);
+  });
+  await gotBoth;
+  expect(seen.find((e) => e.kind === "result" && e.id === "6")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n@@ -2,2 +2,3 @@\n-beta\n+BETA\n+BETA-EXTRA\n gamma",
+  });
+  expect(seen.find((e) => e.kind === "result" && e.id === "7")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n-alpha\n+ALPHA",
+  });
+});
