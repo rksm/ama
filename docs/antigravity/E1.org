@@ -1,0 +1,72 @@
+#+TITLE: E1: Antigravity over ACP
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.16 (~agy --version~), the Nix package on storm's PATH.
+- Bun 1.4.2 from the dev shell ran a small driver, =/tmp/ama-agy-scratch/probe/driver.ts=. A copy is in =E1/driver.ts.txt=. It starts ~agy acp~ with pipes, logs each line both ways with its time, and sends each line that a FIFO gets to agy's stdin.
+- The Gemini folder was a scratch copy in =/tmp/ama-agy-scratch/gemini=, passed with ~--gemini-dir~: Robert's =settings.json= without its hooks, =config/config.json=, an empty MCP config, and the CLI's =bin= and =builtin= folders. No conversation of Robert's went into it. The sign-in comes from the keyring, not from the folder, so the copy needed none. Robert's =~/.gemini= got no write from these runs.
+- The working folder was a scratch git folder, =/tmp/ama-agy-scratch/project=, listed in the copy's ~trustedWorkspaces~.
+- Model: ~gemini-3.8-flash~ with the thinking level ~low~, and one turn of the default ~gemini-4-hydrogen~ at ~high~ after a resume. The account is on the free tier ("Antigravity Starter Quota").
+
+Every run started agy like this:
+
+#+BEGIN_EXAMPLE
+agy acp --gemini-dir /tmp/ama-agy-scratch/gemini --disable-telemetry
+#+END_EXAMPLE
+
+The protocol lines are in =E1/wire1.jsonl=, =E1/wire2.jsonl=, and =E1/wire3.jsonl=. Each line is ~{"at": ms, "dir": "out"|"in"|"err"|"pid"|"exit", "line": …}~: ~out~ is what the driver sent, and ~in~ what agy wrote. The adapter's fixtures in =src/runner/fixtures/antigravity/= are cut from them, and the transcript fixture in =src/conversation/fixtures/antigravity/= is the first session's file.
+
+| File | Case |
+|------+------|
+| =wire1.jsonl= | ~initialize~, ~session/new~ with an appended system prompt, model and thinking level, a reply, a file write, a permission, a resume during the permission, a steer during a background command, a cancel during a permission, ~/compact~, close |
+| =wire2.jsonl= | A cold resume of the first session in a new process, and a second session that tests whether the appended system prompt persists |
+| =wire3.jsonl= | String IDs of the client, and a resume of a session that does not exist |
+
+* Findings
+
+** The handshake
+
+~initialize~ with protocol version 1 answers at once. The agent offers ~loadSession~, the session capabilities ~resume~, ~close~, ~load~, ~list~, and ~additionalDirectories~, images in prompts, and in ~_meta.antigravity~ the field ~systemPrompt.append~. The client offered no file system and no terminal, so agy runs its own tools. agy takes string IDs from the client, and names its own requests with string IDs, ~"1"~, ~"2"~, and so on.
+
+** A new session and its settings
+
+- ~session/new~ with ~cwd~, ~mcpServers: []~, and ~_meta: {antigravity: {systemPrompt: {append: TEXT}}}~ answers with the session ID, the models, the modes, and ~configOptions~. Every reply then ended with the word that the appended text asked for.
+- The config options are ~model~ (a family, such as ~gemini-3.8-flash~), ~thought_level~ (~low~, ~medium~, ~high~, and ~xhigh~ for some families), and ~mode~ (~default~, ~accept-edits~, ~auto~, ~plan~). ~session/set_config_option~ changes one and answers with all of them, followed by a ~config_option_update~. A model of another family can offer other thinking levels, and the level stays as it was. The models list names each pair as one ID, such as ~gemini-3.8-flash-low~, and the transcript names that ID.
+- ~session/new~ writes the conversation's database, =antigravity-cli/conversations/<id>.db=, at once. The transcript folder comes with the first prompt.
+- A ~usage_update~ with ~used~ and ~size~ (1,048,576) follows each model call. ~used~ is the input, the cached input, and the output of the newest call.
+
+** A turn
+
+- A turn runs while a ~session/prompt~ waits for its answer. The answer's ~stopReason~ is ~end_turn~ or ~cancelled~. No notification starts a turn.
+- The reply comes in ~agent_message_chunk~ updates, the thinking in ~agent_thought_chunk~ updates. Neither names a message ID.
+- A tool call comes as ~tool_call~ with ~toolCallId~, ~name~, ~title~, ~kind~, and ~status~ ~in_progress~, then ~tool_call_update~ with ~pending~ while it waits for a permission, and with ~completed~ or ~failed~ at its end.
+- A file write in the trusted workspace asked nothing in the mode ~default~. A shell command did. The permission request is ~session/request_permission~ with the tool call and the options ~allow~ (~allow_once~) and ~deny~ (~reject_once~). The answer is ~{outcome: {outcome: "selected", optionId}}~.
+- A command that runs longer than its ~WaitMsBeforeAsync~ goes to the background. The model then replied that it waits, but the prompt's answer did not come: the turn stayed open until the command ended and the model reported its output.
+
+** A steer
+
+A second ~session/prompt~ during a turn steers it. The first prompt's answer came at once with ~end_turn~, and the second prompt's answer came at the end of the whole turn, after the background command. So the turn ends when the newest prompt's answer comes.
+
+** A cancel
+
+~session/cancel~ during a permission ended the turn within a second: the tool call went to ~failed~, and the prompt answered ~cancelled~. agy took the client's late answer ~cancelled~ to the permission without an error. The command did not run.
+
+** A resume, in the same process and in a new one
+
+- ~session/resume~ of a session that runs a turn cancels the turn: its prompt answered ~cancelled~ at once. So a runner logic that attaches must not resume, and goes on from the record.
+- A resume in the same process kept the model and the thinking level. A resume in a new process came back with the default model, ~gemini-4-hydrogen~ at ~high~. So the adapter sets the model and the thinking level after each resume.
+- The conversation went on with its context: the model knew its first reply.
+- The appended system prompt stays with the session. A resume without ~_meta~ still had it, word for word. A resume with another appended text added the second one to the first, so the adapter appends its text only in ~session/new~.
+- A resume of a session that does not exist fails with ~-32603~ and "Failed to read session …".
+
+** Close
+
+~session/close~ answers ~{}~. agy then exits with code 0 when its stdin closes, within two seconds.
+
+** The transcript
+
+- agy writes =<gemini dir>/antigravity-cli/brain/<session ID>/.system_generated/logs/transcript_full.jsonl=, one line per step, from the first prompt on. =transcript.jsonl= next to it is a copy that can cut long texts, and =chunks/transcript_full/00000000.jsonl= had the same bytes as the full file.
+- The file only grows. Its earlier bytes stayed the same through a permission, a cancel, a resume during a turn, ~/compact~, a close, and a cold resume. agy writes each step's line once: a step that was still running keeps ~"status": "RUNNING"~. A step that a cancel cut off never shows, so the step indexes can skip one.
+- Each line has ~step_index~, ~source~ (~USER_EXPLICIT~, ~MODEL~, ~SYSTEM~), ~type~, ~status~, and ~created_at~. A prompt is ~USER_INPUT~, whose ~content~ wraps the text in ~<USER_REQUEST>~ and adds ~<ADDITIONAL_METADATA>~ and at times ~<USER_SETTINGS_CHANGE>~. A model step is ~PLANNER_RESPONSE~, with ~content~, ~thinking~, ~tool_calls~ (each with ~name~ and ~args~, without an ID), ~model~, and the token counts. A tool's result is a step of its own type, such as ~GENERIC~, ~VIEW_FILE~, ~RUN_COMMAND~ (with ~exit_code~), or ~GREP_SEARCH~. ~/compact~ adds a ~CHECKPOINT~ step with the summary. ~SYSTEM_MESSAGE~ holds a reminder of the system, and ~ERROR_MESSAGE~ an error with ~error~ and ~error_code~.
+- The results follow their calls at once, in order: the result of a step's call number k has the step index of the step plus 1 plus k. This held for all 312 calls with a result in Robert's 84 transcripts. The other 4 calls had no result.
