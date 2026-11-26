@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { labels, matchesIn } from "./avy.ts";
+import { labels, matchesIn, symbolAt } from "./avy.ts";
+
+test("an action takes the text from the match to the end of its symbol, or one character", () => {
+  const value = "see kill-region_2 (now)";
+  expect(symbolAt(value, 4)).toEqual([4, 17]);
+  expect(symbolAt(value, 9)).toEqual([9, 17]);
+  expect(symbolAt(value, 18)).toEqual([18, 19]);
+  expect(symbolAt(value, value.length)).toEqual([value.length, value.length]);
+});
 
 test("fewer candidates than keys get one key each", () => {
   expect(labels(3, "asdf")).toEqual(["a", "s", "d"]);

@@ -53,6 +53,17 @@ export function labels(count: number, keys: string): string[] {
 }
 
 /**
+ * The text that an action takes at a match: from the match's start to the
+ * end of its symbol, which is letters, digits, _ and -, as avy.el goes on
+ * by one expression. Where no symbol starts, the one character.
+ */
+export function symbolAt(value: string, index: number): Region {
+  let end = index;
+  while (end < value.length && /[\p{L}\p{N}_-]/u.test(value[end] ?? "")) end++;
+  return [index, Math.max(end, Math.min(index + 1, value.length))];
+}
+
+/**
  * Where `text` starts in the given parts of `value`. Lower case matches any
  * case, as in the search of C-s. A match lies inside one part.
  */

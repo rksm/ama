@@ -14,7 +14,7 @@ import type { Link } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
 import { agentAddress, agentName } from "./agent-links.ts";
-import { avyKey, avyRuns, measureField } from "./avy-ui.ts";
+import { avyKey, avyRuns, measureField, popAvy, startAvy } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import { esc, iconButton } from "./html.ts";
 import {
@@ -119,7 +119,7 @@ export interface KeyPage<T extends Table> {
    * once, and returns whether there was either.
    */
   point?: {
-    commands: Record<string, () => unknown>;
+    commands: Record<string, (arg?: boolean) => unknown>;
     shown(): boolean;
     drop(all: boolean): boolean;
   };
@@ -1762,6 +1762,20 @@ export interface CursorText {
   collapse(): void;
   /** After a search or a jump that left the cursor away from `start`. */
   ended(start: number): void;
+  /** The line around a place: a text field's line, and in a page's text the paragraph or the line of code. */
+  lineAt(index: number): Region;
+  /** Selects a part as the region, with the mark at its start and the cursor at its end. */
+  mark(part: Region): void;
+  /** Changes the text, where it can change: in a text field that is not read-only. */
+  edit?: {
+    /**
+     * Kills a part, as C-w kills the region. The cursor goes to its place,
+     * or with `stay` the cursor and the focus stay where they were.
+     */
+    kill(part: Region, stay: boolean): void;
+    /** Puts text in at the cursor, as C-y does. */
+    insert(text: string): void;
+  };
 }
 
 /** A text field as a text with a cursor. With emacs-selection, a search or a jump sets the mark where it started. */
@@ -1783,8 +1797,41 @@ export const fieldText = (field: TextField): CursorText => {
     ended: (start) => {
       if (savedEmacsSelection() && !markActive()) pushMark(field, start, false);
     },
+    lineAt: (index) => [lineStart(value, index), lineEnd(value, index)],
+    mark: ([start, end]) => {
+      if (savedEmacsSelection()) pushMark(field, start);
+      field.setSelectionRange(start, end);
+    },
+    ...(field.readOnly
+      ? {}
+      : {
+          edit: {
+            kill: ([start, end], stay) => {
+              const active = document.activeElement;
+              const point = pointOf(field);
+              field.focus();
+              kill({ field, value: field.value, start, end }, start, end);
+              if (!stay) return;
+              const to =
+                point >= end ? point - (end - start) : Math.min(point, start);
+              field.setSelectionRange(to, to);
+              if (active === field) return;
+              if (active instanceof HTMLElement && active !== document.body)
+                active.focus();
+              else field.blur();
+            },
+            insert: (text) => {
+              insertKill(field, text, []);
+            },
+          },
+        }),
   };
 };
+
+/** Puts text at the front of the kill ring and on the clipboard, as M-w does. */
+export function saveKill(text: string): void {
+  keepKill({ text, value: "", start: -1 }, false);
+}
 
 interface Isearch {
   text: CursorText;
@@ -1926,6 +1973,13 @@ function isearchKey(
   if (here && name === "Backspace") {
     state.step = before.pop() ?? step;
     showSearch(state);
+    return true;
+  }
+  // Avy labels the search's matches on screen, as avy-isearch, and the
+  // search ends where it is.
+  if (here && command === "avy-goto-char-timer" && step.text) {
+    endSearch();
+    startAvy("timer", [text], step.text);
     return true;
   }
   // The first step never fails.
@@ -2227,7 +2281,11 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     echo("Mark set");
   }),
   // The ring turns: the mark goes to its end.
-  "pop-to-mark-command": onMark((at) => {
+  // After an avy pick from another text, it goes back there, also without
+  // emacs-selection.
+  "pop-to-mark-command": onCursor((at) => {
+    if (popAvy(false)) return undefined;
+    if (!savedEmacsSelection()) return PASS;
     const marks = marksOf(at.field);
     const [mark, ...ring] = marks?.marks ?? [];
     if (!marks || mark === undefined) return echo("No mark set");

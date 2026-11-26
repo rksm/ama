@@ -6,6 +6,7 @@
 // and whether the mark is active, and draws the cursor, since a browser
 // draws none outside a text field.
 
+import { popAvy } from "./avy-ui.ts";
 import { type CursorText, startIsearch } from "./keyboard.ts";
 import type { Commands, EDITING } from "./keys.ts";
 
@@ -22,7 +23,7 @@ export interface Point {
    * focus (KeyPage.point in keyboard.ts). C-n and C-p move by blocks until
    * the point shows.
    */
-  commands: Record<string, () => unknown>;
+  commands: Record<string, (arg?: boolean) => unknown>;
   /** Shows the point in the selected block's text. */
   enter(): void;
   /** The text of all blocks, with the point as its cursor, for avy (avy-ui.ts). */
@@ -437,7 +438,7 @@ export function createPoint(options: {
 
   /**
    * The text of all blocks as the page shows it, for a search or avy: each
-   * white space is a space, and a space parts the blocks. Its cursor is the
+   * white space outside of code is a space, and a space parts the blocks. Its cursor is the
    * point, or without one the place where the point would show.
    */
   function searchText(): CursorText {
@@ -455,7 +456,11 @@ export function createPoint(options: {
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (!rendered(node)) continue;
         nodes.push({ node: node as Text, start: value.length });
-        value += (node as Text).data.replace(/\s/g, " ");
+        // Code keeps its line breaks, which part its lines (lineAt).
+        const { data } = node as Text;
+        value += node.parentElement?.closest("pre")
+          ? data
+          : data.replace(/\s/g, " ");
       }
       blocks.push({ block, from, to: nodes.length });
       value += " ";
@@ -539,6 +544,30 @@ export function createPoint(options: {
         marked = mark !== null;
         settle();
       },
+      lineAt: (index) => {
+        const node = placeOf(index)?.[0];
+        if (!node) return [index, index];
+        const indexOf = ([text, offset]: Place) =>
+          (nodes.find((n) => n.node === text)?.start ?? 0) + offset;
+        const first = reach(node, "backward").last ?? node;
+        const last = reach(node, "forward").last ?? node;
+        const start = indexOf(edgeOf(first, "backward"));
+        const end = indexOf(edgeOf(last, "forward"));
+        const before = value.lastIndexOf("\n", index - 1) + 1;
+        const after = value.indexOf("\n", index);
+        return [
+          Math.max(start, before),
+          after === -1 ? end : Math.min(end, after),
+        ];
+      },
+      mark: ([start, end]) => {
+        const [from, to] = [placeOf(start), placeOf(end, true)];
+        if (!selection || !from || !to) return;
+        selection.setBaseAndExtent(...from, ...to);
+        show(true);
+        marked = true;
+        settle();
+      },
     };
   }
 
@@ -602,7 +631,12 @@ export function createPoint(options: {
     },
     // The mark is the selection's anchor, so an empty selection has the mark
     // at the point. Pressed again there, it turns the region off, as in Emacs.
-    "set-mark-command": () => {
+    // With C-u, it goes back to where the last avy pick started (avy-ui.ts).
+    "set-mark-command": (arg?: boolean) => {
+      if (arg) {
+        if (!popAvy(true)) options.echo("No mark set");
+        return;
+      }
       const first = !shown();
       const selection = enter()?.selection;
       if (!selection?.focusNode) return;
@@ -639,7 +673,9 @@ export function createPoint(options: {
       selection.collapse(selection.focusNode, selection.focusOffset);
       marked = false;
     },
-  } satisfies Partial<Record<Commands<[typeof EDITING]>, () => void>>;
+  } satisfies Partial<
+    Record<Commands<[typeof EDITING]>, (arg?: boolean) => void>
+  >;
 
   // Every change of the selection, also by a click: the cursor follows the
   // point, and a point that left the blocks, as when its block's node went
@@ -663,7 +699,7 @@ export function createPoint(options: {
     commands: Object.fromEntries(
       Object.entries(commands).map(([name, run]) => [
         name,
-        () => options.hold(run),
+        (arg?: boolean) => options.hold(() => run(arg)),
       ]),
     ),
     enter: () => options.hold(enter),
@@ -683,7 +719,8 @@ export function createPoint(options: {
       return true;
     },
     follow() {
-      if (!on) return;
+      // A text field that took the keys keeps the selection.
+      if (!on || view.classList.contains("keys-elsewhere")) return;
       const block = options.block();
       const box = focusBox();
       const { top, bottom } = options.area();

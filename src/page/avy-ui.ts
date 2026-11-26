@@ -8,9 +8,9 @@
 // The marks stand in one layer over the document, so no page's own nodes
 // change, and a render of the page leaves them alone.
 
-import { type AvySettings, labels, matchesIn } from "./avy.ts";
+import { type AvySettings, labels, matchesIn, symbolAt } from "./avy.ts";
 import { copyLines } from "./copilot.ts";
-import { type CursorText, echo, type Region } from "./keyboard.ts";
+import { type CursorText, echo, type Region, saveKill } from "./keyboard.ts";
 import { typedChar } from "./keys.ts";
 import { savedAvy } from "./start.ts";
 import { timerMs } from "./timers.ts";
@@ -20,6 +20,23 @@ import { timerMs } from "./timers.ts";
  * two, and label only the matches before or after the cursor.
  */
 export type AvyCommand = "timer" | "above" | "below";
+
+/**
+ * What a pick does in place of the jump, by the key that picks it before
+ * the label, as avy.el's avy-dispatch-alist. It acts on the symbol at the
+ * match (symbolAt). The keys of avy.keys come first, as in avy.el.
+ */
+const ACTIONS = {
+  x: "kill-stay",
+  X: "kill-move",
+  m: "mark",
+  w: "copy",
+  y: "yank",
+  Y: "yank-line",
+  z: "zap-to-char",
+  T: "teleport",
+} as const;
+type Action = (typeof ACTIONS)[keyof typeof ACTIONS];
 
 /** A match: where it starts in its text. */
 interface Match {
@@ -42,10 +59,14 @@ interface Avy {
   labelled: (Match & { label: string })[] | undefined;
   /** The label keys so far. */
   path: string;
+  /** What the pick does in place of the jump. */
+  action: Action | undefined;
 }
 
 /** The avy that runs, if any. */
 let avy: Avy | undefined;
+/** Where the cursor was before the last pick moved it, for popAvy. */
+let before: Match | undefined;
 
 const layer = document.createElement("div");
 layer.id = "avy";
@@ -134,6 +155,68 @@ function jump({ text, index }: Match): void {
   text.ended(start);
 }
 
+/**
+ * C-u C-SPC: goes back to where the cursor was before the last pick moved
+ * it, once. With `same` false, only into another text than the one that
+ * has the keys, since a text field goes back in its own text by its mark
+ * ring. Returns whether it went.
+ */
+export function popAvy(same: boolean): boolean {
+  const back = before;
+  if (!back || (!same && back.text.here())) return false;
+  before = undefined;
+  jump(back);
+  return true;
+}
+
+/**
+ * What a pick does: the jump, or its action on the symbol at the match.
+ * Returns why an action could not run.
+ */
+function act({ origin, action }: Avy, match: Match): string | undefined {
+  const { text, index } = match;
+  const part = symbolAt(text.value, index);
+  const fixed = "This text cannot change";
+  if (!action || action === "mark" || action === "kill-move") {
+    if (action === "kill-move" && !text.edit) return fixed;
+    before = origin;
+    if (!action) jump(match);
+    else {
+      if (!text.here()) text.focus();
+      if (action === "mark") text.mark(part);
+      else text.edit?.kill(part, false);
+    }
+  } else if (action === "copy") {
+    saveKill(text.value.slice(...part));
+    echo(`Copied: ${text.value.slice(...part)}`);
+  } else if (action === "kill-stay") {
+    if (!text.edit) return fixed;
+    text.edit.kill(part, true);
+  } else if (action === "zap-to-char") {
+    // From the cursor up to the match, in the cursor's own text.
+    if (!text.edit) return fixed;
+    if (origin?.text !== text) return "The match is in another text";
+    const [start = 0, end = 0] = [origin.index, index].sort((a, b) => a - b);
+    text.edit.kill([start, end], false);
+  } else {
+    // The match's text goes in at the cursor: copied, or with teleport killed there.
+    const insert = origin?.text.edit?.insert;
+    if (!insert) return "The cursor is in no text that can change";
+    const from = action === "yank-line" ? text.lineAt(index) : part;
+    const words = text.value.slice(...from);
+    if (action !== "teleport") saveKill(words);
+    else if (!text.edit) return fixed;
+    else text.edit.kill(from, true);
+    insert(words);
+  }
+  return undefined;
+}
+
+function pick(state: Avy, match: Match): void {
+  const problem = act(state, match);
+  if (problem) echo(problem);
+}
+
 /** After the characters: one match takes the cursor at once, and more get labels. */
 function choose(state: Avy): void {
   clearTimeout(state.timer);
@@ -141,7 +224,7 @@ function choose(state: Avy): void {
   const [only] = matches;
   if (!only || matches.length === 1) {
     endAvy();
-    if (only) jump(only);
+    if (only) pick(state, only);
     else echo("zero candidates");
     return;
   }
@@ -168,8 +251,16 @@ function read(state: Avy): void {
     );
 }
 
-/** Starts avy on the given texts, of which one has the keys. */
-export function startAvy(command: AvyCommand, texts: CursorText[]): void {
+/**
+ * Starts avy on the given texts, of which one has the keys. With `typed`,
+ * it labels the matches of these characters at once, as avy-isearch does
+ * with a search's string.
+ */
+export function startAvy(
+  command: AvyCommand,
+  texts: CursorText[],
+  typed = "",
+): void {
   endAvy();
   const current = texts.find((text) => text.here());
   avy = {
@@ -177,12 +268,14 @@ export function startAvy(command: AvyCommand, texts: CursorText[]): void {
     texts,
     origin: current && { text: current, index: current.point() },
     settings: savedAvy(),
-    typed: "",
+    typed,
     timer: undefined,
     labelled: undefined,
     path: "",
+    action: undefined,
   };
-  read(avy);
+  if (typed) choose(avy);
+  else read(avy);
 }
 
 /**
@@ -217,10 +310,14 @@ export function avyKey(name: string, quits: boolean): boolean {
     c.label.startsWith(state.path + char),
   );
   const [only] = left;
-  if (!only) echo(`No such candidate: ${char}`);
+  const action = ACTIONS[char as keyof typeof ACTIONS];
+  if (!only && action) {
+    state.action = action;
+    echo(action, true);
+  } else if (!only) echo(`No such candidate: ${char}`);
   else if (left.length === 1) {
     endAvy();
-    jump(only);
+    pick(state, only);
   } else {
     state.path += char;
     draw(state);

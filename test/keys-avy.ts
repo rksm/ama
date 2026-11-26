@@ -5,8 +5,10 @@
 // Claude conversation the check writes: two prompts and two replies. The
 // session's config.yaml sets avy's keys and its background. The check starts
 // avy from the list, from the cursor in a block's text, and from the prompt
-// box, and jumps by a label into a block and into the prompt box. It stops
-// only its own units.
+// box, and jumps by a label into a block and into the prompt box. An action's
+// key before the label copies, marks, kills, yanks, zaps, or teleports. C-'
+// in a search labels its matches, and C-u C-SPC goes back. It stops only its
+// own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -22,6 +24,7 @@ import {
   text,
   type,
   until,
+  untilClipboard,
 } from "./browser.ts";
 import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
@@ -67,7 +70,7 @@ beforeAll(async () => {
   );
   await Bun.write(
     join(session.dir, "config.yaml"),
-    "avy:\n  keys: xyz\n  background: true\n",
+    "avy:\n  keys: jkl\n  background: true\n",
   );
   dashboard = await startTestDashboard(session);
   const base = dashboard.url.href;
@@ -134,7 +137,7 @@ async function open(draft = "") {
   await until(`!!${blockWith("The last answer.")}`);
   await until(`document.activeElement === ${BOX}`);
   await until(
-    `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").avy?.keys === "xyz"`,
+    `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").avy?.keys === "jkl"`,
   );
   if (draft) await type(draft);
   await press("ESC p p");
@@ -154,7 +157,7 @@ test("C-' marks the matches of the typed characters, RET labels them, and a labe
   });
   await press("RET");
   expect(await marks()).toEqual({
-    labels: ["x", "y"],
+    labels: ["j", "k"],
     matches: 0,
     veil: true,
     shown: true,
@@ -162,7 +165,7 @@ test("C-' marks the matches of the typed characters, RET labels them, and a labe
   // A key that is no label keeps the labels.
   await press("q");
   expect(await text("#echo")).toBe("No such candidate: q");
-  await press("y");
+  await press("k");
   expect((await marks()).shown).toBe(false);
   expect(await point()).toEqual({
     at: "line one\n|line two\n",
@@ -210,16 +213,16 @@ test("the matches are in the blocks and in the prompt box, and a pick goes into 
   await press("C-'");
   await type("alpha");
   await press("RET");
-  expect((await marks()).labels).toEqual(["x", "y"]);
+  expect((await marks()).labels).toEqual(["j", "k"]);
   // From the list into the prompt box.
-  await press("y");
+  await press("k");
   expect(await box()).toEqual({ focus: true, at: "some |alpha here" });
   // From the prompt box into a block, where the cursor then shows.
   await press("C-'");
   await type("alpha");
   await press("RET");
-  expect((await marks()).labels).toEqual(["x", "y"]);
-  await press("x");
+  expect((await marks()).labels).toEqual(["j", "k"]);
+  await press("j");
   expect((await box()).focus).toBe(false);
   expect(await point()).toEqual({
     at: "|alpha beta gamma delta",
@@ -240,13 +243,13 @@ test("C-; labels the matches before the cursor, and the chord p n those after it
   // answer." of the selected block lies after it, and the code's lines before.
   await press("n n C-;");
   await type("li");
-  expect((await marks()).labels).toEqual(["x", "y"]);
+  expect((await marks()).labels).toEqual(["j", "k"]);
   await press("C-g C-;");
   await type("la");
   expect(await text("#echo")).toBe("zero candidates");
   await press("C-;");
   await type("li");
-  await press("y");
+  await press("k");
   expect(await point()).toEqual({
     at: "line one\n|line two\n",
     cursor: true,
@@ -269,4 +272,100 @@ test("C-; labels the matches before the cursor, and the chord p n those after it
   await press("ESC");
   expect((await marks()).shown).toBe(false);
   expect(await box()).toEqual({ focus: true, at: "one two |one" });
+});
+
+test("before a label, w copies the symbol at the match and m marks it, and a block's text takes no kill", async () => {
+  await open();
+  await js(`navigator.clipboard.writeText("")`);
+  const avy = async (keys: string) => {
+    await press("C-'");
+    await type("li");
+    await press(`RET ${keys}`);
+  };
+  await avy("w");
+  expect((await marks()).labels).toEqual(["j", "k"]);
+  expect(await text("#echo")).toBe("copy");
+  await press("k");
+  await untilClipboard("line");
+  expect(await text("#echo")).toBe("Copied: line");
+  expect((await point()).cursor).toBe(false);
+  await avy("m j");
+  expect(await point()).toEqual({ at: "line| one\nline two\n", cursor: true });
+  expect(await js<string>("String(getSelection())")).toBe("line");
+  await avy("x k");
+  expect(await text("#echo")).toBe("This text cannot change");
+  expect(await js<string>(`${blockWith("line two")}.textContent`)).toContain(
+    "line two",
+  );
+});
+
+test("y and Y put the match's symbol and its line into the prompt box at its cursor", async () => {
+  await open("say ");
+  await press("RET");
+  expect(await box()).toEqual({ focus: true, at: "say |" });
+  await press("C-'");
+  await type("li");
+  await press("RET y k");
+  expect(await box()).toEqual({ focus: true, at: "say line|" });
+  // The box now holds a match too, the last one.
+  await press("C-'");
+  await type("li");
+  await press("RET");
+  expect((await marks()).labels).toEqual(["j", "k", "l"]);
+  await press("Y j");
+  expect(await box()).toEqual({ focus: true, at: "say lineline one|" });
+  // From the list, no text takes the yank.
+  await press("ESC C-'");
+  await type("li");
+  await press("RET y j");
+  expect(await text("#echo")).toBe("The cursor is in no text that can change");
+});
+
+test("in the prompt box, x and X kill at the match, T moves the match's symbol to the cursor, and z kills up to the match", async () => {
+  await open("aa bb aa bb aa");
+  await press("RET");
+  const avy = async (typed: string, keys: string) => {
+    await press("C-'");
+    await type(typed);
+    await press(`RET ${keys}`);
+    return (await box()).at;
+  };
+  // X kills the second bb and leaves the cursor there.
+  expect(await avy("bb", "X k")).toBe("aa bb aa | aa");
+  // x kills the first aa, and the cursor stays with its text.
+  expect(await avy("aa", "x j")).toBe(" bb aa | aa");
+  // T takes the last aa to the cursor.
+  expect(await avy("aa", "T k")).toBe(" bb aa aa| ");
+  // z kills from the first aa up to the cursor.
+  expect(await avy("aa", "z j")).toBe(" bb | ");
+  expect((await box()).focus).toBe(true);
+});
+
+test("C-' in a search labels the search's matches, and C-u C-SPC goes back to where a pick started", async () => {
+  await open("hello");
+  await press("C-s");
+  await type("line");
+  expect(await text("#echo")).toBe("I-search: line");
+  await press("C-'");
+  expect((await marks()).labels).toEqual(["j", "k"]);
+  await press("k");
+  expect(await point()).toEqual({
+    at: "line one\n|line two\n",
+    cursor: true,
+  });
+  // Back in the blocks: to the search's end, where avy started.
+  await press("C-u C-SPC");
+  expect((await point()).at).toBe("line| one\nline two\n");
+  await press("C-u C-SPC");
+  expect(await text("#echo")).toBe("No mark set");
+  // From the prompt box into a block, and back into the box.
+  await press("RET");
+  expect(await box()).toEqual({ focus: true, at: "hello|" });
+  await press("C-'");
+  await type("gam");
+  await press("RET");
+  expect((await box()).focus).toBe(false);
+  expect((await point()).at).toBe("alpha beta |gamma delta");
+  await press("C-u C-SPC");
+  expect(await box()).toEqual({ focus: true, at: "hello|" });
 });
