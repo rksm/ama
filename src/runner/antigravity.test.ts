@@ -2,10 +2,25 @@
 // (fixtures/antigravity/, docs/antigravity/E1.org), which replay-harness.ts
 // plays back, so no test starts agy.
 
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import {
+  antigravityDbPath,
+  antigravityTranscriptPath,
+  STEP_PLANNER_RESPONSE,
+  STEP_USER_INPUT,
+  writeVarint,
+} from "../conversation/antigravity-store.ts";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
 import { pickModel, startAntigravity } from "./antigravity.ts";
 import { holderHere } from "./held.ts";
@@ -672,4 +687,204 @@ test("an unsupported elicitation/create schema is declined with a note", async (
   expect(ans.result).toEqual({ action: "decline" });
   expect(agy.events.filter((e) => e.type === "request")).toHaveLength(0);
   await agy.adapter.stop();
+});
+
+/** Writes a minimal Antigravity SQLite conversation DB for rewind/fork tests. */
+function makeAgyDb(dbPath: string, sessionId: string): void {
+  const db = new Database(dbPath);
+  db.run(
+    "CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id))",
+  );
+  db.run(
+    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx))",
+  );
+  db.run(
+    "CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))",
+  );
+  db.run(
+    "CREATE TABLE executor_metadata (idx integer, data blob, PRIMARY KEY (idx))",
+  );
+  db.run(
+    "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
+  );
+  db.run("INSERT INTO trajectory_meta VALUES ('traj-old', ?, 4, 17)", [
+    sessionId,
+  ]);
+  for (const [idx, type] of [
+    [0, STEP_USER_INPUT],
+    [1, STEP_PLANNER_RESPONSE],
+    [2, STEP_USER_INPUT],
+    [3, STEP_PLANNER_RESPONSE],
+  ] as const) {
+    db.run("INSERT INTO steps VALUES (?, ?, 3, ?)", [
+      idx,
+      type,
+      new Uint8Array(),
+    ]);
+  }
+  // gen_metadata f2 packed: [1] and [3]
+  db.run("INSERT INTO gen_metadata VALUES (0, ?, 3)", [
+    new Uint8Array([0x12, 0x01, 0x01]),
+  ]);
+  db.run("INSERT INTO gen_metadata VALUES (1, ?, 3)", [
+    new Uint8Array([0x12, 0x01, 0x03]),
+  ]);
+  // executor_metadata f2=1, f3=1 and f2=2, f3=3
+  db.run("INSERT INTO executor_metadata VALUES (0, ?)", [
+    new Uint8Array([0x10, 0x01, 0x18, 0x01]),
+  ]);
+  db.run("INSERT INTO executor_metadata VALUES (1, ?)", [
+    new Uint8Array([0x10, 0x02, 0x18, 0x03]),
+  ]);
+  // trajectory_metadata_blob f6 = sessionId
+  const idBytes = new TextEncoder().encode(sessionId);
+  const tag = writeVarint(6 * 8 + 2);
+  const len = writeVarint(idBytes.length);
+  const blob = new Uint8Array(tag.length + len.length + idBytes.length);
+  blob.set(tag, 0);
+  blob.set(len, tag.length);
+  blob.set(idBytes, tag.length + len.length);
+  db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [blob]);
+  db.close();
+}
+
+test("rewind cuts SQLite, restarts agy with session/resume, reports rewind until next prompt, and refuses files or bad step", async () => {
+  const gemini = join(root, "gemini");
+  const dataDir = join(gemini, "ama", basename(root));
+  await mkdir(join(dataDir, "conversations"), { recursive: true });
+  const tPath = antigravityTranscriptPath(dataDir, SECOND);
+  await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
+    recursive: true,
+  });
+  await writeFile(tPath, '{"step_index":0}\n{"step_index":2}\n');
+  const dbPath = antigravityDbPath(dataDir, SECOND);
+  makeAgyDb(dbPath, SECOND);
+
+  // Wrapper counts spawns so both initial resume and post-rewind resume replay cleanly.
+  const spawnsFile = join(root, "spawns");
+  const multiAgy = join(root, "multi-agy");
+  await writeFile(
+    multiAgy,
+    `#!/bin/sh
+[ "$1 $2" = "acp --dangerously-skip-permissions" ] || exit 9
+shift 2
+if [ "$1" = --app-data-dir ]; then shift 2; fi
+printf x >> ${JSON.stringify(spawnsFile)}
+exec ${process.execPath} ${REPLAY} "$@"
+`,
+  );
+  await chmod(multiAgy, 0o755);
+
+  const agy = await start(fixture("resume"), {
+    command: multiAgy,
+    args: [fixture("resume"), "--gemini-dir", gemini],
+    from: { conversation: conversation(SECOND, dataDir), fork: false },
+    model: "gemini-3.8-flash",
+    effort: "low",
+  });
+  await agy.next("activity");
+
+  // Refusals happen before stopping agy (still only 1 spawn, no exit).
+  await expect(agy.adapter.rewind("2", true)).rejects.toThrow(
+    "cannot restore files",
+  );
+  await expect(agy.adapter.rewind("1", false)).rejects.toThrow(
+    "not a user prompt",
+  );
+  await expect(agy.adapter.rewind("bad", false)).rejects.toThrow(
+    "invalid Antigravity step",
+  );
+  expect(await readFile(spawnsFile, "utf8")).toBe("x");
+  expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
+
+  // Valid rewind stops old agy, cuts SQLite at step 2, spawns a new agy,
+  // resumes the same session, and emits conversation.rewind without exiting.
+  await agy.adapter.rewind("2", false);
+  expect(await readFile(spawnsFile, "utf8")).toBe("xx");
+  expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
+
+  const db = new Database(dbPath, { readonly: true });
+  expect(db.query("SELECT idx FROM steps ORDER BY idx").all()).toEqual([
+    { idx: 0 },
+    { idx: 1 },
+  ]);
+  expect(db.query("SELECT idx FROM gen_metadata").all()).toEqual([{ idx: 0 }]);
+  expect(db.query("SELECT idx FROM executor_metadata").all()).toEqual([
+    { idx: 0 },
+  ]);
+  db.close();
+
+  const convEvents = agy.events.filter((e) => e.type === "conversation");
+  expect(convEvents.at(-1)).toEqual({
+    type: "conversation",
+    conversation: {
+      ...conversation(SECOND, dataDir),
+      rewind: {
+        prompt: "2",
+        bytes: Buffer.byteLength('{"step_index":0}\n{"step_index":2}\n'),
+      },
+    },
+  });
+
+  // Next prompt clears conversation.rewind.
+  await agy.adapter.prompt({ text: "Quote your instruction.", images: [] });
+  const cleared = agy.events.filter((e) => e.type === "conversation").at(-1);
+  expect(cleared).toEqual({
+    type: "conversation",
+    conversation: conversation(SECOND, dataDir),
+  });
+  await agy.next("turn-end");
+
+  // Stopping the adapter exits only once (for the replacement process).
+  await agy.adapter.stop();
+  await agy.next("exit");
+  expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(1);
+});
+
+test("resume keeps conversation.rewind while the transcript has not grown, and drops it once grown", async () => {
+  const gemini = join(root, "gemini-keep");
+  const dataDir = join(gemini, "ama", "keep");
+  const tPath = antigravityTranscriptPath(dataDir, SECOND);
+  await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
+    recursive: true,
+  });
+  await writeFile(tPath, '{"step_index":0}\n');
+  const bytes = Buffer.byteLength('{"step_index":0}\n');
+
+  const kept = await start(fixture("resume"), {
+    args: [fixture("resume"), "--gemini-dir", gemini],
+    from: {
+      conversation: {
+        ...conversation(SECOND, dataDir),
+        rewind: { prompt: "0", bytes },
+      },
+      fork: false,
+    },
+  });
+  expect(await kept.next("conversation")).toEqual({
+    type: "conversation",
+    conversation: {
+      ...conversation(SECOND, dataDir),
+      rewind: { prompt: "0", bytes },
+    },
+  });
+  await kept.adapter.stop();
+
+  // Once the transcript grows past bytes, resume drops rewind.
+  await writeFile(tPath, '{"step_index":0}\n{"step_index":0}\n');
+  const cleared = await start(fixture("resume"), {
+    args: [fixture("resume"), "--gemini-dir", gemini],
+    from: {
+      conversation: {
+        ...conversation(SECOND, dataDir),
+        rewind: { prompt: "0", bytes },
+      },
+      fork: false,
+    },
+  });
+  expect(await cleared.next("conversation")).toEqual({
+    type: "conversation",
+    conversation: conversation(SECOND, dataDir),
+  });
+  await cleared.adapter.stop();
 });

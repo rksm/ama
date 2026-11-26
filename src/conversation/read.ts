@@ -464,6 +464,66 @@ async function previousPlanner(
   return undefined;
 }
 
+/**
+ * Finds the `step_index` of the last Antigravity transcript line before byte
+ * `before`, for rewind detection when a read window starts after `file.base`.
+ */
+async function previousAntigravityStep(
+  file: Source,
+  before: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  let length = WINDOW_BYTES;
+  while (before > file.base) {
+    const start = Math.max(file.base, before - length);
+    const text = await runScript(
+      `${sourceScript(file)}\nbytes ${start} ${before - start} | LC_ALL=C grep -a -b -E '^\\{"step_index"[[:space:]]*:[[:space:]]*[0-9]+[,}]' | LC_ALL=C cut -b 1-128`,
+      ssh,
+      signal,
+    );
+    const rows = (text ?? "").trimEnd().split("\n");
+    for (const row of rows.toReversed()) {
+      const colon = row.indexOf(":");
+      if (colon < 0) continue;
+      const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(row.slice(colon + 1));
+      if (m) return Number(m[1]);
+    }
+    if (start === file.base) break;
+    length *= 2;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the byte offset of the latest Antigravity line before `before` whose
+ * `step_index` equals `stepIndex`, or undefined if none lies in `[file.base, before)`.
+ */
+async function findAntigravityStep(
+  file: Source,
+  stepIndex: number,
+  before: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  if (before <= file.base) return undefined;
+  const pattern = `^\\{"step_index"[[:space:]]*:[[:space:]]*${stepIndex}[,}]`;
+  const found = await runScript(
+    `${sourceScript(file)}\nbytes "$base" ${before - file.base} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-128`,
+    ssh,
+    signal,
+  );
+  for (const row of (found ?? "").trimEnd().split("\n").toReversed()) {
+    const colon = row.indexOf(":");
+    if (colon < 0) continue;
+    const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(row.slice(colon + 1));
+    if (m && Number(m[1]) === stepIndex) {
+      return file.base + Number(row.slice(0, colon));
+    }
+  }
+  return undefined;
+}
+
 /** Stateful only within a batch; parents outside it are looked up on the agent's machine. */
 export async function branchReader(
   file: Source,
@@ -473,6 +533,9 @@ export async function branchReader(
 ) {
   let previous: Awaited<ReturnType<typeof previousBranch>>;
   let checkedPrevious = false;
+  let prevStep: number | undefined;
+  let checkedPrevStep = false;
+  const stepOffsets = new Map<number, number>();
   const nodes = new Map<string, { at: number; node: BranchNode | null }>();
   const findParent = async (id: string, before: number) => {
     const known = nodes.get(id);
@@ -539,6 +602,44 @@ export async function branchReader(
     }
     const node = branchNode(file.format, parsed.line, parsed.entries);
     let after = file.parts.find((part) => part.start === at)?.after;
+    if (file.format === "antigravity") {
+      const stepIndex =
+        typeof (parsed.line as { step_index?: unknown } | undefined)
+          ?.step_index === "number"
+          ? (parsed.line as { step_index: number }).step_index
+          : undefined;
+      if (stepIndex !== undefined) {
+        if (prevStep === undefined && !checkedPrevStep) {
+          checkedPrevStep = true;
+          if (from > file.base) {
+            prevStep = await previousAntigravityStep(file, from, ssh, signal);
+          }
+        }
+        if (prevStep !== undefined && stepIndex <= prevStep) {
+          let origin = stepOffsets.get(stepIndex);
+          if (origin === undefined && from > file.base) {
+            origin = await findAntigravityStep(
+              file,
+              stepIndex,
+              at,
+              ssh,
+              signal,
+            );
+          }
+          if (origin === undefined) {
+            // Fall back to the earliest line in this batch at or after stepIndex.
+            for (const [s, off] of stepOffsets) {
+              if (s >= stepIndex && (origin === undefined || off < origin)) {
+                origin = off;
+              }
+            }
+          }
+          after = origin !== undefined ? origin - 1 : file.base - 1;
+        }
+        stepOffsets.set(stepIndex, at);
+        prevStep = stepIndex;
+      }
+    }
     if (node) {
       if (node.candidate && !previous && !checkedPrevious) {
         previous = await previousBranch(file, from, ssh, signal);
@@ -607,8 +708,10 @@ export async function branchReader(
       if (node.significant) previous = { node, at };
     }
     if (after === undefined) return parsed;
-    const time =
-      (parsed.line as { timestamp?: string } | undefined)?.timestamp ?? null;
+    const lineObj = parsed.line as
+      | { timestamp?: string; created_at?: string }
+      | undefined;
+    const time = lineObj?.timestamp ?? lineObj?.created_at ?? null;
     const items: Item[] = [{ kind: "rewind", after, time }, ...parsed.items];
     return {
       line: parsed.line,
@@ -996,6 +1099,7 @@ export function parseLines(text: string, format: string): Item[] {
     }
   });
   if (format === "pi") lines = activeBranch(lines);
+  if (format === "antigravity") lines = antigravityActiveBranch(lines);
   let previous: unknown;
   return lines.flatMap((line) => {
     try {
@@ -1008,6 +1112,27 @@ export function parseLines(text: string, format: string): Item[] {
       return []; // the parsers trust the field types, and this one was wrong
     }
   });
+}
+
+/**
+ * Keeps only the active branch of Antigravity transcript lines: when a line's
+ * `step_index` is not above the previous line's, it drops back to the latest
+ * earlier line with at least that index (docs/antigravity/E10.org).
+ */
+function antigravityActiveBranch(lines: unknown[]): unknown[] {
+  const out: { step: number; line: unknown }[] = [];
+  for (const line of lines) {
+    const step = (line as { step_index?: unknown } | null)?.step_index;
+    if (typeof step !== "number") continue;
+    const prev = out.at(-1)?.step;
+    if (prev !== undefined && step <= prev) {
+      let cut = out.length;
+      while (cut > 0 && (out[cut - 1]?.step ?? -1) >= step) cut--;
+      out.length = cut;
+    }
+    out.push({ step, line });
+  }
+  return out.map((x) => x.line);
 }
 
 /** The head's first prompt and a bounded tail, with offsets for the shared history walk. */

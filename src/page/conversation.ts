@@ -382,16 +382,24 @@ export function openConversation(
    */
   function settleLocal(): void {
     const kept = agentMessage?.agent?.record.runner.rewind;
-    const prompt = [...entries.values()].find(
-      (e) => e.kind === "prompt" && e.id === kept,
-    );
+    const all = [...entries.values()];
+    let prompt: Entry | undefined;
+    if (kept) {
+      // Pick the newest non-dropped matching prompt so repeated rewinds to the
+      // same step_index (Antigravity) attach to the active branch.
+      for (const e of all) {
+        if (e.kind === "prompt" && e.id === kept && !dropped(all, e.at)) {
+          if (!prompt || e.at > prompt.at) prompt = e;
+        }
+      }
+    }
     if (kept && prompt && !local) {
       local = {
-        rewind: localRewind([...entries.values()], prompt.at),
+        rewind: localRewind(all, prompt.at),
         picked: prompt.at,
       };
     }
-    if (local && dropped([...entries.values()], local.picked)) local = null;
+    if (local && dropped(all, local.picked)) local = null;
   }
   /** The loaded entries, with the page's own rewind. */
   const loaded = () =>
@@ -4340,9 +4348,9 @@ export function openConversation(
     // comes into the prompt box.
 
     /** The programs whose rewind the server drives, and the fake harness of the checks. */
-    const REWINDS = ["claude", "codex", "pi", "fake"];
+    const REWINDS = ["claude", "codex", "pi", "antigravity", "fake"];
 
-    /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
+    /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, Pi, and Antigravity. */
     function canRewind(): boolean {
       const program = agentMessage?.agent?.record.harness ?? "";
       return !readOnly && agentState() !== null && REWINDS.includes(program);
@@ -4357,7 +4365,7 @@ export function openConversation(
         return echo(
           readOnly || agentState() === null
             ? "Only a live agent rewinds"
-            : "Only Claude, Codex, and Pi agents rewind",
+            : "Only Claude, Codex, Pi, and Antigravity agents rewind",
         );
       const all = loaded();
       const prompt = all.find((e) => e.kind === "prompt" && e.at === at);

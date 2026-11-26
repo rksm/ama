@@ -6,6 +6,14 @@
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { splitLevel } from "../conversation/antigravity.ts";
+import {
+  antigravityDbPath,
+  antigravityTranscriptBytes,
+  checkAntigravityRewind,
+  cutAntigravityDb,
+  parseStepIndex,
+  resolveAntigravityDataDir,
+} from "../conversation/antigravity-store.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
@@ -16,7 +24,8 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
-import { isObject } from "./record.ts";
+import type { HarnessProcess } from "./held.ts";
+import { type Conversation, isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: a JSON-RPC line, read by the fields that the adapter needs
@@ -100,12 +109,6 @@ export async function startAntigravity(
     ...(dataDir ? ["--app-data-dir", dataDir] : []),
     ...options.args,
   ];
-  const child = options.spawn({
-    argv: fixed,
-    cwd: options.cwd,
-    env: options.env,
-    fixed,
-  });
   // The record names the agent's data folder, or the Gemini folder for a
   // conversation in agy's default one (transcriptPaths in read.ts).
   const configDir = dataDir ? join(geminiDir, dataDir) : geminiDir;
@@ -115,12 +118,12 @@ export async function startAntigravity(
   // but each logic knows a prompt's answer by its start.
   const tag = crypto.randomUUID().slice(0, 8);
   let count = 0;
-  const calls = new Map<
-    string,
-    { resolve: (result: Line) => void; reject: (err: Error) => void }
-  >();
-  let exited = false;
   let sessionId = from?.conversation.value ?? "";
+  /** The rewind that no prompt followed yet, kept in the record for pages and resumes. */
+  let rewound: { prompt: string; bytes: number } | null =
+    from && !from.fork ? (from.conversation.rewind ?? null) : null;
+  /** The desired model and effort, restored after a rewind restarts agy. */
+  let wanted: Settings = { model: options.model, effort: options.effort };
   /** While a turn runs: a prompt waits for its answer. */
   let running = attach?.working ?? false;
   /**
@@ -136,27 +139,118 @@ export async function startAntigravity(
   const elicitations = new Map<string, ElicitField[]>();
   /** The newest command list that the adapter reported, as JSON, to skip identical repeats. */
   let lastCommands = "";
+  /** The session's config options, as agy's newest answer names them. */
+  let configOptions: ConfigOption[] | undefined;
 
-  function write(line: Line): void {
-    if (exited) throw new Error("agy has ended");
-    child.write(JSON.stringify({ jsonrpc: "2.0", ...line }));
-  }
+  type AgyProcess = {
+    child: HarnessProcess;
+    calls: Map<
+      string,
+      { resolve: (result: Line) => void; reject: (err: Error) => void }
+    >;
+    exited: boolean;
+    ended: Promise<void>;
+    write(line: Line): void;
+    call(method: string, params: Line): Promise<Line>;
+    reply(id: unknown, result: Line): void;
+    stop(): Promise<void>;
+  };
 
-  /** Sends a request and waits for its result. */
-  function call(method: string, params: Line): Promise<Line> {
-    const id = `${tag}-${++count}`;
-    return new Promise((resolve, reject) => {
-      calls.set(id, { resolve, reject });
-      try {
-        write({ id, method, params });
-      } catch (err) {
-        calls.delete(id);
-        reject(err as Error);
+  /**
+   * The active process whose exit closes the agent. A rewind stops the old
+   * process while `owner` is null and starts a new one (docs/antigravity/E10.org).
+   */
+  let owner: AgyProcess | null = null;
+  /** The process whose session updates and requests this adapter currently reads. */
+  let active: AgyProcess | null = null;
+
+  const currentConversation = (): Conversation => ({
+    source: "ama:antigravity",
+    agent: "antigravity",
+    kind: "id",
+    value: sessionId,
+    configDir,
+    ...(rewound && { rewind: rewound }),
+  });
+
+  function spawnProcess(): AgyProcess {
+    const child = options.spawn({
+      argv: fixed,
+      cwd: options.cwd,
+      env: options.env,
+      fixed,
+    });
+    const calls = new Map<
+      string,
+      { resolve: (result: Line) => void; reject: (err: Error) => void }
+    >();
+    const proc: AgyProcess = {
+      child,
+      calls,
+      exited: false,
+      ended: Promise.resolve(),
+      write(line: Line): void {
+        if (proc.exited) throw new Error("agy has ended");
+        child.write(JSON.stringify({ jsonrpc: "2.0", ...line }));
+      },
+      call(method: string, params: Line): Promise<Line> {
+        const id = `${tag}-${++count}`;
+        return new Promise((resolve, reject) => {
+          calls.set(id, { resolve, reject });
+          try {
+            proc.write({ id, method, params });
+          } catch (err) {
+            calls.delete(id);
+            reject(err as Error);
+          }
+        });
+      },
+      reply(id: unknown, result: Line): void {
+        proc.write({ id, result });
+      },
+      async stop(): Promise<void> {
+        if (proc.exited) return;
+        const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+        if (running && proc === owner) await interrupt().catch(() => {});
+        // agy flushes the SQLite WAL at its close, and then ends with its stdin.
+        if (sessionId) {
+          await proc.call("session/close", { sessionId }).catch(() => {});
+        }
+        child.end();
+        await proc.ended;
+        clearTimeout(timer);
+      },
+    };
+    proc.ended = (async () => {
+      for await (const { text } of child.lines) {
+        // A line of another shape, as from a newer agy, must not end the
+        // runner: it takes what it knows and skips the rest.
+        try {
+          const line = JSON.parse(text);
+          if (line && typeof line === "object") onLine(proc, line);
+        } catch (err) {
+          log(
+            `agy: cannot read the line ${text.slice(0, 200)}: ${errorMessage(err)}`,
+          );
+        }
+      }
+      proc.exited = true;
+      for (const waiting of calls.values()) {
+        waiting.reject(new Error("agy has ended"));
+      }
+      calls.clear();
+    })();
+    void (async () => {
+      for await (const line of child.stderr) log(`agy: ${line}`);
+    })();
+    // The exit comes after the last event, and only for the current owner.
+    void proc.ended.then(async () => {
+      if (proc === owner) {
+        onEvent({ type: "exit", ...(await child.exited) });
       }
     });
+    return proc;
   }
-
-  const reply = (id: unknown, result: Line) => write({ id, result });
 
   function endTurn() {
     running = false;
@@ -239,10 +333,10 @@ export async function startAntigravity(
    * question's ID holds its field mapping so an attach can answer from the
    * record. Any unrecognized elicitation shape is declined with a note.
    */
-  function onElicitation(id: string, params: Line) {
+  function onElicitation(proc: AgyProcess, id: string, params: Line) {
     const parsed = parseElicitationQuestions(params);
     if (!parsed) {
-      reply(id, { action: "decline" });
+      proc.reply(id, { action: "decline" });
       onEvent({
         type: "note",
         text: "declined Antigravity's elicitation request: unsupported form schema",
@@ -355,8 +449,9 @@ export async function startAntigravity(
     };
   }
 
-  function onLine(line: Line) {
+  function onLine(proc: AgyProcess, line: Line) {
     if (typeof line.method === "string") {
+      if (proc !== active) return;
       if (line.id === undefined) {
         if (line.method === "session/update")
           onUpdate(line.params?.update ?? {});
@@ -366,10 +461,10 @@ export async function startAntigravity(
         return onPermission(String(line.id), line.params ?? {});
       }
       if (line.method === "elicitation/create") {
-        return onElicitation(String(line.id), line.params ?? {});
+        return onElicitation(proc, String(line.id), line.params ?? {});
       }
       // The client offers no files and no terminal, so nothing else should come.
-      write({
+      proc.write({
         id: line.id,
         error: { code: -32601, message: `the runner has no ${line.method}` },
       });
@@ -380,10 +475,13 @@ export async function startAntigravity(
       return;
     }
     const id = String(line.id ?? "");
-    if (id.startsWith(PROMPT)) return onPromptAnswer(line);
-    const waiting = calls.get(id);
+    if (id.startsWith(PROMPT)) {
+      if (proc === owner) onPromptAnswer(line);
+      return;
+    }
+    const waiting = proc.calls.get(id);
     if (!waiting) return;
-    calls.delete(id);
+    proc.calls.delete(id);
     if (line.error) {
       const err = new Error(`agy: ${line.error.message}`) as Error & {
         code?: number;
@@ -395,35 +493,9 @@ export async function startAntigravity(
     }
   }
 
-  const ended = (async () => {
-    for await (const { text } of child.lines) {
-      // A line of another shape, as from a newer agy, must not end the
-      // runner: it takes what it knows and skips the rest.
-      try {
-        const line = JSON.parse(text);
-        if (line && typeof line === "object") onLine(line);
-      } catch (err) {
-        log(
-          `agy: cannot read the line ${text.slice(0, 200)}: ${errorMessage(err)}`,
-        );
-      }
-    }
-    exited = true;
-    for (const waiting of calls.values()) {
-      waiting.reject(new Error("agy has ended"));
-    }
-    calls.clear();
-  })();
-  void (async () => {
-    for await (const line of child.stderr) log(`agy: ${line}`);
-  })();
-
-  /** The session's config options, as agy's newest answer names them. */
-  let configOptions: ConfigOption[] | undefined;
-
-  /** Sets the session's config option to the value. */
-  async function configure(configId: string, value: string) {
-    const result = await call("session/set_config_option", {
+  /** Sets the session's config option to the value on `proc`. */
+  async function configure(proc: AgyProcess, configId: string, value: string) {
+    const result = await proc.call("session/set_config_option", {
       sessionId,
       configId,
       value,
@@ -432,21 +504,74 @@ export async function startAntigravity(
   }
 
   /**
-   * Sets the record's settings. A resume in a new process comes back with
-   * the default model (E1), so each start sets them again. A model of
+   * Sets the record's settings on `proc`. A resume in a new process comes back
+   * with the default model (E1), so each start sets them again. A model of
    * another family may offer other efforts, so the effort goes after it.
    */
-  async function apply({ model, effort }: Settings) {
+  async function apply(proc: AgyProcess, { model, effort }: Settings) {
     if (model || effort) {
       const name = model ?? settingsOf().model;
       if (!name) throw new Error("agy takes an effort here only with a model");
       const picked = pickModel(name, effort ?? null, configOptions ?? []);
-      await configure("model", picked.model);
-      if (picked.level) await configure("thought_level", picked.level);
+      await configure(proc, "model", picked.model);
+      if (picked.level) await configure(proc, "thought_level", picked.level);
+    }
+    if (configOptions) {
+      const current = settingsOf();
+      wanted = { model: current.model, effort: current.effort };
     }
   }
 
+  /** Spawns a fresh `agy acp`, initializes ACP, opens or resumes the session, and applies settings. */
+  async function openProcess(mode: "new" | "resume"): Promise<AgyProcess> {
+    const proc = spawnProcess();
+    active = proc;
+    try {
+      await proc.call("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+          elicitation: { form: {} },
+        },
+        clientInfo: { name: "all-my-agents", version: "1" },
+      });
+      const where = { cwd: options.cwd, mcpServers: [] };
+      const opened =
+        mode === "resume"
+          ? await proc.call("session/resume", { sessionId, ...where })
+          : await proc.call("session/new", {
+              ...where,
+              // Antigravity keeps it with the session, also for a resume (E1).
+              _meta: {
+                antigravity: {
+                  systemPrompt: { append: appended(options.dir) },
+                },
+              },
+            });
+      sessionId = String(opened.sessionId ?? sessionId);
+      configOptions = opened.configOptions;
+      await apply(proc, wanted);
+      return proc;
+    } catch (err) {
+      proc.child.kill("SIGTERM");
+      await proc.ended;
+      const { code, signal } = await proc.child.exited;
+      // ACP's error for a missing sign-in.
+      const signIn =
+        (err as { code?: number }).code === -32000
+          ? " Sign in once with agy in a terminal on this machine."
+          : "";
+      throw new Error(
+        `agy did not start (exit code ${code}, signal ${signal}): ${errorMessage(err)}.${signIn}`,
+      );
+    }
+  }
+
+  let live: AgyProcess;
   if (attach) {
+    live = spawnProcess();
+    owner = active = live;
     // A resume would cancel the turn that runs (E1), so the requests come
     // from the record, and the answer of a prompt that runs ends the turn.
     // lessismore: a prompt's answer that the earlier logic took but never
@@ -463,59 +588,20 @@ export async function startAntigravity(
     }
     // No state event: agy cannot say how it is, and the record holds it.
   } else {
-    try {
-      await call("initialize", {
-        protocolVersion: 1,
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-          elicitation: { form: {} },
-        },
-        clientInfo: { name: "all-my-agents", version: "1" },
-      });
-      const where = { cwd: options.cwd, mcpServers: [] };
-      const opened = from
-        ? await call("session/resume", { sessionId, ...where })
-        : await call("session/new", {
-            ...where,
-            // Antigravity keeps it with the session, also for a resume (E1).
-            _meta: {
-              antigravity: { systemPrompt: { append: appended(options.dir) } },
-            },
-          });
-      sessionId = String(opened.sessionId ?? sessionId);
-      configOptions = opened.configOptions;
-      onEvent({
-        type: "conversation",
-        conversation: {
-          source: "ama:antigravity",
-          agent: "antigravity",
-          kind: "id",
-          value: sessionId,
-          configDir,
-        },
-      });
-      await apply(options);
-      onEvent({ type: "settings", settings: settingsOf() });
-      onEvent({ type: "activity", activity: "idle" });
-    } catch (err) {
-      child.kill("SIGTERM");
-      await ended;
-      const { code, signal } = await child.exited;
-      // ACP's error for a missing sign-in.
-      const signIn =
-        (err as { code?: number }).code === -32000
-          ? " Sign in once with agy in a terminal on this machine."
-          : "";
-      throw new Error(
-        `agy did not start (exit code ${code}, signal ${signal}): ${errorMessage(err)}.${signIn}`,
-      );
+    live = await openProcess(from ? "resume" : "new");
+    owner = live;
+    // A rewind before the next prompt survives close/resume since SQLite is
+    // already cut, until the transcript grows past its recorded byte size.
+    if (rewound && sessionId) {
+      const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
+      if (antigravityTranscriptBytes(dataRoot, sessionId) > rewound.bytes) {
+        rewound = null;
+      }
     }
+    onEvent({ type: "conversation", conversation: currentConversation() });
+    onEvent({ type: "settings", settings: settingsOf() });
+    onEvent({ type: "activity", activity: "idle" });
   }
-  // The exit comes after the last event.
-  void ended.then(async () =>
-    onEvent({ type: "exit", ...(await child.exited) }),
-  );
 
   async function prompt({ text, images }: Prompt): Promise<void> {
     const blocks: Line[] = [{ type: "text", text }];
@@ -527,9 +613,13 @@ export async function startAntigravity(
         data: Buffer.from(await file.arrayBuffer()).toString("base64"),
       });
     }
+    if (rewound) {
+      rewound = null;
+      onEvent({ type: "conversation", conversation: currentConversation() });
+    }
     // The answer comes at the turn's end, so the call does not wait for it.
     latest = `${PROMPT}${tag}-${++count}`;
-    write({
+    live.write({
       id: latest,
       method: "session/prompt",
       params: { sessionId, prompt: blocks },
@@ -541,17 +631,60 @@ export async function startAntigravity(
   }
 
   async function interrupt(): Promise<void> {
-    write({ method: "session/cancel", params: { sessionId } });
+    live.write({ method: "session/cancel", params: { sessionId } });
     // ACP asks the client to answer each waiting permission and elicitation so.
     for (const id of [...permissions.keys()]) {
-      reply(id, { outcome: { outcome: "cancelled" } });
+      live.reply(id, { outcome: { outcome: "cancelled" } });
       dropPermission(id);
     }
     for (const id of [...elicitations.keys()]) {
-      reply(id, { action: "cancel" });
+      live.reply(id, { action: "cancel" });
       dropElicitation(id);
     }
   }
+
+  /**
+   * Rewinds the conversation to just before prompt `promptId` (its step index):
+   * stops agy so SQLite flushes its WAL and drops in-memory state, deletes steps
+   * and metadata from `promptId` on in place, and resumes in a new `agy acp`
+   * process (docs/antigravity/E10.org).
+   */
+  async function doRewind(promptId: string, files: boolean): Promise<void> {
+    if (files) {
+      throw new Error("Antigravity cannot restore files on a rewind");
+    }
+    if (!sessionId) {
+      throw new Error("Antigravity has no conversation to rewind yet");
+    }
+    const stepIndex = parseStepIndex(promptId);
+    const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
+    const dbPath = antigravityDbPath(dataRoot, sessionId);
+    checkAntigravityRewind(dbPath, stepIndex);
+
+    const old = live;
+    owner = null;
+    await old.stop();
+    try {
+      cutAntigravityDb(dbPath, stepIndex);
+      const next = await openProcess("resume");
+      live = owner = next;
+      rewound = {
+        prompt: promptId,
+        bytes: antigravityTranscriptBytes(dataRoot, sessionId),
+      };
+      onEvent({ type: "conversation", conversation: currentConversation() });
+      onEvent({ type: "settings", settings: settingsOf() });
+    } catch (err) {
+      const recovered = await openProcess("resume").catch(() => null);
+      if (recovered) {
+        live = owner = recovered;
+      } else {
+        onEvent({ type: "exit", code: 1, signal: null });
+      }
+      throw new Error(`Antigravity refused the rewind: ${errorMessage(err)}`);
+    }
+  }
+  let rewinding: Promise<void> = Promise.resolve();
 
   return {
     prompt,
@@ -564,7 +697,7 @@ export async function startAntigravity(
         permissions.delete(harnessId);
         const pick = answers === "chat" ? undefined : answers[0]?.picks[0];
         const optionId = pick === undefined ? undefined : optionIds[pick];
-        reply(harnessId, {
+        live.reply(harnessId, {
           outcome: optionId
             ? { outcome: "selected", optionId }
             : { outcome: "cancelled" },
@@ -575,10 +708,10 @@ export async function startAntigravity(
       if (fields) {
         elicitations.delete(harnessId);
         if (answers === "chat") {
-          reply(harnessId, { action: "cancel" });
+          live.reply(harnessId, { action: "cancel" });
           return;
         }
-        reply(harnessId, {
+        live.reply(harnessId, {
           action: "accept",
           content: elicitContent(fields, answers),
         });
@@ -590,24 +723,21 @@ export async function startAntigravity(
           "Antigravity has no permission modes: agy runs with --dangerously-skip-permissions",
         );
       }
-      await apply(settings);
+      await apply(live, settings);
       // After an attach, the logic knows the options only from a setting.
       if (configOptions) onEvent({ type: "settings", settings: settingsOf() });
     },
-    rewind: async () => {
-      throw new Error("Antigravity cannot rewind yet");
+    rewind: (promptId, files) => {
+      rewinding = doRewind(promptId, files);
+      return rewinding;
     },
     side: async () => {
       throw new Error("Antigravity has no side questions yet");
     },
     stop: async () => {
-      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-      if (running) await interrupt().catch(() => {});
-      // agy saves the session at its close, and then ends with its stdin.
-      await call("session/close", { sessionId }).catch(() => {});
-      child.end();
-      await ended;
-      clearTimeout(timer);
+      // A stop during a rewind waits for the new process so it stops that too.
+      await rewinding.catch(() => {});
+      await live.stop();
     },
   };
 }
