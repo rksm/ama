@@ -13,11 +13,11 @@ import type { AgentRecord, AgentRequest } from "./record.ts";
  * of a turn joined by a blank line, and the turns by a line "---". A turn
  * starts with a prompt that the agent did not take in during a running turn.
  * Progress notes, such as Claude's text before a tool call, show only for a
- * turn without a final reply, such as one that still runs, and then its
- * newest error line, such as a model call that failed after its retries. A
- * turn without any reply also shows the record's notes since its prompt,
- * such as the error of a model call that Antigravity writes into no
- * transcript.
+ * turn without a final reply, such as one that still runs. A turn that
+ * ended in an error, such as a model call that failed after its retries,
+ * shows the error last. A turn without any reply also shows the record's
+ * notes since its prompt, such as the error of a model call that
+ * Antigravity writes into no transcript.
  * Null while the agent has no transcript that the readers know.
  * lessismore: reads the transcript's last 8 MB, as the summaries do, so a
  * turn that started before them shows only the replies within them, as in
@@ -46,13 +46,15 @@ export async function newestReplies(
       replies.push({ final: [], notes: [], error: null });
       promptAt = Date.parse(item.time ?? "");
     }
-    if (item.kind === "reply") {
-      replies.at(-1)?.[item.final ? "final" : "notes"].push(item.text);
-    }
     // The parsers' dividers of a failed model call, such as Claude's "API
-    // error" and Antigravity's "Error". A retry repeats it, so the newest one
+    // error" and Antigravity's "Error". A reply after it answers it, as
+    // after a retry that worked, so only an error that nothing followed
     // counts.
     const turn = replies.at(-1);
+    if (item.kind === "reply" && turn) {
+      turn[item.final ? "final" : "notes"].push(item.text);
+      turn.error = null;
+    }
     if (item.kind === "divider" && /error/i.test(item.label) && turn) {
       turn.error = `${item.label}: ${item.text}`.trim();
     }
@@ -65,9 +67,10 @@ export async function newestReplies(
       if (note.at >= promptAt) newest.notes.push(`Note: ${note.text}`);
     }
   }
-  // A turn without a final reply ends with its error, after its notes.
+  // A turn that ended in an error shows it last.
   for (const turn of replies) {
-    if (turn.final.length === 0 && turn.error) turn.notes.push(turn.error);
+    if (turn.error)
+      turn[turn.final.length > 0 ? "final" : "notes"].push(turn.error);
   }
   if (quiet(replies[0])) replies.shift();
   return replies
