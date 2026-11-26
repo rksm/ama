@@ -214,7 +214,18 @@ function prefixHelp(
   next: readonly { key: string; label: string }[],
 ): string | Node {
   const prefix = `${keys.join(" ")}-`;
-  if (!next.length) return prefix;
+  return next.length ? keyList(prefix, next) : prefix;
+}
+
+/**
+ * A line of text and the keys that can follow it, for the echo area: one
+ * key per line in columns, in the order of prefixHelp. Avy lists its
+ * actions so (avy-ui.ts).
+ */
+export function keyList(
+  head: string,
+  next: readonly { key: string; label: string }[],
+): Node {
   const rank = (sequence: string) => {
     const key = sequence.split(" ")[0] ?? "";
     if (/^[a-z]$/i.test(key)) return 0;
@@ -229,7 +240,7 @@ function prefixHelp(
     );
   const box = document.createElement("div");
   box.className = "prefix-help";
-  box.innerHTML = `<div>${esc(prefix)}</div><ul>${lines.join("")}</ul>`;
+  box.innerHTML = `<div>${esc(head)}</div><ul>${lines.join("")}</ul>`;
   return box;
 }
 

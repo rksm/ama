@@ -369,3 +369,37 @@ test("C-' in a search labels the search's matches, and C-u C-SPC goes back to wh
   await press("C-u C-SPC");
   expect(await box()).toEqual({ focus: true, at: "hello|" });
 });
+
+test("the echo area lists the action keys while the labels show, less the label keys, unless avy.action-help is off", async () => {
+  await open();
+  await press("C-'");
+  await type("li");
+  await press("RET");
+  const help = (await text("#echo")) ?? "";
+  expect(help).toStartWith("A label's keys jump there. Before them:");
+  for (const line of ["w Copy it", "T Move it to the cursor", "m Select it"])
+    expect(help).toContain(line);
+  await press("C-g");
+  // A label key is no action key.
+  await Bun.write(join(session.dir, "config.yaml"), "avy:\n  keys: jkw\n");
+  const saved = (name: string) =>
+    `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").avy?.${name}`;
+  await until(`${saved("keys")} === "jkw"`);
+  await press("C-'");
+  await type("li");
+  await press("RET");
+  expect(await text("#echo")).not.toContain("Copy it");
+  expect(await text("#echo")).toContain("m Select it");
+  await press("C-g");
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    "avy:\n  keys: jkl\n  action-help: false\n",
+  );
+  await until(`${saved("actionHelp")} === false`);
+  await press("C-'");
+  await type("li");
+  await press("RET");
+  expect((await marks()).labels).toEqual(["j", "k"]);
+  expect(await text("#echo")).toBe("");
+  await press("C-g");
+});

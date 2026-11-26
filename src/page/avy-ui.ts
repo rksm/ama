@@ -10,7 +10,13 @@
 
 import { type AvySettings, labels, matchesIn, symbolAt } from "./avy.ts";
 import { copyLines } from "./copilot.ts";
-import { type CursorText, echo, type Region, saveKill } from "./keyboard.ts";
+import {
+  type CursorText,
+  echo,
+  keyList,
+  type Region,
+  saveKill,
+} from "./keyboard.ts";
 import { typedChar } from "./keys.ts";
 import { savedAvy } from "./start.ts";
 import { timerMs } from "./timers.ts";
@@ -27,16 +33,16 @@ export type AvyCommand = "timer" | "above" | "below";
  * match (symbolAt). The keys of avy.keys come first, as in avy.el.
  */
 const ACTIONS = {
-  x: "kill-stay",
-  X: "kill-move",
-  m: "mark",
-  w: "copy",
-  y: "yank",
-  Y: "yank-line",
-  z: "zap-to-char",
-  T: "teleport",
+  x: { name: "kill-stay", label: "Kill the symbol at the match" },
+  X: { name: "kill-move", label: "Kill it and go there" },
+  m: { name: "mark", label: "Select it" },
+  w: { name: "copy", label: "Copy it" },
+  y: { name: "yank", label: "Put it in at the cursor" },
+  Y: { name: "yank-line", label: "Put its line in at the cursor" },
+  z: { name: "zap-to-char", label: "Kill from the cursor up to the match" },
+  T: { name: "teleport", label: "Move it to the cursor" },
 } as const;
-type Action = (typeof ACTIONS)[keyof typeof ACTIONS];
+type Action = (typeof ACTIONS)[keyof typeof ACTIONS]["name"];
 
 /** A match: where it starts in its text. */
 interface Match {
@@ -230,7 +236,14 @@ function choose(state: Avy): void {
   }
   const all = labels(matches.length, state.settings.keys);
   state.labelled = matches.map((m, i) => ({ ...m, label: all[i] ?? "" }));
-  echo("");
+  // With avy.action-help, the echo area lists the action keys, less those
+  // that are label keys.
+  const actions = Object.entries(ACTIONS)
+    .filter(([key]) => !state.settings.keys.includes(key))
+    .map(([key, { label }]) => ({ key, label }));
+  if (state.settings.actionHelp)
+    echo(keyList("A label's keys jump there. Before them:", actions), true);
+  else echo("");
   draw(state);
 }
 
@@ -310,7 +323,7 @@ export function avyKey(name: string, quits: boolean): boolean {
     c.label.startsWith(state.path + char),
   );
   const [only] = left;
-  const action = ACTIONS[char as keyof typeof ACTIONS];
+  const action = ACTIONS[char as keyof typeof ACTIONS]?.name;
   if (!only && action) {
     state.action = action;
     echo(action, true);

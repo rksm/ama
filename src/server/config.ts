@@ -441,6 +441,9 @@ function parseAvy(value: unknown, problems: string[]): AvySettings {
     } else if (key === "background") {
       if (typeof v === "boolean") avy.background = v;
       else problems.push("avy.background must be true or false");
+    } else if (key === "action-help") {
+      if (typeof v === "boolean") avy.actionHelp = v;
+      else problems.push("avy.action-help must be true or false");
     } else {
       problems.push(`unknown key "avy.${key}"`);
     }

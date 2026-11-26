@@ -1699,16 +1699,16 @@ a.work:focus-visible {
 /* Avy's marks (avy-ui.ts), in a layer over the windows: the matches while
    Robert types, then a label at each match, and with avy.background a
    veil that dims the window's text behind them. */
-#avy {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  pointer-events: none;
-}
+/* The layer itself has no place, so that its marks stack with the echo
+   area: the labels over it, since its list of the action keys would hide a
+   label, and the veil under it, so the list stays clear. */
 #avy > * {
   position: fixed;
+  z-index: 12;
+  pointer-events: none;
 }
 #avy .veil {
+  z-index: 10;
   background: color-mix(in srgb, var(--bg) 60%, transparent);
 }
 #avy .match {

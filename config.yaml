@@ -173,11 +173,13 @@ windmove-prompts: true
 # in the prompt box. keys are the keys of the labels, each a character, as
 # Emacs's avy-keys. timeout is how long avy-goto-char-timer waits for another
 # character, in seconds, as avy-timeout-seconds. background dims the text
-# behind the labels: true or false, as avy-background.
+# behind the labels: true or false, as avy-background. action-help lists the
+# keys of the actions in the echo area while the labels show: true or false.
 avy:
   keys: asdfghjkl
   timeout: 0.5
   background: false
+  action-help: true
 
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.

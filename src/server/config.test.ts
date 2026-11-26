@@ -127,12 +127,15 @@ test("the avy section sets the label keys, the pause, and the background, each o
     keys: "asdfghjkl",
     timeout: 0.5,
     background: false,
+    actionHelp: true,
   });
   expect(parseConfig("avy: {keys: astgneio, timeout: 0.4}\n").avy).toEqual({
     keys: "astgneio",
     timeout: 0.4,
     background: false,
+    actionHelp: true,
   });
+  expect(parseConfig("avy: {action-help: false}\n").avy.actionHelp).toBe(false);
   expect(parseConfig("avy: {background: true}\n").avy.background).toBe(true);
   for (const [text, problem] of [
     ["avy: {keys: a}", "avy.keys must be two or more different characters"],
@@ -140,6 +143,7 @@ test("the avy section sets the label keys, the pause, and the background, each o
     ["avy: {keys: 'a b'}", "avy.keys must be two or more different characters"],
     ["avy: {timeout: 0}", "avy.timeout must be a number of seconds up to 10"],
     ["avy: {background: 1}", "avy.background must be true or false"],
+    ["avy: {action-help: 1}", "avy.action-help must be true or false"],
     ["avy: {style: pre}", 'unknown key "avy.style"'],
     ["avy: fast", "avy must hold keys"],
   ] as const)

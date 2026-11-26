@@ -12,13 +12,16 @@ export interface AvySettings {
   timeout: number;
   /** Whether the text behind the labels dims. */
   background: boolean;
+  /** Whether the echo area lists the action keys while the labels show. */
+  actionHelp: boolean;
 }
 
-/** avy.el's own defaults. */
+/** avy.el's own defaults, and the help on. */
 export const DEFAULT_AVY: AvySettings = {
   keys: "asdfghjkl",
   timeout: 0.5,
   background: false,
+  actionHelp: true,
 };
 
 /** avy.el's avy-subdiv: `n` candidates over `b` keys, in parts that differ by at most one level. */
