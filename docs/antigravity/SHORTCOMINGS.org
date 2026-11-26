@@ -68,7 +68,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 * 7. No presence lock for ACP sessions
 
 - *What agy 1.5.17 does:* Terminal ~agy~ holds per-conversation lock files in =<data folder>/presence/=, but ~agy acp~ holds none. When a second ~agy~ process starts on the same data folder while an ACP turn is running, it logs ="Resuming 1 conversation(s) interrupted by server restart"=, cancels the running step, posts a server-restart notice, and runs the first conversation concurrently alongside the first process (duplicating step indexes and commands). Even ~agy models~ logs that resume at startup.
-- *What it means for ama:* Every Antigravity agent must run with its own data folder (~--app-data-dir ama/<agent ID>~), which costs 1.5–4.5 MB per agent and keeps conversations out of agy's default =antigravity-cli= folder (compounding shortcoming 8).
+- *What it means for ama:* Every Antigravity agent must run with its own data folder (~--app-data-dir ama/<agent ID>~), which costs 1.5–4.5 MB per agent and keeps conversations out of agy's default =antigravity-cli= folder (compounding shortcoming 8). ~ama agent forget~ now deletes that per-agent folder (and its conversation) when a closed agent is forgotten, while leaving legacy =~/.gemini= records untouched.
 - *Evidence:* =docs/antigravity/E4.org= (=E4/transcript-A-taken-over.jsonl=, =E4/wire-own-folder.jsonl=).
 - *How to check again:*
   - Watch ~agy changelog~ for ACP presence locks or concurrent ~agy acp~ sessions on one data folder.
@@ -77,7 +77,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 * 8. Top-level ~agy~ takes no data folder or Gemini folder
 
 - *What agy 1.5.17 does:* ~--app-data-dir~ and ~--gemini-dir~ exist only on ~agy acp~, not on top-level ~agy~. Top-level ~agy~ also ignores ~ANTIGRAVITY_APP_DATA_DIR~: running ~ANTIGRAVITY_APP_DATA_DIR=ama/x agy --conversation <ID>~ looks only in the default =antigravity-cli= folder and fails with ='conversation "<ID>" not found'=.
-- *What it means for ama:* Because each agent lives in =<Gemini folder>/ama/<agent ID>= (shortcoming 7), a terminal cannot resume an ama Antigravity agent. Closed agents in their own data folders have no resume command (=src/server/closed.ts=), and terminal hand-off (and ~agy models~ reading a non-default Gemini folder) is unavailable.
+- *What it means for ama:* Because each agent lives in =<Gemini folder>/ama/<agent ID>= (shortcoming 7), a terminal cannot resume an ama Antigravity agent. Closed agents in their own data folders have no resume command (=src/server/closed.ts=), and terminal hand-off out of ama (and ~agy models~ reading a non-default Gemini folder) is unavailable. Moving *into* ama works via the palette's "Resume a session by its ID", which reads =conversations/<ID>.db= read-only in =antigravity-cli= or =ama/<agent ID>= (=docs/antigravity/E13.org=) and continues a copy in the new agent's own data folder.
 - *Evidence:* =docs/antigravity/E4.org=, ~agy --help~ vs ~agy acp --help~.
 - *How to check again:*
   - Run ~agy --help~ and look for ~--app-data-dir~ and ~--gemini-dir~ (or an environment variable in ~agy changelog~).
