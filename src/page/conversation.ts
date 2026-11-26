@@ -3606,7 +3606,7 @@ export function openConversation(
     // Where the page cannot edit, the field is read-only, to copy from.
 
     /** The programs whose conversations the server edits, and the fake harness of the checks. */
-    const EDITS = ["claude", "codex", "pi", "fake"];
+    const EDITS = ["claude", "codex", "pi", "antigravity", "fake"];
 
     /**
      * The open block editor: the entry that it edits, its element, its text
@@ -3637,7 +3637,7 @@ export function openConversation(
       if (gone || agentState() === null)
         return "Only a live agent's conversation can change";
       if (!EDITS.includes(program))
-        return "Only Claude, Codex, and Pi conversations can change";
+        return "Only Claude, Codex, Pi, and Antigravity conversations can change";
       if (dropped(loaded(), at)) return "A rewind dropped this entry";
       const earlier = earlierStint(at);
       if (earlier)

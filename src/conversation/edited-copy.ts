@@ -42,7 +42,7 @@ import {
 } from "./read.ts";
 
 /** The formats whose conversations the dashboard edits. */
-export const EDITS = ["claude", "codex", "pi"];
+export const EDITS = ["claude", "codex", "pi", "antigravity"];
 
 /** Why an edit cannot happen, in words for the page. */
 export class EditRefused extends Error {}
@@ -114,6 +114,11 @@ export async function writeEditedCopy(
 ): Promise<string> {
   const session = agent.conversation;
   const format = session?.agent ?? "";
+  if (format === "antigravity") {
+    throw new EditRefused(
+      "Antigravity edits run on the agent's machine via ama agent edit-copy",
+    );
+  }
   const file = await source(agent, ssh);
   if (!session || !EDITS.includes(format) || !file)
     throw new EditRefused("The dashboard reads no transcript of this agent");

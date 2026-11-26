@@ -909,3 +909,112 @@ test("resume-after-boot tries the agents that a reboot closed, once per boot unl
   expect(next.stderr).toContain("did not resume");
   expect(await readdir(paths.boots)).toEqual(["a-later-boot"]);
 });
+
+test("edit-copy edits an Antigravity conversation on the agent's machine and reports refusals as JSON", async () => {
+  const { Database } = await import("bun:sqlite");
+  const dataDir = join(root, "agy-edit-cmd");
+  const sid = "77777777-7777-7777-7777-777777777777";
+  await mkdir(join(dataDir, "conversations"), { recursive: true });
+  await mkdir(join(dataDir, "brain", sid, ".system_generated", "logs"), {
+    recursive: true,
+  });
+  const line0 = `${JSON.stringify({
+    step_index: 0,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    status: "DONE",
+    content: "<USER_REQUEST>\nHello world\n</USER_REQUEST>",
+  })}\n`;
+  await writeFile(
+    join(
+      dataDir,
+      "brain",
+      sid,
+      ".system_generated",
+      "logs",
+      "transcript_full.jsonl",
+    ),
+    line0,
+  );
+  const db = new Database(join(dataDir, "conversations", `${sid}.db`));
+  db.run(
+    "CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id))",
+  );
+  db.run(
+    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx))",
+  );
+  db.run(
+    "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
+  );
+  db.run("INSERT INTO trajectory_meta VALUES ('t1', ?, 4, 17)", [sid]);
+  // f6 = sid
+  const sidBytes = new TextEncoder().encode(sid);
+  db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+    new Uint8Array([0x32, sidBytes.length, ...sidBytes]),
+  ]);
+  // USER_INPUT step payload: f1=14, f19={ f2="Hello world", f3={ f1="Hello world" } }
+  const txt = new TextEncoder().encode("Hello world");
+  const item = new Uint8Array([0x0a, txt.length, ...txt]);
+  const inner = new Uint8Array([
+    0x12,
+    txt.length,
+    ...txt,
+    0x1a,
+    item.length,
+    ...item,
+  ]);
+  const payload = new Uint8Array([
+    0x08,
+    14,
+    0x9a,
+    0x01,
+    inner.length,
+    ...inner,
+  ]);
+  db.run("INSERT INTO steps VALUES (0, 14, 3, ?)", [payload]);
+  db.close();
+
+  const ok = await ama(
+    ["agent", "edit-copy"],
+    JSON.stringify({
+      configDir: dataDir,
+      session: sid,
+      at: 0,
+      n: 0,
+      text: "Updated prompt",
+    }),
+  );
+  expect(ok.code).toBe(0);
+  const parsed = JSON.parse(ok.stdout) as { ok: boolean; session: string };
+  expect(parsed.ok).toBe(true);
+  expect(parsed.session).not.toBe(sid);
+  expect(
+    await readFile(
+      join(
+        dataDir,
+        "brain",
+        parsed.session,
+        ".system_generated",
+        "logs",
+        "transcript_full.jsonl",
+      ),
+      "utf8",
+    ),
+  ).toContain("Updated prompt");
+
+  const refused = await ama(
+    ["agent", "edit-copy"],
+    JSON.stringify({
+      configDir: dataDir,
+      session: sid,
+      at: 0,
+      n: 5,
+      text: "No such entry",
+    }),
+  );
+  expect(refused.code).toBe(0);
+  expect(JSON.parse(refused.stdout)).toMatchObject({
+    ok: false,
+    refused: true,
+  });
+});

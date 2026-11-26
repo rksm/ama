@@ -57,6 +57,8 @@ function setup(
   lines: Map<number, Entry[]> = new Map(),
   /** The conversations that the resume list finds. */
   sessions: Session[] = [],
+  /** Custom reply for `machine.run(args, stdin)` when needed by a test. */
+  runAnswer?: (args: string[], stdin: unknown) => string | undefined,
 ) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", snapshot(fields));
@@ -89,6 +91,8 @@ function setup(
       }
       if (args[1] !== "save") {
         runs.push({ args, stdin: bytes });
+        const custom = runAnswer?.(args, bytes);
+        if (custom !== undefined) return custom;
         // A resume and a restart print the record of the first state.
         return JSON.stringify(record({ ...fields, seq: 9 }));
       }
@@ -953,6 +957,82 @@ test("an edit writes its copy and switches the agent onto it", async () => {
   });
   expect(old?.status).toBe(409);
   expect(calls).toHaveLength(1);
+});
+
+test("an Antigravity edit runs edit-copy on the agent's machine, switches to the copy, and surfaces refusals as 409", async () => {
+  const id = "55555555-5555-5555-5555-555555555555";
+  const copyId = "66666666-6666-6666-6666-666666666666";
+  const agyConv: Conversation = {
+    source: "ama:antigravity",
+    agent: "antigravity",
+    kind: "id",
+    value: id,
+    configDir: join(configDir, "ama/agy-edit"),
+  };
+  let nextReply = JSON.stringify({ ok: true, session: copyId });
+  const { calls, runs, route } = setup(
+    { harness: "antigravity", conversation: agyConv },
+    { ok: true },
+    new Map(),
+    [],
+    (args) => (args[1] === "edit-copy" ? nextReply : undefined),
+  );
+  const res = await route("edit", {
+    session: id,
+    at: 42,
+    n: 1,
+    text: "Edited reply.",
+  });
+  expect(res?.status).toBe(200);
+  expect(await res?.json()).toEqual({ session: copyId });
+  expect(runs[0]?.args).toEqual(["agent", "edit-copy"]);
+  expect(JSON.parse(String(runs[0]?.stdin))).toEqual({
+    configDir: agyConv.configDir,
+    session: id,
+    at: 42,
+    n: 1,
+    text: "Edited reply.",
+  });
+  expect(calls[0]?.request).toMatchObject({
+    type: "switch",
+    conversation: id,
+    to: { ...agyConv, value: copyId },
+  });
+
+  // A refusal from edit-copy becomes 409 without switching.
+  nextReply = JSON.stringify({
+    ok: false,
+    refused: true,
+    error: "Antigravity keeps a signed thought on this reply",
+  });
+  const refused = await route("edit", {
+    session: id,
+    at: 42,
+    n: 1,
+    text: "Edited again.",
+  });
+  expect(refused?.status).toBe(409);
+  expect(await refused?.json()).toEqual({
+    error: "Antigravity keeps a signed thought on this reply",
+  });
+  expect(calls).toHaveLength(1);
+
+  // An edit while a rewind is pending is refused before running edit-copy.
+  const pending = setup(
+    {
+      harness: "antigravity",
+      conversation: { ...agyConv, rewind: { prompt: "2", bytes: 100 } },
+    },
+    { ok: true },
+  );
+  const blocked = await pending.route("edit", {
+    session: id,
+    at: 0,
+    n: 0,
+    text: "Blocked.",
+  });
+  expect(blocked?.status).toBe(409);
+  expect(pending.runs).toHaveLength(0);
 });
 
 // The harness switch

@@ -22,6 +22,8 @@ import {
   parseArgs,
   stripVTControlCharacters,
 } from "node:util";
+import { writeAntigravityEditedCopy } from "../conversation/antigravity-store.ts";
+import { EditRefused } from "../conversation/edited-copy.ts";
 import type { Answer } from "../conversation/question.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
@@ -303,6 +305,52 @@ const AGENT_COMMANDS: Record<string, Command> = {
       await startUnit(session, id, params.cwd, env);
     }
     return printStarted(await firstState(session, id, 0, env));
+  },
+
+  async "edit-copy"(args) {
+    const flags = parse(args, {});
+    noPositionals(flags.positionals);
+    let data: unknown;
+    try {
+      data = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError("edit-copy needs JSON on stdin");
+    }
+    if (
+      !isObject(data) ||
+      typeof data.configDir !== "string" ||
+      typeof data.session !== "string" ||
+      typeof data.at !== "number" ||
+      !Number.isSafeInteger(data.at) ||
+      data.at < 0 ||
+      typeof data.n !== "number" ||
+      !Number.isSafeInteger(data.n) ||
+      data.n < 0 ||
+      typeof data.text !== "string"
+    ) {
+      throw new UsageError(
+        "edit-copy needs configDir, session, at, n, and text",
+      );
+    }
+    try {
+      const session = writeAntigravityEditedCopy({
+        configDir: data.configDir,
+        sessionId: data.session,
+        at: data.at,
+        n: data.n,
+        text: data.text,
+      });
+      console.log(JSON.stringify({ ok: true, session }));
+    } catch (err) {
+      if (err instanceof EditRefused) {
+        console.log(
+          JSON.stringify({ ok: false, refused: true, error: err.message }),
+        );
+        return 0;
+      }
+      throw err;
+    }
+    return 0;
   },
 
   async call(args, env) {

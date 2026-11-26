@@ -16,6 +16,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { antigravityItems } from "./antigravity.ts";
+import { EditRefused } from "./edited-copy.ts";
 
 /** SQLite step_type values observed in agy 1.5.17 (docs/antigravity/E10.org). */
 export const STEP_USER_INPUT = 14;
@@ -559,4 +561,483 @@ export function removeAntigravityConversation(
     recursive: true,
     force: true,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Edited copy (prompt and reply edits in SQLite protobuf + copied transcript)
+
+type PbField = {
+  field: number;
+  wire: number;
+  raw: Uint8Array;
+  payload?: Uint8Array;
+};
+
+/** Splits a protobuf message into its top-level fields, throwing on invalid wire data. */
+function parsePbFields(buf: Uint8Array): PbField[] {
+  const fields: PbField[] = [];
+  let pos = 0;
+  while (pos < buf.length) {
+    const start = pos;
+    const [tag, p1] = readVarint(buf, pos);
+    pos = p1;
+    const field = Math.floor(tag / 8);
+    const wire = tag & 7;
+    if (wire === 0) {
+      [, pos] = readVarintBig(buf, pos);
+      fields.push({ field, wire, raw: buf.subarray(start, pos) });
+    } else if (wire === 1) {
+      if (pos + 8 > buf.length) throw new Error("truncated 64-bit field");
+      pos += 8;
+      fields.push({ field, wire, raw: buf.subarray(start, pos) });
+    } else if (wire === 5) {
+      if (pos + 4 > buf.length) throw new Error("truncated 32-bit field");
+      pos += 4;
+      fields.push({ field, wire, raw: buf.subarray(start, pos) });
+    } else if (wire === 2) {
+      const [len, p2] = readVarint(buf, pos);
+      pos = p2;
+      if (pos + len > buf.length) throw new Error("truncated bytes field");
+      const payload = buf.subarray(pos, pos + len);
+      pos += len;
+      fields.push({ field, wire, raw: buf.subarray(start, pos), payload });
+    } else {
+      throw new Error(`unsupported protobuf wire type ${wire}`);
+    }
+  }
+  return fields;
+}
+
+function encodePbBytes(field: number, bytes: Uint8Array): Uint8Array {
+  return concatBytes([
+    writeVarint(field * 8 + 2),
+    writeVarint(bytes.length),
+    bytes,
+  ]);
+}
+
+function encodePbString(field: number, text: string): Uint8Array {
+  return encodePbBytes(field, UTF8_ENCODER.encode(text));
+}
+
+function hasNonEmpty(fields: PbField[], num: number): boolean {
+  return fields.some(
+    (f) => f.field === num && f.wire === 2 && (f.payload?.length ?? 0) > 0,
+  );
+}
+
+/**
+ * Replaces the prompt or reply text inside an Antigravity step's protobuf
+ * payload, checking agy 1.5.17's field layout and refusing replies that carry
+ * signatures or structured steps (docs/antigravity/E10.org).
+ */
+export function editAntigravityStepPayload(
+  stepType: number,
+  payload: Uint8Array,
+  kind: "prompt" | "reply",
+  oldText: string,
+  newText: string,
+): Uint8Array {
+  const expected = kind === "prompt" ? STEP_USER_INPUT : STEP_PLANNER_RESPONSE;
+  if (stepType !== expected) {
+    throw new EditRefused(
+      `Antigravity's store holds step_type ${stepType} instead of ${expected}`,
+    );
+  }
+  let outer: PbField[];
+  try {
+    outer = parsePbFields(payload);
+  } catch {
+    throw new EditRefused(
+      "Cannot read Antigravity's step payload (format differs from agy 1.5.17)",
+    );
+  }
+  const innerFieldNum = kind === "prompt" ? 19 : 20;
+  const innerMatches = outer.filter(
+    (f) => f.field === innerFieldNum && f.wire === 2 && f.payload,
+  );
+  if (innerMatches.length !== 1 || !innerMatches[0]?.payload) {
+    throw new EditRefused(
+      "Antigravity's step payload does not match agy 1.5.17's layout",
+    );
+  }
+  let inner: PbField[];
+  try {
+    inner = parsePbFields(innerMatches[0].payload);
+  } catch {
+    throw new EditRefused(
+      "Cannot read Antigravity's step message (format differs from agy 1.5.17)",
+    );
+  }
+
+  const wanted = oldText.trim();
+  let updatedInner: Uint8Array;
+  if (kind === "prompt") {
+    updatedInner = editUserInput(inner, wanted, newText);
+  } else {
+    updatedInner = editPlannerResponse(inner, wanted, newText);
+  }
+
+  return concatBytes(
+    outer.map((f) =>
+      f.field === innerFieldNum && f.wire === 2
+        ? encodePbBytes(innerFieldNum, updatedInner)
+        : f.raw,
+    ),
+  );
+}
+
+/** Rewrites CortexStepUserInput: f2 (user_response), f3[].f1 (TextOrScopeItem), and f1 (query) if present. */
+function editUserInput(
+  fields: PbField[],
+  wanted: string,
+  newText: string,
+): Uint8Array {
+  let matchedResponse = 0;
+  let matchedItems = 0;
+  const out: Uint8Array[] = [];
+  for (const f of fields) {
+    if (f.field === 2 && f.wire === 2 && f.payload) {
+      if (UTF8_DECODER.decode(f.payload).trim() !== wanted) {
+        throw new EditRefused(
+          "The transcript keeps this prompt in another form, so the dashboard cannot change it",
+        );
+      }
+      matchedResponse++;
+      out.push(encodePbString(2, newText));
+      continue;
+    }
+    if (f.field === 1 && f.wire === 2 && f.payload && f.payload.length > 0) {
+      if (UTF8_DECODER.decode(f.payload).trim() !== wanted) {
+        throw new EditRefused(
+          "The transcript keeps this prompt in another form, so the dashboard cannot change it",
+        );
+      }
+      out.push(encodePbString(1, newText));
+      continue;
+    }
+    if (f.field === 3 && f.wire === 2 && f.payload) {
+      let itemFields: PbField[];
+      try {
+        itemFields = parsePbFields(f.payload);
+      } catch {
+        out.push(f.raw);
+        continue;
+      }
+      let itemMatched = false;
+      const rewrittenItem = itemFields.map((sub) => {
+        if (
+          sub.field === 1 &&
+          sub.wire === 2 &&
+          sub.payload &&
+          UTF8_DECODER.decode(sub.payload).trim() === wanted
+        ) {
+          itemMatched = true;
+          return encodePbString(1, newText);
+        }
+        return sub.raw;
+      });
+      if (itemMatched) {
+        matchedItems++;
+        out.push(encodePbBytes(3, concatBytes(rewrittenItem)));
+        continue;
+      }
+    }
+    out.push(f.raw);
+  }
+  if (matchedResponse !== 1 || matchedItems !== 1) {
+    throw new EditRefused(
+      "The transcript keeps this prompt in another form, so the dashboard cannot change it",
+    );
+  }
+  return concatBytes(out);
+}
+
+/**
+ * Rewrites CortexStepPlannerResponse: f1 (response) and f8 (modified_response),
+ * refusing replies that carry signatures (f4, f14, or tool_calls f7.f6/f7) or
+ * structured steps (f21).
+ */
+function editPlannerResponse(
+  fields: PbField[],
+  wanted: string,
+  newText: string,
+): Uint8Array {
+  if (hasNonEmpty(fields, 4)) {
+    throw new EditRefused(
+      "Antigravity keeps a signature on this reply, so the dashboard cannot edit it",
+    );
+  }
+  if (hasNonEmpty(fields, 14)) {
+    throw new EditRefused(
+      "Antigravity keeps a signed thought on this reply, so the dashboard cannot edit it",
+    );
+  }
+  if (fields.some((f) => f.field === 21)) {
+    throw new EditRefused(
+      "Antigravity keeps structured steps on this reply, so the dashboard cannot edit it",
+    );
+  }
+  for (const f of fields) {
+    if (f.field !== 7 || f.wire !== 2 || !f.payload) continue;
+    let callFields: PbField[];
+    try {
+      callFields = parsePbFields(f.payload);
+    } catch {
+      throw new EditRefused(
+        "Cannot read Antigravity's tool call payload (format differs from agy 1.5.17)",
+      );
+    }
+    if (hasNonEmpty(callFields, 6) || hasNonEmpty(callFields, 7)) {
+      throw new EditRefused(
+        "Antigravity keeps a signature on this reply's tool call, so the dashboard cannot edit it",
+      );
+    }
+  }
+
+  let matchedResponse = 0;
+  const out: Uint8Array[] = [];
+  for (const f of fields) {
+    if (f.field === 1 && f.wire === 2 && f.payload) {
+      if (UTF8_DECODER.decode(f.payload).trim() !== wanted) {
+        throw new EditRefused(
+          "The transcript keeps this reply in another form, so the dashboard cannot change it",
+        );
+      }
+      matchedResponse++;
+      out.push(encodePbString(1, newText));
+      continue;
+    }
+    if (f.field === 8 && f.wire === 2 && f.payload) {
+      if (UTF8_DECODER.decode(f.payload).trim() !== wanted) {
+        throw new EditRefused(
+          "The transcript keeps this reply in another form, so the dashboard cannot change it",
+        );
+      }
+      out.push(encodePbString(8, newText));
+      continue;
+    }
+    out.push(f.raw);
+  }
+  if (matchedResponse !== 1) {
+    throw new EditRefused(
+      "The transcript keeps this reply in another form, so the dashboard cannot change it",
+    );
+  }
+  return concatBytes(out);
+}
+
+/** Rewrites one Antigravity transcript JSON line with the edited prompt or reply text. */
+function replaceAntigravityTranscriptLine(
+  step: Record<string, unknown>,
+  kind: "prompt" | "reply",
+  oldText: string,
+  newText: string,
+): string {
+  const content = typeof step.content === "string" ? step.content : "";
+  if (kind === "prompt") {
+    if (step.type !== "USER_INPUT") {
+      throw new EditRefused(
+        "The transcript keeps this prompt in another form, so the dashboard cannot change it",
+      );
+    }
+    const open = content.indexOf("<USER_REQUEST>");
+    const close = content.lastIndexOf("</USER_REQUEST>");
+    let updated: string;
+    if (open >= 0 && close >= open) {
+      const innerStart = open + "<USER_REQUEST>".length;
+      const inner = content
+        .slice(innerStart, close)
+        .replace(/^\n/, "")
+        .replace(/\n$/, "");
+      if (inner.trim() !== oldText.trim()) {
+        throw new EditRefused(
+          "The transcript keeps this prompt in another form, so the dashboard cannot change it",
+        );
+      }
+      updated = `${content.slice(0, innerStart)}\n${newText}\n${content.slice(close)}`;
+    } else if (content.trim() === oldText.trim()) {
+      updated = newText;
+    } else {
+      throw new EditRefused(
+        "The transcript keeps this prompt in another form, so the dashboard cannot change it",
+      );
+    }
+    return JSON.stringify({ ...step, content: updated });
+  }
+
+  if (step.type !== "PLANNER_RESPONSE" || content.trim() !== oldText.trim()) {
+    throw new EditRefused(
+      "The transcript keeps this reply in another form, so the dashboard cannot change it",
+    );
+  }
+  return JSON.stringify({ ...step, content: newText });
+}
+
+const EDIT_SCHEMA: Record<string, readonly string[]> = {
+  steps: ["idx", "step_type", "step_payload"],
+};
+
+/**
+ * Creates a new Antigravity conversation copy in the same data folder under a
+ * new UUID with the prompt or reply at transcript byte offset `at`, entry `n`,
+ * replaced by `text` in both the copied SQLite protobuf and the copied
+ * transcript. Never modifies the source conversation. Throws `EditRefused` on
+ * any unsupported or invalid target.
+ */
+export function writeAntigravityEditedCopy(options: {
+  configDir: string;
+  sessionId: string;
+  at: number;
+  n: number;
+  text: string;
+}): string {
+  const { configDir, sessionId, at, n, text } = options;
+  assertSessionId(sessionId);
+  if (
+    !Number.isSafeInteger(at) ||
+    at < 0 ||
+    !Number.isSafeInteger(n) ||
+    n < 0
+  ) {
+    throw new EditRefused("The transcript holds no prompt or reply there");
+  }
+  if (!text.trim()) {
+    throw new EditRefused("The edited text cannot be empty");
+  }
+  const srcDataDir = resolveAntigravityDataDir(configDir, sessionId);
+  const srcTranscript = antigravityTranscriptPath(srcDataDir, sessionId);
+  if (!existsSync(srcTranscript)) {
+    throw new EditRefused("The dashboard reads no transcript of this agent");
+  }
+  const raw = readFileSync(srcTranscript);
+  const lastNl = raw.lastIndexOf(0x0a);
+  if (lastNl < 0) {
+    throw new EditRefused("The dashboard reads no transcript of this agent");
+  }
+  const prefix = raw.subarray(0, lastNl + 1);
+  if (at >= prefix.length || (at > 0 && prefix[at - 1] !== 0x0a)) {
+    throw new EditRefused("The transcript holds no prompt or reply there");
+  }
+  const lineEnd = prefix.indexOf(0x0a, at);
+  if (lineEnd < 0) {
+    throw new EditRefused("The transcript holds no prompt or reply there");
+  }
+
+  let step: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(prefix.subarray(at, lineEnd).toString("utf8"));
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error("not an object");
+    }
+    step = parsed as Record<string, unknown>;
+  } catch {
+    throw new EditRefused("The transcript holds no prompt or reply there");
+  }
+  if (typeof step.step_index !== "number") {
+    throw new EditRefused("The transcript holds no prompt or reply there");
+  }
+  const stepIndex = step.step_index;
+
+  // Walk the active branch across the whole transcript so edits to rewound
+  // entries or entries hidden behind a compaction are refused.
+  const active: { at: number; step: number; type: unknown }[] = [];
+  let cursor = 0;
+  while (cursor < prefix.length) {
+    const nl = prefix.indexOf(0x0a, cursor);
+    if (nl < 0) break;
+    try {
+      const obj = JSON.parse(prefix.subarray(cursor, nl).toString("utf8")) as {
+        step_index?: unknown;
+        type?: unknown;
+      };
+      if (typeof obj?.step_index === "number") {
+        const prev = active.at(-1)?.step;
+        if (prev !== undefined && obj.step_index <= prev) {
+          let cut = active.length;
+          while (cut > 0 && (active[cut - 1]?.step ?? -1) >= obj.step_index) {
+            cut--;
+          }
+          active.length = cut;
+        }
+        active.push({ at: cursor, step: obj.step_index, type: obj.type });
+      }
+    } catch {
+      // Skip malformed lines.
+    }
+    cursor = nl + 1;
+  }
+  if (!active.some((a) => a.at === at)) {
+    throw new EditRefused(
+      "A rewind dropped this entry, so the copy does not hold it",
+    );
+  }
+  if (active.some((a) => a.at > at && a.type === "CHECKPOINT")) {
+    throw new EditRefused(
+      "A compaction after this entry hides it from the model",
+    );
+  }
+
+  const entries = antigravityItems(step, undefined).filter(
+    (i) => i.kind !== "usage",
+  );
+  const entry = entries[n];
+  if (entry?.kind !== "prompt" && entry?.kind !== "reply") {
+    throw new EditRefused("The transcript holds no prompt or reply there");
+  }
+  if (!entry.text.trim()) {
+    throw new EditRefused("This entry holds no text");
+  }
+
+  const editedLine = replaceAntigravityTranscriptLine(
+    step,
+    entry.kind,
+    entry.text,
+    text,
+  );
+  const editedLineBytes = Buffer.from(editedLine, "utf8");
+  const dstId = crypto.randomUUID();
+
+  copyAntigravityConversation({
+    srcConfigDir: configDir,
+    srcId: sessionId,
+    dstDataDir: srcDataDir,
+    dstId,
+    transformTranscript: (buf) => {
+      // Splice the edited line into the exact byte range of the target line.
+      if (buf.length < lineEnd + 1) {
+        throw new EditRefused("The transcript changed while editing");
+      }
+      return Buffer.concat([
+        buf.subarray(0, at),
+        editedLineBytes,
+        buf.subarray(lineEnd),
+      ]);
+    },
+    mutateDb: (db) => {
+      assertSchema(db, EDIT_SCHEMA);
+      const row = db
+        .query("SELECT step_type, step_payload FROM steps WHERE idx = ?")
+        .get(stepIndex) as {
+        step_type: number;
+        step_payload: Uint8Array | null;
+      } | null;
+      if (!row?.step_payload) {
+        throw new EditRefused(`Antigravity's store holds no step ${stepIndex}`);
+      }
+      const nextPayload = editAntigravityStepPayload(
+        row.step_type,
+        row.step_payload,
+        entry.kind,
+        entry.text,
+        text,
+      );
+      db.run("UPDATE steps SET step_payload = ? WHERE idx = ?", [
+        nextPayload,
+        stepIndex,
+      ]);
+    },
+  });
+
+  return dstId;
 }
