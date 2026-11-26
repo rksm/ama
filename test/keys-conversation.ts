@@ -3462,12 +3462,29 @@ test("with config.yaml's conversation.scroll-to-bottom-on-send false, a send kee
     await nextFrames();
     await send("kept");
     expect(await top()).toBe(0);
-    // At the bottom, the send follows the bottom on.
+    // At the bottom, the send follows the bottom on, also after a key move
+    // there, which stops the following.
     await press("ESC");
     await press("M->");
     await waitFor(atBottom, "the bottom again");
-    await send("followed");
+    await press("p");
+    await press("n");
+    await nextFrames();
     expect(await atBottom()).toBe(true);
+    await send("followed");
+    // The reply comes below, and the page follows it.
+    appendFileSync(transcript, reply("The reply to followed."));
+    await waitFor(
+      async () =>
+        (await text("#entries"))?.includes("The reply to followed.") ?? false,
+      "the reply",
+      5_000,
+    );
+    await nextFrames();
+    expect(await atBottom()).toBe(true);
+    expect(
+      await js<boolean>(`document.getElementById("new-below").hidden`),
+    ).toBe(true);
   } finally {
     await Bun.write(file, saved);
     await cdp("Emulation.setEmulatedMedia", { features: [] });

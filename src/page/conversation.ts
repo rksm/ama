@@ -2955,8 +2955,9 @@ export function openConversation(
         // the bottom again, and glides there at once instead of jumping, also
         // for a prompt that waits in the queue. Its mark glides into view too.
         // With conversation.scroll-to-bottom-on-send false, a view that
-        // Robert scrolled up stays where it is.
-        if (!savedScrollToBottomOnSend() && !pinned) return;
+        // Robert scrolled up stays where it is. A key move stops the
+        // following also at the bottom, so the view's place counts too.
+        if (!savedScrollToBottomOnSend() && !pinned && !atBottom()) return;
         glide = true;
         followBottom(true);
       },
