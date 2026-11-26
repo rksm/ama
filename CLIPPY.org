@@ -18,7 +18,7 @@ To track progress:
 
 * Where it stands
 
-Planned on 2026-11-25 by the meta agent ~ama-noble-lynx-as39n~. The mockups are in =/tmp/clippy-mockups/index.html=. Robert approved the mockups and the plan the same day, picked the pill and ~C-c c~, and asked for steps 1 to 3 first. Steps 1 to 3 are live since 2026-11-25, as f4872bc on ~live~, not merged into ~main~. Step 4 is next.
+Planned on 2026-11-25 by the meta agent ~ama-noble-lynx-as39n~. The mockups are in =/tmp/clippy-mockups/index.html=. Robert approved the mockups and the plan the same day, picked the pill and ~C-c c~, and asked for steps 1 to 3 first. Steps 1 to 3 are live since 2026-11-25, as f4872bc on ~live~, not merged into ~main~. Step 4 is next. The group watch of step 7 came ahead of it on 2026-11-25, on Robert's word, in a pull request of its own.
 
 * Goal
 
@@ -67,6 +67,8 @@ Meta agents change the app's code. Clippy changes nothing in the code: it reads 
 | Acting on the view | A small set of UI commands through ~ama ui~, run by the tab: its view, a new layout, and a page command by name. No evaluated code. |
 | Acting on agents | The CLI that exists (~ama agents~, ~ama closed~, ~ama label~, ~ama refresh~, ~ama agent~), and ~ama api~ for each HTTP route that has no command. |
 | Watches | Clippy watches with its harness's own background tools, such as Claude Code's Monitor, over ~ama agents --format json~ or ~gh~. The app adds no watch of its own. |
+| Group watch | 2026-11-25, Robert: Robert names several agents to watch. Clippy tells him at once when one of them needs him, and gives one summary with the agents' links when the whole group finished. A single agent's success does not interrupt him. A watch lasts only while Clippy's session runs. |
+| ~ama watch~ | 2026-11-25: the monitor runs ~ama watch~, a CLI command over ~GET /api/agents~ that tells the agents' states apart and prints one line per change. The server still adds no watch: the command ends with the monitor, and it keeps only what it told, for the monitor's next start. |
 | PR list | 2026-11-25: Robert's "PR list" is the skill ~my-prs~ in =~/Documents/workspace/.agents/skills/my-prs/=, which the closed agent ~6ea9f109~ used. Clippy should find such things itself, from the closed agents and their conversations, or else ask. |
 | Asking first | Clippy asks Robert in a question before it closes, stops, restarts, rewinds, or prompts another agent, and before it forgets a closed one. It reads freely. |
 | +Minimized look+ | +Open: a pill in the bottom right corner, or a tab on the right edge (mockup C).+ |
@@ -164,6 +166,24 @@ Since 2026-11-25, every agent, Clippy too, links an agent that it names as =[nam
 - where to start agents for Robert: with ~--standalone~ and the workspace that fits, so they show as his own agents, and plain workers for Clippy's own help
 - the rules: ask before closing, stopping, restarting, rewinding, prompting another agent, or forgetting a closed one. Never run ~ama live~. Never touch the app's code, config, or state files.
 
+** The group watch
+
+Robert asks Clippy to watch some agents, such as "tell me when these reviewers are done". Clippy runs ~ama watch MACHINE:ID... 2>&1~ as a background monitor of its harness, with Claude Code's Monitor. The command polls ~GET /api/agents~ every 2 s (=src/group-watch.ts=). It prints one line per event, and each line wakes Clippy:
+
+- ~Needs you:~ a request waits for Robert's answer. An idle agent needs him too when the dashboard shows it as Needs you: by hand, or by a summary that is not outdated, as when its reply asks which option to take. The line names the question or the summary's next step.
+- ~Finished:~ the agent is idle, with no prompt in the queue and nothing in the background, at a second look, as for ~ama agent wait~. While the "auto" switch is on, it also waits for the summary of its turn, for at most 3 minutes, since that summary may say Needs you.
+- ~Closed:~ the machine is online and no longer lists the agent, which the watch saw before.
+- ~Unreachable:~ the agent's machine is offline or cannot read the agent's record, or the dashboard hides the agent as a sub-agent. Then the dashboard's last state of the agent may be wrong, so the agent has neither finished nor closed.
+- ~Done:~ every agent finished or closed. The command prints this one line with the agents' links and exits. Clippy then gives Robert one summary.
+
+The runner's facts come first: a request, a turn that runs, a queued prompt, and the record's background tasks. The AI's status counts only for an idle agent with none of these.
+
+Each agent keeps what the watch told about it, apart from what the watch sees now, and a line prints only when the two differ. A need prints once: a request by its ID, a summary's status by the record's count of turns and requests (~seq~), which a restart of the server keeps, and a status set by hand once until a summary clears it. An end prints once per turn, by the same count, also for a turn that no poll saw. A machine that connects, as after a restart of the server, changes nothing. So an outage of the server or of a machine tells no state twice.
+
+A name that fits no agent, or names a sub-agent that the dashboard hides, fails with exit code 2, as soon as the agent's machine is online. A failed poll changes no state: when the view or a lookup of an agent that left it fails, every agent keeps its state, also at the first poll, and after 30 s without an answer the command says so once.
+
+Claude Code's Monitor ends after 30 minutes at most, and Clippy starts the watch again. So the command keeps what it told in a file of the runtime folder, by Clippy's session and ID and by the group, and the next start of the same group goes on from it. The new start looks at each agent afresh: an end still needs its second look and its summary. The file goes when the group ends. lessismore: a watch that Clippy stopped before ~Done:~ leaves its file, so a later watch of the same group tells no need again that the stopped one told. The skill has Clippy list what still waits for Robert at such a start. Revisit when Robert misses a need that way.
+
 ** The three examples
 
 - "What agents are currently working on hyper PRs?" :: ~ama agents --label hyper --format json~ gives each agent's work, status, and links, and the summaries name the PRs.
@@ -191,9 +211,15 @@ Found on 2026-11-25 while rendering the mockups, with a test dashboard on fake a
 - The fake harness ends a background task with a turn of its own, "as Claude does" (=src/runner/fake-harness.ts=). So a Claude Clippy wakes up for a background task's end.
 - Robert's PR report is the skill =~/Documents/workspace/.agents/skills/my-prs/SKILL.md=. The closed agent ~6ea9f109-ba08-43db-a257-3e50efa8ce17~ ran it last, in =~/Documents/workspace=. ~ama closed --search~ finds that agent by its ID, and its summary names the report.
 
+Found on 2026-11-25 in the one live check of the group watch, with Claude Code 2.1.331 as a runner's Clippy, the model ~claude-sonnet-5-5~, a scratch config folder, and a test dashboard of fake agents (=docs/clippy/monitor-check.org=):
+
+- Each line that a Monitor's command prints starts a turn of the runner's idle Claude, as a ~<task-notification>~ with the line in its ~<event>~. Lines within 200 ms come as one notification, and the command's end comes with its last lines.
+- The line came about 1 s after the change: the fake agent asked at 21:59:29, and Clippy's turn started at 21:59:30.
+- The runner's Claude offers Monitor as a deferred tool, which it loads with ToolSearch first. Monitor has no option ~persistent~ there, and its ~timeout_ms~ stops at 30 minutes. So a longer watch needs a new start of the monitor.
+- While the monitor runs, Clippy's record lists it under ~background~, as "ama watch of local:slow".
+
 ** Not checked yet
 
-- Whether each event of Claude Code's Monitor starts a turn of a runner's Claude while it is idle, as a background task's end does.
 - Whether Codex or Pi can watch in the background at all. Without that, a Codex or Pi Clippy watches only during a turn.
 
 * Steps
@@ -258,13 +284,13 @@ How the work runs:
 - [ ] =markdown.ts= links the addresses of the app's pages, and a click shows the page in a window of the layout.
 - [ ] Unit tests in =markdown.test.ts=, and a browser check of the click.
 
-** TODO 7: Clippy at work [0/3]
+** DOING 7: Clippy at work [1/3]
 - Needs: 4, 5, 6, and Robert's word for a live check
-- Who:
-- Result:
+- Who: clippy-group-watch-j8w2, 2026-11-25, the group watch only
+- Result: The group watch came first, on Robert's word, in its own PR: ~ama watch~ ([[*The group watch]]), the skill's watch recipe, and its live check with Claude Code's Monitor, which woke the idle Clippy for each event ([[*Facts]]). The three examples, ~ama ui~, and ~ama api~ remain.
 - [ ] The skill's full text, with the commands, the routes, the rules, and the watch recipe.
-- [ ] A live check in a scratch folder with copied configs: the three examples on a test dashboard with fake agents, and Claude Code's Monitor waking a runner's Claude ([[*Not checked yet]]).
-- [ ] =HARNESS-FEATURE-MATRIX.md=: a row for Clippy's watches.
+- [ ] A live check in a scratch folder with copied configs: the three examples on a test dashboard with fake agents, and Claude Code's Monitor waking a runner's Claude. The Monitor's part passed on 2026-11-25 ([[*Facts]]).
+- [X] =HARNESS-FEATURE-MATRIX.md=: a row for Clippy's watches.
 
 ** TODO 8: Into BRIEF.org [0/2]
 - Needs: 7

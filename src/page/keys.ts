@@ -146,6 +146,7 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
  */
 export type SharedCommand =
   | "help"
+  | typeof SUB_AGENTS.name
   | Commands<[typeof EVERYWHERE]>
   | WindowCommand
   | "prefix-argument"
@@ -638,6 +639,17 @@ export const PERMISSION_MODE = {
 } as const;
 
 /**
+ * The server's "Show sub-agents" switch, for every page of the dashboard. The
+ * overview, the conversation page, and the Recently closed page bind it, and
+ * keyboard.ts runs it.
+ */
+export const SUB_AGENTS = {
+  name: "sub-agents",
+  label: "Toggle Show sub-agents",
+  keys: ["t a"],
+} as const;
+
+/**
  * Opens the Recently closed page. The overview and the conversation page
  * bind it, without default keys: config.yaml's keys section can give it some.
  */
@@ -1104,11 +1116,7 @@ export const OVERVIEW = [
         keys: ["t s"],
       },
       { name: "unread-only", label: "Toggle Unread only", keys: ["t r"] },
-      {
-        name: "sub-agents",
-        label: "Toggle Show sub-agents",
-        keys: ["t a"],
-      },
+      SUB_AGENTS,
       { name: "compact", label: "Toggle Compact rows", keys: ["t c"] },
       { name: "filter-label", label: "Filter by label", keys: ["t l"] },
       { name: "group-by", label: "Group by", keys: ["t g"] },
@@ -1247,6 +1255,18 @@ export const CONVERSATION = [
           "Open the block's text read-only, with config.yaml's conversation.block-viewer",
         keys: ["C-g"],
       },
+      {
+        name: "quote-into-prompt",
+        label:
+          "Quote the selected text, or else the block, into this agent's prompt; with C-u, into another agent's",
+        keys: [">"],
+      },
+      {
+        name: "quote-into-other-prompt",
+        label:
+          "Quote the selected text, or else the block, into another open agent's prompt",
+        keys: [],
+      },
     ],
   },
   {
@@ -1266,6 +1286,7 @@ export const CONVERSATION = [
         label: "Show thinking on or off",
         keys: ["t T"],
       },
+      SUB_AGENTS,
     ],
   },
   {
@@ -1478,6 +1499,7 @@ export const CLOSED = [
       { name: "reload", label: "Load the list again", keys: ["g"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
+      SUB_AGENTS,
       HELP,
       PREFIX_ARGUMENT,
     ],

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { quoteText } from "../page/quote.ts";
 import {
   isImage,
   numberAttachments,
@@ -30,6 +31,29 @@ test("a text splits at its placeholders of both kinds, and starts and ends with 
   expect(placeholderNumbers("[Image #3] then [File #1] [Image #3]")).toEqual([
     3, 1, 3,
   ]);
+});
+
+test("a quote's placeholders stay text, and the draft's own still name its attachments", () => {
+  const quote = quoteText({
+    source: "a",
+    link: "ama:a",
+    what: "prompt",
+    text: "Look at [Image #1] and [File #2]",
+  });
+  // The draft's own images after the quote, also one in a fence of its own.
+  const draft = `${quote}Like this: [Image #1]\n\n\`\`\`\n[Image #2]\n\`\`\`\n`;
+  expect(placeholderNumbers(draft)).toEqual([1, 2]);
+  const other = "data:image/png;base64,AAAA";
+  expect(
+    placeAttachments(
+      draft,
+      new Map([
+        [1, { n: 1, url: PNG }],
+        [2, { n: 2, url: other }],
+      ]),
+    ),
+  ).toEqual({ text: draft, images: [PNG, other], files: [] });
+  expect(splitPlaceholders(quote)).toEqual([quote]);
 });
 
 test("an attachment is an image by its data URL's type", () => {

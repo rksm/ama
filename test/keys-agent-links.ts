@@ -144,20 +144,32 @@ test("a click on an agent link shows the agent's conversation in the same window
   ).toBe(1);
 });
 
-test("a closed agent's link shows its page on the Recently closed page, and a hidden sub-agent's says that it hides", async () => {
+test("a closed agent's link shows its page on the Recently closed page, and a hidden sub-agent's says that it hides until t a", async () => {
   await openTalker();
   await js(`${link("the one that finished")}.click()`);
   await until(`location.pathname === ${JSON.stringify(closedPage)}`);
   await openTalker();
   await js(`${link("the worker")}.click()`);
   await until(`location.pathname === "/agents/local/worker"`);
-  await waitFor(
-    async () =>
-      (await text(".buffer"))?.includes(
-        'The dashboard hides this agent while "Show sub-agents" is off',
-      ) ?? false,
-    "the note of a hidden agent",
-  );
+  const hides = async (yes: boolean) =>
+    waitFor(
+      async () =>
+        (await text(".buffer"))?.includes(
+          'The dashboard hides this agent while "Show sub-agents" is off',
+        ) === yes,
+      yes ? "the note of a hidden agent" : "the page without the note",
+    );
+  await hides(true);
+  // t a turns the switch on from the conversation page too, and back off.
+  await press("t a");
+  await hides(false);
+  expect(await text("#echo")).toBe("Sub-agents shown");
+  // The page that came back puts the focus in its prompt box.
+  await until(`document.activeElement?.classList.contains("overtype-input")`);
+  await js(`document.activeElement.blur()`);
+  await press("t a");
+  await hides(true);
+  expect(await text("#echo")).toBe("Sub-agents hidden");
 });
 
 test("a link to no agent stays where it is and says why", async () => {

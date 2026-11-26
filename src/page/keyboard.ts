@@ -62,6 +62,7 @@ import {
   savedLinksOnDesktop,
   savedWindmovePrompts,
 } from "./start.ts";
+import { store } from "./store.ts";
 
 /**
  * What a command returns when it does not apply now, such as
@@ -342,13 +343,15 @@ export function openLinks(
   const agentEntries = (link: Link) => {
     const name = agentName(link.url);
     if (name === null || !openAgent) return [];
+    // A link to a block opens there, and names and copies its agent alone.
+    const agent = name.split("#")[0] ?? name;
     return [
       {
         // A link whose text is the agent's ID names it once.
-        label: [link.url, name].includes(link.label)
-          ? name
-          : `${link.label}: ${name}`,
-        text: name,
+        label: [link.url, name, agent].includes(link.label)
+          ? agent
+          : `${link.label}: ${agent}`,
+        text: agent,
         open: () => openAgent(name),
         browse: () =>
           void agentAddress(name).then(
@@ -502,6 +505,23 @@ async function openOnServer(
     echo(opened);
   } catch (err) {
     echo(`Opening ${what} failed: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+/** Turns the server's "Show sub-agents" switch, which every page of the dashboard follows. */
+async function toggleSubAgents(): Promise<void> {
+  const on = !store.settings.showSubAgents;
+  try {
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ showSubAgents: on }),
+    });
+    const reply = await res.json().catch(() => undefined);
+    if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+    echo(on ? "Sub-agents shown" : "Sub-agents hidden");
+  } catch (err) {
+    echo(`Could not change the setting: ${errorMessage(err)}`);
   }
 }
 
@@ -2252,6 +2272,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
       "Opened config.yaml in the editor",
     ),
   "edit-snippet": () => void editSnippets(),
+  "sub-agents": () => void toggleSubAgents(),
   ...(Object.fromEntries(
     WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
   ) as Record<WindowCommand, () => void>),

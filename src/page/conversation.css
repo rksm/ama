@@ -157,9 +157,11 @@
     display: none;
   }
   /* The summary's time, or its progress, is a button that refreshes it. It
-     stands where an entry's head does. */
+     stands where an entry's head does, as wide, and wraps as one does. */
   .header-line .gutter {
     justify-self: start;
+    max-width: 13ch;
+    text-align: start;
     margin-left: max(
       0px,
       calc(var(--gutter) - var(--gutter-start) - var(--head-gap) - 13ch)
@@ -167,7 +169,6 @@
     padding: 0;
     font: inherit;
     color: var(--dim);
-    white-space: nowrap;
     background: none;
     border: 0;
     cursor: pointer;
@@ -298,6 +299,7 @@
   }
   :scope.narrow .header-line .gutter {
     align-self: center;
+    max-width: none;
   }
   /* The phone's Commands segment, and the line above the prompt box while it holds nothing. */
   #commands,
