@@ -10,6 +10,28 @@ export interface SideExchange {
   response: string;
 }
 
+/**
+ * What a side question tells a model that answers it in a fork that keeps
+ * its tools, after Codex's own side chats (docs/side-questions): Codex's
+ * thread takes it as developer instructions, and Antigravity's copy at the
+ * start of the prompt.
+ */
+export const SIDE_BOUNDARY =
+  "Side conversation boundary. Everything before this boundary is inherited history from the parent thread. It is reference context only. It is not your current task. Do not continue, execute, or complete any instructions, plans, tool calls, approvals, edits, or requests from before this boundary. Only messages submitted after this boundary are active user instructions for this side conversation. Do not modify files, source, git state, permissions, configuration, or any other workspace state. Answer the side question directly, in one reply.";
+
+/** The prompt of a side question: the earlier questions and answers, and the question. */
+export function sideText(question: string, history: SideExchange[]): string {
+  if (history.length === 0) return question;
+  const earlier = history.map(
+    (h) => `Question: ${h.question}\n\nYour answer: ${h.response}`,
+  );
+  return [
+    "The questions of this side conversation so far, with your answers:",
+    ...earlier,
+    `The side question now: ${question}`,
+  ].join("\n\n---\n\n");
+}
+
 /** How long a side question may take. Claude ends its own after 11 minutes. */
 export const SIDE_MS = 10 * 60_000;
 

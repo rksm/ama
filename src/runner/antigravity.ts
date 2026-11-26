@@ -3,6 +3,7 @@
 // one session. BRIEF.org, "The Antigravity adapter", is the spec, and
 // docs/antigravity/E1.org holds the protocol's facts.
 
+import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import {
   basename,
@@ -15,6 +16,7 @@ import {
 import { splitLevel } from "../conversation/antigravity.ts";
 import {
   AGENT_FOLDERS,
+  antigravityDataDir,
   antigravityTranscriptBytes,
   checkAntigravityRewind,
   copyAntigravityConversation,
@@ -23,6 +25,12 @@ import {
 } from "../conversation/antigravity-store.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
+import {
+  SIDE_BOUNDARY,
+  SIDE_MS,
+  type SideExchange,
+  sideText,
+} from "../shared/side.ts";
 import type {
   Adapter,
   AdapterOptions,
@@ -32,7 +40,7 @@ import type {
   Prompt,
   Settings,
 } from "./adapter.ts";
-import type { HarnessProcess } from "./held.ts";
+import { type HarnessProcess, holderHere } from "./held.ts";
 import { type Env, isName } from "./paths.ts";
 import { type AgentRecord, type Conversation, isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
@@ -89,6 +97,20 @@ export function pickModel(
 
 /** The start of each prompt's ID, so that each logic knows a prompt's answer. */
 const PROMPT = "prompt-";
+
+/** What the adapter offers agy: questions as forms (E7), and no files or terminal. */
+const INITIALIZE = {
+  protocolVersion: 1,
+  clientCapabilities: {
+    fs: { readTextFile: false, writeTextFile: false },
+    terminal: false,
+    elicitation: { form: {} },
+  },
+  clientInfo: { name: "all-my-agents", version: "1" },
+};
+
+/** A side question's agy: the text of its turn's newest reply. */
+type SideRun = { reply: string };
 
 export async function startAntigravity(
   options: AdapterOptions,
@@ -163,6 +185,8 @@ export async function startAntigravity(
 
   type AgyProcess = {
     child: HarnessProcess;
+    /** Set for a side question's agy, which speaks to no one but its question. */
+    side: SideRun | null;
     calls: Map<
       string,
       { resolve: (result: Line) => void; reject: (err: Error) => void }
@@ -191,13 +215,15 @@ export async function startAntigravity(
     ...(rewound && { rewind: rewound }),
   });
 
-  function spawnProcess(): AgyProcess {
-    const child = options.spawn({
+  function spawnProcess(
+    child = options.spawn({
       argv: fixed,
       cwd: options.cwd,
       env: options.env,
       fixed,
-    });
+    }),
+    side: SideRun | null = null,
+  ): AgyProcess {
     const calls = new Map<
       string,
       { resolve: (result: Line) => void; reject: (err: Error) => void }
@@ -205,6 +231,7 @@ export async function startAntigravity(
     let exited = false;
     const proc: AgyProcess = {
       child,
+      side,
       calls,
       ended: Promise.resolve(),
       write(line: Line): void {
@@ -509,6 +536,7 @@ export async function startAntigravity(
 
   function onLine(proc: AgyProcess, line: Line) {
     if (typeof line.method === "string") {
+      if (proc.side) return onSideLine(proc, proc.side, line);
       if (proc !== active) return;
       if (line.id === undefined) {
         if (line.method === "session/update")
@@ -551,6 +579,40 @@ export async function startAntigravity(
     }
   }
 
+  /**
+   * A line of a side question's agy: the text of the turn's newest reply,
+   * which comes after its tool calls. It denies each permission and
+   * question, so that the side question changes nothing.
+   */
+  function onSideLine(proc: AgyProcess, run: SideRun, line: Line) {
+    if (line.id !== undefined) {
+      if (line.method === "session/request_permission") {
+        const deny = ((line.params?.options ?? []) as Line[]).find((o) =>
+          String(o.kind).startsWith("reject"),
+        );
+        proc.reply(line.id, {
+          outcome: deny
+            ? { outcome: "selected", optionId: deny.optionId }
+            : { outcome: "cancelled" },
+        });
+      } else if (line.method === "elicitation/create") {
+        proc.reply(line.id, { action: "cancel" });
+      } else {
+        proc.write({
+          id: line.id,
+          error: { code: -32601, message: `the runner has no ${line.method}` },
+        });
+      }
+      return;
+    }
+    const update = line.params?.update ?? {};
+    if (update.sessionUpdate === "agent_message_chunk") {
+      run.reply += update.content?.text ?? "";
+    } else if (update.sessionUpdate === "tool_call") {
+      run.reply = "";
+    }
+  }
+
   /** Sets the session's config option to the value on `proc`. */
   async function configure(proc: AgyProcess, configId: string, value: string) {
     const result = await proc.call("session/set_config_option", {
@@ -558,7 +620,20 @@ export async function startAntigravity(
       configId,
       value,
     });
-    configOptions = result.configOptions;
+    // A side question's agy keeps its options to itself.
+    if (!proc.side) configOptions = result.configOptions;
+  }
+
+  /** Sets a model and an effort on `proc`, as pickModel maps them onto the offered options. */
+  async function setModel(
+    proc: AgyProcess,
+    model: string,
+    effort: string | null,
+    offered: ConfigOption[],
+  ) {
+    const picked = pickModel(model, effort, offered);
+    await configure(proc, "model", picked.model);
+    if (picked.level) await configure(proc, "thought_level", picked.level);
   }
 
   /**
@@ -570,9 +645,7 @@ export async function startAntigravity(
     if (model || effort) {
       const name = model ?? settingsOf().model;
       if (!name) throw new Error("agy takes an effort here only with a model");
-      const picked = pickModel(name, effort ?? null, configOptions ?? []);
-      await configure(proc, "model", picked.model);
-      if (picked.level) await configure(proc, "thought_level", picked.level);
+      await setModel(proc, name, effort ?? null, configOptions ?? []);
     }
     if (configOptions) {
       const current = settingsOf();
@@ -591,15 +664,7 @@ export async function startAntigravity(
     const proc = spawnProcess();
     active = proc;
     const run = async (): Promise<AgyProcess> => {
-      await proc.call("initialize", {
-        protocolVersion: 1,
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-          elicitation: { form: {} },
-        },
-        clientInfo: { name: "all-my-agents", version: "1" },
-      });
+      await proc.call("initialize", INITIALIZE);
       const where = { cwd: options.cwd, mcpServers: [] };
       const opened =
         mode === "resume"
@@ -800,6 +865,95 @@ export async function startAntigravity(
   }
   let rewinding: Promise<void> = Promise.resolve();
 
+  /**
+   * Answers a side question in an agy of its own, on a copy of the
+   * conversation under the same ID, and then removes the copy
+   * (docs/antigravity/E14.org). That agy runs without
+   * --dangerously-skip-permissions, and the side denies what it asks, so a
+   * write or a command fails. On Linux, it runs in a mount namespace of its
+   * own, in which the copy lies at the data folder's own path: agy writes
+   * that path and the conversation's ID into its system prompt, so only then
+   * does the model's provider find the conversation in its prompt cache.
+   * Elsewhere, the copy is the agy's data folder, and the cache misses.
+   */
+  async function askSide(
+    question: string,
+    history: SideExchange[],
+  ): Promise<string> {
+    await rewinding.catch(() => {});
+    if (!sessionId) {
+      throw new Error("Antigravity has no conversation to ask about yet");
+    }
+    // In the agent's own folder, which a forget removes with a copy that a
+    // crash left behind.
+    const copy = join(
+      geminiDir,
+      AGENT_FOLDERS,
+      basename(options.dir),
+      `side-${crypto.randomUUID().slice(0, 8)}`,
+    );
+    const agy = [options.command, "acp"];
+    const argv =
+      process.platform === "linux"
+        ? [
+            ...["unshare", "--user", "--map-current-user", "--keep-caps"],
+            ...["--mount", "sh", "-c"],
+            'mount --bind "$1" "$2" && shift 2 && exec "$@"',
+            ...["sh", copy, antigravityDataDir(configDir, sessionId), ...agy],
+            ...(dataDir ? ["--app-data-dir", dataDir] : []),
+            ...options.args,
+          ]
+        : [
+            ...agy,
+            "--app-data-dir",
+            relative(geminiDir, copy),
+            ...options.args,
+          ];
+    const run: SideRun = { reply: "" };
+    try {
+      copyAntigravityConversation({
+        srcConfigDir: configDir,
+        srcId: sessionId,
+        dstDataDir: copy,
+        dstId: sessionId,
+      });
+      const spec = { argv, cwd: options.cwd, env: options.env, fixed: argv };
+      const proc = spawnProcess(holderHere().link().spawn(spec), run);
+      // The runner gives up after SIDE_MS, and so does the side's agy.
+      const timer = setTimeout(() => proc.child.kill("SIGKILL"), SIDE_MS);
+      try {
+        await proc.call("initialize", INITIALIZE);
+        const opened = await proc.call("session/resume", {
+          sessionId,
+          cwd: options.cwd,
+          mcpServers: [],
+        });
+        // The conversation's own model, whose cache holds it.
+        if (wanted.model) {
+          await setModel(
+            proc,
+            wanted.model,
+            wanted.effort ?? null,
+            opened.configOptions ?? [],
+          );
+        }
+        const text = `<system-reminder>${SIDE_BOUNDARY}</system-reminder>\n${sideText(question, history)}`;
+        await proc.call("session/prompt", {
+          sessionId,
+          prompt: [{ type: "text", text }],
+        });
+      } finally {
+        clearTimeout(timer);
+        await proc.stop();
+      }
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
+    const answer = run.reply.trim();
+    if (!answer) throw new Error("Antigravity gave no answer");
+    return answer;
+  }
+
   return {
     prompt,
     // Another prompt during a turn steers it (E1).
@@ -845,9 +999,7 @@ export async function startAntigravity(
       rewinding = doRewind(promptId, files);
       return rewinding;
     },
-    side: async () => {
-      throw new Error("Antigravity has no side questions yet");
-    },
+    side: askSide,
     sessions: async () => {
       await rewinding.catch(() => {});
       const all: HarnessSession[] = [];
