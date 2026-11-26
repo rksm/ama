@@ -857,3 +857,62 @@ test("the dashboard starts one Clippy, which the view leaves out until a promote
   expect(next.agentId).not.toBe(first.agentId);
   expect(await listed()).not.toContain(next.agentId);
 }, 60_000);
+
+test("ama watch tells a request once, waits for a background task, and ends once the group finished", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  await session.workspace("watch", "watch", "/tmp");
+  await session.agent("bg", "watch", { name: "background" });
+  await session.agent("asks", "watch", { name: "asker" });
+  await session.prompt("bg", "background 3000");
+  await session.prompt("asks", "ask choice");
+  await waitFor(
+    () => seen.agents.get("asks")?.record.status === "blocked",
+    "the request",
+  );
+
+  const watch = Bun.spawn(
+    [
+      "bun",
+      join(import.meta.dir, "..", "src", "main.ts"),
+      "watch",
+      `${MACHINE}:bg`,
+      `${MACHINE}:asks`,
+    ],
+    {
+      env: { ...process.env, AMA_URL: base.origin },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  // Each line as it comes, as a background monitor reads them.
+  const lines: string[] = [];
+  const reading = (async () => {
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for await (const chunk of watch.stdout) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const parts = buffer.split("\n");
+      buffer = parts.pop() ?? "";
+      lines.push(...parts);
+    }
+  })();
+  await waitFor(
+    () => lines.some((l) => l.startsWith("Needs you:")),
+    "the request's line",
+  );
+  // The background task still runs, so the agent bg has not finished.
+  expect(lines.some((l) => l.startsWith("Finished: [background]"))).toBe(false);
+  await Bun.sleep(4000);
+  await session.ama(["agent", "answer", "asks", "1"]);
+  const code = await watch.exited;
+  await reading;
+  expect([code, await new Response(watch.stderr).text()]).toEqual([0, ""]);
+  const link = (name: string, id: string) => `[${name}](ama:${MACHINE}:${id})`;
+  expect(lines.filter((l) => l.startsWith("Needs you:"))).toEqual([
+    `Needs you: ${link("asker", "asks")} asks: Which color? (Red / Blue)`,
+  ]);
+  expect(lines.at(-1)).toBe(
+    `Done: all 2 watched agents ended: ${link("background", "bg")} finished, ${link("asker", "asks")} finished.`,
+  );
+}, 60_000);

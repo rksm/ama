@@ -491,6 +491,7 @@ test("the JSON names agents and workspaces by machine label", () => {
   );
   expect(json.query).toBe("status=working%2Cdone%2Cunsummarized");
   expect(json.subAgentsHidden).toBe(true);
+  expect(json.autoSummaries).toBe(false);
   expect([json.total, json.shown]).toEqual([4, 3]);
   expect(json.counts).toEqual({
     blocked: 0,
@@ -541,6 +542,9 @@ test("the JSON names agents and workspaces by machine label", () => {
     cleanup: null,
     state: "idle",
     question: null,
+    queued: 0,
+    seq: 1,
+    background: [],
     context: null,
     tasks: null,
     unread: false,
