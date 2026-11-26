@@ -230,6 +230,11 @@ test("pickModel takes a family and an effort, or an ID that names its effort", (
     model: "gpt-oss-120b-medium",
     level: null,
   });
+  // What the model switch sends after splitting a model ID whose name ends in a level.
+  expect(pickModel("gpt-oss-120b", "medium", google)).toEqual({
+    model: "gpt-oss-120b-medium",
+    level: null,
+  });
   // A gateway: IDs, some without an effort.
   const gateway = [
     option("model", [

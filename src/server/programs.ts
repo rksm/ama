@@ -5,8 +5,9 @@
 // The server asks the program itself, in the agent's folder on the agent's
 // machine, as an app that drives it would. T3 Code asks the same way. Claude
 // Code answers the `initialize` request of its SDK protocol with both lists.
-// Codex's app-server answers `model/list` and `skills/list`, and Pi's RPC
-// mode answers `get_available_models` and `get_commands`. None of them gets a
+// Codex's app-server answers `model/list` and `skills/list`, Pi's RPC mode
+// answers `get_available_models` and `get_commands`, and Antigravity's
+// `agy models` lists its models without opening a session. None of them gets a
 // prompt, so no request reaches a model. One run of the program answers
 // both lists, and the server keeps them for CACHE_MS per machine, program,
 // and folder.
@@ -18,6 +19,7 @@
 // have, so its prompt box leaves those out (BRIEF.org, "The harness
 // adapters").
 
+import { LEVELS, splitLevel } from "../conversation/antigravity.ts";
 import {
   CONFIG_VARIABLES,
   type ConversationRef,
@@ -27,7 +29,7 @@ import {
   shellQuote,
 } from "../conversation/read.ts";
 import { CODEX_COMMANDS } from "../runner/codex.ts";
-import type { ProfileConfig } from "../runner/profiles.ts";
+import { DEFAULT_PROFILES, type ProfileConfig } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
@@ -80,10 +82,7 @@ const PROBES: Record<Harness, Probe> = {
   claude: askClaude,
   codex: askCodex,
   pi: askPi,
-  // lessismore: agy acp names its models and commands only in a session,
-  // and a session/new leaves a conversation on the disk, so it gets no
-  // probe. Revisit when agy lists them without a session.
-  antigravity: async () => ({ models: [], commands: [] }),
+  antigravity: askAntigravity,
   fake: askFake,
 };
 type Probe = (
@@ -114,7 +113,7 @@ export function programRun(
   const { configDir } = (agent.conversation ?? {}) as Partial<ConversationRef>;
   const variable = CONFIG_VARIABLES[program];
   return {
-    command: profile?.command ?? program,
+    command: profile?.command ?? DEFAULT_PROFILES[program]?.command ?? program,
     args: profile?.args ?? [],
     env: {
       ...(configDir && variable && { [variable]: configDir }),
@@ -566,6 +565,76 @@ const PI_BUILT_IN = table([
 ]);
 
 // ---------------------------------------------------------------------------
+// Antigravity
+
+/**
+ * Runs `<command> models` without the profile's `args`: those belong to
+ * `agy acp` (such as `--gemini-dir`), and the top-level `agy` refuses them.
+ * Commands stay empty because `agy acp` lists them only inside a session, and
+ * a `session/new` leaves a conversation on disk.
+ */
+async function askAntigravity(
+  ssh: Ssh,
+  cwd: string | undefined,
+  run: ProgramRun,
+): Promise<ProgramInfo> {
+  const { proc, script, late } = spawnProgram("antigravity", ssh, cwd, {
+    ...run,
+    args: ["models"],
+  });
+  const read = async (): Promise<string> => {
+    proc.stdin.write(script);
+    proc.stdin.end();
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (code !== 0) {
+      throw new Error(
+        `antigravity exited with ${code}: ${stderr.trim().split("\n").slice(-3).join(" ")}`,
+      );
+    }
+    return stdout;
+  };
+  try {
+    return antigravityInfo(await Promise.race([read(), late]));
+  } finally {
+    proc.kill();
+  }
+}
+
+/**
+ * Antigravity's models from `agy models`: each model line is `<ID>\t<name>`,
+ * after a status line "Fetching available models..." (which has no tab). IDs
+ * that end in an effort group under their family with their efforts weakest
+ * first; IDs without one become models without efforts.
+ */
+export function antigravityInfo(text: string): ProgramInfo {
+  const groups = new Map<string, Set<string>>();
+  for (const raw of text.split(/\r?\n/)) {
+    const tab = raw.indexOf("\t");
+    if (tab <= 0) continue;
+    const id = raw.slice(0, tab).trim();
+    if (!id) continue;
+    const { base, level } = splitLevel(id);
+    let efforts = groups.get(base);
+    if (!efforts) {
+      efforts = new Set();
+      groups.set(base, efforts);
+    }
+    if (level) efforts.add(level);
+  }
+  const models: ModelChoice[] = [...groups.entries()].map(([id, levels]) => ({
+    id,
+    model: id,
+    efforts: LEVELS.filter((l) => levels.has(l)),
+    defaultEffort: null,
+  }));
+  return { models, commands: [] };
+}
+
+// ---------------------------------------------------------------------------
 // The fake harness (src/runner/fake-harness.ts)
 
 /** The fake answers "info" with both lists, in the server's shapes. */
@@ -619,19 +688,20 @@ export function commandsOf(list: unknown, sigil: "/" | "$"): AgentCommand[] {
 // Running a program
 
 /**
- * Runs `run` with sh in `cwd`, here or over SSH, writes `input` to it as
- * JSON lines, and reads its output until `answer` returns a value for a
- * line. Then it stops the program. The input stays open until then, since
- * Codex's app-server ends at the end of its input before it answers.
+ * Spawns `run` with sh in `cwd`, here or over SSH, with a PROBE_MS deadline.
+ * A profile's variables can hold a key, which must never stand in a process's
+ * arguments, where ps shows it. So sh reads its script from stdin, and the
+ * program takes the rest of it: sh reads no further than the line it runs.
+ * Here the variables go into the environment, and to another machine as lines
+ * of the script. Without HERDR_* variables, Herdr's hooks and extensions
+ * cannot report this run as an agent of the pane the server runs in.
  */
-export async function talk<T>(
+function spawnProgram(
   program: string,
   ssh: Ssh,
   cwd: string | undefined,
   run: ProgramRun,
-  input: object[],
-  answer: (line: Record<string, unknown>) => T | undefined,
-): Promise<T> {
+) {
   // A stuck command must not hold the request for good. After a kill, the
   // shared SSH master of a remote machine can keep the pipes open, so every
   // wait races this deadline.
@@ -643,13 +713,6 @@ export async function talk<T>(
       ),
     ),
   );
-  // A profile's variables can hold a key, which must never stand in a
-  // process's arguments, where ps shows it. So sh reads its script from
-  // stdin, and the program takes the rest of it: sh reads no further than
-  // the line it runs. Here the variables go into the environment, and to
-  // another machine as lines of the script.
-  // Without HERDR_* variables, Herdr's hooks and extensions cannot report
-  // this run as an agent of the pane the server runs in.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("HERDR_")),
   );
@@ -670,6 +733,24 @@ export async function talk<T>(
     stderr: "pipe",
     signal: deadline,
   });
+  return { proc, script, late };
+}
+
+/**
+ * Runs `run` with sh in `cwd`, here or over SSH, writes `input` to it as
+ * JSON lines, and reads its output until `answer` returns a value for a
+ * line. Then it stops the program. The input stays open until then, since
+ * Codex's app-server ends at the end of its input before it answers.
+ */
+export async function talk<T>(
+  program: string,
+  ssh: Ssh,
+  cwd: string | undefined,
+  run: ProgramRun,
+  input: object[],
+  answer: (line: Record<string, unknown>) => T | undefined,
+): Promise<T> {
+  const { proc, script, late } = spawnProgram(program, ssh, cwd, run);
   // The write sits in read(): a write that fails before the race starts
   // would leave the deadline's rejection unhandled.
   const read = async (): Promise<T> => {

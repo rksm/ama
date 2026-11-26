@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pickModel } from "../runner/antigravity.ts";
 import { FAKE_HARNESS } from "../runner/fake.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
@@ -17,6 +18,7 @@ import type { Target } from "./machine.ts";
 import {
   type AgentCommand,
   answerCommands,
+  antigravityInfo,
   askProgram,
   claudeInfo,
   codexInfo,
@@ -142,6 +144,155 @@ test("Pi's commands are its extension commands, prompt templates, and skills, th
   expect(names(commands).filter((n) => n === "/mcp")).toHaveLength(1);
 });
 
+test("Antigravity's models group by family with efforts weakest first, and commands stay empty", () => {
+  const real = readFileSync(
+    join(import.meta.dir, "fixtures", "programs", "antigravity-models.txt"),
+    "utf8",
+  );
+  const { models, commands } = antigravityInfo(real);
+  expect(commands).toEqual([]);
+  expect(models).toEqual([
+    {
+      id: "gemini-4-hydrogen",
+      model: "gemini-4-hydrogen",
+      efforts: ["xhigh"],
+      defaultEffort: null,
+    },
+    {
+      id: "gemini-4-neon",
+      model: "gemini-4-neon",
+      efforts: ["xhigh"],
+      defaultEffort: null,
+    },
+    {
+      id: "gemini-4-argon",
+      model: "gemini-4-argon",
+      efforts: ["high"],
+      defaultEffort: null,
+    },
+    {
+      id: "gemini-4-carbon",
+      model: "gemini-4-carbon",
+      efforts: ["high"],
+      defaultEffort: null,
+    },
+    {
+      id: "gemini-3.8-flash",
+      model: "gemini-3.8-flash",
+      efforts: ["high"],
+      defaultEffort: null,
+    },
+    {
+      id: "claude-fable-5-2",
+      model: "claude-fable-5-2",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "claude-opus-5-5",
+      model: "claude-opus-5-5",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "claude-sonnet-5-5",
+      model: "claude-sonnet-5-5",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "claude-haiku-5-5",
+      model: "claude-haiku-5-5",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "gpt-6-astra",
+      model: "gpt-6-astra",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "gpt-6-astra-fast",
+      model: "gpt-6-astra-fast",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "gpt-5.6-sol",
+      model: "gpt-5.6-sol",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "gpt-5.6-luna",
+      model: "gpt-5.6-luna",
+      efforts: [],
+      defaultEffort: null,
+    },
+    {
+      id: "grok-4.7",
+      model: "grok-4.7",
+      efforts: [],
+      defaultEffort: null,
+    },
+  ]);
+
+  // Every choice that the model switch offers is accepted by pickModel.
+  const gatewayIds = real
+    .trim()
+    .split("\n")
+    .filter((l) => l.includes("\t"))
+    .map((l) => l.split("\t")[0] as string);
+  const gateway = [
+    {
+      id: "model",
+      currentValue: gatewayIds[0] as string,
+      options: gatewayIds.map((value) => ({ value })),
+    },
+  ];
+  for (const choice of models) {
+    const picked =
+      choice.efforts.length > 0
+        ? choice.efforts.map((e) => pickModel(choice.id, e, gateway).model)
+        : [pickModel(choice.id, null, gateway).model];
+    for (const id of picked) expect(gatewayIds).toContain(id);
+  }
+
+  // Multiple efforts per family come out weakest first, regardless of input order.
+  const grouped = antigravityInfo(
+    [
+      "Fetching available models...",
+      "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+      "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
+      "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)",
+      "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
+      "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+      "gpt-oss-120b-medium\tGPT-OSS 120B (Medium)",
+    ].join("\n"),
+  );
+  expect(grouped.models).toEqual([
+    {
+      id: "gemini-3.8-flash",
+      model: "gemini-3.8-flash",
+      efforts: ["low", "medium", "high"],
+      defaultEffort: null,
+    },
+    {
+      id: "gemini-4-hydrogen",
+      model: "gemini-4-hydrogen",
+      efforts: ["low", "xhigh"],
+      defaultEffort: null,
+    },
+    {
+      id: "gpt-oss-120b",
+      model: "gpt-oss-120b",
+      efforts: ["medium"],
+      defaultEffort: null,
+    },
+  ]);
+});
+
 test("The built-in commands follow the program's list, without the ones it names", () => {
   const listed = [{ name: "/mcp", description: "from an extension" }];
   const builtIn = [
@@ -259,6 +410,12 @@ test("A runner's agent asks its profile's command, with its arguments and variab
     args: [],
     env: {},
   });
+  // Antigravity's binary is agy, not the harness's name.
+  expect(programRun(agent({ harness: "antigravity" }), {})).toEqual({
+    command: "agy",
+    args: [],
+    env: {},
+  });
 });
 
 test("askProgram runs the command with the arguments and variables of the run", async () => {
@@ -309,6 +466,65 @@ printf '%s\n' '{"type":"response","id":"commands","success":true,"data":{"comman
     { command, args: [], env: { PI_CODING_AGENT_DIR: config } },
   );
   expect(info.models.map((m) => m.id)).toEqual(["router/b"]);
+});
+
+test("askProgram runs agy models without the profile's acp args, with its env, here and over SSH", async () => {
+  const dir = tempDir();
+  const seen = join(dir, "ssh-args");
+  const ssh = [
+    "sh",
+    "-c",
+    `printf '%s ' "$@" > ${seen}; exec sh -c "$*"`,
+    "ssh",
+  ];
+  const command = join(dir, "fake agy");
+  // Refuses any argument other than "models", as the real top-level agy refuses --gemini-dir.
+  writeFileSync(
+    command,
+    `#!/bin/sh
+if [ "$#" -ne 1 ] || [ "$1" != "models" ]; then
+  echo "unexpected args: $*" >&2
+  exit 2
+fi
+echo "Fetching available models..." >&2
+printf '%s-high\\tTest (High)\\n' "$MODEL_PREFIX"
+printf 'claude-opus-5-5\\tclaude-opus-5-5\\n'
+`,
+  );
+  chmodSync(command, 0o755);
+  for (const [id, via] of [
+    ["agy-local", null],
+    ["agy-ssh", ssh],
+  ] as const) {
+    const info = await askProgram(
+      "antigravity",
+      { id, label: id, ssh: via ? [...via] : null },
+      dir,
+      {
+        command,
+        args: ["--gemini-dir", "/tmp/other"],
+        env: { MODEL_PREFIX: "gemini-3.8-flash", SECRET_KEY: "sk-agy-secret" },
+      },
+    );
+    expect(info).toEqual({
+      models: [
+        {
+          id: "gemini-3.8-flash",
+          model: "gemini-3.8-flash",
+          efforts: ["high"],
+          defaultEffort: null,
+        },
+        {
+          id: "claude-opus-5-5",
+          model: "claude-opus-5-5",
+          efforts: [],
+          defaultEffort: null,
+        },
+      ],
+      commands: [],
+    });
+  }
+  expect(readFileSync(seen, "utf8")).not.toContain("sk-agy-secret");
 });
 
 test("askProgram asks the fake harness of the checks, which answers with its models and commands", async () => {

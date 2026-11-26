@@ -49,6 +49,9 @@ export function pickModel(
   if (values("thought_level").length > 0) {
     if (models.includes(model)) return { model, level: effort };
     if (models.includes(base)) return { model: base, level };
+    if (level && models.includes(`${base}-${level}`)) {
+      return { model: `${base}-${level}`, level: null };
+    }
   } else {
     // Without an effort, the family's only ID will do.
     const family = models.filter((m) => splitLevel(m).base === base);

@@ -263,7 +263,7 @@ export function switchable(
   if (!program) {
     return errorResponse(
       409,
-      `the dashboard switches the model of claude, codex, and pi, not of ${found.agent.record.harness || "this agent"}`,
+      `the dashboard switches the model of claude, codex, pi, and antigravity, not of ${found.agent.record.harness || "this agent"}`,
     );
   }
   return { ...found, program };
