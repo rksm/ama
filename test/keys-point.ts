@@ -113,10 +113,9 @@ async function open() {
   await until(`!!${blockWith("The last answer.")}`);
   await until(`document.activeElement?.matches("#dock textarea")`);
   await press("ESC");
-  await js(
-    `${blockWith("alpha beta")}.click(); ${blockWith("alpha beta")}.scrollIntoView({ block: "nearest" })`,
-  );
-  await js(`getSelection().removeAllRanges()`);
+  // A move by keys brings the block into view, and ends the following of
+  // the bottom, which would scroll the block's first lines away again.
+  await press("p p");
   expect(await selected()).toEqual([await keyOf("alpha beta")]);
 }
 
