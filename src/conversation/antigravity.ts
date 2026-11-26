@@ -206,7 +206,11 @@ export function antigravityActiveWalk<T extends { step_index?: unknown }>(
 }
 
 /** The items of one parsed transcript line. `previous` may be the step's PLANNER_RESPONSE. */
-export function antigravityItems(line: unknown, previous: unknown): Item[] {
+export function antigravityItems(
+  line: unknown,
+  previous: unknown,
+  at?: number,
+): Item[] {
   const step = line as Step;
   const time = step.created_at ?? null;
   const index = step.step_index;
@@ -271,7 +275,9 @@ export function antigravityItems(line: unknown, previous: unknown): Item[] {
       }
     }
   }
-  if (step.type === "PLANNER_RESPONSE") return modelItems(step, index, time);
+  if (step.type === "PLANNER_RESPONSE") {
+    return modelItems(step, index, time, at);
+  }
   // Any other model step is the result of a call, whose ID is its index.
   const output = resultText(step.content ?? "");
   const error = step.status === "ERROR" || (step.exit_code ?? 0) !== 0;
@@ -352,7 +358,12 @@ export function antigravityNeedsCall(line: unknown): number | null {
  * The thinking, the reply, the calls, and the context of a model step. Call
  * k gets the index of the step that will hold its result.
  */
-function modelItems(step: Step, index: number, time: string | null): Item[] {
+function modelItems(
+  step: Step,
+  index: number,
+  time: string | null,
+  at?: number,
+): Item[] {
   const items: Item[] = [];
   const calls = step.tool_calls ?? [];
   if (step.thinking)
@@ -362,6 +373,7 @@ function modelItems(step: Step, index: number, time: string | null): Item[] {
       kind: "reply",
       text: step.content,
       final: calls.length === 0,
+      ...(at !== undefined && { id: String(at) }),
       time,
     });
   }

@@ -2215,9 +2215,9 @@ export function openOverview(
 
     /**
      * Asks for the ID of a session, such as one that a terminal's Claude,
-     * Codex, or Pi started, and continues it in a new agent, in a new workspace
-     * as "Start an agent in a new workspace" places it. The server finds the
-     * profile and the folder (src/server/start.ts).
+     * Codex, Pi, or Antigravity started, and continues it in a new agent, in a
+     * new workspace as "Start an agent in a new workspace" places it. The
+     * server finds the profile and the folder (src/server/start.ts).
      */
     function askSession(): void {
       const place = newWorkspacePlace();
@@ -2225,7 +2225,7 @@ export function openOverview(
       const { row, machine } = place;
       openPalette(
         [],
-        "The ID of a Claude, Codex, or Pi session, or a Pi session file",
+        "The ID of a Claude, Codex, Pi, or Antigravity session, or a Pi session file",
         {
           forTyped: (typed) => {
             const session = typed.trim();

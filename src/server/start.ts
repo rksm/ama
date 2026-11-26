@@ -11,10 +11,11 @@
 // The page names the agent's ID and a new workspace's ID, so a start that is
 // tried again starts no second agent and makes no second workspace.
 // A start in a new workspace can name a `session` in place of the profile
-// and the folder: the ID of a Claude, Codex, or Pi session, such as one that
-// a terminal started, or a Pi session file's path. The new agent continues
-// it with the profile whose config folder holds it, in the folder that it
-// ran in (findSession).
+// and the folder: the ID of a Claude, Codex, Pi, or Antigravity session, such
+// as one that a terminal started, or a Pi session file's path. The new agent
+// continues it with the profile whose config folder holds it, in the folder
+// that it ran in (findSession); for Antigravity, the new agent continues a
+// copy in its own data folder so the source stays untouched.
 // `name` names the agent. The
 // start sends the whole profile of config.yaml, with its permission mode
 // and the model and effort of config.yaml's agent-models. Both routes
@@ -22,13 +23,16 @@
 // the runner's log.
 
 import { basename } from "node:path";
+import { type ModelSetting, readModel } from "../conversation/model.ts";
 import {
   CONFIG_VARIABLES,
   findTranscript,
   runScript,
 } from "../conversation/read.ts";
+import { geminiDirFlag } from "../runner/antigravity.ts";
 import { isName } from "../runner/paths.ts";
 import type { ProfileConfig } from "../runner/profiles.ts";
+import type { Conversation } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
@@ -116,7 +120,7 @@ export async function startRoute(
   let found: FoundSession | null = null;
   let cwd: string | null;
   try {
-    found = resume ? await findSession(target, session, store) : null;
+    found = resume ? await findSession(target, machine, session, store) : null;
     cwd = found ? found.cwd : resume ? null : await findFolder(target, folder);
   } catch (err) {
     return errorResponse(502, errorMessage(err));
@@ -147,7 +151,11 @@ export async function startRoute(
     cwd,
     workspace,
     agentName,
-    ...(found && { continue: found.conversation }),
+    ...(found &&
+      (found.fork
+        ? { fork: found.conversation }
+        : { continue: found.conversation })),
+    ...(found?.model && { model: found.model }),
     ...(newWorkspace && {
       create: {
         name: workspaceLabel?.trim() || basename(cwd) || cwd,
@@ -178,7 +186,11 @@ export async function startAgent(
     /** A new workspace's name, the workspace that it goes after, and its folder, by default the agent's. */
     create?: { name: string; after?: string; folder?: string };
     /** The conversation to continue, as `ama agent start --continue` takes it. */
-    continue?: string;
+    continue?: string | Conversation;
+    /** The conversation to fork, as `ama agent start --fork` takes it. */
+    fork?: string | Conversation;
+    /** The model and effort that the conversation used, when the harness forgets them. */
+    model?: ModelSetting;
   },
 ): Promise<Response> {
   const { id, name, profile, cwd, workspace, agentName, create } = start;
@@ -193,9 +205,10 @@ export async function startAgent(
     }
     // A conversation keeps the model that it has, as a worker's does.
     const models =
-      profile.harness === "fake" || start.continue
+      start.model ??
+      (profile.harness === "fake" || start.continue || start.fork
         ? null
-        : store.getConfig().agentModels[profile.harness];
+        : store.getConfig().agentModels[profile.harness]);
     await machine.run(
       ["agent", "start", "--json"],
       json({
@@ -204,6 +217,7 @@ export async function startAgent(
         folder: cwd,
         workspace,
         ...(start.continue && { continue: start.continue }),
+        ...(start.fork && { fork: start.fork }),
         ...(agentName?.trim() && { name: agentName.trim() }),
         ...(models?.model && { model: models.model }),
         ...(models?.effort && { effort: models.effort }),
@@ -235,8 +249,15 @@ interface FoundSession {
   profile: ProfileConfig;
   /** The folder that the session ran in. */
   cwd: string;
-  /** The session as `ama agent start --continue` takes it: Pi's file, or the others' ID. */
-  conversation: string;
+  /** The session as `ama agent start --continue` or `--fork` takes it. */
+  conversation: string | Conversation;
+  /** Antigravity continues a copy in the new agent's own data folder. */
+  fork?: boolean;
+  /**
+   * The model and effort that an Antigravity session used last: agy resumes
+   * a conversation in a new process with its default model (E1).
+   */
+  model?: ModelSetting;
 }
 
 /**
@@ -249,14 +270,16 @@ const CWD_FIELD = String.raw`grep -m 1 -o -E '"cwd":"([^"\\]|\\.)*"' "$f" || tru
 /**
  * Finds the session in the config folder of each profile, config.yaml's
  * default-agent first, as the Start dialog orders them, and reads the
- * folder that it ran in from its transcript. Null when no profile's folder
- * holds the session.
+ * folder that it ran in from its transcript (or, for Antigravity, from its
+ * read-only SQLite store in `antigravity-cli` or `ama/<agent ID>`). Null when
+ * no profile's folder holds the session.
  * lessismore: a Pi session file's path goes to the first Pi profile, also
  * when it lies in another Pi profile's folder. Revisit when Robert has two
  * Pi profiles.
  */
 async function findSession(
   target: Target,
+  machine: MachineClient,
   session: string,
   store: Store,
 ): Promise<FoundSession | null> {
@@ -265,11 +288,38 @@ async function findSession(
     (a, b) => Number(b === defaultAgent) - Number(a === defaultAgent),
   );
   const isPath = session.startsWith("/");
+  const checkedGemini = new Set<string>();
   for (const name of names) {
     const profile = profiles[name] as ProfileConfig;
     if (isPath && profile.harness !== "pi") continue;
-    // Its transcript names no folder to start in.
-    if (profile.harness === "antigravity") continue;
+    if (profile.harness === "antigravity") {
+      const geminiDir = geminiDirFlag(profile.args);
+      const key = geminiDir ?? "";
+      if (checkedGemini.has(key)) continue;
+      checkedGemini.add(key);
+      const result = JSON.parse(
+        await machine.run(
+          ["agent", "find-antigravity"],
+          JSON.stringify({ session, geminiDir }),
+        ),
+      ) as { found?: { configDir: string; cwd: string } | null };
+      if (!result.found) continue;
+      const conversation: Conversation = {
+        source: "ama:antigravity",
+        agent: "antigravity",
+        kind: "id",
+        value: session,
+        configDir: result.found.configDir,
+      };
+      return {
+        name,
+        profile,
+        cwd: result.found.cwd,
+        conversation,
+        fork: true,
+        model: await readModel({ conversation }, target.ssh),
+      };
+    }
     const variable = CONFIG_VARIABLES[profile.harness];
     const find = findTranscript({
       agent: profile.harness,

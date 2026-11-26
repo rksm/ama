@@ -58,8 +58,9 @@ export type Item = { time: string | null } & (
       /**
        * The harness's own ID of the message, which the runner's stream of
        * the running reply names too: Claude's message ID, Codex's item ID,
-       * or Pi's message time. So the page drops the streamed text once the
-       * transcript holds the reply (src/page/streamed.ts).
+       * Pi's message time, or Antigravity's transcript byte offset. So the
+       * page drops the streamed text once the transcript holds the reply
+       * (src/page/streamed.ts).
        */
       id?: string;
     }

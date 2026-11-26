@@ -914,64 +914,46 @@ test("edit-copy edits an Antigravity conversation on the agent's machine and rep
   const { Database } = await import("bun:sqlite");
   const dataDir = join(root, "agy-edit-cmd");
   const sid = "77777777-7777-7777-7777-777777777777";
+  const logsOf = (id: string) =>
+    join(
+      dataDir,
+      "brain",
+      id,
+      ".system_generated",
+      "logs",
+      "transcript_full.jsonl",
+    );
   await mkdir(join(dataDir, "conversations"), { recursive: true });
   await mkdir(join(dataDir, "brain", sid, ".system_generated", "logs"), {
     recursive: true,
   });
-  const line0 = `${JSON.stringify({
-    step_index: 0,
-    source: "USER_EXPLICIT",
-    type: "USER_INPUT",
-    status: "DONE",
-    content: "<USER_REQUEST>\nHello world\n</USER_REQUEST>",
-  })}\n`;
   await writeFile(
-    join(
-      dataDir,
-      "brain",
-      sid,
-      ".system_generated",
-      "logs",
-      "transcript_full.jsonl",
-    ),
-    line0,
+    logsOf(sid),
+    `${JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nHello world\n</USER_REQUEST>",
+    })}\n`,
   );
   const db = new Database(join(dataDir, "conversations", `${sid}.db`));
-  db.run(
-    "CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id))",
-  );
-  db.run(
-    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx))",
-  );
-  db.run(
-    "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
-  );
+  db.exec(`
+    CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id));
+    CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx));
+    CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id));
+  `);
   db.run("INSERT INTO trajectory_meta VALUES ('t1', ?, 4, 17)", [sid]);
-  // f6 = sid
-  const sidBytes = new TextEncoder().encode(sid);
+  const sidBytes = Buffer.from(sid, "utf8");
   db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
-    new Uint8Array([0x32, sidBytes.length, ...sidBytes]),
+    Buffer.from([0x32, sidBytes.length, ...sidBytes]),
   ]);
-  // USER_INPUT step payload: f1=14, f19={ f2="Hello world", f3={ f1="Hello world" } }
-  const txt = new TextEncoder().encode("Hello world");
-  const item = new Uint8Array([0x0a, txt.length, ...txt]);
-  const inner = new Uint8Array([
-    0x12,
-    txt.length,
-    ...txt,
-    0x1a,
-    item.length,
-    ...item,
+  const txt = Buffer.from("Hello world", "utf8");
+  const item = [0x0a, txt.length, ...txt];
+  const inner = [0x12, txt.length, ...txt, 0x1a, item.length, ...item];
+  db.run("INSERT INTO steps VALUES (0, 14, 3, ?)", [
+    Buffer.from([0x08, 14, 0x9a, 0x01, inner.length, ...inner]),
   ]);
-  const payload = new Uint8Array([
-    0x08,
-    14,
-    0x9a,
-    0x01,
-    inner.length,
-    ...inner,
-  ]);
-  db.run("INSERT INTO steps VALUES (0, 14, 3, ?)", [payload]);
   db.close();
 
   const ok = await ama(
@@ -988,19 +970,9 @@ test("edit-copy edits an Antigravity conversation on the agent's machine and rep
   const parsed = JSON.parse(ok.stdout) as { ok: boolean; session: string };
   expect(parsed.ok).toBe(true);
   expect(parsed.session).not.toBe(sid);
-  expect(
-    await readFile(
-      join(
-        dataDir,
-        "brain",
-        parsed.session,
-        ".system_generated",
-        "logs",
-        "transcript_full.jsonl",
-      ),
-      "utf8",
-    ),
-  ).toContain("Updated prompt");
+  expect(await readFile(logsOf(parsed.session), "utf8")).toContain(
+    "Updated prompt",
+  );
 
   const refused = await ama(
     ["agent", "edit-copy"],
@@ -1016,5 +988,161 @@ test("edit-copy edits an Antigravity conversation on the agent's machine and rep
   expect(JSON.parse(refused.stdout)).toMatchObject({
     ok: false,
     refused: true,
+  });
+
+  // Dropping an unused copy removes the copied DB and brain folder, leaving the source intact.
+  const dropped = await ama(
+    ["agent", "edit-copy"],
+    JSON.stringify({ drop: true, configDir: dataDir, session: parsed.session }),
+  );
+  expect(dropped.code).toBe(0);
+  expect(
+    await Bun.file(
+      join(dataDir, "conversations", `${parsed.session}.db`),
+    ).exists(),
+  ).toBe(false);
+  expect(await Bun.file(logsOf(parsed.session)).exists()).toBe(false);
+  expect(
+    await Bun.file(join(dataDir, "conversations", `${sid}.db`)).exists(),
+  ).toBe(true);
+});
+
+test("forget removes an Antigravity agent's own data folder, and leaves legacy ~/.gemini untouched", async () => {
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const gemini = join(root, "forget-gemini");
+  const ownData = join(gemini, "ama", "agy-own");
+  const siblingData = join(gemini, "ama", "agy-other");
+  const defaultData = join(gemini, "antigravity-cli");
+  for (const d of [ownData, siblingData, defaultData]) {
+    await mkdir(join(d, "conversations"), { recursive: true });
+    await writeFile(join(d, "conversations", "c.db"), "x");
+  }
+
+  const writeClosedRecord = async (
+    id: string,
+    configDir: string,
+    args: string[],
+  ) => {
+    const dir = agentDir(paths, id);
+    await mkdir(dir, { recursive: true });
+    const record: AgentRecord = {
+      proto: PROTO,
+      rev: 1,
+      id,
+      session: env.AMA_SESSION as string,
+      harness: "antigravity",
+      profile: { name: "antigravity", command: "agy", args, env: {} },
+      cwd: root,
+      name: id,
+      workspace: { id: "w1", name: "one", folder: root },
+      parent: null,
+      createdAt: 1,
+      model: null,
+      effort: null,
+      permissionMode: null,
+      conversation: {
+        source: "ama:antigravity",
+        agent: "antigravity",
+        kind: "id",
+        value: "11111111-1111-1111-1111-111111111111",
+        configDir,
+      },
+      activity: "closed",
+      requests: [],
+      turns: 1,
+      readTurns: 1,
+      seq: 1,
+      queue: [],
+      handled: [],
+      context: null,
+      notes: [],
+      run: null,
+      closed: {
+        at: 2,
+        by: "request",
+        reason: "closed",
+        turn: false,
+        call: null,
+      },
+    };
+    await writeWhole(join(dir, RECORD), record);
+  };
+
+  // Modern agent in <gemini>/ama/agy-own: forget deletes both agent dir and ownData.
+  await writeClosedRecord("agy-own", ownData, ["--gemini-dir", gemini]);
+  const resOwn = await ama(["agent", "forget", "agy-own"]);
+  expect(resOwn.code).toBe(0);
+  expect(await stat(ownData).catch(() => null)).toBeNull();
+  expect(await stat(siblingData).catch(() => null)).not.toBeNull();
+  expect(await stat(defaultData).catch(() => null)).not.toBeNull();
+
+  // Legacy agent naming <gemini> itself: forget deletes only the agent dir, never <gemini>.
+  await writeClosedRecord("agy-legacy", gemini, ["--gemini-dir", gemini]);
+  const resLegacy = await ama(["agent", "forget", "agy-legacy"]);
+  expect(resLegacy.code).toBe(0);
+  expect(await stat(gemini).catch(() => null)).not.toBeNull();
+  expect(await stat(defaultData).catch(() => null)).not.toBeNull();
+});
+
+test("find-antigravity finds a session in antigravity-cli or ama/<id> using geminiDir or HOME", async () => {
+  const { Database } = await import("bun:sqlite");
+  const gemini = join(root, "agy-find-gemini");
+  const cliDir = join(gemini, "antigravity-cli");
+  const agentDirPath = join(gemini, "ama", "worker-1");
+  const makeDb = async (dataDir: string, sid: string, uri: string) => {
+    await mkdir(join(dataDir, "conversations"), { recursive: true });
+    const db = new Database(join(dataDir, "conversations", `${sid}.db`));
+    db.exec(
+      "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id));",
+    );
+    const sidB = Buffer.from(sid, "utf8");
+    const uriB = Buffer.from(uri, "utf8");
+    db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+      Buffer.from([0x32, sidB.length, ...sidB, 0x3a, uriB.length, ...uriB]),
+    ]);
+    db.close();
+  };
+  const s1 = "11111111-aaaa-4000-8000-000000000001";
+  const s2 = "11111111-aaaa-4000-8000-000000000002";
+  await makeDb(cliDir, s1, "file:///tmp/my%20repo");
+  await makeDb(agentDirPath, s2, "file:///tmp/agent-repo");
+
+  const r1 = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: s1, geminiDir: gemini }),
+  );
+  expect(r1.code).toBe(0);
+  expect(JSON.parse(r1.stdout)).toEqual({
+    found: { configDir: cliDir, cwd: "/tmp/my repo" },
+  });
+
+  const r2 = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: s2, geminiDir: gemini }),
+  );
+  expect(r2.code).toBe(0);
+  expect(JSON.parse(r2.stdout)).toEqual({
+    found: { configDir: agentDirPath, cwd: "/tmp/agent-repo" },
+  });
+
+  const missing = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: "missing", geminiDir: gemini }),
+  );
+  expect(missing.code).toBe(0);
+  expect(JSON.parse(missing.stdout)).toEqual({ found: null });
+
+  // Without geminiDir, resolves $HOME/.gemini on the machine.
+  const fakeHome = join(root, "fake-home");
+  const homeCli = join(fakeHome, ".gemini", "antigravity-cli");
+  await makeDb(homeCli, s1, "file:///tmp/from-home");
+  const fromHome = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: s1, geminiDir: null }),
+    { HOME: fakeHome },
+  );
+  expect(fromHome.code).toBe(0);
+  expect(JSON.parse(fromHome.stdout)).toEqual({
+    found: { configDir: homeCli, cwd: "/tmp/from-home" },
   });
 });

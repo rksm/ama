@@ -546,7 +546,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         answerModels(req, server, req.params, store, targets, ask),
       "/api/agents/:machine/:pane/sessions": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        answerSessions(req, server, req.params, store, targets, list),
+        answerSessions(req, server, req.params, store, targets, list, machines),
       "/api/agents/:machine/:pane/status": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

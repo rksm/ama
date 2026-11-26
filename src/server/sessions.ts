@@ -1,5 +1,5 @@
-// Resuming another conversation in a Claude Code or Codex agent, as its
-// /resume does:
+// Resuming another conversation in a Claude Code, Codex, or Antigravity
+// agent, as its /resume does:
 //
 // - GET  /api/agents/<machine>/<pane>/sessions: the conversations that the
 //   agent's program can resume in the agent's folder, newest first
@@ -10,7 +10,9 @@
 // Claude Code keeps a folder's sessions in <config folder>/projects/<folder name>/,
 // and the server reads their titles and first prompts there. Codex's
 // app-server lists a folder's threads (thread/list), as Codex's own picker
-// does. See BRIEF.org, "Facts about the agents' programs".
+// does. Antigravity's running `agy acp` answers `session/list` through the
+// agent's runner, and the server filters to the agent's folder. See BRIEF.org,
+// "Conversations to resume".
 
 import { claudeProject } from "../conversation/claude-writer.ts";
 import {
@@ -23,18 +25,18 @@ import {
 import { errorMessage } from "../shared/errors.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { type ProgramRun, programRun, talk } from "./programs.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** The programs whose sessions the server resumes. The fake harness of the checks keeps none. */
-export type Resumer = "claude" | "codex" | "fake";
+export type Resumer = "claude" | "codex" | "antigravity" | "fake";
 
 /** A conversation that the agent's program can resume. */
 export interface Session {
-  /** What /resume takes: Claude's session UUID, or Codex's thread ID. */
+  /** What /resume takes: Claude's session UUID, Codex's thread ID, or Antigravity's session ID. */
   id: string;
-  /** Claude's custom or AI title, or Codex's thread name. */
+  /** Claude's custom or AI title, Codex's thread name, or Antigravity's session title. */
   title: string | null;
   /** The first prompt. */
   prompt: string | null;
@@ -58,6 +60,7 @@ export type SessionLister = (
   target: Target,
   cwd: string,
   run: ProgramRun,
+  runner?: { machine: MachineClient; agentId: string },
 ) => Promise<Session[]>;
 
 /** The most sessions in a list. Each program's own picker shows the newest ones first too. */
@@ -73,6 +76,7 @@ export async function answerSessions(
   store: Store,
   targets: Target[],
   list: SessionLister,
+  machines?: Map<string, MachineClient>,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
   const found = resumable(path, store, targets);
@@ -92,7 +96,9 @@ export async function answerSessions(
             : [],
         ),
     );
-    const sessions = (await list(program, target, cwd, run))
+    const machine = machines?.get(target.id);
+    const runner = machine ? { machine, agentId: agent.record.id } : undefined;
+    const sessions = (await list(program, target, cwd, run, runner))
       .filter((s) => s.id !== own)
       .map((s) => ({ ...s, running: running.has(s.id) }));
     return Response.json({ program, sessions } satisfies SessionsAnswer);
@@ -118,10 +124,15 @@ export function resumable(
   const found = findAgent(path, store, targets);
   if (!found) return errorResponse(404, "no such agent");
   const program = found.agent.record.harness;
-  if (program !== "claude" && program !== "codex" && program !== "fake") {
+  if (
+    program !== "claude" &&
+    program !== "codex" &&
+    program !== "antigravity" &&
+    program !== "fake"
+  ) {
     return errorResponse(
       409,
-      `the dashboard resumes sessions of claude and codex, not of ${program || "this agent"}`,
+      `the dashboard resumes sessions of claude, codex, and antigravity, not of ${program || "this agent"}`,
     );
   }
   const cwd = found.agent.record.cwd;
@@ -136,8 +147,10 @@ export function listSessions(
   target: Target,
   cwd: string,
   run: ProgramRun,
+  runner?: { machine: MachineClient; agentId: string },
 ): Promise<Session[]> {
   if (program === "fake") return Promise.resolve([]);
+  if (program === "antigravity") return listAntigravity(runner, cwd);
   return program === "claude"
     ? listClaude(target.ssh, cwd, run)
     : listCodex(target.ssh, cwd, run);
@@ -295,3 +308,62 @@ export function codexSessions(threads: unknown): Session[] {
       : [],
   );
 }
+
+// ---------------------------------------------------------------------------
+// Antigravity
+
+async function listAntigravity(
+  runner: { machine: MachineClient; agentId: string } | undefined,
+  cwd: string,
+): Promise<Session[]> {
+  if (!runner) throw new Error("the machine has no client");
+  const answer = await runner.machine.call(runner.agentId, {
+    type: "sessions",
+  });
+  if (!answer.ok) {
+    if (answer.error === "unknown_request") {
+      throw new Error(
+        "The agent's runner is older than this action. Restart the agent, with restart in the palette, to run it with the current code.",
+      );
+    }
+    throw new Error(String(answer.message ?? answer.error));
+  }
+  return antigravitySessions(answer.sessions, cwd);
+}
+
+/**
+ * The sessions in the runner's answer from Antigravity's `session/list`.
+ * agy 1.5.17 ignores the `cwd` parameter on `session/list` (docs/antigravity/E11.org),
+ * so the server filters to the agent's folder here and caps at LIMIT, newest first.
+ */
+export function antigravitySessions(sessions: unknown, cwd: string): Session[] {
+  if (!Array.isArray(sessions)) return [];
+  const want = normalizeFolder(cwd);
+  return sessions
+    .flatMap((s) => {
+      if (typeof s?.id !== "string" || !ID.test(s.id)) return [];
+      if (
+        typeof s.cwd === "string" &&
+        s.cwd &&
+        normalizeFolder(s.cwd) !== want
+      ) {
+        return [];
+      }
+      return [
+        {
+          id: s.id,
+          title: typeof s.title === "string" && s.title ? s.title : null,
+          prompt: null,
+          updatedAt:
+            typeof s.updatedAt === "number" && Number.isFinite(s.updatedAt)
+              ? s.updatedAt
+              : 0,
+        },
+      ];
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, LIMIT);
+}
+
+const normalizeFolder = (path: string) =>
+  path.length > 1 ? path.replace(/\/+$/, "") : path;

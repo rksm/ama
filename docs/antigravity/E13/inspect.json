@@ -1,0 +1,446 @@
+{
+  "ids": {
+    "idDefault": "ec420401-5652-43ed-91f7-d16c0491f004",
+    "idEmpty": "653684ed-2b96-4cda-87da-04aa530dbac5",
+    "copyId1": "66ad99ba-edb9-4cb0-ba05-9bc9806a1aaa",
+    "idAgent": "789b357a-b156-44e6-9248-779ccbf12817",
+    "copyId2": "f7e33324-d020-4824-bd2d-03faf3152300"
+  },
+  "paths": {
+    "PROJ_A": "/tmp/ama-agy-e13/proj with spaces & 'quotes'",
+    "PROJ_B": "/tmp/ama-agy-e13/proj-b"
+  },
+  "defaultTranscriptHasProjA": false,
+  "defaultDbMtimeBefore": 1795722643280.3025,
+  "listDefault": {
+    "sessions": [
+      {
+        "sessionId": "ec420401-5652-43ed-91f7-d16c0491f004",
+        "cwd": "/tmp/ama-agy-e13/proj%20with%20spaces%20&%20%27quotes%27",
+        "title": "Remember the codeword COBALT and reply with just OK.",
+        "updatedAt": "2026-11-26T19:50:46Z"
+      }
+    ]
+  },
+  "listResumed1": {
+    "sessions": [
+      {
+        "sessionId": "66ad99ba-edb9-4cb0-ba05-9bc9806a1aaa",
+        "cwd": "/tmp/ama-agy-e13/proj%20with%20spaces%20&%20%27quotes%27",
+        "title": "Remember the codeword COBALT and reply with just OK.",
+        "updatedAt": "2026-11-26T19:50:49Z"
+      }
+    ]
+  },
+  "inspectDefault": {
+    "tables": [
+      {
+        "name": "trajectory_meta",
+        "sql": "CREATE TABLE `trajectory_meta` (`trajectory_id` text,`cascade_id` text,`trajectory_type` integer,`source` integer,PRIMARY KEY (`trajectory_id`))"
+      },
+      {
+        "name": "steps",
+        "sql": "CREATE TABLE `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,`has_subtrajectory` numeric NOT NULL DEFAULT false,`metadata` blob,`error_details` blob,`permissions` blob,`task_details` blob,`render_info` blob,`step_payload` blob,`step_format` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "gen_metadata",
+        "sql": "CREATE TABLE `gen_metadata` (`idx` integer,`data` blob,`size` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "executor_metadata",
+        "sql": "CREATE TABLE `executor_metadata` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "parent_references",
+        "sql": "CREATE TABLE `parent_references` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "trajectory_metadata_blob",
+        "sql": "CREATE TABLE `trajectory_metadata_blob` (`id` text DEFAULT \"main\",`data` blob,PRIMARY KEY (`id`))"
+      },
+      {
+        "name": "battle_mode_infos",
+        "sql": "CREATE TABLE `battle_mode_infos` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      }
+    ],
+    "meta": [
+      {
+        "trajectory_id": "1ebd8840-f753-4ebe-8470-296b74072838",
+        "cascade_id": "ec420401-5652-43ed-91f7-d16c0491f004",
+        "trajectory_type": 4,
+        "source": 17
+      }
+    ],
+    "blobs": [
+      {
+        "id": "main",
+        "len": 248,
+        "fields": [
+          {
+            "field": 1,
+            "wire": "bytes",
+            "len": 67,
+            "nested": [
+              {
+                "field": 1,
+                "wire": "bytes",
+                "len": 63,
+                "text": "file:///tmp/ama-agy-e13/proj%20with%20spaces%20&%20%27quotes%27"
+              },
+              {
+                "field": 3,
+                "wire": "bytes",
+                "len": 0,
+                "text": ""
+              }
+            ]
+          },
+          {
+            "field": 2,
+            "wire": "bytes",
+            "len": 11,
+            "nested": [
+              {
+                "field": 1,
+                "wire": "varint",
+                "value": "1795722643"
+              },
+              {
+                "field": 2,
+                "wire": "varint",
+                "value": "260439968"
+              }
+            ]
+          },
+          {
+            "field": 3,
+            "wire": "bytes",
+            "len": 36,
+            "text": "d827cced-636c-4134-9ec6-f3e7d200730a"
+          },
+          {
+            "field": 6,
+            "wire": "bytes",
+            "len": 36,
+            "text": "ec420401-5652-43ed-91f7-d16c0491f004"
+          },
+          {
+            "field": 7,
+            "wire": "bytes",
+            "len": 63,
+            "text": "file:///tmp/ama-agy-e13/proj%20with%20spaces%20&%20%27quotes%27"
+          },
+          {
+            "field": 18,
+            "wire": "bytes",
+            "len": 19,
+            "text": "default-cli-project"
+          },
+          {
+            "field": 25,
+            "wire": "varint",
+            "value": "1"
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "idx": 0,
+        "step_type": 14,
+        "status": 3,
+        "len": 1880
+      },
+      {
+        "idx": 1,
+        "step_type": 15,
+        "status": 3,
+        "len": 452
+      }
+    ]
+  },
+  "inspectEmpty": {
+    "tables": [
+      {
+        "name": "trajectory_meta",
+        "sql": "CREATE TABLE `trajectory_meta` (`trajectory_id` text,`cascade_id` text,`trajectory_type` integer,`source` integer,PRIMARY KEY (`trajectory_id`))"
+      },
+      {
+        "name": "steps",
+        "sql": "CREATE TABLE `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,`has_subtrajectory` numeric NOT NULL DEFAULT false,`metadata` blob,`error_details` blob,`permissions` blob,`task_details` blob,`render_info` blob,`step_payload` blob,`step_format` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "gen_metadata",
+        "sql": "CREATE TABLE `gen_metadata` (`idx` integer,`data` blob,`size` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "executor_metadata",
+        "sql": "CREATE TABLE `executor_metadata` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "parent_references",
+        "sql": "CREATE TABLE `parent_references` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "trajectory_metadata_blob",
+        "sql": "CREATE TABLE `trajectory_metadata_blob` (`id` text DEFAULT \"main\",`data` blob,PRIMARY KEY (`id`))"
+      },
+      {
+        "name": "battle_mode_infos",
+        "sql": "CREATE TABLE `battle_mode_infos` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      }
+    ],
+    "meta": [
+      {
+        "trajectory_id": "6fd13727-58df-492f-9b4c-d6e3dd9591f3",
+        "cascade_id": "653684ed-2b96-4cda-87da-04aa530dbac5",
+        "trajectory_type": 4,
+        "source": 17
+      }
+    ],
+    "blobs": [
+      {
+        "id": "main",
+        "len": 316,
+        "fields": [
+          {
+            "field": 1,
+            "wire": "bytes",
+            "len": 34,
+            "nested": [
+              {
+                "field": 1,
+                "wire": "bytes",
+                "len": 30,
+                "text": "file:///tmp/ama-agy-e13/proj-b"
+              },
+              {
+                "field": 3,
+                "wire": "bytes",
+                "len": 0,
+                "text": ""
+              }
+            ]
+          },
+          {
+            "field": 1,
+            "wire": "bytes",
+            "len": 67,
+            "nested": [
+              {
+                "field": 1,
+                "wire": "bytes",
+                "len": 63,
+                "text": "file:///tmp/ama-agy-e13/proj%20with%20spaces%20&%20%27quotes%27"
+              },
+              {
+                "field": 3,
+                "wire": "bytes",
+                "len": 0,
+                "text": ""
+              }
+            ]
+          },
+          {
+            "field": 2,
+            "wire": "bytes",
+            "len": 11,
+            "nested": [
+              {
+                "field": 1,
+                "wire": "varint",
+                "value": "1795722646"
+              },
+              {
+                "field": 2,
+                "wire": "varint",
+                "value": "20654070"
+              }
+            ]
+          },
+          {
+            "field": 3,
+            "wire": "bytes",
+            "len": 36,
+            "text": "5cc3d87e-9c53-45fe-bbcf-580f8f508785"
+          },
+          {
+            "field": 6,
+            "wire": "bytes",
+            "len": 36,
+            "text": "653684ed-2b96-4cda-87da-04aa530dbac5"
+          },
+          {
+            "field": 7,
+            "wire": "bytes",
+            "len": 30,
+            "text": "file:///tmp/ama-agy-e13/proj-b"
+          },
+          {
+            "field": 7,
+            "wire": "bytes",
+            "len": 63,
+            "text": "file:///tmp/ama-agy-e13/proj%20with%20spaces%20&%20%27quotes%27"
+          },
+          {
+            "field": 18,
+            "wire": "bytes",
+            "len": 19,
+            "text": "default-cli-project"
+          },
+          {
+            "field": 25,
+            "wire": "varint",
+            "value": "1"
+          }
+        ]
+      }
+    ],
+    "steps": []
+  },
+  "summariesDefault": [
+    {
+      "conversation_id": "ec420401-5652-43ed-91f7-d16c0491f004",
+      "title": "",
+      "step_count": 2,
+      "workspace_uris": "[\"file:///tmp/ama-agy-e13/proj%20with%20spaces%20\\u0026%20%27quotes%27\"]",
+      "parent_conversation_id": "",
+      "nesting_depth": 0
+    },
+    {
+      "conversation_id": "653684ed-2b96-4cda-87da-04aa530dbac5",
+      "title": "",
+      "step_count": 0,
+      "workspace_uris": "[\"file:///tmp/ama-agy-e13/proj-b\",\"file:///tmp/ama-agy-e13/proj%20with%20spaces%20\\u0026%20%27quotes%27\"]",
+      "parent_conversation_id": "",
+      "nesting_depth": 0
+    }
+  ],
+  "inspectAgent": {
+    "tables": [
+      {
+        "name": "trajectory_meta",
+        "sql": "CREATE TABLE `trajectory_meta` (`trajectory_id` text,`cascade_id` text,`trajectory_type` integer,`source` integer,PRIMARY KEY (`trajectory_id`))"
+      },
+      {
+        "name": "steps",
+        "sql": "CREATE TABLE `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,`has_subtrajectory` numeric NOT NULL DEFAULT false,`metadata` blob,`error_details` blob,`permissions` blob,`task_details` blob,`render_info` blob,`step_payload` blob,`step_format` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "gen_metadata",
+        "sql": "CREATE TABLE `gen_metadata` (`idx` integer,`data` blob,`size` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "executor_metadata",
+        "sql": "CREATE TABLE `executor_metadata` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "parent_references",
+        "sql": "CREATE TABLE `parent_references` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      },
+      {
+        "name": "trajectory_metadata_blob",
+        "sql": "CREATE TABLE `trajectory_metadata_blob` (`id` text DEFAULT \"main\",`data` blob,PRIMARY KEY (`id`))"
+      },
+      {
+        "name": "battle_mode_infos",
+        "sql": "CREATE TABLE `battle_mode_infos` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))"
+      }
+    ],
+    "meta": [
+      {
+        "trajectory_id": "cd32ad96-8669-4569-9cb3-541bd9c4a6fa",
+        "cascade_id": "789b357a-b156-44e6-9248-779ccbf12817",
+        "trajectory_type": 4,
+        "source": 17
+      }
+    ],
+    "blobs": [
+      {
+        "id": "main",
+        "len": 183,
+        "fields": [
+          {
+            "field": 1,
+            "wire": "bytes",
+            "len": 34,
+            "nested": [
+              {
+                "field": 1,
+                "wire": "bytes",
+                "len": 30,
+                "text": "file:///tmp/ama-agy-e13/proj-b"
+              },
+              {
+                "field": 3,
+                "wire": "bytes",
+                "len": 0,
+                "text": ""
+              }
+            ]
+          },
+          {
+            "field": 2,
+            "wire": "bytes",
+            "len": 12,
+            "nested": [
+              {
+                "field": 1,
+                "wire": "varint",
+                "value": "1795722652"
+              },
+              {
+                "field": 2,
+                "wire": "varint",
+                "value": "536060371"
+              }
+            ]
+          },
+          {
+            "field": 3,
+            "wire": "bytes",
+            "len": 36,
+            "text": "f731b5fc-196b-466f-8db6-d60b4d717de1"
+          },
+          {
+            "field": 6,
+            "wire": "bytes",
+            "len": 36,
+            "text": "789b357a-b156-44e6-9248-779ccbf12817"
+          },
+          {
+            "field": 7,
+            "wire": "bytes",
+            "len": 30,
+            "text": "file:///tmp/ama-agy-e13/proj-b"
+          },
+          {
+            "field": 18,
+            "wire": "bytes",
+            "len": 19,
+            "text": "default-cli-project"
+          },
+          {
+            "field": 25,
+            "wire": "varint",
+            "value": "1"
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "idx": 0,
+        "step_type": 14,
+        "status": 3,
+        "len": 1845
+      },
+      {
+        "idx": 1,
+        "step_type": 15,
+        "status": 3,
+        "len": 450
+      }
+    ]
+  }
+}

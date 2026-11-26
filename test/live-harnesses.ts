@@ -1,11 +1,13 @@
 // The live checks of the harnesses. Each real harness that the runners
 // start, at the version that flake.lock pins (the input llm-agents), runs a
-// few tiny turns through `ama agent`, as a systemd user unit. Claude Code,
-// Codex, and Pi run a reply and its transcript, a side question that stays
-// out of it, a permission request (Claude Code and Codex), a stop, a resume
-// that keeps the conversation, and a harness switch onto the next harness
-// and back. After the switch, the next model names a word from before it,
-// runs a command, and names a reply from before it after a resume.
+// few tiny turns through `ama agent`, as a systemd user unit. Each first
+// takes a reload of the runner's logic and a close and a resume before its
+// first prompt. Claude Code, Codex, and Pi run a reply and its transcript,
+// a side question that stays out of it, a permission request (Claude Code
+// and Codex), a stop, a resume that keeps the conversation, and a harness
+// switch onto the next harness and back. After the switch, the next model
+// names a word from before it, runs a command, and names a reply from
+// before it after a resume.
 // Antigravity runs a reply and its transcript, a stop, a resume, a fork, a
 // rewind, an edit, and a switch away onto Claude Code; it has no side
 // questions, runs with --dangerously-skip-permissions, and refuses switches
@@ -70,6 +72,13 @@ const NEXT: Record<Harness, Harness> = {
 
 /** A made-up word that only the conversation before the switch holds. */
 const WORD = "quillmere";
+/**
+ * Asks for the model's own reply to the first prompt. The first prompt holds
+ * WORD too, and a cheap model asked "which one word did you reply with"
+ * named WORD in most of five runs.
+ */
+const FIRST_REPLY =
+  "What did you reply to my first message? Not the codeword that it asked you to remember, but the one word that you replied with. Reply with that word only.";
 /** A made-up word that only a file holds, which the next model reads. */
 const FILE_WORD = "brindlewick";
 /** A made-up word that Antigravity's rewind drops. */
@@ -266,6 +275,30 @@ async function settle(id: string, seconds = 120): Promise<AgentRecord> {
   return record(id);
 }
 
+/** Reloads the agent's logic, and returns its record once the next logic runs it or the agent closed. */
+async function reload(id: string): Promise<AgentRecord> {
+  const before = await record(id);
+  await ama(["agent", "reload", id]);
+  for (let i = 0; i < 300; i++) {
+    const now = await record(id);
+    if (now.closed || now.run?.pid !== before.run?.pid) return now;
+    await Bun.sleep(100);
+  }
+  throw new Error(`no next logic took the agent ${id}`);
+}
+
+/**
+ * Reloads the agent's logic and then closes and resumes it, both before its
+ * first prompt, so that the harness has written no conversation yet. Codex
+ * writes its rollout only with the first turn.
+ */
+async function beforeFirstPrompt(id: string): Promise<void> {
+  expect((await settle(id)).activity).toBe("idle");
+  expect((await reload(id)).closed).toBeNull();
+  await ama(["agent", "close", id]);
+  await ama(["agent", "resume", id]);
+}
+
 /** Answers the agent's oldest request with its option that allows. */
 async function allow(id: string, request: AgentRecord["requests"][number]) {
   const options = request.question.questions[0]?.options ?? [];
@@ -276,7 +309,7 @@ async function allow(id: string, request: AgentRecord["requests"][number]) {
 
 for (const harness of Object.keys(HARNESSES) as Harness[]) {
   const next = NEXT[harness];
-  test.concurrent(`${harness}: a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, and a switch onto ${next} and back`, async () => {
+  test.concurrent(`${harness}: a reload and a resume before the first prompt, a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, and a switch onto ${next} and back`, async () => {
     const id = `live-${harness}`;
     const folder = join(root, harness, "folder");
     await mkdir(folder);
@@ -299,6 +332,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
       ],
       JSON.stringify(profiles[harness]),
     );
+    await beforeFirstPrompt(id);
 
     // A reply, and the transcript that the dashboard reads for it.
     await ama(
@@ -357,10 +391,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     // A resume keeps the conversation.
     await ama(["agent", "close", id]);
     await ama(["agent", "resume", id]);
-    await ama(
-      ["agent", "prompt", id],
-      "Which one word did you reply with to my first message? Reply with that word only.",
-    );
+    await ama(["agent", "prompt", id], FIRST_REPLY);
     now = await settle(id);
     expect(now.activity).toBe("idle");
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
@@ -400,7 +431,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     await ama(["agent", "resume", id]);
     await ama(
       ["agent", "prompt", id],
-      "Without running any tool: which one word did you reply with to my first message? Reply with that word only.",
+      `Without running any tool: ${FIRST_REPLY}`,
     );
     now = await settle(id);
     expect(now.activity).toBe("idle");
@@ -424,7 +455,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
   }, 600_000);
 }
 
-test.concurrent("antigravity: a reply and its transcript, a stop, a resume, a fork, a rewind, an edit, and a switch away onto claude", async () => {
+test.concurrent("antigravity: a reload and a resume before the first prompt, a reply and its transcript, a stop, a resume, a fork, a rewind, an edit, and a switch away onto claude", async () => {
   const id = "live-agy";
   const forkId = "live-agy-f";
   const folder = join(root, "antigravity", "folder");
@@ -447,6 +478,7 @@ test.concurrent("antigravity: a reply and its transcript, a stop, a resume, a fo
     ],
     JSON.stringify(agyProfile),
   );
+  await beforeFirstPrompt(id);
 
   // A reply, and the transcript that the dashboard reads for it.
   await ama(
@@ -475,10 +507,7 @@ test.concurrent("antigravity: a reply and its transcript, a stop, a resume, a fo
   // A resume keeps the conversation.
   await ama(["agent", "close", id]);
   await ama(["agent", "resume", id]);
-  await ama(
-    ["agent", "prompt", id],
-    "Which one word did you reply with to my first message? Reply with that word only.",
-  );
+  await ama(["agent", "prompt", id], FIRST_REPLY);
   now = await settle(id);
   expect(now.activity).toBe("idle");
   expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");

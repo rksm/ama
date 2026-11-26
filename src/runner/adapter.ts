@@ -157,6 +157,15 @@ export interface HarnessCommand {
   description: string;
 }
 
+/** A conversation that a harness's session list reports, such as Antigravity's `session/list`. */
+export interface HarnessSession {
+  id: string;
+  cwd: string | null;
+  title: string | null;
+  /** When the conversation last changed, in ms since the epoch. */
+  updatedAt: number;
+}
+
 export interface Prompt {
   text: string;
   /**
@@ -189,6 +198,8 @@ export interface Adapter {
    * changes no files. It runs also during a turn and while a request waits.
    */
   side(question: string, history: SideExchange[]): Promise<string>;
+  /** Lists the conversations in the harness's data folder, when the runner supplies them. */
+  sessions?(): Promise<HarnessSession[]>;
   /** Ends the harness. Resolves when its process has ended. */
   stop(): Promise<void>;
 }

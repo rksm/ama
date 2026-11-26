@@ -48,13 +48,14 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
   - Check ~initialize~'s ~agentCapabilities~ / ~_meta.antigravity~ and ~available_commands_update~ in a scratch run, or check binary strings (~strings $(readlink -f $(which agy)) | grep -E 'acp.*btw|side_question'~).
   - If a side-question RPC or ~/btw~ channel appears, verify in a scratch run that it neither writes to =transcript_full.jsonl= nor answers a running ~session/prompt~ early.
 
-* 5. No message IDs in reply chunks (no streamed reply)
+* 5. No message IDs in reply chunks (byte-offset workaround)
 
-- *What agy 1.5.17 does:* ~agent_message_chunk~ (and ~agent_thought_chunk~) updates carry only ~content: { type: "text", text }~ with no message or step ID, and =transcript_full.jsonl= records steps by ~step_index~ with no matching wire ID.
-- *What it means for ama:* ama's streamed reply deduplicates live chunks against transcript entries by message ID (=BRIEF.org=, "The streamed reply"), so =src/runner/antigravity.ts= emits no ~text~ events and the conversation page shows replies only once =transcript_full.jsonl= has them.
-- *Evidence:* =docs/antigravity/E1.org= (=E1/wire1.jsonl=).
+- *What agy 1.5.17 does:* ~agent_message_chunk~ (and ~agent_thought_chunk~) updates carry only ~content: { type: "text", text }~ with no message or step ID, and =transcript_full.jsonl= records steps by ~step_index~ with no matching wire ID. However, agy writes every prior step (~USER_INPUT~, tool results, ~SYSTEM_MESSAGE~) to =transcript_full.jsonl= before starting the next model call, holds concurrent steers and background-task notices until the running ~PLANNER_RESPONSE~ completes, ends every completed ~PLANNER_RESPONSE~ with ~usage_update~, and prepends ~\n\n~ to the first chunk of any second or later reply in one ACP turn.
+- *What it means for ama:* Streamed replies work via a byte-offset workaround (=BRIEF.org=, "The streamed reply" and "The Antigravity adapter"): ~src/runner/antigravity.ts~ reads the current byte size of =transcript_full.jsonl= when the first ~agent_message_chunk~ of a reply arrives (stripping a single leading ~\n\n~ and resetting on ~usage_update~, ~tool_call~, or turn end), and ~src/conversation/antigravity.ts~ sets the line's raw byte offset as ~reply.id~ (which stays unique even across rewinds where ~step_index~ repeats). If a newer agy ever writes another step to =transcript_full.jsonl= mid-reply or changes ~usage_update~ placement, the offset could stop matching; native wire IDs matching a transcript field would remove the filesystem dependency.
+- *Evidence:* =docs/antigravity/E1.org= (=E1/wire1.jsonl=), =docs/antigravity/E12.org= (=E12/wire.jsonl=, =E12/timeline.jsonl=, =E12/transcript.jsonl=, =E12/wire-bg.jsonl=, =E12/timeline-bg.jsonl=, =E12/transcript-bg.jsonl=).
 - *How to check again:*
   - Inspect ~agent_message_chunk~ lines in any scratch ~agy acp~ wire log (or check ~AgentMessageChunkSessionUpdate~ fields in the binary) for a message/step ID that matches a field written into =transcript_full.jsonl=.
+  - Re-verify in a scratch run that =transcript_full.jsonl= still receives prior steps before the first ~agent_message_chunk~, holds concurrent steers and background notices until ~PLANNER_RESPONSE~ lands, and emits ~usage_update~ at the end of every ~PLANNER_RESPONSE~.
 
 * 6. Commands and skills announced only inside an ACP session
 
@@ -67,7 +68,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 * 7. No presence lock for ACP sessions
 
 - *What agy 1.5.17 does:* Terminal ~agy~ holds per-conversation lock files in =<data folder>/presence/=, but ~agy acp~ holds none. When a second ~agy~ process starts on the same data folder while an ACP turn is running, it logs ="Resuming 1 conversation(s) interrupted by server restart"=, cancels the running step, posts a server-restart notice, and runs the first conversation concurrently alongside the first process (duplicating step indexes and commands). Even ~agy models~ logs that resume at startup.
-- *What it means for ama:* Every Antigravity agent must run with its own data folder (~--app-data-dir ama/<agent ID>~), which costs 1.5–4.5 MB per agent and keeps conversations out of agy's default =antigravity-cli= folder (compounding shortcoming 8).
+- *What it means for ama:* Every Antigravity agent must run with its own data folder (~--app-data-dir ama/<agent ID>~), which costs 1.5–4.5 MB per agent and keeps conversations out of agy's default =antigravity-cli= folder (compounding shortcoming 8). ~ama agent forget~ now deletes that per-agent folder (and its conversation) when a closed agent is forgotten, while leaving legacy =~/.gemini= records untouched.
 - *Evidence:* =docs/antigravity/E4.org= (=E4/transcript-A-taken-over.jsonl=, =E4/wire-own-folder.jsonl=).
 - *How to check again:*
   - Watch ~agy changelog~ for ACP presence locks or concurrent ~agy acp~ sessions on one data folder.
@@ -76,7 +77,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 * 8. Top-level ~agy~ takes no data folder or Gemini folder
 
 - *What agy 1.5.17 does:* ~--app-data-dir~ and ~--gemini-dir~ exist only on ~agy acp~, not on top-level ~agy~. Top-level ~agy~ also ignores ~ANTIGRAVITY_APP_DATA_DIR~: running ~ANTIGRAVITY_APP_DATA_DIR=ama/x agy --conversation <ID>~ looks only in the default =antigravity-cli= folder and fails with ='conversation "<ID>" not found'=.
-- *What it means for ama:* Because each agent lives in =<Gemini folder>/ama/<agent ID>= (shortcoming 7), a terminal cannot resume an ama Antigravity agent. Closed agents in their own data folders have no resume command (=src/server/closed.ts=), and terminal hand-off (and ~agy models~ reading a non-default Gemini folder) is unavailable.
+- *What it means for ama:* Because each agent lives in =<Gemini folder>/ama/<agent ID>= (shortcoming 7), a terminal cannot resume an ama Antigravity agent. Closed agents in their own data folders have no resume command (=src/server/closed.ts=), and terminal hand-off out of ama (and ~agy models~ reading a non-default Gemini folder) is unavailable. Moving *into* ama works via the palette's "Resume a session by its ID", which reads =conversations/<ID>.db= read-only in =antigravity-cli= or =ama/<agent ID>= (=docs/antigravity/E13.org=) and continues a copy in the new agent's own data folder.
 - *Evidence:* =docs/antigravity/E4.org=, ~agy --help~ vs ~agy acp --help~.
 - *How to check again:*
   - Run ~agy --help~ and look for ~--app-data-dir~ and ~--gemini-dir~ (or an environment variable in ~agy changelog~).
@@ -112,3 +113,13 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
   - Re-verify that =transcript_full.jsonl= remains append-only with ~{"step_index":N,~ at the start of every line and repeating indices after a rewind, and that cut and copied SQLite databases still resume via ~session/resume~.
   - Check whether terminal ~/rewind~ adds a conversation-only option or exposes ~RevertToCascadeStep~ over ACP.
   - ~just live-harnesses~ now runs Antigravity rewind, fork, and edit on every ~agy~ update, verifying these points automatically.
+
+* 11. ~session/list~ ignores its ~cwd~ parameter (and per-agent folders isolate lists)
+
+- *What agy 1.5.17 does:* ACP ~session/list~ returns every non-empty top-level conversation in the process's data folder (with ~sessionId~, ~cwd~, ~title~, and ~updatedAt~, omitting empty and subagent sessions and picking up edit copies immediately), but ignores the ~cwd~ field in ~params~: passing ~{cwd: "/path/A"}~ or a nonexistent path returns conversations from every folder in the data dir.
+- *What it means for ama:*
+  - The runner's ~sessions~ request calls ~session/list~ on the agent's running ~agy acp~ process, and =src/server/sessions.ts= filters by each entry's ~cwd~ field client-side (mainly relevant for older agents sharing agy's default =antigravity-cli= folder).
+  - Because each new agent runs in its own data folder (~ama/<agent ID>~, shortcoming 7), ~R~ lists only the conversations in that agent's data folder (such as its edit copies), not conversations from terminal ~agy~ in =~/.gemini/antigravity-cli=.
+- *Evidence:* =docs/antigravity/E11.org= (=E11/wire.jsonl=, =E11/wire-subagent.jsonl=).
+- *How to check again:*
+  - Scratch run: create two conversations in different project folders inside one scratch data dir, call ~session/list~ with ~{cwd: projA}~, and check whether ~projB~ is omitted.

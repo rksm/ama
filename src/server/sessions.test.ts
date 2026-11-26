@@ -10,10 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { record } from "./fixtures/record.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import {
   answerSessions,
+  antigravitySessions,
   claudeSessions,
   codexSessions,
   listSessions,
@@ -236,9 +237,158 @@ test("GET sessions leaves out the agent's own session and marks one that another
   expect(listed).toEqual(["local claude /work/app"]);
 });
 
-test("Only Claude and Codex agents resume sessions", async () => {
+test("Only Claude, Codex, and Antigravity agents resume sessions", async () => {
   const { get, listed } = setup([{ harness: "pi" }]);
   expect((await get("w1:p1")).status).toBe(409);
   expect((await get("w1:p9")).status).toBe(404);
   expect(listed).toEqual([]);
+});
+
+test("Antigravity sessions filter to the agent's folder, sort newest first, and drop bad IDs", () => {
+  expect(
+    antigravitySessions(
+      [
+        {
+          id: A,
+          cwd: "/work/app/",
+          title: "Older",
+          updatedAt: 1_000,
+        },
+        {
+          id: B,
+          cwd: "/work/app",
+          title: "Newer",
+          updatedAt: 2_000,
+        },
+        {
+          id: C,
+          cwd: "/work/other",
+          title: "Other folder",
+          updatedAt: 3_000,
+        },
+        {
+          id: "01a1c520-8191-7aa0-a046-6a4794955ac8",
+          cwd: null,
+          title: "",
+          updatedAt: 1_500,
+        },
+        { id: "bad id", cwd: "/work/app", title: "Nope", updatedAt: 4_000 },
+      ],
+      "/work/app",
+    ),
+  ).toEqual([
+    { id: B, title: "Newer", prompt: null, updatedAt: 2_000 },
+    {
+      id: "01a1c520-8191-7aa0-a046-6a4794955ac8",
+      title: null,
+      prompt: null,
+      updatedAt: 1_500,
+    },
+    { id: A, title: "Older", prompt: null, updatedAt: 1_000 },
+  ]);
+  expect(antigravitySessions(undefined, "/work/app")).toEqual([]);
+});
+
+test("GET sessions asks an Antigravity agent's runner, filters own and other folders, and surfaces runner errors", async () => {
+  const called: { id: string; request: Record<string, unknown> }[] = [];
+  let reply: Record<string, unknown> = {
+    ok: true,
+    sessions: [
+      { id: A, cwd: "/work/app", title: "Current", updatedAt: 3_000 },
+      { id: B, cwd: "/work/app", title: "Other agent's", updatedAt: 2_000 },
+      { id: C, cwd: "/work/app", title: "Edit copy", updatedAt: 1_000 },
+      {
+        id: "01a1c520-8191-7aa0-a046-6a4794955ac8",
+        cwd: "/work/elsewhere",
+        title: "Wrong folder",
+        updatedAt: 4_000,
+      },
+    ],
+  };
+  const machine: MachineClient = {
+    async call(id, request) {
+      called.push({ id, request });
+      return reply as { ok: boolean; [k: string]: unknown };
+    },
+    async run() {
+      return "";
+    },
+    stream: () => ({ stop() {} }),
+    stop() {},
+  };
+  const agyAgent = (id: string, value: string): RecordView =>
+    ({
+      id,
+      workspaceId: "w1",
+      harness: "antigravity",
+      status: "idle",
+      seq: 1,
+      cwd: "/work/app",
+      unread: false,
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value,
+        source: "ama:antigravity",
+        configDir: "/g/ama/a1",
+      },
+      runner: agentOf(record({ harness: "antigravity" })).runner,
+    }) as RecordView;
+  const store = new Store(7, [local]);
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    agents: [agyAgent("a1", A), agyAgent("a2", B)],
+  });
+  const server = { timeout() {} };
+  const machines = new Map([["local", machine]]);
+  const get = (
+    pane: string,
+    map: Map<string, MachineClient> | undefined = machines,
+  ) =>
+    answerSessions(
+      new Request("http://127.0.0.1/"),
+      server,
+      { machine: "storm", pane },
+      store,
+      [local],
+      listSessions,
+      map,
+    );
+
+  const res = await get("a1");
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    program: "antigravity",
+    sessions: [
+      {
+        id: B,
+        title: "Other agent's",
+        prompt: null,
+        updatedAt: 2_000,
+        running: true,
+      },
+      {
+        id: C,
+        title: "Edit copy",
+        prompt: null,
+        updatedAt: 1_000,
+        running: false,
+      },
+    ],
+  });
+  expect(called).toEqual([{ id: "a1", request: { type: "sessions" } }]);
+
+  // An older runner without the sessions request gets a restart hint.
+  reply = {
+    ok: false,
+    error: "unknown_request",
+    message: 'no request "sessions"',
+  };
+  const old = await get("a1");
+  expect(old.status).toBe(502);
+  expect((await old.json()).error).toContain("Restart the agent");
+
+  // Missing machine client fails cleanly.
+  const missing = await get("a1", undefined);
+  expect(missing.status).toBe(502);
 });

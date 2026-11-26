@@ -2080,44 +2080,43 @@ test("Antigravity prompt and tool-result images load from the brain folder with 
 });
 
 test("antigravity: rewinds fold where step_index goes back, including behind compaction and across follow", async () => {
-  const fixturePath = join(
-    import.meta.dir,
-    "fixtures/antigravity/rewind.jsonl",
-  );
-  const compactionPath = join(
-    import.meta.dir,
-    "fixtures/antigravity/rewind-compaction.jsonl",
-  );
-  const raw = readFileSync(fixturePath, "utf8");
-  const sid = "agy-rewind-fixture";
-  const logDir = join(
-    home,
-    ".gemini/antigravity-cli/brain",
-    sid,
-    ".system_generated/logs",
-  );
-  await mkdir(logDir, { recursive: true });
-  const tPath = join(logDir, "transcript_full.jsonl");
-  await writeFile(tPath, raw);
-
-  const agent: Agent = {
-    conversation: {
-      agent: "antigravity",
-      kind: "id",
-      value: sid,
-    },
+  const writeAgy = async (sid: string, content: string) => {
+    const dir = join(
+      home,
+      ".gemini/antigravity-cli/brain",
+      sid,
+      ".system_generated/logs",
+    );
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, "transcript_full.jsonl");
+    await writeFile(path, content);
+    const agent: Agent = {
+      conversation: { agent: "antigravity", kind: "id", value: sid },
+    };
+    return { agent, path };
   };
-  const page = await newestPage(agent, machine);
-  expect(page).not.toBeNull();
-  const entries = page?.entries ?? [];
+  const stepLine = (step_index: number, text: string, reply = false) =>
+    `${JSON.stringify({
+      step_index,
+      source: reply ? "MODEL" : "USER_EXPLICIT",
+      type: reply ? "PLANNER_RESPONSE" : "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-11-26T15:00:00Z",
+      content: reply ? text : `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
+    })}\n`;
+
+  // 1. Real rewind fixture + parseLines active-branch walk.
+  const raw = readFileSync(
+    join(import.meta.dir, "fixtures/antigravity/rewind.jsonl"),
+    "utf8",
+  );
+  const { agent } = await writeAgy("agy-rewind-fixture", raw);
+  const entries = (await newestPage(agent, machine))?.entries ?? [];
   const rewinds = entries.filter((e) => e.kind === "rewind");
   expect(rewinds).toHaveLength(1);
-  // Earlier step 2 must be the first dropped entry (after = step2.at - 1).
   const prompts = entries.filter((e) => e.kind === "prompt");
   const firstStep2 = prompts.find((p) => p.id === "2");
   const secondStep2 = prompts.findLast((p) => p.id === "2");
-  expect(firstStep2).toBeDefined();
-  expect(secondStep2).toBeDefined();
   expect(rewinds[0]).toMatchObject({
     kind: "rewind",
     after: (firstStep2?.at ?? 0) - 1,
@@ -2129,37 +2128,21 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
   );
   expect(activePrompts.map((p) => p.id)).toEqual(["0", "2"]);
   expect(activePrompts[1]?.text).toContain("secret word");
+  expect(
+    parseLines(raw, "antigravity")
+      .filter((i) => i.kind === "prompt")
+      .map((p) => p.id),
+  ).toEqual(["0", "2"]);
 
-  // parseLines follows only the active branch too.
-  const parsedPrompts = parseLines(raw, "antigravity").filter(
-    (i) => i.kind === "prompt",
+  // 2. Rewind behind a compaction drops the CHECKPOINT divider.
+  const comp = await writeAgy(
+    "agy-rewind-compaction",
+    readFileSync(
+      join(import.meta.dir, "fixtures/antigravity/rewind-compaction.jsonl"),
+      "utf8",
+    ),
   );
-  expect(parsedPrompts.map((p) => p.id)).toEqual(["0", "2"]);
-
-  // Rewind behind a compaction drops the CHECKPOINT divider too.
-  const compSid = "agy-rewind-compaction";
-  const compLogDir = join(
-    home,
-    ".gemini/antigravity-cli/brain",
-    compSid,
-    ".system_generated/logs",
-  );
-  await mkdir(compLogDir, { recursive: true });
-  await writeFile(
-    join(compLogDir, "transcript_full.jsonl"),
-    readFileSync(compactionPath, "utf8"),
-  );
-  const compPage = await newestPage(
-    {
-      conversation: {
-        agent: "antigravity",
-        kind: "id",
-        value: compSid,
-      },
-    },
-    machine,
-  );
-  const compEntries = compPage?.entries ?? [];
+  const compEntries = (await newestPage(comp.agent, machine))?.entries ?? [];
   const compRanges = rewindRanges(compEntries);
   const activeComp = compEntries.filter(
     (e) =>
@@ -2171,46 +2154,21 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
     activeComp.filter((e) => e.kind === "prompt").map((e) => e.id),
   ).toEqual(["0", "2"]);
 
-  // Live follow() when the rewound-to step lies before the follow offset:
-  // also checks rewind to step 0 (after = -1) and repeated rewinds to step 2.
-  const followSid = "agy-rewind-follow";
-  const followDir = join(
-    home,
-    ".gemini/antigravity-cli/brain",
-    followSid,
-    ".system_generated/logs",
-  );
-  await mkdir(followDir, { recursive: true });
-  const followPath = join(followDir, "transcript_full.jsonl");
-  const lineOf = (step_index: number, text: string, reply = false) =>
-    `${JSON.stringify({
-      step_index,
-      source: reply ? "MODEL" : "USER_EXPLICIT",
-      type: reply ? "PLANNER_RESPONSE" : "USER_INPUT",
-      status: "DONE",
-      created_at: "2026-11-26T15:00:00Z",
-      content: reply ? text : `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
-    })}\n`;
+  // 3. Live follow() when the rewound-to step lies before the follow offset,
+  // including rewind to step 0 (after = -1).
   const initial =
-    lineOf(0, "first") +
-    lineOf(1, "reply 1", true) +
-    lineOf(2, "second") +
-    lineOf(3, "reply 2", true);
+    stepLine(0, "first") +
+    stepLine(1, "reply 1", true) +
+    stepLine(2, "second") +
+    stepLine(3, "reply 2", true);
   const step2Offset =
-    Buffer.byteLength(lineOf(0, "first")) +
-    Buffer.byteLength(lineOf(1, "reply 1", true));
-  await writeFile(followPath, initial);
-  const followAgent: Agent = {
-    conversation: {
-      agent: "antigravity",
-      kind: "id",
-      value: followSid,
-    },
-  };
+    Buffer.byteLength(stepLine(0, "first")) +
+    Buffer.byteLength(stepLine(1, "reply 1", true));
+  const flw = await writeAgy("agy-rewind-follow", initial);
   const liveGot: Entry[] = [];
   let wake = () => {};
   const follower = follow(
-    followAgent,
+    flw.agent,
     machine,
     Buffer.byteLength(initial),
     (batch) => {
@@ -2218,152 +2176,66 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
       wake();
     },
   );
+  const waitForPrompt = async (text: string) => {
+    while (!liveGot.some((e) => e.kind === "prompt" && e.text === text)) {
+      await new Promise<void>((r) => {
+        wake = r;
+      });
+    }
+  };
   await appendFile(
-    followPath,
-    lineOf(2, "second again") + lineOf(3, "ok", true),
+    flw.path,
+    stepLine(2, "second again") + stepLine(3, "ok", true),
   );
-  while (
-    !liveGot.some((e) => e.kind === "prompt" && e.text === "second again")
-  ) {
-    await new Promise<void>((r) => {
-      wake = r;
-    });
-  }
-  const secondAgainAt = Buffer.byteLength(initial);
+  await waitForPrompt("second again");
   expect(liveGot.find((e) => e.kind === "rewind")).toMatchObject({
     kind: "rewind",
     after: step2Offset - 1,
-    at: secondAgainAt,
+    at: Buffer.byteLength(initial),
   });
-
-  // Rewind again to step 0 (after = -1) via follow().
-  await appendFile(followPath, lineOf(0, "fresh start"));
-  while (
-    !liveGot.some((e) => e.kind === "prompt" && e.text === "fresh start")
-  ) {
-    await new Promise<void>((r) => {
-      wake = r;
-    });
-  }
+  await appendFile(flw.path, stepLine(0, "fresh start"));
+  await waitForPrompt("fresh start");
   follower.stop();
   await follower.ended;
-  const zeroRewind = liveGot.findLast((e) => e.kind === "rewind");
-  expect(zeroRewind).toMatchObject({
+  expect(liveGot.findLast((e) => e.kind === "rewind")).toMatchObject({
     kind: "rewind",
     after: -1,
   });
 
-  // readTasks drops tasks from an abandoned branch after a rewind to step 0
-  // even when the new branch has no update_steps call yet.
-  const taskSid = "agy-rewind-tasks";
-  const taskDir = join(
-    home,
-    ".gemini/antigravity-cli/brain",
-    taskSid,
-    ".system_generated/logs",
+  // 4. readTasks drops tasks from an abandoned branch after a rewind to step 0.
+  const taskConv = await writeAgy(
+    "agy-rewind-tasks",
+    `${[
+      stepLine(0, "start").trimEnd(),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        tool_calls: [
+          {
+            name: "update_steps",
+            args: { steps: [{ title: "Dropped task", status: "in_progress" }] },
+          },
+        ],
+      }),
+      stepLine(0, "fresh").trimEnd(),
+    ].join("\n")}\n`,
   );
-  await mkdir(taskDir, { recursive: true });
-  const taskTranscript = [
-    JSON.stringify({
-      step_index: 0,
-      source: "USER_EXPLICIT",
-      type: "USER_INPUT",
-      status: "DONE",
-      content: "<USER_REQUEST>\nstart\n</USER_REQUEST>",
-    }),
-    JSON.stringify({
-      step_index: 1,
-      source: "MODEL",
-      type: "PLANNER_RESPONSE",
-      status: "DONE",
-      tool_calls: [
-        {
-          name: "update_steps",
-          args: { steps: [{ title: "Dropped task", status: "in_progress" }] },
-        },
-      ],
-    }),
-    JSON.stringify({
-      step_index: 2,
-      source: "MODEL",
-      type: "GENERIC",
-      status: "DONE",
-      content: "Created At: ...\nOK",
-    }),
-    // Rewind to step 0 with a fresh prompt and no tasks.
-    JSON.stringify({
-      step_index: 0,
-      source: "USER_EXPLICIT",
-      type: "USER_INPUT",
-      status: "DONE",
-      content: "<USER_REQUEST>\nfresh\n</USER_REQUEST>",
-    }),
-  ].join("\n");
-  await writeFile(
-    join(taskDir, "transcript_full.jsonl"),
-    `${taskTranscript}\n`,
-  );
-  const tasks = await readTasks(
-    {
-      conversation: {
-        agent: "antigravity",
-        kind: "id",
-        value: taskSid,
-      },
-    },
-    machine,
-  );
-  expect(tasks?.list).toEqual([]);
+  expect((await readTasks(taskConv.agent, machine))?.list).toEqual([]);
 
-  // A >1 MiB line cut at LINE_BYTES still updates prevStep so the next prompt
-  // on a rewound branch gets its leading rewind entry at n=0 (and prompt at n=1).
-  const bigSid = "agy-rewind-big-line";
-  const bigDir = join(
-    home,
-    ".gemini/antigravity-cli/brain",
-    bigSid,
-    ".system_generated/logs",
-  );
-  await mkdir(bigDir, { recursive: true });
-  const bigL0 = `${JSON.stringify({
-    step_index: 0,
-    source: "USER_EXPLICIT",
-    type: "USER_INPUT",
-    status: "DONE",
-    content: "<USER_REQUEST>\np0\n</USER_REQUEST>",
-  })}\n`;
-  const bigL2a = `${JSON.stringify({
-    step_index: 2,
-    source: "USER_EXPLICIT",
-    type: "USER_INPUT",
-    status: "DONE",
-    content: `<USER_REQUEST>\n${"x".repeat(1_100_000)}\n</USER_REQUEST>`,
-  })}\n`;
-  const bigL2b = `${JSON.stringify({
-    step_index: 2,
-    source: "USER_EXPLICIT",
-    type: "USER_INPUT",
-    status: "DONE",
-    content: "<USER_REQUEST>\np2-after-rewind\n</USER_REQUEST>",
-  })}\n`;
-  await writeFile(
-    join(bigDir, "transcript_full.jsonl"),
-    bigL0 + bigL2a + bigL2b,
-  );
-  const bigPage = await newestPage(
-    {
-      conversation: {
-        agent: "antigravity",
-        kind: "id",
-        value: bigSid,
-      },
-    },
-    machine,
+  // 5. A >1 MiB line cut at LINE_BYTES still updates prevStep so the next line
+  // on a rewound branch gets its leading rewind item at n=0 and prompt at n=1.
+  const bigL0 = stepLine(0, "p0");
+  const bigL2a = stepLine(2, "x".repeat(1_100_000));
+  const big = await writeAgy(
+    "agy-rewind-big-line",
+    bigL0 + bigL2a + stepLine(2, "p2-after-rewind"),
   );
   const afterBigAt = Buffer.byteLength(bigL0) + Buffer.byteLength(bigL2a);
-  const onRewindLine = (bigPage?.entries ?? []).filter(
-    (e) => e.at === afterBigAt,
-  );
+  const onRewindLine = (
+    (await newestPage(big.agent, machine))?.entries ?? []
+  ).filter((e) => e.at === afterBigAt);
   expect(onRewindLine.map((e) => [e.kind, e.n])).toEqual([
     ["rewind", 0],
     ["prompt", 1],

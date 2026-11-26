@@ -155,6 +155,22 @@ logic2: thread/resume (same app-server): {"code":-32600,"message":"no rollout fo
 - The experimental API stays as the first ~initialize~ set it.
 - ~thread/resume~ failed because the thread had no turn yet. I did not check it on a thread with turns.
 
+Checked again on 2026-11-26, after a reload closed a new Codex agent of Robert's on storm: Robert switched a Claude agent without a conversation to Codex, Codex started a thread, and 6 s later the reload's next logic and the fallback to the old one both exited with code 1 at ~thread/resume~. With Codex 0.171.0 and 0.172.0, ~codex app-server~ in a scratch ~CODEX_HOME~, one connection:
+
+#+BEGIN_EXAMPLE
+thread/start: the thread names its rollout's path, which is not on disk
+thread/resume {threadId, excludeTurns}: {"code":-32600,"message":"no rollout found for thread id …"}
+thread/resume {threadId, path, excludeTurns}: the same
+thread/read: the thread, idle, paginated
+thread/loaded/list: the thread
+thread/turns/list: "thread … is not materialized yet; thread/turns/list is unavailable before first user message"
+thread/unsubscribe: {"status":"unsubscribed"}, and 0.5 s later the thread is still loaded
+turn/start (0.172.0): the rollout is on disk when the answer comes
+thread/resume after the turn: works
+#+END_EXAMPLE
+
+A new app-server's ~thread/resume~ of the same thread fails with the same error. So a Codex thread without a rollout never got a turn. The adapter now starts a new thread in its place (=src/runner/fixtures/codex/attach-no-rollout.jsonl= and =resume-no-rollout.jsonl= hold these connections).
+
 Read in the docs: the schema of ~codex app-server generate-json-schema --experimental~ of 0.170.0. A thread has ~status~: ~notLoaded~, ~idle~, ~systemError~, or ~active~ with ~activeFlags~. The schema has no field that replays the pending server requests, as Claude's ~initialize~ does. So a new logic process must answer a pending approval by its JSON-RPC ID from what the record or the agent's folder kept.
 
 ** F8 Codex's Unix socket transport did not answer me

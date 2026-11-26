@@ -581,9 +581,9 @@ export const CLOSE = {
 } as const;
 
 /**
- * Lists the conversations that a Claude or a Codex agent can resume, as
- * sending /resume does (resume.ts). The overview and the conversation page
- * bind it.
+ * Lists the conversations that a Claude, Codex, or Antigravity agent can
+ * resume, as sending /resume does (resume.ts). The overview and the
+ * conversation page bind it.
  */
 export const RESUME = {
   name: "resume",

@@ -4,17 +4,22 @@
 // docs/antigravity/E1.org holds the protocol's facts.
 
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { splitLevel } from "../conversation/antigravity.ts";
 import {
-  antigravityDbPath,
+  AGENT_FOLDERS,
   antigravityTranscriptBytes,
   checkAntigravityRewind,
   copyAntigravityConversation,
   cutAntigravityDb,
-  parseStepIndex,
   removeAntigravityConversation,
-  resolveAntigravityDataDir,
 } from "../conversation/antigravity-store.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -23,11 +28,13 @@ import type {
   AdapterOptions,
   HarnessCommand,
   HarnessRequest,
+  HarnessSession,
   Prompt,
   Settings,
 } from "./adapter.ts";
 import type { HarnessProcess } from "./held.ts";
-import { type Conversation, isObject } from "./record.ts";
+import { type Env, isName } from "./paths.ts";
+import { type AgentRecord, type Conversation, isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: a JSON-RPC line, read by the fields that the adapter needs
@@ -132,6 +139,13 @@ export async function startAntigravity(
   /** While a turn runs: a prompt waits for its answer. */
   let running = attach?.working ?? false;
   /**
+   * The byte offset in `transcript_full.jsonl` of the reply that agy writes
+   * now, null between replies, or "skip" while waiting for a step boundary
+   * (after an attach during a running turn, or when no transcript exists yet)
+   * so no reply shows from its middle on (docs/antigravity/E12.org).
+   */
+  let writing: string | null | "skip" = attach?.working ? "skip" : null;
+  /**
    * The newest prompt of this logic. A steer is another prompt, which makes
    * Antigravity answer the earlier one at once, so only the newest one's
    * answer ends the turn. Null at an attach, when the earlier logic's
@@ -153,7 +167,6 @@ export async function startAntigravity(
       string,
       { resolve: (result: Line) => void; reject: (err: Error) => void }
     >;
-    exited: boolean;
     ended: Promise<void>;
     write(line: Line): void;
     call(method: string, params: Line): Promise<Line>;
@@ -189,13 +202,13 @@ export async function startAntigravity(
       string,
       { resolve: (result: Line) => void; reject: (err: Error) => void }
     >();
+    let exited = false;
     const proc: AgyProcess = {
       child,
       calls,
-      exited: false,
       ended: Promise.resolve(),
       write(line: Line): void {
-        if (proc.exited) throw new Error("agy has ended");
+        if (exited) throw new Error("agy has ended");
         child.write(JSON.stringify({ jsonrpc: "2.0", ...line }));
       },
       call(method: string, params: Line): Promise<Line> {
@@ -214,7 +227,7 @@ export async function startAntigravity(
         proc.write({ id, result });
       },
       async stop(): Promise<void> {
-        if (proc.exited) return;
+        if (exited) return;
         const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
         if (running && proc === owner) await interrupt().catch(() => {});
         // agy flushes the SQLite WAL at its close, and then ends with its stdin.
@@ -239,7 +252,7 @@ export async function startAntigravity(
           );
         }
       }
-      proc.exited = true;
+      exited = true;
       for (const waiting of calls.values()) {
         waiting.reject(new Error("agy has ended"));
       }
@@ -260,9 +273,26 @@ export async function startAntigravity(
   function endTurn() {
     running = false;
     latest = null;
+    writing = null;
     for (const id of [...permissions.keys()]) dropPermission(id);
     for (const id of [...elicitations.keys()]) dropElicitation(id);
     onEvent({ type: "turn-end" });
+  }
+
+  /**
+   * The byte offset where the current PLANNER_RESPONSE line will land in
+   * `transcript_full.jsonl`. agy writes every earlier step before calling the
+   * model and holds steers and background notices until this step finishes
+   * (docs/antigravity/E12.org). Null when no transcript exists yet.
+   */
+  function replyOffset(): string | null {
+    if (!sessionId) return null;
+    try {
+      const size = antigravityTranscriptBytes(configDir, sessionId);
+      return size > 0 ? String(size) : null;
+    } catch {
+      return null;
+    }
   }
 
   function dropPermission(id: string) {
@@ -367,6 +397,7 @@ export async function startAntigravity(
   function onUpdate(update: Line) {
     switch (update.sessionUpdate) {
       case "tool_call":
+        writing = null;
         onEvent({
           type: "call-start",
           call: {
@@ -380,11 +411,17 @@ export async function startAntigravity(
         }
         return;
       case "tool_call_update":
+        // A background task's update can arrive mid-reply (E12), so it does not
+        // end `writing`.
         if (isDone(update.status)) {
           onEvent({ type: "call-end", harnessId: String(update.toolCallId) });
         }
         return;
       case "usage_update":
+        // Marks the end of each completed PLANNER_RESPONSE step, including
+        // before a steer or background wakeup when no tool call runs between
+        // replies (E12).
+        writing = null;
         if (
           typeof update.used === "number" &&
           typeof update.size === "number"
@@ -397,12 +434,28 @@ export async function startAntigravity(
         }
         return;
       // agy writes a failed model call into the reply only, not into the
-      // transcript (E2), so a note keeps it for `ama agent read`.
+      // transcript (E2), so a note keeps it for `ama agent read`. Normal
+      // chunks stream under the byte offset where PLANNER_RESPONSE will land.
       case "agent_message_chunk": {
-        const text = String(update.content?.text ?? "");
-        if (/^\s*⚠ request failed/.test(text)) {
-          onEvent({ type: "note", text: `agy: ${text.trim()}` });
+        const raw = String(update.content?.text ?? "");
+        if (/^\s*⚠ request failed/.test(raw)) {
+          onEvent({ type: "note", text: `agy: ${raw.trim()}` });
+          return;
         }
+        if (!raw || writing === "skip") return;
+        let text = raw;
+        if (writing === null) {
+          const offset = replyOffset();
+          if (offset === null) {
+            writing = "skip";
+            return;
+          }
+          writing = offset;
+          // agy prepends "\n\n" to a second or later reply in one ACP turn,
+          // while transcript_full.jsonl stores content without it (E12).
+          if (text.startsWith("\n\n")) text = text.slice(2);
+        }
+        if (text) onEvent({ type: "text", id: writing, text });
         return;
       }
       case "available_commands_update": {
@@ -635,11 +688,12 @@ export async function startAntigravity(
     owner = live;
     // A rewind before the next prompt survives close/resume since SQLite is
     // already cut, until the transcript grows past its recorded byte size.
-    if (rewound && sessionId) {
-      const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
-      if (antigravityTranscriptBytes(dataRoot, sessionId) > rewound.bytes) {
-        rewound = null;
-      }
+    if (
+      rewound &&
+      sessionId &&
+      antigravityTranscriptBytes(configDir, sessionId) > rewound.bytes
+    ) {
+      rewound = null;
     }
     onEvent({ type: "conversation", conversation: currentConversation() });
     onEvent({ type: "settings", settings: settingsOf() });
@@ -668,6 +722,7 @@ export async function startAntigravity(
       params: { sessionId, prompt: blocks },
     });
     if (!running) {
+      writing = null;
       running = true;
       onEvent({ type: "activity", activity: "working" });
     }
@@ -699,31 +754,25 @@ export async function startAntigravity(
     if (!sessionId) {
       throw new Error("Antigravity has no conversation to rewind yet");
     }
-    const stepIndex = parseStepIndex(promptId);
-    const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
-    const dbPath = antigravityDbPath(dataRoot, sessionId);
-    checkAntigravityRewind(dbPath, stepIndex);
+    checkAntigravityRewind(configDir, sessionId, promptId);
 
     const old = live;
     owner = null;
     await old.stop();
-    const rewindStartMs =
-      Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS) > 0
-        ? Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS)
-        : REWIND_START_MS;
+    const envMs = Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS);
+    const rewindStartMs = envMs > 0 ? envMs : REWIND_START_MS;
     let cut = false;
     try {
-      cutAntigravityDb(dbPath, stepIndex);
+      cutAntigravityDb(configDir, sessionId, promptId);
       cut = true;
       // Commit the rewind state as soon as SQLite is cut so a failed restart
       // (or its recovery) never leaves the record out of step with the store.
       rewound = {
         prompt: promptId,
-        bytes: antigravityTranscriptBytes(dataRoot, sessionId),
+        bytes: antigravityTranscriptBytes(configDir, sessionId),
       };
       onEvent({ type: "conversation", conversation: currentConversation() });
-      const next = await openProcess("resume", rewindStartMs);
-      live = owner = next;
+      live = owner = await openProcess("resume", rewindStartMs);
       onEvent({ type: "settings", settings: settingsOf() });
     } catch (err) {
       const recovered = await openProcess("resume", rewindStartMs).catch(
@@ -799,6 +848,25 @@ export async function startAntigravity(
     side: async () => {
       throw new Error("Antigravity has no side questions yet");
     },
+    sessions: async () => {
+      await rewinding.catch(() => {});
+      const all: HarnessSession[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page++) {
+        const result = await live.call(
+          "session/list",
+          cursor ? { cursor } : {},
+        );
+        all.push(...parseAcpSessions(result.sessions));
+        const next =
+          typeof result.nextCursor === "string" && result.nextCursor
+            ? result.nextCursor
+            : undefined;
+        if (!next || next === cursor) break;
+        cursor = next;
+      }
+      return all;
+    },
     stop: async () => {
       // A stop during a rewind waits for the new process so it stops that too.
       await rewinding.catch(() => {});
@@ -810,6 +878,31 @@ export async function startAntigravity(
 /** Whether a tool call's status says that it ended. An update may name none. */
 function isDone(status: unknown): boolean {
   return status === "completed" || status === "failed";
+}
+
+/** Parses the `sessions` array returned by ACP `session/list` (docs/antigravity/E11.org). */
+function parseAcpSessions(list: unknown): HarnessSession[] {
+  if (!Array.isArray(list)) return [];
+  const sessions: HarnessSession[] = [];
+  for (const entry of list) {
+    if (
+      !isObject(entry) ||
+      typeof entry.sessionId !== "string" ||
+      !entry.sessionId
+    ) {
+      continue;
+    }
+    const parsed =
+      typeof entry.updatedAt === "string" ? Date.parse(entry.updatedAt) : NaN;
+    sessions.push({
+      id: entry.sessionId,
+      cwd: typeof entry.cwd === "string" && entry.cwd ? entry.cwd : null,
+      title:
+        typeof entry.title === "string" && entry.title ? entry.title : null,
+      updatedAt: Number.isFinite(parsed) ? parsed : 0,
+    });
+  }
+  return sessions;
 }
 
 /** One ask_question field in agy's ACP elicitation/create schema. */
@@ -967,13 +1060,7 @@ function appended(dir: string): string {
   return `${INSTRUCTIONS}\n\nThe skills of ama are files. ${skills}/spawn/SKILL.md says how you start another agent and give it a task, and ${skills}/show/SKILL.md how you show a page or a picture in your conversation. Read a skill's file before you use it.`;
 }
 
-/**
- * The folder, inside the Gemini folder, of the agents' own data folders,
- * one per agent ID. agy takes a data folder only as a path inside the
- * Gemini folder, and only in `agy acp`, so a terminal's agy cannot open an
- * agent's conversation (E4).
- */
-export const AGENT_FOLDERS = "ama";
+export { AGENT_FOLDERS };
 
 /**
  * The data folder, inside the Gemini folder, that a record's folder names,
@@ -1005,4 +1092,45 @@ export function geminiDirFlag(args: string[]): string | null {
     if (dir) return dir;
   }
   return null;
+}
+
+/**
+ * The per-agent Antigravity data folder(s) `<Gemini folder>/ama/<record.id>`
+ * named by `record` (its current conversation or an earlier stint before a
+ * harness switch). Never matches a legacy `~/.gemini`, `antigravity-cli`,
+ * `ama`, or another agent's folder.
+ */
+export function antigravityOwnDataDirs(
+  record: Pick<AgentRecord, "id" | "harness" | "profile" | "conversation">,
+  env: Env,
+): string[] {
+  if (!isName(record.id)) return [];
+  const dirs = new Set<string>();
+  const expectedGemini =
+    record.harness === "antigravity"
+      ? resolve(
+          geminiDirFlag(record.profile.args) ??
+            join(env.HOME || homedir(), ".gemini"),
+        )
+      : null;
+  const check = (
+    conv: { agent: string; configDir: string } | null | undefined,
+    requireExpected: boolean,
+  ) => {
+    if (conv?.agent !== "antigravity" || !conv.configDir) return;
+    if (!isAbsolute(conv.configDir)) return;
+    const clean = resolve(conv.configDir);
+    if (basename(clean) !== record.id) return;
+    const parent = dirname(clean);
+    if (basename(parent) !== AGENT_FOLDERS) return;
+    const gemini = dirname(parent);
+    if (gemini === dirname(gemini)) return;
+    if (requireExpected && expectedGemini && gemini !== expectedGemini) return;
+    dirs.add(clean);
+  };
+  check(record.conversation, true);
+  for (const stint of record.conversation?.earlier ?? []) {
+    check(stint.conversation, false);
+  }
+  return [...dirs];
 }

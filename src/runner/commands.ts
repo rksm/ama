@@ -16,19 +16,25 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
+import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import {
   type ParseArgsConfig,
   parseArgs,
   stripVTControlCharacters,
 } from "node:util";
-import { writeAntigravityEditedCopy } from "../conversation/antigravity-store.ts";
+import {
+  findAntigravitySession,
+  removeAntigravityConversation,
+  writeAntigravityEditedCopy,
+} from "../conversation/antigravity-store.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
 import type { Answer } from "../conversation/question.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import { lines } from "./lines.ts";
 import {
@@ -192,7 +198,8 @@ export const USAGE = `Usage:
       given. The first run keeps the boot that the reboot ended, so an agent
       that an earlier reboot closed stays closed.
   ama agent forget ID
-      Deletes a closed agent's folder.
+      Deletes a closed agent's folder, and an Antigravity agent's own data
+      folder (which holds its conversation).
 
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
       Creates a workspace after the workspace ID, or after the last one, and
@@ -308,8 +315,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
   },
 
   async "edit-copy"(args) {
-    const flags = parse(args, {});
-    noPositionals(flags.positionals);
+    noPositionals(parse(args, {}).positionals);
     let data: unknown;
     try {
       data = JSON.parse(await Bun.stdin.text());
@@ -317,15 +323,22 @@ const AGENT_COMMANDS: Record<string, Command> = {
       throw new UsageError("edit-copy needs JSON on stdin");
     }
     if (
+      isObject(data) &&
+      data.drop === true &&
+      typeof data.configDir === "string" &&
+      typeof data.session === "string"
+    ) {
+      removeAntigravityConversation(data.configDir, data.session);
+      return 0;
+    }
+    const isIndex = (v: unknown): v is number =>
+      typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+    if (
       !isObject(data) ||
       typeof data.configDir !== "string" ||
       typeof data.session !== "string" ||
-      typeof data.at !== "number" ||
-      !Number.isSafeInteger(data.at) ||
-      data.at < 0 ||
-      typeof data.n !== "number" ||
-      !Number.isSafeInteger(data.n) ||
-      data.n < 0 ||
+      !isIndex(data.at) ||
+      !isIndex(data.n) ||
       typeof data.text !== "string"
     ) {
       throw new UsageError(
@@ -342,14 +355,36 @@ const AGENT_COMMANDS: Record<string, Command> = {
       });
       console.log(JSON.stringify({ ok: true, session }));
     } catch (err) {
-      if (err instanceof EditRefused) {
-        console.log(
-          JSON.stringify({ ok: false, refused: true, error: err.message }),
-        );
-        return 0;
-      }
-      throw err;
+      if (!(err instanceof EditRefused)) throw err;
+      console.log(
+        JSON.stringify({ ok: false, refused: true, error: err.message }),
+      );
     }
+    return 0;
+  },
+
+  async "find-antigravity"(args, env) {
+    noPositionals(parse(args, {}).positionals);
+    let data: unknown;
+    try {
+      data = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError("find-antigravity needs JSON on stdin");
+    }
+    if (
+      !isObject(data) ||
+      typeof data.session !== "string" ||
+      (data.geminiDir !== undefined &&
+        data.geminiDir !== null &&
+        typeof data.geminiDir !== "string")
+    ) {
+      throw new UsageError(
+        "find-antigravity needs session and optional geminiDir",
+      );
+    }
+    const geminiDir = data.geminiDir || join(env.HOME || homedir(), ".gemini");
+    const found = findAntigravitySession(geminiDir, data.session);
+    console.log(JSON.stringify({ found }));
     return 0;
   },
 
@@ -756,6 +791,10 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (!(await exists(dir))) throw new Error(`no agent ${id}`);
     if (await runnerLives(session, id, env)) {
       throw new Error(`the agent ${id} is open: close it first`);
+    }
+    const record = await readRecord(dir).catch(() => null);
+    for (const dataDir of record ? antigravityOwnDataDirs(record, env) : []) {
+      await rm(dataDir, { recursive: true, force: true });
     }
     await rm(dir, { recursive: true, force: true });
     // A runner that died leaves its socket file.

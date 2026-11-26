@@ -1046,6 +1046,21 @@ export async function startRunner(
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
     // The commands that the harness announced in its session, kept in memory.
     commands: { fields: [], run: async () => ok({ commands }) },
+    // The conversations in the harness's data folder, when its adapter lists them.
+    sessions: {
+      fields: [],
+      run: async () => {
+        if (!adapter) return refuse("busy", "the harness is starting");
+        if (!adapter.sessions) {
+          return refuse(
+            "unsupported",
+            `${record.harness} does not list sessions through its runner`,
+          );
+        }
+        const sessions = await inTime(adapter.sessions());
+        return ok({ sessions });
+      },
+    },
     // The connection stays, with a ReplyLine for each change (follow).
     stream: { fields: [], run: async () => ok({ stream: true }) },
     // Changes nothing, so it runs also during a turn, and again on a repeat.
@@ -1549,7 +1564,11 @@ export async function startRunner(
     }
     if (type === "get" || type === "stream" || type === "commands")
       return handler.run(request);
-    if (type === "side" || (type === "harness" && request.preview === true)) {
+    if (
+      type === "side" ||
+      type === "sessions" ||
+      (type === "harness" && request.preview === true)
+    ) {
       return handler
         .run(request)
         .catch((err) => refuse("failed", errorMessage(err)));

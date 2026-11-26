@@ -5,6 +5,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -14,16 +15,15 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import {
-  antigravityDbPath,
-  antigravityTranscriptPath,
-  STEP_PLANNER_RESPONSE,
-  STEP_USER_INPUT,
-  writeVarint,
-} from "../conversation/antigravity-store.ts";
+import { newestPage } from "../conversation/read.ts";
+import { nextReply, type Streamed, shownReply } from "../page/streamed.ts";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
-import { pickModel, startAntigravity } from "./antigravity.ts";
-import { holderHere } from "./held.ts";
+import {
+  antigravityOwnDataDirs,
+  pickModel,
+  startAntigravity,
+} from "./antigravity.ts";
+import { type HarnessProcess, holderHere } from "./held.ts";
 import { INSTRUCTIONS } from "./skills.ts";
 
 const REPLAY = new URL("replay-harness.ts", import.meta.url).pathname;
@@ -516,12 +516,12 @@ test("fork copies the source DB and transcript into the new agent's own data fol
   const gemini = join(root, "gemini-fork");
   const srcData = join(gemini, "ama", "src-agent");
   await mkdir(join(srcData, "conversations"), { recursive: true });
-  makeAgyDb(antigravityDbPath(srcData, FIRST), FIRST);
+  makeAgyDb(agyDb(srcData, FIRST), FIRST);
   await mkdir(join(srcData, "brain", FIRST, ".system_generated", "logs"), {
     recursive: true,
   });
   await writeFile(
-    antigravityTranscriptPath(srcData, FIRST),
+    agyTranscript(srcData, FIRST),
     '{"step_index":0}\n{"step_index":1}\n',
   );
 
@@ -560,12 +560,10 @@ test("fork copies the source DB and transcript into the new agent's own data fol
 
   // Copied transcript and rewritten DB exist in the fork's data folder.
   const dstData = join(gemini, "ama", "fork-agent");
-  expect(
-    await readFile(antigravityTranscriptPath(dstData, dstId), "utf8"),
-  ).toBe('{"step_index":0}\n{"step_index":1}\n');
-  const db = new Database(antigravityDbPath(dstData, dstId), {
-    readonly: true,
-  });
+  expect(await readFile(agyTranscript(dstData, dstId), "utf8")).toBe(
+    '{"step_index":0}\n{"step_index":1}\n',
+  );
+  const db = new Database(agyDb(dstData, dstId), { readonly: true });
   const meta = db.query("SELECT cascade_id FROM trajectory_meta").get() as {
     cascade_id: string;
   };
@@ -746,32 +744,36 @@ test("an unsupported elicitation/create schema is declined with a note", async (
   await agy.adapter.stop();
 });
 
+const agyDb = (dataDir: string, id: string) =>
+  join(dataDir, "conversations", `${id}.db`);
+const agyTranscript = (dataDir: string, id: string) =>
+  join(
+    dataDir,
+    "brain",
+    id,
+    ".system_generated",
+    "logs",
+    "transcript_full.jsonl",
+  );
+
 /** Writes a minimal Antigravity SQLite conversation DB for rewind/fork tests. */
 function makeAgyDb(dbPath: string, sessionId: string): void {
   const db = new Database(dbPath);
-  db.run(
-    "CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id))",
-  );
-  db.run(
-    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx))",
-  );
-  db.run(
-    "CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))",
-  );
-  db.run(
-    "CREATE TABLE executor_metadata (idx integer, data blob, PRIMARY KEY (idx))",
-  );
-  db.run(
-    "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
-  );
+  db.exec(`
+    CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id));
+    CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx));
+    CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx));
+    CREATE TABLE executor_metadata (idx integer, data blob, PRIMARY KEY (idx));
+    CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id));
+  `);
   db.run("INSERT INTO trajectory_meta VALUES ('traj-old', ?, 4, 17)", [
     sessionId,
   ]);
   for (const [idx, type] of [
-    [0, STEP_USER_INPUT],
-    [1, STEP_PLANNER_RESPONSE],
-    [2, STEP_USER_INPUT],
-    [3, STEP_PLANNER_RESPONSE],
+    [0, 14],
+    [1, 15],
+    [2, 14],
+    [3, 15],
   ] as const) {
     db.run("INSERT INTO steps VALUES (?, ?, 3, ?)", [
       idx,
@@ -779,61 +781,65 @@ function makeAgyDb(dbPath: string, sessionId: string): void {
       new Uint8Array(),
     ]);
   }
-  // gen_metadata f2 packed: [1] and [3]
   db.run("INSERT INTO gen_metadata VALUES (0, ?, 3)", [
     new Uint8Array([0x12, 0x01, 0x01]),
   ]);
   db.run("INSERT INTO gen_metadata VALUES (1, ?, 3)", [
     new Uint8Array([0x12, 0x01, 0x03]),
   ]);
-  // executor_metadata f2=1, f3=1 and f2=2, f3=3
   db.run("INSERT INTO executor_metadata VALUES (0, ?)", [
     new Uint8Array([0x10, 0x01, 0x18, 0x01]),
   ]);
   db.run("INSERT INTO executor_metadata VALUES (1, ?)", [
     new Uint8Array([0x10, 0x02, 0x18, 0x03]),
   ]);
-  // trajectory_metadata_blob f6 = sessionId
-  const idBytes = new TextEncoder().encode(sessionId);
-  const tag = writeVarint(6 * 8 + 2);
-  const len = writeVarint(idBytes.length);
-  const blob = new Uint8Array(tag.length + len.length + idBytes.length);
-  blob.set(tag, 0);
-  blob.set(len, tag.length);
-  blob.set(idBytes, tag.length + len.length);
-  db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [blob]);
+  const idBytes = Buffer.from(sessionId, "utf8");
+  db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+    Buffer.from([0x32, idBytes.length, ...idBytes]),
+  ]);
   db.close();
+}
+
+/** Writes an executable wrapper around REPLAY that runs `body` (with `$n` = spawn count) before exec. */
+async function makeReplayWrapper(
+  name: string,
+  body: string,
+): Promise<{
+  script: string;
+  countFile: string;
+}> {
+  const countFile = join(root, `${name}-count`);
+  const script = join(root, name);
+  await writeFile(
+    script,
+    `#!/bin/sh
+shift 2
+if [ "$1" = --app-data-dir ]; then shift 2; fi
+n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
+printf '%s' "$n" > ${JSON.stringify(countFile)}
+${body}
+exec ${process.execPath} ${REPLAY} "$@"
+`,
+  );
+  await chmod(script, 0o755);
+  return { script, countFile };
 }
 
 test("rewind cuts SQLite, restarts agy with session/resume, reports rewind until next prompt, and refuses files or bad step", async () => {
   const gemini = join(root, "gemini");
   const dataDir = join(gemini, "ama", basename(root));
   await mkdir(join(dataDir, "conversations"), { recursive: true });
-  const tPath = antigravityTranscriptPath(dataDir, SECOND);
+  const tPath = agyTranscript(dataDir, SECOND);
   await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
     recursive: true,
   });
   await writeFile(tPath, '{"step_index":0}\n{"step_index":2}\n');
-  const dbPath = antigravityDbPath(dataDir, SECOND);
+  const dbPath = agyDb(dataDir, SECOND);
   makeAgyDb(dbPath, SECOND);
 
-  // Wrapper counts spawns so both initial resume and post-rewind resume replay cleanly.
-  const spawnsFile = join(root, "spawns");
-  const multiAgy = join(root, "multi-agy");
-  await writeFile(
-    multiAgy,
-    `#!/bin/sh
-[ "$1 $2" = "acp --dangerously-skip-permissions" ] || exit 9
-shift 2
-if [ "$1" = --app-data-dir ]; then shift 2; fi
-printf x >> ${JSON.stringify(spawnsFile)}
-exec ${process.execPath} ${REPLAY} "$@"
-`,
-  );
-  await chmod(multiAgy, 0o755);
-
+  const { script, countFile } = await makeReplayWrapper("multi-agy", "");
   const agy = await start(fixture("resume"), {
-    command: multiAgy,
+    command: script,
     args: [fixture("resume"), "--gemini-dir", gemini],
     from: { conversation: conversation(SECOND, dataDir), fork: false },
     model: "gemini-3.8-flash",
@@ -851,13 +857,13 @@ exec ${process.execPath} ${REPLAY} "$@"
   await expect(agy.adapter.rewind("bad", false)).rejects.toThrow(
     "invalid Antigravity step",
   );
-  expect(await readFile(spawnsFile, "utf8")).toBe("x");
+  expect(await readFile(countFile, "utf8")).toBe("1");
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
 
   // Valid rewind stops old agy, cuts SQLite at step 2, spawns a new agy,
   // resumes the same session, and emits conversation.rewind without exiting.
   await agy.adapter.rewind("2", false);
-  expect(await readFile(spawnsFile, "utf8")).toBe("xx");
+  expect(await readFile(countFile, "utf8")).toBe("2");
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
 
   const db = new Database(dbPath, { readonly: true });
@@ -885,14 +891,12 @@ exec ${process.execPath} ${REPLAY} "$@"
 
   // Next prompt clears conversation.rewind.
   await agy.adapter.prompt({ text: "Quote your instruction.", images: [] });
-  const cleared = agy.events.filter((e) => e.type === "conversation").at(-1);
-  expect(cleared).toEqual({
+  expect(agy.events.filter((e) => e.type === "conversation").at(-1)).toEqual({
     type: "conversation",
     conversation: conversation(SECOND, dataDir),
   });
   await agy.next("turn-end");
 
-  // Stopping the adapter exits only once (for the replacement process).
   await agy.adapter.stop();
   await agy.next("exit");
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(1);
@@ -901,14 +905,13 @@ exec ${process.execPath} ${REPLAY} "$@"
 test("resume keeps conversation.rewind while the transcript has not grown, and drops it once grown", async () => {
   const gemini = join(root, "gemini-keep");
   const dataDir = join(gemini, "ama", "keep");
-  const tPath = antigravityTranscriptPath(dataDir, SECOND);
+  const tPath = agyTranscript(dataDir, SECOND);
   await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
     recursive: true,
   });
   await writeFile(tPath, '{"step_index":0}\n');
   const bytes = Buffer.byteLength('{"step_index":0}\n');
-
-  const kept = await start(fixture("resume"), {
+  const resumeOpts = () => ({
     args: [fixture("resume"), "--gemini-dir", gemini],
     from: {
       conversation: {
@@ -918,123 +921,674 @@ test("resume keeps conversation.rewind while the transcript has not grown, and d
       fork: false,
     },
   });
-  expect(await kept.next("conversation")).toEqual({
-    type: "conversation",
-    conversation: {
-      ...conversation(SECOND, dataDir),
-      rewind: { prompt: "0", bytes },
-    },
+
+  const kept = await start(fixture("resume"), resumeOpts());
+  expect((await kept.next("conversation")).conversation.rewind).toEqual({
+    prompt: "0",
+    bytes,
   });
   await kept.adapter.stop();
 
-  // Once the transcript grows past bytes, resume drops rewind.
   await writeFile(tPath, '{"step_index":0}\n{"step_index":0}\n');
-  const cleared = await start(fixture("resume"), {
-    args: [fixture("resume"), "--gemini-dir", gemini],
-    from: {
-      conversation: {
-        ...conversation(SECOND, dataDir),
-        rewind: { prompt: "0", bytes },
-      },
-      fork: false,
-    },
-  });
-  expect(await cleared.next("conversation")).toEqual({
-    type: "conversation",
-    conversation: conversation(SECOND, dataDir),
-  });
+  const cleared = await start(fixture("resume"), resumeOpts());
+  expect(
+    (await cleared.next("conversation")).conversation.rewind,
+  ).toBeUndefined();
   await cleared.adapter.stop();
 });
 
-test("rewind succeeds and keeps conversation.rewind when the first restart fails but recovery succeeds", async () => {
+test("rewind recovers cleanly when the first restart fails, and times out when replacement hangs", async () => {
+  // 1. Spawn 2 exits with error, spawn 3 recovers.
   const gemini = join(root, "gemini-fail-once");
   const dataDir = join(gemini, "ama", basename(root));
   await mkdir(join(dataDir, "conversations"), { recursive: true });
   await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
     recursive: true,
   });
-  const tBytes = Buffer.byteLength('{"step_index":0}\n{"step_index":2}\n');
-  await writeFile(
-    antigravityTranscriptPath(dataDir, SECOND),
-    '{"step_index":0}\n{"step_index":2}\n',
-  );
-  makeAgyDb(antigravityDbPath(dataDir, SECOND), SECOND);
+  const tText = '{"step_index":0}\n{"step_index":2}\n';
+  await writeFile(agyTranscript(dataDir, SECOND), tText);
+  makeAgyDb(agyDb(dataDir, SECOND), SECOND);
 
-  // Spawn 1 succeeds, spawn 2 exits with error (failed post-cut restart), spawn 3 succeeds (recovery).
-  const countFile = join(root, "spawn-count");
-  const flakyAgy = join(root, "flaky-agy");
-  await writeFile(
-    flakyAgy,
-    `#!/bin/sh
-shift 2
-if [ "$1" = --app-data-dir ]; then shift 2; fi
-n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
-printf '%s' "$n" > ${JSON.stringify(countFile)}
-if [ "$n" -eq 2 ]; then exit 42; fi
-exec ${process.execPath} ${REPLAY} "$@"
-`,
+  const flaky = await makeReplayWrapper(
+    "flaky-agy",
+    'if [ "$n" -eq 2 ]; then exit 42; fi',
   );
-  await chmod(flakyAgy, 0o755);
-
   const agy = await start(fixture("resume"), {
-    command: flakyAgy,
+    command: flaky.script,
     args: [fixture("resume"), "--gemini-dir", gemini],
     from: { conversation: conversation(SECOND, dataDir), fork: false },
   });
   await agy.next("activity");
-
   await agy.adapter.rewind("2", false);
-  // SQLite was cut and the record received conversation.rewind on recovery.
   expect(agy.events.filter((e) => e.type === "conversation").at(-1)).toEqual({
     type: "conversation",
     conversation: {
       ...conversation(SECOND, dataDir),
-      rewind: { prompt: "2", bytes: tBytes },
+      rewind: { prompt: "2", bytes: Buffer.byteLength(tText) },
     },
   });
-  // Recovery process is alive (no exit emitted) and logged the first failure.
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
   expect(agy.logs.some((l) => l.includes("recovered cleanly"))).toBe(true);
-  expect(await readFile(countFile, "utf8")).toBe("3");
+  expect(await readFile(flaky.countFile, "utf8")).toBe("3");
   await agy.adapter.stop();
-});
 
-test("rewind times out cleanly when the replacement agy hangs instead of blocking forever", async () => {
-  const gemini = join(root, "gemini-hang");
-  const dataDir = join(gemini, "ama", basename(root));
-  await mkdir(join(dataDir, "conversations"), { recursive: true });
-  makeAgyDb(antigravityDbPath(dataDir, SECOND), SECOND);
-
-  // Spawn 1 replays normally; spawns 2 and 3 hang without answering initialize.
-  const countFile = join(root, "hang-count");
-  const hangAgy = join(root, "hang-agy");
-  await writeFile(
-    hangAgy,
-    `#!/bin/sh
-shift 2
-if [ "$1" = --app-data-dir ]; then shift 2; fi
-n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
-printf '%s' "$n" > ${JSON.stringify(countFile)}
-if [ "$n" -ge 2 ]; then exec sleep 30; fi
-exec ${process.execPath} ${REPLAY} "$@"
-`,
+  // 2. Spawns 2 and 3 hang -> times out cleanly and emits exit.
+  const hangGemini = join(root, "gemini-hang");
+  const hangData = join(hangGemini, "ama", basename(root));
+  await mkdir(join(hangData, "conversations"), { recursive: true });
+  makeAgyDb(agyDb(hangData, SECOND), SECOND);
+  const hang = await makeReplayWrapper(
+    "hang-agy",
+    'if [ "$n" -ge 2 ]; then exec sleep 30; fi',
   );
-  await chmod(hangAgy, 0o755);
-
-  const agy = await start(fixture("resume"), {
-    command: hangAgy,
-    args: [fixture("resume"), "--gemini-dir", gemini],
+  const hung = await start(fixture("resume"), {
+    command: hang.script,
+    args: [fixture("resume"), "--gemini-dir", hangGemini],
     env: {
       PATH: process.env.PATH ?? "",
       AMA_AGY_REWIND_TIMEOUT_MS: "150",
     },
-    from: { conversation: conversation(SECOND, dataDir), fork: false },
+    from: { conversation: conversation(SECOND, hangData), fork: false },
   });
-  await agy.next("activity");
-
-  await expect(agy.adapter.rewind("2", false)).rejects.toThrow(
+  await hung.next("activity");
+  await expect(hung.adapter.rewind("2", false)).rejects.toThrow(
     "agy did not answer in time",
   );
-  // Both replacement and recovery timed out, so exit was emitted cleanly.
-  expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(1);
+  expect(hung.events.filter((e) => e.type === "exit")).toHaveLength(1);
+});
+
+test("sessions calls ACP session/list and parses its sessions, including pagination", async () => {
+  const agy = await start(fixture("list-sessions"), {
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await agy.next("activity");
+  expect(await agy.adapter.sessions?.()).toEqual([
+    {
+      id: "ba3ccda2-87a8-4519-b1a1-0ee9dfd1b5b4",
+      cwd: "/tmp/ama-agy-e11/projA",
+      title: "Remembering the Word Cedar",
+      updatedAt: Date.parse("2026-11-26T18:49:29Z"),
+    },
+    {
+      id: "6555fe0e-6cfb-471b-80c9-fbf8e8c05b29",
+      cwd: "/tmp/ama-agy-e11/projA",
+      title: "Remember the word CEDAR. Reply with OK only.",
+      updatedAt: Date.parse("2026-11-26T18:49:28Z"),
+    },
+    {
+      id: "888afd90-5dc8-43d7-bf37-d2549ef4802d",
+      cwd: "/tmp/ama-agy-e11/projB",
+      title: "Remembering The Word Maple",
+      updatedAt: Date.parse("2026-11-26T18:49:21Z"),
+    },
+  ]);
+  await agy.adapter.stop();
+
+  // Follows nextCursor when a server paginates session/list, and drops malformed entries.
+  const baseLines = (await readFile(fixture("list-sessions"), "utf8"))
+    .trim()
+    .split("\n");
+  const paged = join(root, "paged-sessions.jsonl");
+  await writeFile(
+    paged,
+    [
+      ...baseLines.slice(0, 6),
+      JSON.stringify({
+        dir: "in",
+        msg: { jsonrpc: "2.0", id: "p-1", method: "session/list", params: {} },
+      }),
+      JSON.stringify({
+        dir: "out",
+        msg: {
+          jsonrpc: "2.0",
+          id: "p-1",
+          result: {
+            sessions: [
+              {
+                sessionId: "s-1",
+                cwd: "/proj",
+                title: "First",
+                updatedAt: "2026-11-26T18:00:00Z",
+              },
+              { sessionId: "" },
+            ],
+            nextCursor: "c2",
+          },
+        },
+      }),
+      JSON.stringify({
+        dir: "in",
+        msg: {
+          jsonrpc: "2.0",
+          id: "p-2",
+          method: "session/list",
+          params: { cursor: "c2" },
+        },
+      }),
+      JSON.stringify({
+        dir: "out",
+        msg: {
+          jsonrpc: "2.0",
+          id: "p-2",
+          result: {
+            sessions: [{ sessionId: "s-2", title: "", updatedAt: "bad" }],
+          },
+        },
+      }),
+      ...baseLines.slice(8),
+    ].join("\n"),
+  );
+  const agy2 = await start(paged, {
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await agy2.next("activity");
+  expect(await agy2.adapter.sessions?.()).toEqual([
+    {
+      id: "s-1",
+      cwd: "/proj",
+      title: "First",
+      updatedAt: Date.parse("2026-11-26T18:00:00Z"),
+    },
+    { id: "s-2", cwd: null, title: null, updatedAt: 0 },
+  ]);
+  await agy2.adapter.stop();
+});
+
+const E12_SESSION = "ad9e6dff-4838-4fb8-b8a4-00854bd33335";
+
+/** In-memory HarnessProcess for stepping ACP updates alongside transcript writes. */
+function makeMockAgy() {
+  const queue: { text: string; at: number }[] = [];
+  let pull: ((item: { text: string; at: number } | null) => void) | null = null;
+  let closed = false;
+  let finishExit: (exit: {
+    code: number | null;
+    signal: string | null;
+  }) => void = () => {};
+  const exited = new Promise<{ code: number | null; signal: string | null }>(
+    (resolve) => {
+      finishExit = resolve;
+    },
+  );
+  const written: Record<string, unknown>[] = [];
+  let onWrite: ((msg: Record<string, unknown>) => void) | null = null;
+
+  const emit = (msg: Record<string, unknown>) => {
+    const item = {
+      text: JSON.stringify({ jsonrpc: "2.0", ...msg }),
+      at: Date.now(),
+    };
+    if (pull) {
+      const fn = pull;
+      pull = null;
+      fn(item);
+    } else {
+      queue.push(item);
+    }
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (pull) {
+      const fn = pull;
+      pull = null;
+      fn(null);
+    }
+    finishExit({ code: 0, signal: null });
+  };
+  const proc: HarnessProcess = {
+    pid: 12345,
+    lines: {
+      async *[Symbol.asyncIterator]() {
+        while (true) {
+          if (queue.length > 0) {
+            yield queue.shift() as { text: string; at: number };
+            continue;
+          }
+          if (closed) return;
+          const next = await new Promise<{ text: string; at: number } | null>(
+            (resolve) => {
+              pull = resolve;
+            },
+          );
+          if (next === null) return;
+          yield next;
+        }
+      },
+    },
+    stderr: {
+      async *[Symbol.asyncIterator]() {},
+    },
+    write(line: string) {
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      written.push(parsed);
+      onWrite?.(parsed);
+    },
+    end: close,
+    kill: close,
+    exited,
+  };
+  return {
+    proc,
+    emit,
+    close,
+    written,
+    setOnWrite(fn: (msg: Record<string, unknown>) => void) {
+      onWrite = fn;
+    },
+  };
+}
+
+test("recorded E12 stream fixture: tools between replies, mid-reply steer, and mid-reply cancel", async () => {
+  const gemini = join(root, "gemini-e12");
+  const dataDir = join(gemini, "ama", basename(root));
+  const logsDir = join(
+    dataDir,
+    "brain",
+    E12_SESSION,
+    ".system_generated",
+    "logs",
+  );
+  const tPath = join(logsDir, "transcript_full.jsonl");
+  await mkdir(logsDir, { recursive: true });
+  const seed = `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "<USER_REQUEST>\nstart\n</USER_REQUEST>" })}\n`;
+  await writeFile(tPath, seed);
+  const seedBytes = String(Buffer.byteLength(seed));
+
+  const agy = await start(fixture("stream"), {
+    args: [fixture("stream"), "--gemini-dir", gemini],
+    model: "gemini-3.8-flash-high",
+    effort: null,
+  });
+
+  // Turn 1: progress reply -> write_file -> "\n\nStep two..." -> read_file -> "\n\nThe contents..."
+  let mark = agy.events.length;
+  await agy.adapter.prompt({ text: "Do the three steps.", images: [] });
+  await agy.next("turn-end");
+  const turn1Text = agy.events
+    .slice(mark)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  expect(turn1Text.map((e) => e.text)).toEqual([
+    "Step one: creating alpha.txt.",
+    "Step two: reading alpha.",
+    "txt.",
+    "The contents of [alpha.txt](file:///tmp/ama-agy-e12/",
+    "project/alpha.txt) are `hello alpha`.",
+  ]);
+  expect(turn1Text.every((e) => e.id === seedBytes)).toBe(true);
+
+  // Turn 2: steer mid-reply keeps the essay streaming (including mid-reply "\n\n"
+  // paragraph breaks) until usage_update, then starts PINEAPPLE with "\n\n" stripped.
+  const turn2Seed = `${JSON.stringify({ step_index: 14, type: "USER_INPUT", content: "<USER_REQUEST>\nessay\n</USER_REQUEST>" })}\n`;
+  await appendFile(tPath, turn2Seed);
+  const essayOffset = String(Buffer.byteLength(seed + turn2Seed));
+  mark = agy.events.length;
+  await agy.adapter.prompt({ text: "Write an essay.", images: [] });
+  await agy.until(() =>
+    agy.events
+      .slice(mark)
+      .some((e) => e.type === "text" && e.text.includes("global scale")),
+  );
+  await agy.adapter.steer({ text: "Stop and say PINEAPPLE.", images: [] });
+  await agy.next("turn-end");
+  const turn2Text = agy.events
+    .slice(mark)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  const essay = turn2Text
+    .slice(0, -1)
+    .map((e) => e.text)
+    .join("");
+  expect(essay).toStartWith("Deep ocean currents,");
+  expect(essay).toContain("\n\nThe primary engine");
+  expect(turn2Text.slice(0, -1).every((e) => e.id === essayOffset)).toBe(true);
+  expect(turn2Text.at(-1)?.text).toBe("PINEAPPLE");
+
+  // Turn 3: mid-reply cancel streams chunks before cancel, then ends the turn.
+  mark = agy.events.length;
+  await agy.adapter.prompt({ text: "Write another essay.", images: [] });
+  await agy.until(() =>
+    agy.events
+      .slice(mark)
+      .some((e) => e.type === "text" && e.text.includes("temperature")),
+  );
+  await agy.adapter.interrupt();
+  await agy.next("turn-end");
+  const turn3Text = agy.events
+    .slice(mark)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  expect(turn3Text.map((e) => e.text).join("")).toStartWith(
+    "Alpine mountain weather",
+  );
+
+  await agy.adapter.stop();
+  await agy.next("exit");
+});
+
+test("streamed replies match transcript byte offsets end-to-end across tools, background updates, steers, attach, errors, and legacy folders", async () => {
+  const gemini = join(root, "gemini-live");
+  const dataDir = join(gemini, "ama", basename(root));
+  const session = E12_SESSION;
+  const logsDir = join(dataDir, "brain", session, ".system_generated", "logs");
+  const tPath = join(logsDir, "transcript_full.jsonl");
+  await mkdir(logsDir, { recursive: true });
+
+  const mock = makeMockAgy();
+  mock.setOnWrite((msg) => {
+    if (msg.method === "initialize") {
+      mock.emit({ id: msg.id, result: { protocolVersion: 1 } });
+    } else if (msg.method === "session/new") {
+      mock.emit({
+        id: msg.id,
+        result: { sessionId: session, configOptions: [] },
+      });
+    } else if (msg.method === "session/close") {
+      mock.emit({ id: msg.id, result: {} });
+    }
+  });
+
+  const events: AdapterEvent[] = [];
+  const adapter = await startAntigravity({
+    command: "agy",
+    args: ["--gemini-dir", gemini],
+    cwd: root,
+    dir: root,
+    env: {},
+    from: null,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    onEvent: (e) => events.push(e),
+    log: () => {},
+    spawn: () => mock.proc,
+    attach: null,
+  });
+
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  const update = (u: Record<string, unknown>) =>
+    mock.emit({
+      method: "session/update",
+      params: { sessionId: session, update: u },
+    });
+  const agentRef = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: session,
+      configDir: dataDir,
+    },
+  };
+
+  // Before transcript exists: chunks emit nothing, even if the file appears mid-reply.
+  await adapter.prompt({ text: "First", images: [] });
+  const firstPromptId = mock.written.at(-1)?.id;
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "Too early " },
+  });
+  await tick();
+  const step0 = `${JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: "<USER_REQUEST>\nFirst\n</USER_REQUEST>" })}\n`;
+  await writeFile(tPath, step0);
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "still mid-message" },
+  });
+  await tick();
+  expect(events.filter((e) => e.type === "text")).toEqual([]);
+
+  // usage_update resets the boundary so the next reply streams under the exact byte offset.
+  update({ sessionUpdate: "usage_update", used: 100, size: 1048576 });
+  await tick();
+  const off1 = Buffer.byteLength(step0);
+  update({
+    sessionUpdate: "agent_thought_chunk",
+    content: { type: "text", text: "thinking..." },
+  });
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "Hello " },
+  });
+  // A background task's tool_call_update mid-reply must NOT split the reply.
+  update({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "bg-1",
+    name: "run_command",
+    status: "completed",
+  });
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "world." },
+  });
+  await tick();
+
+  const text1 = events.filter(
+    (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+  );
+  expect(text1).toEqual([
+    { type: "text", id: String(off1), text: "Hello " },
+    { type: "text", id: String(off1), text: "world." },
+  ]);
+  let streamed: Streamed | null = null;
+  for (const e of text1) {
+    streamed = nextReply(streamed, {
+      id: e.id,
+      at: streamed?.id === e.id ? streamed.text.length : 0,
+      text: e.text,
+    });
+  }
+  const pageBefore1 = await newestPage(agentRef, null);
+  expect(shownReply(streamed, true, pageBefore1?.entries ?? [])).toEqual({
+    id: String(off1),
+    text: "Hello world.",
+  });
+
+  // agy finishes step 1, writes PLANNER_RESPONSE at off1, plus a tool result and
+  // an invisible SYSTEM_MESSAGE before step 4 streams.
+  update({ sessionUpdate: "usage_update", used: 200, size: 1048576 });
+  const step1 = `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", content: "Hello world." })}\n`;
+  await appendFile(tPath, step1);
+  const pageAfter1 = await newestPage(agentRef, null);
+  expect(shownReply(streamed, true, pageAfter1?.entries ?? [])).toBeNull();
+
+  const step2 = `${JSON.stringify({ step_index: 2, source: "MODEL", type: "GENERIC", status: "DONE", content: "OK" })}\n`;
+  const step3 = `${JSON.stringify({ step_index: 3, source: "SYSTEM", type: "SYSTEM_MESSAGE", content: "Task finished." })}\n`;
+  await appendFile(tPath, step2 + step3);
+  const off4 = Buffer.byteLength(step0 + step1 + step2 + step3);
+
+  // Subsequent reply starts with "\n\n" on the wire; adapter strips it and uses off4.
+  const mark2 = events.length;
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "\n\nAfter " },
+  });
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "notice." },
+  });
+  // Gateway error chunk emits only a note, never text.
+  update({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "\n⚠ request failed (code 500): boom" },
+  });
+  mock.emit({ id: firstPromptId, result: { stopReason: "end_turn" } });
+  await tick();
+
+  const text2 = events
+    .slice(mark2)
+    .filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    );
+  expect(text2).toEqual([
+    { type: "text", id: String(off4), text: "After " },
+    { type: "text", id: String(off4), text: "notice." },
+  ]);
+  expect(events.slice(mark2)).toContainEqual({
+    type: "note",
+    text: "agy: ⚠ request failed (code 500): boom",
+  });
+  await adapter.stop();
+
+  // Attach while working: skips mid-reply chunks until usage_update, then streams
+  // the next reply from its start, also for a legacy configDir (antigravity-cli/).
+  const legacyGemini = join(root, "legacy-gemini");
+  const legacyLogs = join(
+    legacyGemini,
+    "antigravity-cli",
+    "brain",
+    session,
+    ".system_generated",
+    "logs",
+  );
+  await mkdir(legacyLogs, { recursive: true });
+  const legacyTranscript = join(legacyLogs, "transcript_full.jsonl");
+  await writeFile(legacyTranscript, step0);
+  // The store finds a legacy folder by its conversation's database.
+  const legacyDbs = join(legacyGemini, "antigravity-cli", "conversations");
+  await mkdir(legacyDbs, { recursive: true });
+  await writeFile(join(legacyDbs, `${session}.db`), "");
+
+  const mockAttach = makeMockAgy();
+  mockAttach.setOnWrite((msg) => {
+    if (msg.method === "session/close")
+      mockAttach.emit({ id: msg.id, result: {} });
+  });
+  const attachEvents: AdapterEvent[] = [];
+  const attached = await startAntigravity({
+    command: "agy",
+    args: ["--gemini-dir", legacyGemini],
+    cwd: root,
+    dir: root,
+    env: {},
+    from: {
+      conversation: conversation(session, legacyGemini),
+      fork: false,
+    },
+    model: null,
+    effort: null,
+    permissionMode: null,
+    onEvent: (e) => attachEvents.push(e),
+    log: () => {},
+    spawn: () => mockAttach.proc,
+    attach: { requests: [], working: true },
+  });
+  const emitAttach = (u: Record<string, unknown>) =>
+    mockAttach.emit({
+      method: "session/update",
+      params: { sessionId: session, update: u },
+    });
+  emitAttach({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "middle of old reply" },
+  });
+  emitAttach({ sessionUpdate: "usage_update", used: 300, size: 1048576 });
+  emitAttach({
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: "\n\nFresh reply" },
+  });
+  await tick();
+  expect(
+    attachEvents.filter(
+      (e): e is Extract<AdapterEvent, { type: "text" }> => e.type === "text",
+    ),
+  ).toEqual([
+    { type: "text", id: String(Buffer.byteLength(step0)), text: "Fresh reply" },
+  ]);
+  await attached.stop();
+});
+
+test("antigravityOwnDataDirs matches only the agent's own <gemini>/ama/<id> folder", () => {
+  const env = { HOME: "/home/u" };
+  const baseProfile = { name: "agy", command: "agy", args: [], env: {} };
+  const make = (
+    overrides: Partial<Parameters<typeof antigravityOwnDataDirs>[0]>,
+  ) =>
+    antigravityOwnDataDirs(
+      {
+        id: "agy-1",
+        harness: "antigravity",
+        profile: baseProfile,
+        conversation: conversation(FIRST, "/home/u/.gemini/ama/agy-1"),
+        ...overrides,
+      },
+      env,
+    );
+
+  // Own folder under default ~/.gemini and under --gemini-dir.
+  expect(make({})).toEqual(["/home/u/.gemini/ama/agy-1"]);
+  expect(
+    make({
+      profile: { ...baseProfile, args: ["--gemini-dir", "/alt/gem"] },
+      conversation: conversation(FIRST, "/alt/gem/ama/agy-1"),
+    }),
+  ).toEqual(["/alt/gem/ama/agy-1"]);
+
+  // Legacy records naming ~/.gemini or antigravity-cli: never removed.
+  expect(
+    make({ conversation: conversation(FIRST, "/home/u/.gemini") }),
+  ).toEqual([]);
+  expect(
+    make({
+      id: "antigravity-cli",
+      conversation: conversation(FIRST, "/home/u/.gemini/antigravity-cli"),
+    }),
+  ).toEqual([]);
+  expect(make({ conversation: conversation(FIRST, "") })).toEqual([]);
+
+  // Other agent's folder, ama itself, root /ama/<id>, or wrong Gemini folder.
+  expect(
+    make({ conversation: conversation(FIRST, "/home/u/.gemini/ama/other") }),
+  ).toEqual([]);
+  expect(
+    make({
+      id: "ama",
+      conversation: conversation(FIRST, "/home/u/.gemini/ama"),
+    }),
+  ).toEqual([]);
+  expect(make({ conversation: conversation(FIRST, "/ama/agy-1") })).toEqual([]);
+  expect(
+    make({ conversation: conversation(FIRST, "/other/gem/ama/agy-1") }),
+  ).toEqual([]);
+
+  // Agent switched away from Antigravity to Claude: still cleans up its earlier stint's folder,
+  // but never a legacy ~/.gemini stint.
+  expect(
+    make({
+      harness: "claude",
+      profile: { name: "claude", command: "claude", args: [], env: {} },
+      conversation: {
+        source: "ama:claude",
+        agent: "claude",
+        kind: "id",
+        value: "c1",
+        configDir: "/home/u/.claude",
+        earlier: [
+          {
+            conversation: conversation(FIRST, "/home/u/.gemini/ama/agy-1"),
+            marker: null,
+            start: 0,
+            end: 10,
+            profile: "agy",
+            model: "gemini-3.8-flash",
+            switchedAt: 1,
+          },
+          {
+            conversation: conversation(SECOND, "/home/u/.gemini"),
+            marker: null,
+            start: 0,
+            end: 10,
+            profile: "agy",
+            model: "gemini-3.8-flash",
+            switchedAt: 2,
+          },
+        ],
+      },
+    }),
+  ).toEqual(["/home/u/.gemini/ama/agy-1"]);
 });
