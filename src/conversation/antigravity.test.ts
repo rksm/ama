@@ -1,0 +1,162 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { antigravityItems } from "./antigravity.ts";
+import type { Item } from "./entries.ts";
+import { parseLines } from "./read.ts";
+
+// The transcript of a scratch session of Antigravity CLI 1.5.16
+// (docs/antigravity/E1.org): a reply, a file write, a cancelled command, a
+// background command and a steer, a cancel, /compact, and a resumed turn.
+const text = readFileSync(
+  join(import.meta.dir, "fixtures", "antigravity", "transcript_full.jsonl"),
+  "utf8",
+);
+const steps = text
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line));
+
+/** The items of the step with this index. */
+const itemsOf = (index: number): Item[] =>
+  antigravityItems(
+    steps.find((s) => s.step_index === index),
+    undefined,
+  );
+
+test("a prompt is the text of its user request", () => {
+  expect(itemsOf(0)).toEqual([
+    {
+      kind: "prompt",
+      text: "Reply with the single word pong.",
+      absorbed: false,
+      images: [],
+      id: "0",
+      time: "2026-11-26T00:02:11Z",
+    },
+  ]);
+});
+
+test("a model step gives its reply and how full the context is", () => {
+  expect(itemsOf(1)).toEqual([
+    {
+      kind: "reply",
+      text: "pong\nKIWI",
+      final: true,
+      time: expect.any(String),
+    },
+    {
+      kind: "usage",
+      model: "gemini-3.8-flash-low",
+      tokens: 9306 + 4,
+      window: null,
+      time: expect.any(String),
+    },
+  ]);
+});
+
+test("a call takes the index of the step that holds its result", () => {
+  const [call] = itemsOf(3);
+  expect(call).toMatchObject({
+    kind: "call",
+    id: "4",
+    tool: "write_file",
+    title: "/tmp/ama-agy-scratch/project/hello.txt",
+  });
+  expect(itemsOf(4)).toEqual([
+    {
+      kind: "result",
+      id: "4",
+      output: "Created file.",
+      error: false,
+      diff: null,
+      images: [],
+      time: expect.any(String),
+    },
+  ]);
+  // A command's title is its command line, and so is its input.
+  expect(itemsOf(10)[0]).toMatchObject({
+    kind: "call",
+    id: "11",
+    title: "sleep 20 && echo done",
+    input: "sleep 20 && echo done",
+  });
+});
+
+test("a cancelled call has no result: its step never shows", () => {
+  expect(itemsOf(7)[0]).toMatchObject({ kind: "call", id: "8" });
+  expect(steps.some((s) => s.step_index === 8)).toBe(false);
+});
+
+test("system steps: a reminder is context, /compact a divider", () => {
+  expect(itemsOf(12)).toMatchObject([{ kind: "context", label: "system" }]);
+  expect(itemsOf(22)).toMatchObject([{ kind: "divider", label: "Compacted" }]);
+  expect((itemsOf(22)[0] as { text: string }).text).toStartWith(
+    "# Resuming from a compaction",
+  );
+});
+
+test("thinking comes before the reply of its step", () => {
+  const kinds = itemsOf(27).map((item) => item.kind);
+  expect(kinds).toEqual(["thinking", "reply", "usage"]);
+});
+
+test("an error and a failed command", () => {
+  expect(
+    antigravityItems(
+      {
+        step_index: 5,
+        source: "SYSTEM",
+        type: "ERROR_MESSAGE",
+        status: "DONE",
+        error: "The model API is currently overloaded.",
+        error_code: 429,
+      },
+      undefined,
+    ),
+  ).toMatchObject([
+    {
+      kind: "divider",
+      label: "Error",
+      text: "The model API is currently overloaded.",
+    },
+  ]);
+  expect(
+    antigravityItems(
+      {
+        step_index: 9,
+        source: "MODEL",
+        type: "RUN_COMMAND",
+        status: "DONE",
+        exit_code: 1,
+        content:
+          "Created At: x\nCompleted At: y\n\n\t\t\t\tThe command exited with code 1.\n\t\t\t\tOutput:\n\t\t\t\tama-artifact: a/0123456789abcdef A page\r\nmore\r\n",
+      },
+      undefined,
+    ),
+  ).toMatchObject([
+    {
+      kind: "result",
+      id: "9",
+      error: true,
+      // The marker of ama show starts its line, as the page looks for it.
+      output:
+        "The command exited with code 1.\nOutput:\nama-artifact: a/0123456789abcdef A page\nmore",
+    },
+  ]);
+});
+
+test("the readers parse the whole file in order", () => {
+  const items = parseLines(text, "antigravity");
+  const prompts = items.filter((item) => item.kind === "prompt");
+  expect(prompts.map((p) => (p as { text: string }).text)).toEqual([
+    "Reply with the single word pong.",
+    "Create a file named hello.txt in the workspace that contains the text hi.",
+    "Run the shell command: rm hello.txt",
+    "Run the shell command: sleep 20 && echo done. Wait for it to finish, then report its output.",
+    "Also, after the command, say the word banana.",
+    "Run the shell command: rm -f README.md",
+    "/compact",
+    "Which single word did you reply with to my very first message? Answer in one word.",
+  ]);
+});

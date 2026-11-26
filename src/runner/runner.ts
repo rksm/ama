@@ -38,6 +38,7 @@ import type {
   Settings,
   StartAdapter,
 } from "./adapter.ts";
+import { startAntigravity } from "./antigravity.ts";
 import { startClaude } from "./claude.ts";
 import { startCodex } from "./codex.ts";
 import { harnessSetup } from "./environment.ts";
@@ -95,6 +96,7 @@ import {
 } from "./units.ts";
 
 const ADAPTERS: { [H in Harness]?: StartAdapter } = {
+  antigravity: startAntigravity,
   claude: startClaude,
   codex: startCodex,
   fake: startFake,

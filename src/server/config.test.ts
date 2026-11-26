@@ -350,7 +350,7 @@ test("clippy-profile names the profile that Clippy starts with", () => {
     ).clippyProfile,
   ).toBe("helper");
   expect(() => parseConfig("clippy-profile: nobody\n")).toThrow(
-    'clippy-profile must name a profile: claude, codex, pi, not "nobody"',
+    'clippy-profile must name a profile: claude, codex, pi, antigravity, not "nobody"',
   );
 });
 
@@ -374,6 +374,7 @@ test("default-agent names the profile that RET starts, and agent-models each new
     claude: { model: "opus", effort: "high" },
     codex: { model: "gpt-6-luna", effort: null },
     pi: { model: null, effort: null },
+    antigravity: { model: null, effort: null },
   });
   expect(parseConfig("agent-models:\n").agentModels).toEqual(
     DEFAULT_CONFIG.agentModels,
@@ -500,6 +501,7 @@ test("profiles replace the defaults of their names, and take the rest from their
     "claude",
     "codex",
     "pi",
+    "antigravity",
     "work",
     "test",
   ]);
@@ -526,7 +528,7 @@ test("profiles replace the defaults of their names, and take the rest from their
   for (const [bad, problem] of [
     [
       "work: {command: x}",
-      "profiles.work.harness must be claude, codex, pi, fake, not undefined",
+      "profiles.work.harness must be claude, codex, pi, antigravity, fake, not undefined",
     ],
     ["work: {harness: grok}", "profiles.work.harness must be"],
     ["test: {harness: fake}", "profiles.test needs a command"],

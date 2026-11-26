@@ -13,7 +13,7 @@ A web dashboard of all of Robert's coding agents, on this machine and on his oth
 
 The app is TypeScript on Bun, with pages in plain TypeScript and DOM code, without a UI framework. A nix flake provides the dev shell and the package. =AGENTS.md= has the layout, the commands, and the ground rules.
 
-The dashboard runs coding agents itself, without Herdr. It starts Claude Code, Codex, and Pi through their programmatic interfaces, on this machine and on other machines. Its pages and its CLI show and drive them.
+The dashboard runs coding agents itself, without Herdr. It starts Claude Code, Codex, Pi, and Antigravity through their programmatic interfaces, on this machine and on other machines. Its pages and its CLI show and drive them.
 
 Robert set these requirements:
 
@@ -188,6 +188,7 @@ Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.o
 - F25 :: Profiles: several setups of one harness, such as a second Claude account. Everything that reads the harness's files reads the profile's folder.
 - F26 :: A start that fails says why, and the page shows the runner's log.
 - F27 :: One conversation has one open agent at most. A start or a switch onto a conversation that another open agent holds fails with that agent's name.
+- F95 :: Run Antigravity, Google's CLI, with its own models, such as Gemini, as an agent: start, prompt, steer, stop, answer a permission, close, and resume, with its conversation on the page. Fork, rewind, side questions, the model switch, and a harness switch onto it come later ([[*The Antigravity adapter]]).
 
 ** Prompts
 
@@ -309,6 +310,7 @@ The record names the agent's conversation and the harness's config folder ([[*Th
 | claude | session UUID   | =<config folder>/projects/*/<id>.jsonl=                                                            |
 | codex  | thread ID      | =<config folder>/sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl=, or =archived_sessions/=             |
 | pi     | absolute path  | the path itself (Pi v3 JSONL)                                                                      |
+| antigravity | session ID | =<config folder>/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl=, where the config folder is the profile's ~--gemini-dir~ or =~/.gemini= |
 | grok   | session ID     | =~/.grok/sessions/<url-encoded cwd>/<id>/= (not checked), for the agents from before the runners   |
 
 - A Claude fork gets a new session ID at once, but Claude writes its file only at its first prompt, and then with the whole copied conversation (checked with Claude Code 2.1.325). Until then, the dashboard reads the parent's file. Claude's =<config folder>/sessions/<pid>.json= names the session of each running process, and the process's arguments name the parent (~claudeFork~ in =src/conversation/read.ts=). Until the fork's first prompt, the parent's turns after the fork show too.
@@ -466,6 +468,19 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
 - In E7's recording, Pi 1.5.2's ~message_start~ of an assistant message names its ~timestamp~, which its session file keeps, and each ~message_update~ with a ~text_delta~ adds the reply's text. Pi sends them to every RPC client.
 - Found by the adapter's live runs on 2026-11-18: ~followUp~ or ~steer~ on an idle Pi starts a run. ~set_model~ resets the thinking level. A command of an extension that fails gives an ~extension_error~ before the ~prompt~'s answer.
 - ~pi~ on PATH is a Nix wrapper that sets ~NPM_CONFIG_PREFIX~ and ~PI_CODING_AGENT_DIR~. Pi took 2 to 10 s to start on agent-1.
+
+** Antigravity's ACP mode
+
+From a scratch run with Antigravity CLI 1.5.16 on 2026-11-26 (E1, =docs/antigravity/E1.org=, with its protocol lines in =docs/antigravity/E1/=), and its changelog.
+
+- ~agy acp~ speaks the Agent Client Protocol, version 1: JSON-RPC 2.0 as lines on stdin and stdout. Its flags, such as ~--gemini-dir~, belong to ~acp~: the top-level ~agy~ refuses them. No environment variable moves its folder.
+- ~initialize~ names the session capabilities ~resume~, ~close~, ~load~, and ~list~, images in prompts, and ~_meta.antigravity.systemPrompt.append~. With no file system and no terminal from the client, agy runs its own tools. It signs in from the keyring, also in a systemd user unit, so a copied folder needs no sign-in.
+- ~session/new~ takes the appended system prompt in its ~_meta~, which the session keeps, also for a resume. A second one at a resume adds to the first. It answers with the session ID and the config options ~model~ (a family, such as ~gemini-3.8-flash~), ~thought_level~, and ~mode~ (~default~, ~accept-edits~, ~auto~, ~plan~), which ~session/set_config_option~ changes.
+- A turn runs while a ~session/prompt~ waits for its answer. A second prompt steers the turn: agy answers the first one at once, and the second at the turn's end. A command in the background keeps the turn open until it ends (since 1.5.15).
+- ~session/cancel~ ends a turn within a second, also during a permission. ~session/resume~ during a turn cancels it. A resume in a new process comes back with the default model.
+- A permission is ~session/request_permission~, with options such as ~allow~ and ~deny~. A file write in a trusted workspace asked nothing in ~default~, and a shell command did.
+- The reply comes in ~agent_message_chunk~ updates without a message ID, and the context in ~usage_update~ with ~used~ and ~size~.
+- The transcript, =<folder>/antigravity-cli/brain/<ID>/.system_generated/logs/transcript_full.jsonl=, starts with the first prompt, holds one line per step, and only grows, through a cancel, a resume, ~/compact~, and a close. A tool call names no ID, and its result is the next step.
 
 ** systemd and the machines
 
@@ -837,7 +852,7 @@ A repeat under the same ID gets the first answer of a switch that ran or failed 
 
 ** The harness adapters
 
-An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, as a fork, or from a history), prompt, steer, interrupt, answer, set, rewind, side, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, the text of the reply that the harness writes, a turn's end, the context, and the exit with its code or signal. The three harnesses and the fake harness of the tests share this one interface.
+An adapter starts one harness process and speaks its protocol. All adapters offer the same calls to the runner: start (new, on a conversation, as a fork, or from a history), prompt, steer, interrupt, answer, set, rewind, side, stop. All report the same events: activity, conversation, a new request, a request that went away, the tool call that runs, the text of the reply that the harness writes, a turn's end, the context, and the exit with its code or signal. The four harnesses and the fake harness of the tests share this one interface.
 
 A switch stops the harness process and starts a new one on the other conversation, for every harness. So no adapter needs a call of its own for it. A harness switch does the same, and starts the next harness's adapter from a history: the received conversation, and the marker with its ID and its text (~History~ in =src/runner/adapter.ts=). Such a start names its conversation before it returns, and only once the harness holds the history. Each adapter writes the history with its format's writer, next to the format's parser in =src/conversation/=, and opens it through its harness's own door, as below.
 
@@ -851,7 +866,7 @@ An adapter turns each thing that its harness asks into a ~PendingQuestion~, so t
 
 An adapter also turns a command or a skill at the start of a prompt into what its protocol takes.
 
-Every adapter gives its harness the app's instructions on top of the harness's own system prompt (~INSTRUCTIONS~ in =src/runner/skills.ts=): Claude Code appends them to its preset ~claude_code~, Codex takes them as ~developerInstructions~ of ~thread/start~, ~thread/resume~, and ~thread/fork~, and Pi with ~--append-system-prompt~. They say how an agent links another agent ([[*Agent links]]). A harness reads them at its start, so a running agent takes a change with its next Restart. Robert's own instructions stay: Claude Code's =CLAUDE.md=, Codex's =AGENTS.md=, and Pi's files are other parts of the prompt. Codex's ~developer_instructions~ in a =config.toml= may give way to them, and Robert's sets none.
+Every adapter gives its harness the app's instructions on top of the harness's own system prompt (~INSTRUCTIONS~ in =src/runner/skills.ts=): Claude Code appends them to its preset ~claude_code~, Codex takes them as ~developerInstructions~ of ~thread/start~, ~thread/resume~, and ~thread/fork~, Pi with ~--append-system-prompt~, and Antigravity as ~systemPrompt.append~ of ~session/new~, which the session keeps. They say how an agent links another agent ([[*Agent links]]). A harness reads them at its start, so a running agent takes a change with its next Restart. Robert's own instructions stay: Claude Code's =CLAUDE.md=, Codex's =AGENTS.md=, and Pi's files are other parts of the prompt. Codex's ~developer_instructions~ in a =config.toml= may give way to them, and Robert's sets none.
 
 A side question goes to the harness's own copy of the conversation, which the harness drops after its answer: the conversation, its transcript, and a running turn stay as they are, and the side question changes no files. The page sends the side chat's earlier questions and answers with each question, so nothing runs between them (docs/side-questions/experiments.org).
 
@@ -909,6 +924,21 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 - A fork starts Pi with ~--fork <path>~, which writes the whole session into a new file. The RPC ~fork~ needs an entry and drops that prompt.
 - A model in a Pi agent's record is ~<provider>/<ID>~.
 - A start from a history writes a session file of version 3 with ~piSessionLines~ (=src/conversation/pi-writer.ts=) into Pi's sessions folder for the agent's folder, under the profile's config folder, through a temporary file, and opens it with ~--session~. Its entries are chained by ~id~ and ~parentId~. Each assistant message names its stint's harness and model as its ~provider~ and ~model~, so that Pi treats it as another model's and fits the call IDs itself, and carries a ~usage~ of zeros. An assistant message holds one reply, one tool call, or a reply and the call after it, and a call's result follows its message. The messages' times are in order and differ, since the page takes a reply's ID from its time. When the next model is named, a ~model_change~ to it comes before the marker, a ~custom_message~ with ~display: false~. A failed start removes the file, since Pi would list it.
+
+*** The Antigravity adapter
+
+- The runner starts ~agy acp~ with the profile's arguments after the subcommand, since agy's flags belong to it, and speaks ACP over its stdin and stdout. It offers no file system and no terminal, so agy runs its own tools.
+- A new agent's session comes from ~session/new~, which names its ID, so the record names it before the first prompt. The record keeps the ID and the Gemini folder, the profile's ~--gemini-dir~ or =~/.gemini=. A resume calls ~session/resume~.
+- The app's instructions go into ~session/new~ as ~_meta.antigravity.systemPrompt.append~, and the session keeps them. agy takes no folder of skills for one session, so they also name the files of the skills ~spawn~ and ~show~ in the agent's folder.
+- Each start sets the record's model and effort as the config options ~model~ and ~thought_level~, since a resume in a new process comes back with agy's default. A model is a family, such as ~gemini-3.8-flash~, and an effort a thinking level, such as ~low~.
+- A prompt sends ~session/prompt~ and makes the agent work, without waiting for the answer, which comes at the turn's end. A steer sends another prompt. The answer to the newest prompt ends the turn. Its ID starts with ~prompt-~, so a logic also knows the answer to an earlier logic's prompt.
+- ~session/request_permission~ makes a permission request whose options are agy's. The question's ID holds the options' IDs, which the answer names. An interrupt sends ~session/cancel~ and answers each waiting permission with ~cancelled~.
+- The permission modes are agy's ~default~, ~accept-edits~, ~auto~, and ~plan~, and ~skip-permissions~, in which the adapter allows each permission itself, since ACP has no mode that asks nothing. agy runs in ~default~ then. The default profile starts in ~skip-permissions~, as the other default profiles start in the mode that asks nothing.
+- An attach goes on from the record: a ~session/resume~ would cancel the turn that runs. It takes the record's permissions, and the answer of a prompt that runs ends the turn.
+- A stop interrupts a turn that runs, closes the session with ~session/close~, and closes agy's stdin, after which agy ends.
+- ~usage_update~ gives the context. agy's reply chunks name no message ID, so the adapter streams no reply.
+- A fork, a start from a history, a rewind, and a side question are refused. The server asks agy for no models and commands: agy names them only in a session, and a ~session/new~ leaves a conversation on the disk. So the model switch lists no models for an Antigravity agent.
+- The resume command of a closed agent is ~agy --conversation <ID>~, which finds the conversation only in the default folder.
 
 *** The fake adapter
 
@@ -988,7 +1018,7 @@ A conversation page marks its agent read: "Mark read" in [[*Agent actions]]. Whe
 
 ** Profiles and the environment
 
-=config.yaml='s ~profiles~ lists each profile, and [[*Config file]] says how Robert's file and the defaults combine. A profile's config folder (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~) is an absolute path, since no reader expands "~".
+=config.yaml='s ~profiles~ lists each profile, and [[*Config file]] says how Robert's file and the defaults combine. A profile's config folder (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~, or Antigravity's ~--gemini-dir~ among its arguments) is an absolute path, since no reader expands "~".
 
 The dashboard sends the whole profile with a start and with a resume, and the record keeps it. So a resume takes the profile as =config.yaml= has it now, and a resume from the machine's own CLI works without a dashboard. A machine without a =config.yaml= knows the default profiles.
 
@@ -1310,7 +1340,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~completion.copilot-prompt~ | text | a title and a line that call the document the writer's instructions for his coding agent | The text that leads the document that Copilot completes (see [[*Agent actions]]). It says what kind of document follows, and is no instruction to the model. |
 | ~default-agent~ | the name of a profile | ~claude~ | The profile that =RET= starts in a text field of the Start dialog. Its button comes first there (see [[*Starting agents]]). |
 | ~clippy-profile~ | the name of a profile | ~claude~ | The profile that Clippy starts with: the one agent that answers about the app and acts in it, from a box over the windows (=CLIPPY.org=). |
-| ~profiles.<name>~ | ~{harness, command, args, env, permission-mode}~ | one profile per harness, ~claude~, ~codex~, and ~pi~, each with the mode that asks nothing | The setups that new agents start with: the harness (~claude~, ~codex~, ~pi~, or ~fake~ for the tests), the program, its arguments, its environment variables, and the permission mode of a new agent, or ~null~ for the program's own. [[*Profiles and the environment]] is the design. |
+| ~profiles.<name>~ | ~{harness, command, args, env, permission-mode}~ | one profile per harness, ~claude~, ~codex~, ~pi~, and ~antigravity~ (the program ~agy~), each with the mode that asks nothing | The setups that new agents start with: the harness (~claude~, ~codex~, ~pi~, ~antigravity~, or ~fake~ for the tests), the program, its arguments, its environment variables, and the permission mode of a new agent, or ~null~ for the program's own. [[*Profiles and the environment]] is the design. |
 | ~machines~ | a list of ~{label, ssh, session}~ | ~[]~ | The machines that run agents besides this one: a label, an SSH target, and the session that the dashboard follows there. The server reads this list only at its start. |
 | ~resume-after-restart~ | ~true~ or ~false~ | ~false~ | Whether the dashboard resumes the agents that a reboot closed, by itself and once per boot. Without it, the palette's "Resume all that the restart closed" does that ([[*Closed agents, Resume, Restart, and a reboot]]). |
 | ~meta-repo~ | an absolute path, or ~null~ | ~null~ | The app's own git repo. With it, the overview's palette offers "Start meta agent", which makes a worktree of the repo at the head of its branch ~live~ and starts an agent there with the profile ~meta~, which ~profiles~ must then hold ([[*Meta agents]]). |

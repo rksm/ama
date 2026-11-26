@@ -6,7 +6,7 @@ argument-hint: "[model] [effort] [task]"
 
 # Spawn an agent
 
-You run as an agent of all-my-agents (`ama`). You can start other agents, give them tasks, and read their replies. Each one runs in a runner of its own, and the dashboard shows it. The steps are the same in Claude Code, Codex, and Pi.
+You run as an agent of all-my-agents (`ama`). You can start other agents, give them tasks, and read their replies. Each one runs in a runner of its own, and the dashboard shows it. The steps are the same in Claude Code, Codex, Pi, and Antigravity.
 
 You are the **caller**, and the agent that you start is the **worker**. Run these steps yourself, with your shell tool. Do not use a built-in subagent in their place. If a step fails, report the failure. Do not do the worker's task yourself, and do not switch to another model without a word.
 
@@ -25,6 +25,7 @@ Each program has a profile of its name, and runs its own models. Your own progra
 | Claude Code | `claude` | Claude models, such as `opus`, `sonnet`, `haiku`, `fable`, or `claude-…` |
 | Codex | `codex` | OpenAI models, such as `gpt-…` |
 | Pi | `pi` | Models as `provider/model` |
+| Antigravity | `antigravity` | Google's models without a provider, such as `gemini-3.8-flash`, with the effort `low`, `medium`, `high`, or `xhigh` |
 
 Pass `--profile` only for another program than your own. Without it, the worker keeps your profile, such as your account, and your permission mode.
 

@@ -2,6 +2,7 @@
 // mode that asks nothing. `ama agent start --profile claude` takes them on a
 // machine without config.yaml, and config.yaml's profiles go over them.
 
+import { ANTIGRAVITY_ASKS_NOTHING, ANTIGRAVITY_MODES } from "./antigravity.ts";
 import { CLAUDE_MODE_ASKS_NOTHING, CLAUDE_MODES } from "./claude.ts";
 import { CODEX_ASKS_NOTHING, CODEX_MODES } from "./codex.ts";
 import type { Harness } from "./record.ts";
@@ -33,6 +34,10 @@ export const DEFAULT_PROFILES: Record<string, ProfileConfig> = {
   codex: harness("codex", CODEX_ASKS_NOTHING),
   // Pi has no permission modes.
   pi: harness("pi", null),
+  antigravity: {
+    ...harness("antigravity", ANTIGRAVITY_ASKS_NOTHING),
+    command: "agy",
+  },
 };
 
 /**
@@ -46,6 +51,10 @@ export const PERMISSION_MODES: Record<
   claude: { modes: CLAUDE_MODES, asksNothing: CLAUDE_MODE_ASKS_NOTHING },
   codex: { modes: Object.keys(CODEX_MODES), asksNothing: CODEX_ASKS_NOTHING },
   pi: null,
+  antigravity: {
+    modes: ANTIGRAVITY_MODES,
+    asksNothing: ANTIGRAVITY_ASKS_NOTHING,
+  },
   fake: null,
 };
 

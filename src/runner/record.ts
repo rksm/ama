@@ -87,7 +87,13 @@ export interface AgentRecord {
   closed: Closed | null;
 }
 
-export const HARNESSES = ["claude", "codex", "pi", "fake"] as const;
+export const HARNESSES = [
+  "claude",
+  "codex",
+  "pi",
+  "antigravity",
+  "fake",
+] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 const ACTIVITIES = ["starting", "working", "idle", "closed"] as const;
@@ -157,11 +163,12 @@ export function chainOf(conversation: Chain | null | undefined): Chain {
 }
 
 /**
- * A request's question, which the page's form shows. The fake harness of the
- * tests asks too, so its agent can be "fake" besides the three harnesses.
+ * A request's question, which the page's form shows. Antigravity asks only
+ * through its runner, and the fake harness of the tests asks too, so its
+ * agent can be either besides the harnesses whose transcripts ask.
  */
 export type RequestQuestion = Omit<PendingQuestion, "agent"> & {
-  agent: PendingQuestion["agent"] | "fake";
+  agent: PendingQuestion["agent"] | "antigravity" | "fake";
 };
 
 const REQUEST_KINDS = ["choice", "permission", "plan", "form"] as const;

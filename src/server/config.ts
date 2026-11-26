@@ -113,7 +113,7 @@ export function ruleLabels(
 }
 
 /** The harnesses whose new agents config.yaml's agent-models sets. */
-const START_AGENTS = ["claude", "codex", "pi"] as const;
+const START_AGENTS = ["claude", "codex", "pi", "antigravity"] as const;
 export type StartAgent = (typeof START_AGENTS)[number];
 
 /** A machine that runs agents besides this one, and the session that the dashboard follows there. */
@@ -254,6 +254,7 @@ export const DEFAULT_CONFIG: Config = {
     claude: { model: null, effort: null },
     codex: { model: null, effort: null },
     pi: { model: null, effort: null },
+    antigravity: { model: null, effort: null },
   },
   labels: { rules: [], ai: true, aiExclude: [] },
   machines: [],
