@@ -1,0 +1,63 @@
+#+TITLE: E14: Side questions for Antigravity on a copy of the conversation
+#+DATE: [2026-11-26 Thu]
+
+agy's own ~/btw~ is an ordinary prompt over ACP (E6). This experiment checks whether a second, short-lived ~agy acp~ can answer a side question from a copy of the conversation: how long it takes, whether it keeps the prompt cache, whether it can change files, and whether it is safe while the main agy runs a turn.
+
+* What I ran
+
+- Antigravity CLI 1.5.17, the binary that Robert's wrapper =agy= runs, model ~gemini-3.8-flash-high~, with an empty scratch Gemini folder (~--gemini-dir~, ~--disable-telemetry~) and a scratch git folder with =secret.txt= ("The word is TAMARIND.").
+- A logging stand-in for the gateway: an HTTP server on =127.0.0.1= per agy process, which agy reached through ~AGY_LLM_GATEWAY_URL~, and which passed each request on to CLIProxyAPI on agent-1. It kept each request's body and each response's ~usage~, so two requests could be compared byte by byte.
+- The main agy (A) ran in the data folder =ama/e14= with ~--dangerously-skip-permissions~: a prompt that reads =secret.txt=, a prompt with the made-up word ~ORCHID-17~, and "Answer OK again." Each side question copied A's conversation with ~copyAntigravityConversation~ (=src/conversation/antigravity-store.ts=) and asked, after Codex's side boundary, which words the conversation held.
+- The drivers are =E14/driver.ts.txt= (parts 1 to 5) and =E14/driver-namespace.ts.txt= (part 6). The results are in =E14/results.json=, and the protocol lines in =E14/wire-<process>.jsonl=. The paths there are cut to =/p= (the project), =/g= (the Gemini folder), and =/s= (the scratch folder). The request bodies stayed in the scratch folder, since each holds agy's whole system prompt.
+
+| Process | Case |
+|---------+------|
+| =A= | The main agent, and in part 2 a copy under a new ID in its own data folder and process |
+| =S1= | A copy under the same ID in =ama/e14/side-1=, with ~--dangerously-skip-permissions~ |
+| =S2= | The same in =ama/e14/side-2=, without the flag |
+| =S3= | A copy under a new ID in =ama/e14/side-3=, without the flag |
+| =W1=, =W2= | A copy without the flag, asked to write a file and run ~touch~, in the modes ~default~ and ~plan~ |
+| =R= | A copy taken while A ran ~sleep 15; echo $$ >> slept.txt~ |
+| =A2= | A new main agy on =ama/e14=, with the side folders still in it |
+| =N-A=, =N-B= | Part 6: the main agy, and a side agy in a mount namespace of its own, in which the copy lies at =ama/e14= |
+
+* Findings
+
+** 1. agy writes the data folder and the conversation ID into its system prompt
+
+The system prompt names the skills under =<data folder>/builtin/skills/=, and holds the lines ~App Data Directory: <data folder>~, ~Conversation ID: <ID>~, and ~Artifact Directory Path: <data folder>/brain/<ID>~. agy builds it in each process from its data folder: a copy does not carry the main agy's text.
+
+- A copy in another data folder (S1, S2, S3) first differs from A's last request at character 12,998 of 17,775, in the first skill's path. All later bytes, the whole history among them, can then come from no cache.
+- A copy under a new ID in A's own folder and process first differs at character 16,097, at ~Conversation ID~.
+- ~--dangerously-skip-permissions~ changes nothing in the request: S1 and S2 differ only in their folders' names. The mode ~plan~ goes into the prompt, not into the system prompt.
+- A new agy on the same data folder and the same ID (A2) sent the same system prompt as A, and the provider read 9,366 tokens from its cache. So a restart does not lose the prompt cache.
+
+** 2. Only a copy at the data folder's own path keeps the cache
+
+- No side question of S1, S2, S3, or the copy in A's process got a cached token.
+- Part 6 ran the side agy as ~unshare --user --map-current-user --keep-caps --mount sh -c 'mount --bind "$1" "$2" && shift 2 && exec "$@"'~, which binds the copy (in =ama/e14.side-ns=, under the same ID) over =ama/e14= for that agy alone, while the main agy ran on. Its request matched N-A's last request in every byte but the closing bracket (21,874 of 21,875 characters), and the provider read 10,069 of its 12,448 input tokens from the cache.
+- The answer to ~session/prompt~ names the cache in ~usage.cachedReadTokens~ (10,069 for N-B, 0 for S1), the same number that the gateway reports in ~usage.prompt_tokens_details.cached_tokens~.
+- The bind mount needs no root: ~--map-current-user --keep-caps~ keeps uid 1000 and the capability to mount inside the namespace. Without ~--keep-caps~, ~mount~ refuses ("must be superuser"). The check ran inside an ama agent's systemd user unit on storm. A bind mount of a subfolder over its parent works too.
+- A cache hit also needs the gateway to send the request to the same account. N-A's next request after the side question extended its cached request byte for byte, but got no cached token, with a lower token count. That looks like another account of CLIProxyAPI's, which ama does not control.
+
+** 3. Without the flag, the side agy changes no files
+
+- W1 (mode ~default~): the side folder holds no =settings.json=, so agy trusts no folder. The file write asked for a permission, failed after the deny, and the ~touch~ failed without asking. Neither file came.
+- W2 (mode ~plan~): agy wrote a plan file into the copy's brain folder, answered with that plan instead of an answer, and changed no project file. Plan mode adds nothing that the deny does not give, and spoils the answer.
+
+** 4. A copy taken during a running turn runs nothing again
+
+- While A ran ~sleep 15~, R resumed a copy. Before R's prompt, it sent only ~config_option_update~ and ~available_commands_update~, and no tool call. It answered that the last command "was canceled before finishing", as in E10's live fork.
+- A's turn ended as usual with "SLEPT", and =slept.txt= got one line: the command ran once.
+- Every side agy's first request ends with agy's notice of a server restart, as a ~<SYSTEM_MESSAGE>~ before the side question. It comes after the history, so it costs no cache.
+
+** 5. Cost and leftovers
+
+- A copy took 52 to 71 ms, ~initialize~ 74 to 87 ms, ~session/resume~ 93 to 125 ms, and a stop 49 to 78 ms. The model call took 3 to 5 s.
+- A2's ~session/list~ named the main conversation and the copy under a new ID in its own folder, and none of the side folders inside =ama/e14=. A2 logged no resume of an interrupted conversation.
+
+* What it means for ama
+
+- A side question of an Antigravity agent runs in an agy of its own, without ~--dangerously-skip-permissions~, on a copy of the conversation under the same ID, and denies each permission and question. The copy lies in =<Gemini folder>/ama/<agent ID>/side-<random>=, so ~ama agent forget~ also removes one that a crash left. The adapter removes it after the answer.
+- On Linux, the side agy runs in the mount namespace of part 6, so its request matches the agent's own and can hit the cache. On macOS, the copy is the agy's own data folder, and the cache misses.
+- The side sets the agent's model and effort on its session, since a resume comes back with agy's default, and the cache holds one model's requests.

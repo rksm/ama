@@ -70,6 +70,14 @@ function storePaths(configDir: string, sessionId: string, resolve = true) {
   };
 }
 
+/**
+ * The data folder that holds the conversation: `configDir`, or agy's default
+ * folder inside it for a record from before the per-agent folders.
+ */
+export function antigravityDataDir(configDir: string, sessionId: string) {
+  return storePaths(configDir, sessionId).dataDir;
+}
+
 /** Size in bytes of the conversation's transcript file, or 0 if absent. */
 export function antigravityTranscriptBytes(
   configDir: string,

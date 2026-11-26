@@ -79,8 +79,9 @@ export async function linkToHolder(): Promise<HolderLink> {
 }
 
 /**
- * A holder in the test's own process, for the tests that run the logic
- * there. Each call of `link` attaches a new logic to it.
+ * A holder in this process: for the tests that run the logic there, for a
+ * logic without a holder, and for an Antigravity side question's own agy,
+ * which ends with the logic. Each call of `link` attaches a new logic to it.
  */
 export function holderHere() {
   const holder = createHolder({

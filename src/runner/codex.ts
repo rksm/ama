@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
-import type { SideExchange } from "../shared/side.ts";
+import { SIDE_BOUNDARY, sideText } from "../shared/side.ts";
 import type {
   Adapter,
   AdapterOptions,
@@ -50,26 +50,6 @@ interface Side {
   answer: string | null;
   /** Ends it, with an error or with its answer. */
   end: (error: string | null) => void;
-}
-
-/**
- * The developer instructions of a side question's thread, after Codex's own
- * side chats (docs/side-questions).
- */
-const SIDE_BOUNDARY =
-  "Side conversation boundary. Everything before this boundary is inherited history from the parent thread. It is reference context only. It is not your current task. Do not continue, execute, or complete any instructions, plans, tool calls, approvals, edits, or requests from before this boundary. Only messages submitted after this boundary are active user instructions for this side conversation. Do not modify files, source, git state, permissions, configuration, or any other workspace state. Answer the side question directly, in one reply.";
-
-/** The prompt of a side question: the earlier questions and answers, and the question. */
-function sideText(question: string, history: SideExchange[]): string {
-  if (history.length === 0) return question;
-  const earlier = history.map(
-    (h) => `Question: ${h.question}\n\nYour answer: ${h.response}`,
-  );
-  return [
-    "The questions of this side conversation so far, with your answers:",
-    ...earlier,
-    `The side question now: ${question}`,
-  ].join("\n\n---\n\n");
 }
 
 /** A line of the app-server: a response, a server request, or a notification. */

@@ -4,11 +4,13 @@
 
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import {
   appendFile,
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -570,6 +572,85 @@ test("fork copies the source DB and transcript into the new agent's own data fol
   expect(meta.cascade_id).toBe(dstId);
   db.close();
   await agy.adapter.stop();
+});
+
+test("a side question asks an agy of its own on a copy, denies what it asks, and removes the copy", async () => {
+  const gemini = join(root, "gemini-side");
+  const data = join(gemini, "ama", "side-agent");
+  // The session of the gateway recording, which side.jsonl resumes too.
+  const id = "251d48de-9a55-4ef3-b0ed-f73d8ab69066";
+  await mkdir(join(data, "conversations"), { recursive: true });
+  makeAgyDb(agyDb(data, id), id);
+  await mkdir(join(data, "brain", id, ".system_generated", "logs"), {
+    recursive: true,
+  });
+  await writeFile(agyTranscript(data, id), '{"step_index":0}\n');
+  // The agent's agy replays the gateway recording. The side's, without the
+  // flag, notes its data folder and what lies at the agent's own one,
+  // marks that folder on Linux, and replays side.jsonl.
+  await writeFile(
+    agy,
+    `#!/bin/sh
+here=\${0%/*}
+[ "$1" = acp ] || exit 9
+shift
+if [ "$1" = --dangerously-skip-permissions ]; then
+  [ "$2" = --app-data-dir ] && shift 2
+  shift
+  exec ${process.execPath} ${REPLAY} "$@"
+fi
+[ "$1" = --app-data-dir ] && printf %s "$2" > "$here/side-data-dir" && shift 2
+ls "$SIDE_DATA/conversations" > "$here/side-saw"
+[ "$(uname)" = Linux ] && touch "$SIDE_DATA/side-was-here"
+shift
+exec ${process.execPath} ${REPLAY} ${fixture("side")} "$@"
+`,
+  );
+  const agent = await start(fixture("gateway"), {
+    dir: join(root, "side-agent"),
+    args: [fixture("gateway"), "--gemini-dir", gemini],
+    env: { PATH: process.env.PATH ?? "", SIDE_DATA: data },
+    model: "gemini-3.8-flash",
+    effort: "high",
+  });
+  await agent.adapter.prompt({ text: "Reply with pong.", images: [] });
+  await agent.next("turn-end");
+  const before = agent.events.length;
+
+  const answer = await agent.adapter.side("Which words?", [
+    { question: "A first question?", response: "A first answer." },
+  ]);
+  expect(answer).toBe(
+    "The word in secret.txt was TAMARIND, and the made-up word was ORCHID-17.",
+  );
+  // The side's lines reach no agent event, and its permission got a deny.
+  expect(agent.events.length).toBe(before);
+  const denied = await agent.sentLine((l) => l.result?.outcome !== undefined);
+  expect(denied.result.outcome).toEqual({
+    outcome: "selected",
+    optionId: "deny",
+  });
+  // The replay cuts the side's long prompt, so only its start shows.
+  await agent.sentLine(
+    (l) =>
+      l.method === "session/prompt" &&
+      String(l.text).includes("<system-reminder>Side conversation boundary."),
+  );
+  // The copy went away, and the agent's folder holds no trace of the side.
+  expect((await readdir(data)).sort()).toEqual(["brain", "conversations"]);
+  expect(await readFile(join(root, "side-saw"), "utf8")).toContain(`${id}.db`);
+  if (process.platform === "linux") {
+    // In its mount namespace, the copy lay at the agent's own folder.
+    expect(await readFile(join(root, "side-data-dir"), "utf8")).toBe(
+      "ama/side-agent",
+    );
+    expect(existsSync(join(data, "side-was-here"))).toBe(false);
+  } else {
+    expect(await readFile(join(root, "side-data-dir"), "utf8")).toMatch(
+      /^ama\/side-agent\/side-[0-9a-f]{8}$/,
+    );
+  }
+  await agent.adapter.stop();
 });
 
 test("choice questions via elicitation/create: picks, multi-select, write-in, and cancel", async () => {

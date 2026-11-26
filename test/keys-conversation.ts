@@ -1524,7 +1524,7 @@ test("C-c f, as F, with an open side chat forks with its questions as the first 
   await session.ama(["agent", "close", fork]);
 }, 45_000);
 
-test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
+test("C-M-s stages the prompt, C-M-S takes the newest back or swaps it with the box's text, and a send brings the next one with its image", async () => {
   const box = "#dock textarea";
   const prompt = () => js<string>(`document.querySelector("${box}").value`);
   const staged = () =>
@@ -1551,12 +1551,12 @@ test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the 
   await type("second");
   await press("C-M-s");
   expect(await staged()).toBe("2 staged");
-  // With text in the box, C-M-p swaps it with the newest staged prompt.
+  // With text in the box, C-M-S swaps it with the newest staged prompt.
   await type("third");
-  await press("C-M-p");
+  await press("C-M-S");
   expect(await prompt()).toBe("second");
   expect(await staged()).toBe("2 staged");
-  await press("C-M-p");
+  await press("C-M-S");
   expect(await prompt()).toBe("third");
   // The stack outlives a reload, which selects the draft.
   await reload();
@@ -1573,7 +1573,7 @@ test("C-M-s stages the prompt, C-M-p takes the newest back or swaps it with the 
   expect(await staged()).toBe("");
   // The send of "second" kept the image that a staged prompt names.
   await waitFor(async () => (await thumbnails()) === 1, "the image back");
-  await press("C-M-p");
+  await press("C-M-S");
   expect(await prompt()).toBe("[Image #1] first");
 });
 
@@ -3965,6 +3965,30 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
   await session.prompt(omp, "hello");
   await waitFor(async () => ((await turns()) ?? 0) > before, "the turn's end");
   await waitFor(async () => (await unread()) === false, "read again");
+});
+
+test("C-M-u marks an idle agent unread and goes back to the overview, and the agent stays unread", async () => {
+  await session.workspace("marked", "marked", "/tmp");
+  const marked = await session.agent("marked", "marked", { folder: "/tmp" });
+  const unread = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups
+      .flatMap((g) => g.agents)
+      .find((a) => a.agentId === marked)?.unread;
+  };
+  // Only a turn makes an agent unread, and the page marks it read.
+  await waitFor(async () => (await unread()) !== undefined, "marked");
+  await session.prompt(marked, "hello");
+  await waitFor(async () => (await unread()) === true, "the turn");
+  await load(new URL(`agents/local/${encodeURIComponent(marked)}`, base).href);
+  await waitFor(async () => (await unread()) === false, "read on open");
+  await press("C-M-u");
+  await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");
+  await waitFor(async () => (await unread()) === true, "unread");
+  // The conversation is gone, so nothing marks it read again.
+  await Bun.sleep(1_000);
+  expect(await unread()).toBe(true);
 });
 
 test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {

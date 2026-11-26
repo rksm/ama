@@ -60,6 +60,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
   buildView,
+  canMarkUnread,
   contextTitle,
   countLabels,
   DEFAULT_FILTERS,
@@ -4479,6 +4480,40 @@ export function openConversation(
       else action(agent);
     }
 
+    /** q: the back link's page. Clippy's box has no way back: q minimizes it, as cancel does. */
+    function goBack(): void {
+      if (boxed) minimizeClippy();
+      else go(root, byId<HTMLAnchorElement>("back").href);
+    }
+
+    /**
+     * Marks the agent unread and goes back, as to come back to it later. The
+     * page goes first: while it shows the agent, it marks it read at each
+     * change (markRead), so it would take the mark back at once.
+     */
+    function markUnread(): void {
+      const agent = gone ? null : agentMessage?.agent;
+      if (readOnly || !agent) {
+        echo("Only a live agent's page marks its agent unread");
+        return;
+      }
+      if (!isUnread(agent) && !canMarkUnread(agent)) {
+        echo(
+          `Only an idle agent can be marked unread; this one is ${agent.record.status}`,
+        );
+        return;
+      }
+      const name = agent.record.name ?? pane;
+      goBack();
+      void act(machine, pane, "unread").then((error) =>
+        echo(
+          error
+            ? `Marking ${name} unread failed: ${error}`
+            : `Marked ${name} unread`,
+        ),
+      );
+    }
+
     function closeAgent(mode: CloseMode): void {
       const message = gone ? null : agentMessage;
       if (readOnly || !message?.agent)
@@ -4667,11 +4702,8 @@ export function openConversation(
 
       // A closed or gone agent and a subagent have no panel, so RET does nothing there.
       prompt: () => agentPanel.focus(),
-      // Clippy's box has no way back: q minimizes it, as cancel does.
-      back: () =>
-        boxed
-          ? minimizeClippy()
-          : go(root, byId<HTMLAnchorElement>("back").href),
+      back: goBack,
+      "mark-unread": markUnread,
       "recently-closed": () => go(root, "/closed"),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.

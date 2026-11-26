@@ -8,10 +8,9 @@
 // switch onto the next harness and back. After the switch, the next model
 // names a word from before it, runs a command, and names a reply from
 // before it after a resume.
-// Antigravity runs a reply and its transcript, a stop, a resume, a fork, a
-// rewind, an edit, and a switch away onto Claude Code; it has no side
-// questions, runs with --dangerously-skip-permissions, and refuses switches
-// onto it. Only a real harness shows a change of its protocol or of its
+// Antigravity runs a reply and its transcript, a side question, a stop, a
+// resume, a fork, a rewind, an edit, and a switch away onto Claude Code; it
+// runs with --dangerously-skip-permissions, and refuses switches onto it. Only a real harness shows a change of its protocol or of its
 // transcript, and a switch writes a history in each harness's own format,
 // so `just update-harnesses` runs these before an update goes live
 // (AGENTS.md, "Updating the harnesses"). docs/harness-switch/E-live.org
@@ -28,6 +27,7 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -455,7 +455,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
   }, 600_000);
 }
 
-test.concurrent("antigravity: a reload and a resume before the first prompt, a reply and its transcript, a stop, a resume, a fork, a rewind, an edit, and a switch away onto claude", async () => {
+test.concurrent("antigravity: a reload and a resume before the first prompt, a reply and its transcript, a side question, a stop, a resume, a fork, a rewind, an edit, and a switch away onto claude", async () => {
   const id = "live-agy";
   const forkId = "live-agy-f";
   const folder = join(root, "antigravity", "folder");
@@ -491,6 +491,18 @@ test.concurrent("antigravity: a reload and a resume before the first prompt, a r
   const { excerpt } = await readTranscript(agentOf(now), null);
   expect(excerpt).toContain("Reply with exactly one word: pong");
   expect(excerpt?.toLowerCase()).toContain("pong");
+
+  // A side question sees the conversation, and stays out of it. Its copy of
+  // the conversation goes away with its answer.
+  const side = await ama(
+    ["agent", "side", id],
+    "Which one word did you reply with? Reply with that word only.",
+  );
+  expect(side.toLowerCase()).toContain("pong");
+  const after = await readTranscript(agentOf(await settle(id)), null);
+  expect(after.excerpt).not.toContain("Which one word did you reply with?");
+  const data = await readdir(join(root, "antigravity", "gemini", "ama", id));
+  expect(data.filter((f) => f.startsWith("side-"))).toEqual([]);
 
   // A stop ends a long reply.
   await ama(

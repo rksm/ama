@@ -150,7 +150,8 @@ export type SharedCommand =
   | Commands<[typeof EVERYWHERE]>
   | WindowCommand
   | "prefix-argument"
-  | Commands<[typeof EDITING]>;
+  | Commands<[typeof EDITING]>
+  | Commands<[typeof MULTIPLE_CURSORS]>;
 
 export const HELP = {
   name: "help",
@@ -406,7 +407,7 @@ export const STAGING = [
   {
     name: "pop-staged-prompt",
     label: "Take the newest staged prompt back into the prompt box",
-    keys: ["C-M-p"],
+    keys: ["C-M-S"],
   },
 ] as const;
 
@@ -727,6 +728,55 @@ export const WRITING = {
  * search fields, the palette's field, and the dialogs' fields. Chrome
  * ignores the GTK Emacs key theme (see docs/keys.org).
  */
+/**
+ * Multiple cursors in the prompt box and the block editor, as Emacs's
+ * multiple-cursors with Robert's keys. keyboard.ts runs them, and runs the
+ * editing commands and the typed keys at each cursor (cursors.ts).
+ */
+export const MULTIPLE_CURSORS = {
+  title: "Multiple cursors",
+  context: "writing",
+  commands: [
+    {
+      name: "mc/mark-next-lines",
+      label: "Add a cursor on the next line",
+      keys: ["C-M-n"],
+    },
+    {
+      name: "mc/mark-previous-lines",
+      label: "Add a cursor on the previous line",
+      keys: ["C-M-p"],
+    },
+    {
+      name: "mc/mark-next-like-this",
+      label:
+        "Add a cursor at the next match of the region, or on the next line, and move to it",
+      keys: ["C->"],
+    },
+    {
+      name: "mc/mark-previous-like-this",
+      label:
+        "Add a cursor at the previous match of the region, or on the previous line, and move to it",
+      keys: ["C-<"],
+    },
+    {
+      name: "mc/edit-lines",
+      label: "Add a cursor to each line of the region",
+      keys: ["C-x R"],
+    },
+    {
+      name: "mc/cycle-forward",
+      label: "Move to the next cursor, after the last to the first",
+      keys: ["C-v"],
+    },
+    {
+      name: "mc/cycle-backward",
+      label: "Move to the previous cursor, before the first to the last",
+      keys: ["M-v"],
+    },
+  ],
+} as const satisfies Section;
+
 export const EDITING = {
   title: "Editing text",
   context: "text",
@@ -1164,6 +1214,7 @@ export const OVERVIEW = [
     ],
   },
   WRITING,
+  MULTIPLE_CURSORS,
   EDITING,
 ] as const satisfies Table;
 
@@ -1195,6 +1246,16 @@ const POINT: readonly string[] = [
   "isearch-backward",
   "set-mark-command",
 ];
+
+/**
+ * Marks the agent unread and goes back to the overview, to come back to it
+ * later. The conversation page binds it in the list and in the panel.
+ */
+const MARK_UNREAD = {
+  name: "mark-unread",
+  label: "Mark the agent unread, and go back to the overview",
+  keys: ["C-M-u"],
+} as const;
 
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
@@ -1412,6 +1473,7 @@ export const CONVERSATION = [
       MOVE_AGENT,
       PERMISSION_MODE,
       EDIT_LABELS,
+      MARK_UNREAD,
       CLOSE,
       CLOSE_AND_CLEANUP,
     ],
@@ -1448,6 +1510,7 @@ export const CONVERSATION = [
         label: "Insert a recommended reply at the cursor",
         keys: ["C-c C-r"],
       },
+      MARK_UNREAD,
       SEARCH_PROMPTS,
       INSERT_CONVERSATION,
       ...SENT_PROMPTS,
@@ -1496,6 +1559,7 @@ export const CONVERSATION = [
     ],
   },
   WRITING,
+  MULTIPLE_CURSORS,
   EDITING,
 ] as const satisfies Table;
 
