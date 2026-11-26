@@ -4,10 +4,12 @@
 //
 // It starts a session with one fake agent (test/fake-session.ts), whose
 // Claude conversation the check writes: two prompts and two replies, the
-// first reply with a paragraph, a code block, and a list. The editing keys
-// show the cursor in the selected block, move it, also into the next block,
-// and select text from the mark, which M-w copies and w > quotes. It stops
-// only its own units.
+// first reply with a paragraph, a code block, and a list. SPC and the
+// editing keys show the cursor in the selected block, and the keys move it,
+// also into the next block and by paragraphs, and select text from the mark
+// and by words, lines, and paragraphs, which M-w copies and w > quotes. C-s
+// and C-r search all blocks and leave the cursor at the match. It stops only
+// its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -21,6 +23,8 @@ import {
   startChrome,
   startTestDashboard,
   stopChrome,
+  text,
+  type,
   until,
   untilClipboard,
 } from "./browser.ts";
@@ -202,6 +206,23 @@ test("C-n and C-p move by blocks until the cursor shows, then by lines and into 
     "|Second question",
   ]);
   expect(await selected()).toEqual([second]);
+  // Chrome's own move up would jump over the code block. The column is the
+  // list's, so only the text and its line count here.
+  const up: [string, number][] = [];
+  for (let i = 0; i < 5; i++) {
+    await press("C-p");
+    const [before = "", after = ""] = (await point()).at.split("|");
+    up.push([before + after, before.split("\n").length - 1]);
+  }
+  expect(up).toEqual([
+    ["item two", 0],
+    ["item one", 0],
+    ["line one\nline two\n", 1],
+    ["line one\nline two\n", 0],
+    ["alpha beta gamma delta", 0],
+  ]);
+  await press("C-n C-n C-n C-n C-n");
+  expect(await selected()).toEqual([second]);
   await press("n");
   expect(await selected()).toEqual([last]);
   expect(await point()).toMatchObject({
@@ -230,4 +251,121 @@ test("the cursor skips a block's head, and w > quotes the region", async () => {
       )) +
       ":\n\n```quote\nalpha beta gamma delta\n```\n\n",
   );
+});
+
+test("SPC shows the cursor, the arrows move it, and ESC hides it at once, also with a region", async () => {
+  await open();
+  const first = await keyOf("alpha beta");
+  await press("SPC");
+  expect(await point()).toEqual({
+    at: "|alpha beta gamma delta",
+    region: "",
+    cursor: true,
+  });
+  await press("<right>");
+  expect((await point()).at).toBe("a|lpha beta gamma delta");
+  await press("<left> <down>");
+  expect((await point()).at).toBe("|line one\nline two\n");
+  await press("<up>");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  await press("C-SPC M-f");
+  expect((await point()).region).toBe("alpha");
+  await press("ESC");
+  expect(await point()).toMatchObject({ region: "", cursor: false });
+  expect(await js<number>(`getSelection().rangeCount`)).toBe(0);
+  // The arrows move by blocks again.
+  await press("<down>");
+  expect(await selected()).toEqual([await keyOf("Second question")]);
+  await press("<up>");
+  expect(await selected()).toEqual([first]);
+});
+
+test("M-@, M-l, M-h, and C-x h select a word, a line, a paragraph, and the block, and C-<down> and C-<up> move by paragraphs", async () => {
+  await open();
+  await press("M-@ M-@");
+  expect(await point()).toEqual({
+    at: "alpha beta| gamma delta",
+    region: "alpha beta",
+    cursor: true,
+  });
+  await press("C-g M-l");
+  expect((await point()).region).toBe("alpha beta gamma delta");
+  await press("C-g C-a M-h");
+  expect((await point()).region).toBe("alpha beta gamma delta");
+  await press("M-h");
+  const two = (await point()).region;
+  expect(two).toStartWith("alpha beta gamma delta");
+  expect(two).toEndWith("line one\nline two");
+  await press("C-x h");
+  const all = (await point()).region;
+  expect(all).toStartWith("alpha beta gamma delta");
+  expect(all).toEndWith("item two");
+  await press("ESC SPC");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  const seen: string[] = [];
+  for (const key of ["C-<down>", "C-<down>", "C-<down>", "C-<up>", "C-<up>"]) {
+    await press(key);
+    seen.push((await point()).at);
+  }
+  expect(seen).toEqual([
+    "alpha beta gamma delta|",
+    "line one\nline two|\n",
+    "item one|",
+    "|item one",
+    "|line one\nline two\n",
+  ]);
+});
+
+test("C-s and C-r search all blocks, an accepted search leaves the cursor at its match, and a quit goes back", async () => {
+  await open();
+  const [first, last] = [
+    await keyOf("alpha beta"),
+    await keyOf("The last answer."),
+  ];
+  await press("C-s");
+  await type("last");
+  expect(await text("#echo")).toBe("I-search: last");
+  expect(await point()).toEqual({
+    at: "The last| answer.",
+    region: "last",
+    cursor: false,
+  });
+  expect(await selected()).toEqual([last]);
+  await press("RET");
+  expect(await point()).toEqual({
+    at: "The last| answer.",
+    region: "",
+    cursor: true,
+  });
+  // Backward from the cursor, with the match's start as the cursor.
+  await press("C-r");
+  await type("gamma");
+  expect(await point()).toMatchObject({
+    at: "alpha beta |gamma delta",
+    region: "gamma",
+  });
+  expect(await selected()).toEqual([first]);
+  await press("C-g");
+  expect(await point()).toEqual({
+    at: "The last| answer.",
+    region: "",
+    cursor: true,
+  });
+  expect(await selected()).toEqual([last]);
+  // A search that starts without the cursor and quits leaves none.
+  await press("ESC p p C-s");
+  await type("item two");
+  expect((await point()).region).toBe("item two");
+  await press("C-g");
+  expect(await point()).toMatchObject({ region: "", cursor: false });
+  expect(await selected()).toEqual([first]);
+  // The key that ends a search acts at the match.
+  await press("C-s");
+  await type("beta");
+  await press("M-f");
+  expect(await point()).toEqual({
+    at: "alpha beta gamma| delta",
+    region: "",
+    cursor: true,
+  });
 });

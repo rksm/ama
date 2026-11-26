@@ -1170,7 +1170,7 @@ export const OVERVIEW = [
 /**
  * The editing commands whose keys also apply in the conversation page's
  * list, where they act on the cursor in a block's text (point.ts). C-x C-x
- * needs no place here: a C-x sequence applies everywhere.
+ * and C-x h need no place here: a C-x sequence applies everywhere.
  */
 const POINT: readonly string[] = [
   "beginning-of-line",
@@ -1181,7 +1181,14 @@ const POINT: readonly string[] = [
   "backward-char",
   "forward-word",
   "backward-word",
+  "forward-paragraph",
+  "backward-paragraph",
   "kill-ring-save",
+  "select-word",
+  "select-line",
+  "select-paragraph",
+  "isearch-forward",
+  "isearch-backward",
   "set-mark-command",
 ];
 
@@ -1217,7 +1224,15 @@ export const CONVERSATION = [
   {
     title: "The cursor in a block's text (C-n, C-p: by blocks until it shows)",
     context: "list",
-    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
+    commands: [
+      {
+        name: "text-cursor",
+        label:
+          "Show the cursor in the selected block's text, to move in it and select text. ESC hides it",
+        keys: ["SPC"],
+      },
+      ...EDITING.commands.filter((c) => POINT.includes(c.name)),
+    ],
   },
   {
     title: "Scrolling, also in text fields",

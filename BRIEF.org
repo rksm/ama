@@ -1703,6 +1703,8 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =n=, =↓= | next block |
 | =p=, =↑= | previous block |
 | =C-n=, =C-p= | next or previous block, or with the cursor in a block's text, the next or previous line (see [[*The cursor in a block's text]]) |
+| =SPC= | show the cursor in the selected block's text |
+| =C-s=, =C-r= | search the text of all loaded blocks, forward or backward |
 | =M-n= | next prompt |
 | =M-p= | previous prompt |
 | =M-<=, =Home= | first loaded block. Older entries load as before, when the top comes into view |
@@ -1760,13 +1762,14 @@ A trial since 2026-11-26: Robert has not decided whether it stays.
 
 The list has a cursor in the text of its blocks, so that the keyboard can select text there without the block editor. The cursor is the focus of the browser's own text selection, and the mark is its anchor (=src/page/point.ts=). So the page's moves are the browser's (~Selection.modify~), which follows the lines as they wrap and skips what CSS hides, and =w >= quotes a region as it quotes text that the mouse selected.
 
-- The cursor shows at the first editing key in the list: =C-f=, =C-b=, =M-f=, =M-b=, =C-a=, =C-e=, or =C-SPC=. That key only puts it into the selected block, at the start of its text, or at the first line in view when the text starts above the window. After a click into the block's text, the key moves from the click's place.
-- While it shows, the keys above move it by characters, by words, and to the ends of the line, and =C-n= and =C-p= by lines. Until it shows, =C-n= and =C-p= move by blocks. A move into another block selects that block. The cursor stays inside the blocks, and skips each block's head and buttons.
-- =C-SPC= sets the mark, also without ~emacs-selection~, and each move then selects from the mark. Pressed again at the mark, it turns the region off. =C-x C-x= swaps the cursor and the mark. =M-w= copies the region and turns it off. It also copies text that the mouse selected.
+- =SPC= (~text-cursor~) shows the cursor in the selected block: at the start of its text, or at the first line in view when the text starts above the window. After a click into the block's text, it shows at the click's place. An editing key of the list shows it too, and a move among them then only shows it. =ESC= hides it, with its region. =C-g= first turns the region off, and then hides it. Only without a cursor do these keys run their own commands, such as =C-g='s view of the block.
+- While it shows, =C-f= and =C-b= move it by characters, =M-f= and =M-b= by words, =C-a= and =C-e= to the ends of the line, =C-n= and =C-p= by lines, and =C-↓= and =C-↑= to the end and the start of the paragraph, and then of the next one. The arrows move it too, =Home= and =End= go to the ends of the line, and =C-←= and =C-→= move by words. Without a cursor, =C-n=, =C-p=, and the arrows move by blocks. A move into another block selects that block. The cursor stays inside the blocks, and skips each block's head and buttons.
+- A paragraph is the text of one element that is no part of a line, such as a paragraph, a list item, a heading, or a code block. Firefox has no move by paragraphs, so the page finds them. Chrome's move up by a line jumps over a code block below which it starts, so after each move by a line, the page looks for a line between the old place and the new one, and goes there.
+- =C-SPC= sets the mark, also without ~emacs-selection~, and each move then selects from the mark. Pressed again at the mark, it turns the region off. =C-x C-x= swaps the cursor and the mark. =M-@= selects to the end of the word, =M-l= the line, =M-h= the paragraph, and =C-x h= the block's text. With a region, the first three keep its start and add a word, a line, or a paragraph after its end. =M-w= copies the region and turns it off. It also copies text that the mouse selected.
+- =C-s= and =C-r= search forward and backward, with and without a cursor, with the keys of the search in a text field (see [[*Keyboard]]). The search runs over the text of all loaded blocks, as the page shows it: not over a folded block's text, and not over older entries that the page did not load. Each white space counts as a space. It starts at the cursor, or without one where =SPC= would show it. A match shows as the selected text, and its block is the selected block. A search that ends at a match shows the cursor there. =C-g= and =ESC= go back to where it started, and without a cursor before it, there is none after it.
 - =n=, =p=, and the other moves by blocks take the cursor to the start of the block they select. After =C-v= and =M-v=, a cursor that left the view goes to the first line in view.
-- =C-g= and =ESC= first turn the region off, and then hide the cursor. Only then do they run their own commands, such as =C-g='s view of the block.
 - The page draws the cursor, since a browser draws none outside a text field: a block over the character with ~emacs-selection~, and else a line. It hides while the keys go to the panel, a text field, or another window. A document has one selection, so one window has a cursor at a time.
-- A block whose node the page builds again loses a cursor inside it. The arrow keys, the sentence and paragraph moves, the mark ring, and the search do not act on this cursor.
+- A block whose node the page builds again loses a cursor inside it. The sentence moves and the mark ring do not act on this cursor, and =SPC= no longer scrolls this page by a screen.
 
 *** The Recently closed page
 

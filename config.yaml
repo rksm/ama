@@ -570,6 +570,7 @@ keys:
   conversation:
     next-block: [n, ↓]
     previous-block: [p, ↑]
+    text-cursor: [SPC]
     next-prompt: [M-n]
     previous-prompt: [M-p]
     first-block: [M-<, Home]

@@ -4507,6 +4507,7 @@ export function openConversation(
       "next-prompt": () => hold(() => moveSelection("next-prompt")),
       "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
       "first-block": () => hold(() => moveSelection("first-row")),
+      "text-cursor": point.enter,
       "last-block": () => {
         moveSelection("last-row");
         followBottom(false);
@@ -4714,8 +4715,7 @@ export function openConversation(
           return true;
         },
         editor: ".block-editor",
-        point: point.commands,
-        dropPoint: point.drop,
+        point,
         // In Clippy's box, cancel (ESC, C-g) minimizes the box once nothing
         // else is left to cancel, such as selected text or a completion
         // list, and the keys go back to the layout's window.
