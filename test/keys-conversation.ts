@@ -3412,6 +3412,44 @@ test("new entries below show a marker while the page does not follow the bottom,
   await motion("");
 }, 45_000);
 
+test("at the bottom after a key move, an entry that adds nothing below shows no marker, and a key move that reaches the bottom takes the marker away", async () => {
+  const marker = () =>
+    js<boolean>(`!document.getElementById("new-below").hidden`);
+  const gap = () =>
+    js<number>(
+      `${SCROLLER}.scrollHeight - ${SCROLLER}.scrollTop - ${SCROLLER}.clientHeight`,
+    );
+  /** Appends to the transcript, and waits until the page holds one more block, also a hidden one. */
+  const append = async (text: string) => {
+    const before = await count("#entries > [data-key]");
+    appendFileSync(transcript, text);
+    await waitFor(
+      async () => (await count("#entries > [data-key]")) > before,
+      "the new block",
+      5_000,
+    );
+    await nextFrames();
+  };
+  // p and n stop the following, and the view stays at the bottom.
+  await press("M->");
+  await press("p");
+  await press("n");
+  await nextFrames();
+  expect(await gap()).toBeLessThan(1);
+  // Hidden context adds nothing below.
+  await append(user("Another system reminder.", { isMeta: true }));
+  expect(await marker()).toBe(false);
+  // A reply does, also while it counts with its placeholder's height.
+  await append(reply("A reply below the view."));
+  expect(await gap()).toBeGreaterThan(0);
+  expect(await marker()).toBe(true);
+  // n goes down onto it, and the view shows the bottom.
+  await press("n");
+  await waitFor(async () => (await gap()) < 40, "the bottom", 5_000);
+  await nextFrames();
+  expect(await marker()).toBe(false);
+});
+
 test("while the page follows the bottom, a selection on the newest reply moves on to each newer reply, and no other selection moves", async () => {
   const replies = () => keysOf("#entries > .reply:not([hidden])");
   const newest = async () => (await replies()).at(-1);

@@ -2028,7 +2028,7 @@ export function openConversation(
       // New entries below show the marker while the page does not follow the
       // bottom (see markNewBelow). Older entries and whole lines come above.
       const last = lastAt();
-      if (last > shownLastAt && hint !== "page") markNewBelow();
+      if (last > shownLastAt && hint !== "page") markNewBelow(fromBottom);
       shownLastAt = last;
       if (hint === "older") {
         // Chrome's scroll anchoring does not keep the view still at the very
@@ -3052,7 +3052,6 @@ export function openConversation(
         byId("streamed").replaceChildren();
         return;
       }
-      markNewBelow();
       // As a reply entry, so that the entry takes its place without a jump. It
       // may turn out a progress note.
       const node = el("article", "reply");
@@ -3060,12 +3059,14 @@ export function openConversation(
       top.title =
         "The agent writes this now. Its entry takes its place once the transcript holds it.";
       node.append(top, html("markdown", markdown.reply(text)));
+      const fromBottom = view.scrollHeight - view.scrollTop;
       byId("streamed").replaceChildren(node);
+      markNewBelow(fromBottom);
     }
 
     // ---------------------------------------------------------------------------
     // While the reader is at the bottom, the bottom stays in view. Otherwise new
-    // entries below show a marker above the panel.
+    // entries below show a marker above the panel, until the bottom is in view.
 
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     /**
@@ -3087,9 +3088,11 @@ export function openConversation(
     view.addEventListener(
       "scroll",
       () => {
+        const bottom = atBottom();
+        // Also a key move that reaches the bottom shows what came.
+        if (bottom) newBelow.hidden = true;
         if (keyScrolled) keyScrolled = false;
-        else if (atBottom()) pinned = true;
-        if (pinned) newBelow.hidden = true;
+        else if (bottom) pinned = true;
       },
       { passive: true },
     );
@@ -3151,9 +3154,19 @@ export function openConversation(
       });
     }
 
-    /** Shows the marker when new entries come while the page does not follow the bottom. */
-    function markNewBelow(): void {
-      if (!pinned) newBelow.hidden = false;
+    /**
+     * Shows the marker when new entries made the page grow below the view
+     * while the page does not follow the bottom. `fromBottom` is the view's
+     * distance to the page's end before they rendered. Many new entries add
+     * nothing below: a result in its call's block, a call in a folded run, or
+     * hidden context. The growth counts, not the distance to the bottom: a
+     * new block has only its placeholder's 32 px until it lays out a frame
+     * later (`content-visibility` in conversation.css), which atBottom's
+     * 40 px would take for the bottom.
+     */
+    function markNewBelow(fromBottom: number): void {
+      if (!pinned && view.scrollHeight - view.scrollTop > fromBottom)
+        newBelow.hidden = false;
     }
     // The page grows when entries arrive, render, or open, when images load,
     // and when the panel grows.
