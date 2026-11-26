@@ -1187,7 +1187,9 @@ a.work:focus-visible {
  * textarea's. It takes the copy's padding.
  */
 .agent-panel .overtype-preview .snippet-layer,
-.block-editor .overtype-preview .snippet-layer {
+.block-editor .overtype-preview .snippet-layer,
+.agent-panel .overtype-preview .cursor-layer,
+.block-editor .overtype-preview .cursor-layer {
   position: absolute;
   top: 0;
   left: 0;
@@ -1205,6 +1207,20 @@ a.work:focus-visible {
   border-radius: 2px;
   background: color-mix(in srgb, var(--working) 18%, transparent);
   outline: 1px solid color-mix(in srgb, var(--working) 45%, transparent);
+}
+/*
+ * The other cursors of multiple cursors and their regions (keyboard.ts,
+ * drawCursors), in a layer as a snippet's. A cursor is an empty span, and
+ * its outline draws a bar that takes no room, so the text after it keeps
+ * its place. OverType's reset takes borders and shadows off.
+ */
+.agent-panel .overtype-preview .fake-cursor,
+.block-editor .overtype-preview .fake-cursor {
+  outline: 1px solid var(--text);
+}
+.agent-panel .overtype-preview .cursor-region,
+.block-editor .overtype-preview .cursor-region {
+  background: color-mix(in srgb, var(--text) 20%, transparent);
 }
 /* The prompts that a runner's agent queued, one line each (agent-panel.ts). */
 .agent-panel .queue {

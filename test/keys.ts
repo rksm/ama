@@ -2352,6 +2352,100 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await press("ESC");
 });
 
+test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, and keys, moves, undo, and RET act at each until C-g", async () => {
+  const setting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").emacsSelection`,
+    );
+  const box = `document.querySelector("${PROMPT}")`;
+  const value = () => js<string>(`${box}.value`);
+  const selection = () =>
+    js<(number | string)[]>(
+      `[${box}].flatMap((f) => [f.selectionStart, f.selectionEnd, f.selectionDirection])`,
+    );
+  const at = (i: number) => js(`${box}.setSelectionRange(${i}, ${i})`);
+  /** The other cursors that the box draws. */
+  const drawn = () =>
+    js<number>(`document.querySelectorAll("#panel .fake-cursor").length`);
+  const setText = (text: string) =>
+    js(
+      `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(text)})`,
+    );
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}emacs-selection: true\n`);
+  try {
+    await waitFor(async () => (await setting()) === true, "emacs-selection");
+    // Offsets: "foo one\n" 0-7, "foo two\n" 8-15, "foo three" 16-24.
+    await setText("foo one\nfoo two\nfoo three");
+    await at(0);
+    await press("C-M-n");
+    await press("C-M-n");
+    expect(await drawn()).toBe(2);
+    await type("X");
+    expect(await value()).toBe("Xfoo one\nXfoo two\nXfoo three");
+    await press("C-e");
+    await type(";");
+    expect(await value()).toBe("Xfoo one;\nXfoo two;\nXfoo three;");
+    await press("Backspace");
+    expect(await value()).toBe("Xfoo one\nXfoo two\nXfoo three");
+    // Undo takes the edit back at each cursor.
+    await press("C-z");
+    expect(await value()).toBe("Xfoo one;\nXfoo two;\nXfoo three;");
+    expect(await drawn()).toBe(2);
+    // C-g drops the regions first, if the undo left any, then the cursors.
+    await press("C-g");
+    if ((await drawn()) > 0) await press("C-g");
+    expect(await drawn()).toBe(0);
+
+    // C-> adds the next match of the region and moves there.
+    await setText("foo one\nfoo two\nfoo three");
+    await at(0);
+    await press("C-SPC");
+    await press("M-f");
+    await press("C->");
+    expect(await selection()).toEqual([8, 11, "forward"]);
+    await press("C->");
+    expect(await selection()).toEqual([16, 19, "forward"]);
+    await press("C->");
+    expect(await text("#echo")).toBe("No more matches found");
+    expect(await drawn()).toBe(2);
+    await type("bar");
+    expect(await value()).toBe("bar one\nbar two\nbar three");
+    await press("C-g");
+    expect(await drawn()).toBe(0);
+
+    // Without a region, C-< adds a cursor on the line above and moves there.
+    await at(20);
+    await press("C-<");
+    expect(await selection()).toEqual([12, 12, "forward"]);
+    expect(await drawn()).toBe(1);
+    await press("C-g");
+
+    // C-x R puts a cursor on each line of the region, at the point's column.
+    await at(1);
+    await press("C-SPC");
+    await press("C-n");
+    await press("C-n");
+    expect((await selection()).slice(0, 2)).toEqual([1, 17]);
+    await press("C-x R");
+    expect(await selection()).toEqual([17, 17, "forward"]);
+    expect(await drawn()).toBe(2);
+    await type("-");
+    expect(await value()).toBe("b-ar one\nb-ar two\nb-ar three");
+    // RET starts a new line at each cursor and sends nothing.
+    await press("RET");
+    expect(await value()).toBe("b-\nar one\nb-\nar two\nb-\nar three");
+    await press("ESC");
+    expect(await drawn()).toBe(0);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+  }
+  await waitFor(async () => (await setting()) === false, "emacs-selection");
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
 test("the chords h , and m h go to a typed character, as iy-go-to-char and iy-go-up-to-char-backward, and h then , typed slowly stay text", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   const value = () => js<string>(`${box}.value`);

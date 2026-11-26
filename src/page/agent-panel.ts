@@ -12,7 +12,7 @@
 // (recommendReply()). M-r lists the prompts sent before in the palette, and
 // the picked one takes the place of the box's text (searchPrompts()).
 // C-M-s stages the box's text: it goes onto a stack per agent in
-// localStorage, and the box empties. C-M-p takes the newest back, and so
+// localStorage, and the box empties. C-M-S takes the newest back, and so
 // does a send that leaves the box empty. A line under the box counts them.
 // A "/" or "$" in the box completes the agent's commands, and complete-file
 // the path at the cursor from the files in its working directory.
@@ -77,7 +77,12 @@ import {
 import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
-import { markInsertion, PASS, echo as showEcho } from "./keyboard.ts";
+import {
+  drawCursors,
+  markInsertion,
+  PASS,
+  echo as showEcho,
+} from "./keyboard.ts";
 import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
 import {
   openActions,
@@ -958,6 +963,7 @@ export function createTextEditor(options: {
   drawLayers = () => {
     copilot.draw();
     fields.draw();
+    drawCursors(box);
   };
   /**
    * The snippets, as the server read them from the folder next to

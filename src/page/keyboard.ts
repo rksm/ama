@@ -16,6 +16,18 @@ import { webLinks } from "../view/view.ts";
 import { agentAddress, agentName } from "./agent-links.ts";
 import { avyKey, avyRuns, measureField, popAvy, startAvy } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
+import {
+  type Caret,
+  type Carets,
+  cycle,
+  editLines,
+  follow,
+  markLikeThis,
+  markLines,
+  merge,
+  regionOf,
+  textLine,
+} from "./cursors.ts";
 import { esc, iconButton } from "./html.ts";
 import {
   type Commands,
@@ -28,6 +40,7 @@ import {
   keyName,
   lookup,
   type Move,
+  type MULTIPLE_CURSORS,
   move,
   type SharedCommand,
   type ShownRow,
@@ -589,10 +602,13 @@ function run(page: Registered, command: string, arg: boolean): unknown {
   const point = isTextField(document.activeElement)
     ? undefined
     : page.page.point?.commands[command];
-  const act = point ?? page.commands[command];
+  // With other cursors, the keys of send start a new line at each, as RET
+  // does in Emacs.
+  const name = command === "send" && cursorsOf() ? "newline" : command;
+  const act = point ?? page.commands[name];
   if (!act) return undefined;
-  lastRun = { command, arg };
-  return act(arg);
+  lastRun = { command: name, arg };
+  return atCursors(name, () => act(arg));
 }
 
 /** What registerKeys gives a page. */
@@ -1110,20 +1126,8 @@ document.addEventListener("input", (e) => {
   const field = e.target as TextField;
   const marks = fieldMarks.get(field);
   if (!marks) return;
-  // The edit replaced old[start, oldEnd) with the new text.
-  const old = marks.value;
-  const value = field.value;
-  let start = 0;
-  while (start < old.length && old[start] === value[start]) start++;
-  let same = 0;
-  const most = Math.min(old.length, value.length) - start;
-  while (same < most && old.at(-1 - same) === value.at(-1 - same)) same++;
-  const oldEnd = old.length - same;
-  const delta = value.length - old.length;
-  marks.marks = marks.marks.map((i) =>
-    i > start && i >= oldEnd ? i + delta : Math.min(i, start),
-  );
-  marks.value = value;
+  marks.marks = marks.marks.map(follow(marks.value, field.value));
+  marks.value = field.value;
   marks.active = false;
 });
 
@@ -1189,15 +1193,9 @@ function lineMove(at: Cursor, direction: "forward" | "backward"): number {
   const { selectionStart, selectionEnd } = at.field;
   if (selectionStart !== at.start || selectionEnd !== at.end)
     return selectionStart ?? at.start;
-  const start = lineStart(at.value, at.start);
-  const end = lineEnd(at.value, at.start);
-  const column = at.start - start;
-  let to = direction === "backward" ? 0 : at.value.length;
-  if (direction === "backward" && start > 0)
-    to = Math.min(lineStart(at.value, start - 1) + column, start - 1);
-  if (direction === "forward" && end < at.value.length)
-    to = Math.min(end + 1 + column, lineEnd(at.value, end + 1));
-  return to;
+  const backward = direction === "backward";
+  const to = textLine(at.value, at.start, backward ? -1 : 1);
+  return to ?? (backward ? 0 : at.value.length);
 }
 
 const isWord = (char: string | undefined) => /[\p{L}\p{N}]/u.test(char ?? "");
@@ -1379,6 +1377,10 @@ let copying = Promise.resolve();
  * the newest kill, which it extends, and on the clipboard, as Emacs does.
  */
 function keepKill(kill: typeof killed, append: boolean): void {
+  // lessismore: a kill at another cursor than the real one is lost, and a
+  // yank inserts the same text at each cursor. Revisit when Robert wants
+  // each cursor's own kill back, as mc keeps it.
+  if (atFake) return;
   killed = kill;
   saveKillRing([kill.text, ...killRing().kills.slice(append ? 1 : 0)], 0);
   copying = navigator.clipboard.writeText(kill.text).catch((err) => {
@@ -1700,7 +1702,9 @@ function goToKey(
   if (here && char !== undefined && (state.char ?? char) === char) {
     if (!state.char) echo("");
     state.char = char;
-    jump(state);
+    const cursors = cursorsOf(field);
+    if (cursors) forEachCursor(cursors.field, cursors.fakes, () => jump(state));
+    else jump(state);
     return true;
   }
   goTo = undefined;
@@ -2321,6 +2325,329 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
 };
 
 // ---------------------------------------------------------------------------
+// Multiple cursors, as Emacs's multiple-cursors, in the prompt box and the
+// block editor (cursors.ts). The real cursor is the field's selection, and
+// the field keeps the others here. A command runs at the real cursor and
+// then at each other one, as mc's execute-command-for-all-cursors does: the
+// field's selection and mark move there for the run, and the cursors follow
+// each edit. So do typed keys and pastes. The commands of RUN_ONCE run at
+// the real cursor only, and the cursors follow their edits too. A cancel
+// key drops the regions first, then the other cursors.
+
+/** The field's other cursors, and its text as they last saw it. */
+const fieldCursors = new WeakMap<
+  HTMLTextAreaElement,
+  { fakes: Caret[]; value: string }
+>();
+
+/**
+ * The editing commands that run at the real cursor only: those that wait
+ * or open something, and those that keep a history of their own. A yank's
+ * text goes in at each cursor through its paste event, and a go-to's jumps
+ * move every cursor (goToKey).
+ */
+const RUN_ONCE: ReadonlySet<string> = new Set([
+  "yank",
+  "yank-pop",
+  "isearch-forward",
+  "isearch-backward",
+  "iy-go-to-char",
+  "iy-go-up-to-char-backward",
+  "er/expand-region",
+  "er/contract-region",
+  "pop-to-mark-command",
+  "select-all",
+]);
+
+/** Whether a command runs at each cursor: an editing command, and the writing aids' newline. */
+const atEachCursor = (command: string) =>
+  (Object.hasOwn(editing, command) && !RUN_ONCE.has(command)) ||
+  command === "newline";
+
+/**
+ * The focused field's other cursors. A text that changed without an edit,
+ * as when the panel shows another agent's draft, drops them.
+ */
+function cursorsOf(
+  field: Element | null = document.activeElement,
+): { field: HTMLTextAreaElement; fakes: Caret[] } | undefined {
+  if (!(field instanceof HTMLTextAreaElement)) return undefined;
+  const cursors = fieldCursors.get(field);
+  if (cursors?.value === field.value) return { field, fakes: cursors.fakes };
+  fieldCursors.delete(field);
+  return undefined;
+}
+
+/** The field's real cursor. */
+function caretOf(field: TextField): Caret {
+  const point = pointOf(field);
+  const { selectionStart, selectionEnd } = field;
+  const anchor =
+    (selectionStart === point ? selectionEnd : selectionStart) ?? point;
+  return { anchor, point, active: marksOf(field)?.active === true };
+}
+
+/** Selects a cursor's region in the field, with the point at its end that moves. */
+function selectCaret(field: TextField, { anchor, point }: Caret): void {
+  const direction = point < anchor ? "backward" : "forward";
+  field.setSelectionRange(
+    Math.min(anchor, point),
+    Math.max(anchor, point),
+    direction,
+  );
+}
+
+/** Makes `carets` the field's cursors, with the real cursor's mark as it says. */
+function setCarets(field: HTMLTextAreaElement, { real, fakes }: Carets): void {
+  selectCaret(field, real);
+  const marks = marksOf(field);
+  if (real.active && marks) {
+    marks.marks[0] = real.anchor;
+    marks.active = true;
+  } else if (real.active) pushMark(field, real.anchor);
+  else if (marks) marks.active = false;
+  if (fakes.length) fieldCursors.set(field, { fakes, value: field.value });
+  else fieldCursors.delete(field);
+  drawCursors(field);
+}
+
+/** Whether a run at the cursors goes on, so that the field's input events leave the cursors to it. */
+let replaying = false;
+/** Whether a run is at another cursor than the real one, whose kills stay out of the kill ring. */
+let atFake = false;
+
+/**
+ * Runs `action` at the real cursor, as it is, and then at each other cursor
+ * of the field, in the order of their points, or with `reverse` the other
+ * way round, as undo does to take back the edits in their order. Each
+ * cursor takes the selection and the mark that the action leaves, and the
+ * others follow its edit. Returns what the real cursor's run returned.
+ */
+function forEachCursor(
+  field: HTMLTextAreaElement,
+  fakes: Caret[],
+  action: () => unknown,
+  reverse = false,
+): unknown {
+  let realMarks = fieldMarks.get(field);
+  const runs = [
+    { caret: caretOf(field), real: true },
+    ...fakes.map((caret) => ({ caret, real: false })),
+  ];
+  if (reverse) runs.reverse();
+  let result: unknown;
+  replaying = true;
+  try {
+    for (const run of runs) {
+      atFake = !run.real;
+      const { caret } = run;
+      if (run.real && realMarks) {
+        realMarks.value = field.value;
+        fieldMarks.set(field, realMarks);
+      } else
+        fieldMarks.set(field, {
+          marks: [caret.anchor],
+          active: caret.active,
+          value: field.value,
+        });
+      selectCaret(field, caret);
+      const before = field.value;
+      const returned = action();
+      if (run.real) {
+        result = returned;
+        // The action may have set the real cursor's first mark.
+        realMarks = fieldMarks.get(field);
+      }
+      run.caret = caretOf(field);
+      if (field.value === before) continue;
+      const moved = follow(before, field.value, ...regionOf(caret));
+      for (const other of runs)
+        if (other !== run)
+          other.caret = {
+            ...other.caret,
+            anchor: moved(other.caret.anchor),
+            point: moved(other.caret.point),
+          };
+      if (realMarks && !run.real) realMarks.marks = realMarks.marks.map(moved);
+    }
+  } finally {
+    replaying = false;
+    atFake = false;
+  }
+  if (realMarks) {
+    realMarks.value = field.value;
+    fieldMarks.set(field, realMarks);
+  } else fieldMarks.delete(field);
+  const real = runs.find((run) => run.real)?.caret ?? caretOf(field);
+  const others = runs.filter((run) => !run.real).map((run) => run.caret);
+  setCarets(field, merge({ real, fakes: others }));
+  return result;
+}
+
+/** Runs a command as its key does: at each cursor, when the focused field has other cursors and the command runs at each. */
+function atCursors(command: string, act: () => unknown): unknown {
+  const cursors = cursorsOf();
+  if (!cursors || !atEachCursor(command)) return act();
+  return forEachCursor(cursors.field, cursors.fakes, act, command === "undo");
+}
+
+/** What a key that the page leaves to the browser types at each cursor. */
+const TYPED_EDITS: Record<string, () => unknown> = {
+  Backspace: () => document.execCommand("delete"),
+  Delete: () => document.execCommand("forwardDelete"),
+  RET: () => document.execCommand("insertText", false, "\n"),
+};
+
+/**
+ * Types a key that no command takes at each cursor of the focused field,
+ * as Emacs's self-insert-command. Returns whether it did, so the browser
+ * types nothing itself.
+ */
+function typeAtCursors(name: string): boolean {
+  const cursors = cursorsOf();
+  const char = typedChar(name);
+  const edit =
+    char === undefined
+      ? TYPED_EDITS[name]
+      : () => document.execCommand("insertText", false, char);
+  if (!cursors || !edit) return false;
+  forEachCursor(cursors.field, cursors.fakes, edit);
+  return true;
+}
+
+/**
+ * A cancel key with other cursors: it drops the regions first, then the
+ * other cursors, as mc/keyboard-quit does. Returns whether there was either.
+ */
+function dropCursors(): boolean {
+  const cursors = cursorsOf();
+  if (!cursors) return false;
+  const { field, fakes } = cursors;
+  const real = caretOf(field);
+  const regions = [real, ...fakes].some(
+    (c) => c.active || c.anchor !== c.point,
+  );
+  const collapse = (c: Caret) => ({
+    anchor: c.point,
+    point: c.point,
+    active: false,
+  });
+  setCarets(
+    field,
+    regions
+      ? { real: collapse(real), fakes: fakes.map(collapse) }
+      : { real, fakes: [] },
+  );
+  return true;
+}
+
+/**
+ * A command that adds cursors, on the focused prompt box or block editor:
+ * the text editors whose copy of the text shows them (drawCursors).
+ */
+function onCarets(
+  change: (value: string, carets: Carets) => Carets | string,
+): () => unknown {
+  return onCursor(({ field, value }) => {
+    if (!(field instanceof HTMLTextAreaElement) || !previewOf(field))
+      return PASS;
+    const fakes = cursorsOf(field)?.fakes ?? [];
+    const result = change(value, { real: caretOf(field), fakes });
+    if (typeof result === "string") return echo(result);
+    setCarets(field, result);
+  });
+}
+
+/** As Robert's rk/mc-mark-next-like-this-and-cycle-forward: mark more like this, then move the real cursor on to the next cursor. */
+const markAndCycle = (step: 1 | -1) =>
+  onCarets((value, carets) => {
+    const marked = markLikeThis(value, carets, step);
+    return typeof marked === "string" ? marked : cycle(marked, step);
+  });
+
+const cursorCommands: Record<
+  Commands<[typeof MULTIPLE_CURSORS]>,
+  () => unknown
+> = {
+  "mc/mark-next-lines": onCarets((value, carets) =>
+    markLines(value, carets, 1),
+  ),
+  "mc/mark-previous-lines": onCarets((value, carets) =>
+    markLines(value, carets, -1),
+  ),
+  "mc/mark-next-like-this": markAndCycle(1),
+  "mc/mark-previous-like-this": markAndCycle(-1),
+  "mc/edit-lines": onCarets(editLines),
+};
+
+/** OverType's copy of the field's text, where the layers draw. */
+const previewOf = (field: TextField) =>
+  field
+    .closest(".overtype-wrapper")
+    ?.querySelector<HTMLElement>(".overtype-preview");
+
+/**
+ * Draws the field's other cursors, and their regions, in a layer over
+ * OverType's copy of its text, as the marks of a snippet's fields draw
+ * (snippets.ts). The layer repeats the text unseen, so each mark lies on
+ * its place. createTextEditor calls it after each redraw of the copy.
+ */
+export function drawCursors(field: HTMLTextAreaElement): void {
+  const preview = previewOf(field);
+  preview?.querySelector(".cursor-layer")?.remove();
+  const fakes = cursorsOf(field)?.fakes;
+  if (!preview || !fakes) return;
+  const { value } = field;
+  const layer = document.createElement("span");
+  layer.className = "cursor-layer";
+  let from = 0;
+  for (const caret of fakes) {
+    const [start, end] = regionOf(caret);
+    if (start < from) continue;
+    const region = document.createElement("span");
+    region.className = "cursor-region";
+    region.textContent = value.slice(start, end);
+    const cursor = document.createElement("span");
+    cursor.className = "fake-cursor";
+    const marks = caret.point === start ? [cursor, region] : [region, cursor];
+    layer.append(value.slice(from, start), ...marks);
+    from = end;
+  }
+  layer.append(value.slice(from));
+  preview.append(layer);
+}
+
+// An edit of a command that runs once, such as a completion's, moves the
+// other cursors with it. It took place at the real cursor, which has moved
+// by then, so the cursors follow it as the marks do.
+document.addEventListener("input", (e) => {
+  const field = e.target;
+  const cursors =
+    field instanceof HTMLTextAreaElement && fieldCursors.get(field);
+  if (!cursors || replaying) return;
+  const moved = follow(cursors.value, field.value);
+  cursors.fakes = cursors.fakes.map((c) => ({
+    ...c,
+    anchor: moved(c.anchor),
+    point: moved(c.point),
+  }));
+  cursors.value = field.value;
+  drawCursors(field);
+});
+
+// A paste goes in at each cursor, also a yank's (insertKill), after the
+// prompt box took the images of its own (agent-panel.ts).
+document.addEventListener("paste", (e) => {
+  const cursors = cursorsOf(e.target as Element);
+  const text = e.clipboardData?.getData("text/plain");
+  if (!cursors || !text || e.defaultPrevented) return;
+  e.preventDefault();
+  forEachCursor(cursors.field, cursors.fakes, () =>
+    document.execCommand("insertText", false, text),
+  );
+});
+
+// ---------------------------------------------------------------------------
 // The document's listeners. They run once, from this module's load, and act
 // on the active page (see registerKeys).
 
@@ -2438,6 +2765,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   // The lookup keeps C-u pending for the command after it, so it never runs.
   "prefix-argument": () => {},
   ...editing,
+  ...cursorCommands,
 };
 
 // A touch screen's keyboard has no M-x, so a button opens the palette
@@ -2614,6 +2942,11 @@ document.addEventListener("keydown", (e) => {
     // C-c copies selected text. Only without a selection does it start
     // C-c C-c. C-x is always a prefix, as in Emacs: C-w kills the text.
     if (name === "C-c" && hasSelectedText()) return;
+    // With other cursors, a cancel key drops their regions or them first.
+    if (quits(name) && dropCursors()) {
+      e.preventDefault();
+      return;
+    }
     // With an active mark, C-g drops the region first, as in Emacs, also
     // where the panel binds it to edit.
     if (markActive() && quits(name)) {
@@ -2658,6 +2991,10 @@ function pressKey(
   const found = lookup(page.table, pending, name, where);
   if (found.type !== "prefix") commandCount++;
   if (found.type === "unbound") {
+    if (typeAtCursors(name)) {
+      prevent();
+      return;
+    }
     const scroll = where[0] === "list" && SCROLL_KEYS[name];
     if (scroll) {
       prevent();
@@ -2762,14 +3099,14 @@ const MOVE_KEYS: Record<string, Commands<[typeof EDITING]>> = {
 };
 
 // With an active mark, the browser's own moves select from the mark, as
-// the editing commands do: the browser would drop the selection. This runs
-// after the page's keys, so a key that the page took stays with it, as →
-// on Copilot's suggestion.
+// the editing commands do: the browser would drop the selection. With other
+// cursors, they move each cursor. This runs after the page's keys, so a key
+// that the page took stays with it, as → on Copilot's suggestion.
 document.addEventListener("keydown", (e) => {
   const move = MOVE_KEYS[keyName(e, true) ?? ""];
-  if (!move || e.defaultPrevented || !markActive()) return;
+  if (!move || e.defaultPrevented || !(markActive() || cursorsOf())) return;
   e.preventDefault();
-  editing[move]();
+  atCursors(move, editing[move]);
 });
 
 // A click on an item, or on a button in it, selects the item. It runs

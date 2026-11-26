@@ -150,7 +150,8 @@ export type SharedCommand =
   | Commands<[typeof EVERYWHERE]>
   | WindowCommand
   | "prefix-argument"
-  | Commands<[typeof EDITING]>;
+  | Commands<[typeof EDITING]>
+  | Commands<[typeof MULTIPLE_CURSORS]>;
 
 export const HELP = {
   name: "help",
@@ -406,7 +407,7 @@ export const STAGING = [
   {
     name: "pop-staged-prompt",
     label: "Take the newest staged prompt back into the prompt box",
-    keys: ["C-M-p"],
+    keys: ["C-M-S"],
   },
 ] as const;
 
@@ -727,6 +728,45 @@ export const WRITING = {
  * search fields, the palette's field, and the dialogs' fields. Chrome
  * ignores the GTK Emacs key theme (see docs/keys.org).
  */
+/**
+ * Multiple cursors in the prompt box and the block editor, as Emacs's
+ * multiple-cursors with Robert's keys. keyboard.ts runs them, and runs the
+ * editing commands and the typed keys at each cursor (cursors.ts).
+ */
+export const MULTIPLE_CURSORS = {
+  title: "Multiple cursors",
+  context: "writing",
+  commands: [
+    {
+      name: "mc/mark-next-lines",
+      label: "Add a cursor on the next line",
+      keys: ["C-M-n"],
+    },
+    {
+      name: "mc/mark-previous-lines",
+      label: "Add a cursor on the previous line",
+      keys: ["C-M-p"],
+    },
+    {
+      name: "mc/mark-next-like-this",
+      label:
+        "Add a cursor at the next match of the region, or on the next line, and move to it",
+      keys: ["C->"],
+    },
+    {
+      name: "mc/mark-previous-like-this",
+      label:
+        "Add a cursor at the previous match of the region, or on the previous line, and move to it",
+      keys: ["C-<"],
+    },
+    {
+      name: "mc/edit-lines",
+      label: "Add a cursor to each line of the region",
+      keys: ["C-x R"],
+    },
+  ],
+} as const satisfies Section;
+
 export const EDITING = {
   title: "Editing text",
   context: "text",
@@ -1164,6 +1204,7 @@ export const OVERVIEW = [
     ],
   },
   WRITING,
+  MULTIPLE_CURSORS,
   EDITING,
 ] as const satisfies Table;
 
@@ -1508,6 +1549,7 @@ export const CONVERSATION = [
     ],
   },
   WRITING,
+  MULTIPLE_CURSORS,
   EDITING,
 ] as const satisfies Table;
 

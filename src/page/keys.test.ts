@@ -193,6 +193,7 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
       '"C-x" (refresh) starts "C-x i" (insert-conversation)',
       '"C-x" (refresh) starts "C-x C-f" (complete-file)',
+      '"C-x" (refresh) starts "C-x R" (mc/edit-lines)',
       '"C-x" (refresh) starts "C-x h" (select-all)',
       '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
     ]);
@@ -373,6 +374,7 @@ describe("lookup", () => {
           key: "C-f",
           label: "List the agent's files and put in the picked path",
         },
+        { key: "R", label: "Add a cursor to each line of the region" },
         { key: "h", label: "Select all text" },
         {
           key: "C-x",
