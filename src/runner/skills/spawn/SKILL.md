@@ -25,7 +25,7 @@ Each program has a profile of its name, and runs its own models. Your own progra
 | Claude Code | `claude` | Claude models, such as `opus`, `sonnet`, `haiku`, `fable`, or `claude-…` |
 | Codex | `codex` | OpenAI models, such as `gpt-…` |
 | Pi | `pi` | Models as `provider/model` |
-| Antigravity | `antigravity` | Google's models without a provider, such as `gemini-3.8-flash`, with the effort `low`, `medium`, `high`, or `xhigh` |
+| Antigravity | `antigravity` | Gemini models, such as `gemini-3.8-flash` or `gemini-4-hydrogen`, with an effort that `agy models` offers for the model, such as `high` |
 
 Pass `--profile` only for another program than your own. Without it, the worker keeps your profile, such as your account, and your permission mode.
 

@@ -13,8 +13,10 @@ import type { AgentRecord, AgentRequest } from "./record.ts";
  * of a turn joined by a blank line, and the turns by a line "---". A turn
  * starts with a prompt that the agent did not take in during a running turn.
  * Progress notes, such as Claude's text before a tool call, show only for a
- * turn without a final reply, such as one that still runs. Null while the
- * agent has no transcript that the readers know.
+ * turn without a final reply, such as one that still runs. A turn without
+ * any reply shows the record's notes since its prompt instead, such as the
+ * error of a model call that Antigravity writes into no transcript. Null
+ * while the agent has no transcript that the readers know.
  * lessismore: reads the transcript's last 8 MB, as the summaries do, so a
  * turn that started before them shows only the replies within them, as in
  * a transcript full of screenshots, or turns that background tasks started.
@@ -36,12 +38,21 @@ export async function newestReplies(
   const replies: { final: string[]; notes: string[] }[] = [
     { final: [], notes: [] },
   ];
+  /** When the newest turn's prompt came, in ms. */
+  let promptAt = Number.NaN;
   for (const item of kept) {
     if (item.kind === "prompt" && !item.absorbed) {
       replies.push({ final: [], notes: [] });
+      promptAt = Date.parse(item.time ?? "");
     }
     if (item.kind === "reply") {
       replies.at(-1)?.[item.final ? "final" : "notes"].push(item.text);
+    }
+  }
+  const newest = replies.at(-1);
+  if (newest?.final.length === 0 && newest.notes.length === 0) {
+    for (const note of record.notes ?? []) {
+      if (note.at >= promptAt) newest.notes.push(`Note: ${note.text}`);
     }
   }
   if (replies[0]?.final.length === 0 && replies[0].notes.length === 0) {

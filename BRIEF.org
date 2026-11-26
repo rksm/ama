@@ -480,6 +480,8 @@ From a scratch run with Antigravity CLI 1.5.16 on 2026-11-26 (E1, =docs/antigrav
 - ~session/cancel~ ends a turn within a second, also during a permission. ~session/resume~ during a turn cancels it. A resume in a new process comes back with the default model.
 - A permission is ~session/request_permission~, with options such as ~allow~ and ~deny~. A file write in a trusted workspace asked nothing in ~default~, and a shell command did.
 - The reply comes in ~agent_message_chunk~ updates without a message ID, and the context in ~usage_update~ with ~used~ and ~size~.
+- Through a model gateway, as Robert's wrapper =agy= sets one with ~AGY_LLM_GATEWAY_URL~ for CLIProxyAPI, the option ~model~ offers IDs that end in their effort, such as ~gemini-3.8-flash-high~, there is no ~thought_level~, and the modes lack ~auto~ (E2, =docs/antigravity/E2.org=, with agy 1.5.17). A failed model call shows only in the reply's chunks, and the transcript keeps the prompt alone.
+- In a folder that agy does not trust, a command asks for a permission as in a trusted one, and no prompt to trust the folder comes. ~--dangerously-skip-permissions~ approves every permission for the process's life, whatever the mode (E2).
 - The transcript, =<folder>/antigravity-cli/brain/<ID>/.system_generated/logs/transcript_full.jsonl=, starts with the first prompt, holds one line per step, and only grows, through a cancel, a resume, ~/compact~, and a close. A tool call names no ID, and its result is the next step.
 
 ** systemd and the machines
@@ -930,13 +932,13 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 - The runner starts ~agy acp~ with the profile's arguments after the subcommand, since agy's flags belong to it, and speaks ACP over its stdin and stdout. It offers no file system and no terminal, so agy runs its own tools.
 - A new agent's session comes from ~session/new~, which names its ID, so the record names it before the first prompt. The record keeps the ID and the Gemini folder, the profile's ~--gemini-dir~ or =~/.gemini=. A resume calls ~session/resume~.
 - The app's instructions go into ~session/new~ as ~_meta.antigravity.systemPrompt.append~, and the session keeps them. agy takes no folder of skills for one session, so they also name the files of the skills ~spawn~ and ~show~ in the agent's folder.
-- Each start sets the record's model and effort as the config options ~model~ and ~thought_level~, since a resume in a new process comes back with agy's default. A model is a family, such as ~gemini-3.8-flash~, and an effort a thinking level, such as ~low~.
+- Each start sets the record's model and effort as the config options ~model~ and ~thought_level~, since a resume in a new process comes back with agy's default. Through a model gateway, which offers IDs that end in their effort and no ~thought_level~, the adapter sets the ID of the model and the effort, such as ~gemini-3.8-flash-high~, or the family's only ID without an effort (~pickModel~). A caller may also name an ID with its effort. The record keeps a model as a family, such as ~gemini-3.8-flash~, and the effort apart, such as ~high~.
 - A prompt sends ~session/prompt~ and makes the agent work, without waiting for the answer, which comes at the turn's end. A steer sends another prompt. The answer to the newest prompt ends the turn. Its ID starts with ~prompt-~, so a logic also knows the answer to an earlier logic's prompt.
 - ~session/request_permission~ makes a permission request whose options are agy's. The question's ID holds the options' IDs, which the answer names. An interrupt sends ~session/cancel~ and answers each waiting permission with ~cancelled~.
 - The permission modes are agy's ~default~, ~accept-edits~, ~auto~, and ~plan~, and ~skip-permissions~, in which the adapter allows each permission itself, since ACP has no mode that asks nothing. agy runs in ~default~ then. The default profile starts in ~skip-permissions~, as the other default profiles start in the mode that asks nothing.
 - An attach goes on from the record: a ~session/resume~ would cancel the turn that runs. It takes the record's permissions, and the answer of a prompt that runs ends the turn.
 - A stop interrupts a turn that runs, closes the session with ~session/close~, and closes agy's stdin, after which agy ends.
-- ~usage_update~ gives the context. agy's reply chunks name no message ID, so the adapter streams no reply.
+- ~usage_update~ gives the context. agy's reply chunks name no message ID, so the adapter streams no reply. A chunk with a failed model call becomes a note, since the transcript does not keep it, and ~ama agent read~ shows the notes of a turn without a reply.
 - A fork, a start from a history, a rewind, and a side question are refused. The runner refuses a harness switch onto Antigravity before it stops the old harness (~TAKES_NO_HISTORY~ in =src/runner/profiles.ts=), and the model switch offers no Antigravity profile. The server refuses a fork before it starts the new agent. The server asks agy for no models and commands: agy names them only in a session, and a ~session/new~ leaves a conversation on the disk. So the model switch lists no models for an Antigravity agent.
 - The resume command of a closed agent is ~agy --conversation <ID>~, which finds the conversation only in the default folder.
 
@@ -960,7 +962,7 @@ A start from a history starts a new conversation. When the profile's arguments n
 | ~ama agent prompt~, ~stop~, ~answer~, ~close~ | Short forms of ~call~ for people and skills. |
 | ~ama agent side <id>~ | Asks a side question, from its arguments or stdin, and prints the answer. ~--history FILE~ passes the earlier questions and answers as JSON. |
 | ~ama agent wait <id>~ | Waits until the agent is idle with an empty queue and no task in the background, for a second, waits on a request, or closes. |
-| ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. |
+| ~ama agent read <id>~ | Prints the newest replies from the transcript, through =src/conversation/=. A turn without any reply shows the record's notes since its prompt. |
 | ~ama agent log <id>~ | Prints the end of the runner's log. |
 | ~ama agent artifact <id> <artifact>~ | Prints the page of an artifact that the agent showed with ~ama show~ ([[*Artifacts]]). |
 | ~ama agent resume <id>~ | Starts a runner for a closed agent. It kills an old unit of that name that still stops its leftover processes. |

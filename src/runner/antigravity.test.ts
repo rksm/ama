@@ -7,7 +7,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
-import { startAntigravity } from "./antigravity.ts";
+import { pickModel, startAntigravity } from "./antigravity.ts";
 import { holderHere } from "./held.ts";
 import { INSTRUCTIONS } from "./skills.ts";
 
@@ -149,6 +149,107 @@ test("a new session: the app's instructions, the settings, and a turn", async ()
     type: "exit",
     code: 0,
     signal: null,
+  });
+});
+
+test("through a model gateway, the model is an ID that ends in its effort", async () => {
+  // Each form that a caller may name sets the same ID.
+  for (const [model, effort] of [
+    ["gemini-3.8-flash", "high"],
+    ["gemini-3.8-flash-high", null],
+    ["gemini-3.8-flash", null],
+  ]) {
+    const agy = await start(fixture("gateway"), { model, effort });
+    expect(await agy.next("settings")).toEqual({
+      type: "settings",
+      settings: {
+        model: "gemini-3.8-flash",
+        effort: "high",
+        permissionMode: "default",
+      },
+    });
+    await agy.adapter.prompt({
+      text: "Reply with the single word pong.",
+      images: [],
+    });
+    await agy.next("turn-end");
+    const set = await agy.sentLine(
+      (l) => l.method === "session/set_config_option",
+    );
+    expect(set.params).toMatchObject({
+      configId: "model",
+      value: "gemini-3.8-flash-high",
+    });
+    await agy.adapter.stop();
+  }
+});
+
+test("a failed model call becomes a note, since agy writes it into no transcript", async () => {
+  const agy = await start(fixture("gateway-error"), {
+    model: null,
+    effort: null,
+  });
+  await agy.adapter.prompt({
+    text: "Reply with the single word pong.",
+    images: [],
+  });
+  expect((await agy.next("note")).text).toStartWith(
+    'agy: ⚠ request failed (code 401): {"error":"Invalid API key"}',
+  );
+  await agy.next("turn-end");
+  await agy.adapter.stop();
+});
+
+test("pickModel takes a family and an effort, or an ID that names its effort", () => {
+  const option = (id: string, values: string[]) => ({
+    id,
+    currentValue: values[0] as string,
+    options: values.map((value) => ({ value })),
+  });
+  // A Google sign-in: families, and the efforts apart.
+  const google = [
+    option("model", [
+      "gemini-4-hydrogen",
+      "gemini-3.8-flash",
+      "gpt-oss-120b-medium",
+    ]),
+    option("thought_level", ["low", "medium", "high"]),
+  ];
+  expect(pickModel("gemini-3.8-flash", "low", google)).toEqual({
+    model: "gemini-3.8-flash",
+    level: "low",
+  });
+  expect(pickModel("gemini-3.8-flash-low", null, google)).toEqual({
+    model: "gemini-3.8-flash",
+    level: "low",
+  });
+  expect(pickModel("gpt-oss-120b-medium", null, google)).toEqual({
+    model: "gpt-oss-120b-medium",
+    level: null,
+  });
+  // A gateway: IDs, some without an effort.
+  const gateway = [
+    option("model", [
+      "gemini-4-hydrogen-xhigh",
+      "gemini-3.8-flash-high",
+      "claude-opus-5-5",
+    ]),
+  ];
+  expect(pickModel("gemini-4-hydrogen", "xhigh", gateway)).toEqual({
+    model: "gemini-4-hydrogen-xhigh",
+    level: null,
+  });
+  expect(pickModel("claude-opus-5-5", "high", gateway)).toEqual({
+    model: "claude-opus-5-5",
+    level: null,
+  });
+  expect(() => pickModel("gemini-3.8-flash", "low", gateway)).toThrow(
+    "agy offers no model gemini-3.8-flash with the effort low: it offers gemini-4-hydrogen-xhigh, gemini-3.8-flash-high, claude-opus-5-5",
+  );
+  // Without the options, as after an attach, the names go as they are.
+  expect(pickModel("gemini-3.8-flash", "low", [])).toEqual({
+    model: "gemini-3.8-flash",
+    level: "low",
   });
 });
 

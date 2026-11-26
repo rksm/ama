@@ -34,7 +34,57 @@ export const ANTIGRAVITY_MODES = [
 type Line = Record<string, any>;
 
 /** A config option of the session, as `session/new` and its updates name it. */
-type ConfigOption = { id: string; currentValue: string };
+type ConfigOption = {
+  id: string;
+  currentValue: string;
+  options?: { value: string }[];
+};
+
+/** The efforts that end agy's model IDs through a model gateway, as its --effort names them. */
+const LEVELS = ["low", "medium", "high", "xhigh", "max"];
+
+/** A model ID as its family and the effort that ends it, if one does. */
+function splitLevel(id: string): { base: string; level: string | null } {
+  const level = LEVELS.find((l) => id.endsWith(`-${l}`)) ?? null;
+  return { base: level ? id.slice(0, -level.length - 1) : id, level };
+}
+
+/**
+ * What to set for a model and an effort, from the session's config options:
+ * the option `model`, and the option `thought_level` or null. With a Google
+ * sign-in, agy offers families, such as gemini-3.8-flash, and the efforts as
+ * `thought_level`. Through a model gateway (AGY_LLM_GATEWAY_URL), it offers
+ * IDs that end in their effort, such as gemini-3.8-flash-high, and no
+ * `thought_level` (E2). A caller may name either form. Without the options,
+ * as after an attach, it sends the names as they are.
+ */
+export function pickModel(
+  model: string,
+  effort: string | null,
+  configOptions: ConfigOption[],
+): { model: string; level: string | null } {
+  const values = (id: string) =>
+    configOptions.find((o) => o.id === id)?.options?.map((o) => o.value) ?? [];
+  const models = values("model");
+  if (models.length === 0) return { model, level: effort };
+  const { base, level: named } = splitLevel(model);
+  const level = effort ?? named;
+  if (values("thought_level").length > 0) {
+    if (models.includes(model)) return { model, level: effort };
+    if (models.includes(base)) return { model: base, level };
+  } else {
+    // Without an effort, the family's only ID will do.
+    const family = models.filter((m) => splitLevel(m).base === base);
+    const id =
+      [level && `${base}-${level}`, model].find(
+        (m) => m && models.includes(m),
+      ) ?? (level === null && family.length === 1 ? family[0] : undefined);
+    if (id) return { model: id, level: null };
+  }
+  throw new Error(
+    `agy offers no model ${model}${effort ? ` with the effort ${effort}` : ""}: it offers ${models.join(", ")}`,
+  );
+}
 
 /** The start of each prompt's ID, so that each logic knows a prompt's answer. */
 const PROMPT = "prompt-";
@@ -215,18 +265,33 @@ export async function startAntigravity(
           });
         }
         return;
+      // agy writes a failed model call into the reply only, not into the
+      // transcript (E2), so a note keeps it for `ama agent read`.
+      case "agent_message_chunk": {
+        const text = String(update.content?.text ?? "");
+        if (/^\s*⚠ request failed/.test(text)) {
+          onEvent({ type: "note", text: `agy: ${text.trim()}` });
+        }
+        return;
+      }
       // A config_option_update follows each setting of the adapter's, whose
       // answer names all of them already.
     }
   }
 
-  /** The record's settings from the session's config options. */
-  function settingsOf(configOptions: ConfigOption[] | undefined): Settings {
+  /**
+   * The record's settings from the session's config options: the model as
+   * a family and the effort apart, also for a gateway's ID.
+   */
+  function settingsOf(): Settings {
     const value = (id: string) =>
       configOptions?.find((o) => o.id === id)?.currentValue ?? null;
+    const model = value("model");
+    const split =
+      value("thought_level") === null && model ? splitLevel(model) : null;
     return {
-      model: value("model"),
-      effort: value("thought_level"),
+      model: split ? split.base : model,
+      effort: split ? split.level : value("thought_level"),
       // Antigravity's mode is "default" while the adapter asks nothing.
       permissionMode: mode === ANTIGRAVITY_ASKS_NOTHING ? mode : value("mode"),
     };
@@ -292,15 +357,18 @@ export async function startAntigravity(
     for await (const line of child.stderr) log(`agy: ${line}`);
   })();
 
-  /** Sets the session's config option to the value, and returns all of them. */
-  const configure = async (configId: string, value: string) =>
-    (
-      await call("session/set_config_option", {
-        sessionId,
-        configId,
-        value,
-      })
-    ).configOptions as ConfigOption[];
+  /** The session's config options, as agy's newest answer names them. */
+  let configOptions: ConfigOption[] | undefined;
+
+  /** Sets the session's config option to the value. */
+  async function configure(configId: string, value: string) {
+    const result = await call("session/set_config_option", {
+      sessionId,
+      configId,
+      value,
+    });
+    configOptions = result.configOptions;
+  }
 
   /**
    * Sets the record's settings. A resume in a new process comes back with
@@ -313,11 +381,15 @@ export async function startAntigravity(
         `Antigravity has no permission mode ${permissionMode}: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
       );
     }
-    let configOptions: ConfigOption[] | undefined;
-    if (model) configOptions = await configure("model", model);
-    if (effort) configOptions = await configure("thought_level", effort);
+    if (model || effort) {
+      const name = model ?? settingsOf().model;
+      if (!name) throw new Error("agy takes an effort here only with a model");
+      const picked = pickModel(name, effort ?? null, configOptions ?? []);
+      await configure("model", picked.model);
+      if (picked.level) await configure("thought_level", picked.level);
+    }
     if (permissionMode) {
-      configOptions = await configure(
+      await configure(
         "mode",
         permissionMode === ANTIGRAVITY_ASKS_NOTHING
           ? "default"
@@ -326,7 +398,6 @@ export async function startAntigravity(
       // Only once agy took it, so that a failed switch allows nothing.
       mode = permissionMode;
     }
-    return configOptions;
   }
 
   if (attach) {
@@ -361,6 +432,7 @@ export async function startAntigravity(
             },
           });
       sessionId = String(opened.sessionId ?? sessionId);
+      configOptions = opened.configOptions;
       onEvent({
         type: "conversation",
         conversation: {
@@ -371,9 +443,8 @@ export async function startAntigravity(
           configDir,
         },
       });
-      const configOptions =
-        (await apply(options)) ?? (opened.configOptions as ConfigOption[]);
-      onEvent({ type: "settings", settings: settingsOf(configOptions) });
+      await apply(options);
+      onEvent({ type: "settings", settings: settingsOf() });
       onEvent({ type: "activity", activity: "idle" });
     } catch (err) {
       child.kill("SIGTERM");
@@ -451,10 +522,9 @@ export async function startAntigravity(
           `Antigravity has no mode null: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
         );
       }
-      const configOptions = await apply(settings);
-      if (configOptions) {
-        onEvent({ type: "settings", settings: settingsOf(configOptions) });
-      }
+      await apply(settings);
+      // After an attach, the logic knows the options only from a setting.
+      if (configOptions) onEvent({ type: "settings", settings: settingsOf() });
     },
     rewind: async () => {
       throw new Error("Antigravity cannot rewind yet");

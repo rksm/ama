@@ -95,6 +95,65 @@ test("a conversation by its ID comes from the config folder that the record name
   rmSync(folder, { recursive: true });
 });
 
+test("a turn without any reply shows the runner's notes since its prompt", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ama-replies-"));
+  const id = "47474747-4747-4747-8747-474747474747";
+  const logs = join(
+    folder,
+    "antigravity-cli",
+    "brain",
+    id,
+    ".system_generated",
+    "logs",
+  );
+  mkdirSync(logs, { recursive: true });
+  // agy wrote the prompt, and the failed model call only into its reply.
+  const prompt = (step: number, text: string, time: string) =>
+    JSON.stringify({
+      step_index: step,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: time,
+      content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
+    });
+  const reply = JSON.stringify({
+    step_index: 1,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    status: "DONE",
+    created_at: "2026-11-26T11:40:00Z",
+    content: "pong",
+  });
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[prompt(0, "Say pong.", "2026-11-26T11:40:00Z"), reply, prompt(2, "Say pong again.", "2026-11-26T11:43:43Z")].join("\n")}\n`,
+  );
+  const failed = {
+    conversation: {
+      source: "ama:antigravity",
+      agent: "antigravity",
+      kind: "id",
+      value: id,
+      configDir: folder,
+    },
+    notes: [
+      { at: Date.parse("2026-11-26T11:41:00Z"), text: "an older note" },
+      {
+        at: Date.parse("2026-11-26T11:43:44Z"),
+        text: "agy: ⚠ request failed (code 401)",
+      },
+    ],
+  } as AgentRecord;
+  expect(await newestReplies(failed, 1)).toBe(
+    "Note: agy: ⚠ request failed (code 401)",
+  );
+  expect(await newestReplies(failed, 2)).toBe(
+    "pong\n\n---\n\nNote: agy: ⚠ request failed (code 401)",
+  );
+  rmSync(folder, { recursive: true });
+});
+
 test("an agent without a transcript has no replies", async () => {
   const missing = {
     conversation: { ...record.conversation, value: "/nowhere/x.jsonl" },
