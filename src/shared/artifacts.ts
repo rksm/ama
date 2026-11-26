@@ -35,9 +35,14 @@ export function artifactsIn(output: string): ArtifactRef[] {
   }));
 }
 
-/** Where the server serves an artifact of an agent on the machine (src/server/artifacts.ts). */
+/**
+ * Where the server serves an artifact of an agent on the machine
+ * (src/server/artifacts.ts). Until 2026-11-26, the server could serve a page
+ * cut at its first 8 kB or more, which browsers keep as immutable. The
+ * server ignores the query, which gives the whole page a URL of its own.
+ */
 export function artifactUrl(machine: string, ref: ArtifactRef): string {
-  return `/api/artifacts/${[machine, ref.agent, ref.id].map(encodeURIComponent).join("/")}`;
+  return `/api/artifacts/${[machine, ref.agent, ref.id].map(encodeURIComponent).join("/")}?v=2`;
 }
 
 /**

@@ -172,7 +172,7 @@ async function loadArtifact(path: string): Promise<void> {
 
 test("an artifact shows below its command, in a sandboxed frame that fits its page", async () => {
   await loadArtifact(`/agents/local/${pane}`);
-  const url = `/api/artifacts/local/${pane}/${artifact.id}`;
+  const url = `/api/artifacts/local/${pane}/${artifact.id}?v=2`;
   expect(await js<string>(`${FRAME}.getAttribute("src")`)).toBe(url);
   const sandbox = await js<string>(`${FRAME}.getAttribute("sandbox")`);
   expect(sandbox).toContain("allow-scripts");
@@ -299,6 +299,6 @@ test("a closed agent's conversation shows the artifact again", async () => {
   }, "the closed agent");
   await loadArtifact(path ?? "");
   expect(await js<string>(`${FRAME}.getAttribute("src")`)).toBe(
-    `/api/artifacts/local/${pane}/${artifact.id}`,
+    `/api/artifacts/local/${pane}/${artifact.id}?v=2`,
   );
 });
