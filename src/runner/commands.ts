@@ -966,8 +966,17 @@ function conversationOf(harness: Harness, given: unknown): Conversation {
     agent: harness,
     kind: value.startsWith("/") ? ("path" as const) : ("id" as const),
     value,
-    configDir: "",
-    ...(isObject(given) && { marker: given.marker, earlier: given.earlier }),
+    configDir:
+      harness === "antigravity" &&
+      isObject(given) &&
+      typeof given.configDir === "string"
+        ? given.configDir
+        : "",
+    ...(isObject(given) && {
+      marker: given.marker,
+      earlier: given.earlier,
+      rewind: given.rewind,
+    }),
   };
   if (!isConversation(conversation)) {
     throw new UsageError("the conversation's marker or earlier stints are bad");

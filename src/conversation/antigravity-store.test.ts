@@ -1,13 +1,17 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  antigravityBrainDir,
   antigravityDbPath,
+  antigravityTranscriptPath,
   checkAntigravityRewind,
+  copyAntigravityConversation,
   cutAntigravityDb,
   parseStepIndex,
+  pbReplaceExactString,
   pbVarints,
   readVarint,
   readVarintBig,
@@ -246,5 +250,102 @@ describe("cutAntigravityDb", () => {
     expect(resolveAntigravityDataDir(legacy, "sess-2")).toBe(
       join(legacy, "antigravity-cli"),
     );
+  });
+});
+
+describe("copyAntigravityConversation", () => {
+  test("copies transcript up to last newline, brain media, and SQLite via VACUUM INTO with rewritten IDs", async () => {
+    const srcDir = join(root, "ama", "src-agent");
+    const dstDir = join(root, "ama", "dst-agent");
+    const srcId = "11111111-1111-1111-1111-111111111111";
+    const dstId = "22222222-2222-2222-2222-222222222222";
+    await mkdir(join(srcDir, "conversations"), { recursive: true });
+    const srcDbPath = antigravityDbPath(srcDir, srcId);
+    makeRewindDb(
+      srcDbPath,
+      [
+        { idx: 0, type: STEP_USER_INPUT },
+        { idx: 1, type: STEP_PLANNER_RESPONSE },
+      ],
+      [{ idx: 0, steps: [1] }],
+      [{ idx: 0, first: 1, last: 1 }],
+    );
+    const srcDb = new Database(srcDbPath);
+    srcDb.run("PRAGMA journal_mode = WAL");
+    srcDb.run("INSERT INTO trajectory_meta VALUES ('traj-1', ?, 4, 17)", [
+      srcId,
+    ]);
+    srcDb.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+      concat(pbField(6, srcId), pbField(18, "default-cli-project")),
+    ]);
+    // Keep WAL open while copying to simulate an active source agent.
+    const srcT = antigravityTranscriptPath(srcDir, srcId);
+    await mkdir(
+      join(antigravityBrainDir(srcDir, srcId), ".system_generated", "logs"),
+      {
+        recursive: true,
+      },
+    );
+    await writeFile(srcT, '{"step_index":0}\n{"step_index":1}\n{"partial');
+    const srcUpload = join(
+      antigravityBrainDir(srcDir, srcId),
+      ".user_uploaded",
+    );
+    await mkdir(srcUpload, { recursive: true });
+    await writeFile(join(srcUpload, "pic.png"), "PNGDATA");
+
+    try {
+      copyAntigravityConversation({
+        srcConfigDir: srcDir,
+        srcId,
+        dstDataDir: dstDir,
+        dstId,
+      });
+    } finally {
+      srcDb.close();
+    }
+
+    // Transcript dropped the trailing partial line.
+    expect(
+      await readFile(antigravityTranscriptPath(dstDir, dstId), "utf8"),
+    ).toBe('{"step_index":0}\n{"step_index":1}\n');
+    // Brain media was copied.
+    expect(
+      await readFile(
+        join(antigravityBrainDir(dstDir, dstId), ".user_uploaded", "pic.png"),
+        "utf8",
+      ),
+    ).toBe("PNGDATA");
+
+    // SQLite has new cascade_id, new trajectory_id, and rewritten blob.
+    const dstDb = new Database(antigravityDbPath(dstDir, dstId), {
+      readonly: true,
+    });
+    const meta = dstDb
+      .query("SELECT trajectory_id, cascade_id FROM trajectory_meta")
+      .get() as { trajectory_id: string; cascade_id: string };
+    expect(meta.cascade_id).toBe(dstId);
+    expect(meta.trajectory_id).not.toBe("traj-1");
+    const blob = dstDb
+      .query("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
+      .get() as { data: Uint8Array };
+    expect(new TextDecoder().decode(blob.data)).toContain(dstId);
+    expect(new TextDecoder().decode(blob.data)).not.toContain(srcId);
+    expect(dstDb.query("SELECT idx FROM steps ORDER BY idx").all()).toEqual([
+      { idx: 0 },
+      { idx: 1 },
+    ]);
+    dstDb.close();
+  });
+
+  test("pbReplaceExactString rewrites nested strings of different lengths", () => {
+    const inner = pbField(1, "old");
+    const outer = concat(pbField(2, "old"), pbField(3, inner));
+    const replaced = pbReplaceExactString(outer, "old", "much-longer-text");
+    expect(replaced.count).toBe(2);
+    expect(new TextDecoder().decode(replaced.out)).toContain(
+      "much-longer-text",
+    );
+    expect(new TextDecoder().decode(replaced.out)).not.toContain("old");
   });
 });

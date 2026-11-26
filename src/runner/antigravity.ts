@@ -10,8 +10,10 @@ import {
   antigravityDbPath,
   antigravityTranscriptBytes,
   checkAntigravityRewind,
+  copyAntigravityConversation,
   cutAntigravityDb,
   parseStepIndex,
+  removeAntigravityConversation,
   resolveAntigravityDataDir,
 } from "../conversation/antigravity-store.ts";
 import type { Answer, Question } from "../conversation/question.ts";
@@ -88,17 +90,18 @@ export async function startAntigravity(
   if (from && "history" in from) {
     throw new Error("Antigravity takes no history from another harness yet");
   }
-  if (from?.fork) throw new Error("Antigravity cannot fork a conversation");
   const geminiDir =
     geminiDirFlag(options.args) ??
     join(options.env.HOME || homedir(), ".gemini");
   // Each agent keeps its conversations in a data folder of its own, since
   // an agy that starts takes over the running conversations of its data
-  // folder as ones that a server restart interrupted (E4). A conversation
-  // from before stays in agy's default folder, which its record names.
-  const dataDir = from
-    ? ownDataDir(geminiDir, from.conversation.configDir)
-    : `${AGENT_FOLDERS}/${basename(options.dir)}`;
+  // folder as ones that a server restart interrupted (E4). A fork starts in
+  // the new agent's own data folder; a resume stays in the conversation's
+  // recorded folder (or agy's default folder for records from before).
+  const dataDir =
+    from && !from.fork
+      ? ownDataDir(geminiDir, from.conversation.configDir)
+      : `${AGENT_FOLDERS}/${basename(options.dir)}`;
   // The folder flags are those of `agy acp`, so the profile's arguments
   // come after the subcommand. agy asks nothing, in every mode, for the
   // process's life (E2), so an agent has no permission modes.
@@ -118,10 +121,12 @@ export async function startAntigravity(
   // but each logic knows a prompt's answer by its start.
   const tag = crypto.randomUUID().slice(0, 8);
   let count = 0;
-  let sessionId = from?.conversation.value ?? "";
+  let sessionId = from?.fork
+    ? crypto.randomUUID()
+    : (from?.conversation.value ?? "");
   /** The rewind that no prompt followed yet, kept in the record for pages and resumes. */
   let rewound: { prompt: string; bytes: number } | null =
-    from && !from.fork ? (from.conversation.rewind ?? null) : null;
+    from?.conversation.rewind ?? null;
   /** The desired model and effort, restored after a rewind restarts agy. */
   let wanted: Settings = { model: options.model, effort: options.effort };
   /** While a turn runs: a prompt waits for its answer. */
@@ -588,7 +593,20 @@ export async function startAntigravity(
     }
     // No state event: agy cannot say how it is, and the record holds it.
   } else {
-    live = await openProcess(from ? "resume" : "new");
+    if (from?.fork) {
+      copyAntigravityConversation({
+        srcConfigDir: from.conversation.configDir || geminiDir,
+        srcId: from.conversation.value,
+        dstDataDir: configDir,
+        dstId: sessionId,
+      });
+    }
+    try {
+      live = await openProcess(from ? "resume" : "new");
+    } catch (err) {
+      if (from?.fork) removeAntigravityConversation(configDir, sessionId);
+      throw err;
+    }
     owner = live;
     // A rewind before the next prompt survives close/resume since SQLite is
     // already cut, until the transcript grows past its recorded byte size.

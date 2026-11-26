@@ -504,17 +504,74 @@ test("a prompt with an image sends an ACP image block alongside its text", async
   await agy.adapter.stop();
 });
 
-test("a fork and a history from another harness are refused", async () => {
-  await expect(
-    start(fixture("new-session"), {
-      from: { conversation: conversation(FIRST), fork: true },
-    }),
-  ).rejects.toThrow("Antigravity cannot fork");
+test("a history from another harness is refused", async () => {
   await expect(
     start(fixture("new-session"), {
       from: { history: { items: [], marker: { id: "m", text: "marker" } } },
     }),
   ).rejects.toThrow("no history");
+});
+
+test("fork copies the source DB and transcript into the new agent's own data folder and resumes under a new ID", async () => {
+  const gemini = join(root, "gemini-fork");
+  const srcData = join(gemini, "ama", "src-agent");
+  await mkdir(join(srcData, "conversations"), { recursive: true });
+  makeAgyDb(antigravityDbPath(srcData, FIRST), FIRST);
+  await mkdir(join(srcData, "brain", FIRST, ".system_generated", "logs"), {
+    recursive: true,
+  });
+  await writeFile(
+    antigravityTranscriptPath(srcData, FIRST),
+    '{"step_index":0}\n{"step_index":1}\n',
+  );
+
+  // Replay script returns whatever sessionId the adapter requested in session/resume.
+  const forkReplay = join(root, "fork-replay.jsonl");
+  const lines = (await readFile(fixture("resume"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((l) => {
+      if (!l.includes('"configOptions"') || !l.includes(SECOND)) return l;
+      const obj = JSON.parse(l);
+      // Omit sessionId so the adapter keeps its newly generated fork UUID.
+      if (obj.msg?.result?.sessionId) delete obj.msg.result.sessionId;
+      return JSON.stringify(obj);
+    });
+  await writeFile(forkReplay, lines.join("\n"));
+
+  const forkDir = join(root, "fork-agent");
+  await mkdir(forkDir, { recursive: true });
+  const agy = await start(forkReplay, {
+    dir: forkDir,
+    args: [forkReplay, "--gemini-dir", gemini],
+    from: { conversation: conversation(FIRST, srcData), fork: true },
+  });
+
+  // Fork runs in its own data folder (ama/fork-agent), NOT the source's.
+  expect(await readFile(join(root, "data-dir"), "utf8")).toBe("ama/fork-agent");
+  const conv = await agy.next("conversation");
+  const dstId = conv.conversation.value;
+  expect(dstId).not.toBe(FIRST);
+  expect(conv.conversation.configDir).toBe(join(gemini, "ama", "fork-agent"));
+
+  // session/resume was called with the new fork ID.
+  const resumed = await agy.sentLine((l) => l.method === "session/resume");
+  expect(resumed.params.sessionId).toBe(dstId);
+
+  // Copied transcript and rewritten DB exist in the fork's data folder.
+  const dstData = join(gemini, "ama", "fork-agent");
+  expect(
+    await readFile(antigravityTranscriptPath(dstData, dstId), "utf8"),
+  ).toBe('{"step_index":0}\n{"step_index":1}\n');
+  const db = new Database(antigravityDbPath(dstData, dstId), {
+    readonly: true,
+  });
+  const meta = db.query("SELECT cascade_id FROM trajectory_meta").get() as {
+    cascade_id: string;
+  };
+  expect(meta.cascade_id).toBe(dstId);
+  db.close();
+  await agy.adapter.stop();
 });
 
 test("choice questions via elicitation/create: picks, multi-select, write-in, and cancel", async () => {
