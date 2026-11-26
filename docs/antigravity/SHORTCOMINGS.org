@@ -3,8 +3,6 @@
 
 Things that Antigravity CLI 1.5.17 (~agy acp~ and top-level ~agy~) does not offer a client such as ama, what each gap means for ama, where it was seen, and how to check whether a newer ~agy~ release fixes it.
 
-Rewind and fork are tracked separately and will be added here once researched.
-
 Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= passed with ~--gemini-dir~ and its own ~--app-data-dir~ so it never touches Robert's =~/.gemini= or running agents.
 
 * 1. Choice questions (~ask_question~): chat mode without ~elicitation.form~, and no steer while waiting
@@ -91,3 +89,24 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 - *How to check again:*
   - Watch ~agy changelog~ for gateway timeout / ~ResponseHeaderTimeout~ changes or an env var to configure it (check ~strings $(readlink -f $(which agy)) | grep AGY_LLM_GATEWAY~ for new timeout env vars).
   - Scratch run: point ~AGY_LLM_GATEWAY_URL~ at a tiny local HTTP server that sleeps 65 s before writing HTTP 200 headers, send one prompt to ~agy acp~, and check whether agy still aborts at 60 s with ~timeout awaiting response headers~.
+
+* 10. No ACP rewind, fork, or file restore (SQLite store workaround)
+
+- *What agy 1.5.17 does:*
+  - ~initialize~ advertises ~resume~, ~close~, ~load~, ~list~, and ~additionalDirectories~ — no fork, rewind, or ~_meta~ field for either. Calling ~session/fork~, ~session/rewind~, ~session/revert~, ~session/truncate~, or ~session/delete~ returns ~-32601 Method not found~, and sending ~/rewind~ or ~/fork~ as prompts forwards them to the model as plain text (~available_commands_update~ lists neither).
+  - The binary implements internal ~RevertToCascadeStep~ (which also restores edited project files, used by terminal ~/rewind~) and ~ForkConversation~, but no ACP request reaches them.
+  - ~agy acp~ caches the active trajectory in memory across ~session/close~ and ~session/resume~ inside the same process (and leaves =-wal= / =-shm= on disk until the process exits), so editing the SQLite file in place while keeping the same ~agy acp~ process alive has no effect.
+  - The model reads its history from =\u003cdata folder\u003e/conversations/\u003cID\u003e.db= (SQLite with undocumented protobuf payloads), while =transcript_full.jsonl= is append-only and reuses ~step_index~ values after a rewind.
+- *What it means for ama:*
+  - Rewind, fork, and edit work by reading and writing agy's SQLite store directly (=src/conversation/antigravity-store.ts=):
+    - *Rewind (~r~):* stops ~agy acp~ so SQLite flushes its WAL and drops in-memory state, deletes ~steps~ at ~idx >= N~ and matching ~gen_metadata~ / ~executor_metadata~ rows in one transaction (also behind a ~CHECKPOINT~ compaction), and restarts ~agy acp~ on ~session/resume~. Because agy restarts, the next turn has no prompt cache and includes agy's server-restart notice. Project files are *not* restored (the Files choice stays hidden, as for Codex and Pi).
+    - *Fork (~F~):* copies =transcript_full.jsonl= up to its last newline (plus brain media) and snapshots the SQLite file with ~VACUUM INTO~ (safe while the source runs a turn with WAL active) into the new agent's own data folder under a new UUID, rewrites ~trajectory_meta~ and ~trajectory_metadata_blob~, and calls ~session/resume~.
+    - *Edit (~e~):* runs ~ama agent edit-copy~ on the agent's machine to copy the conversation under a new UUID in the same data folder, rewrites the prompt or reply text in both the copied transcript line and the step's protobuf payload (~CortexStepUserInput~ f19.f2 / f19.f3[].f1 or ~CortexStepPlannerResponse~ f20.f1 / f20.f8), and switches the agent onto the copy. Replies carrying ~signature~ (f4), ~thinking_signature~ (f14), structured ~steps~ (f21), or signed tool calls (~ChatToolCall~ f6/f7) were not seen on the gateway and are refused rather than risking a rejected signature.
+  - Because ama writes agy's private SQLite and protobuf format, schema checks refuse cleanly if a newer agy changes tables, columns, step types, or payload fields.
+- *Evidence:* =docs/antigravity/E10.org= (=E10/wire-acp.jsonl=, =E10/wire-p1-same-proc.jsonl=, =E10/wire-p2-compaction.jsonl=, =E10/wire-p3-before-prompt.jsonl=, =E10/wire-p4-fork-src.jsonl=, =E10/wire-p4-fork-dst.jsonl=, =E10/wire-p5-edit.jsonl=, =E10/tui-rewind-log.txt=, =E10/tui-fork-log.txt=).
+- *How to check again:*
+  - Check ~initialize~'s session capabilities, ACP methods, ~_meta~, and ~available_commands_update~ in a scratch run: if agy adds native ACP rewind, fork, or file restore, switch to it instead of editing the SQLite store.
+  - Re-verify the SQLite schema and protobuf layout against a scratch conversation: tables ~trajectory_meta~, ~trajectory_metadata_blob~, ~steps~, ~gen_metadata~, and ~executor_metadata~; ~step_type~ 14 (~USER_INPUT~), 15 (~PLANNER_RESPONSE~), and 23 (~CHECKPOINT~); ~gen_metadata~ field 2; ~executor_metadata~ fields 2 and 3; ~CortexStepUserInput~ f19.f2/f3[].f1; ~CortexStepPlannerResponse~ f20.f1/f8/f4/f14/f21 and ~ChatToolCall~ f6/f7.
+  - Re-verify that =transcript_full.jsonl= remains append-only with ~{"step_index":N,~ at the start of every line and repeating indices after a rewind, and that cut and copied SQLite databases still resume via ~session/resume~.
+  - Check whether terminal ~/rewind~ adds a conversation-only option or exposes ~RevertToCascadeStep~ over ACP.
+  - Once Antigravity joins ~just live-harnesses~, add rewind and fork checks there so every ~agy~ update verifies these points automatically.
