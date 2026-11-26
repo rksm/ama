@@ -1301,7 +1301,7 @@ export const CONVERSATION = [
       {
         name: "copy-quote",
         label:
-          "Copy the selected text, or else the block, as a quote with a link to the block",
+          "Copy the selected text, or else the block, as a quote with a link to the block; with C-u, also put it into this agent's prompt",
         keys: ["w >"],
       },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },

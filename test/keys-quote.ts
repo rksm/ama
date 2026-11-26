@@ -1,4 +1,4 @@
-// Browser check of Quote into prompt (BRIEF.org, "Agent conversation page"),
+// Browser check of copying a quote (BRIEF.org, "Agent conversation page"),
 // in headless Chrome. Run it with `just keys`.
 //
 // It starts a session of fake agents (test/fake-session.ts): "source", whose
@@ -6,8 +6,9 @@
 // page holds, an Edit with its diff, and a last reply; "target", whose
 // window sits next to source's; and "old", which closes with a conversation
 // of its own. w > copies the selected block or the selected text as a quote,
-// also from another window and from M-x, and a quote's block link opens the
-// conversation at its block, also on an older page and for a closed agent.
+// also from another window and from M-x, and C-u w > also puts it into the
+// prompt box. A quote's block link opens the conversation at its block, also
+// on an older page and for a closed agent.
 // It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -268,6 +269,28 @@ test("w > copies the selected block as a quote, and the prompt box keeps its dra
   );
   expect(quote).toEndWith(":\n\n```quote\nThe fix is in.\n```\n\n");
   expect(await js<string>(`${box()}.value`)).toBe("My draft");
+});
+
+test("C-u w > also puts the quote after the draft into this agent's prompt box, and sends nothing", async () => {
+  await open(source);
+  await type("My draft");
+  await press("ESC");
+  const quote = await copied(() => press("C-u w >"));
+  await until(`document.activeElement === ${box()}`);
+  const value = await js<string>(`${box()}.value`);
+  expect(value).toBe(`My draft\n\n${quote}`);
+  expect(quote).toEndWith(":\n\n```quote\nThe fix is in.\n```\n\n");
+  expect(
+    await js<boolean>(
+      `${box()}.selectionStart === ${box()}.value.length && ${box()}.selectionEnd === ${box()}.value.length`,
+    ),
+  ).toBe(true);
+  // A send would empty the box.
+  await new Promise((done) => setTimeout(done, 500));
+  expect(await js<string>(`${box()}.value`)).toBe(value);
+  // Undo takes the quote back.
+  await press("C-z");
+  await until(`${box()}.value === "My draft"`);
 });
 
 test("w > on a block whose output the page clips copies the whole output", async () => {

@@ -3487,7 +3487,8 @@ export function openConversation(
     //
     // w > copies the text that Robert selected inside one block, also in
     // another window's conversation, or else this view's selected block, as a
-    // quote with a link to the block. Each view names its agent on its root
+    // quote with a link to the block. C-u w > also puts it into this agent's
+    // prompt box. Each view names its agent on its root
     // (renderHeader), and each block what it is (blockWhat), so a selection in
     // another window quotes from there.
 
@@ -3566,9 +3567,14 @@ export function openConversation(
       });
     }
 
-    async function copyQuote(): Promise<void> {
+    /** Copies the quote, and with `insert` (C-u) also puts it into this agent's prompt box. */
+    async function copyQuote(insert: boolean): Promise<void> {
       const text = await quoteFrom();
-      if (text !== null) await copyLong(text, "quote");
+      if (text === null || !(await copyLong(text, "quote")) || !insert) return;
+      if (signal.aborted) return;
+      if (readOnly || gone)
+        echo("Copied the quote. This page has no prompt box");
+      else agentPanel.quote(text);
     }
 
     // ---------------------------------------------------------------------------
@@ -4601,7 +4607,7 @@ export function openConversation(
 
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
-      "copy-quote": () => void copyQuote(),
+      "copy-quote": (arg) => void copyQuote(arg),
       // A subagent's page copies its agent's ID.
       "copy-agent-id": () => {
         if (closedId !== null)

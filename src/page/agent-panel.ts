@@ -661,6 +661,12 @@ export interface AgentPanel {
   /** Inserts the names and machine-qualified IDs of the conversations picked in the palette. */
   insertConversation(): void;
   /**
+   * Puts a quote (quote.ts) after the draft, and the cursor after it in the
+   * prompt box, which takes the focus, so Robert writes on below it. Sends
+   * nothing. Says in the echo area when the box does not show it now.
+   */
+  quote(text: string): void;
+  /**
    * Steps through the prompts of the agent's conversation that the page
    * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
    * start, and -1 to the one sent after, at its end, and from the newest to
@@ -2524,6 +2530,30 @@ export function createAgentPanel(options: {
           if (updatePalette(menu))
             echo(`Could not list closed conversations: ${errorMessage(err)}`);
         },
+      );
+    },
+    quote(quoted) {
+      if (!agent) return;
+      const key = agentKey();
+      if (editing.has(key) || promptForm.hidden || touch) {
+        putText(key, quoted);
+        if (editing.has(key)) return echo(EDITING, true);
+        if (promptForm.hidden) return echo("Quoted into the draft");
+      }
+      // The draft stays unselected, so typing goes after the quote.
+      selectDraft = false;
+      promptBox.focus();
+      const end = promptBox.value.length;
+      if (touch) return promptBox.setSelectionRange(end, end);
+      // After the draft and a blank line, as addText puts it. insertText
+      // keeps the box's undo history, so undo takes the quote back, and
+      // sends the input event that OverType redraws and saves the draft on.
+      const draft = promptBox.value.trimEnd();
+      promptBox.setSelectionRange(draft.length, end);
+      document.execCommand(
+        "insertText",
+        false,
+        draft ? `\n\n${quoted}` : quoted,
       );
     },
     stepSentPrompts(step) {
