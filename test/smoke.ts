@@ -771,10 +771,18 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   await configure(repo);
   const res = await startMeta("meta1");
   expect(res.status).toBe(200);
-  const { workspace, agentId: pane } = (await res.json()) as {
+  const {
+    workspace,
+    agentId: pane,
+    conversation,
+  } = (await res.json()) as {
     workspace: string;
     agentId: string;
+    conversation: string | null;
   };
+  // The answer waits until the store lists the agent, so every page opens
+  // its conversation from it.
+  expect(conversation).toBe(`/agents/local/${pane}`);
   const folder = `${repo}.meta-meta1`;
   await waitFor(
     () => seen.agents.get(pane)?.record.cwd === folder,
@@ -794,7 +802,11 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   // A start sent again starts no second agent.
   const again = await startMeta("meta1");
   expect(again.status).toBe(200);
-  expect(await again.json()).toEqual({ workspace, agentId: pane });
+  expect(await again.json()).toEqual({
+    workspace,
+    agentId: pane,
+    conversation,
+  });
   expect(
     [...seen.agents.values()].filter((a) => a.record.cwd === folder),
   ).toHaveLength(1);
