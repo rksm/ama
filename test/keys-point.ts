@@ -8,7 +8,7 @@
 // editing keys show the cursor in the selected block, and the keys move it,
 // also into the next block and by sentences and paragraphs, and select text
 // from the mark and by words, lines, and paragraphs, which M-w copies and
-// w > quotes. C-u C-SPC goes back through the marks, and the chords v m and
+// w < copies as a quote. C-u C-SPC goes back through the marks, and the chords v m and
 // d h expand and contract the selection. C-s and C-r search all blocks and
 // leave the cursor at the match. It stops only its own units.
 
@@ -258,7 +258,7 @@ test("C-n and C-p move by blocks until the cursor shows, then by lines and into 
   expect((await point()).at).toBe("The last answer.|");
 });
 
-test("the cursor skips a block's head, and w > quotes the region", async () => {
+test("the cursor skips a block's head, and w < copies the region as a quote", async () => {
   await open();
   await press("C-f C-b");
   expect((await point()).at).toBe("First question|");
@@ -266,7 +266,7 @@ test("the cursor skips a block's head, and w > quotes the region", async () => {
   await press("C-f C-SPC C-e");
   expect((await point()).region).toBe("alpha beta gamma delta");
   await js(`navigator.clipboard.writeText("")`);
-  await press("w >");
+  await press("w <");
   await until(`navigator.clipboard.readText().then((t) => t !== "")`);
   expect(await js<string>("navigator.clipboard.readText()")).toEndWith(
     ", reply at " +

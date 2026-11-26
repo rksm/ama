@@ -1303,10 +1303,16 @@ export const CONVERSATION = [
         keys: ["w b"],
       },
       {
+        name: "quote-into-prompt",
+        label:
+          "Put the selected text, or else the block, as a quote with a link to the block into this agent's prompt, and stay here",
+        keys: ["w >"],
+      },
+      {
         name: "copy-quote",
         label:
-          "Copy the selected text, or else the block, as a quote with a link to the block; with C-u, also put it into this agent's prompt",
-        keys: ["w >"],
+          "Copy the selected text, or else the block, as a quote with a link to the block",
+        keys: ["w <"],
       },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },

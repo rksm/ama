@@ -5,9 +5,9 @@
 // Claude conversation the check writes, with more prompts than the newest
 // page holds, an Edit with its diff, and a last reply; "target", whose
 // window sits next to source's; and "old", which closes with a conversation
-// of its own. w > copies the selected block or the selected text as a quote,
-// also from another window and from M-x, and C-u w > also puts it into the
-// prompt box. A quote's block link opens the conversation at its block, also
+// of its own. w < copies the selected block or the selected text as a quote,
+// also from another window and from M-x, and w > puts it into the prompt
+// box. A quote's block link opens the conversation at its block, also
 // on an older page and for a closed agent.
 // It stops only its own units.
 
@@ -238,13 +238,13 @@ async function copied(run: () => Promise<void>): Promise<string> {
   await until(`navigator.clipboard.readText().then((t) => t !== "")`);
   return js<string>("navigator.clipboard.readText()");
 }
-const copyQuote = () => copied(() => press("w >"));
+const copyQuote = () => copied(() => press("w <"));
 /** Copies a quote through M-x, of the text selected before the palette opened. */
 const copyQuoteFromPalette = () =>
   copied(async () => {
     await press("M-x");
     await until(`document.getElementById("palette").open`);
-    await type("as a quote");
+    await type("copy as a quote");
     await press("RET");
   });
 
@@ -255,7 +255,7 @@ async function open(agent: string) {
   await until(`document.activeElement === ${box()}`);
 }
 
-test("w > copies the selected block as a quote, and the prompt box keeps its draft", async () => {
+test("w < copies the selected block as a quote, and the prompt box keeps its draft", async () => {
   await open(source);
   await type("My draft");
   await press("ESC");
@@ -271,29 +271,34 @@ test("w > copies the selected block as a quote, and the prompt box keeps its dra
   expect(await js<string>(`${box()}.value`)).toBe("My draft");
 });
 
-test("C-u w > also puts the quote after the draft into this agent's prompt box, and sends nothing", async () => {
+test("w > puts the quote after the draft into this agent's prompt box, keeps the focus and the selection here, and a second w > adds its quote below", async () => {
   await open(source);
   await type("My draft");
   await press("ESC");
-  const quote = await copied(() => press("C-u w >"));
-  await until(`document.activeElement === ${box()}`);
-  const value = await js<string>(`${box()}.value`);
-  expect(value).toBe(`My draft\n\n${quote}`);
-  expect(quote).toEndWith(":\n\n```quote\nThe fix is in.\n```\n\n");
-  expect(
-    await js<boolean>(
-      `${box()}.selectionStart === ${box()}.value.length && ${box()}.selectionEnd === ${box()}.value.length`,
-    ),
-  ).toBe(true);
+  const [key] = await selected();
+  const quote = await copyQuote();
+  await js(`document.querySelector("#echo").textContent = ""`);
+  await press("w >");
+  await waitFor(
+    async () => (await text("#echo")) === "Quoted into the prompt",
+    "the echo",
+  );
+  expect(await js<string>(`${box()}.value`)).toBe(`My draft\n\n${quote}`);
+  expect(quote).toEndWith("```\n\n");
+  expect(await js<boolean>(`document.activeElement !== ${box()}`)).toBe(true);
+  expect(await selected()).toEqual([key]);
+  await press("w >");
+  await until(
+    `${box()}.value === ${JSON.stringify(`My draft\n\n${quote}${quote}`)}`,
+  );
   // A send would empty the box.
   await new Promise((done) => setTimeout(done, 500));
-  expect(await js<string>(`${box()}.value`)).toBe(value);
-  // Undo takes the quote back.
-  await press("C-z");
-  await until(`${box()}.value === "My draft"`);
+  expect(await js<string>(`${box()}.value`)).toBe(
+    `My draft\n\n${quote}${quote}`,
+  );
 });
 
-test("w > on a block whose output the page clips copies the whole output", async () => {
+test("w < on a block whose output the page clips copies the whole output", async () => {
   await open(source);
   await press("ESC");
   const call = blockWith("cat log");
@@ -388,7 +393,7 @@ test("a selection across two blocks quotes nothing and says why", async () => {
     `[${blockWith("Answer 69")}.querySelector(".markdown p").firstChild, 3]`,
   );
   await js(`navigator.clipboard.writeText("")`);
-  await press("w >");
+  await press("w <");
   await waitFor(
     async () =>
       (await text("#echo")) === "Select text inside one block to quote it",
@@ -546,6 +551,14 @@ test("a closed agent's page copies a quote, and the quote's link opens the close
   await press("p");
   const key = await js<string>(`${blockWith("Old question")}.dataset.key`);
   expect(await selected()).toEqual([key]);
+  // No prompt box here, so w > puts nothing anywhere.
+  await press("w >");
+  await waitFor(
+    async () =>
+      (await text("#echo")) ===
+      "This page has no prompt box. w < copies the quote",
+    "the echo",
+  );
   const quote = await copyQuote();
   expect(quote).toStartWith(
     `From [quote · old]${await linkOf("old", key)}, prompt at `,

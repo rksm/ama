@@ -667,9 +667,9 @@ export interface AgentPanel {
   /** Inserts the names and machine-qualified IDs of the conversations picked in the palette. */
   insertConversation(): void;
   /**
-   * Puts a quote (quote.ts) after the draft, and the cursor after it in the
-   * prompt box, which takes the focus, so Robert writes on below it. Sends
-   * nothing. Says in the echo area when the box does not show it now.
+   * Puts a quote (quote.ts) after the draft, with a blank line between, and
+   * says so in the echo area. The focus stays where it is, so the page keeps
+   * its selection and the next quote can follow. Sends nothing.
    */
   quote(text: string): void;
   /**
@@ -2536,26 +2536,14 @@ export function createAgentPanel(options: {
     quote(quoted) {
       if (!agent) return;
       const key = agentKey();
-      if (editing.has(key) || promptForm.hidden || touch) {
-        putText(key, quoted);
-        if (editing.has(key)) return echo(EDITING, true);
-        if (promptForm.hidden) return echo("Quoted into the draft");
-      }
-      // The draft stays unselected, so typing goes after the quote.
-      selectDraft = false;
-      promptBox.focus();
-      const end = promptBox.value.length;
-      if (touch) return promptBox.setSelectionRange(end, end);
-      // After the draft and a blank line, as addText puts it. insertText
-      // keeps the box's undo history, so undo takes the quote back, and
-      // sends the input event that OverType redraws and saves the draft on.
-      const draft = promptBox.value.trimEnd();
-      promptBox.setSelectionRange(draft.length, end);
-      document.execCommand(
-        "insertText",
-        false,
-        draft ? `\n\n${quoted}` : quoted,
-      );
+      putText(key, quoted);
+      if (editing.has(key)) echo(EDITING, true);
+      else
+        echo(
+          promptForm.hidden
+            ? "Quoted into the draft"
+            : "Quoted into the prompt",
+        );
     },
     stepSentPrompts(step) {
       const { value, selectionStart, selectionEnd } = promptBox;
