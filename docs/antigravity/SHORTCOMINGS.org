@@ -15,7 +15,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 - *What it means for ama:*
   - ~src/runner/antigravity.ts~ advertises ~clientCapabilities.elicitation: { form: {} }~ and handles ~elicitation/create~ directly for new sessions, while keeping a chat-fallback path (~endsWithPrompt: true~) for processes started before that capability.
   - Answering in the question form works for single-select, multi-select, and write-in ("Other"), and ~interrupt~ cancels cleanly. Steering while a question waits is rejected by agy until the question is answered or cancelled.
-- *Evidence:* =docs/antigravity/E6.org= (=E6/choice.jsonl=), =docs/antigravity/E7-questions.org= (=E7-questions/form.jsonl=, =E7-questions/chat.jsonl=, =E7-questions/form-steer.jsonl=).
+- *Evidence:* =docs/antigravity/E6.org= (=E6/choice.jsonl=), =docs/antigravity/E7.org= (=E7/form.jsonl=, =E7/chat.jsonl=, =E7/form-steer.jsonl=).
 - *How to check again:*
   - Watch ~agy changelog~ for ~ask_question~ or ACP elicitation changes (e.g., steering while a question waits, or native chat-about-this).
   - Re-run the =form-steer= scratch probe: send ~session/prompt~ while an ~elicitation/create~ is open and check whether agy still answers ~-32603~. Once no older ~agy~ processes without ~elicitation.form~ remain, the chat-fallback path can also be rechecked or dropped.
@@ -24,7 +24,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 
 - *What agy 1.5.17 does:* Setting ~mode: "plan"~ via ~session/set_config_option~ works and prefixes prompts with ~/plan ~, but writing a plan artifact (~write_file~ with ~ArtifactMetadata: {RequestFeedback: true, UserFacing: true}~) runs directly without sending any ACP request — even without ~--dangerously-skip-permissions~ and even with ~clientCapabilities.elicitation: { form: {} }~. The turn ends with ~stopReason: "end_turn"~ and plain text asking the user to approve the plan.
 - *What it means for ama:* Plan approval cannot show in ama's question form (F42 is ~no~ for Antigravity). Robert reads the plan in the conversation and replies in the prompt box.
-- *Evidence:* =docs/antigravity/E6.org= (=E6/plan.jsonl=), =docs/antigravity/E7-questions.org= (=E7-questions/form-plan.jsonl=).
+- *Evidence:* =docs/antigravity/E6.org= (=E6/plan.jsonl=), =docs/antigravity/E7.org= (=E7/form-plan.jsonl=).
 - *How to check again:*
   - Watch ~agy changelog~ for ACP plan approval or ~ArtifactMetadata~ / ~RequestFeedback~ over ACP.
   - Scratch run: open ~agy acp~ (without ~--dangerously-skip-permissions~, with ~clientCapabilities.elicitation: { form: {} }~), set ~mode: "plan"~, ask for a 2-line plan artifact, and check whether agy sends a JSON-RPC request (~session/request_permission~, ~elicitation/create~, or a new method) before ending the turn.
@@ -33,7 +33,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 
 - *What agy 1.5.17 does:* agy's MCP client advertises ~capabilities.elicitation: { form: {}, url: {} }~ to MCP servers. When an MCP tool sends ~elicitation/create~ back to agy, agy forwards nothing to the ACP client and replies ~{"action":"cancel"}~ to the MCP server within 1 ms — even when the ACP client advertises ~clientCapabilities.elicitation: { form: {} }~.
 - *What it means for ama:* MCP forms cannot show in ama's question form for Antigravity, and any MCP tool that relies on elicitation gets cancelled immediately.
-- *Evidence:* =docs/antigravity/E6.org= (=E6/mcp-form.jsonl=, =E6/mcp-server.log=), =docs/antigravity/E7-questions.org= (=E7-questions/form-mcp.jsonl=).
+- *Evidence:* =docs/antigravity/E6.org= (=E6/mcp-form.jsonl=, =E6/mcp-server.log=), =docs/antigravity/E7.org= (=E7/form-mcp.jsonl=).
 - *How to check again:*
   - Watch ~agy changelog~ for MCP elicitation forwarding in ~agy acp~.
   - Scratch run: start ~agy acp~ with ~clientCapabilities.elicitation: { form: {} }~ and a tiny stdio MCP server (as in E6/E7) whose tool sends ~elicitation/create~. Check whether the ACP client receives ~elicitation/create~ instead of the MCP server receiving ~{"action":"cancel"}~.

@@ -260,7 +260,7 @@ export async function startAntigravity(
   /**
    * With clientCapabilities.elicitation.form advertised, agy asks
    * ask_question through an elicitation/create request (q1, q1_other, ...)
-   * while keeping the turn open (docs/antigravity/E7-questions.org). Each
+   * while keeping the turn open (docs/antigravity/E7.org). Each
    * question's ID holds its field mapping so an attach can answer from the
    * record. Any unrecognized elicitation shape is declined with a note.
    */

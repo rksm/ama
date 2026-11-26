@@ -7,15 +7,15 @@
 - Isolated scratch copy of =~/.gemini= under =/tmp/ama-agy-questions-probe/gemini= (Robert's =settings.json= without hooks, =config/config.json=, an empty MCP config, and =bin= / =builtin=), passed with ~--gemini-dir~, a separate ~--app-data-dir ama/qprobe-<case>~ per run, and ~--dangerously-skip-permissions~.
 - Model: ~gemini-3.8-flash-high~.
 
-The wire logs are in =docs/antigravity/E7-questions/=, in the same JSONL format as E1 (~at~, ~dir~, ~line~):
+The wire logs are in =docs/antigravity/E7/=, in the same JSONL format as E1 (~at~, ~dir~, ~line~):
 
 | File | Case |
 |------+------|
-| =E7-questions/form.jsonl= | ~initialize~ advertising ~clientCapabilities.elicitation: { form: {} }~: two questions (single-select + multi-select) answered with picks, the same two answered with write-in text (~q1_other~, ~q2_other~), and a third question cancelled with ~session/cancel~ + ~{action: "cancel"}~ |
-| =E7-questions/form-steer.jsonl= | Sending a second ~session/prompt~ while an ~elicitation/create~ question waits, then answering ~{action: "cancel"}~ |
-| =E7-questions/chat.jsonl= | ~initialize~ without ~elicitation~: two questions answered via the next ~session/prompt~, then one question followed by an unrelated prompt ("Never mind that question...") |
-| =E7-questions/form-mcp.jsonl= | Re-check of E6's MCP ~elicitation/create~ server with ~clientCapabilities.elicitation: { form: {} }~ advertised |
-| =E7-questions/form-plan.jsonl= | Re-check of E6's ~mode: "plan"~ with ~clientCapabilities.elicitation: { form: {} }~ advertised |
+| =E7/form.jsonl= | ~initialize~ advertising ~clientCapabilities.elicitation: { form: {} }~: two questions (single-select + multi-select) answered with picks, the same two answered with write-in text (~q1_other~, ~q2_other~), and a third question cancelled with ~session/cancel~ + ~{action: "cancel"}~ |
+| =E7/form-steer.jsonl= | Sending a second ~session/prompt~ while an ~elicitation/create~ question waits, then answering ~{action: "cancel"}~ |
+| =E7/chat.jsonl= | ~initialize~ without ~elicitation~: two questions answered via the next ~session/prompt~, then one question followed by an unrelated prompt ("Never mind that question...") |
+| =E7/form-mcp.jsonl= | Re-check of E6's MCP ~elicitation/create~ server with ~clientCapabilities.elicitation: { form: {} }~ advertised |
+| =E7/form-plan.jsonl= | Re-check of E6's ~mode: "plan"~ with ~clientCapabilities.elicitation: { form: {} }~ advertised |
 
 In an earlier run of ~form~ (before cutting the clean recording), answering a multi-select question with both a pick and write-in text (~{q1_other: "Custom purple", q2: ["2"], q2_other: "Jalapenos"}~) was also checked and produced ~A1: Custom purple~ and ~A2: Olives, Jalapenos~ in =transcript_full.jsonl=.
 
