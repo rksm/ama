@@ -1508,6 +1508,11 @@ export const CLOSED = [
       { name: "last-row", label: "Last loaded entry", keys: ["M->", "End"] },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the entry to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
     ],
   },
   {

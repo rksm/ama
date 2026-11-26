@@ -1819,6 +1819,7 @@ The selected item is an entry.
 | =p=, =C-p=, =↑= | previous entry |
 | =M-<=, =M->=, =Home=, =End= | first or last loaded entry |
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
+| =C-l= | scroll the selected entry to the center, then the top, then the bottom, as on the overview |
 | =/=, =C-s= | go to the search field and select its text |
 | =r= | summarize the agent again from its transcript |
 | =R= | resume the agent under its ID and open its conversation |
