@@ -7,7 +7,8 @@
 // buffers shown before, and the others go into their kind's section. The
 // frame opens it for C-x b and C-x 4 b, and shows the pick. It opens at
 // once, and the closed agents join it when the server lists them. s-R
-// opens it again, with the tab's buffers then.
+// opens it again, with the tab's buffers then. The prompt box's C-x i
+// lists the agents with the same entries (agentEntries).
 
 import { errorMessage } from "../shared/errors.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
@@ -72,31 +73,10 @@ export function openBufferMenu(
     ],
   ]);
 
-  // The open agents in the overview's default order, of every status. The
-  // store holds no sub-agent while "Show sub-agents" is off, since the
-  // server then tracks none, so the menu lists them only while it is on.
-  // lessismore: the overview's default sort and grouping, not the ones that
-  // Robert picked there. Revisit when the two orders confuse him.
-  const view = buildView(
-    storeState(),
-    { ...DEFAULT_FILTERS, statuses: ALL_STATUSES },
-    now,
-  );
   const open: string[] = [];
-  for (const row of view.groups.flatMap((group) => group.rows)) {
-    const { record } = row.agent;
-    const address = conversationAddress(row.target.label, record.id);
+  for (const { address, entry } of openAgentEntries(now)) {
     open.push(address);
-    entries.set(address, {
-      label: line(row.workspaceLabel, record.name || record.id),
-      chip: { text: STATUS[row.status].label, status: row.status },
-      unread: isUnread(row.agent),
-      aside: line(
-        row.target.label,
-        row.date !== null && shortAge(row.date, now),
-      ),
-      detail: row.agent.summary?.summary?.work,
-    });
+    entries.set(address, entry);
   }
 
   // A subagent's conversation, named after its agent.
@@ -137,17 +117,11 @@ export function openBufferMenu(
   // the open, so a closed agent, which comes late, gives the first entry.
   // Revisit when Robert resumes onto closed agents.
   const menu = openPalette(list(), placeholder, { resume });
-  closedSince(now).then(
+  closedAgentEntries(now, true).then(
     (agents) => {
-      for (const agent of agents) {
-        if (!agent.conversation) continue;
-        closed.push(agent.conversation);
-        entries.set(agent.conversation, {
-          label: line(agent.workspaceLabel, agent.name || agent.id),
-          chip: { text: "Closed" },
-          aside: line(agent.machine, shortAge(Date.parse(agent.closedAt), now)),
-          detail: agent.work ?? undefined,
-        });
+      for (const { address, entry } of agents) {
+        closed.push(address);
+        entries.set(address, entry);
       }
       updatePalette(menu, list());
     },
@@ -159,11 +133,60 @@ export function openBufferMenu(
 }
 
 /**
- * The agents that closedRecently lists, newest first. GET /api/closed gives
- * 100 per page, so it asks for the next page while a page holds only
- * recent ones.
+ * An agent as the buffer menu and the prompt box's C-x i list it: the
+ * address of its page, its name in an agent link (agent-links.ts), as
+ * "machine:ID", and its entry. Both lists show an agent alike.
  */
-async function closedSince(now: number): Promise<ClosedAgentJson[]> {
+export interface AgentEntry {
+  address: string;
+  name: string;
+  entry: ShownEntry;
+}
+
+/**
+ * The open agents in the overview's default order, of every status. The
+ * store holds no sub-agent while "Show sub-agents" is off, since the server
+ * then tracks none, so the lists hold them only while it is on.
+ * lessismore: the overview's default sort and grouping, not the ones that
+ * Robert picked there. Revisit when the two orders confuse him.
+ */
+export function openAgentEntries(now: number): AgentEntry[] {
+  const view = buildView(
+    storeState(),
+    { ...DEFAULT_FILTERS, statuses: ALL_STATUSES },
+    now,
+  );
+  return view.groups
+    .flatMap((group) => group.rows)
+    .map((row) => {
+      const { record } = row.agent;
+      return {
+        address: conversationAddress(row.target.label, record.id),
+        name: `${row.target.label}:${record.id}`,
+        entry: {
+          label: line(row.workspaceLabel, record.name || record.id),
+          chip: { text: STATUS[row.status].label, status: row.status },
+          unread: isUnread(row.agent),
+          aside: line(
+            row.target.label,
+            row.date !== null && shortAge(row.date, now),
+          ),
+          detail: row.agent.summary?.summary?.work,
+        },
+      };
+    });
+}
+
+/**
+ * The closed agents with a conversation, newest first: with `recent`, those
+ * that closedRecently names, or else all that the server lists. GET
+ * /api/closed gives 100 per page, so it asks for the next page while a page
+ * holds only agents that it keeps.
+ */
+export async function closedAgentEntries(
+  now: number,
+  recent: boolean,
+): Promise<AgentEntry[]> {
   const found: ClosedAgentJson[] = [];
   let before: string | null = "";
   while (before !== null) {
@@ -171,11 +194,29 @@ async function closedSince(now: number): Promise<ClosedAgentJson[]> {
     const res = await fetch(`/api/closed${query}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const page = (await res.json()) as ClosedAgentsJson;
-    const recent = page.entries.filter((agent) =>
-      closedRecently(Date.parse(agent.closedAt), now),
+    const kept = page.entries.filter(
+      (agent) => !recent || closedRecently(Date.parse(agent.closedAt), now),
     );
-    found.push(...recent);
-    before = recent.length === page.entries.length ? page.before : null;
+    found.push(...kept);
+    before = kept.length === page.entries.length ? page.before : null;
   }
-  return found;
+  return found.flatMap((agent) =>
+    agent.conversation
+      ? [
+          {
+            address: agent.conversation,
+            name: `${agent.machine}:${agent.agentId}`,
+            entry: {
+              label: line(agent.workspaceLabel, agent.name || agent.id),
+              chip: { text: "Closed" },
+              aside: line(
+                agent.machine,
+                shortAge(Date.parse(agent.closedAt), now),
+              ),
+              detail: agent.work ?? undefined,
+            },
+          },
+        ]
+      : [],
+  );
 }

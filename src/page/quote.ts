@@ -6,6 +6,7 @@
 // closed. No DOM code here.
 
 import { QUOTE_INFO } from "../view/attachments.ts";
+import { markdownLink } from "./agent-links.ts";
 
 /** A quote: where it comes from, and its exact text. */
 export interface Quote {
@@ -33,6 +34,5 @@ export function quoteText({ source, link, what, text }: Quote): string {
   for (const run of text.matchAll(/`+/g))
     longest = Math.max(longest, run[0].length);
   const fence = "`".repeat(longest + 1);
-  const name = source.replace(/[[\]\\]/g, "\\$&");
-  return `From [${name}](${link}), ${what}:\n\n${fence}${QUOTE_INFO}\n${text}\n${fence}\n\n`;
+  return `From ${markdownLink(source, link)}, ${what}:\n\n${fence}${QUOTE_INFO}\n${text}\n${fence}\n\n`;
 }

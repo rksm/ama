@@ -366,7 +366,7 @@ export const SEARCH_PROMPTS = {
 
 const INSERT_CONVERSATION = {
   name: "insert-conversation",
-  label: "Insert conversation references into the prompt",
+  label: "Insert links to agents into the prompt",
   keys: ["C-x i"],
 } as const;
 

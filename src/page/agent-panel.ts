@@ -61,7 +61,13 @@ import {
   type Snippet,
   snippetNameProblem,
 } from "../view/snippets.ts";
-import { age, conversationReference, findMachine } from "../view/view.ts";
+import { age, findMachine } from "../view/view.ts";
+import { blockLink, markdownLink } from "./agent-links.ts";
+import {
+  type AgentEntry,
+  closedAgentEntries,
+  openAgentEntries,
+} from "./buffer-menu.ts";
 import {
   type Completion,
   type CompletionSettings,
@@ -2486,24 +2492,19 @@ export function createAgentPanel(options: {
         return echo("The agent takes no prompt now");
       const key = agentKey();
       if (editing.has(key)) return echo(EDITING, true);
-      type Reference = ReturnType<typeof conversationReference>;
-      const entry = (section: string, ref: Reference) => ({
+      // The entries of the buffer menu (buffer-menu.ts), so both lists show
+      // an agent alike.
+      const now = Date.now();
+      const entry = (section: string, { name, entry }: AgentEntry) => ({
+        ...entry,
         section,
-        label: ref.title,
-        detail: ref.id,
+        name,
       });
-      const open = [...store.targets.values()].flatMap(({ info, agents }) =>
-        [...agents.values()].map(({ record, summary }) =>
-          entry(
-            "Open",
-            conversationReference(info.label, record, summary?.summary.work),
-          ),
-        ),
-      );
+      const open = openAgentEntries(now).map((a) => entry("Agents", a));
       selectDraft = false;
       const menu = openActions(
         open,
-        "Insert conversation references",
+        "Insert agent links",
         [
           {
             label: "Insert into prompt",
@@ -2511,24 +2512,24 @@ export function createAgentPanel(options: {
               if (key !== agentKey() || promptForm.hidden || editing.has(key))
                 return;
               promptBox.focus();
-              const refs = chosen.map(
-                (item) => `${item.label} (${item.detail})`,
+              const links = chosen.map((item) =>
+                markdownLink(item.label, blockLink(item.name)),
               );
-              document.execCommand("insertText", false, refs.join(", "));
+              document.execCommand("insertText", false, links.join(", "));
             },
           },
         ],
         { signal: options.signal },
       );
-      void getJson<Reference[]>("/api/closed/references", options.signal).then(
+      closedAgentEntries(now, false).then(
         (closed) =>
           updatePalette(menu, [
             ...open,
-            ...closed.map((r) => entry("Closed", r)),
+            ...closed.map((a) => entry("Closed", a)),
           ]),
         (err) => {
           if (updatePalette(menu))
-            echo(`Could not list closed conversations: ${errorMessage(err)}`);
+            echo(`Could not list the closed agents: ${errorMessage(err)}`);
         },
       );
     },

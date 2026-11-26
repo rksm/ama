@@ -367,7 +367,7 @@ describe("lookup", () => {
       next: [
         { key: "n s", label: "Narrow to the row's workspace" },
         { key: "n w", label: "Widen: all machines and workspaces, no search" },
-        { key: "i", label: "Insert conversation references into the prompt" },
+        { key: "i", label: "Insert links to agents into the prompt" },
         // The text fields' C-x keys are global too, and do nothing here.
         {
           key: "C-f",

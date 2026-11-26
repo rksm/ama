@@ -220,30 +220,43 @@ beforeEach(async () => {
 // ---------------------------------------------------------------------------
 // The buffer menu
 
-test("C-x i inserts marked open and closed conversations at the prompt selection", async () => {
+test("C-x i lists the agents as the buffer menu does, and inserts the marked ones as agent links at the prompt selection", async () => {
   await load(new URL(agents.one, base).href);
   const box = 'document.querySelector("#dock textarea")';
   await until(`document.activeElement === ${box}`);
   await type("See THIS first");
   await js(`${box}.setSelectionRange(4, 8)`);
   await press("C-x i");
+  // Every closed agent, also one that closed more than 7 days ago.
   await waitFor(
-    async () => (await entries()).includes("old"),
-    "older closed conversations",
+    async () => (await entries()).includes("gone · old"),
+    "older closed agents",
   );
-  await type("local:two");
+  expect(await entryParts("buf · two")).toEqual([
+    "Not summarized",
+    "local",
+    null,
+  ]);
+  expect(await entryParts("gone · old")).toEqual([
+    "Closed",
+    "local · 8 d",
+    null,
+  ]);
+  await type("two");
   await press("C-SPC");
   await press("C-a C-k");
-  await type("local:old");
+  await type("old");
   await press("C-SPC RET");
   await until(`document.activeElement === ${box}`);
   expect(await js<string>(`${box}.value`)).toBe(
-    "See two (local:two), old (local:old) first",
+    "See [buf · two](ama:local:two), [gone · old](ama:local:old) first",
   );
   await press("C-x i");
-  await type("local:one");
+  await type("buf one");
   await press("RET");
-  expect(await js<string>(`${box}.value`)).toContain("one (local:one)");
+  expect(await js<string>(`${box}.value`)).toContain(
+    "[buf · one](ama:local:one)",
+  );
 });
 
 test("C-x b and s-t list the buffers in sections, the ones shown before in Recent with the shown last, and show the pick in this window", async () => {
