@@ -27,6 +27,7 @@ import type { AgentRecord } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
+import { started } from "./resume.ts";
 import { startAgent } from "./start.ts";
 import type { Store } from "./state.ts";
 
@@ -78,15 +79,18 @@ export async function startMetaAgent(
   await allowEnvrc(folder, process.env);
   const target = store.state().targets.find((t) => t.id === here.id);
   const shared = target?.workspaces.find((w) => w.label === WORKSPACE);
-  return startAgent(machine, store, {
+  const workspace = shared?.id ?? workspaceId;
+  const answer = await startAgent(machine, store, {
     id,
     name: "meta",
     profile: profiles.meta,
     cwd: folder,
-    workspace: shared?.id ?? workspaceId,
+    workspace,
     agentName: nextName(target?.agents ?? []),
     ...(!shared && { create: { name: WORKSPACE, folder: repo } }),
   });
+  // Every page opens the conversation from the answer (src/page/meta-agent.ts).
+  return answer.ok ? started(store, here, workspace, id) : answer;
 }
 
 /**

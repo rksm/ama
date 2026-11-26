@@ -48,6 +48,7 @@ import {
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
 import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
+import { metaAgentEntries } from "./meta-agent.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, savedOpenFiles, showSavedMaxWidth } from "./start.ts";
 
@@ -722,7 +723,7 @@ export function openClosed(
       );
       if (before !== null)
         choices.push({ label: "Load older", run: loadOlder });
-      return choices;
+      return [...choices, ...metaAgentEntries(root, say, signal)];
     }
 
     const {
