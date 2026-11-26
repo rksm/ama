@@ -197,6 +197,27 @@ test("a turn without any reply shows its newest error line, as after agy's last 
   expect(await newestReplies(record, 1)).toBe(
     "Error: API error (attempt 2): request failed: timeout",
   );
+  // A progress note before the failure stays, and the error follows it.
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[
+      step(0, {
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nWrite the report.\n</USER_REQUEST>",
+      }),
+      step(1, {
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        content: "Waiting for the run.",
+        tool_calls: [{ name: "run_command", args: {} }],
+      }),
+      failed(3, 1),
+    ].join("\n")}\n`,
+  );
+  expect(await newestReplies(record, 1)).toBe(
+    "Waiting for the run.\n\nError: API error (attempt 1): request failed: timeout",
+  );
   rmSync(folder, { recursive: true });
 });
 

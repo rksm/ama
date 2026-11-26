@@ -13,10 +13,11 @@ import type { AgentRecord, AgentRequest } from "./record.ts";
  * of a turn joined by a blank line, and the turns by a line "---". A turn
  * starts with a prompt that the agent did not take in during a running turn.
  * Progress notes, such as Claude's text before a tool call, show only for a
- * turn without a final reply, such as one that still runs. A turn without
- * any reply shows its newest error line instead, such as a model call that
- * failed after its retries, and the record's notes since its prompt, such
- * as the error of a model call that Antigravity writes into no transcript.
+ * turn without a final reply, such as one that still runs, and then its
+ * newest error line, such as a model call that failed after its retries. A
+ * turn without any reply also shows the record's notes since its prompt,
+ * such as the error of a model call that Antigravity writes into no
+ * transcript.
  * Null while the agent has no transcript that the readers know.
  * lessismore: reads the transcript's last 8 MB, as the summaries do, so a
  * turn that started before them shows only the replies within them, as in
@@ -60,13 +61,13 @@ export async function newestReplies(
     r?.final.length === 0 && r.notes.length === 0;
   const newest = replies.at(-1);
   if (newest && quiet(newest)) {
-    if (newest.error) newest.notes.push(newest.error);
     for (const note of record.notes ?? []) {
       if (note.at >= promptAt) newest.notes.push(`Note: ${note.text}`);
     }
   }
-  for (const turn of replies.slice(0, -1)) {
-    if (quiet(turn) && turn.error) turn.notes.push(turn.error);
+  // A turn without a final reply ends with its error, after its notes.
+  for (const turn of replies) {
+    if (turn.final.length === 0 && turn.error) turn.notes.push(turn.error);
   }
   if (quiet(replies[0])) replies.shift();
   return replies
