@@ -2314,4 +2314,58 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
     machine,
   );
   expect(tasks?.list).toEqual([]);
+
+  // A >1 MiB line cut at LINE_BYTES still updates prevStep so the next prompt
+  // on a rewound branch gets its leading rewind entry at n=0 (and prompt at n=1).
+  const bigSid = "agy-rewind-big-line";
+  const bigDir = join(
+    home,
+    ".gemini/antigravity-cli/brain",
+    bigSid,
+    ".system_generated/logs",
+  );
+  await mkdir(bigDir, { recursive: true });
+  const bigL0 = `${JSON.stringify({
+    step_index: 0,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    status: "DONE",
+    content: "<USER_REQUEST>\np0\n</USER_REQUEST>",
+  })}\n`;
+  const bigL2a = `${JSON.stringify({
+    step_index: 2,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    status: "DONE",
+    content: `<USER_REQUEST>\n${"x".repeat(1_100_000)}\n</USER_REQUEST>`,
+  })}\n`;
+  const bigL2b = `${JSON.stringify({
+    step_index: 2,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    status: "DONE",
+    content: "<USER_REQUEST>\np2-after-rewind\n</USER_REQUEST>",
+  })}\n`;
+  await writeFile(
+    join(bigDir, "transcript_full.jsonl"),
+    bigL0 + bigL2a + bigL2b,
+  );
+  const bigPage = await newestPage(
+    {
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value: bigSid,
+      },
+    },
+    machine,
+  );
+  const afterBigAt = Buffer.byteLength(bigL0) + Buffer.byteLength(bigL2a);
+  const onRewindLine = (bigPage?.entries ?? []).filter(
+    (e) => e.at === afterBigAt,
+  );
+  expect(onRewindLine.map((e) => [e.kind, e.n])).toEqual([
+    ["rewind", 0],
+    ["prompt", 1],
+  ]);
 });

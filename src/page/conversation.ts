@@ -384,7 +384,13 @@ export function openConversation(
   function settleLocal(): void {
     const runner = agentMessage?.agent?.record.runner;
     const kept = runner?.rewind ?? null;
-    const keptBytes = runner?.rewindBytes ?? null;
+    // Antigravity reuses step_index on the new branch, so bound by rewindBytes
+    // there (and only without a chain, where page offsets equal file bytes).
+    const keptBytes =
+      agentMessage?.agent?.record.harness === "antigravity" &&
+      stints.length === 0
+        ? (runner?.rewindBytes ?? null)
+        : null;
     const all = [...entries.values()];
     if (local && dropped(all, local.picked)) local = null;
     if (kept && !local) {

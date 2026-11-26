@@ -401,4 +401,20 @@ test("pendingRewindPrompt ignores a reused step_index at or after rewindBytes wh
   expect(
     pendingRewindPrompt([p0, oldP2, rewindMark, newP2], "2", 21834),
   ).toBeUndefined();
+
+  // With null maxBytes (Claude on a harness-switch chain, where page offsets
+  // exceed the newest stint's file size), a chained prompt still matches.
+  const chainedClaude: Entry = {
+    at: 10500,
+    n: 0,
+    time: null,
+    kind: "prompt",
+    text: "chained",
+    absorbed: false,
+    images: [],
+    id: "uuid-after-switch",
+  };
+  expect(
+    pendingRewindPrompt([chainedClaude], "uuid-after-switch", null)?.at,
+  ).toBe(10500);
 });

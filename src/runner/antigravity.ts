@@ -731,6 +731,14 @@ export async function startAntigravity(
       );
       if (recovered) {
         live = owner = recovered;
+        if (cut) {
+          // The cut committed and recovery resumed the rewound session cleanly.
+          log(
+            `agy: rewind restart failed (${errorMessage(err)}), recovered cleanly`,
+          );
+          onEvent({ type: "settings", settings: settingsOf() });
+          return;
+        }
       } else {
         onEvent({ type: "exit", code: 1, signal: null });
       }

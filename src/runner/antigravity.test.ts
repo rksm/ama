@@ -946,7 +946,7 @@ test("resume keeps conversation.rewind while the transcript has not grown, and d
   await cleared.adapter.stop();
 });
 
-test("rewind keeps conversation.rewind in the record when the first restart fails and recovery succeeds", async () => {
+test("rewind succeeds and keeps conversation.rewind when the first restart fails but recovery succeeds", async () => {
   const gemini = join(root, "gemini-fail-once");
   const dataDir = join(gemini, "ama", basename(root));
   await mkdir(join(dataDir, "conversations"), { recursive: true });
@@ -983,10 +983,8 @@ exec ${process.execPath} ${REPLAY} "$@"
   });
   await agy.next("activity");
 
-  await expect(agy.adapter.rewind("2", false)).rejects.toThrow(
-    "the rewind took, but agy did not start again",
-  );
-  // SQLite was cut and the record received conversation.rewind despite the failed restart.
+  await agy.adapter.rewind("2", false);
+  // SQLite was cut and the record received conversation.rewind on recovery.
   expect(agy.events.filter((e) => e.type === "conversation").at(-1)).toEqual({
     type: "conversation",
     conversation: {
@@ -994,8 +992,9 @@ exec ${process.execPath} ${REPLAY} "$@"
       rewind: { prompt: "2", bytes: tBytes },
     },
   });
-  // Recovery process is alive (no exit emitted).
+  // Recovery process is alive (no exit emitted) and logged the first failure.
   expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
+  expect(agy.logs.some((l) => l.includes("recovered cleanly"))).toBe(true);
   expect(await readFile(countFile, "utf8")).toBe("3");
   await agy.adapter.stop();
 });
