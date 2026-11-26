@@ -2682,15 +2682,16 @@ test("after a key move, new entries keep the selected block in view", async () =
   expect(await selectedInView()).toBe(true);
 });
 
-test("C-l scrolls the selected block to the center, the top, and the bottom between the bar and the panel, and after a move to the center again", async () => {
+test("C-l scrolls the selected block to the center, the top, and the bottom between the fade under the bar and the panel, and after a move to the center again", async () => {
   // The long reply before the prompt, and the one that the check above
   // added at the end, give the prompt room to reach each place.
   await selectBlock(3);
-  /** Where the selected block is between the bar and the panel, or else its top edge. */
+  /** Where the selected block is between the fade under the bar and the panel, or else its top edge. */
   const place = () =>
     js<string>(`(() => {
       const { top, bottom } = document.querySelector("#entries > .selected").getBoundingClientRect();
-      const barBottom = document.querySelector("header").getBoundingClientRect().bottom;
+      const fade = parseFloat(getComputedStyle(${SCROLLER}).getPropertyValue("--fade"));
+      const barBottom = document.querySelector("header").getBoundingClientRect().bottom + fade;
       const dockTop = document.getElementById("dock").getBoundingClientRect().top;
       const near = (a, b) => Math.abs(a - b) <= 1;
       if (near((top + bottom) / 2, (barBottom + dockTop) / 2)) return "center";
