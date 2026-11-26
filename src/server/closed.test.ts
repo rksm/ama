@@ -197,7 +197,7 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
 
 test("the store records a runner's close with its view, or else with its saved state, and no sub-agent", () => {
   const closed = new ClosedList([]);
-  const store = new Store(7, [machine], undefined, closed);
+  const store = new Store([machine], undefined, closed);
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1 }],
@@ -639,7 +639,7 @@ function setup(
   ),
 ) {
   const closed = new ClosedList(entries);
-  const store = new Store(7, targets, undefined, closed);
+  const store = new Store(targets, undefined, closed);
   // As a machine's watch does after the first snapshot. agent-1 stays connecting.
   store.setStatus(targets[0]?.id ?? "", "online");
   const refresher = new Refresher(store, targets, {

@@ -60,7 +60,7 @@ function closedEntry(session: string, cwd: string, daysAgo: number) {
  * "week" closed 6 days ago in /repo, and "old" 8 days ago.
  */
 function setup() {
-  const store = new Store(7, [local, remote]);
+  const store = new Store([local, remote]);
   const agents = [
     agent("w1:p1", "own", "/repo"),
     agent("w1:p2", "near", "/repo"),

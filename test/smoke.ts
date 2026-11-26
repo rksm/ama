@@ -96,7 +96,6 @@ beforeAll(async () => {
   dashboard = await startDashboard({
     targets: [session.target],
     port: 0,
-    staleDays: 7,
     concurrency: 2,
     stateDir: STATE_DIR,
     configFile: CONFIG_FILE,

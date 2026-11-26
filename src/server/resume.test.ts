@@ -10,7 +10,7 @@ import { Store } from "./state.ts";
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
 
 test("forkRunner forks an Antigravity agent passing its full conversation (with configDir)", async () => {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.setConfig(DEFAULT_CONFIG, null);
   const conv: Conversation = {
     source: "ama:antigravity",

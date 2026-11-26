@@ -647,6 +647,14 @@ test("resume-after-restart is off by default", () => {
   );
 });
 
+test("stale-days takes a number of days above 0, 7 by default", () => {
+  expect(DEFAULT_CONFIG.staleDays).toBe(7);
+  expect(parseConfig("stale-days: 0.5\n").staleDays).toBe(0.5);
+  expect(() => parseConfig("stale-days: 0\n")).toThrow(
+    "stale-days must be a number of days above 0, such as 7 or 0.5, not 0",
+  );
+});
+
 test("meta-repo names an absolute path and needs a profile meta", () => {
   expect(DEFAULT_CONFIG.metaRepo).toBeNull();
   const config = parseConfig(

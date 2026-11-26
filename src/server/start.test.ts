@@ -23,7 +23,7 @@ function setup(
   answer: (args: string[], stdin: unknown) => string | undefined = () =>
     undefined,
 ) {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.setConfig(
     {
       ...DEFAULT_CONFIG,
@@ -190,7 +190,7 @@ test("a start checks its profile, its IDs, and its folder", async () => {
     new Request("http://127.0.0.1/", { method: "POST", body: "{}" }),
     server,
     { machine: "box" },
-    new Store(7, [local]),
+    new Store([local]),
     [local],
     new Map(),
     () => {},

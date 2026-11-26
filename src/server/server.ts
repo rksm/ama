@@ -120,7 +120,6 @@ const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect 
 export interface DashboardOptions {
   targets: Target[];
   port: number;
-  staleDays: number;
   concurrency: number;
   stateDir: string;
   /** config.yaml, which the server reloads when it changes. */
@@ -159,13 +158,13 @@ export interface DashboardOptions {
 }
 
 export async function startDashboard(options: DashboardOptions) {
-  const { targets, port, staleDays, concurrency } = options;
+  const { targets, port, concurrency } = options;
   const file = savedFile(options.stateDir);
   const closedPath = closedFile(options.stateDir);
   const closedSaver = saver(closedPath, () => closed.saved());
   const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
   const saved = await loadSaved(file);
-  const store = new Store(staleDays, targets, saved, closed);
+  const store = new Store(targets, saved, closed);
   const { save, flushed } = saver(file, () => ({
     ...store.saved(),
     cleanups: cleaner.saved(),

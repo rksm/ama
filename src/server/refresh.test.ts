@@ -128,7 +128,7 @@ class FakeAi implements RefreshClient {
 }
 
 function setup(agents: RecordView[], concurrency = 6) {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.applySnapshot("local", {
     workspaces: [
       { id: "w1", label: "first", number: 1 },

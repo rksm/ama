@@ -14,7 +14,7 @@ const local: Target = { id: "local", label: "storm", ssh: null };
 
 /** Agents in workspace w1 of this machine. */
 function setup(agents: Partial<RecordView>[]) {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   // Without a session, the transcript's model is unknown, and no read runs.
   const records = agents.map(
     (patch, i): RecordView => ({

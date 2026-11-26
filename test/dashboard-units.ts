@@ -128,7 +128,6 @@ function openDashboard() {
   return startDashboard({
     targets: [{ id: "local", label: "box", session, ssh: null }],
     port: 0,
-    staleDays: 7,
     concurrency: 1,
     stateDir: join(root, "dashboard"),
     configFile: join(root, "config.yaml"),

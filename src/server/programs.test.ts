@@ -546,7 +546,7 @@ function setup(
   agents: Partial<RecordView>[],
   runnerAnswer?: RunnerAnswer | Error,
 ) {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "alpha", number: 1 }],
     agents: agents.map((patch, i) => ({

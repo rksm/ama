@@ -344,13 +344,17 @@ profiles:
 #       session: main
 machines: []
 
+# After how many days without activity an agent counts as stale, which the
+# overview's "Hide stale" hides. Fractions work too, such as 0.5 for 12 hours.
+stale-days: 7
+
 # Whether the dashboard resumes the agents that a reboot closed, by itself
 # and once per boot. Without it, the palette's "Resume all that the restart
 # closed" does that.
 resume-after-restart: false
 
 # The app's own git repo, for meta agents, which change this app while it
-# runs (BRIEF.org). The overview's palette then offers "Start meta agent":
+# runs (BRIEF.org). The palette of every page then offers "Start meta agent":
 # it makes a worktree of the repo at the head of its branch live, next to
 # the repo, and starts an agent there with the profile meta, which the
 # profiles below must hold. That profile can be any harness, such as

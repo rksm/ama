@@ -60,7 +60,7 @@ function setup(
   /** Custom reply for `machine.run(args, stdin)` when needed by a test. */
   runAnswer?: (args: string[], stdin: unknown) => string | undefined,
 ) {
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.applySnapshot("local", snapshot(fields));
   const calls: { id: string; request: Record<string, unknown> }[] = [];
   /** The files that `ama agent save` got, by their paths. */
@@ -321,7 +321,7 @@ test("close-and-cleanup reads an Antigravity transcript and closes once Codex re
         configDir: dir,
       },
     };
-    const store = new Store(7, [local]);
+    const store = new Store([local]);
     store.applySnapshot("local", snapshot(fields));
     const calls: { id: string; request: Record<string, unknown> }[] = [];
     const machine: MachineClient = {
@@ -418,7 +418,7 @@ test("a pending close-and-cleanup lasts through a restart of the server", async 
 
   /** The next server's store and cleaner, which wait again. */
   const restart = (cleanups: typeof saved) => {
-    const store = new Store(7, [local]);
+    const store = new Store([local]);
     new Cleaner(store, checks, machines).restore(cleanups, [local]);
     return store;
   };
@@ -938,7 +938,7 @@ test("an Antigravity resume checks the runner's session list and switches in the
     stream: () => ({ stop() {} }),
     stop() {},
   };
-  const store = new Store(7, [local]);
+  const store = new Store([local]);
   store.applySnapshot(
     "local",
     snapshot({ harness: "antigravity", cwd: "/work", conversation: own }),

@@ -158,7 +158,7 @@ let stop = () => {};
 afterEach(() => stop());
 
 function setup(machines?: Map<string, MachineClient>) {
-  const store = new Store(7, [local, remote]);
+  const store = new Store([local, remote]);
   store.applySnapshot(
     "local",
     snapshot([
