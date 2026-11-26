@@ -167,6 +167,18 @@ const SUBAGENT_PROMPT =
   /^[\s\S]*?<SYSTEM_MESSAGE>\n\[Message\] [^\n]*sender=(?!system )[^\s/]+ priority=\S+ content=([\s\S]*)\n<\/SYSTEM_MESSAGE>$/;
 
 /**
+ * Reads `step_index` from the start of an Antigravity JSONL line when full
+ * JSON parsing failed (a line cut at LINE_BYTES or torn mid-write). Shared by
+ * `branchReader` and `writeAntigravityEditedCopy` so branch starts match.
+ */
+export function antigravityStepIndexFromPrefix(
+  line: string,
+): number | undefined {
+  const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(line.slice(0, 64));
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
  * Walks Antigravity transcript lines in order and keeps only the active branch:
  * when a line's `step_index` is not above the previous line's, it starts a new
  * branch and drops back to the latest earlier line with at least that index

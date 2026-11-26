@@ -804,4 +804,68 @@ describe("writeAntigravityEditedCopy", () => {
     );
     copyDb.close();
   });
+
+  test("writeAntigravityEditedCopy agrees with branchReader after a torn JSON line", async () => {
+    const dataDir = join(root, "ama", "edit-torn-line");
+    const srcId = "11111111-1111-4111-8111-111111111198";
+    const line0 = JSON.stringify({
+      step_index: 0,
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nFirst\n</USER_REQUEST>",
+    });
+    const tornLine = '{"step_index":2,broken';
+    const line2 = JSON.stringify({
+      step_index: 2,
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nSecond\n</USER_REQUEST>",
+    });
+    const transcript = `${line0}\n${tornLine}\n${line2}\n`;
+    const line2At = Buffer.byteLength(`${line0}\n${tornLine}\n`);
+
+    await mkdir(join(dataDir, "conversations"), { recursive: true });
+    await mkdir(
+      join(antigravityBrainDir(dataDir, srcId), ".system_generated", "logs"),
+      { recursive: true },
+    );
+    await writeFile(antigravityTranscriptPath(dataDir, srcId), transcript);
+    const db = new Database(antigravityDbPath(dataDir, srcId));
+    db.run(
+      "CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id))",
+    );
+    db.run(
+      "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx))",
+    );
+    db.run(
+      "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
+    );
+    db.run("INSERT INTO trajectory_meta VALUES ('t1', ?, 4, 17)", [srcId]);
+    db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+      pbField(6, srcId),
+    ]);
+    db.run("INSERT INTO steps VALUES (2, 14, 3, ?)", [
+      userInputPayload("Second"),
+    ]);
+    db.close();
+
+    // branchReader emits a rewind entry at n=0 on line2 because tornLine had step_index 2.
+    const copyId = writeAntigravityEditedCopy({
+      configDir: dataDir,
+      sessionId: srcId,
+      at: line2At,
+      n: 1,
+      text: "Second edited",
+    });
+    const copyDb = new Database(antigravityDbPath(dataDir, copyId), {
+      readonly: true,
+    });
+    const row = copyDb
+      .query("SELECT step_payload FROM steps WHERE idx = 2")
+      .get() as { step_payload: Uint8Array };
+    expect(new TextDecoder().decode(row.step_payload)).toContain(
+      "Second edited",
+    );
+    copyDb.close();
+  });
 });

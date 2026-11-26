@@ -14,6 +14,7 @@ import {
   antigravityItems,
   antigravityMedia,
   antigravityNeedsCall,
+  antigravityStepIndexFromPrefix,
   coversAntigravityStep,
   isAntigravityPlanner,
   type MediaRef,
@@ -608,13 +609,10 @@ export async function branchReader(
       // takeover (E4) also fold here; per-agent data folders prevent takeovers.
       const parsedStep = (parsed.line as { step_index?: unknown } | undefined)
         ?.step_index;
-      let stepIndex = typeof parsedStep === "number" ? parsedStep : undefined;
-      if (stepIndex === undefined) {
-        // Also read step_index from lines truncated at LINE_BYTES so batch
-        // reads agree with lookbacks and edit-copy on branch boundaries.
-        const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(text.slice(0, 64));
-        if (m) stepIndex = Number(m[1]);
-      }
+      const stepIndex =
+        typeof parsedStep === "number"
+          ? parsedStep
+          : antigravityStepIndexFromPrefix(text);
       if (stepIndex !== undefined) {
         if (prevStep === undefined && !checkedPrevStep) {
           checkedPrevStep = true;

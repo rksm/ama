@@ -16,7 +16,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { antigravityActiveWalk, antigravityItems } from "./antigravity.ts";
+import {
+  antigravityActiveWalk,
+  antigravityItems,
+  antigravityStepIndexFromPrefix,
+} from "./antigravity.ts";
 import { EditRefused } from "./edited-copy.ts";
 
 /** SQLite step_type values observed in agy 1.5.17 (docs/antigravity/E10.org). */
@@ -929,8 +933,9 @@ export function writeAntigravityEditedCopy(options: {
   while (cursor < prefix.length) {
     const nl = prefix.indexOf(0x0a, cursor);
     if (nl < 0) break;
+    const rawLine = prefix.subarray(cursor, nl).toString("utf8");
     try {
-      const obj = JSON.parse(prefix.subarray(cursor, nl).toString("utf8")) as {
+      const obj = JSON.parse(rawLine) as {
         step_index?: unknown;
         type?: unknown;
       };
@@ -942,7 +947,14 @@ export function writeAntigravityEditedCopy(options: {
         });
       }
     } catch {
-      // Skip malformed lines.
+      const fallbackStep = antigravityStepIndexFromPrefix(rawLine);
+      if (fallbackStep !== undefined) {
+        parsedRows.push({
+          at: cursor,
+          step_index: fallbackStep,
+          type: undefined,
+        });
+      }
     }
     cursor = nl + 1;
   }
