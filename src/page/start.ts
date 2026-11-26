@@ -128,6 +128,11 @@ export function savedFocusPrompt(): boolean {
   return savedConversation().focusPrompt !== false;
 }
 
+/** config.yaml's conversation.scroll-to-bottom-on-send, as the frame saw it last: whether a sent prompt scrolls the conversation to its bottom, also when Robert scrolled up. On by default. */
+export function savedScrollToBottomOnSend(): boolean {
+  return savedConversation().scrollToBottomOnSend !== false;
+}
+
 /** config.yaml's conversation.show-tools, as the frame saw it last: whether a conversation opens with its tool calls shown. On by default. */
 export function savedShowTools(): boolean {
   return savedConversation().showTools !== false;
@@ -144,6 +149,7 @@ function savedConversation(): {
   column?: unknown;
   promptHeight?: unknown;
   focusPrompt?: unknown;
+  scrollToBottomOnSend?: unknown;
   showTools?: unknown;
   showThinking?: unknown;
 } {

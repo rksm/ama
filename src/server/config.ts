@@ -145,6 +145,8 @@ export interface Config {
     blockViewer: string;
     /** Whether the prompt box takes the focus when a conversation opens. */
     focusPrompt: boolean;
+    /** Whether a sent prompt scrolls the conversation to its bottom, also when Robert scrolled up. */
+    scrollToBottomOnSend: boolean;
     /** Whether a conversation opens with its tool calls shown (t t switches them). */
     showTools: boolean;
     /** Whether a conversation opens with its thinking shown (t T switches it). */
@@ -233,6 +235,7 @@ export const DEFAULT_CONFIG: Config = {
     promptHeight: DEFAULT_PROMPT_HEIGHT,
     blockViewer: "desktop",
     focusPrompt: true,
+    scrollToBottomOnSend: true,
     showTools: true,
     showThinking: true,
   },
@@ -494,6 +497,12 @@ function parseConversation(
     } else if (key === "focus-prompt") {
       if (typeof v === "boolean") conversation.focusPrompt = v;
       else problems.push("conversation.focus-prompt must be true or false");
+    } else if (key === "scroll-to-bottom-on-send") {
+      if (typeof v === "boolean") conversation.scrollToBottomOnSend = v;
+      else
+        problems.push(
+          "conversation.scroll-to-bottom-on-send must be true or false",
+        );
     } else if (key === "show-tools") {
       if (typeof v === "boolean") conversation.showTools = v;
       else problems.push("conversation.show-tools must be true or false");

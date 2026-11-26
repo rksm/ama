@@ -47,6 +47,10 @@ conversation:
   # or s-n goes to the box. The page of an agent that the overview just
   # started focuses the box either way. A touch screen never focuses it.
   focus-prompt: true
+  # Whether a sent prompt scrolls the conversation to its bottom: true or
+  # false. With false, it scrolls only when the conversation follows its
+  # bottom already, and otherwise stays where Robert scrolled to.
+  scroll-to-bottom-on-send: true
   # Whether a conversation opens with its tool calls and their runs shown:
   # true or false. t t shows or hides them on the page.
   show-tools: true

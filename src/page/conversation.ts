@@ -160,6 +160,7 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedScrollToBottomOnSend,
   savedShowThinking,
   savedShowTools,
   showSavedColumn,
@@ -2953,6 +2954,9 @@ export function openConversation(
         // Robert wants to see what he sent, and what follows: the view follows
         // the bottom again, and glides there at once instead of jumping, also
         // for a prompt that waits in the queue. Its mark glides into view too.
+        // With conversation.scroll-to-bottom-on-send false, a view that
+        // Robert scrolled up stays where it is.
+        if (!savedScrollToBottomOnSend() && !pinned) return;
         glide = true;
         followBottom(true);
       },

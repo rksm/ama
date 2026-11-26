@@ -3413,6 +3413,68 @@ test("new entries below show a marker while the page does not follow the bottom,
   await motion("");
 }, 45_000);
 
+test("with config.yaml's conversation.scroll-to-bottom-on-send false, a send keeps a view that Robert scrolled up, and one at the bottom follows on", async () => {
+  const top = () => js<number>(`${SCROLLER}.scrollTop`);
+  const atBottom = () =>
+    js<boolean>(
+      `${SCROLLER}.scrollTop + ${SCROLLER}.clientHeight >= ${SCROLLER}.scrollHeight - 40`,
+    );
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const setting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation?.scrollToBottomOnSend`,
+    );
+  /** Sends `prompt` from the prompt box, and waits for the check on Send. */
+  const send = async (prompt: string) => {
+    await press("RET");
+    await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+    await press("C-x h");
+    await press("C-w");
+    await type(prompt);
+    await press("C-c C-c");
+    await waitFor(
+      () =>
+        js<boolean>(
+          `document.querySelector("#dock .send").ariaLabel === "Sent"`,
+        ),
+      "the check on Send",
+    );
+    await nextFrames();
+  };
+  // Without the glide's animation, which headless Chrome draws in few frames.
+  await cdp("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  await Bun.write(
+    file,
+    `${saved}conversation:\n  scroll-to-bottom-on-send: false\n`,
+  );
+  try {
+    await waitFor(async () => (await setting()) === false, "the setting");
+    await js("document.activeElement?.blur()");
+    await press("M->");
+    await waitFor(atBottom, "the bottom");
+    // Robert scrolls up with the wheel, and the send keeps the view.
+    await nextFrames();
+    await wheel(-100_000);
+    await waitFor(async () => (await top()) === 0, "the page at the top");
+    await nextFrames();
+    await send("kept");
+    expect(await top()).toBe(0);
+    // At the bottom, the send follows the bottom on.
+    await press("ESC");
+    await press("M->");
+    await waitFor(atBottom, "the bottom again");
+    await send("followed");
+    expect(await atBottom()).toBe(true);
+  } finally {
+    await Bun.write(file, saved);
+    await cdp("Emulation.setEmulatedMedia", { features: [] });
+  }
+  await waitFor(async () => (await setting()) === true, "the setting back");
+});
+
 test("at the bottom after a key move, an entry that adds nothing below shows no marker, and a key move that reaches the bottom takes the marker away", async () => {
   const marker = () =>
     js<boolean>(`!document.getElementById("new-below").hidden`);
