@@ -1487,6 +1487,7 @@ export function openOverview(
       if (!view.hideStale)
         items.push({
           label: `stale: hide the agents idle over ${store.staleDays} days`,
+          key: keyOf("hide-stale"),
           run: () => setView({ hideStale: true }),
         });
       if (!view.unreadOnly)
@@ -1530,6 +1531,7 @@ export function openOverview(
         add("label"),
         {
           label: `stale: hide the agents idle over ${store.staleDays} days`,
+          key: keyOf("hide-stale"),
           checked: view.hideStale,
           run: () => setView({ hideStale: !view.hideStale }),
         },
@@ -2801,6 +2803,7 @@ export function openOverview(
       "chip-unsummarized": (solo) => toggleChip("unsummarized", solo),
       "chip-silenced": (solo) => toggleChip("silenced", solo),
       "unread-only": () => setView({ unreadOnly: !view.unreadOnly }),
+      "hide-stale": () => setView({ hideStale: !view.hideStale }),
       compact: () => setView({ compact: !view.compact }),
       "filter-label": () => filterByLabel(),
       "group-by": () =>
@@ -2900,11 +2903,6 @@ export function openOverview(
             force = on;
             update();
           },
-        ],
-        [
-          "Hide stale agents",
-          view.hideStale,
-          (on) => setView({ hideStale: on }),
         ],
         [
           "Show sub-agents",

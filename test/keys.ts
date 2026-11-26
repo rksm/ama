@@ -1782,6 +1782,11 @@ test("+ filter lists the words that the chip line lacks, and turns a switch on",
   await press("C-g");
   await clickCtl("remove-stale");
   await until(`!location.search.includes("stale=")`);
+  // t s turns Hide stale on and off.
+  await press("t s");
+  await until(`location.search.includes("stale=hide")`);
+  await press("t s");
+  await until(`!location.search.includes("stale=")`);
   // A word with values adds its chip and opens its menu.
   await openMenuOf("add-filter");
   await pick("workspace");
@@ -2859,7 +2864,7 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   await until(`!location.search.includes("sort=")`);
 });
 
-test("S d sets an agent's status, S s on a workspace header silences its agents, t s shows them, and Unsilence all brings them back", async () => {
+test("S d sets an agent's status, S s on a workspace header silences its agents, t h shows them, and Unsilence all brings them back", async () => {
   await select(agentKey(pane.closable));
   await press("S d");
   await until(`!!document.querySelector('${rowOf(pane.closable)} .s-done')`);
@@ -2869,7 +2874,7 @@ test("S d sets an agent's status, S s on a workspace header silences its agents,
   await press("u");
   await press("S s");
   await until(`!document.querySelector('${rowOf(pane.closable)}')`);
-  await press("t s");
+  await press("t h");
   await until(
     `!!document.querySelector('${rowOf(pane.closable)} .s-silenced')`,
   );

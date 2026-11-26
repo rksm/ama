@@ -1580,8 +1580,9 @@ In the list:
 | =C-x n w= | widen: Machine and Workspace back to All, and no search |
 | =g= | Refresh all |
 | =1= =2= =3= =4= =5= | the presets All, Not done, Your turn, Done, Needs attention |
-| =t= then =b= =w= =y= =i= =d= =u= =s= | turn a status on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced |
+| =t= then =b= =w= =y= =i= =d= =u= =h= | turn a status on or off: Blocked, Working, Needs you, In progress, Done, Not summarized, Silenced (the hidden agents) |
 | =t= then =r= | Unread only on or off |
+| =t= then =s= | Hide stale on or off |
 | =t= then =a= | Show sub-agents on or off, for every page of the dashboard, as its chip does |
 | =t= then =c= | Compact on or off |
 | =t= then =l= | filter by label: the labels in the palette (see [[*Labels]]) |
@@ -1711,7 +1712,7 @@ In the Start dialog, each profile's button has a key that starts it. In the dial
 
 The command palette lists every command with its keys. It also lists these settings, which have no keys of their own:
 - Group by, Sort by, Machine, Workspace, and Theme
-- Hide stale, Show sub-agents, Auto summaries, and the force switch
+- Show sub-agents, Auto summaries, and the force switch
 - Unsilence all, and Start meta agent (with ~meta-repo~)
 - Resume a session by its ID (see [[*Starting agents]])
 - Rename a label, and Remove a label everywhere (see [[*Labels]])
