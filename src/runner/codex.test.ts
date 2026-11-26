@@ -71,16 +71,24 @@ async function replay(
   return { adapter, events, logs, sent, sentAfter, until };
 }
 
-const from = (fork: boolean) => ({
+const from = (fork: boolean, value = THREAD) => ({
   conversation: {
     source: "ama:codex",
     agent: "codex",
     kind: "id" as const,
-    value: THREAD,
+    value,
     configDir: "/codex-home",
   },
   fork,
 });
+
+/**
+ * The thread that attach-no-rollout.jsonl and resume-no-rollout.jsonl start
+ * without a turn, and the new threads that take its place in each.
+ */
+const UNWRITTEN = "01a21955-c89f-79c0-9705-e448d72b613f";
+const AFTER_ATTACH = "01a21955-d08a-7713-8f82-532074511a1e";
+const AFTER_RESUME = "01a21955-d6a0-7bb1-9a73-65b6c93c2284";
 
 test("a new thread is named before the first prompt, and a turn ends", async () => {
   const { adapter, events, sent, until } = await replay("new-thread");
@@ -156,16 +164,23 @@ test("a fork names the new thread", async () => {
   await adapter.stop();
 });
 
-test("a start that fails says why, and reports no exit", async () => {
-  const events: AdapterEvent[] = [];
-  await expect(
-    replay("resume-missing", {
-      from: from(false),
-      onEvent: (event) => events.push(event),
-    }),
-  ).rejects.toThrow("no rollout found for thread id");
-  await Bun.sleep(50);
-  expect(events).toEqual([]);
+// resume-no-rollout.jsonl: Codex 0.172.0 resumes a thread that an earlier
+// app-server started and that never got a turn, as after a close.
+test("a resume of a thread that Codex never wrote starts a new thread", async () => {
+  const { adapter, events, sent } = await replay("resume-no-rollout", {
+    from: from(false, UNWRITTEN),
+  });
+  expect(sent().map((m) => m.method)).toEqual([
+    "initialize",
+    "initialized",
+    "thread/resume",
+    "thread/start",
+  ]);
+  expect(events[0]).toMatchObject({
+    type: "conversation",
+    conversation: { value: AFTER_RESUME },
+  });
+  await adapter.stop();
 });
 
 test("stop interrupts the running turn first", async () => {
@@ -1023,6 +1038,55 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
     id: 0,
     result: { decision: "accept" },
   });
+});
+
+// attach-no-rollout.jsonl: Codex 0.172.0 starts a thread for one logic, and
+// the next logic attaches before the thread's first turn, as at a reload.
+test("an attach to a thread that Codex has not written yet starts a new thread in its place", async () => {
+  const holder = holderHere();
+  const passed = holder.link();
+  passed.ready();
+  const first = await replay("attach-no-rollout", { spawn: passed.spawn });
+  expect(first.events[0]).toMatchObject({
+    conversation: { value: UNWRITTEN },
+  });
+  holder.detach();
+
+  const link = holder.link();
+  let held = link.held;
+  const second = await replay("attach-no-rollout", {
+    spawn: (spec) => {
+      const taken = held?.process;
+      held = null;
+      return taken ?? link.spawn(spec);
+    },
+    attach: { requests: [], working: false },
+    from: from(false, UNWRITTEN),
+  });
+  expect(
+    second
+      .sent()
+      .slice(-3)
+      .map((m) => [m.method, m.params.threadId]),
+  ).toEqual([
+    ["thread/resume", UNWRITTEN],
+    ["thread/unsubscribe", UNWRITTEN],
+    ["thread/start", undefined],
+  ]);
+  expect(second.events).toEqual([
+    { type: "state", working: false, requests: [] },
+    {
+      type: "conversation",
+      conversation: {
+        source: "ama:codex",
+        agent: "codex",
+        kind: "id",
+        value: AFTER_ATTACH,
+        configDir: "/codex-home",
+      },
+    },
+  ]);
+  await second.adapter.stop();
 });
 
 test("a side question runs in an ephemeral fork, read-only, and leaves the thread's turn alone", async () => {

@@ -727,21 +727,36 @@ export async function startCodex(
     // turns. An undefined model leaves the field out: Codex keeps its own.
     // On the app-server that holds the thread, a resume changes nothing and
     // sends each pending request again (E-codex, F5).
-    const opened = attach
-      ? await request("thread/resume", { threadId, excludeTurns: true })
+    const start = () =>
+      request("thread/start", {
+        cwd,
+        model: model ?? undefined,
+        developerInstructions: INSTRUCTIONS,
+      });
+    const opened = await (attach
+      ? request("thread/resume", { threadId, excludeTurns: true })
       : from
-        ? await request(from.fork ? "thread/fork" : "thread/resume", {
+        ? request(from.fork ? "thread/fork" : "thread/resume", {
             threadId: from.conversation.value,
             cwd,
             model: model ?? undefined,
             excludeTurns: true,
             developerInstructions: INSTRUCTIONS,
           })
-        : await request("thread/start", {
-            cwd,
-            model: model ?? undefined,
-            developerInstructions: INSTRUCTIONS,
-          });
+        : start()
+    ).catch(async (err: Error) => {
+      // Codex writes a thread's rollout only with its first turn, and
+      // resumes or forks no thread without one, also on the app-server that
+      // holds it (runner F7). Such a thread has no turn to lose, so a new
+      // thread takes its place, as for a new agent.
+      if (!err.message.includes("no rollout found")) throw err;
+      log(`codex: the thread ${threadId} has no rollout, so a new one starts`);
+      // Codex unloads an idle thread that has no subscriber.
+      if (attach) {
+        await request("thread/unsubscribe", { threadId }).catch(() => {});
+      }
+      return start();
+    });
     threadId = opened.thread.id;
     own = {
       model: opened.model,
@@ -769,8 +784,9 @@ export async function startCodex(
     throw err;
   }
   started = true;
-  // The record knows these already at an attach.
-  if (!attach) {
+  // The record knows these already at an attach, unless a new thread took
+  // the old one's place.
+  if (!attach || threadId !== from?.conversation.value) {
     onEvent({
       type: "conversation",
       conversation: {
@@ -782,6 +798,8 @@ export async function startCodex(
           options.env.CODEX_HOME ?? join(options.env.HOME ?? "", ".codex"),
       },
     });
+  }
+  if (!attach) {
     // What the turns run with, so that a new agent shows it before its
     // first prompt.
     onEvent({
