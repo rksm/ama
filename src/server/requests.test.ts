@@ -1129,6 +1129,32 @@ test("an Antigravity edit runs edit-copy on the agent's machine, switches to the
   });
   expect(blocked?.status).toBe(409);
   expect(pending.runs).toHaveLength(0);
+
+  // When the runner refuses switch after edit-copy, the unused copy is dropped.
+  const switchRefused = setup(
+    { harness: "antigravity", conversation: agyConv },
+    { ok: false, error: "busy", message: "a turn is running" },
+    new Map(),
+    [],
+    (args) =>
+      args[1] === "edit-copy"
+        ? JSON.stringify({ ok: true, session: copyId })
+        : undefined,
+  );
+  const busy = await switchRefused.route("edit", {
+    session: id,
+    at: 42,
+    n: 1,
+    text: "While busy.",
+  });
+  expect(busy?.status).toBe(409);
+  expect(switchRefused.runs).toHaveLength(2);
+  expect(switchRefused.runs[1]?.args).toEqual(["agent", "edit-copy"]);
+  expect(JSON.parse(String(switchRefused.runs[1]?.stdin))).toEqual({
+    drop: true,
+    configDir: agyConv.configDir,
+    session: copyId,
+  });
 });
 
 // The harness switch

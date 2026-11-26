@@ -179,6 +179,10 @@ function rowHtml(
             )}`
           : ""
       }`;
+  const forgetTitle =
+    e.agent === "antigravity" && e.session && !e.resume
+      ? "Forget this agent and delete its conversation"
+      : "Forget this agent";
   return `<tr class="agent" data-key="${esc(e.id)}">
     <td data-label="Closed" class="closed">${time}<br><span class="age">${age(closedAt, now)}</span>${how}</td>
     <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span></td>
@@ -186,7 +190,7 @@ function rowHtml(
     <td data-label="What it worked on" class="work">${work}</td>
     <td data-label="State and next step" class="note">${note}</td>
     <td data-label="Last activity" class="when">${last}</td>
-    <td data-label="Actions" class="actions">${reopen} ${iconButton("close", "Forget this agent", `data-act="forget" ${id}${forgetting ? " disabled" : ""}`)}</td>
+    <td data-label="Actions" class="actions">${reopen} ${iconButton("close", forgetTitle, `data-act="forget" ${id}${forgetting ? " disabled" : ""}`)}</td>
   </tr>`;
 }
 

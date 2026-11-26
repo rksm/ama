@@ -601,8 +601,6 @@ export async function runnerRoute(
               (result.refused ? "edit refused" : "edit copy failed");
             throw result.refused ? new EditRefused(msg) : new Error(msg);
           }
-          // lessismore: as for Claude, Codex, and Pi, a copy whose switch is
-          // later refused stays in the agent's data folder unused.
           copy = result.session;
         } else {
           copy = await writeEditedCopy(record, found.target.ssh, {
@@ -618,6 +616,21 @@ export async function runnerRoute(
       }
       // The copy holds the imported part and its marker too.
       const switched = await call(switchTo(own, copy, chainOf(own)));
+      if (
+        own.agent === "antigravity" &&
+        (switched.status === 400 || switched.status === 409)
+      ) {
+        await machine
+          .run(
+            ["agent", "edit-copy"],
+            JSON.stringify({
+              drop: true,
+              configDir: own.configDir,
+              session: copy,
+            }),
+          )
+          .catch(() => {});
+      }
       return switched.ok ? Response.json({ session: copy }) : switched;
     }
     case "fork": {

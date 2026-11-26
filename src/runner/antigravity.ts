@@ -4,7 +4,14 @@
 // docs/antigravity/E1.org holds the protocol's facts.
 
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { splitLevel } from "../conversation/antigravity.ts";
 import {
   AGENT_FOLDERS,
@@ -26,7 +33,8 @@ import type {
   Settings,
 } from "./adapter.ts";
 import type { HarnessProcess } from "./held.ts";
-import { type Conversation, isObject } from "./record.ts";
+import { type Env, isName } from "./paths.ts";
+import { type AgentRecord, type Conversation, isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: a JSON-RPC line, read by the fields that the adapter needs
@@ -1084,4 +1092,45 @@ export function geminiDirFlag(args: string[]): string | null {
     if (dir) return dir;
   }
   return null;
+}
+
+/**
+ * The per-agent Antigravity data folder(s) `<Gemini folder>/ama/<record.id>`
+ * named by `record` (its current conversation or an earlier stint before a
+ * harness switch). Never matches a legacy `~/.gemini`, `antigravity-cli`,
+ * `ama`, or another agent's folder.
+ */
+export function antigravityOwnDataDirs(
+  record: Pick<AgentRecord, "id" | "harness" | "profile" | "conversation">,
+  env: Env,
+): string[] {
+  if (!isName(record.id)) return [];
+  const dirs = new Set<string>();
+  const expectedGemini =
+    record.harness === "antigravity"
+      ? resolve(
+          geminiDirFlag(record.profile.args) ??
+            join(env.HOME || homedir(), ".gemini"),
+        )
+      : null;
+  const check = (
+    conv: { agent: string; configDir: string } | null | undefined,
+    requireExpected: boolean,
+  ) => {
+    if (conv?.agent !== "antigravity" || !conv.configDir) return;
+    if (!isAbsolute(conv.configDir)) return;
+    const clean = resolve(conv.configDir);
+    if (basename(clean) !== record.id) return;
+    const parent = dirname(clean);
+    if (basename(parent) !== AGENT_FOLDERS) return;
+    const gemini = dirname(parent);
+    if (gemini === dirname(gemini)) return;
+    if (requireExpected && expectedGemini && gemini !== expectedGemini) return;
+    dirs.add(clean);
+  };
+  check(record.conversation, true);
+  for (const stint of record.conversation?.earlier ?? []) {
+    check(stint.conversation, false);
+  }
+  return [...dirs];
 }

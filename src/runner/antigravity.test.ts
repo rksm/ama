@@ -18,7 +18,11 @@ import { basename, join } from "node:path";
 import { newestPage } from "../conversation/read.ts";
 import { nextReply, type Streamed, shownReply } from "../page/streamed.ts";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
-import { pickModel, startAntigravity } from "./antigravity.ts";
+import {
+  antigravityOwnDataDirs,
+  pickModel,
+  startAntigravity,
+} from "./antigravity.ts";
 import { type HarnessProcess, holderHere } from "./held.ts";
 import { INSTRUCTIONS } from "./skills.ts";
 
@@ -1497,4 +1501,94 @@ test("streamed replies match transcript byte offsets end-to-end across tools, ba
     { type: "text", id: String(Buffer.byteLength(step0)), text: "Fresh reply" },
   ]);
   await attached.stop();
+});
+
+test("antigravityOwnDataDirs matches only the agent's own <gemini>/ama/<id> folder", () => {
+  const env = { HOME: "/home/u" };
+  const baseProfile = { name: "agy", command: "agy", args: [], env: {} };
+  const make = (
+    overrides: Partial<Parameters<typeof antigravityOwnDataDirs>[0]>,
+  ) =>
+    antigravityOwnDataDirs(
+      {
+        id: "agy-1",
+        harness: "antigravity",
+        profile: baseProfile,
+        conversation: conversation(FIRST, "/home/u/.gemini/ama/agy-1"),
+        ...overrides,
+      },
+      env,
+    );
+
+  // Own folder under default ~/.gemini and under --gemini-dir.
+  expect(make({})).toEqual(["/home/u/.gemini/ama/agy-1"]);
+  expect(
+    make({
+      profile: { ...baseProfile, args: ["--gemini-dir", "/alt/gem"] },
+      conversation: conversation(FIRST, "/alt/gem/ama/agy-1"),
+    }),
+  ).toEqual(["/alt/gem/ama/agy-1"]);
+
+  // Legacy records naming ~/.gemini or antigravity-cli: never removed.
+  expect(
+    make({ conversation: conversation(FIRST, "/home/u/.gemini") }),
+  ).toEqual([]);
+  expect(
+    make({
+      id: "antigravity-cli",
+      conversation: conversation(FIRST, "/home/u/.gemini/antigravity-cli"),
+    }),
+  ).toEqual([]);
+  expect(make({ conversation: conversation(FIRST, "") })).toEqual([]);
+
+  // Other agent's folder, ama itself, root /ama/<id>, or wrong Gemini folder.
+  expect(
+    make({ conversation: conversation(FIRST, "/home/u/.gemini/ama/other") }),
+  ).toEqual([]);
+  expect(
+    make({
+      id: "ama",
+      conversation: conversation(FIRST, "/home/u/.gemini/ama"),
+    }),
+  ).toEqual([]);
+  expect(make({ conversation: conversation(FIRST, "/ama/agy-1") })).toEqual([]);
+  expect(
+    make({ conversation: conversation(FIRST, "/other/gem/ama/agy-1") }),
+  ).toEqual([]);
+
+  // Agent switched away from Antigravity to Claude: still cleans up its earlier stint's folder,
+  // but never a legacy ~/.gemini stint.
+  expect(
+    make({
+      harness: "claude",
+      profile: { name: "claude", command: "claude", args: [], env: {} },
+      conversation: {
+        source: "ama:claude",
+        agent: "claude",
+        kind: "id",
+        value: "c1",
+        configDir: "/home/u/.claude",
+        earlier: [
+          {
+            conversation: conversation(FIRST, "/home/u/.gemini/ama/agy-1"),
+            marker: null,
+            start: 0,
+            end: 10,
+            profile: "agy",
+            model: "gemini-3.8-flash",
+            switchedAt: 1,
+          },
+          {
+            conversation: conversation(SECOND, "/home/u/.gemini"),
+            marker: null,
+            start: 0,
+            end: 10,
+            profile: "agy",
+            model: "gemini-3.8-flash",
+            switchedAt: 2,
+          },
+        ],
+      },
+    }),
+  ).toEqual(["/home/u/.gemini/ama/agy-1"]);
 });

@@ -989,6 +989,99 @@ test("edit-copy edits an Antigravity conversation on the agent's machine and rep
     ok: false,
     refused: true,
   });
+
+  // Dropping an unused copy removes the copied DB and brain folder, leaving the source intact.
+  const dropped = await ama(
+    ["agent", "edit-copy"],
+    JSON.stringify({ drop: true, configDir: dataDir, session: parsed.session }),
+  );
+  expect(dropped.code).toBe(0);
+  expect(
+    await Bun.file(
+      join(dataDir, "conversations", `${parsed.session}.db`),
+    ).exists(),
+  ).toBe(false);
+  expect(await Bun.file(logsOf(parsed.session)).exists()).toBe(false);
+  expect(
+    await Bun.file(join(dataDir, "conversations", `${sid}.db`)).exists(),
+  ).toBe(true);
+});
+
+test("forget removes an Antigravity agent's own data folder, and leaves legacy ~/.gemini untouched", async () => {
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const gemini = join(root, "forget-gemini");
+  const ownData = join(gemini, "ama", "agy-own");
+  const siblingData = join(gemini, "ama", "agy-other");
+  const defaultData = join(gemini, "antigravity-cli");
+  for (const d of [ownData, siblingData, defaultData]) {
+    await mkdir(join(d, "conversations"), { recursive: true });
+    await writeFile(join(d, "conversations", "c.db"), "x");
+  }
+
+  const writeClosedRecord = async (
+    id: string,
+    configDir: string,
+    args: string[],
+  ) => {
+    const dir = agentDir(paths, id);
+    await mkdir(dir, { recursive: true });
+    const record: AgentRecord = {
+      proto: PROTO,
+      rev: 1,
+      id,
+      session: env.AMA_SESSION as string,
+      harness: "antigravity",
+      profile: { name: "antigravity", command: "agy", args, env: {} },
+      cwd: root,
+      name: id,
+      workspace: { id: "w1", name: "one", folder: root },
+      parent: null,
+      createdAt: 1,
+      model: null,
+      effort: null,
+      permissionMode: null,
+      conversation: {
+        source: "ama:antigravity",
+        agent: "antigravity",
+        kind: "id",
+        value: "11111111-1111-1111-1111-111111111111",
+        configDir,
+      },
+      activity: "closed",
+      requests: [],
+      turns: 1,
+      readTurns: 1,
+      seq: 1,
+      queue: [],
+      handled: [],
+      context: null,
+      notes: [],
+      run: null,
+      closed: {
+        at: 2,
+        by: "request",
+        reason: "closed",
+        turn: false,
+        call: null,
+      },
+    };
+    await writeWhole(join(dir, RECORD), record);
+  };
+
+  // Modern agent in <gemini>/ama/agy-own: forget deletes both agent dir and ownData.
+  await writeClosedRecord("agy-own", ownData, ["--gemini-dir", gemini]);
+  const resOwn = await ama(["agent", "forget", "agy-own"]);
+  expect(resOwn.code).toBe(0);
+  expect(await stat(ownData).catch(() => null)).toBeNull();
+  expect(await stat(siblingData).catch(() => null)).not.toBeNull();
+  expect(await stat(defaultData).catch(() => null)).not.toBeNull();
+
+  // Legacy agent naming <gemini> itself: forget deletes only the agent dir, never <gemini>.
+  await writeClosedRecord("agy-legacy", gemini, ["--gemini-dir", gemini]);
+  const resLegacy = await ama(["agent", "forget", "agy-legacy"]);
+  expect(resLegacy.code).toBe(0);
+  expect(await stat(gemini).catch(() => null)).not.toBeNull();
+  expect(await stat(defaultData).catch(() => null)).not.toBeNull();
 });
 
 test("find-antigravity finds a session in antigravity-cli or ama/<id> using geminiDir or HOME", async () => {

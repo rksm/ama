@@ -25,6 +25,7 @@ import {
 } from "node:util";
 import {
   findAntigravitySession,
+  removeAntigravityConversation,
   writeAntigravityEditedCopy,
 } from "../conversation/antigravity-store.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
@@ -33,6 +34,7 @@ import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import { lines } from "./lines.ts";
 import {
@@ -196,7 +198,8 @@ export const USAGE = `Usage:
       given. The first run keeps the boot that the reboot ended, so an agent
       that an earlier reboot closed stays closed.
   ama agent forget ID
-      Deletes a closed agent's folder.
+      Deletes a closed agent's folder, and an Antigravity agent's own data
+      folder (which holds its conversation).
 
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
       Creates a workspace after the workspace ID, or after the last one, and
@@ -318,6 +321,15 @@ const AGENT_COMMANDS: Record<string, Command> = {
       data = JSON.parse(await Bun.stdin.text());
     } catch {
       throw new UsageError("edit-copy needs JSON on stdin");
+    }
+    if (
+      isObject(data) &&
+      data.drop === true &&
+      typeof data.configDir === "string" &&
+      typeof data.session === "string"
+    ) {
+      removeAntigravityConversation(data.configDir, data.session);
+      return 0;
     }
     const isIndex = (v: unknown): v is number =>
       typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
@@ -779,6 +791,10 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (!(await exists(dir))) throw new Error(`no agent ${id}`);
     if (await runnerLives(session, id, env)) {
       throw new Error(`the agent ${id} is open: close it first`);
+    }
+    const record = await readRecord(dir).catch(() => null);
+    for (const dataDir of record ? antigravityOwnDataDirs(record, env) : []) {
+      await rm(dataDir, { recursive: true, force: true });
     }
     await rm(dir, { recursive: true, force: true });
     // A runner that died leaves its socket file.

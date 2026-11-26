@@ -571,7 +571,7 @@ export function removeAntigravityConversation(
   dataDir: string,
   sessionId: string,
 ): void {
-  const { db, brain } = storePaths(dataDir, sessionId, false);
+  const { db, brain } = storePaths(dataDir, sessionId);
   for (const p of [db, `${db}-wal`, `${db}-shm`]) rmSync(p, { force: true });
   rmSync(brain, { recursive: true, force: true });
 }
