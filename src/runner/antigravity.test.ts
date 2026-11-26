@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AdapterEvent, AdapterOptions } from "./adapter.ts";
 import { pickModel, startAntigravity } from "./antigravity.ts";
 import { holderHere } from "./held.ts";
@@ -19,18 +19,20 @@ const fixture = (name: string) =>
 const FIRST = "114600cd-f536-4576-9d7e-f41f20897926";
 const SECOND = "ec613ba9-69da-4f6c-a0d1-02b5d969143f";
 
-const conversation = (value: string) => ({
+/** A conversation as the record names it: in agy's default data folder of the Gemini folder /g, or in the folder that `configDir` names. */
+const conversation = (value: string, configDir = "/g") => ({
   source: "ama:antigravity",
   agent: "antigravity",
   kind: "id" as const,
   value,
-  configDir: "/g",
+  configDir,
 });
 
 let root: string;
 /**
  * A stand-in for agy, which checks that the adapter runs `agy acp` with the
- * flag that approves every permission, and replays its recording.
+ * flag that approves every permission, writes the data folder that it gets
+ * into the file `data-dir`, and replays its recording.
  */
 let agy: string;
 beforeEach(async () => {
@@ -38,7 +40,7 @@ beforeEach(async () => {
   agy = join(root, "agy");
   await writeFile(
     agy,
-    `#!/bin/sh\n[ "$1 $2" = "acp --dangerously-skip-permissions" ] || exit 9\nshift 2\nexec ${process.execPath} ${REPLAY} "$@"\n`,
+    `#!/bin/sh\n[ "$1 $2" = "acp --dangerously-skip-permissions" ] || exit 9\nshift 2\nif [ "$1" = --app-data-dir ]; then printf %s "$2" > "\${0%/*}/data-dir"; shift 2; fi\nexec ${process.execPath} ${REPLAY} "$@"\n`,
   );
   await chmod(agy, 0o755);
 });
@@ -119,9 +121,12 @@ const sent = (logs: string[]): Sent[] =>
 
 test("a new session: the app's instructions, the settings, and a turn", async () => {
   const agy = await start(fixture("new-session"));
+  // A data folder of its own, inside the Gemini folder, by the agent's ID.
+  const own = `ama/${basename(root)}`;
+  expect(await readFile(join(root, "data-dir"), "utf8")).toBe(own);
   expect(agy.events).toContainEqual({
     type: "conversation",
-    conversation: conversation(FIRST),
+    conversation: conversation(FIRST, `/g/${own}`),
   });
   const commands = agy.events.find((e) => e.type === "commands");
   expect(
@@ -356,10 +361,23 @@ test("an interrupt cancels the turn and its waiting permission", async () => {
   await agy.adapter.stop();
 });
 
-test("a resume opens the session by its ID, and sets the model again", async () => {
+test("a resume opens the session by its ID in the data folder that the record names", async () => {
+  // An agent's own folder.
+  const own = await start(fixture("resume"), {
+    from: { conversation: conversation(SECOND, "/g/ama/x"), fork: false },
+  });
+  expect(await readFile(join(root, "data-dir"), "utf8")).toBe("ama/x");
+  expect(await own.next("conversation")).toEqual({
+    type: "conversation",
+    conversation: conversation(SECOND, "/g/ama/x"),
+  });
+  await own.adapter.stop();
+  await rm(join(root, "data-dir"));
+  // A record from before, which names the Gemini folder: agy's default one.
   const agy = await start(fixture("resume"), {
     from: { conversation: conversation(SECOND), fork: false },
   });
+  expect(await Bun.file(join(root, "data-dir")).exists()).toBe(false);
   expect(await agy.next("conversation")).toEqual({
     type: "conversation",
     conversation: conversation(SECOND),

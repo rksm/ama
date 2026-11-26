@@ -4,7 +4,7 @@
 // docs/antigravity/E1.org holds the protocol's facts.
 
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { splitLevel } from "../conversation/antigravity.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
@@ -78,6 +78,16 @@ export async function startAntigravity(
     throw new Error("Antigravity takes no history from another harness yet");
   }
   if (from?.fork) throw new Error("Antigravity cannot fork a conversation");
+  const geminiDir =
+    geminiDirFlag(options.args) ??
+    join(options.env.HOME || homedir(), ".gemini");
+  // Each agent keeps its conversations in a data folder of its own, since
+  // an agy that starts takes over the running conversations of its data
+  // folder as ones that a server restart interrupted (E4). A conversation
+  // from before stays in agy's default folder, which its record names.
+  const dataDir = from
+    ? ownDataDir(geminiDir, from.conversation.configDir)
+    : `${AGENT_FOLDERS}/${basename(options.dir)}`;
   // The folder flags are those of `agy acp`, so the profile's arguments
   // come after the subcommand. agy asks nothing, in every mode, for the
   // process's life (E2), so an agent has no permission modes.
@@ -85,6 +95,7 @@ export async function startAntigravity(
     options.command,
     "acp",
     "--dangerously-skip-permissions",
+    ...(dataDir ? ["--app-data-dir", dataDir] : []),
     ...options.args,
   ];
   const child = options.spawn({
@@ -93,9 +104,9 @@ export async function startAntigravity(
     env: options.env,
     fixed,
   });
-  const configDir =
-    geminiDirFlag(options.args) ??
-    join(options.env.HOME || homedir(), ".gemini");
+  // The record names the agent's data folder, or the Gemini folder for a
+  // conversation in agy's default one (transcriptPaths in read.ts).
+  const configDir = dataDir ? join(geminiDir, dataDir) : geminiDir;
 
   // The IDs of this logic's requests. Antigravity answers whichever logic is
   // attached, so an answer to an earlier logic's request must find none,
@@ -550,11 +561,33 @@ function appended(dir: string): string {
 }
 
 /**
+ * The folder, inside the Gemini folder, of the agents' own data folders,
+ * one per agent ID. agy takes a data folder only as a path inside the
+ * Gemini folder, and only in `agy acp`, so a terminal's agy cannot open an
+ * agent's conversation (E4).
+ */
+export const AGENT_FOLDERS = "ama";
+
+/**
+ * The data folder, inside the Gemini folder, that a record's folder names,
+ * or null for a record that names the Gemini folder itself, whose
+ * conversation is in agy's default data folder.
+ * lessismore: a record of another Gemini folder than the profile's names no
+ * folder inside it, and the conversation then cannot resume. Revisit when a
+ * profile's --gemini-dir changes.
+ */
+function ownDataDir(geminiDir: string, recorded: string): string | null {
+  const inside = relative(geminiDir, recorded);
+  return inside && !inside.startsWith("..") && !isAbsolute(inside)
+    ? inside
+    : null;
+}
+
+/**
  * The Gemini folder that a profile's arguments name with --gemini-dir, or
- * null for agy's own, ~/.gemini. The transcripts are in its antigravity-cli
- * folder. config.ts checks that it is absolute.
- * lessismore: a profile's --app-data-dir moves them, and the readers then
- * miss them. Revisit when a profile sets it.
+ * null for agy's own, ~/.gemini. config.ts checks that it is absolute.
+ * lessismore: a profile's own --app-data-dir wins over the agent's, and the
+ * readers then miss its transcripts. Revisit when a profile sets one.
  */
 export function geminiDirFlag(args: string[]): string | null {
   for (const [i, arg] of args.entries()) {

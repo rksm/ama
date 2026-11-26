@@ -2040,7 +2040,8 @@ test("commands answers the harness's newest session commands from memory, and cl
   const agy = join(root, "agy");
   await writeFile(
     agy,
-    `#!/bin/sh\nshift 2\nexec ${process.execPath} ${replay} "$@"\n`,
+    // It drops `acp`, the flag that approves every permission, and the agent's data folder.
+    `#!/bin/sh\nshift 4\nexec ${process.execPath} ${replay} "$@"\n`,
   );
   await chmod(agy, 0o755);
   const agent = await newAgent({

@@ -1396,7 +1396,10 @@ function idPaths(session: ConversationRef, id: string): string[] {
     case "grok":
       return [`${folder}/sessions/*/${id}/updates.jsonl`];
     case "antigravity":
+      // The record names an agent's own data folder, or the Gemini folder
+      // for a conversation in agy's default one (src/runner/antigravity.ts).
       return [
+        `${folder}/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
         `${folder}/antigravity-cli/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
       ];
     case "pi":

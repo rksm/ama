@@ -26,6 +26,7 @@ import {
   readTaskOutput,
   readTasks,
   shellQuote,
+  transcriptPaths,
 } from "./read.ts";
 
 // The Pi parser turns each line below into one prompt entry. The tests that
@@ -1670,4 +1671,19 @@ test("a prompt from Clippy's box comes without its view block, which the entry k
   // Text that only looks like a block, later in the prompt, stays.
   const quoted = `See this:\n${viewPrefix(view)}`;
   expect(parseLines(line(quoted), "claude")[0]).not.toHaveProperty("view");
+});
+
+test("an Antigravity transcript is in the agent's own data folder, or in agy's default one of a record from before", () => {
+  const paths = (configDir: string) =>
+    transcriptPaths({
+      source: "ama:antigravity",
+      agent: "antigravity",
+      kind: "id",
+      value: "bc56",
+      configDir,
+    } as Parameters<typeof transcriptPaths>[0]);
+  expect(paths("/h/.gemini/ama/agy-1")).toEqual([
+    "'/h/.gemini/ama/agy-1'/brain/'bc56'/.system_generated/logs/transcript_full.jsonl",
+    "'/h/.gemini/ama/agy-1'/antigravity-cli/brain/'bc56'/.system_generated/logs/transcript_full.jsonl",
+  ]);
 });

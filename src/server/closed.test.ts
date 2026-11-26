@@ -469,6 +469,16 @@ test("the resume command changes to the directory and resumes the session", () =
   expect(resume("grok", "4444")).toBe("grok --resume '4444'");
   // The program is agy, not the harness's name.
   expect(resume("antigravity", "bc56")).toBe("agy --conversation 'bc56'");
+  // A terminal's agy cannot open an agent's own data folder.
+  expect(
+    resumeCommand({
+      ...entry().record,
+      conversation: {
+        ...session("antigravity", "bc56"),
+        configDir: "/h/.gemini/ama/agy-1",
+      },
+    } as RecordView),
+  ).toBeNull();
   expect(resume("omp", "x")).toBeNull();
   expect(resume("constructor", "x")).toBeNull();
   expect(
