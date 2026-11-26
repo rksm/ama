@@ -10,7 +10,8 @@ export type TimerName =
   | "streamDown"
   | "notice"
   | "openFocus"
-  | "resend";
+  | "resend"
+  | "avy";
 
 /** The length of the timer `name`: `ms`, unless a check set it shorter. */
 export function timerMs(name: TimerName, ms: number): number {

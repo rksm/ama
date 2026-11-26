@@ -7,6 +7,7 @@ import {
   mkdtemp,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import {
   readTaskOutput,
   readTasks,
   shellQuote,
+  transcriptPaths,
 } from "./read.ts";
 
 // The Pi parser turns each line below into one prompt entry. The tests that
@@ -1594,6 +1596,35 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
     ),
   ).toBeNull();
 
+  // Antigravity's readTasks greps transcript_full.jsonl for update_steps.
+  const agyId = "1d22bb28-b3d8-4ab2-9746-c0e1a551c234";
+  const agyLogs = join(
+    home,
+    ".gemini",
+    "antigravity-cli",
+    "brain",
+    agyId,
+    ".system_generated",
+    "logs",
+  );
+  await mkdir(agyLogs, { recursive: true });
+  await writeFile(
+    join(agyLogs, "transcript_full.jsonl"),
+    readFileSync(
+      join(import.meta.dir, "fixtures", "antigravity", "tasks.jsonl"),
+      "utf8",
+    ),
+  );
+  const agyTasks = await readTasks(
+    { conversation: { agent: "antigravity", kind: "id", value: agyId } },
+    machine,
+  );
+  expect(agyTasks?.list.map((t) => [t.subject, t.status])).toEqual([
+    ["Write a.txt", "completed"],
+    ["Write b.txt", "completed"],
+    ["Verify both files exist", "completed"],
+  ]);
+
   // Claude keeps the output under its temp folder, in the folder of the
   // session that ran the task.
   const temp = join(home, "temp");
@@ -1623,6 +1654,70 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
   expect(
     await readTaskOutput(task("bjchmya29", join(home, "secret")), withTemp),
   ).toBe("\x1b[32mok\x1b[0m\nbuilt\n");
+
+  // Antigravity's background tasks and their .system_generated/tasks/*.log output.
+  const agyBgId = "62b864ba-0e74-4077-899d-e460e46a54ed";
+  const agyData = join(home, ".gemini", "ama", "agy-bg");
+  const agyBgRoot = join(agyData, "brain", agyBgId, ".system_generated");
+  await mkdir(join(agyBgRoot, "logs"), { recursive: true });
+  await mkdir(join(agyBgRoot, "tasks"), { recursive: true });
+  await writeFile(
+    join(agyBgRoot, "logs", "transcript_full.jsonl"),
+    readFileSync(
+      join(import.meta.dir, "fixtures", "antigravity", "background.jsonl"),
+      "utf8",
+    ),
+  );
+  const agyLog = join(agyBgRoot, "tasks", "task-3.log");
+  await writeFile(agyLog, "bg-ok\r\n");
+  const agyBgSession = {
+    agent: "antigravity",
+    kind: "id",
+    value: agyBgId,
+    configDir: agyData,
+  };
+  const agyBg = await readTasks({ conversation: agyBgSession }, machine);
+  expect(agyBg?.background.map((b) => [b.id, b.status, b.outcome])).toEqual([
+    ["task-3", "completed", "completed (exit code 0)"],
+    ["task-9", "failed", "failed with exit code 2"],
+    ["task-15", "stopped", "stopped"],
+  ]);
+  // Named log file directly, and fallback under the agent's data folder.
+  expect(await readTaskOutput(task("task-3", agyLog), withTemp)).toBe(
+    "bg-ok\r\n",
+  );
+  expect(
+    await readTaskOutput(
+      task("task-3", null),
+      withTemp,
+      undefined,
+      agyBgSession,
+    ),
+  ).toBe("bg-ok\r\n");
+  // Also finds logs under ~/.gemini/antigravity-cli/brain for older records.
+  const agyLegacyTasks = join(
+    home,
+    ".gemini",
+    "antigravity-cli",
+    "brain",
+    agyId,
+    ".system_generated",
+    "tasks",
+  );
+  await mkdir(agyLegacyTasks, { recursive: true });
+  await writeFile(join(agyLegacyTasks, "task-11.log"), "done\r\n");
+  expect(
+    await readTaskOutput(task("task-11", null), withTemp, undefined, {
+      agent: "antigravity",
+      kind: "id",
+      value: agyId,
+    }),
+  ).toBe("done\r\n");
+  // Rejects bad IDs and paths that leave .system_generated/tasks/<id>.log.
+  expect(await readTaskOutput(task("../task-3", agyLog), withTemp)).toBeNull();
+  expect(
+    await readTaskOutput(task("task-3", join(home, "secret")), withTemp),
+  ).toBeNull();
 });
 
 test("a prompt from Clippy's box comes without its view block, which the entry keeps", () => {
@@ -1641,4 +1736,636 @@ test("a prompt from Clippy's box comes without its view block, which the entry k
   // Text that only looks like a block, later in the prompt, stays.
   const quoted = `See this:\n${viewPrefix(view)}`;
   expect(parseLines(line(quoted), "claude")[0]).not.toHaveProperty("view");
+});
+
+test("an Antigravity transcript is in the agent's own data folder, or in agy's default one of a record from before", () => {
+  const paths = (configDir: string) =>
+    transcriptPaths({
+      source: "ama:antigravity",
+      agent: "antigravity",
+      kind: "id",
+      value: "bc56",
+      configDir,
+    } as Parameters<typeof transcriptPaths>[0]);
+  expect(paths("/h/.gemini/ama/agy-1")).toEqual([
+    "'/h/.gemini/ama/agy-1'/brain/'bc56'/.system_generated/logs/transcript_full.jsonl",
+    "'/h/.gemini/ama/agy-1'/antigravity-cli/brain/'bc56'/.system_generated/logs/transcript_full.jsonl",
+  ]);
+});
+
+test("Antigravity edit diffs work across newestPage, lineEntries, and mid-turn follow", async () => {
+  const agyId = "e7-edits-test";
+  const configDir = join(home, ".gemini/ama/e7");
+  const logs = join(configDir, "brain", agyId, ".system_generated", "logs");
+  await mkdir(logs, { recursive: true });
+  const raw = readFileSync(
+    join(import.meta.dir, "fixtures", "antigravity", "edits.jsonl"),
+    "utf8",
+  );
+  const lines = raw.trim().split("\n");
+  const filePath = join(logs, "transcript_full.jsonl");
+  await writeFile(filePath, `${lines.join("\n")}\n`);
+
+  const agent: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: agyId,
+      configDir,
+    },
+  };
+
+  // newestPage pairs every edit result, including the second parallel edit_file (id "7").
+  const page = await newestPage(agent, machine);
+  const byId = (id: string) =>
+    page?.entries.find((e) => e.kind === "result" && e.id === id);
+  expect(byId("2")).toMatchObject({
+    diff: expect.stringContaining(
+      "--- /dev/null\n+++ /tmp/ama-agy-e7/project/notes.txt",
+    ),
+  });
+  expect(byId("6")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n@@ -2,2 +2,3 @@\n-beta\n+BETA\n+BETA-EXTRA\n gamma",
+  });
+  expect(byId("7")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n-alpha\n+ALPHA",
+  });
+  expect(byId("12")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n+tail",
+  });
+  expect(byId("17")).toMatchObject({ diff: null });
+
+  // lineEntries ("Show all") on a result line alone looks back to its PLANNER_RESPONSE.
+  const step7At = byId("7")?.at ?? -1;
+  expect(await lineEntries(agent, machine, step7At)).toMatchObject([
+    {
+      kind: "result",
+      id: "7",
+      diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n-alpha\n+ALPHA",
+    },
+  ]);
+
+  // follow starting right after step 5 (PLANNER_RESPONSE) still diffs steps 6 and 7.
+  const prefix = `${lines.slice(0, 6).join("\n")}\n`;
+  await writeFile(filePath, prefix);
+  const startAt = Buffer.byteLength(prefix);
+  const seen: Entry[] = [];
+  const gotBoth = new Promise<void>((resolve) => {
+    const follower = follow(agent, machine, startAt, (entries) => {
+      seen.push(...entries);
+      if (seen.some((e) => e.kind === "result" && e.id === "7")) {
+        follower.stop();
+        resolve();
+      }
+    });
+    setTimeout(() => {
+      void appendFile(filePath, `${lines.slice(6, 8).join("\n")}\n`);
+    }, 100);
+  });
+  await gotBoth;
+  expect(seen.find((e) => e.kind === "result" && e.id === "6")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n@@ -2,2 +2,3 @@\n-beta\n+BETA\n+BETA-EXTRA\n gamma",
+  });
+  expect(seen.find((e) => e.kind === "result" && e.id === "7")).toMatchObject({
+    diff: "--- /tmp/ama-agy-e7/project/notes.txt\n+++ /tmp/ama-agy-e7/project/notes.txt\n-alpha\n+ALPHA",
+  });
+});
+
+test("Antigravity prompt and tool-result images load from the brain folder with size limits", async () => {
+  // 1. Live scratch-run fixture under fixtures/home (E9): 1-image prompt,
+  //    2-image prompt, read_file PNG, and MCP PNG.
+  const fixtures = join(import.meta.dir, "fixtures", "home");
+  const fakeHome = ["env", `HOME=${fixtures}`];
+  const e7Id = "20f424f3-aca5-472f-85ac-7fdaa75405fe";
+  const e7Page = await newestPage(
+    { conversation: { agent: "antigravity", kind: "id", value: e7Id } },
+    fakeHome,
+  );
+  const e7Entries = e7Page?.entries ?? [];
+  const prompts = e7Entries.filter((e) => e.kind === "prompt");
+  expect(prompts[0]?.images).toHaveLength(1);
+  expect(prompts[0]?.images[0]?.mime).toBe("image/png");
+  expect(prompts[0]?.images[0]?.data).toStartWith(
+    "data:image/png;base64,iVBOR",
+  );
+  expect(prompts[1]?.images).toHaveLength(2);
+  expect(prompts[1]?.images[0]?.data).not.toBe(prompts[1]?.images[1]?.data);
+  const results = e7Entries.filter((e) => e.kind === "result");
+  const readFileResult = results.find((r) => r.id === "6");
+  expect(readFileResult?.images).toHaveLength(1);
+  expect(readFileResult?.images[0]?.data).toStartWith(
+    "data:image/png;base64,iVBOR",
+  );
+  const mcpResult = results.find((r) => r.id === "13");
+  expect(mcpResult?.images).toHaveLength(1);
+  expect(mcpResult?.images[0]?.data).toStartWith("data:image/png;base64,iVBOR");
+
+  // 2. Edge cases in a scratch brain folder: missing files, symlinks, PDFs,
+  //    SVGs, oversized (> 1 MB) deferred behind imageLine and loaded via
+  //    lineEntries, and live follow().
+  const sessionId = "img-edge-case-1";
+  const dataDir = join(home, ".gemini", "ama", "agy-img");
+  const brain = join(dataDir, "brain", sessionId);
+  await mkdir(join(brain, ".user_uploaded"), { recursive: true });
+  await mkdir(join(brain, ".system_generated", "logs", "media"), {
+    recursive: true,
+  });
+  await mkdir(join(brain, ".system_generated", "steps", "4"), {
+    recursive: true,
+  });
+  const smallPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const bigPng = Buffer.alloc(MB + 100, 0x41);
+  await writeFile(join(brain, ".user_uploaded", "small.png"), smallPng);
+  await writeFile(join(brain, ".user_uploaded", "big.png"), bigPng);
+  await writeFile(join(home, "outside.png"), smallPng);
+  await symlink(
+    join(home, "outside.png"),
+    join(brain, ".user_uploaded", "link.png"),
+  );
+  await writeFile(
+    join(brain, ".system_generated", "logs", "media", "step_2_media_0.pdf"),
+    "%PDF-1.4\n",
+  );
+  await writeFile(
+    join(brain, ".system_generated", "steps", "4", "media_0.png"),
+    bigPng,
+  );
+  await writeFile(
+    join(brain, ".system_generated", "steps", "4", "media_1.svg"),
+    "<svg/>",
+  );
+
+  const lines = [
+    // Step 0: prompt with valid PNG, missing PNG, and symlink (only valid PNG loads).
+    JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nsmall\n</USER_REQUEST>",
+      media: [
+        {
+          mime_type: "image/png",
+          uri: join(brain, ".user_uploaded/small.png"),
+        },
+        {
+          mime_type: "image/png",
+          uri: join(brain, ".user_uploaded/missing.png"),
+        },
+        { mime_type: "image/png", uri: join(brain, ".user_uploaded/link.png") },
+      ],
+    }),
+    // Step 1: prompt with > 1 MB image (deferred to imageLine on page, loaded via lineEntries).
+    JSON.stringify({
+      step_index: 1,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nbig prompt\n</USER_REQUEST>",
+      media: [
+        { mime_type: "image/png", uri: join(brain, ".user_uploaded/big.png") },
+      ],
+    }),
+    // Step 2: read_file on a PDF (ignored, not an image).
+    JSON.stringify({
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: "Showing binary file of type application/pdf",
+      media: [
+        {
+          mime_type: "application/pdf",
+          uri: `file://${join(brain, ".system_generated/logs/media/step_2_media_0.pdf")}`,
+        },
+      ],
+    }),
+    // Step 4: MCP result with oversized offloaded PNG (omitted from media) + SVG in media.
+    JSON.stringify({
+      step_index: 4,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: [
+        "Attached.",
+        `[Resource offloaded to file://${join(brain, ".system_generated/steps/4/media_0.png")}]`,
+        `[Resource offloaded to file://${join(brain, ".system_generated/steps/4/media_1.svg")}]`,
+      ].join("\n"),
+      media: [
+        {
+          mime_type: "image/svg+xml",
+          uri: `file://${join(brain, ".system_generated/steps/4/media_1.svg")}`,
+        },
+      ],
+    }),
+  ];
+  const transcriptPath = join(
+    brain,
+    ".system_generated",
+    "logs",
+    "transcript_full.jsonl",
+  );
+  await writeFile(transcriptPath, `${lines.join("\n")}\n`);
+
+  const agent: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: sessionId,
+      configDir: dataDir,
+    },
+  };
+  const page = await newestPage(agent, machine);
+  expect(page?.entries).toMatchObject([
+    {
+      kind: "prompt",
+      text: "small",
+      images: [
+        {
+          mime: "image/png",
+          data: `data:image/png;base64,${smallPng.toString("base64")}`,
+        },
+      ],
+    },
+    {
+      kind: "prompt",
+      text: "big prompt",
+      images: [],
+      imageLine: { bytes: bigPng.length, count: 1 },
+    },
+    {
+      kind: "result",
+      id: "2",
+      images: [],
+    },
+    {
+      kind: "result",
+      id: "4",
+      images: [{ mime: "image/svg+xml", bytes: 6, data: null }],
+      imageLine: { bytes: bigPng.length, count: 1 },
+    },
+  ]);
+
+  // Clicking Load calls lineEntries(agent, machine, at) without previous and loads > 1 MB images.
+  const bigPromptAt = page?.entries[1]?.at ?? -1;
+  const loadedPrompt = await lineEntries(agent, machine, bigPromptAt);
+  expect(loadedPrompt).toHaveLength(1);
+  expect(loadedPrompt?.[0]).toMatchObject({
+    kind: "prompt",
+    images: [
+      {
+        mime: "image/png",
+        data: `data:image/png;base64,${bigPng.toString("base64")}`,
+      },
+    ],
+  });
+  expect(loadedPrompt?.[0]).not.toHaveProperty("imageLine");
+
+  const mcpAt = page?.entries[3]?.at ?? -1;
+  const loadedMcp = await lineEntries(agent, machine, mcpAt);
+  expect(loadedMcp?.[0]).toMatchObject({
+    kind: "result",
+    images: [
+      { mime: "image/svg+xml", bytes: 6, data: null },
+      {
+        mime: "image/png",
+        data: `data:image/png;base64,${bigPng.toString("base64")}`,
+      },
+    ],
+  });
+  expect(loadedMcp?.[0]).not.toHaveProperty("imageLine");
+
+  // Live follow() loads small images as new lines arrive.
+  await writeFile(join(brain, ".user_uploaded", "live.png"), smallPng);
+  const liveEntries: Entry[] = [];
+  let resolveLive: () => void = () => {};
+  const gotLive = new Promise<void>((r) => {
+    resolveLive = r;
+  });
+  const follower = follow(agent, machine, page?.end ?? 0, (entries) => {
+    liveEntries.push(...entries);
+    resolveLive();
+  });
+  await appendFile(
+    transcriptPath,
+    `${JSON.stringify({
+      step_index: 5,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nlive\n</USER_REQUEST>",
+      media: [
+        { mime_type: "image/png", uri: join(brain, ".user_uploaded/live.png") },
+      ],
+    })}\n`,
+  );
+  await gotLive;
+  follower.stop();
+  await follower.ended;
+  expect(liveEntries).toMatchObject([
+    {
+      kind: "prompt",
+      text: "live",
+      images: [
+        {
+          mime: "image/png",
+          data: `data:image/png;base64,${smallPng.toString("base64")}`,
+        },
+      ],
+    },
+  ]);
+});
+
+test("antigravity: rewinds fold where step_index goes back, including behind compaction and across follow", async () => {
+  const fixturePath = join(
+    import.meta.dir,
+    "fixtures/antigravity/rewind.jsonl",
+  );
+  const compactionPath = join(
+    import.meta.dir,
+    "fixtures/antigravity/rewind-compaction.jsonl",
+  );
+  const raw = readFileSync(fixturePath, "utf8");
+  const sid = "agy-rewind-fixture";
+  const logDir = join(
+    home,
+    ".gemini/antigravity-cli/brain",
+    sid,
+    ".system_generated/logs",
+  );
+  await mkdir(logDir, { recursive: true });
+  const tPath = join(logDir, "transcript_full.jsonl");
+  await writeFile(tPath, raw);
+
+  const agent: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: sid,
+    },
+  };
+  const page = await newestPage(agent, machine);
+  expect(page).not.toBeNull();
+  const entries = page?.entries ?? [];
+  const rewinds = entries.filter((e) => e.kind === "rewind");
+  expect(rewinds).toHaveLength(1);
+  // Earlier step 2 must be the first dropped entry (after = step2.at - 1).
+  const prompts = entries.filter((e) => e.kind === "prompt");
+  const firstStep2 = prompts.find((p) => p.id === "2");
+  const secondStep2 = prompts.findLast((p) => p.id === "2");
+  expect(firstStep2).toBeDefined();
+  expect(secondStep2).toBeDefined();
+  expect(rewinds[0]).toMatchObject({
+    kind: "rewind",
+    after: (firstStep2?.at ?? 0) - 1,
+    at: secondStep2?.at,
+  });
+  const ranges = rewindRanges(entries);
+  const activePrompts = prompts.filter(
+    (p) => !ranges.some((r) => p.at > r.after && p.at < r.at),
+  );
+  expect(activePrompts.map((p) => p.id)).toEqual(["0", "2"]);
+  expect(activePrompts[1]?.text).toContain("secret word");
+
+  // parseLines follows only the active branch too.
+  const parsedPrompts = parseLines(raw, "antigravity").filter(
+    (i) => i.kind === "prompt",
+  );
+  expect(parsedPrompts.map((p) => p.id)).toEqual(["0", "2"]);
+
+  // Rewind behind a compaction drops the CHECKPOINT divider too.
+  const compSid = "agy-rewind-compaction";
+  const compLogDir = join(
+    home,
+    ".gemini/antigravity-cli/brain",
+    compSid,
+    ".system_generated/logs",
+  );
+  await mkdir(compLogDir, { recursive: true });
+  await writeFile(
+    join(compLogDir, "transcript_full.jsonl"),
+    readFileSync(compactionPath, "utf8"),
+  );
+  const compPage = await newestPage(
+    {
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value: compSid,
+      },
+    },
+    machine,
+  );
+  const compEntries = compPage?.entries ?? [];
+  const compRanges = rewindRanges(compEntries);
+  const activeComp = compEntries.filter(
+    (e) =>
+      e.kind !== "rewind" &&
+      !compRanges.some((r) => e.at > r.after && e.at < r.at),
+  );
+  expect(activeComp.some((e) => e.kind === "divider")).toBe(false);
+  expect(
+    activeComp.filter((e) => e.kind === "prompt").map((e) => e.id),
+  ).toEqual(["0", "2"]);
+
+  // Live follow() when the rewound-to step lies before the follow offset:
+  // also checks rewind to step 0 (after = -1) and repeated rewinds to step 2.
+  const followSid = "agy-rewind-follow";
+  const followDir = join(
+    home,
+    ".gemini/antigravity-cli/brain",
+    followSid,
+    ".system_generated/logs",
+  );
+  await mkdir(followDir, { recursive: true });
+  const followPath = join(followDir, "transcript_full.jsonl");
+  const lineOf = (step_index: number, text: string, reply = false) =>
+    `${JSON.stringify({
+      step_index,
+      source: reply ? "MODEL" : "USER_EXPLICIT",
+      type: reply ? "PLANNER_RESPONSE" : "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-11-26T15:00:00Z",
+      content: reply ? text : `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
+    })}\n`;
+  const initial =
+    lineOf(0, "first") +
+    lineOf(1, "reply 1", true) +
+    lineOf(2, "second") +
+    lineOf(3, "reply 2", true);
+  const step2Offset =
+    Buffer.byteLength(lineOf(0, "first")) +
+    Buffer.byteLength(lineOf(1, "reply 1", true));
+  await writeFile(followPath, initial);
+  const followAgent: Agent = {
+    conversation: {
+      agent: "antigravity",
+      kind: "id",
+      value: followSid,
+    },
+  };
+  const liveGot: Entry[] = [];
+  let wake = () => {};
+  const follower = follow(
+    followAgent,
+    machine,
+    Buffer.byteLength(initial),
+    (batch) => {
+      liveGot.push(...batch);
+      wake();
+    },
+  );
+  await appendFile(
+    followPath,
+    lineOf(2, "second again") + lineOf(3, "ok", true),
+  );
+  while (
+    !liveGot.some((e) => e.kind === "prompt" && e.text === "second again")
+  ) {
+    await new Promise<void>((r) => {
+      wake = r;
+    });
+  }
+  const secondAgainAt = Buffer.byteLength(initial);
+  expect(liveGot.find((e) => e.kind === "rewind")).toMatchObject({
+    kind: "rewind",
+    after: step2Offset - 1,
+    at: secondAgainAt,
+  });
+
+  // Rewind again to step 0 (after = -1) via follow().
+  await appendFile(followPath, lineOf(0, "fresh start"));
+  while (
+    !liveGot.some((e) => e.kind === "prompt" && e.text === "fresh start")
+  ) {
+    await new Promise<void>((r) => {
+      wake = r;
+    });
+  }
+  follower.stop();
+  await follower.ended;
+  const zeroRewind = liveGot.findLast((e) => e.kind === "rewind");
+  expect(zeroRewind).toMatchObject({
+    kind: "rewind",
+    after: -1,
+  });
+
+  // readTasks drops tasks from an abandoned branch after a rewind to step 0
+  // even when the new branch has no update_steps call yet.
+  const taskSid = "agy-rewind-tasks";
+  const taskDir = join(
+    home,
+    ".gemini/antigravity-cli/brain",
+    taskSid,
+    ".system_generated/logs",
+  );
+  await mkdir(taskDir, { recursive: true });
+  const taskTranscript = [
+    JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nstart\n</USER_REQUEST>",
+    }),
+    JSON.stringify({
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "update_steps",
+          args: { steps: [{ title: "Dropped task", status: "in_progress" }] },
+        },
+      ],
+    }),
+    JSON.stringify({
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: "Created At: ...\nOK",
+    }),
+    // Rewind to step 0 with a fresh prompt and no tasks.
+    JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nfresh\n</USER_REQUEST>",
+    }),
+  ].join("\n");
+  await writeFile(
+    join(taskDir, "transcript_full.jsonl"),
+    `${taskTranscript}\n`,
+  );
+  const tasks = await readTasks(
+    {
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value: taskSid,
+      },
+    },
+    machine,
+  );
+  expect(tasks?.list).toEqual([]);
+
+  // A >1 MiB line cut at LINE_BYTES still updates prevStep so the next prompt
+  // on a rewound branch gets its leading rewind entry at n=0 (and prompt at n=1).
+  const bigSid = "agy-rewind-big-line";
+  const bigDir = join(
+    home,
+    ".gemini/antigravity-cli/brain",
+    bigSid,
+    ".system_generated/logs",
+  );
+  await mkdir(bigDir, { recursive: true });
+  const bigL0 = `${JSON.stringify({
+    step_index: 0,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    status: "DONE",
+    content: "<USER_REQUEST>\np0\n</USER_REQUEST>",
+  })}\n`;
+  const bigL2a = `${JSON.stringify({
+    step_index: 2,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    status: "DONE",
+    content: `<USER_REQUEST>\n${"x".repeat(1_100_000)}\n</USER_REQUEST>`,
+  })}\n`;
+  const bigL2b = `${JSON.stringify({
+    step_index: 2,
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    status: "DONE",
+    content: "<USER_REQUEST>\np2-after-rewind\n</USER_REQUEST>",
+  })}\n`;
+  await writeFile(
+    join(bigDir, "transcript_full.jsonl"),
+    bigL0 + bigL2a + bigL2b,
+  );
+  const bigPage = await newestPage(
+    {
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value: bigSid,
+      },
+    },
+    machine,
+  );
+  const afterBigAt = Buffer.byteLength(bigL0) + Buffer.byteLength(bigL2a);
+  const onRewindLine = (bigPage?.entries ?? []).filter(
+    (e) => e.at === afterBigAt,
+  );
+  expect(onRewindLine.map((e) => [e.kind, e.n])).toEqual([
+    ["rewind", 0],
+    ["prompt", 1],
+  ]);
 });

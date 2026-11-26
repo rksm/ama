@@ -10,7 +10,7 @@
 // feeds it from the watch and from `ama agent closed` at each connect.
 // Forget deletes the agent's folder.
 
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Server } from "bun";
 import {
   CONFIG_VARIABLES,
@@ -19,6 +19,7 @@ import {
   runScript,
   shellQuote,
 } from "../conversation/read.ts";
+import { AGENT_FOLDERS } from "../runner/antigravity.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type ClosedAgentJson,
@@ -28,7 +29,6 @@ import {
   parseClosedQuery,
 } from "../view/closed.ts";
 import {
-  conversationReference,
   findMachine,
   iso,
   labelError,
@@ -113,22 +113,6 @@ export class ClosedList {
     if (kept.length === this.entries.length) return;
     this.entries = kept;
     this.save();
-  }
-
-  /** Prompt references use the runner ID. Listing them needs no transcript reads on the machines. */
-  references(targets: Target[]) {
-    this.prune();
-    return this.entries.toSorted(newestFirst).flatMap((entry) => {
-      const target = targets.find((t) => t.id === entry.target);
-      if (!target || !entry.record.conversation) return [];
-      return [
-        conversationReference(
-          target.label,
-          entry.record,
-          entry.summary?.summary.work,
-        ),
-      ];
-    });
   }
 
   /** The entries of the machine's agents. */
@@ -292,8 +276,9 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
 /**
  * The command that resumes a session in each program.
  * lessismore: agy takes no Gemini folder outside of acp, so an Antigravity
- * agent of a profile with --gemini-dir resumes in the default folder, which
- * lacks its conversation. Revisit when a profile sets one.
+ * agent from before its own data folder, of a profile with --gemini-dir,
+ * resumes in the default folder, which lacks its conversation. Revisit when
+ * a profile sets one.
  */
 const RESUME_COMMANDS = new Map<string, (id: string) => string>([
   ["claude", (id) => `claude --resume ${id}`],
@@ -313,6 +298,13 @@ export function resumeCommand(record: RecordView): string | null {
   const resume = session && RESUME_COMMANDS.get(session.agent);
   if (!session || !resume) return null;
   const configDir = runnerConfigDir(record);
+  // A terminal's agy opens only agy's default data folder, not an agent's own.
+  if (
+    session.agent === "antigravity" &&
+    basename(dirname(configDir)) === AGENT_FOLDERS
+  ) {
+    return null;
+  }
   const variable = CONFIG_VARIABLES[session.agent];
   const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${resume(shellQuote(session.value))}`;
   return record.cwd ? `cd ${shellQuote(record.cwd)} && ${command}` : command;

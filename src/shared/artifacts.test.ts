@@ -30,6 +30,6 @@ test("only a whole marker line names an artifact", () => {
 
 test("an artifact's URL names its machine, agent, and ID", () => {
   expect(artifactUrl("agent 1", ref)).toBe(
-    "/api/artifacts/agent%201/quiet-otter-k7m2x/3f2a9c1e5b7d4a60",
+    "/api/artifacts/agent%201/quiet-otter-k7m2x/3f2a9c1e5b7d4a60?v=2",
   );
 });

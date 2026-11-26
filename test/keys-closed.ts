@@ -238,6 +238,25 @@ test("SPC and S-SPC, which no command binds, scroll the page without a click int
   expect(await top()).toBe(0);
 });
 
+test("C-l scrolls the selected entry to the center, then the top", async () => {
+  await js(`document.querySelector('#rows tr[data-key="older-50"]').click()`);
+  /** Where the selected entry is in the window: its center's or its top's distance from the window's. */
+  const offset = (edge: "center" | "top") =>
+    js<number>(`(() => {
+      const row = document.querySelector("#rows tr.selected").getBoundingClientRect();
+      const view = ${SCROLLER}.getBoundingClientRect();
+      return Math.round(${
+        edge === "center"
+          ? "(row.top + row.bottom - view.top - view.bottom) / 2"
+          : "row.top - view.top"
+      });
+    })()`);
+  await press("C-l");
+  expect(await offset("center")).toBe(0);
+  await press("C-l");
+  expect(await offset("top")).toBe(0);
+});
+
 test("n on the last loaded entry loads older entries, and the next n goes on", async () => {
   expect(await rows()).toHaveLength(100);
   await js(`document.querySelector('#rows tr[data-key="older-96"]').click()`);

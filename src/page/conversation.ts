@@ -84,6 +84,7 @@ import {
   type TextEditor,
 } from "./agent-panel.ts";
 import { renderAnsi } from "./ansi.ts";
+import { startAvy } from "./avy-ui.ts";
 import {
   type ArtifactBlock,
   blocks,
@@ -96,6 +97,7 @@ import {
   type ItemBlock,
   keyOf,
   localRewind,
+  pendingRewindPrompt,
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
@@ -129,6 +131,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  fieldText,
   openLinks,
   type Run,
   registerKeys,
@@ -142,6 +145,7 @@ import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
+import { createPoint } from "./point.ts";
 import { quoteText } from "./quote.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
@@ -157,6 +161,7 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedScrollToBottomOnSend,
   savedShowThinking,
   savedShowTools,
   showSavedColumn,
@@ -228,8 +233,8 @@ const MARKUP = `
     <button type="button" data-command="open-link">open a file <kbd data-key="open-link"></kbd></button>
   </nav>
 </main>
-<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there, as its key does. -->
-<button type="button" id="new-below" data-command="last-block" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
+<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as its key does without the cursor in a block's text. -->
+<button type="button" id="new-below" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
 <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
 <div id="dock" class="dock" hidden>
   <!-- On a phone, the model, the context, and the subagents move here, above the prompt box (placeFacts in conversation.ts). -->
@@ -377,17 +382,26 @@ export function openConversation(
    * own rewind once the transcript's entries alone drop the picked prompt.
    */
   function settleLocal(): void {
-    const kept = agentMessage?.agent?.record.runner.rewind;
-    const prompt = [...entries.values()].find(
-      (e) => e.kind === "prompt" && e.id === kept,
-    );
-    if (kept && prompt && !local) {
-      local = {
-        rewind: localRewind([...entries.values()], prompt.at),
-        picked: prompt.at,
-      };
+    const runner = agentMessage?.agent?.record.runner;
+    const kept = runner?.rewind ?? null;
+    // Antigravity reuses step_index on the new branch, so bound by rewindBytes
+    // there (and only without a chain, where page offsets equal file bytes).
+    const keptBytes =
+      agentMessage?.agent?.record.harness === "antigravity" &&
+      stints.length === 0
+        ? (runner?.rewindBytes ?? null)
+        : null;
+    const all = [...entries.values()];
+    if (local && dropped(all, local.picked)) local = null;
+    if (kept && !local) {
+      const prompt = pendingRewindPrompt(all, kept, keptBytes);
+      if (prompt) {
+        local = {
+          rewind: localRewind(all, prompt.at),
+          picked: prompt.at,
+        };
+      }
     }
-    if (local && dropped([...entries.values()], local.picked)) local = null;
   }
   /** The loaded entries, with the page's own rewind. */
   const loaded = () =>
@@ -1114,12 +1128,13 @@ export function openConversation(
    */
   const listsSubagents = () => subagentId !== null || transcript === true;
 
-  /** The tools that start a subagent, by the last part of their names: Claude's and Pi's Agent and Task, Codex's spawn_agent (also as collaboration.spawn_agent), and Grok's spawn_subagent. */
+  /** The tools that start a subagent, by the last part of their names: Claude's and Pi's Agent and Task, Codex's spawn_agent (also as collaboration.spawn_agent), Grok's spawn_subagent, and Antigravity's invoke_subagent. */
   const SPAWN_TOOLS = new Set([
     "Agent",
     "Task",
     "spawn_agent",
     "spawn_subagent",
+    "invoke_subagent",
   ]);
 
   /**
@@ -1572,7 +1587,9 @@ export function openConversation(
       byId("folder-short").textContent =
         `${shown.machine}:${parts.length > 2 ? `…/${parts.at(-1)}` : path}`;
 
-      byId("summary").replaceChildren(...shown.summary);
+      const summary = byId("summary");
+      summary.className = `summary ${shown.status.kind}`;
+      summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
 
       const working = !gone && agentMessage?.agent?.record.status === "working";
@@ -2011,11 +2028,20 @@ export function openConversation(
         renderedSubagents = listed;
         renderSubagents();
       }
+      // While the page follows the bottom, a selection on the newest reply
+      // moves on to each newer reply.
+      const newestReply = () =>
+        [...root.querySelectorAll<HTMLElement>(`${BLOCKS}.reply`)].at(-1)
+          ?.dataset.key;
+      const newest = newestReply();
+      const followReply =
+        pinned && newest !== undefined && selectedItem()?.key === newest;
       renderEntries();
+      if (followReply) select(newestReply());
       // New entries below show the marker while the page does not follow the
       // bottom (see markNewBelow). Older entries and whole lines come above.
       const last = lastAt();
-      if (last > shownLastAt && hint !== "page") markNewBelow();
+      if (last > shownLastAt && hint !== "page") markNewBelow(fromBottom);
       shownLastAt = last;
       if (hint === "older") {
         // Chrome's scroll anchoring does not keep the view still at the very
@@ -2091,7 +2117,9 @@ export function openConversation(
       // large block would be a second one.
       const imageLines = new Set(
         [...entries.values()].flatMap((e) =>
-          e.kind === "prompt" && e.imageLine ? [e.imageLine.at] : [],
+          e.kind === "prompt" && e.imageLine?.at !== undefined
+            ? [e.imageLine.at]
+            : [],
         ),
       );
       const sorted = loaded()
@@ -2350,10 +2378,14 @@ export function openConversation(
                 result.output,
               ),
             );
-          } else if (!result.diff && !result.images.length) {
+          } else if (
+            !result.diff &&
+            !result.images.length &&
+            !result.imageLine
+          ) {
             body.append(el("p", "muted", "No output."));
           }
-          body.append(...images(result.images));
+          body.append(...images(result.images), ...imageLineButton(result));
         }
         body.append(...showAll([call, result]));
       });
@@ -2645,11 +2677,15 @@ export function openConversation(
     }
 
     /**
-     * The button that loads a prompt's images from the line before it, when
-     * that line was too large to come with the page (see ImageLine).
+     * The button that loads a prompt's or tool result's images when they were
+     * too large to come with the page (see ImageLine).
      */
     function imageLineButton(entry: Entry): HTMLElement[] {
-      if (entry.kind !== "prompt" || !entry.imageLine) return [];
+      if (
+        (entry.kind !== "prompt" && entry.kind !== "result") ||
+        !entry.imageLine
+      )
+        return [];
       const { at, bytes, count } = entry.imageLine;
       const what = count === 1 ? "the image" : `the ${count} images`;
       return [lineButton(entry.at, `Load ${what} (${size(bytes)})`, at)];
@@ -2928,6 +2964,10 @@ export function openConversation(
         // Robert wants to see what he sent, and what follows: the view follows
         // the bottom again, and glides there at once instead of jumping, also
         // for a prompt that waits in the queue. Its mark glides into view too.
+        // With conversation.scroll-to-bottom-on-send false, a view that
+        // Robert scrolled up stays where it is. A key move stops the
+        // following also at the bottom, so the view's place counts too.
+        if (!savedScrollToBottomOnSend() && !pinned && !atBottom()) return;
         glide = true;
         followBottom(true);
       },
@@ -3039,7 +3079,6 @@ export function openConversation(
         byId("streamed").replaceChildren();
         return;
       }
-      markNewBelow();
       // As a reply entry, so that the entry takes its place without a jump. It
       // may turn out a progress note.
       const node = el("article", "reply");
@@ -3047,12 +3086,14 @@ export function openConversation(
       top.title =
         "The agent writes this now. Its entry takes its place once the transcript holds it.";
       node.append(top, html("markdown", markdown.reply(text)));
+      const fromBottom = view.scrollHeight - view.scrollTop;
       byId("streamed").replaceChildren(node);
+      markNewBelow(fromBottom);
     }
 
     // ---------------------------------------------------------------------------
     // While the reader is at the bottom, the bottom stays in view. Otherwise new
-    // entries below show a marker above the panel.
+    // entries below show a marker above the panel, until the bottom is in view.
 
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     /**
@@ -3068,14 +3109,18 @@ export function openConversation(
     let glide = false;
     /** The marker of new entries below, which goes once the page follows the bottom again. */
     const newBelow = byId("new-below");
+    newBelow.addEventListener("click", toBottom, { signal });
     const atBottom = () =>
       view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
     view.addEventListener(
       "scroll",
       () => {
+        view.classList.toggle("scrolled", view.scrollTop > 0);
+        const bottom = atBottom();
+        // Also a key move that reaches the bottom shows what came.
+        if (bottom) newBelow.hidden = true;
         if (keyScrolled) keyScrolled = false;
-        else if (atBottom()) pinned = true;
-        if (pinned) newBelow.hidden = true;
+        else if (bottom) pinned = true;
       },
       { passive: true },
     );
@@ -3120,6 +3165,13 @@ export function openConversation(
       if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
     });
 
+    /** Selects the last block and follows new entries again. A cursor in a block's text goes along. */
+    function toBottom(): void {
+      moveSelection("last-row");
+      followBottom(false);
+      point.follow();
+    }
+
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
     function followBottom(smooth: boolean): void {
       pinned = true;
@@ -3130,9 +3182,19 @@ export function openConversation(
       });
     }
 
-    /** Shows the marker when new entries come while the page does not follow the bottom. */
-    function markNewBelow(): void {
-      if (!pinned) newBelow.hidden = false;
+    /**
+     * Shows the marker when new entries made the page grow below the view
+     * while the page does not follow the bottom. `fromBottom` is the view's
+     * distance to the page's end before they rendered. Many new entries add
+     * nothing below: a result in its call's block, a call in a folded run, or
+     * hidden context. The growth counts, not the distance to the bottom: a
+     * new block has only its placeholder's 32 px until it lays out a frame
+     * later (`content-visibility` in conversation.css), which atBottom's
+     * 40 px would take for the bottom.
+     */
+    function markNewBelow(fromBottom: number): void {
+      if (!pinned && view.scrollHeight - view.scrollTop > fromBottom)
+        newBelow.hidden = false;
     }
     // The page grows when entries arrive, render, or open, when images load,
     // and when the panel grows.
@@ -3441,9 +3503,10 @@ export function openConversation(
     // ---------------------------------------------------------------------------
     // Copy as a quote (quote.ts)
     //
-    // w > copies the text that Robert selected inside one block, also in
+    // w > puts the text that Robert selected inside one block, also in
     // another window's conversation, or else this view's selected block, as a
-    // quote with a link to the block. Each view names its agent on its root
+    // quote with a link to the block into this agent's prompt box, and w <
+    // copies that quote. Each view names its agent on its root
     // (renderHeader), and each block what it is (blockWhat), so a selection in
     // another window quotes from there.
 
@@ -3527,6 +3590,14 @@ export function openConversation(
       if (text !== null) await copyLong(text, "quote");
     }
 
+    /** Puts the quote after this agent's draft, and leaves the focus and the selection where they are. */
+    async function quoteIntoPrompt(): Promise<void> {
+      if (readOnly || gone)
+        return echo("This page has no prompt box. w < copies the quote");
+      const text = await quoteFrom();
+      if (text !== null && !signal.aborted) agentPanel.quote(text);
+    }
+
     // ---------------------------------------------------------------------------
     // The block editor
     //
@@ -3537,7 +3608,7 @@ export function openConversation(
     // Where the page cannot edit, the field is read-only, to copy from.
 
     /** The programs whose conversations the server edits, and the fake harness of the checks. */
-    const EDITS = ["claude", "codex", "pi", "fake"];
+    const EDITS = ["claude", "codex", "pi", "antigravity", "fake"];
 
     /**
      * The open block editor: the entry that it edits, its element, its text
@@ -3568,7 +3639,7 @@ export function openConversation(
       if (gone || agentState() === null)
         return "Only a live agent's conversation can change";
       if (!EDITS.includes(program))
-        return "Only Claude, Codex, and Pi conversations can change";
+        return "Only Claude, Codex, Pi, and Antigravity conversations can change";
       if (dropped(loaded(), at)) return "A rewind dropped this entry";
       const earlier = earlierStint(at);
       if (earlier)
@@ -3868,9 +3939,37 @@ export function openConversation(
     function hold(action: () => void): void {
       const top = view.scrollTop;
       action();
+      point.follow();
       pinned = false;
       keyScrolled = view.scrollTop !== top;
     }
+
+    /** The texts that avy labels (avy-ui.ts), in the page's order: the blocks, and the text fields that show, as the prompt box and the block editor. */
+    const avyTexts = () => [
+      point.text(),
+      ...[
+        ...root.querySelectorAll<HTMLTextAreaElement>(
+          "textarea.overtype-input",
+        ),
+      ]
+        .filter((field) => field.checkVisibility())
+        .map(fieldText),
+    ];
+
+    /** The cursor in a block's text, which the editing keys move while no text field has the focus (point.ts). */
+    const point = createPoint({
+      view,
+      container,
+      block: selectedBlock,
+      select: (key) => select(key),
+      moveBlock: (direction) =>
+        moveSelection(direction === "forward" ? "next-row" : "previous-row"),
+      area: readingArea,
+      hold,
+      copy: (text) => void copyLong(text, "text"),
+      echo,
+      signal,
+    });
 
     // ---------------------------------------------------------------------------
     // A reload for new code (reload.ts) keeps the view's part: the block at
@@ -4251,9 +4350,9 @@ export function openConversation(
     // comes into the prompt box.
 
     /** The programs whose rewind the server drives, and the fake harness of the checks. */
-    const REWINDS = ["claude", "codex", "pi", "fake"];
+    const REWINDS = ["claude", "codex", "pi", "antigravity", "fake"];
 
-    /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, and Pi. */
+    /** Whether the page offers Rewind: on a live agent's page, for Claude, Codex, Pi, and Antigravity. */
     function canRewind(): boolean {
       const program = agentMessage?.agent?.record.harness ?? "";
       return !readOnly && agentState() !== null && REWINDS.includes(program);
@@ -4268,7 +4367,7 @@ export function openConversation(
         return echo(
           readOnly || agentState() === null
             ? "Only a live agent rewinds"
-            : "Only Claude, Codex, and Pi agents rewind",
+            : "Only Claude, Codex, Pi, and Antigravity agents rewind",
         );
       const all = loaded();
       const prompt = all.find((e) => e.kind === "prompt" && e.at === at);
@@ -4489,11 +4588,17 @@ export function openConversation(
       "previous-block": () => hold(() => moveSelection("previous-row")),
       "next-prompt": () => hold(() => moveSelection("next-prompt")),
       "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
-      "first-block": () => hold(() => moveSelection("first-row")),
-      "last-block": () => {
-        moveSelection("last-row");
-        followBottom(false);
-      },
+      // With the cursor in a block's text, they go to the start and the end of that text.
+      "first-block": () =>
+        point.shown()
+          ? point.commands["beginning-of-buffer"]?.()
+          : hold(() => moveSelection("first-row")),
+      "text-cursor": point.enter,
+      "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
+      "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
+      "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
+      "last-block": () =>
+        point.shown() ? point.commands["end-of-buffer"]?.() : toBottom(),
       "page-down": () => hold(() => scrollScreen(1)),
       "page-up": () => hold(() => scrollScreen(-1)),
       recenter: () => hold(recenter),
@@ -4524,6 +4629,7 @@ export function openConversation(
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
       "copy-quote": () => void copyQuote(),
+      "quote-into-prompt": () => void quoteIntoPrompt(),
       // A subagent's page copies its agent's ID.
       "copy-agent-id": () => {
         if (closedId !== null)
@@ -4696,6 +4802,7 @@ export function openConversation(
           return true;
         },
         editor: ".block-editor",
+        point,
         // In Clippy's box, cancel (ESC, C-g) minimizes the box once nothing
         // else is left to cancel, such as selected text or a completion
         // list, and the keys go back to the layout's window.

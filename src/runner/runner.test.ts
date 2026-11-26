@@ -129,6 +129,7 @@ type Reply = {
   ok: boolean;
   error?: string;
   record?: AgentRecord;
+  commands?: { name: string; description: string }[];
   prompt?: QueuedPrompt;
   queued?: { id: string; rev: number };
   prompts?: QueuedPrompt[];
@@ -138,14 +139,14 @@ type Reply = {
 
 /**
  * Sends one request to the runner's socket and returns its answer. A request
- * other than get gets a new ID and the time, unless it names them.
+ * other than get or commands gets a new ID and the time, unless it names them.
  */
 function call(
   agent: TestAgent,
   request: { type: string } & Record<string, unknown>,
 ): Promise<Reply> {
   const line =
-    request.type === "get"
+    request.type === "get" || request.type === "commands"
       ? request
       : { id: crypto.randomUUID(), at: Date.now(), ...request };
   return new Promise((resolve, reject) => {
@@ -2028,4 +2029,59 @@ test("set forgets the context when the model changes", async () => {
   expect((await call(agent, { type: "get" })).record?.context).not.toBeNull();
   await call(agent, { type: "set", model: "fake-2" });
   expect((await call(agent, { type: "get" })).record?.context).toBeNull();
+});
+
+test("commands answers the harness's newest session commands from memory, and clears on reload", async () => {
+  const replay = new URL("replay-harness.ts", import.meta.url).pathname;
+  const recording = new URL(
+    "fixtures/antigravity/new-session.jsonl",
+    import.meta.url,
+  ).pathname;
+  const agy = join(root, "agy");
+  await writeFile(
+    agy,
+    // It drops `acp`, the flag that approves every permission, and the agent's data folder.
+    `#!/bin/sh\nshift 4\nexec ${process.execPath} ${replay} "$@"\n`,
+  );
+  await chmod(agy, 0o755);
+  const agent = await newAgent({
+    harness: "antigravity",
+    profile: {
+      name: "antigravity",
+      command: agy,
+      args: [recording, "--gemini-dir", "/g"],
+      env: {},
+    },
+    model: "gemini-3.8-flash",
+    effort: "low",
+    permissionMode: null,
+  });
+  const holder = holderHere();
+  const first = await startRunner(
+    agent.id,
+    agent.session,
+    agent.env,
+    holder.link(),
+  );
+  await until(agent, (r) => r.activity === "idle");
+
+  const got = await call(agent, { type: "commands" });
+  expect(got.ok).toBe(true);
+  expect(got.commands?.map((c) => c.name).slice(0, 3)).toEqual([
+    "goal",
+    "compact",
+    "schedule",
+  ]);
+  // Commands stay in memory, not in the record.
+  expect((await call(agent, { type: "get" })).record).not.toHaveProperty(
+    "commands",
+  );
+
+  // After a reload of the logic, the list starts empty until agy sends another update.
+  const { runner } = await reload(agent, first, holder);
+  runners.push(runner);
+  expect(await call(agent, { type: "commands" })).toEqual({
+    ok: true,
+    commands: [],
+  });
 });

@@ -185,7 +185,7 @@ let closing: AbortController | undefined;
 /**
  * The text that Robert selected on the page when the palette opened, which
  * its field takes away. The close puts it back, so a command such as
- * copy-quote acts on it, as its key does.
+ * quote-into-prompt acts on it, as its key does.
  */
 let pageSelection: Range | undefined;
 

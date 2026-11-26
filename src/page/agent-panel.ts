@@ -61,7 +61,13 @@ import {
   type Snippet,
   snippetNameProblem,
 } from "../view/snippets.ts";
-import { age, conversationReference, findMachine } from "../view/view.ts";
+import { age, findMachine } from "../view/view.ts";
+import { blockLink, markdownLink } from "./agent-links.ts";
+import {
+  type AgentEntry,
+  closedAgentEntries,
+  openAgentEntries,
+} from "./buffer-menu.ts";
 import {
   type Completion,
   type CompletionSettings,
@@ -660,6 +666,12 @@ export interface AgentPanel {
   searchPrompts(): void;
   /** Inserts the names and machine-qualified IDs of the conversations picked in the palette. */
   insertConversation(): void;
+  /**
+   * Puts a quote (quote.ts) after the draft, with a blank line between, and
+   * says so in the echo area. The focus stays where it is, so the page keeps
+   * its selection and the next quote can follow. Sends nothing.
+   */
+  quote(text: string): void;
   /**
    * Steps through the prompts of the agent's conversation that the page
    * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
@@ -2480,24 +2492,19 @@ export function createAgentPanel(options: {
         return echo("The agent takes no prompt now");
       const key = agentKey();
       if (editing.has(key)) return echo(EDITING, true);
-      type Reference = ReturnType<typeof conversationReference>;
-      const entry = (section: string, ref: Reference) => ({
+      // The entries of the buffer menu (buffer-menu.ts), so both lists show
+      // an agent alike.
+      const now = Date.now();
+      const entry = (section: string, { name, entry }: AgentEntry) => ({
+        ...entry,
         section,
-        label: ref.title,
-        detail: ref.id,
+        name,
       });
-      const open = [...store.targets.values()].flatMap(({ info, agents }) =>
-        [...agents.values()].map(({ record, summary }) =>
-          entry(
-            "Open",
-            conversationReference(info.label, record, summary?.summary.work),
-          ),
-        ),
-      );
+      const open = openAgentEntries(now).map((a) => entry("Agents", a));
       selectDraft = false;
       const menu = openActions(
         open,
-        "Insert conversation references",
+        "Insert agent links",
         [
           {
             label: "Insert into prompt",
@@ -2505,26 +2512,38 @@ export function createAgentPanel(options: {
               if (key !== agentKey() || promptForm.hidden || editing.has(key))
                 return;
               promptBox.focus();
-              const refs = chosen.map(
-                (item) => `${item.label} (${item.detail})`,
+              const links = chosen.map((item) =>
+                markdownLink(item.label, blockLink(item.name)),
               );
-              document.execCommand("insertText", false, refs.join(", "));
+              document.execCommand("insertText", false, links.join(", "));
             },
           },
         ],
         { signal: options.signal },
       );
-      void getJson<Reference[]>("/api/closed/references", options.signal).then(
+      closedAgentEntries(now, false).then(
         (closed) =>
           updatePalette(menu, [
             ...open,
-            ...closed.map((r) => entry("Closed", r)),
+            ...closed.map((a) => entry("Closed", a)),
           ]),
         (err) => {
           if (updatePalette(menu))
-            echo(`Could not list closed conversations: ${errorMessage(err)}`);
+            echo(`Could not list the closed agents: ${errorMessage(err)}`);
         },
       );
+    },
+    quote(quoted) {
+      if (!agent) return;
+      const key = agentKey();
+      putText(key, quoted);
+      if (editing.has(key)) echo(EDITING, true);
+      else
+        echo(
+          promptForm.hidden
+            ? "Quoted into the draft"
+            : "Quoted into the prompt",
+        );
     },
     stepSentPrompts(step) {
       const { value, selectionStart, selectionEnd } = promptBox;

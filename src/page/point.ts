@@ -1,0 +1,912 @@
+// The point: a cursor in the text of a conversation's blocks, without a text
+// field (BRIEF.org, "The cursor in a block's text"). The point is the focus
+// of the document's selection, and the mark its anchor, so the browser holds
+// both, and Selection.modify moves them: it knows the lines as they wrap,
+// the words, and what CSS hides. A view keeps only whether its point shows
+// and whether the mark is active, and draws the cursor, since a browser
+// draws none outside a text field.
+
+import { popAvy } from "./avy-ui.ts";
+import {
+  type CursorText,
+  expandRegion,
+  type Region,
+  sentenceEnd,
+  sentenceStart,
+  startIsearch,
+} from "./keyboard.ts";
+import type { Commands, EDITING } from "./keys.ts";
+
+type Direction = "forward" | "backward";
+/** A place in the text: a text node and an offset in it. */
+type Place = [node: Text, offset: number];
+
+/** Emacs's mark-ring-max. */
+const MARK_RING = 16;
+
+/** The room between the point and the edge of the reading area after a move scrolled, in pixels. */
+const MARGIN = 40;
+
+export interface Point {
+  /**
+   * The editing commands that act on the point while no text field has the
+   * focus (KeyPage.point in keyboard.ts). C-n and C-p move by blocks until
+   * the point shows.
+   */
+  commands: Record<string, (arg?: boolean) => unknown>;
+  /** Shows the point in the selected block's text. */
+  enter(): void;
+  /** The text of all blocks, with the point as its cursor, for avy (avy-ui.ts). */
+  text(): CursorText;
+  /** Whether the point shows in this view. */
+  shown(): boolean;
+  /**
+   * A step of cancel: turns the region off, or else hides the point, or
+   * with `all` both at once. Returns whether there was either.
+   */
+  drop(all: boolean): boolean;
+  /**
+   * After a move by blocks or a scroll by screens: a point that shows goes
+   * to the selected block, or stays in it when it is in view.
+   */
+  follow(): void;
+}
+
+export function createPoint(options: {
+  /** The view's root, which scrolls. */
+  view: HTMLElement;
+  /** The element whose children are the blocks. */
+  container: HTMLElement;
+  /** The selected block. */
+  block: () => HTMLElement | null;
+  /** Selects the block with this data-key, without a scroll. */
+  select: (key: string) => void;
+  /** Moves the selection by one block, for C-n and C-p without a point. */
+  moveBlock: (direction: Direction) => void;
+  /** The part of the window that shows the blocks, as getBoundingClientRect measures. */
+  area: () => { top: number; bottom: number };
+  /** Runs a key's move, after which the view stops following its bottom. */
+  hold: (action: () => void) => void;
+  copy: (text: string) => void;
+  echo: (text: string) => void;
+  signal: AbortSignal;
+}): Point {
+  const { view, container, signal } = options;
+  /** Whether the point shows: from SPC or the first editing key until a cancel, or until the selection leaves the blocks. */
+  let on = false;
+  /** Whether the mark is active, so that a move selects from it, also while the selection is still empty. */
+  let marked = false;
+  /**
+   * The marks, newest first, which C-u C-SPC goes back through, as a text
+   * field's mark ring: where C-SPC set the mark, and where a search or an
+   * avy pick started. A mark whose node the page built again drops out.
+   */
+  let marks: Place[] = [];
+
+  // The cursor stands after the blocks' container, in its parent, so it
+  // scrolls with the text and no render of the blocks removes it.
+  const cursor = document.createElement("div");
+  cursor.className = "point";
+  cursor.hidden = true;
+  container.after(cursor);
+
+  /** The block that holds the node: the child of the container. */
+  function blockOf(node: Node | null): HTMLElement | null {
+    let at = node;
+    while (at && at.parentNode !== container) at = at.parentNode;
+    return at instanceof HTMLElement ? at : null;
+  }
+
+  /** The document's selection while its focus is in one of this view's blocks. */
+  function inText(): Selection | null {
+    const selection = document.getSelection();
+    return selection && blockOf(selection.focusNode) ? selection : null;
+  }
+
+  const shown = () => on && inText() !== null;
+
+  function show(to: boolean): void {
+    on = to;
+    if (!to) marked = false;
+    // While the point shows, it skips the blocks' heads and buttons (conversation.css).
+    view.classList.toggle("with-point", to);
+  }
+
+  // ---------------------------------------------------------------------------
+  // The text as the page shows it
+
+  /** Whether the page shows the text node as text of the conversation: not hidden, as in a folded block, and no head or button. */
+  function rendered(node: Node): boolean {
+    const parent = node.parentElement;
+    return (
+      !!parent && parent.checkVisibility() && !parent.closest(".head, button")
+    );
+  }
+
+  /** The texts with words after or before a node, in the order of the page. */
+  function* texts(from: Node, direction: Direction): Generator<Text> {
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    walker.currentNode = from;
+    const step = () =>
+      direction === "forward" ? walker.nextNode() : walker.previousNode();
+    for (let node = step(); node; node = step())
+      if (node.nodeValue?.trim() && rendered(node)) yield node as Text;
+  }
+
+  /** The paragraph of a node: the nearest element around it that is no part of a line, such as a p, an li, or a pre. */
+  function paragraphOf(node: Node): Element | null {
+    let at = node.parentElement;
+    while (at && at !== container && getComputedStyle(at).display === "inline")
+      at = at.parentElement;
+    return at;
+  }
+
+  /** The end of a text's words, or with "backward" their start. */
+  const edgeOf = (text: Text, direction: Direction): Place => [
+    text,
+    direction === "forward"
+      ? text.data.trimEnd().length
+      : text.length - text.data.trimStart().length,
+  ];
+
+  /**
+   * From a node: the last text of its paragraph in a direction, and the
+   * first text of the next paragraph that way.
+   */
+  function reach(
+    node: Node,
+    direction: Direction,
+  ): { last: Text | null; next: Text | null } {
+    const here = paragraphOf(node);
+    let last = node instanceof Text && node.data.trim() ? node : null;
+    for (const text of texts(node, direction)) {
+      if (paragraphOf(text) !== here) return { last, next: text };
+      last = text;
+    }
+    return { last, next: null };
+  }
+
+  /**
+   * Where a move by paragraphs goes: to the end of the paragraph, or its
+   * start, and from there to that of the next one, as in Emacs.
+   */
+  function paragraphEdge(
+    node: Node,
+    offset: number,
+    direction: Direction,
+  ): Place | null {
+    const { last, next } = reach(node, direction);
+    const edge = last && edgeOf(last, direction);
+    const past =
+      direction === "forward"
+        ? offset >= (edge?.[1] ?? 0)
+        : offset <= (edge?.[1] ?? 0);
+    if (edge && !(node === last && past)) return edge;
+    const beyond = next && (reach(next, direction).last ?? next);
+    return beyond && edgeOf(beyond, direction);
+  }
+
+  /**
+   * Texts in the order of the page as one string, as it reads, with a
+   * blank line between paragraphs, so that the moves and units of a text
+   * field (keyboard.ts) find their way in it. White space between
+   * paragraphs drops out. Places map to indexes into it and back.
+   */
+  function readText(texts: Iterable<Text>) {
+    const nodes: { node: Text; start: number }[] = [];
+    let value = "";
+    let last: Element | null = null;
+    for (const node of texts) {
+      const paragraph = paragraphOf(node);
+      if (paragraph !== last && !node.data.trim()) continue;
+      if (value && paragraph !== last) value += "\n\n";
+      last = paragraph;
+      nodes.push({ node, start: value.length });
+      value += node.data.replace(/\s/g, " ");
+    }
+    return {
+      value,
+      /** The index of a place, if it is in these texts. */
+      indexOf: (node: Node, offset: number) => {
+        const found = nodes.find((n) => n.node === node);
+        return found && found.start + offset;
+      },
+      /** The place of an index. An end stays in the text that it ends. */
+      placeOf: (index: number, end: boolean): Place | null => {
+        const found = nodes.findLast(({ start }) =>
+          end ? start < index : start <= index,
+        );
+        if (!found) return null;
+        const offset = Math.min(index - found.start, found.node.length);
+        return [found.node, Math.max(0, offset)];
+      },
+    };
+  }
+
+  /** The rendered texts under a node. */
+  function* textsIn(root: Node): Generator<Text> {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let at = walker.nextNode(); at; at = walker.nextNode())
+      if (rendered(at)) yield at as Text;
+  }
+
+  /** The text of a node's paragraph and of the next paragraph in a direction, for the moves by sentences. */
+  function twoParagraphs(node: Text, direction: Direction) {
+    const next = reach(node, direction).next;
+    const paragraphs = [paragraphOf(node), next && paragraphOf(next)];
+    if (direction === "backward") paragraphs.reverse();
+    return readText(
+      paragraphs.flatMap((paragraph) =>
+        paragraph
+          ? [...textsIn(paragraph)].filter((t) => paragraphOf(t) === paragraph)
+          : [],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // The cursor
+
+  /**
+   * Where the character after a place in the text shows, or else the end of
+   * the one before it. A browser gives an empty range at the start of a
+   * wrapped line the end of the line before, so the character's own box
+   * says the line.
+   */
+  function boxAt(node: Node, offset: number): DOMRect | null {
+    const range = document.createRange();
+    if (node instanceof Text && offset < node.length) {
+      range.setStart(node, offset);
+      range.setEnd(node, offset + 1);
+      const [box] = range.getClientRects();
+      if (box) return box;
+    }
+    if (node instanceof Text && offset > 0) {
+      range.setStart(node, offset - 1);
+      range.setEnd(node, offset);
+      const box = [...range.getClientRects()].at(-1);
+      if (box) return new DOMRect(box.right, box.top, 0, box.height);
+    }
+    range.setStart(node, offset);
+    range.collapse(true);
+    return range.getClientRects()[0] ?? null;
+  }
+
+  /** The box of the selection's focus in this view's text, which is the point while it shows. */
+  function focusBox(): DOMRect | null {
+    const selection = inText();
+    return selection?.focusNode
+      ? boxAt(selection.focusNode, selection.focusOffset)
+      : null;
+  }
+
+  /** Puts the cursor where the point is, or hides it. */
+  function draw(): void {
+    const box = on ? focusBox() : null;
+    cursor.hidden = box === null;
+    if (!box) return;
+    // An element measures from its offset parent only while it shows.
+    const base = (cursor.offsetParent ?? view).getBoundingClientRect();
+    cursor.style.left = `${box.left - base.left}px`;
+    cursor.style.top = `${box.top - base.top}px`;
+    cursor.style.height = `${box.height}px`;
+    cursor.style.setProperty("--char", `${box.width}px`);
+  }
+
+  /** After the selection's focus moved: selects its block, scrolls it into the reading area, and draws the cursor. */
+  function settle(): void {
+    const key = blockOf(inText()?.focusNode ?? null)?.dataset.key;
+    if (key !== undefined) options.select(key);
+    const box = focusBox();
+    const { top, bottom } = options.area();
+    if (box && box.top < top + MARGIN) view.scrollTop += box.top - top - MARGIN;
+    else if (box && box.bottom > bottom - MARGIN)
+      view.scrollTop += box.bottom - bottom + MARGIN;
+    draw();
+  }
+
+  /** The element with a block's text. */
+  const textOf = (block: HTMLElement) =>
+    block.querySelector<HTMLElement>(":scope > .markdown") ?? block;
+
+  /**
+   * Puts the selection's focus into the block: at the start of its text, or
+   * at the first line in view when the text starts above the reading area.
+   * Returns whether the block has text.
+   */
+  function place(block: HTMLElement): boolean {
+    const text = textOf(block);
+    const selection = document.getSelection();
+    const [first] = texts(text, "forward");
+    if (!selection || !first || !text.contains(first)) return false;
+    selection.collapse(...edgeOf(first, "backward"));
+    marked = false;
+    const { top } = options.area();
+    const box = text.getBoundingClientRect();
+    if (box.top >= top || box.bottom <= top) return true;
+    const at = document.caretPositionFromPoint(box.left + 1, top + MARGIN / 2);
+    if (!at || !text.contains(at.offsetNode)) return true;
+    selection.collapse(at.offsetNode, at.offset);
+    // A line that the area's top cuts gives way to the next one.
+    if ((boxAt(at.offsetNode, at.offset)?.top ?? top) < top)
+      selection.modify("move", "forward", "line");
+    return true;
+  }
+
+  /**
+   * The selection with its focus in the selected block, where a key or a
+   * search starts. `fresh` says that it had to go there first: a click into
+   * the block's text put it there before.
+   */
+  function there(): { selection: Selection; fresh: boolean } | null {
+    const block = options.block();
+    const fresh = !block || blockOf(inText()?.focusNode ?? null) !== block;
+    if (!block) options.echo("No block selected");
+    else if (fresh && !place(block)) options.echo("This block has no text");
+    const selection = inText();
+    return selection && blockOf(selection.focusNode) === block
+      ? { selection, fresh }
+      : null;
+  }
+
+  /** Shows the point for an editing key, in the selected block. */
+  function enter(): { selection: Selection; fresh: boolean } | null {
+    const at = there();
+    if (!at) return null;
+    show(true);
+    settle();
+    return at;
+  }
+
+  /** Puts the point at a place, and with an active mark or selected text selects up to it. */
+  function goTo(selection: Selection, [node, offset]: Place): void {
+    if (marked || !selection.isCollapsed) selection.extend(node, offset);
+    else selection.collapse(node, offset);
+  }
+
+  /**
+   * A move of the point. The key that shows the point only puts it into
+   * the selected block. The point stays inside the blocks.
+   */
+  function move(step: (selection: Selection) => void): void {
+    const at = enter();
+    if (!at || at.fresh) return;
+    const { selection } = at;
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+    step(selection);
+    if (!inText() && anchorNode && focusNode)
+      selection.setBaseAndExtent(
+        anchorNode,
+        anchorOffset,
+        focusNode,
+        focusOffset,
+      );
+    settle();
+  }
+
+  const pushMark = (place: Place) =>
+    (marks = [place, ...marks].slice(0, MARK_RING + 1));
+
+  /** C-u C-SPC: the point goes to the newest mark, which goes to the ring's end. */
+  function popMark(): void {
+    marks = marks.filter(([node]) => container.contains(node));
+    const [mark, ...ring] = marks;
+    const selection = document.getSelection();
+    if (!mark || !selection) {
+      options.echo("No mark set");
+      return;
+    }
+    marks = [...ring, mark];
+    const [node, offset] = mark;
+    selection.collapse(node, Math.min(offset, node.length));
+    marked = false;
+    show(true);
+    settle();
+  }
+
+  /** A move that the browser knows (Selection.modify). */
+  const modify = (direction: Direction, by: string) =>
+    move((selection) => {
+      const extend = marked || !selection.isCollapsed;
+      selection.modify(extend ? "extend" : "move", direction, by);
+    });
+
+  /**
+   * A move by a line. Chrome 155 jumps over a code block when it moves up
+   * to it from below: a pre scrolls sideways, and its lines are no lines
+   * for that move. So after the browser's move, the page looks for a line
+   * of text between the old place and the new one, and goes there.
+   */
+  function lineStep(selection: Selection, direction: Direction): void {
+    const from = focusBox();
+    const extend = marked || !selection.isCollapsed;
+    selection.modify(extend ? "extend" : "move", direction, "line");
+    if (!from || !inText()) return;
+    // The scroll brings the room between the two places into view.
+    const before = view.scrollTop;
+    settle();
+    const to = focusBox();
+    if (!to) return;
+    const scrolled = view.scrollTop - before;
+    const up = direction === "backward";
+    const [start, end] = up
+      ? [from.top - scrolled - 2, to.bottom + 2]
+      : [from.bottom - scrolled + 2, to.top - 2];
+    const { top, bottom } = options.area();
+    for (let y = start; up ? y > end : y < end; y += up ? -4 : 4) {
+      if (y < top || y > bottom) continue;
+      const at = document.caretPositionFromPoint(from.left, y);
+      const node = at?.offsetNode;
+      if (!at || !(node instanceof Text) || !blockOf(node) || !rendered(node))
+        continue;
+      const box = boxAt(node, at.offset);
+      const between =
+        box &&
+        (up
+          ? box.bottom <= start + 3 && box.top >= end - 3
+          : box.top >= start - 3 && box.bottom <= end + 3);
+      if (!between) continue;
+      // A hit beside the line gives the line's end, so its middle says the column.
+      const middle = box.top + box.height / 2;
+      const there = document.caretPositionFromPoint(from.left, middle);
+      const exact = there?.offsetNode instanceof Text ? there : at;
+      goTo(selection, [exact.offsetNode as Text, exact.offset]);
+      return;
+    }
+  }
+
+  const line = (direction: Direction) =>
+    shown()
+      ? move((selection) => lineStep(selection, direction))
+      : options.moveBlock(direction);
+
+  // Firefox knows no move by paragraphs, so the page finds them itself.
+  const paragraph = (direction: Direction) =>
+    move((selection) => {
+      const { focusNode, focusOffset } = selection;
+      const to = focusNode && paragraphEdge(focusNode, focusOffset, direction);
+      if (to) goTo(selection, to);
+    });
+
+  // As in a text field, the moves go on into the next or the previous
+  // paragraph, also of another block.
+  const sentence = (direction: Direction) =>
+    move((selection) => {
+      const { focusNode, focusOffset } = selection;
+      if (!(focusNode instanceof Text)) return;
+      const text = twoParagraphs(focusNode, direction);
+      const index = text.indexOf(focusNode, focusOffset);
+      if (index === undefined) return;
+      const forward = direction === "forward";
+      const to = forward
+        ? sentenceEnd(text.value, index)
+        : sentenceStart(text.value, index);
+      const there = text.placeOf(to, forward);
+      if (there) goTo(selection, there);
+    });
+
+  /**
+   * The last expand of the selection: the block's text then, the region it
+   * selected, and the selections before, newest last. It counts only while
+   * the block shows that text and that selection, so a move starts afresh.
+   */
+  let expanded: { value: string; region: Region; history: Region[] } | null =
+    null;
+
+  /** The selected block's text, and the selection as a region of it. */
+  function selectedRegion() {
+    const selection = enter()?.selection;
+    const block = blockOf(selection?.focusNode ?? null);
+    if (!selection || !block) return null;
+    const text = readText(textsIn(textOf(block)));
+    const range = selection.getRangeAt(0);
+    const start = text.indexOf(range.startContainer, range.startOffset);
+    const end = text.indexOf(range.endContainer, range.endOffset);
+    if (start === undefined || end === undefined) return null;
+    const last =
+      expanded?.value === text.value &&
+      expanded.region[0] === start &&
+      expanded.region[1] === end
+        ? expanded
+        : null;
+    return { selection, text, region: [start, end] as Region, last };
+  }
+
+  /** Selects a region with the point at its start and the mark at its end, as expand-region leaves it. */
+  function selectRegion(
+    selection: Selection,
+    text: ReturnType<typeof readText>,
+    [start, end]: Region,
+  ): void {
+    const from = text.placeOf(start, false);
+    const to = text.placeOf(end, true);
+    if (!from || !to) return;
+    selection.setBaseAndExtent(...to, ...from);
+    marked = start !== end;
+    settle();
+  }
+
+  /** The first and the last text of the selected block. */
+  function blockEnds(): { first: Text; last: Text } | null {
+    const block = options.block();
+    const text = block && textOf(block);
+    let first: Text | undefined;
+    let last: Text | undefined;
+    for (const node of text ? texts(text, "forward") : []) {
+      if (!text?.contains(node)) break;
+      first ??= node;
+      last = node;
+    }
+    return first && last ? { first, last } : null;
+  }
+
+  // M-< and M->, which without the point go to the first and the last block.
+  const blockEdge = (direction: Direction) =>
+    move((selection) => {
+      const ends = blockEnds();
+      const text = direction === "backward" ? ends?.first : ends?.last;
+      if (text) goTo(selection, edgeOf(text, direction));
+    });
+
+  /**
+   * A select command, as in a text field: it selects from the point, or
+   * with selected text keeps its start and adds after its end. The mark
+   * goes to the start, so the moves after it go on selecting.
+   */
+  function select(
+    first: (selection: Selection) => void,
+    more: (selection: Selection) => void,
+  ): void {
+    const selection = enter()?.selection;
+    if (!selection) return;
+    if (selection.isCollapsed) first(selection);
+    else {
+      const range = selection.getRangeAt(0);
+      selection.setBaseAndExtent(
+        range.startContainer,
+        range.startOffset,
+        range.endContainer,
+        range.endOffset,
+      );
+      more(selection);
+    }
+    marked = true;
+    settle();
+  }
+
+  /** Selects from the start of the paragraph of `from` to the end of the paragraph of `to`. */
+  function selectParagraphs(selection: Selection, from: Node, to: Node): void {
+    const start = reach(from, "backward").last;
+    const end = reach(to, "forward").last;
+    if (start && end)
+      selection.setBaseAndExtent(
+        ...edgeOf(start, "backward"),
+        ...edgeOf(end, "forward"),
+      );
+  }
+
+  // ---------------------------------------------------------------------------
+  // The search (startIsearch in keyboard.ts)
+
+  /**
+   * The text of all blocks as the page shows it, for a search or avy: each
+   * white space outside of code is a space, and a space parts the blocks. Its cursor is the
+   * point, or without one the place where the point would show.
+   */
+  function searchText(): CursorText {
+    const here = () => !view.classList.contains("keys-elsewhere");
+    // The selection goes into the selected block only while the keys are
+    // here: a text field that has them keeps its own selection.
+    if (here() && !shown()) there();
+    const nodes: { node: Text; start: number }[] = [];
+    /** Each block's texts, as places in `nodes`. */
+    const blocks: { block: Element; from: number; to: number }[] = [];
+    let value = "";
+    for (const block of container.children) {
+      const from = nodes.length;
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!rendered(node)) continue;
+        nodes.push({ node: node as Text, start: value.length });
+        // Code keeps its line breaks, which part its lines (lineAt).
+        const { data } = node as Text;
+        value += node.parentElement?.closest("pre")
+          ? data
+          : data.replace(/\s/g, " ");
+      }
+      blocks.push({ block, from, to: nodes.length });
+      value += " ";
+    }
+    /** The place of an index. An end stays in the text that it ends. */
+    const placeOf = (index: number, end = false): Place | null => {
+      const found = nodes.findLast(({ start }) =>
+        end ? start < index : start <= index,
+      );
+      const node = (found ?? nodes[0])?.node;
+      const offset = Math.max(0, index - (found?.start ?? 0));
+      return node?.isConnected ? [node, Math.min(offset, node.length)] : null;
+    };
+    const selection = document.getSelection();
+    const region = shown() && (marked || !selection?.isCollapsed);
+    /** The mark when the search started, which the search's matches replace as the selection's anchor. */
+    const mark: [Node, number] | null =
+      region && selection?.anchorNode
+        ? [selection.anchorNode, selection.anchorOffset]
+        : null;
+    return {
+      value,
+      here,
+      focus: () => (document.activeElement as HTMLElement | null)?.blur(),
+      // The texts in the reading area, of the blocks there. Texts in a row
+      // make one part, so a match can pass from one into the next.
+      visible: () => {
+        const { top, bottom } = options.area();
+        const shows = (box: DOMRect) =>
+          box.height > 0 && box.bottom > top && box.top < bottom;
+        const range = document.createRange();
+        const parts: [number, number][] = [];
+        let last = -2;
+        for (const { block, from, to } of blocks) {
+          if (!shows(block.getBoundingClientRect())) continue;
+          for (let i = from; i < to; i++) {
+            const text = nodes[i];
+            if (!text) continue;
+            range.selectNodeContents(text.node);
+            if (!shows(range.getBoundingClientRect())) continue;
+            const part = last === i - 1 ? parts.at(-1) : undefined;
+            if (part) part[1] = text.start + text.node.length;
+            else parts.push([text.start, text.start + text.node.length]);
+            last = i;
+          }
+        }
+        return parts;
+      },
+      boxAt: (index) => {
+        const place = placeOf(index);
+        const box = place && boxAt(...place);
+        const { top, bottom } = options.area();
+        return box && box.top >= top && box.bottom <= bottom ? box : null;
+      },
+      point: () => {
+        const { focusNode, focusOffset } = inText() ?? {};
+        const found = nodes.find(({ node }) => node === focusNode);
+        return found ? found.start + (focusOffset ?? 0) : 0;
+      },
+      select: ([start, end], backward) => {
+        const [from, to] = [placeOf(start), placeOf(end, true)];
+        if (!selection || !from || !to) return;
+        if (backward) selection.setBaseAndExtent(...to, ...from);
+        else selection.setBaseAndExtent(...from, ...to);
+        settle();
+      },
+      moveTo: (index) => {
+        const to = placeOf(index);
+        if (!selection || !to) return;
+        if (mark?.[0].isConnected) selection.setBaseAndExtent(...mark, ...to);
+        else selection.collapse(...to);
+        settle();
+      },
+      collapse: () => {
+        const { focusNode, focusOffset } = inText() ?? {};
+        if (focusNode) selection?.collapse(focusNode, focusOffset);
+      },
+      // A search that found its text leaves the point there.
+      ended: (start) => {
+        const from = placeOf(start);
+        if (from && mark === null) pushMark(from);
+        show(true);
+        marked = mark !== null;
+        settle();
+      },
+      lineAt: (index) => {
+        const node = placeOf(index)?.[0];
+        if (!node) return [index, index];
+        const indexOf = ([text, offset]: Place) =>
+          (nodes.find((n) => n.node === text)?.start ?? 0) + offset;
+        const first = reach(node, "backward").last ?? node;
+        const last = reach(node, "forward").last ?? node;
+        const start = indexOf(edgeOf(first, "backward"));
+        const end = indexOf(edgeOf(last, "forward"));
+        const before = value.lastIndexOf("\n", index - 1) + 1;
+        const after = value.indexOf("\n", index);
+        return [
+          Math.max(start, before),
+          after === -1 ? end : Math.min(end, after),
+        ];
+      },
+      mark: ([start, end]) => {
+        const [from, to] = [placeOf(start), placeOf(end, true)];
+        if (!selection || !from || !to) return;
+        selection.setBaseAndExtent(...from, ...to);
+        show(true);
+        marked = true;
+        settle();
+      },
+    };
+  }
+
+  const search = (backward: boolean) => startIsearch(searchText(), backward);
+
+  const commands = {
+    "forward-char": () => modify("forward", "character"),
+    "backward-char": () => modify("backward", "character"),
+    "forward-word": () => modify("forward", "word"),
+    "backward-word": () => modify("backward", "word"),
+    "beginning-of-line": () => modify("backward", "lineboundary"),
+    "end-of-line": () => modify("forward", "lineboundary"),
+    "next-line": () => line("forward"),
+    "previous-line": () => line("backward"),
+    "beginning-of-buffer": () => blockEdge("backward"),
+    "end-of-buffer": () => blockEdge("forward"),
+    "forward-sentence": () => sentence("forward"),
+    "backward-sentence": () => sentence("backward"),
+    "er/expand-region": () => {
+      const at = selectedRegion();
+      if (!at) return;
+      const [start, end] = at.region;
+      const region = expandRegion(at.text.value, start, end);
+      if (region[0] === start && region[1] === end) return;
+      const history = at.last?.history ?? [];
+      history.push(at.region);
+      expanded = { value: at.text.value, region, history };
+      selectRegion(at.selection, at.text, region);
+    },
+    // Back at an empty region, the history ends, as in Emacs.
+    "er/contract-region": () => {
+      const at = selectedRegion();
+      const region = at?.last?.history.pop();
+      if (!at?.last || !region) return;
+      at.last.region = region;
+      if (region[0] === region[1]) expanded = null;
+      selectRegion(at.selection, at.text, region);
+    },
+    "forward-paragraph": () => paragraph("forward"),
+    "backward-paragraph": () => paragraph("backward"),
+    "isearch-forward": () => search(false),
+    "isearch-backward": () => search(true),
+    "select-word": () => {
+      const word = (selection: Selection) =>
+        selection.modify("extend", "forward", "word");
+      select(word, word);
+    },
+    "select-line": () =>
+      select(
+        (selection) => {
+          selection.modify("move", "backward", "lineboundary");
+          selection.modify("extend", "forward", "lineboundary");
+        },
+        (selection) => {
+          selection.modify("extend", "forward", "line");
+          selection.modify("extend", "forward", "lineboundary");
+        },
+      ),
+    "select-paragraph": () =>
+      select(
+        (selection) => {
+          const { focusNode } = selection;
+          if (focusNode) selectParagraphs(selection, focusNode, focusNode);
+        },
+        (selection) => {
+          const { focusNode, focusOffset } = selection;
+          const to =
+            focusNode && paragraphEdge(focusNode, focusOffset, "forward");
+          if (to) selection.extend(...to);
+        },
+      ),
+    // All text of the selected block.
+    "select-all": () => {
+      const all = (selection: Selection) => {
+        const ends = blockEnds();
+        if (ends)
+          selection.setBaseAndExtent(
+            ...edgeOf(ends.first, "backward"),
+            ...edgeOf(ends.last, "forward"),
+          );
+      };
+      select(all, all);
+    },
+    // The mark is the selection's anchor, so an empty selection has the mark
+    // at the point. Pressed again there, it turns the region off, as in Emacs.
+    // With C-u, it goes back through the mark ring, or first back into the
+    // text field where the last avy pick started (avy-ui.ts).
+    "set-mark-command": (arg?: boolean) => {
+      if (arg) {
+        if (!popAvy()) popMark();
+        return;
+      }
+      const first = !shown();
+      const selection = enter()?.selection;
+      if (!selection?.focusNode) return;
+      if (marked && selection.isCollapsed && !first) {
+        marked = false;
+        return options.echo("Mark deactivated");
+      }
+      selection.collapse(selection.focusNode, selection.focusOffset);
+      marked = true;
+      if (selection.focusNode instanceof Text)
+        pushMark([selection.focusNode, selection.focusOffset]);
+      options.echo("Mark set");
+    },
+    "exchange-point-and-mark": () => {
+      const selection = shown() ? inText() : null;
+      const { anchorNode, anchorOffset, focusNode, focusOffset } =
+        selection ?? {};
+      if (!selection || selection.isCollapsed || !anchorNode || !focusNode)
+        return options.echo("No region to turn around");
+      selection.setBaseAndExtent(
+        focusNode,
+        focusOffset ?? 0,
+        anchorNode,
+        anchorOffset ?? 0,
+      );
+      marked = true;
+      settle();
+    },
+    // Also text that the mouse selected, without a point.
+    "kill-ring-save": () => {
+      const selection = inText();
+      const text = selection ? String(selection) : "";
+      if (!selection?.focusNode || !text)
+        return options.echo("No text selected");
+      options.copy(text);
+      selection.collapse(selection.focusNode, selection.focusOffset);
+      marked = false;
+    },
+  } satisfies Partial<
+    Record<Commands<[typeof EDITING]>, (arg?: boolean) => void>
+  >;
+
+  // Every change of the selection, also by a click: the cursor follows the
+  // point, and a point that left the blocks, as when its block's node went
+  // or the prompt box took the selection, no longer shows.
+  document.addEventListener(
+    "selectionchange",
+    () => {
+      if (on && !inText()) show(false);
+      draw();
+    },
+    { signal },
+  );
+  // A click turns the region off, as in a text field.
+  container.addEventListener("pointerdown", () => (marked = false), { signal });
+  // The text moves under the point when the blocks change or wrap anew.
+  const moved = new ResizeObserver(draw);
+  moved.observe(container);
+  signal.addEventListener("abort", () => moved.disconnect());
+
+  return {
+    commands: Object.fromEntries(
+      Object.entries(commands).map(([name, run]) => [
+        name,
+        (arg?: boolean) => options.hold(() => run(arg)),
+      ]),
+    ),
+    enter: () => options.hold(enter),
+    text: searchText,
+    shown,
+    drop(all) {
+      const selection = shown() ? inText() : null;
+      if (!selection?.focusNode) return false;
+      const region = marked || !selection.isCollapsed;
+      selection.collapse(selection.focusNode, selection.focusOffset);
+      marked = false;
+      if (all || !region) {
+        show(false);
+        selection.removeAllRanges();
+      }
+      draw();
+      return true;
+    },
+    follow() {
+      // A text field that took the keys keeps the selection.
+      if (!on || view.classList.contains("keys-elsewhere")) return;
+      const block = options.block();
+      const box = focusBox();
+      const { top, bottom } = options.area();
+      const inView = box && box.top >= top && box.bottom <= bottom;
+      const here = block === blockOf(inText()?.focusNode ?? null);
+      if (block && !(here && inView) && !place(block)) show(false);
+      draw();
+    },
+  };
+}

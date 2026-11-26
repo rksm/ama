@@ -95,6 +95,153 @@ test("a conversation by its ID comes from the config folder that the record name
   rmSync(folder, { recursive: true });
 });
 
+test("a turn without any reply shows the runner's notes since its prompt", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ama-replies-"));
+  const id = "47474747-4747-4747-8747-474747474747";
+  const logs = join(
+    folder,
+    "antigravity-cli",
+    "brain",
+    id,
+    ".system_generated",
+    "logs",
+  );
+  mkdirSync(logs, { recursive: true });
+  // agy wrote the prompt, and the failed model call only into its reply.
+  const prompt = (step: number, text: string, time: string) =>
+    JSON.stringify({
+      step_index: step,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: time,
+      content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
+    });
+  const reply = JSON.stringify({
+    step_index: 1,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    status: "DONE",
+    created_at: "2026-11-26T11:40:00Z",
+    content: "pong",
+  });
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[prompt(0, "Say pong.", "2026-11-26T11:40:00Z"), reply, prompt(2, "Say pong again.", "2026-11-26T11:43:43Z")].join("\n")}\n`,
+  );
+  const failed = {
+    conversation: {
+      source: "ama:antigravity",
+      agent: "antigravity",
+      kind: "id",
+      value: id,
+      configDir: folder,
+    },
+    notes: [
+      { at: Date.parse("2026-11-26T11:41:00Z"), text: "an older note" },
+      {
+        at: Date.parse("2026-11-26T11:43:44Z"),
+        text: "agy: ⚠ request failed (code 401)",
+      },
+    ],
+  } as AgentRecord;
+  expect(await newestReplies(failed, 1)).toBe(
+    "Note: agy: ⚠ request failed (code 401)",
+  );
+  expect(await newestReplies(failed, 2)).toBe(
+    "pong\n\n---\n\nNote: agy: ⚠ request failed (code 401)",
+  );
+  rmSync(folder, { recursive: true });
+});
+
+test("a turn without any reply shows its newest error line, as after agy's last retry", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ama-replies-"));
+  const id = "48484848-4848-4848-8848-484848484848";
+  const logs = join(folder, "brain", id, ".system_generated", "logs");
+  mkdirSync(logs, { recursive: true });
+  const step = (index: number, fields: object) =>
+    JSON.stringify({
+      step_index: index,
+      status: "DONE",
+      created_at: "2026-11-26T14:20:00Z",
+      ...fields,
+    });
+  const failed = (index: number, attempt: number) =>
+    step(index, {
+      source: "SYSTEM",
+      type: "ERROR_MESSAGE",
+      error: `API error (attempt ${attempt}): request failed: timeout`,
+    });
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[
+      step(0, {
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nWrite the report.\n</USER_REQUEST>",
+      }),
+      failed(1, 1),
+      failed(2, 2),
+    ].join("\n")}\n`,
+  );
+  const record = {
+    conversation: {
+      source: "ama:antigravity",
+      agent: "antigravity",
+      kind: "id",
+      value: id,
+      configDir: folder,
+    },
+    notes: [],
+  } as unknown as AgentRecord;
+  expect(await newestReplies(record, 1)).toBe(
+    "Error: API error (attempt 2): request failed: timeout",
+  );
+  // A progress note before the failure stays, and the error follows it.
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[
+      step(0, {
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        content: "<USER_REQUEST>\nWrite the report.\n</USER_REQUEST>",
+      }),
+      step(1, {
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        content: "Waiting for the run.",
+        tool_calls: [{ name: "run_command", args: {} }],
+      }),
+      failed(3, 1),
+    ].join("\n")}\n`,
+  );
+  expect(await newestReplies(record, 1)).toBe(
+    "Waiting for the run.\n\nError: API error (attempt 1): request failed: timeout",
+  );
+  // agy waits with a final reply and no call; a later error still shows,
+  // and a reply after an error clears it.
+  const reply = (index: number, text: string) =>
+    step(index, { source: "MODEL", type: "PLANNER_RESPONSE", content: text });
+  const prompt = step(0, {
+    source: "USER_EXPLICIT",
+    type: "USER_INPUT",
+    content: "<USER_REQUEST>\nWrite the report.\n</USER_REQUEST>",
+  });
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[prompt, reply(1, "Waiting for the run."), failed(2, 1)].join("\n")}\n`,
+  );
+  expect(await newestReplies(record, 1)).toBe(
+    "Waiting for the run.\n\nError: API error (attempt 1): request failed: timeout",
+  );
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${[prompt, failed(1, 1), reply(2, "The report is done.")].join("\n")}\n`,
+  );
+  expect(await newestReplies(record, 1)).toBe("The report is done.");
+  rmSync(folder, { recursive: true });
+});
+
 test("an agent without a transcript has no replies", async () => {
   const missing = {
     conversation: { ...record.conversation, value: "/nowhere/x.jsonl" },

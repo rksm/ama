@@ -12,10 +12,14 @@
 //   turn and at each switch.
 // - Pi: `model_change` and `thinking_level_change` entries at the session's
 //   start and at each switch. Pi calls the effort its thinking level.
+// - Antigravity: each `PLANNER_RESPONSE` step of `transcript_full.jsonl`
+//   names its `model`, such as `gemini-3.8-flash-high`, which `splitLevel`
+//   splits into the family and the effort.
 //
 // lessismore: the newest such lines win, also on an abandoned Pi branch.
 // Revisit when Pi's /tree shows the wrong model.
 
+import { splitLevel } from "./antigravity.ts";
 import {
   type Agent,
   runScript,
@@ -52,8 +56,8 @@ const FORMATS: Record<
       }
       const params = object(e.params);
       return {
-        model: text(params.model),
-        effort: text(object(params.output_config).effort),
+        model: text(params.model) ?? undefined,
+        effort: text(object(params.output_config).effort) ?? undefined,
       };
     },
   },
@@ -64,8 +68,8 @@ const FORMATS: Record<
       if (payload.type !== "thread_settings_applied") return {};
       const settings = object(payload.thread_settings);
       return {
-        model: text(settings.model),
-        effort: text(settings.reasoning_effort),
+        model: text(settings.model) ?? undefined,
+        effort: text(settings.reasoning_effort) ?? undefined,
       };
     },
   },
@@ -75,12 +79,22 @@ const FORMATS: Record<
       if (e.type === "model_change") {
         const provider = text(e.provider);
         const id = text(e.modelId);
-        return { model: provider && id ? `${provider}/${id}` : null };
+        return provider && id ? { model: `${provider}/${id}` } : {};
       }
       if (e.type === "thinking_level_change") {
-        return { effort: text(e.thinkingLevel) };
+        return { effort: text(e.thinkingLevel) ?? undefined };
       }
       return {};
+    },
+  },
+  antigravity: {
+    lines: ['"type":"PLANNER_RESPONSE"'],
+    read(e) {
+      if (e.type !== "PLANNER_RESPONSE") return {};
+      const model = text(e.model);
+      if (!model) return {};
+      const { base, level } = splitLevel(model);
+      return { model: base, effort: level };
     },
   },
 };
@@ -120,8 +134,8 @@ export function modelSetting(format: string, text: string): ModelSetting {
     }
     const named = read?.(object(parsed)) ?? {};
     setting = {
-      model: named.model ?? setting.model,
-      effort: named.effort ?? setting.effort,
+      model: named.model !== undefined ? named.model : setting.model,
+      effort: named.effort !== undefined ? named.effort : setting.effort,
     };
   }
   return setting;

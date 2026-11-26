@@ -1,0 +1,443 @@
+// Browser check of the cursor in a block's text (BRIEF.org, "The cursor in a
+// block's text"; src/page/point.ts), in headless Chrome. Run it with
+// `just keys`.
+//
+// It starts a session with one fake agent (test/fake-session.ts), whose
+// Claude conversation the check writes: two prompts and two replies, the
+// first reply with a paragraph, a code block, and a list. SPC and the
+// editing keys show the cursor in the selected block, and the keys move it,
+// also into the next block and by sentences and paragraphs, and select text
+// from the mark and by words, lines, and paragraphs, which M-w copies and
+// w < copies as a quote. C-u C-SPC goes back through the marks, and the chords v m and
+// d h expand and contract the selection. C-s and C-r search all blocks and
+// leave the cursor at the match. It stops only its own units.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  js,
+  load,
+  press,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+  untilClipboard,
+} from "./browser.ts";
+import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
+
+const session = fakeSession("point");
+const CLAUDE_DIR = join(session.dir, "claude");
+const conversation = crypto.randomUUID();
+
+setDefaultTimeout(CHECK_MS);
+
+const line = (record: object) =>
+  `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;
+const prompt = (text: string) =>
+  line({ type: "user", message: { role: "user", content: text } });
+const reply = (text: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+    },
+  });
+
+const FIRST =
+  "alpha beta gamma delta\n\n```\nline one\nline two\n```\n\n- item one\n- item two";
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let page = "";
+
+beforeAll(async () => {
+  session.start();
+  const workspace = await session.workspace("point", "point", "/tmp");
+  const agent = await session.agent("reader", workspace, {
+    folder: "/tmp",
+    continue: conversation,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  const transcripts = join(CLAUDE_DIR, "projects", "-tmp");
+  mkdirSync(transcripts, { recursive: true });
+  await Bun.write(
+    join(transcripts, `${conversation}.jsonl`),
+    prompt("First question") +
+      reply(FIRST) +
+      prompt("Second question. Is it clear? Yes.") +
+      reply("The last answer."),
+  );
+  dashboard = await startTestDashboard(session);
+  const base = dashboard.url.href;
+  page = new URL(`/agents/local/${agent}`, base).href;
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    const agents = view.groups.flatMap((g) => g.agents);
+    return agents.some((a) => a.session?.agent === "claude");
+  }, "the agent");
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+/** The block whose text holds `words`, as a JS expression. */
+const blockWith = (words: string) =>
+  `[...document.querySelectorAll("#entries > .entry")].find((b) => b.textContent.includes(${JSON.stringify(words)}))`;
+const keyOf = (words: string) => js<string>(`${blockWith(words)}.dataset.key`);
+
+/**
+ * The point: the text of its node before and after it, with | between,
+ * the selected text, and whether the page draws the cursor.
+ */
+const point = () =>
+  js<{ at: string; region: string; cursor: boolean }>(`(() => {
+    const s = getSelection();
+    const text = s.focusNode?.nodeValue;
+    return {
+      at: text == null ? "" : text.slice(0, s.focusOffset) + "|" + text.slice(s.focusOffset),
+      region: String(s),
+      cursor: !document.querySelector(".point").hidden,
+    };
+  })()`);
+
+/** Opens the conversation with the first reply selected and the keys in the list. */
+async function open() {
+  await load(page);
+  await until(`!!${blockWith("The last answer.")}`);
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC");
+  // A move by keys brings the block into view, and ends the following of
+  // the bottom, which would scroll the block's first lines away again.
+  await press("p p");
+  expect(await selected()).toEqual([await keyOf("alpha beta")]);
+}
+
+test("an editing key shows the cursor in the selected block, and the next ones move it", async () => {
+  await open();
+  expect((await point()).cursor).toBe(false);
+  await press("C-f");
+  expect(await point()).toEqual({
+    at: "|alpha beta gamma delta",
+    region: "",
+    cursor: true,
+  });
+  await press("C-f");
+  expect((await point()).at).toBe("a|lpha beta gamma delta");
+  await press("M-f");
+  expect((await point()).at).toBe("alpha| beta gamma delta");
+  await press("C-e");
+  expect((await point()).at).toBe("alpha beta gamma delta|");
+  await press("M-b");
+  expect((await point()).at).toBe("alpha beta gamma |delta");
+  await press("C-a");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+});
+
+test("C-SPC sets the mark, the moves select from it, M-w copies, and C-g drops the region and then the cursor", async () => {
+  await open();
+  await press("C-SPC");
+  expect(await point()).toEqual({
+    at: "|alpha beta gamma delta",
+    region: "",
+    cursor: true,
+  });
+  await press("M-f M-f");
+  expect(await point()).toEqual({
+    at: "alpha beta| gamma delta",
+    region: "alpha beta",
+    cursor: true,
+  });
+  await press("C-x C-x");
+  expect(await point()).toEqual({
+    at: "|alpha beta gamma delta",
+    region: "alpha beta",
+    cursor: true,
+  });
+  await js(`navigator.clipboard.writeText("")`);
+  await press("M-w");
+  await untilClipboard("alpha beta");
+  expect((await point()).region).toBe("");
+  // After the copy, a move selects nothing.
+  await press("C-f");
+  expect((await point()).region).toBe("");
+  await press("C-SPC C-f");
+  expect((await point()).region).toBe("l");
+  await press("C-g");
+  expect(await point()).toMatchObject({ region: "", cursor: true });
+  await press("C-g");
+  expect((await point()).cursor).toBe(false);
+  expect(await js<number>(`getSelection().rangeCount`)).toBe(0);
+});
+
+test("C-u C-SPC goes back through the marks that C-SPC and a search set", async () => {
+  await open();
+  await press("SPC C-SPC C-e C-SPC C-n C-SPC C-SPC C-a");
+  expect((await point()).at).toBe("|line one\nline two\n");
+  const seen: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    await press("C-u C-SPC");
+    seen.push((await point()).at);
+  }
+  expect(seen).toEqual([
+    "line one|\nline two\n",
+    "alpha beta gamma delta|",
+    "|alpha beta gamma delta",
+    "line one|\nline two\n",
+  ]);
+  expect((await point()).region).toBe("");
+  // A search sets the mark where it started.
+  await press("C-s");
+  await type("item");
+  await press("RET C-u C-SPC");
+  expect((await point()).at).toBe("line one|\nline two\n");
+});
+
+test("C-n and C-p move by blocks until the cursor shows, then by lines and into the next block, and n takes the cursor along", async () => {
+  await open();
+  const [first, second, last] = [
+    await keyOf("alpha beta"),
+    await keyOf("Second question"),
+    await keyOf("The last answer."),
+  ];
+  await press("C-n");
+  expect(await selected()).toEqual([second]);
+  expect((await point()).cursor).toBe(false);
+  await press("C-p");
+  expect(await selected()).toEqual([first]);
+  await press("C-f");
+  const seen: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    await press("C-n");
+    seen.push((await point()).at);
+  }
+  expect(seen).toEqual([
+    "|line one\nline two\n",
+    "line one\n|line two\n",
+    "|item one",
+    "|item two",
+    "|Second question. Is it clear? Yes.",
+  ]);
+  expect(await selected()).toEqual([second]);
+  // Chrome's own move up would jump over the code block. The column is the
+  // list's, so only the text and its line count here.
+  const up: [string, number][] = [];
+  for (let i = 0; i < 5; i++) {
+    await press("C-p");
+    const [before = "", after = ""] = (await point()).at.split("|");
+    up.push([before + after, before.split("\n").length - 1]);
+  }
+  expect(up).toEqual([
+    ["item two", 0],
+    ["item one", 0],
+    ["line one\nline two\n", 1],
+    ["line one\nline two\n", 0],
+    ["alpha beta gamma delta", 0],
+  ]);
+  await press("C-n C-n C-n C-n C-n");
+  expect(await selected()).toEqual([second]);
+  await press("n");
+  expect(await selected()).toEqual([last]);
+  expect(await point()).toMatchObject({
+    at: "|The last answer.",
+    cursor: true,
+  });
+  // The cursor stays inside the blocks.
+  await press("C-e C-f");
+  expect((await point()).at).toBe("The last answer.|");
+});
+
+test("the cursor skips a block's head, and w < copies the region as a quote", async () => {
+  await open();
+  await press("C-f C-b");
+  expect((await point()).at).toBe("First question|");
+  expect(await selected()).toEqual([await keyOf("First question")]);
+  await press("C-f C-SPC C-e");
+  expect((await point()).region).toBe("alpha beta gamma delta");
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w <");
+  await until(`navigator.clipboard.readText().then((t) => t !== "")`);
+  expect(await js<string>("navigator.clipboard.readText()")).toEndWith(
+    ", reply at " +
+      (await js<string>(
+        `${blockWith("alpha beta")}.querySelector("time").textContent`,
+      )) +
+      ":\n\n```quote\nalpha beta gamma delta\n```\n\n",
+  );
+});
+
+test("SPC shows the cursor, the arrows move it, and ESC hides it at once, also with a region", async () => {
+  await open();
+  const first = await keyOf("alpha beta");
+  await press("SPC");
+  expect(await point()).toEqual({
+    at: "|alpha beta gamma delta",
+    region: "",
+    cursor: true,
+  });
+  await press("<right>");
+  expect((await point()).at).toBe("a|lpha beta gamma delta");
+  await press("<left> <down>");
+  expect((await point()).at).toBe("|line one\nline two\n");
+  await press("<up>");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  // M-> and M-< stay in the block, where they go to the last and the first block without the cursor.
+  await press("M->");
+  expect((await point()).at).toBe("item two|");
+  expect(await selected()).toEqual([first]);
+  await press("M-<");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  await press("C-SPC M-f");
+  expect((await point()).region).toBe("alpha");
+  await press("ESC");
+  expect(await point()).toMatchObject({ region: "", cursor: false });
+  expect(await js<number>(`getSelection().rangeCount`)).toBe(0);
+  // The arrows move by blocks again.
+  await press("<down>");
+  expect(await selected()).toEqual([await keyOf("Second question")]);
+  await press("<up>");
+  expect(await selected()).toEqual([first]);
+});
+
+test("M-@, M-l, M-h, and C-x h select a word, a line, a paragraph, and the block, and C-<down> and C-<up> move by paragraphs", async () => {
+  await open();
+  await press("M-@ M-@");
+  expect(await point()).toEqual({
+    at: "alpha beta| gamma delta",
+    region: "alpha beta",
+    cursor: true,
+  });
+  await press("C-g M-l");
+  expect((await point()).region).toBe("alpha beta gamma delta");
+  await press("C-g C-a M-h");
+  expect((await point()).region).toBe("alpha beta gamma delta");
+  await press("M-h");
+  const two = (await point()).region;
+  expect(two).toStartWith("alpha beta gamma delta");
+  expect(two).toEndWith("line one\nline two");
+  await press("C-x h");
+  const all = (await point()).region;
+  expect(all).toStartWith("alpha beta gamma delta");
+  expect(all).toEndWith("item two");
+  await press("ESC SPC");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  const seen: string[] = [];
+  for (const key of ["C-<down>", "C-<down>", "C-<down>", "C-<up>", "C-<up>"]) {
+    await press(key);
+    seen.push((await point()).at);
+  }
+  expect(seen).toEqual([
+    "alpha beta gamma delta|",
+    "line one\nline two|\n",
+    "item one|",
+    "|item one",
+    "|line one\nline two\n",
+  ]);
+});
+
+test("M-e and M-a move by sentences, also into the next and the previous block", async () => {
+  await open();
+  await press("n SPC");
+  expect((await point()).at).toBe("|Second question. Is it clear? Yes.");
+  const seen: string[] = [];
+  for (const key of ["M-e", "M-e", "M-e", "M-e", "M-a", "M-a", "M-a", "M-a"]) {
+    await press(key);
+    seen.push((await point()).at);
+  }
+  expect(seen).toEqual([
+    "Second question.| Is it clear? Yes.",
+    "Second question. Is it clear?| Yes.",
+    "Second question. Is it clear? Yes.|",
+    "The last answer.|",
+    "|The last answer.",
+    "Second question. Is it clear? |Yes.",
+    "Second question. |Is it clear? Yes.",
+    "|Second question. Is it clear? Yes.",
+  ]);
+});
+
+test("while the cursor shows, the chords v m and d h expand and contract the selection, and m alone still runs its command", async () => {
+  await open();
+  await press("SPC C-f");
+  const seen: string[] = [];
+  for (const chord of ["v m", "m v", "v m", "d h", "h d", "d h"]) {
+    await press(chord);
+    seen.push((await point()).region);
+  }
+  expect(seen[0]).toBe("alpha");
+  expect(seen[1]).toBe("alpha beta gamma delta");
+  expect(seen[2]).toStartWith("alpha beta gamma delta");
+  expect(seen[2]).toEndWith("item two");
+  expect(seen.slice(3)).toEqual(["alpha beta gamma delta", "alpha", ""]);
+  // The last contract leaves the cursor where it was before the expands.
+  expect((await point()).at).toBe("a|lpha beta gamma delta");
+  // A lone key of a chord runs its own command after the wait.
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  await press("ESC");
+});
+
+test("C-s and C-r search all blocks, an accepted search leaves the cursor at its match, and a quit goes back", async () => {
+  await open();
+  const [first, last] = [
+    await keyOf("alpha beta"),
+    await keyOf("The last answer."),
+  ];
+  await press("C-s");
+  await type("last");
+  expect(await text("#echo")).toBe("I-search: last");
+  expect(await point()).toEqual({
+    at: "The last| answer.",
+    region: "last",
+    cursor: false,
+  });
+  expect(await selected()).toEqual([last]);
+  await press("RET");
+  expect(await point()).toEqual({
+    at: "The last| answer.",
+    region: "",
+    cursor: true,
+  });
+  // Backward from the cursor, with the match's start as the cursor.
+  await press("C-r");
+  await type("gamma");
+  expect(await point()).toMatchObject({
+    at: "alpha beta |gamma delta",
+    region: "gamma",
+  });
+  expect(await selected()).toEqual([first]);
+  await press("C-g");
+  expect(await point()).toEqual({
+    at: "The last| answer.",
+    region: "",
+    cursor: true,
+  });
+  expect(await selected()).toEqual([last]);
+  // A search that starts without the cursor and quits leaves none.
+  await press("ESC p p C-s");
+  await type("item two");
+  expect((await point()).region).toBe("item two");
+  await press("C-g");
+  expect(await point()).toMatchObject({ region: "", cursor: false });
+  expect(await selected()).toEqual([first]);
+  // The key that ends a search acts at the match.
+  await press("C-s");
+  await type("beta");
+  await press("M-f");
+  expect(await point()).toEqual({
+    at: "alpha beta gamma| delta",
+    region: "",
+    cursor: true,
+  });
+});

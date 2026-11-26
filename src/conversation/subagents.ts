@@ -1,6 +1,6 @@
 // An agent's subagents: Claude's subagents/ files, Codex child threads, Pi
-// child sessions, and Grok child sessions. Each one is one more transcript
-// of the same agent, in the same line format. The server lists them here,
+// child sessions, Grok child sessions, and Antigravity child conversations.
+// Each one is one more transcript of the same agent, in the same line format. The server lists them here,
 // and reads one through read.ts with the agent's `subagent` set to its ID.
 // See BRIEF.org, "Agent conversation page", Subagents.
 //
@@ -315,6 +315,112 @@ done`;
         depth: 1,
         parent: null,
         call: f.lines.get("call") || null,
+      };
+    },
+  },
+
+  antigravity: {
+    // Each invoke_subagent result names the child's conversationId, whose
+    // transcript sits in the same brain/ folder with sender=<parent> on line 1
+    // (docs/antigravity/E5.org). The parent's transcript holds the call's Role,
+    // TypeName, and Prompt, and records child messages, errors, follow-ups,
+    // manage_subagents kills, and server restarts.
+    script(_, each) {
+      return `LC_ALL=C grep -a -F -e '"name":"invoke_subagent"' -e '"name":"send_message"' -e '"name":"manage_subagents"' -e 'Created the following subagent:' -e '[Message] timestamp=' "$p" | sed 's/^/record /'
+for id in $(LC_ALL=C grep -a -F 'Created the following subagent:' "$p" | grep -a -o -E 'conversationId\\\\": *\\\\"[A-Za-z0-9_-]+\\\\"' | sed 's/.*\\\\"\\([A-Za-z0-9_-]*\\)\\\\"/\\1/' | sort -u); do
+${each(`echo "start $(head -n 1 "$f" | head -c 512 | grep -a -m 1 -o '"created_at":"[^"]*"' | cut -d '"' -f 4)"`)}
+done`;
+    },
+    subagent(f, records) {
+      type Step = {
+        step_index?: unknown;
+        source?: unknown;
+        type?: unknown;
+        status?: unknown;
+        content?: unknown;
+        tool_calls?: { name?: unknown; args?: Record<string, unknown> }[];
+      };
+      const steps = records as Step[];
+      const marker = "Created the following subagent:\n";
+      const created = steps.find((s) => {
+        if (s.type !== "GENERIC" || s.status === "ERROR") return false;
+        const body = text(s.content);
+        if (!body) return false;
+        const trimmed = body.replace(/^((Created|Completed) At: .*\n)+/, "");
+        if (!trimmed.startsWith(marker)) return false;
+        const obj = json(
+          trimmed.slice(marker.length).match(/^\{[^}]*\}/)?.[0],
+        ) as { conversationId?: unknown };
+        return obj.conversationId === f.id;
+      });
+      const callIndex =
+        typeof created?.step_index === "number" ? created.step_index : null;
+      let invokeArgs: Record<string, unknown> | undefined;
+      if (callIndex !== null) {
+        for (const s of steps) {
+          if (s.type !== "PLANNER_RESPONSE" || typeof s.step_index !== "number")
+            continue;
+          const c = s.tool_calls?.[callIndex - s.step_index - 1];
+          if (c?.name === "invoke_subagent") {
+            invokeArgs = c.args;
+            break;
+          }
+        }
+      }
+      const role = text(invokeArgs?.Role);
+      const typeName = text(invokeArgs?.TypeName);
+      const prompt = text(invokeArgs?.Prompt);
+      const description =
+        prompt
+          ?.split("\n")
+          .map((line) => line.trim())
+          .find(Boolean)
+          ?.slice(0, 200) ?? (role ? typeName : null);
+      let done: boolean | null = created ? false : null;
+      const after = callIndex ?? -1;
+      for (const s of steps) {
+        if (typeof s.step_index === "number" && s.step_index <= after) continue;
+        if (s.source === "SYSTEM" && s.type === "SYSTEM_MESSAGE") {
+          const body = text(s.content) ?? "";
+          if (
+            body.includes(`sender=${f.id} `) ||
+            body.includes(`with id "${f.id}" encountered an error`) ||
+            body.includes(
+              "All your subagents and background tasks have been stopped due to server restart",
+            )
+          ) {
+            done = true;
+          }
+        } else if (
+          s.type === "PLANNER_RESPONSE" &&
+          Array.isArray(s.tool_calls)
+        ) {
+          for (const c of s.tool_calls) {
+            if (c.name === "send_message" && c.args?.Recipient === f.id) {
+              // A follow-up message may start another turn, as Codex's does.
+              if (done === true) done = null;
+            } else if (c.name === "manage_subagents") {
+              const ids = c.args?.ConversationIds;
+              if (
+                c.args?.Action === "kill_all" ||
+                (c.args?.Action === "kill" &&
+                  Array.isArray(ids) &&
+                  ids.includes(f.id))
+              ) {
+                done = true;
+              }
+            }
+          }
+        }
+      }
+      return {
+        label: role || typeName || "subagent",
+        description,
+        startedAt: time(f.lines.get("start")),
+        done,
+        depth: 1,
+        parent: null,
+        call: callIndex === null ? null : String(callIndex),
       };
     },
   },

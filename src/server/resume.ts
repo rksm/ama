@@ -82,10 +82,6 @@ export async function forkRunner(
   if (!conversation || !agent.cwd) {
     return errorResponse(409, "the agent names no conversation to fork yet");
   }
-  // Its adapter would refuse the fork only in the new agent's start.
-  if (agent.harness === "antigravity") {
-    return errorResponse(409, "an Antigravity agent cannot fork yet");
-  }
   const profileName = agent.runner.profile;
   const profile = currentProfile(agent, store.getConfig().profiles);
   if (!profile) {
@@ -106,9 +102,13 @@ export async function forkRunner(
         folder: agent.cwd,
         workspace: agent.workspaceId,
         ...(name && { name }),
-        // The whole conversation, whose chain the fork keeps, only for a
-        // chain: an ama from before the harness switch takes a text only.
-        fork: own?.earlier ? own : conversation,
+        // The whole conversation, whose chain (and Antigravity's per-agent
+        // data folder) the fork needs; an ama from before the harness switch
+        // takes a text only for plain Claude/Codex/Pi conversations.
+        fork:
+          own && (own.earlier || agent.harness === "antigravity")
+            ? own
+            : conversation,
         ...(model && { model }),
         ...(effort && { effort }),
         ...(profile.permissionMode && {

@@ -4,37 +4,81 @@
 // docs/antigravity/E1.org holds the protocol's facts.
 
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
+import { splitLevel } from "../conversation/antigravity.ts";
+import {
+  antigravityDbPath,
+  antigravityTranscriptBytes,
+  checkAntigravityRewind,
+  copyAntigravityConversation,
+  cutAntigravityDb,
+  parseStepIndex,
+  removeAntigravityConversation,
+  resolveAntigravityDataDir,
+} from "../conversation/antigravity-store.ts";
+import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
   AdapterOptions,
+  HarnessCommand,
   HarnessRequest,
   Prompt,
   Settings,
 } from "./adapter.ts";
+import type { HarnessProcess } from "./held.ts";
+import { type Conversation, isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
-
-/**
- * The mode that asks nothing, which a new agent gets by default. ACP has
- * none, so in it the adapter allows each request itself.
- */
-export const ANTIGRAVITY_ASKS_NOTHING = "skip-permissions";
-
-/** The modes of an Antigravity agent: Antigravity's own, and the one that asks nothing. */
-export const ANTIGRAVITY_MODES = [
-  "default",
-  "accept-edits",
-  "auto",
-  "plan",
-  ANTIGRAVITY_ASKS_NOTHING,
-];
 
 // biome-ignore lint/suspicious/noExplicitAny: a JSON-RPC line, read by the fields that the adapter needs
 type Line = Record<string, any>;
 
 /** A config option of the session, as `session/new` and its updates name it. */
-type ConfigOption = { id: string; currentValue: string };
+type ConfigOption = {
+  id: string;
+  currentValue: string;
+  options?: { value: string }[];
+};
+
+/**
+ * What to set for a model and an effort, from the session's config options:
+ * the option `model`, and the option `thought_level` or null. With a Google
+ * sign-in, agy offers families, such as gemini-3.8-flash, and the efforts as
+ * `thought_level`. Through a model gateway (AGY_LLM_GATEWAY_URL), it offers
+ * IDs that end in their effort, such as gemini-3.8-flash-high, and no
+ * `thought_level` (E2). A caller may name either form. Without the options,
+ * as after an attach, it sends the names as they are.
+ */
+export function pickModel(
+  model: string,
+  effort: string | null,
+  configOptions: ConfigOption[],
+): { model: string; level: string | null } {
+  const values = (id: string) =>
+    configOptions.find((o) => o.id === id)?.options?.map((o) => o.value) ?? [];
+  const models = values("model");
+  if (models.length === 0) return { model, level: effort };
+  const { base, level: named } = splitLevel(model);
+  const level = effort ?? named;
+  if (values("thought_level").length > 0) {
+    if (models.includes(model)) return { model, level: effort };
+    if (models.includes(base)) return { model: base, level };
+    if (level && models.includes(`${base}-${level}`)) {
+      return { model: `${base}-${level}`, level: null };
+    }
+  } else {
+    // Without an effort, the family's only ID will do.
+    const family = models.filter((m) => splitLevel(m).base === base);
+    const id =
+      [level && `${base}-${level}`, model].find(
+        (m) => m && models.includes(m),
+      ) ?? (level === null && family.length === 1 ? family[0] : undefined);
+    if (id) return { model: id, level: null };
+  }
+  throw new Error(
+    `agy offers no model ${model}${effort ? ` with the effort ${effort}` : ""}: it offers ${models.join(", ")}`,
+  );
+}
 
 /** The start of each prompt's ID, so that each logic knows a prompt's answer. */
 const PROMPT = "prompt-";
@@ -46,31 +90,45 @@ export async function startAntigravity(
   if (from && "history" in from) {
     throw new Error("Antigravity takes no history from another harness yet");
   }
-  if (from?.fork) throw new Error("Antigravity cannot fork a conversation");
-  // The folder flags are those of `agy acp`, so the profile's arguments
-  // come after the subcommand.
-  const fixed = [options.command, "acp", ...options.args];
-  const child = options.spawn({
-    argv: fixed,
-    cwd: options.cwd,
-    env: options.env,
-    fixed,
-  });
-  const configDir =
+  const geminiDir =
     geminiDirFlag(options.args) ??
     join(options.env.HOME || homedir(), ".gemini");
+  // Each agent keeps its conversations in a data folder of its own, since
+  // an agy that starts takes over the running conversations of its data
+  // folder as ones that a server restart interrupted (E4). A fork starts in
+  // the new agent's own data folder; a resume stays in the conversation's
+  // recorded folder (or agy's default folder for records from before).
+  const dataDir =
+    from && !from.fork
+      ? ownDataDir(geminiDir, from.conversation.configDir)
+      : `${AGENT_FOLDERS}/${basename(options.dir)}`;
+  // The folder flags are those of `agy acp`, so the profile's arguments
+  // come after the subcommand. agy asks nothing, in every mode, for the
+  // process's life (E2), so an agent has no permission modes.
+  const fixed = [
+    options.command,
+    "acp",
+    "--dangerously-skip-permissions",
+    ...(dataDir ? ["--app-data-dir", dataDir] : []),
+    ...options.args,
+  ];
+  // The record names the agent's data folder, or the Gemini folder for a
+  // conversation in agy's default one (transcriptPaths in read.ts).
+  const configDir = dataDir ? join(geminiDir, dataDir) : geminiDir;
 
   // The IDs of this logic's requests. Antigravity answers whichever logic is
   // attached, so an answer to an earlier logic's request must find none,
   // but each logic knows a prompt's answer by its start.
   const tag = crypto.randomUUID().slice(0, 8);
   let count = 0;
-  const calls = new Map<
-    string,
-    { resolve: (result: Line) => void; reject: (err: Error) => void }
-  >();
-  let exited = false;
-  let sessionId = from?.conversation.value ?? "";
+  let sessionId = from?.fork
+    ? crypto.randomUUID()
+    : (from?.conversation.value ?? "");
+  /** The rewind that no prompt followed yet, kept in the record for pages and resumes. */
+  let rewound: { prompt: string; bytes: number } | null =
+    from?.conversation.rewind ?? null;
+  /** The desired model and effort, restored after a rewind restarts agy. */
+  let wanted: Settings = { model: options.model, effort: options.effort };
   /** While a turn runs: a prompt waits for its answer. */
   let running = attach?.working ?? false;
   /**
@@ -80,41 +138,140 @@ export async function startAntigravity(
    * prompt may still run.
    */
   let latest: string | null = null;
-  /** The permission mode as the record names it. */
-  let mode = options.permissionMode;
   /** The permissions that wait for an answer, by Antigravity's ID, with the IDs of their options. */
   const permissions = new Map<string, string[]>();
+  /** The structured ask_question elicitations that wait for an answer, by Antigravity's ID. */
+  const elicitations = new Map<string, ElicitField[]>();
+  /** The newest command list that the adapter reported, as JSON, to skip identical repeats. */
+  let lastCommands = "";
+  /** The session's config options, as agy's newest answer names them. */
+  let configOptions: ConfigOption[] | undefined;
 
-  function write(line: Line): void {
-    if (exited) throw new Error("agy has ended");
-    child.write(JSON.stringify({ jsonrpc: "2.0", ...line }));
-  }
+  type AgyProcess = {
+    child: HarnessProcess;
+    calls: Map<
+      string,
+      { resolve: (result: Line) => void; reject: (err: Error) => void }
+    >;
+    exited: boolean;
+    ended: Promise<void>;
+    write(line: Line): void;
+    call(method: string, params: Line): Promise<Line>;
+    reply(id: unknown, result: Line): void;
+    stop(): Promise<void>;
+  };
 
-  /** Sends a request and waits for its result. */
-  function call(method: string, params: Line): Promise<Line> {
-    const id = `${tag}-${++count}`;
-    return new Promise((resolve, reject) => {
-      calls.set(id, { resolve, reject });
-      try {
-        write({ id, method, params });
-      } catch (err) {
-        calls.delete(id);
-        reject(err as Error);
+  /**
+   * The active process whose exit closes the agent. A rewind stops the old
+   * process while `owner` is null and starts a new one (docs/antigravity/E10.org).
+   */
+  let owner: AgyProcess | null = null;
+  /** The process whose session updates and requests this adapter currently reads. */
+  let active: AgyProcess | null = null;
+
+  const currentConversation = (): Conversation => ({
+    source: "ama:antigravity",
+    agent: "antigravity",
+    kind: "id",
+    value: sessionId,
+    configDir,
+    ...(rewound && { rewind: rewound }),
+  });
+
+  function spawnProcess(): AgyProcess {
+    const child = options.spawn({
+      argv: fixed,
+      cwd: options.cwd,
+      env: options.env,
+      fixed,
+    });
+    const calls = new Map<
+      string,
+      { resolve: (result: Line) => void; reject: (err: Error) => void }
+    >();
+    const proc: AgyProcess = {
+      child,
+      calls,
+      exited: false,
+      ended: Promise.resolve(),
+      write(line: Line): void {
+        if (proc.exited) throw new Error("agy has ended");
+        child.write(JSON.stringify({ jsonrpc: "2.0", ...line }));
+      },
+      call(method: string, params: Line): Promise<Line> {
+        const id = `${tag}-${++count}`;
+        return new Promise((resolve, reject) => {
+          calls.set(id, { resolve, reject });
+          try {
+            proc.write({ id, method, params });
+          } catch (err) {
+            calls.delete(id);
+            reject(err as Error);
+          }
+        });
+      },
+      reply(id: unknown, result: Line): void {
+        proc.write({ id, result });
+      },
+      async stop(): Promise<void> {
+        if (proc.exited) return;
+        const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+        if (running && proc === owner) await interrupt().catch(() => {});
+        // agy flushes the SQLite WAL at its close, and then ends with its stdin.
+        if (sessionId) {
+          await proc.call("session/close", { sessionId }).catch(() => {});
+        }
+        child.end();
+        await proc.ended;
+        clearTimeout(timer);
+      },
+    };
+    proc.ended = (async () => {
+      for await (const { text } of child.lines) {
+        // A line of another shape, as from a newer agy, must not end the
+        // runner: it takes what it knows and skips the rest.
+        try {
+          const line = JSON.parse(text);
+          if (line && typeof line === "object") onLine(proc, line);
+        } catch (err) {
+          log(
+            `agy: cannot read the line ${text.slice(0, 200)}: ${errorMessage(err)}`,
+          );
+        }
+      }
+      proc.exited = true;
+      for (const waiting of calls.values()) {
+        waiting.reject(new Error("agy has ended"));
+      }
+      calls.clear();
+    })();
+    void (async () => {
+      for await (const line of child.stderr) log(`agy: ${line}`);
+    })();
+    // The exit comes after the last event, and only for the current owner.
+    void proc.ended.then(async () => {
+      if (proc === owner) {
+        onEvent({ type: "exit", ...(await child.exited) });
       }
     });
+    return proc;
   }
-
-  const reply = (id: unknown, result: Line) => write({ id, result });
 
   function endTurn() {
     running = false;
     latest = null;
     for (const id of [...permissions.keys()]) dropPermission(id);
+    for (const id of [...elicitations.keys()]) dropElicitation(id);
     onEvent({ type: "turn-end" });
   }
 
   function dropPermission(id: string) {
     if (!permissions.delete(id)) return;
+    onEvent({ type: "request-gone", harnessId: id });
+  }
+
+  function dropElicitation(id: string) {
+    if (!elicitations.delete(id)) return;
     onEvent({ type: "request-gone", harnessId: id });
   }
 
@@ -137,21 +294,12 @@ export async function startAntigravity(
 
   /**
    * A permission becomes a request whose options are the answers that
-   * Antigravity offers. The question's ID holds the options' IDs, which the
-   * answer names, so that an attach can answer the request of the record.
+   * Antigravity offers, should agy ask despite its flag. The question's ID
+   * holds the options' IDs, which the answer names, so that an attach can
+   * answer the request of the record.
    */
   function onPermission(id: string, params: Line) {
     const offered = (params.options ?? []) as Line[];
-    if (mode === ANTIGRAVITY_ASKS_NOTHING) {
-      const allow =
-        offered.find((o) => o.kind === "allow_once") ??
-        offered.find((o) => String(o.kind).startsWith("allow"));
-      if (allow) {
-        return reply(id, {
-          outcome: { outcome: "selected", optionId: allow.optionId },
-        });
-      }
-    }
     const tool = (params.toolCall ?? {}) as Line;
     const optionIds = offered.map((o) => String(o.optionId));
     permissions.set(id, optionIds);
@@ -176,6 +324,39 @@ export async function startAntigravity(
             other: false,
           },
         ],
+      },
+      endsAt: null,
+      endsWithPrompt: false,
+    };
+    onEvent({ type: "request", request });
+  }
+
+  /**
+   * With clientCapabilities.elicitation.form advertised, agy asks
+   * ask_question through an elicitation/create request (q1, q1_other, ...)
+   * while keeping the turn open (docs/antigravity/E7.org). Each
+   * question's ID holds its field mapping so an attach can answer from the
+   * record. Any unrecognized elicitation shape is declined with a note.
+   */
+  function onElicitation(proc: AgyProcess, id: string, params: Line) {
+    const parsed = parseElicitationQuestions(params);
+    if (!parsed) {
+      proc.reply(id, { action: "decline" });
+      onEvent({
+        type: "note",
+        text: "declined Antigravity's elicitation request: unsupported form schema",
+      });
+      return;
+    }
+    elicitations.set(id, parsed.fields);
+    const request: HarnessRequest = {
+      kind: "choice",
+      harnessId: id,
+      question: {
+        agent: "antigravity",
+        tool: "ask_question",
+        callId: String(params.toolCallId ?? id),
+        questions: parsed.questions,
       },
       endsAt: null,
       endsWithPrompt: false,
@@ -215,25 +396,67 @@ export async function startAntigravity(
           });
         }
         return;
+      // agy writes a failed model call into the reply only, not into the
+      // transcript (E2), so a note keeps it for `ama agent read`.
+      case "agent_message_chunk": {
+        const text = String(update.content?.text ?? "");
+        if (/^\s*⚠ request failed/.test(text)) {
+          onEvent({ type: "note", text: `agy: ${text.trim()}` });
+        }
+        return;
+      }
+      case "available_commands_update": {
+        if (!Array.isArray(update.availableCommands)) return;
+        const seen = new Set<string>();
+        const commands: HarnessCommand[] = [];
+        for (const entry of update.availableCommands) {
+          const item =
+            entry && typeof entry === "object" ? (entry as Line) : null;
+          if (
+            typeof item?.name !== "string" ||
+            !item.name ||
+            seen.has(item.name)
+          ) {
+            continue;
+          }
+          seen.add(item.name);
+          commands.push({
+            name: item.name,
+            description:
+              typeof item.description === "string" ? item.description : "",
+          });
+        }
+        const key = JSON.stringify(commands);
+        if (key === lastCommands) return;
+        lastCommands = key;
+        onEvent({ type: "commands", commands });
+        return;
+      }
       // A config_option_update follows each setting of the adapter's, whose
       // answer names all of them already.
     }
   }
 
-  /** The record's settings from the session's config options. */
-  function settingsOf(configOptions: ConfigOption[] | undefined): Settings {
+  /**
+   * The record's settings from the session's config options: the model as
+   * a family and the effort apart, also for a gateway's ID.
+   */
+  function settingsOf(): Settings {
     const value = (id: string) =>
       configOptions?.find((o) => o.id === id)?.currentValue ?? null;
+    const model = value("model");
+    const split =
+      value("thought_level") === null && model ? splitLevel(model) : null;
     return {
-      model: value("model"),
-      effort: value("thought_level"),
-      // Antigravity's mode is "default" while the adapter asks nothing.
-      permissionMode: mode === ANTIGRAVITY_ASKS_NOTHING ? mode : value("mode"),
+      model: split ? split.base : model,
+      effort: split ? split.level : value("thought_level"),
+      permissionMode: null,
     };
   }
 
-  function onLine(line: Line) {
+  function onLine(proc: AgyProcess, line: Line) {
     if (typeof line.method === "string") {
+      if (proc !== active) return;
       if (line.id === undefined) {
         if (line.method === "session/update")
           onUpdate(line.params?.update ?? {});
@@ -242,8 +465,11 @@ export async function startAntigravity(
       if (line.method === "session/request_permission") {
         return onPermission(String(line.id), line.params ?? {});
       }
+      if (line.method === "elicitation/create") {
+        return onElicitation(proc, String(line.id), line.params ?? {});
+      }
       // The client offers no files and no terminal, so nothing else should come.
-      write({
+      proc.write({
         id: line.id,
         error: { code: -32601, message: `the runner has no ${line.method}` },
       });
@@ -254,10 +480,13 @@ export async function startAntigravity(
       return;
     }
     const id = String(line.id ?? "");
-    if (id.startsWith(PROMPT)) return onPromptAnswer(line);
-    const waiting = calls.get(id);
+    if (id.startsWith(PROMPT)) {
+      if (proc === owner) onPromptAnswer(line);
+      return;
+    }
+    const waiting = proc.calls.get(id);
     if (!waiting) return;
-    calls.delete(id);
+    proc.calls.delete(id);
     if (line.error) {
       const err = new Error(`agy: ${line.error.message}`) as Error & {
         code?: number;
@@ -269,116 +498,93 @@ export async function startAntigravity(
     }
   }
 
-  const ended = (async () => {
-    for await (const { text } of child.lines) {
-      // A line of another shape, as from a newer agy, must not end the
-      // runner: it takes what it knows and skips the rest.
-      try {
-        const line = JSON.parse(text);
-        if (line && typeof line === "object") onLine(line);
-      } catch (err) {
-        log(
-          `agy: cannot read the line ${text.slice(0, 200)}: ${errorMessage(err)}`,
-        );
-      }
-    }
-    exited = true;
-    for (const waiting of calls.values()) {
-      waiting.reject(new Error("agy has ended"));
-    }
-    calls.clear();
-  })();
-  void (async () => {
-    for await (const line of child.stderr) log(`agy: ${line}`);
-  })();
-
-  /** Sets the session's config option to the value, and returns all of them. */
-  const configure = async (configId: string, value: string) =>
-    (
-      await call("session/set_config_option", {
-        sessionId,
-        configId,
-        value,
-      })
-    ).configOptions as ConfigOption[];
-
-  /**
-   * Sets the record's settings. A resume in a new process comes back with
-   * the default model (E1), so each start sets them again. A model of
-   * another family may offer other efforts, so the effort goes after it.
-   */
-  async function apply({ model, effort, permissionMode }: Settings) {
-    if (permissionMode && !ANTIGRAVITY_MODES.includes(permissionMode)) {
-      throw new Error(
-        `Antigravity has no permission mode ${permissionMode}: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
-      );
-    }
-    let configOptions: ConfigOption[] | undefined;
-    if (model) configOptions = await configure("model", model);
-    if (effort) configOptions = await configure("thought_level", effort);
-    if (permissionMode) {
-      configOptions = await configure(
-        "mode",
-        permissionMode === ANTIGRAVITY_ASKS_NOTHING
-          ? "default"
-          : permissionMode,
-      );
-      // Only once agy took it, so that a failed switch allows nothing.
-      mode = permissionMode;
-    }
-    return configOptions;
+  /** Sets the session's config option to the value on `proc`. */
+  async function configure(proc: AgyProcess, configId: string, value: string) {
+    const result = await proc.call("session/set_config_option", {
+      sessionId,
+      configId,
+      value,
+    });
+    configOptions = result.configOptions;
   }
 
-  if (attach) {
-    // A resume would cancel the turn that runs (E1), so the requests come
-    // from the record, and the answer of a prompt that runs ends the turn.
-    // lessismore: a prompt's answer that the earlier logic took but never
-    // handled leaves the agent working. Revisit when an agent stays working
-    // after a reload.
-    for (const r of attach.requests) {
-      const ids = JSON.parse(r.question.questions[0]?.id ?? "[]");
-      permissions.set(r.harnessId, Array.isArray(ids) ? ids.map(String) : []);
+  /**
+   * Sets the record's settings on `proc`. A resume in a new process comes back
+   * with the default model (E1), so each start sets them again. A model of
+   * another family may offer other efforts, so the effort goes after it.
+   */
+  async function apply(proc: AgyProcess, { model, effort }: Settings) {
+    if (model || effort) {
+      const name = model ?? settingsOf().model;
+      if (!name) throw new Error("agy takes an effort here only with a model");
+      const picked = pickModel(name, effort ?? null, configOptions ?? []);
+      await configure(proc, "model", picked.model);
+      if (picked.level) await configure(proc, "thought_level", picked.level);
     }
-    // No state event: agy cannot say how it is, and the record holds it.
-  } else {
-    try {
-      await call("initialize", {
+    if (configOptions) {
+      const current = settingsOf();
+      wanted = { model: current.model, effort: current.effort };
+    }
+  }
+
+  /** Time limit for starting a replacement `agy acp` process during a rewind. */
+  const REWIND_START_MS = 30_000;
+
+  /** Spawns a fresh `agy acp`, initializes ACP, opens or resumes the session, and applies settings. */
+  async function openProcess(
+    mode: "new" | "resume",
+    timeoutMs?: number,
+  ): Promise<AgyProcess> {
+    const proc = spawnProcess();
+    active = proc;
+    const run = async (): Promise<AgyProcess> => {
+      await proc.call("initialize", {
         protocolVersion: 1,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          elicitation: { form: {} },
         },
         clientInfo: { name: "all-my-agents", version: "1" },
       });
       const where = { cwd: options.cwd, mcpServers: [] };
-      const opened = from
-        ? await call("session/resume", { sessionId, ...where })
-        : await call("session/new", {
-            ...where,
-            // Antigravity keeps it with the session, also for a resume (E1).
-            _meta: {
-              antigravity: { systemPrompt: { append: appended(options.dir) } },
-            },
-          });
+      const opened =
+        mode === "resume"
+          ? await proc.call("session/resume", { sessionId, ...where })
+          : await proc.call("session/new", {
+              ...where,
+              // Antigravity keeps it with the session, also for a resume (E1).
+              _meta: {
+                antigravity: {
+                  systemPrompt: { append: appended(options.dir) },
+                },
+              },
+            });
       sessionId = String(opened.sessionId ?? sessionId);
-      onEvent({
-        type: "conversation",
-        conversation: {
-          source: "ama:antigravity",
-          agent: "antigravity",
-          kind: "id",
-          value: sessionId,
-          configDir,
-        },
-      });
-      const configOptions =
-        (await apply(options)) ?? (opened.configOptions as ConfigOption[]);
-      onEvent({ type: "settings", settings: settingsOf(configOptions) });
-      onEvent({ type: "activity", activity: "idle" });
+      configOptions = opened.configOptions;
+      await apply(proc, wanted);
+      return proc;
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (timeoutMs !== undefined) {
+        return await Promise.race([
+          run(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("agy did not answer in time")),
+              timeoutMs,
+            );
+          }),
+        ]);
+      }
+      return await run();
     } catch (err) {
-      child.kill("SIGTERM");
-      await ended;
-      const { code, signal } = await child.exited;
+      const killTimer = setTimeout(() => proc.child.kill("SIGKILL"), 5000);
+      proc.child.kill("SIGTERM");
+      await proc.ended;
+      clearTimeout(killTimer);
+      const { code, signal } = await proc.child.exited;
       // ACP's error for a missing sign-in.
       const signIn =
         (err as { code?: number }).code === -32000
@@ -387,12 +593,58 @@ export async function startAntigravity(
       throw new Error(
         `agy did not start (exit code ${code}, signal ${signal}): ${errorMessage(err)}.${signIn}`,
       );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
-  // The exit comes after the last event.
-  void ended.then(async () =>
-    onEvent({ type: "exit", ...(await child.exited) }),
-  );
+
+  let live: AgyProcess;
+  if (attach) {
+    live = spawnProcess();
+    owner = active = live;
+    // A resume would cancel the turn that runs (E1), so the requests come
+    // from the record, and the answer of a prompt that runs ends the turn.
+    // lessismore: a prompt's answer that the earlier logic took but never
+    // handled leaves the agent working. Revisit when an agent stays working
+    // after a reload.
+    for (const r of attach.requests) {
+      if (r.kind === "permission") {
+        const ids = JSON.parse(r.question.questions[0]?.id ?? "[]");
+        permissions.set(r.harnessId, Array.isArray(ids) ? ids.map(String) : []);
+      } else if (r.kind === "choice") {
+        const fields = restoreElicitFields(r.question.questions);
+        if (fields) elicitations.set(r.harnessId, fields);
+      }
+    }
+    // No state event: agy cannot say how it is, and the record holds it.
+  } else {
+    if (from?.fork) {
+      copyAntigravityConversation({
+        srcConfigDir: from.conversation.configDir || geminiDir,
+        srcId: from.conversation.value,
+        dstDataDir: configDir,
+        dstId: sessionId,
+      });
+    }
+    try {
+      live = await openProcess(from ? "resume" : "new");
+    } catch (err) {
+      if (from?.fork) removeAntigravityConversation(configDir, sessionId);
+      throw err;
+    }
+    owner = live;
+    // A rewind before the next prompt survives close/resume since SQLite is
+    // already cut, until the transcript grows past its recorded byte size.
+    if (rewound && sessionId) {
+      const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
+      if (antigravityTranscriptBytes(dataRoot, sessionId) > rewound.bytes) {
+        rewound = null;
+      }
+    }
+    onEvent({ type: "conversation", conversation: currentConversation() });
+    onEvent({ type: "settings", settings: settingsOf() });
+    onEvent({ type: "activity", activity: "idle" });
+  }
 
   async function prompt({ text, images }: Prompt): Promise<void> {
     const blocks: Line[] = [{ type: "text", text }];
@@ -404,9 +656,13 @@ export async function startAntigravity(
         data: Buffer.from(await file.arrayBuffer()).toString("base64"),
       });
     }
+    if (rewound) {
+      rewound = null;
+      onEvent({ type: "conversation", conversation: currentConversation() });
+    }
     // The answer comes at the turn's end, so the call does not wait for it.
     latest = `${PROMPT}${tag}-${++count}`;
-    write({
+    live.write({
       id: latest,
       method: "session/prompt",
       params: { sessionId, prompt: blocks },
@@ -418,13 +674,82 @@ export async function startAntigravity(
   }
 
   async function interrupt(): Promise<void> {
-    write({ method: "session/cancel", params: { sessionId } });
-    // ACP asks the client to answer each waiting permission so.
+    live.write({ method: "session/cancel", params: { sessionId } });
+    // ACP asks the client to answer each waiting permission and elicitation so.
     for (const id of [...permissions.keys()]) {
-      reply(id, { outcome: { outcome: "cancelled" } });
+      live.reply(id, { outcome: { outcome: "cancelled" } });
       dropPermission(id);
     }
+    for (const id of [...elicitations.keys()]) {
+      live.reply(id, { action: "cancel" });
+      dropElicitation(id);
+    }
   }
+
+  /**
+   * Rewinds the conversation to just before prompt `promptId` (its step index):
+   * stops agy so SQLite flushes its WAL and drops in-memory state, deletes steps
+   * and metadata from `promptId` on in place, and resumes in a new `agy acp`
+   * process (docs/antigravity/E10.org).
+   */
+  async function doRewind(promptId: string, files: boolean): Promise<void> {
+    if (files) {
+      throw new Error("Antigravity cannot restore files on a rewind");
+    }
+    if (!sessionId) {
+      throw new Error("Antigravity has no conversation to rewind yet");
+    }
+    const stepIndex = parseStepIndex(promptId);
+    const dataRoot = resolveAntigravityDataDir(configDir, sessionId);
+    const dbPath = antigravityDbPath(dataRoot, sessionId);
+    checkAntigravityRewind(dbPath, stepIndex);
+
+    const old = live;
+    owner = null;
+    await old.stop();
+    const rewindStartMs =
+      Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS) > 0
+        ? Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS)
+        : REWIND_START_MS;
+    let cut = false;
+    try {
+      cutAntigravityDb(dbPath, stepIndex);
+      cut = true;
+      // Commit the rewind state as soon as SQLite is cut so a failed restart
+      // (or its recovery) never leaves the record out of step with the store.
+      rewound = {
+        prompt: promptId,
+        bytes: antigravityTranscriptBytes(dataRoot, sessionId),
+      };
+      onEvent({ type: "conversation", conversation: currentConversation() });
+      const next = await openProcess("resume", rewindStartMs);
+      live = owner = next;
+      onEvent({ type: "settings", settings: settingsOf() });
+    } catch (err) {
+      const recovered = await openProcess("resume", rewindStartMs).catch(
+        () => null,
+      );
+      if (recovered) {
+        live = owner = recovered;
+        if (cut) {
+          // The cut committed and recovery resumed the rewound session cleanly.
+          log(
+            `agy: rewind restart failed (${errorMessage(err)}), recovered cleanly`,
+          );
+          onEvent({ type: "settings", settings: settingsOf() });
+          return;
+        }
+      } else {
+        onEvent({ type: "exit", code: 1, signal: null });
+      }
+      throw new Error(
+        cut
+          ? `the rewind took, but agy did not start again: ${errorMessage(err)}`
+          : `Antigravity refused the rewind: ${errorMessage(err)}`,
+      );
+    }
+  }
+  let rewinding: Promise<void> = Promise.resolve();
 
   return {
     prompt,
@@ -433,43 +758,51 @@ export async function startAntigravity(
     interrupt,
     answer: async (harnessId, answers) => {
       const optionIds = permissions.get(harnessId);
-      if (!optionIds) return;
-      permissions.delete(harnessId);
-      const pick = answers === "chat" ? undefined : answers[0]?.picks[0];
-      const optionId = pick === undefined ? undefined : optionIds[pick];
-      reply(harnessId, {
-        outcome: optionId
-          ? { outcome: "selected", optionId }
-          : { outcome: "cancelled" },
-      });
+      if (optionIds) {
+        permissions.delete(harnessId);
+        const pick = answers === "chat" ? undefined : answers[0]?.picks[0];
+        const optionId = pick === undefined ? undefined : optionIds[pick];
+        live.reply(harnessId, {
+          outcome: optionId
+            ? { outcome: "selected", optionId }
+            : { outcome: "cancelled" },
+        });
+        return;
+      }
+      const fields = elicitations.get(harnessId);
+      if (fields) {
+        elicitations.delete(harnessId);
+        if (answers === "chat") {
+          live.reply(harnessId, { action: "cancel" });
+          return;
+        }
+        live.reply(harnessId, {
+          action: "accept",
+          content: elicitContent(fields, answers),
+        });
+      }
     },
     set: async (settings) => {
-      // A profile's null leaves agy its own mode at a start, but agy has no
-      // way back to it.
-      if (settings.permissionMode === null) {
+      if (settings.permissionMode) {
         throw new Error(
-          `Antigravity has no mode null: its modes are ${ANTIGRAVITY_MODES.join(", ")}`,
+          "Antigravity has no permission modes: agy runs with --dangerously-skip-permissions",
         );
       }
-      const configOptions = await apply(settings);
-      if (configOptions) {
-        onEvent({ type: "settings", settings: settingsOf(configOptions) });
-      }
+      await apply(live, settings);
+      // After an attach, the logic knows the options only from a setting.
+      if (configOptions) onEvent({ type: "settings", settings: settingsOf() });
     },
-    rewind: async () => {
-      throw new Error("Antigravity cannot rewind yet");
+    rewind: (promptId, files) => {
+      rewinding = doRewind(promptId, files);
+      return rewinding;
     },
     side: async () => {
       throw new Error("Antigravity has no side questions yet");
     },
     stop: async () => {
-      const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-      if (running) await interrupt().catch(() => {});
-      // agy saves the session at its close, and then ends with its stdin.
-      await call("session/close", { sessionId }).catch(() => {});
-      child.end();
-      await ended;
-      clearTimeout(timer);
+      // A stop during a rewind waits for the new process so it stops that too.
+      await rewinding.catch(() => {});
+      await live.stop();
     },
   };
 }
@@ -477,6 +810,148 @@ export async function startAntigravity(
 /** Whether a tool call's status says that it ended. An update may name none. */
 function isDone(status: unknown): boolean {
   return status === "completed" || status === "failed";
+}
+
+/** One ask_question field in agy's ACP elicitation/create schema. */
+type ElicitField = {
+  key: string;
+  other: string | null;
+  values: string[];
+  multi: boolean;
+};
+
+/**
+ * Parses agy's ask_question elicitation/create schema (q1, q1_other, ...) into
+ * dashboard questions and their wire mapping, or null if the schema does not
+ * match. Each Question.id holds its serialized ElicitField for logic reload.
+ */
+function parseElicitationQuestions(
+  params: Line,
+): { questions: Question[]; fields: ElicitField[] } | null {
+  if ((params.mode ?? "form") !== "form") return null;
+  const schema = params.requestedSchema;
+  if (!isObject(schema) || !isObject(schema.properties)) return null;
+  const props = schema.properties;
+  const numbered: [number, string][] = [];
+  for (const key of Object.keys(props)) {
+    const match = /^q(\d+)$/.exec(key);
+    if (match) numbered.push([Number(match[1]), key]);
+  }
+  if (numbered.length === 0) return null;
+  numbered.sort((a, b) => a[0] - b[0]);
+  const allowed = new Set(numbered.flatMap(([, key]) => [key, `${key}_other`]));
+  if (!Object.keys(props).every((key) => allowed.has(key))) return null;
+
+  const questions: Question[] = [];
+  const fields: ElicitField[] = [];
+  for (const [, key] of numbered) {
+    const prop = props[key];
+    if (!isObject(prop)) return null;
+    const multi = prop.type === "array";
+    if (!multi && prop.type !== "string") return null;
+    const choices = schemaChoices(multi ? prop.items : prop);
+    if (!choices) return null;
+    const otherKey = `${key}_other`;
+    const other = Object.hasOwn(props, otherKey) ? otherKey : null;
+    const field: ElicitField = {
+      key,
+      other,
+      values: choices.values,
+      multi,
+    };
+    fields.push(field);
+    questions.push({
+      id: JSON.stringify(field),
+      header: "",
+      question: typeof prop.title === "string" && prop.title ? prop.title : key,
+      options: choices.labels.map((label) => ({
+        label,
+        description: "",
+        preview: "",
+      })),
+      multiSelect: multi,
+      other: other !== null,
+    });
+  }
+  return { questions, fields };
+}
+
+/** Reads {const, title} options from oneOf/anyOf or string enum values. */
+function schemaChoices(
+  node: unknown,
+): { values: string[]; labels: string[] } | null {
+  if (!isObject(node)) return null;
+  if (
+    Array.isArray(node.enum) &&
+    node.enum.every((v) => typeof v === "string")
+  ) {
+    return { values: node.enum, labels: node.enum };
+  }
+  const list = node.oneOf ?? node.anyOf;
+  if (!Array.isArray(list)) return null;
+  const values: string[] = [];
+  const labels: string[] = [];
+  for (const entry of list) {
+    if (!isObject(entry) || typeof entry.const !== "string") return null;
+    values.push(entry.const);
+    labels.push(typeof entry.title === "string" ? entry.title : entry.const);
+  }
+  return values.length > 0 ? { values, labels } : null;
+}
+
+/** Turns the question form's answers into elicitation/create accept content. */
+function elicitContent(
+  fields: ElicitField[],
+  answers: Answer[],
+): Record<string, string | string[]> {
+  const content: Record<string, string | string[]> = {};
+  fields.forEach((f, i) => {
+    const a = answers[i];
+    if (!a) return;
+    if (f.multi) {
+      const picked = a.picks.flatMap((p) => {
+        const v = f.values[p];
+        return v !== undefined ? [v] : [];
+      });
+      if (picked.length > 0) content[f.key] = picked;
+      if (a.text && f.other) content[f.other] = a.text;
+    } else if (a.text && f.other) {
+      content[f.other] = a.text;
+    } else {
+      const v = a.picks[0] === undefined ? undefined : f.values[a.picks[0]];
+      if (v !== undefined) content[f.key] = v;
+    }
+  });
+  return content;
+}
+
+/** Rebuilds elicitation field mappings from a reloaded record's questions. */
+function restoreElicitFields(questions: Question[]): ElicitField[] | null {
+  const fields: ElicitField[] = [];
+  for (const q of questions) {
+    try {
+      const parsed = JSON.parse(q.id);
+      if (
+        !isObject(parsed) ||
+        typeof parsed.key !== "string" ||
+        (parsed.other !== null && typeof parsed.other !== "string") ||
+        !Array.isArray(parsed.values) ||
+        !parsed.values.every((v) => typeof v === "string") ||
+        typeof parsed.multi !== "boolean"
+      ) {
+        return null;
+      }
+      fields.push({
+        key: parsed.key,
+        other: parsed.other,
+        values: parsed.values,
+        multi: parsed.multi,
+      });
+    } catch {
+      return null;
+    }
+  }
+  return fields.length > 0 ? fields : null;
 }
 
 /**
@@ -493,11 +968,33 @@ function appended(dir: string): string {
 }
 
 /**
+ * The folder, inside the Gemini folder, of the agents' own data folders,
+ * one per agent ID. agy takes a data folder only as a path inside the
+ * Gemini folder, and only in `agy acp`, so a terminal's agy cannot open an
+ * agent's conversation (E4).
+ */
+export const AGENT_FOLDERS = "ama";
+
+/**
+ * The data folder, inside the Gemini folder, that a record's folder names,
+ * or null for a record that names the Gemini folder itself, whose
+ * conversation is in agy's default data folder.
+ * lessismore: a record of another Gemini folder than the profile's names no
+ * folder inside it, and the conversation then cannot resume. Revisit when a
+ * profile's --gemini-dir changes.
+ */
+function ownDataDir(geminiDir: string, recorded: string): string | null {
+  const inside = relative(geminiDir, recorded);
+  return inside && !inside.startsWith("..") && !isAbsolute(inside)
+    ? inside
+    : null;
+}
+
+/**
  * The Gemini folder that a profile's arguments name with --gemini-dir, or
- * null for agy's own, ~/.gemini. The transcripts are in its antigravity-cli
- * folder. config.ts checks that it is absolute.
- * lessismore: a profile's --app-data-dir moves them, and the readers then
- * miss them. Revisit when a profile sets it.
+ * null for agy's own, ~/.gemini. config.ts checks that it is absolute.
+ * lessismore: a profile's own --app-data-dir wins over the agent's, and the
+ * readers then miss its transcripts. Revisit when a profile sets one.
  */
 export function geminiDirFlag(args: string[]): string | null {
   for (const [i, arg] of args.entries()) {

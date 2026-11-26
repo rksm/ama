@@ -2682,15 +2682,16 @@ test("after a key move, new entries keep the selected block in view", async () =
   expect(await selectedInView()).toBe(true);
 });
 
-test("C-l scrolls the selected block to the center, the top, and the bottom between the bar and the panel, and after a move to the center again", async () => {
+test("C-l scrolls the selected block to the center, the top, and the bottom between the fade under the bar and the panel, and after a move to the center again", async () => {
   // The long reply before the prompt, and the one that the check above
   // added at the end, give the prompt room to reach each place.
   await selectBlock(3);
-  /** Where the selected block is between the bar and the panel, or else its top edge. */
+  /** Where the selected block is between the fade under the bar and the panel, or else its top edge. */
   const place = () =>
     js<string>(`(() => {
       const { top, bottom } = document.querySelector("#entries > .selected").getBoundingClientRect();
-      const barBottom = document.querySelector("header").getBoundingClientRect().bottom;
+      const fade = parseFloat(getComputedStyle(${SCROLLER}).getPropertyValue("--fade"));
+      const barBottom = document.querySelector("header").getBoundingClientRect().bottom + fade;
       const dockTop = document.getElementById("dock").getBoundingClientRect().top;
       const near = (a, b) => Math.abs(a - b) <= 1;
       if (near((top + bottom) / 2, (barBottom + dockTop) / 2)) return "center";
@@ -3411,6 +3412,174 @@ test("new entries below show a marker while the page does not follow the bottom,
   expect(await atBottom()).toBe(false);
   await motion("");
 }, 45_000);
+
+test("with config.yaml's conversation.scroll-to-bottom-on-send false, a send keeps a view that Robert scrolled up, and one at the bottom follows on", async () => {
+  const top = () => js<number>(`${SCROLLER}.scrollTop`);
+  const atBottom = () =>
+    js<boolean>(
+      `${SCROLLER}.scrollTop + ${SCROLLER}.clientHeight >= ${SCROLLER}.scrollHeight - 40`,
+    );
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const setting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").conversation?.scrollToBottomOnSend`,
+    );
+  /** Sends `prompt` from the prompt box, and waits for the check on Send. */
+  const send = async (prompt: string) => {
+    await press("RET");
+    await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+    await press("C-x h");
+    await press("C-w");
+    await type(prompt);
+    await press("C-c C-c");
+    await waitFor(
+      () =>
+        js<boolean>(
+          `document.querySelector("#dock .send").ariaLabel === "Sent"`,
+        ),
+      "the check on Send",
+    );
+    await nextFrames();
+  };
+  // Without the glide's animation, which headless Chrome draws in few frames.
+  await cdp("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  await Bun.write(
+    file,
+    `${saved}conversation:\n  scroll-to-bottom-on-send: false\n`,
+  );
+  try {
+    await waitFor(async () => (await setting()) === false, "the setting");
+    await js("document.activeElement?.blur()");
+    await press("M->");
+    await waitFor(atBottom, "the bottom");
+    // Robert scrolls up with the wheel, and the send keeps the view.
+    await nextFrames();
+    await wheel(-100_000);
+    await waitFor(async () => (await top()) === 0, "the page at the top");
+    await nextFrames();
+    await send("kept");
+    expect(await top()).toBe(0);
+    // At the bottom, the send follows the bottom on, also after a key move
+    // there, which stops the following.
+    await press("ESC");
+    await press("M->");
+    await waitFor(atBottom, "the bottom again");
+    await press("p");
+    await press("n");
+    await nextFrames();
+    expect(await atBottom()).toBe(true);
+    await send("followed");
+    // The reply comes below, and the page follows it.
+    appendFileSync(transcript, reply("The reply to followed."));
+    await waitFor(
+      async () =>
+        (await text("#entries"))?.includes("The reply to followed.") ?? false,
+      "the reply",
+      5_000,
+    );
+    await nextFrames();
+    expect(await atBottom()).toBe(true);
+    expect(
+      await js<boolean>(`document.getElementById("new-below").hidden`),
+    ).toBe(true);
+  } finally {
+    await Bun.write(file, saved);
+    await cdp("Emulation.setEmulatedMedia", { features: [] });
+  }
+  await waitFor(async () => (await setting()) === true, "the setting back");
+});
+
+test("at the bottom after a key move, an entry that adds nothing below shows no marker, and a key move that reaches the bottom takes the marker away", async () => {
+  const marker = () =>
+    js<boolean>(`!document.getElementById("new-below").hidden`);
+  const gap = () =>
+    js<number>(
+      `${SCROLLER}.scrollHeight - ${SCROLLER}.scrollTop - ${SCROLLER}.clientHeight`,
+    );
+  /** Appends to the transcript, and waits until the page holds one more block, also a hidden one. */
+  const append = async (text: string) => {
+    const before = await count("#entries > [data-key]");
+    appendFileSync(transcript, text);
+    await waitFor(
+      async () => (await count("#entries > [data-key]")) > before,
+      "the new block",
+      5_000,
+    );
+    await nextFrames();
+  };
+  // p and n stop the following, and the view stays at the bottom.
+  await press("M->");
+  await press("p");
+  await press("n");
+  await nextFrames();
+  expect(await gap()).toBeLessThan(1);
+  // Hidden context adds nothing below.
+  await append(user("Another system reminder.", { isMeta: true }));
+  expect(await marker()).toBe(false);
+  // A reply does, also while it counts with its placeholder's height.
+  await append(reply("A reply below the view."));
+  expect(await gap()).toBeGreaterThan(0);
+  expect(await marker()).toBe(true);
+  // n goes down onto it, and the view shows the bottom.
+  await press("n");
+  await waitFor(async () => (await gap()) < 40, "the bottom", 5_000);
+  await nextFrames();
+  expect(await marker()).toBe(false);
+});
+
+test("while the page follows the bottom, a selection on the newest reply moves on to each newer reply, and no other selection moves", async () => {
+  const replies = () => keysOf("#entries > .reply:not([hidden])");
+  const newest = async () => (await replies()).at(-1);
+  /** Appends to the transcript, and waits until the page shows one more reply. */
+  const append = async (text: string) => {
+    const before = (await replies()).length;
+    appendFileSync(transcript, text);
+    await waitFor(
+      async () => (await replies()).length > before,
+      "the new reply",
+      5_000,
+    );
+    await nextFrames();
+  };
+  // M-> selects the last block, here the newest reply, and follows the bottom.
+  await append(reply("The newest reply so far."));
+  await press("M->");
+  expect(await selected()).toEqual([await newest()]);
+  // A call comes before the next reply, and the selection skips it.
+  await append(call("toolu_follow", "Bash") + reply("A newer reply."));
+  expect(await selected()).toEqual([await newest()]);
+  // With an older block selected, the page follows the bottom, and the
+  // selection stays.
+  await press("M-<");
+  const first = await selected();
+  // The scroll of M-< ends first, so the wheel's own scroll reaches the bottom.
+  await nextFrames();
+  await wheel(100_000);
+  await waitFor(
+    () =>
+      js<boolean>(
+        `${SCROLLER}.scrollTop + ${SCROLLER}.clientHeight >= ${SCROLLER}.scrollHeight - 40`,
+      ),
+    "the bottom",
+  );
+  await nextFrames();
+  await append(reply("Followed, not selected."));
+  expect(await selected()).toEqual(first);
+  expect(await js<boolean>(`document.getElementById("new-below").hidden`)).toBe(
+    true,
+  );
+  // Scrolled up, the selection on the newest reply stays.
+  await press("M->");
+  await nextFrames();
+  await wheel(-200);
+  await nextFrames();
+  const last = await newest();
+  await append(reply("Not selected."));
+  expect(await selected()).toEqual([last]);
+});
 
 test("q goes back to the overview", async () => {
   await press("q");

@@ -22,6 +22,8 @@ import {
   parseArgs,
   stripVTControlCharacters,
 } from "node:util";
+import { writeAntigravityEditedCopy } from "../conversation/antigravity-store.ts";
+import { EditRefused } from "../conversation/edited-copy.ts";
 import type { Answer } from "../conversation/question.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
@@ -161,7 +163,9 @@ export const USAGE = `Usage:
   ama agent read ID [--turns N]
       Prints the final replies of the newest turn, or of the newest N turns,
       from the transcript, and the requests that the agent waits on. A turn
-      without a final reply, such as one that runs, shows its progress notes.
+      without a final reply, such as one that runs, shows its progress notes,
+      a turn that ended in an error shows the error last, and a turn without
+      any reply also the runner's notes since its prompt.
   ama agent watch [--once]
       Prints a snapshot of the open agents and the workspaces as a JSON
       line, and then a line for each change, until stdin closes. With
@@ -301,6 +305,52 @@ const AGENT_COMMANDS: Record<string, Command> = {
       await startUnit(session, id, params.cwd, env);
     }
     return printStarted(await firstState(session, id, 0, env));
+  },
+
+  async "edit-copy"(args) {
+    const flags = parse(args, {});
+    noPositionals(flags.positionals);
+    let data: unknown;
+    try {
+      data = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError("edit-copy needs JSON on stdin");
+    }
+    if (
+      !isObject(data) ||
+      typeof data.configDir !== "string" ||
+      typeof data.session !== "string" ||
+      typeof data.at !== "number" ||
+      !Number.isSafeInteger(data.at) ||
+      data.at < 0 ||
+      typeof data.n !== "number" ||
+      !Number.isSafeInteger(data.n) ||
+      data.n < 0 ||
+      typeof data.text !== "string"
+    ) {
+      throw new UsageError(
+        "edit-copy needs configDir, session, at, n, and text",
+      );
+    }
+    try {
+      const session = writeAntigravityEditedCopy({
+        configDir: data.configDir,
+        sessionId: data.session,
+        at: data.at,
+        n: data.n,
+        text: data.text,
+      });
+      console.log(JSON.stringify({ ok: true, session }));
+    } catch (err) {
+      if (err instanceof EditRefused) {
+        console.log(
+          JSON.stringify({ ok: false, refused: true, error: err.message }),
+        );
+        return 0;
+      }
+      throw err;
+    }
+    return 0;
   },
 
   async call(args, env) {
@@ -614,7 +664,9 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const page = await readFile(file).catch(() => {
       throw new Error(`the agent ${id} has no artifact ${artifact}`);
     });
-    process.stdout.write(page);
+    // A process.stdout.write to a pipe can still run when main.ts exits,
+    // which cut a page at 8 kB. Bun.write returns once all of it went out.
+    await Bun.write(Bun.stdout, page);
     return 0;
   },
 
@@ -626,7 +678,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     // The text ends with a newline, so the last item is empty.
     // Codex colors its stderr, and the pages show the log as text.
     const tail = lines.slice(-LOG_LINES - 1).join("\n");
-    process.stdout.write(stripVTControlCharacters(tail));
+    await Bun.write(Bun.stdout, stripVTControlCharacters(tail));
     return 0;
   },
 
@@ -948,9 +1000,11 @@ async function readProfile(
 /**
  * The conversation to continue or to fork, as the CLI knows it: its ID, or a
  * Pi session file's path, or the whole conversation as a record names it,
- * of which it takes the value and the chain. The config folder stays empty
- * until the adapter names the conversation, and the runner's check of who
- * holds a conversation compares the IDs alone then.
+ * of which it takes the value, the chain, any pending rewind, and for
+ * Antigravity the source agent's per-agent data folder (`configDir`). For
+ * other harnesses `configDir` stays empty until the adapter names the
+ * conversation, and the runner's check of who holds a conversation compares
+ * the IDs alone then.
  */
 function conversationOf(harness: Harness, given: unknown): Conversation {
   const value = isObject(given) ? given.value : given;
@@ -962,8 +1016,17 @@ function conversationOf(harness: Harness, given: unknown): Conversation {
     agent: harness,
     kind: value.startsWith("/") ? ("path" as const) : ("id" as const),
     value,
-    configDir: "",
-    ...(isObject(given) && { marker: given.marker, earlier: given.earlier }),
+    configDir:
+      harness === "antigravity" &&
+      isObject(given) &&
+      typeof given.configDir === "string"
+        ? given.configDir
+        : "",
+    ...(isObject(given) && {
+      marker: given.marker,
+      earlier: given.earlier,
+      rewind: given.rewind,
+    }),
   };
   if (!isConversation(conversation)) {
     throw new UsageError("the conversation's marker or earlier stints are bad");

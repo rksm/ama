@@ -121,7 +121,7 @@ test("GET models names a runner's settings from its record", async () => {
   expect(answer.current).toEqual({ model: "opus", effort: "high" });
 });
 
-test("Only Claude, Codex, and Pi have a model switch", async () => {
+test("Only Claude, Codex, Pi, and Antigravity have a model switch", async () => {
   const { get, listed } = setup([{ harness: "omp" }]);
   expect((await get("w1:p1")).status).toBe(409);
   expect((await get("w1:p9")).status).toBe(404);

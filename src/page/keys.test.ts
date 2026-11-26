@@ -245,7 +245,7 @@ describe("configured keys", () => {
     expect(
       keyProblems(withKeys(OVERVIEW, { "next-row": ["n", "<key-chord> j k"] })),
     ).toEqual([
-      '"<key-chord> j k" (next-row) is a chord, which works only in text fields',
+      `"<key-chord> j k" (next-row) is a chord, which works only in text fields and for the cursor in a block's text`,
     ]);
   });
 
@@ -367,7 +367,7 @@ describe("lookup", () => {
       next: [
         { key: "n s", label: "Narrow to the row's workspace" },
         { key: "n w", label: "Widen: all machines and workspaces, no search" },
-        { key: "i", label: "Insert conversation references into the prompt" },
+        { key: "i", label: "Insert links to agents into the prompt" },
         // The text fields' C-x keys are global too, and do nothing here.
         {
           key: "C-f",

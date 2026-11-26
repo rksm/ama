@@ -39,6 +39,7 @@ import type {
   Adapter,
   AdapterEvent,
   AdapterOptions,
+  HarnessCommand,
   Settings,
   StartAdapter,
 } from "./adapter.ts";
@@ -365,6 +366,12 @@ export async function startRunner(
   /** The tool calls that run, oldest first. */
   const calls: ToolCall[] = [];
   /**
+   * The commands that the harness announced in its session (such as agy's
+   * `available_commands_update`). Kept in memory only, so empty after a
+   * reload of the logic until the harness sends the next update.
+   */
+  let commands: HarnessCommand[] = [];
+  /**
    * The reply that the harness writes now, which the request stream sends
    * to the conversation pages. Only here: the transcript records the reply,
    * and a new logic starts without it. `done` once a tool call started
@@ -609,6 +616,9 @@ export async function startRunner(
       case "settings":
         Object.assign(record, event.settings);
         break;
+      case "commands":
+        commands = event.commands;
+        return;
       case "background":
         if (
           JSON.stringify(record.background ?? []) ===
@@ -762,6 +772,7 @@ export async function startRunner(
     } = {},
   ): Promise<void> {
     const own = ++generation;
+    if (!attach) commands = [];
     const as: Setup = next?.setup ?? record;
     const setup =
       attach && held
@@ -1033,6 +1044,8 @@ export async function startRunner(
   // One handler per request. BRIEF.org, "The runner's requests".
   const REQUESTS: Record<string, Handler> = {
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
+    // The commands that the harness announced in its session, kept in memory.
+    commands: { fields: [], run: async () => ok({ commands }) },
     // The connection stays, with a ReplyLine for each change (follow).
     stream: { fields: [], run: async () => ok({ stream: true }) },
     // Changes nothing, so it runs also during a turn, and again on a repeat.
@@ -1534,7 +1547,8 @@ export async function startRunner(
     if (unknown !== undefined) {
       return refuse("unknown_request", `${type} takes no field ${unknown}`);
     }
-    if (type === "get" || type === "stream") return handler.run(request);
+    if (type === "get" || type === "stream" || type === "commands")
+      return handler.run(request);
     if (type === "side" || (type === "harness" && request.preview === true)) {
       return handler
         .run(request)

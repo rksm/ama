@@ -1091,3 +1091,28 @@ test("Rewind and Edit find the newest stint's offset, and name the stint of an e
   };
   expect(await newestOffset(plain, null, 42)).toEqual({ at: 42 });
 });
+
+test("activeEntries loads Antigravity prompt and tool-result images from the brain folder", async () => {
+  const fixtures = join(import.meta.dir, "fixtures", "home");
+  const fakeHome = ["env", `HOME=${fixtures}`];
+  const stints = await activeEntries(
+    {
+      agent: "antigravity",
+      kind: "id",
+      value: "20f424f3-aca5-472f-85ac-7fdaa75405fe",
+    },
+    "gemini-3.8-flash-high",
+    fakeHome,
+  );
+  expect(stints).toHaveLength(1);
+  const entries = stints[0]?.entries ?? [];
+  const prompts = entries.filter((e) => e.kind === "prompt");
+  expect(prompts[0]?.images).toHaveLength(1);
+  expect(prompts[0]?.images[0]?.data).toStartWith(
+    "data:image/png;base64,iVBOR",
+  );
+  expect(prompts[1]?.images).toHaveLength(2);
+  const results = entries.filter((e) => e.kind === "result");
+  expect(results.find((r) => r.id === "6")?.images).toHaveLength(1);
+  expect(results.find((r) => r.id === "13")?.images).toHaveLength(1);
+});

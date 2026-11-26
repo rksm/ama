@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
 import { DEFAULT_PROFILES } from "../runner/profiles.ts";
 import type { AgentRecord, Conversation } from "../runner/record.ts";
-import { Cleaner, type CleanupClient } from "./cleanup.ts";
+import { Cleaner, type CleanupClient, realCleanupClient } from "./cleanup.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
@@ -57,6 +57,8 @@ function setup(
   lines: Map<number, Entry[]> = new Map(),
   /** The conversations that the resume list finds. */
   sessions: Session[] = [],
+  /** Custom reply for `machine.run(args, stdin)` when needed by a test. */
+  runAnswer?: (args: string[], stdin: unknown) => string | undefined,
 ) {
   const store = new Store(7, [local]);
   store.applySnapshot("local", snapshot(fields));
@@ -89,6 +91,8 @@ function setup(
       }
       if (args[1] !== "save") {
         runs.push({ args, stdin: bytes });
+        const custom = runAnswer?.(args, bytes);
+        if (custom !== undefined) return custom;
         // A resume and a restart print the record of the first state.
         return JSON.stringify(record({ ...fields, seq: 9 }));
       }
@@ -270,6 +274,126 @@ test("close-and-cleanup queues /cleanup, and closes through the runner once the 
     { type: "close" },
   ]);
   expect(store.agent("local", "a1")?.cleanup).toBeNull();
+});
+
+test("close-and-cleanup reads an Antigravity transcript and closes once Codex reports CLEANUP_DONE", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-agy-cleanup-"));
+  const sessionId = "251d48de-9a55-4ef3-b0ed-f73d8ab69066";
+  const logs = join(
+    dir,
+    "antigravity-cli",
+    "brain",
+    sessionId,
+    ".system_generated",
+    "logs",
+  );
+  await mkdir(logs, { recursive: true });
+  await writeFile(
+    join(logs, "transcript_full.jsonl"),
+    `${[
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-11-26T12:00:00Z",
+        content: "<USER_REQUEST>\n/cleanup\n</USER_REQUEST>",
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-11-26T12:00:05Z",
+        model: "gemini-3.8-flash-high",
+        content: "Cleanup complete. Removed scratch files; no workers left.",
+      }),
+    ].join("\n")}\n`,
+  );
+  try {
+    const fields: Partial<AgentRecord> = {
+      harness: "antigravity",
+      conversation: {
+        source: "ama:antigravity",
+        agent: "antigravity",
+        kind: "id",
+        value: sessionId,
+        configDir: dir,
+      },
+    };
+    const store = new Store(7, [local]);
+    store.applySnapshot("local", snapshot(fields));
+    const calls: { id: string; request: Record<string, unknown> }[] = [];
+    const machine: MachineClient = {
+      async call(id, request) {
+        calls.push({ id, request });
+        return { ok: true };
+      },
+      async run() {
+        return "";
+      },
+      stream: () => ({ stop() {} }),
+      stop() {},
+    };
+    const machines = new Map([["local", machine]]);
+    const classified: { harness: string | null | undefined; text: string }[] =
+      [];
+    const cleaner = new Cleaner(
+      store,
+      {
+        readTranscript: realCleanupClient.readTranscript,
+        classifyCleanup: async ({ agent, text }) => {
+          classified.push({ harness: agent.harness, text });
+          return "CLEANUP_DONE";
+        },
+      },
+      machines,
+    );
+    const res = await runnerRoute(
+      new Request("http://127.0.0.1/", {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1",
+          origin: "http://127.0.0.1",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      }),
+      server,
+      { machine: "box", pane: "a1", action: "cleanup" },
+      store,
+      [local],
+      machines,
+      cleaner,
+      new Switcher(store, machines),
+      () => {},
+      { lineEntries: async () => [] },
+      async () => [],
+      async () => ({ models: [], commands: [] }),
+    );
+    expect(res.status).toBe(200);
+    expect(calls[0]?.request).toMatchObject({
+      type: "prompt",
+      text: "/cleanup",
+      images: [],
+      mode: "queue",
+    });
+    store.applySnapshot(
+      "local",
+      snapshot({ ...fields, activity: "idle", turns: 1, seq: 2 }),
+    );
+    await until(() => calls.length === 2, "the Antigravity close");
+    expect(classified).toEqual([
+      {
+        harness: "antigravity",
+        text: "User:\n/cleanup\n\nAgent:\nCleanup complete. Removed scratch files; no workers left.",
+      },
+    ]);
+    expect(calls[1]?.request).toMatchObject({ type: "close" });
+    expect(store.agent("local", "a1")?.cleanup).toBeNull();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a close-and-cleanup that the page sends again under its ID sends /cleanup again, which the runner runs once", async () => {
@@ -833,6 +957,82 @@ test("an edit writes its copy and switches the agent onto it", async () => {
   });
   expect(old?.status).toBe(409);
   expect(calls).toHaveLength(1);
+});
+
+test("an Antigravity edit runs edit-copy on the agent's machine, switches to the copy, and surfaces refusals as 409", async () => {
+  const id = "55555555-5555-5555-5555-555555555555";
+  const copyId = "66666666-6666-6666-6666-666666666666";
+  const agyConv: Conversation = {
+    source: "ama:antigravity",
+    agent: "antigravity",
+    kind: "id",
+    value: id,
+    configDir: join(configDir, "ama/agy-edit"),
+  };
+  let nextReply = JSON.stringify({ ok: true, session: copyId });
+  const { calls, runs, route } = setup(
+    { harness: "antigravity", conversation: agyConv },
+    { ok: true },
+    new Map(),
+    [],
+    (args) => (args[1] === "edit-copy" ? nextReply : undefined),
+  );
+  const res = await route("edit", {
+    session: id,
+    at: 42,
+    n: 1,
+    text: "Edited reply.",
+  });
+  expect(res?.status).toBe(200);
+  expect(await res?.json()).toEqual({ session: copyId });
+  expect(runs[0]?.args).toEqual(["agent", "edit-copy"]);
+  expect(JSON.parse(String(runs[0]?.stdin))).toEqual({
+    configDir: agyConv.configDir,
+    session: id,
+    at: 42,
+    n: 1,
+    text: "Edited reply.",
+  });
+  expect(calls[0]?.request).toMatchObject({
+    type: "switch",
+    conversation: id,
+    to: { ...agyConv, value: copyId },
+  });
+
+  // A refusal from edit-copy becomes 409 without switching.
+  nextReply = JSON.stringify({
+    ok: false,
+    refused: true,
+    error: "Antigravity keeps a signed thought on this reply",
+  });
+  const refused = await route("edit", {
+    session: id,
+    at: 42,
+    n: 1,
+    text: "Edited again.",
+  });
+  expect(refused?.status).toBe(409);
+  expect(await refused?.json()).toEqual({
+    error: "Antigravity keeps a signed thought on this reply",
+  });
+  expect(calls).toHaveLength(1);
+
+  // An edit while a rewind is pending is refused before running edit-copy.
+  const pending = setup(
+    {
+      harness: "antigravity",
+      conversation: { ...agyConv, rewind: { prompt: "2", bytes: 100 } },
+    },
+    { ok: true },
+  );
+  const blocked = await pending.route("edit", {
+    session: id,
+    at: 0,
+    n: 0,
+    text: "Blocked.",
+  });
+  expect(blocked?.status).toBe(409);
+  expect(pending.runs).toHaveLength(0);
 });
 
 // The harness switch

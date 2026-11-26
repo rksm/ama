@@ -1,0 +1,4 @@
+I1126 15:16:10.088140     495 conversation_manager.go:2212] Rewinding conversation 56e6be42-c118-403b-af64-5631f3354960 to step 1
+I1126 15:16:10.088159     495 server.go:2720] Reverting conversation 56e6be42-c118-403b-af64-5631f3354960 to step 1
+I1126 15:16:10.088207     495 rpcs_backend.go:514] RevertToCascadeStep requested: cascade_id="56e6be42-c118-403b-af64-5631f3354960" step_index=1 client="unknown" remote_control=false rc_transport=TRANSPORT_UNSPECIFIED rc_user_agent="" peer="" user_agent=""
+I1126 15:16:10.101222     495 server.go:2739] Reverted conversation 56e6be42-c118-403b-af64-5631f3354960 to step 1, reverted URIs: reverted_uris:"file:///tmp/agy-rewind-scratch/tui-project/base.txt"  reverted_uris:"file:///tmp/agy-rewind-scratch/tui-project/extra.txt"

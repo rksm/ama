@@ -136,10 +136,10 @@ export interface ConversationRef {
 export interface Conversation extends ConversationRef {
   configDir: string;
   /**
-   * A Claude rewind that no turn followed yet: the prompt that it went back
-   * to before, and the transcript's size then. Claude writes nothing for a
-   * rewind until the next turn, so the record keeps it for a resume while
-   * no prompt or reply follows that size, and the page folds from that
+   * A Claude or Antigravity rewind that no turn followed yet: the prompt that
+   * it went back to before, and the transcript's size then. Neither writes
+   * anything to the transcript until the next turn, so the record keeps it
+   * while no prompt or reply follows that size, and the page folds from that
    * prompt on.
    */
   rewind?: { prompt: string; bytes: number };
@@ -411,9 +411,11 @@ const hasStintFields = hasFields({
   model: orNull(isText),
   switchedAt: isTime,
 });
-// marker and earlier are added fields: a conversation without a switch has none.
+const isRewind = hasFields({ prompt: isText, bytes: isCount });
+// marker, earlier, and rewind are added fields: a plain conversation has none.
 export const isConversation: (v: unknown) => v is Conversation = hasFields({
   ...CONVERSATION_FIELDS,
+  rewind: (v) => isAbsent(v) || isRewind(v),
   marker: (v) => isAbsent(v) || isMarker(v),
   earlier: (v) => isAbsent(v) || isList(isStint)(v),
 }) as (v: unknown) => v is Conversation;

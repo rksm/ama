@@ -535,7 +535,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         recommendReply(req, server, req.params, store, targets, write),
       "/api/agents/:machine/:pane/commands": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        answerCommands(req, server, req.params, store, targets, ask),
+        answerCommands(req, server, req.params, store, targets, ask, machines),
       "/api/agents/:machine/:pane/files": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listFiles(req, req.params, store, targets),
@@ -664,11 +664,6 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
-      "/api/closed/references": {
-        GET: (req, server) =>
-          checkHost(req, server.port, tailnet) ??
-          Response.json(closed.references(targets)),
-      },
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??

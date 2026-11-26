@@ -641,6 +641,7 @@ export function openClosed(
       "last-row": () => moveDown("last-row"),
       "page-down": () => moveDown("page-down"),
       "page-up": () => moveSelection("page-up"),
+      recenter: () => recenter(),
 
       refresh: () =>
         withEntry((e) => {
@@ -723,6 +724,7 @@ export function openClosed(
     const {
       bindKeys,
       moveSelection,
+      recenter,
       select,
       selectedItem,
       showCommandKeys,

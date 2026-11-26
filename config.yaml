@@ -47,6 +47,10 @@ conversation:
   # or s-n goes to the box. The page of an agent that the overview just
   # started focuses the box either way. A touch screen never focuses it.
   focus-prompt: true
+  # Whether a sent prompt scrolls the conversation to its bottom: true or
+  # false. With false, it scrolls only when the conversation follows its
+  # bottom already, and otherwise stays where Robert scrolled to.
+  scroll-to-bottom-on-send: true
   # Whether a conversation opens with its tool calls and their runs shown:
   # true or false. t t shows or hides them on the page.
   show-tools: true
@@ -168,6 +172,18 @@ emacs-selection: false
 # it shows, and then to that window's page. With false, s-n and s-p go from
 # window to window, also from inside a prompt box, and RET goes to the box.
 windmove-prompts: true
+
+# Avy on the conversation page: jumps to text on screen, in the blocks and
+# in the prompt box. keys are the keys of the labels, each a character, as
+# Emacs's avy-keys. timeout is how long avy-goto-char-timer waits for another
+# character, in seconds, as avy-timeout-seconds. background dims the text
+# behind the labels: true or false, as avy-background. action-help lists the
+# keys of the actions in the echo area while the labels show: true or false.
+avy:
+  keys: asdfghjkl
+  timeout: 0.5
+  background: false
+  action-help: true
 
 # The automatic summaries, while the overview's "auto" switch is on. Times
 # in whole seconds. Each wait takes them as they are when it starts.
@@ -314,8 +330,9 @@ profiles:
     command: agy
     args: []
     env: {}
-    # The mode that asks nothing: the runner allows each request itself.
-    permission-mode: skip-permissions
+    # agy runs with --dangerously-skip-permissions, so it has no permission
+    # modes.
+    permission-mode: null
 
 # The machines that run agents besides this one, each with a label, an SSH
 # target, and the session that the dashboard follows there. This machine is
@@ -568,8 +585,12 @@ keys:
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
-    next-block: [n, C-n, ↓]
-    previous-block: [p, C-p, ↑]
+    next-block: [n, ↓]
+    previous-block: [p, ↑]
+    text-cursor: [SPC]
+    avy-goto-char-timer: ["C-'"]
+    avy-goto-char-2-above: [C-;, "<key-chord> b f"]
+    avy-goto-char-2-below: ["<key-chord> p n"]
     next-prompt: [M-n]
     previous-prompt: [M-p]
     first-block: [M-<, Home]
@@ -578,7 +599,8 @@ keys:
     scroll-line-up: [S-↑]
     copy-block: [w w]
     copy-block-part: [w b]
-    copy-quote: [w >]
+    quote-into-prompt: [w >]
+    copy-quote: [w <]
     view-block: [C-g]
     show-summary: [t s]
     show-context: [t c]

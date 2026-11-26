@@ -1,0 +1,58 @@
+#+TITLE: E7: Antigravity ask_question over ACP (elicitation forms and chat mode)
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.17 (~agy --version~) through Robert's gateway wrapper on storm's PATH.
+- Isolated scratch copy of =~/.gemini= under =/tmp/ama-agy-questions-probe/gemini= (Robert's =settings.json= without hooks, =config/config.json=, an empty MCP config, and =bin= / =builtin=), passed with ~--gemini-dir~, a separate ~--app-data-dir ama/qprobe-<case>~ per run, and ~--dangerously-skip-permissions~.
+- Model: ~gemini-3.8-flash-high~.
+
+The wire logs are in =docs/antigravity/E7/=, in the same JSONL format as E1 (~at~, ~dir~, ~line~):
+
+| File | Case |
+|------+------|
+| =E7/form.jsonl= | ~initialize~ advertising ~clientCapabilities.elicitation: { form: {} }~: two questions (single-select + multi-select) answered with picks, the same two answered with write-in text (~q1_other~, ~q2_other~), and a third question cancelled with ~session/cancel~ + ~{action: "cancel"}~ |
+| =E7/form-steer.jsonl= | Sending a second ~session/prompt~ while an ~elicitation/create~ question waits, then answering ~{action: "cancel"}~ |
+| =E7/chat.jsonl= | ~initialize~ without ~elicitation~: two questions answered via the next ~session/prompt~, then one question followed by an unrelated prompt ("Never mind that question...") |
+| =E7/form-mcp.jsonl= | Re-check of E6's MCP ~elicitation/create~ server with ~clientCapabilities.elicitation: { form: {} }~ advertised |
+| =E7/form-plan.jsonl= | Re-check of E6's ~mode: "plan"~ with ~clientCapabilities.elicitation: { form: {} }~ advertised |
+
+In an earlier run of ~form~ (before cutting the clean recording), answering a multi-select question with both a pick and write-in text (~{q1_other: "Custom purple", q2: ["2"], q2_other: "Jalapenos"}~) was also checked and produced ~A1: Custom purple~ and ~A2: Olives, Jalapenos~ in =transcript_full.jsonl=.
+
+* Findings
+
+** 1. Advertising ~clientCapabilities.elicitation: { form: {} }~ enables structured ~elicitation/create~ requests
+
+In E6, ~initialize~ advertised only ~fs~ and ~terminal~, so agy fell back to chat mode (~askQuestionInChat~). When ~initialize~ also advertises ~clientCapabilities.elicitation: { form: {} }~, agy 1.5.17 handles ~ask_question~ through a real JSON-RPC server request (~elicitation/create~) while keeping the turn open:
+
+1. agy emits ~tool_call~ (~status: "in_progress"~) and ~tool_call_update~ (~status: "pending"~) with ~args.questions~, as in E6.
+2. Instead of writing numbered options into an ~agent_message_chunk~ and ending the turn, agy sends a JSON-RPC request ~elicitation/create~ with a string ~id~ (~"1"~, ~"2"~, …), ~toolCallId~, ~mode: "form"~, and ~requestedSchema.properties~:
+   - Single-select question ~n~: property ~q<n>~ (~type: "string"~, ~title~ = question text, ~oneOf: [{const: "1", title: ...}, ...]~) and optional write-in property ~q<n>_other~ (~type: "string"~, ~title: "Other"~).
+   - Multi-select question ~n~: property ~q<n>~ (~type: "array"~, ~title~ = question text, ~items: {anyOf: [{const: "1", title: ...}, ...]}~) and optional write-in property ~q<n>_other~.
+3. Answering with ~{action: "accept", content: {...}}~ completes the ~ask_question~ tool call (~in_progress~ then ~completed~) and continues the same turn:
+   - ~{q1: "2", q2: ["1", "3"]}~ wrote step 2 ~GENERIC~ with ~A1: Blue\nA2: Cheese, Peppers~.
+   - ~{q1_other: "Custom purple", q2_other: "Extra mushrooms"}~ wrote step 6 ~GENERIC~ with ~A1: Custom purple\nA2: Extra mushrooms~.
+   - ~{q1_other: "Custom purple", q2: ["2"], q2_other: "Jalapenos"}~ wrote ~A1: Custom purple\nA2: Olives, Jalapenos~.
+4. Cancelling during a waiting ~elicitation/create~ by sending ~session/cancel~ and answering the request with ~{action: "cancel"}~ completes the call with ~A1: User Skipped~ and answers ~session/prompt~ with ~stopReason: "cancelled"~.
+5. Answering ~{action: "cancel"}~ without ~session/cancel~ also completes the call with ~A1: User Skipped~ and lets the model continue the turn (=form-steer.jsonl=).
+6. Sending another ~session/prompt~ (steer) while ~elicitation/create~ waits fails at once with JSON-RPC error ~-32603~: ="Can't add this prompt to session ...: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again"= (=form-steer.jsonl=).
+
+** 2. Chat mode without ~elicitation: { form: {} }~
+
+When a session initialized without ~clientCapabilities.elicitation.form~ (as in E6, or an agy that an older runner logic started):
+
+- agy emits ~tool_call~ (~in_progress~) and ~tool_call_update~ (~pending~) with ~args.questions~, writes the numbered options as plain ~agent_message_chunk~ text, and answers ~session/prompt~ with ~stopReason: "end_turn"~.
+- The next ~session/prompt~ completes the pending ~ask_question~ call (~in_progress~ then ~completed~) and writes only the ~GENERIC~ result step (no ~USER_INPUT~ step).
+- For a single question, the prompt's text goes into ~A1: <text>~ — whether it is an option label, free text (~Mango (custom write-in)~), or an unrelated prompt (~Never mind that question. Just reply with the single word MANGO.~).
+- For multiple questions (=chat.jsonl=), agy does not split the prompt per question: sending ~"1. Blue\n2. Cheese, Peppers"~ wrote the whole prompt into every slot (~A1: 1. Blue\n2. Cheese, Peppers\nA2: 1. Blue\n2. Cheese, Peppers~), though the model still read both answers accurately from it.
+
+** 3. MCP forms and plan mode stay unchanged with ~elicitation: { form: {} }~
+
+Advertising ~clientCapabilities.elicitation: { form: {} }~ affects only ~ask_question~:
+
+- =form-mcp.jsonl=: when the MCP tool ~pick_color~ sent ~elicitation/create~, agy still forwarded nothing to the ACP client and answered the MCP server itself with ~{"action":"cancel"}~.
+- =form-plan.jsonl=: in ~mode: "plan"~, writing a plan artifact with ~ArtifactMetadata.RequestFeedback: true~ still sent no ACP request and ended the turn with plain text asking for approval.
+
+* What ama uses
+
+ama uses only the form. Each new ~agy acp~ advertises ~clientCapabilities.elicitation: { form: {} }~ in ~initialize~, and each ~elicitation/create~ becomes a ~choice~ request in the question form (~onElicitation~ in =src/runner/antigravity.ts=). An agy that started without the capability asks in plain text, as in finding 2, and Robert answers in the prompt box. Robert decided on 2026-11-26 that ama keeps no path for it.

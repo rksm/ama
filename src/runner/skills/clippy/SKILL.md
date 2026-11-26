@@ -53,15 +53,22 @@ Never run `ama live`, and never change the app's repo, `~/.config/all-my-agents`
 
 ## Watch
 
-When Robert asks you to watch agents, such as "tell me when these are done", run `ama watch MACHINE:ID... 2>&1` with their names from `ama agents` or the view block, as a background monitor of your harness: in Claude Code, the tool Monitor, with the longest timeout that it takes, 30 minutes. Then answer him in one line that you watch them, and end your turn. `ama watch` prints one line per event, and each line wakes you:
+Wait on agents with `ama watch MACHINE:ID... 2>&1`, both when Robert asks, as in "tell me when these are done", and when a step of your own waits on them. It tells needs, ends, closes, and outages, and outlasts restarts of the dashboard, which a loop of your own does not. Take the names from `ama agents` or the view block, and run it as a background monitor of your harness: in Claude Code, the tool Monitor, with the longest timeout that it takes, 30 minutes. Then tell Robert in one line that you watch them, and end your turn. `ama watch` prints one line per event, and each line wakes you:
 
 - `Needs you:` an agent waits on an answer. Tell Robert at once, in one line, with the agent's link and what it asks. Answer it only on his word.
 - `Finished:` an agent ended its turn, with nothing queued and nothing in the background. Read its last reply with `ama agent read ID`, with the agent's ID without its machine, and with `--machine LABEL` for an agent of another machine. When the reply asks Robert something or reports a failure, tell him at once. Otherwise say nothing.
 - `Closed:` an agent closed. `ama agent get ID`, with the same ID and flag, says why. Tell Robert when it closed by an error, and say nothing otherwise.
 - `Unreachable:` you cannot see the agent's state, since its machine is offline or cannot read its record, or the dashboard hides it. Tell Robert once.
 - A line that ends with `The watch tries again.`: the dashboard fails, and the watch tries again by itself. Tell Robert once.
-- `Done:` every agent finished or closed, and the watch ended. Now give Robert one short summary: a line per agent with its link and what it did, from its last reply or its `work` in `ama agents --format json`.
+- `Done:` every agent finished or closed, and the watch ended. Now give Robert one short summary: a line per agent with its link and what it did, from its last reply or its `work` in `ama agents --format json`. For a wait of your own, take the step that waited.
 
 A state that stays prints no new line, so tell Robert each event once. When the monitor times out before `Done:`, start it again with the same command and say nothing: the watch remembers what it told you, so it prints only what changed since. When it ends with an error instead, such as `no agent storm:x` for a name that fits no agent, tell Robert what it said. The watch lasts only while your session runs. To end it early, stop the monitor. When Robert later asks you to watch the same agents again, first tell him which of them wait for him now, from `ama agents --format json`: the new watch remembers what the stopped one told, and does not tell it again.
 
-For other watches, such as an agent that opens a PR, start a monitor of your own that compares `ama agents --format json` every few minutes, or asks GitHub with `gh`, and prints one line per event. Act on each event as Robert asked, and tell him in one line. Say how to stop the watch.
+`ama watch` counts an agent as finished only once nothing runs in its background. A task that runs for good, such as a server or a monitor of the agent's own, holds the watch without a line. So at each timeout of the monitor, read `state` and `background` of the agents that have not ended, in `ama agents --format json`. When one is `idle` with tasks under `background`, tell Robert once which tasks hold it.
+
+For other watches, such as an agent that opens a PR, start a monitor of your own that compares `ama agents --format json` every few minutes, or asks GitHub with `gh`, and prints one line per event. Act on each event as Robert asked, and tell him in one line. Say how to stop the watch. Make the monitor loud, since a silent monitor looks the same as one that waits:
+
+- "Keep waiting" is its only silent state. An event prints its line. A check that failed three times in a row prints its error and exits, and so does an agent that `ama agents` does not list, as after a close or for a wrong name. Tell a failed check from a "not yet" by its exit code, and let each error print.
+- Run the check once in the foreground, and read its output, before you put the loop in the background.
+
+Stop a monitor of yours, also `ama watch`, by its task ID, with your harness's tool, such as Claude Code's TaskStop. A bare `pkill -f NAME` matches your own shell too, and kills it.

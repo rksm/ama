@@ -9,22 +9,36 @@
 //
 // The server calls these functions; the page never names a file.
 
-import { antigravityItems } from "./antigravity.ts";
+import {
+  antigravityActiveWalk,
+  antigravityItems,
+  antigravityMedia,
+  antigravityNeedsCall,
+  antigravityStepIndexFromPrefix,
+  coversAntigravityStep,
+  isAntigravityPlanner,
+  type MediaRef,
+} from "./antigravity.ts";
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import {
   clip,
   type Entry,
   forPage,
+  IMAGE_TYPES,
+  type Image,
   type Item,
+  image,
   largeItem,
   withoutView,
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import {
+  ANTIGRAVITY_TASK_LINES,
   type BackgroundTask,
   foldTasks,
+  TASK_AGENTS,
   TASK_LINES,
   type Tasks,
 } from "./tasks.ts";
@@ -414,6 +428,104 @@ async function previousBranch(
   return undefined;
 }
 
+/**
+ * Find the Antigravity PLANNER_RESPONSE before byte `before` whose tool_calls
+ * cover `stepIndex`, when a read starts after the call line (mid-turn follow,
+ * page boundary, or single-line reload).
+ */
+async function previousPlanner(
+  file: Source,
+  before: number,
+  stepIndex: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  let end = before;
+  let length = WINDOW_BYTES;
+  while (end > file.base) {
+    const start = Math.max(file.base, end - length);
+    const text = await runScript(
+      `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -F 'PLANNER_RESPONSE' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      ssh,
+      signal,
+    );
+    const rows = (text ?? "").trimEnd().split("\n");
+    for (const row of rows.toReversed()) {
+      if (!row) continue;
+      try {
+        const step = JSON.parse(row);
+        if (coversAntigravityStep(step, stepIndex)) return step;
+      } catch {
+        // A cut line or non-JSON row; a wider window includes its start.
+      }
+    }
+    if (start === file.base) break;
+    length *= 2;
+    end = before;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the `step_index` of the last Antigravity transcript line before byte
+ * `before`, for rewind detection when a read window starts after `file.base`.
+ */
+async function previousAntigravityStep(
+  file: Source,
+  before: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  let length = WINDOW_BYTES;
+  while (before > file.base) {
+    const start = Math.max(file.base, before - length);
+    const text = await runScript(
+      `${sourceScript(file)}\nbytes ${start} ${before - start} | LC_ALL=C grep -a -b -E '^\\{"step_index"[[:space:]]*:[[:space:]]*[0-9]+[,}]' | LC_ALL=C cut -b 1-128`,
+      ssh,
+      signal,
+    );
+    const rows = (text ?? "").trimEnd().split("\n");
+    for (const row of rows.toReversed()) {
+      const colon = row.indexOf(":");
+      if (colon < 0) continue;
+      const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(row.slice(colon + 1));
+      if (m) return Number(m[1]);
+    }
+    if (start === file.base) break;
+    length *= 2;
+  }
+  return undefined;
+}
+
+/**
+ * Finds the byte offset of the latest Antigravity line before `before` whose
+ * `step_index` equals `stepIndex`, or undefined if none lies in `[file.base, before)`.
+ */
+async function findAntigravityStep(
+  file: Source,
+  stepIndex: number,
+  before: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  if (before <= file.base) return undefined;
+  const pattern = `^\\{"step_index"[[:space:]]*:[[:space:]]*${stepIndex}[,}]`;
+  const found = await runScript(
+    `${sourceScript(file)}\nbytes "$base" ${before - file.base} | LC_ALL=C grep -a -b -E ${shellQuote(pattern)} | LC_ALL=C cut -b 1-128`,
+    ssh,
+    signal,
+  );
+  for (const row of (found ?? "").trimEnd().split("\n").toReversed()) {
+    const colon = row.indexOf(":");
+    if (colon < 0) continue;
+    const m = /^\{"step_index"\s*:\s*(\d+)[,}]/.exec(row.slice(colon + 1));
+    if (m && Number(m[1]) === stepIndex) {
+      return file.base + Number(row.slice(0, colon));
+    }
+  }
+  return undefined;
+}
+
 /** Stateful only within a batch; parents outside it are looked up on the agent's machine. */
 export async function branchReader(
   file: Source,
@@ -423,6 +535,9 @@ export async function branchReader(
 ) {
   let previous: Awaited<ReturnType<typeof previousBranch>>;
   let checkedPrevious = false;
+  let prevStep: number | undefined;
+  let checkedPrevStep = false;
+  const stepOffsets = new Map<number, number>();
   const nodes = new Map<string, { at: number; node: BranchNode | null }>();
   const findParent = async (id: string, before: number) => {
     const known = nodes.get(id);
@@ -466,10 +581,70 @@ export async function branchReader(
   let includesStart = false;
   return async (at: number, text: string, bytes: number) => {
     includesStart ||= at === file.base;
-    const parsed = parseLine(file.parse, at, text, bytes, previousLine);
-    previousLine = parsed.line;
+    let parsed = parseLine(file.parse, at, text, bytes, previousLine);
+    if (file.format === "antigravity") {
+      // A PLANNER_RESPONSE holds the arguments for all of its parallel calls'
+      // results, so keep it as `previousLine` across them, and look back when
+      // a read starts after the call line.
+      const stepIndex = antigravityNeedsCall(parsed.line);
+      if (
+        stepIndex !== null &&
+        at > file.base &&
+        !coversAntigravityStep(previousLine, stepIndex)
+      ) {
+        const planner = await previousPlanner(file, at, stepIndex, ssh, signal);
+        if (planner !== undefined) {
+          previousLine = planner;
+          parsed = parseLine(file.parse, at, text, bytes, previousLine);
+        }
+      }
+      if (isAntigravityPlanner(parsed.line)) previousLine = parsed.line;
+    } else {
+      previousLine = parsed.line;
+    }
     const node = branchNode(file.format, parsed.line, parsed.entries);
     let after = file.parts.find((part) => part.start === at)?.after;
+    if (file.format === "antigravity") {
+      // lessismore: out-of-order step_index values from a legacy shared-folder
+      // takeover (E4) also fold here; per-agent data folders prevent takeovers.
+      const parsedStep = (parsed.line as { step_index?: unknown } | undefined)
+        ?.step_index;
+      const stepIndex =
+        typeof parsedStep === "number"
+          ? parsedStep
+          : antigravityStepIndexFromPrefix(text);
+      if (stepIndex !== undefined) {
+        if (prevStep === undefined && !checkedPrevStep) {
+          checkedPrevStep = true;
+          if (from > file.base) {
+            prevStep = await previousAntigravityStep(file, from, ssh, signal);
+          }
+        }
+        if (prevStep !== undefined && stepIndex <= prevStep) {
+          let origin = stepOffsets.get(stepIndex);
+          if (origin === undefined && from > file.base) {
+            origin = await findAntigravityStep(
+              file,
+              stepIndex,
+              at,
+              ssh,
+              signal,
+            );
+          }
+          if (origin === undefined) {
+            // Fall back to the earliest line in this batch at or after stepIndex.
+            for (const [s, off] of stepOffsets) {
+              if (s >= stepIndex && (origin === undefined || off < origin)) {
+                origin = off;
+              }
+            }
+          }
+          after = origin !== undefined ? origin - 1 : file.base - 1;
+        }
+        stepOffsets.set(stepIndex, at);
+        prevStep = stepIndex;
+      }
+    }
     if (node) {
       if (node.candidate && !previous && !checkedPrevious) {
         previous = await previousBranch(file, from, ssh, signal);
@@ -538,8 +713,10 @@ export async function branchReader(
       if (node.significant) previous = { node, at };
     }
     if (after === undefined) return parsed;
-    const time =
-      (parsed.line as { timestamp?: string } | undefined)?.timestamp ?? null;
+    const lineObj = parsed.line as
+      | { timestamp?: string; created_at?: string }
+      | undefined;
+    const time = lineObj?.timestamp ?? lineObj?.created_at ?? null;
     const items: Item[] = [{ kind: "rewind", after, time }, ...parsed.items];
     return {
       line: parsed.line,
@@ -599,10 +776,18 @@ async function readPage(
       signal,
     );
     const entries: Entry[] = [];
-    for (const line of collected)
-      entries.push(
-        ...(await reader(line.at, line.text, line.bytes)).entries.map(clip),
-      );
+    const parsed: { line: unknown; entries: Entry[] }[] = [];
+    for (const line of collected) {
+      const one = await reader(line.at, line.text, line.bytes);
+      const clipped = one.entries.map(clip);
+      entries.push(...clipped);
+      parsed.push({ line: one.line, entries: clipped });
+    }
+    await loadAntigravityImages(file, parsed, ssh, signal, {
+      maxBytes: LINE_BYTES,
+      pageBytes: PAGE_BYTES,
+      defer: true,
+    });
     return { entries, before, end, ...(file.chain && { chain: file.chain }) };
   };
   let end = before; // where the next window ends; null for the file's end
@@ -734,7 +919,16 @@ bytes ${offset} ${ENTRY_BYTES} | head -n 1`,
     if (previous + Buffer.byteLength(before) + 1 !== at) return null;
     await reader(previous, before, 0);
   }
-  return (await reader(at, lines.at(-1) ?? "", 0)).entries.map(forPage);
+  const parsed = await reader(at, lines.at(-1) ?? "", 0);
+  const entries = parsed.entries.map(forPage);
+  await loadAntigravityImages(
+    file,
+    [{ line: parsed.line, entries }],
+    ssh,
+    signal,
+    { maxBytes: ENTRY_BYTES, defer: false },
+  );
+  return entries;
 }
 
 /**
@@ -801,11 +995,11 @@ export async function promptsWith(
 }
 
 /**
- * Claude Code's task list and background tasks (tasks.ts). One grep on the
- * agent's machine finds the lines of the whole transcript that name them,
- * since a task can start long before its last update. It leaves out
- * Claude's records of API requests and of its queue, which repeat the
- * conversation. Null for other agents and without a transcript.
+ * Claude Code's or Antigravity's task list and background tasks (tasks.ts).
+ * One grep on the agent's machine finds the lines of the whole transcript
+ * that name them, since a task can start long before its last update. For
+ * Claude it leaves out records of API requests and of its queue, which
+ * repeat the conversation. Null for other agents and without a transcript.
  */
 // lessismore: each read greps the whole transcript, up to about 0.7 MB of
 // lines for the largest ones. Revisit when the polls of remote agents get
@@ -816,30 +1010,36 @@ export async function readTasks(
   signal?: AbortSignal,
 ): Promise<Tasks | null> {
   const file = transcript(agent);
-  if (!file || agent.conversation?.agent !== "claude") return null;
-  const patterns = TASK_LINES.map((p) => `-e ${shellQuote(p)}`).join(" ");
+  const format = agent.conversation?.agent;
+  if (!file || !format || !TASK_AGENTS.includes(format)) return null;
+  const lines = format === "claude" ? TASK_LINES : ANTIGRAVITY_TASK_LINES;
+  const patterns = lines.map((p) => `-e ${shellQuote(p)}`).join(" ");
+  const skip =
+    format === "claude"
+      ? ` | LC_ALL=C grep -a -v -e '^{"type":"api-request-' -e '^{"type":"queue-operation"'`
+      : "";
   const text = await runScript(
     `${file.find}
-LC_ALL=C grep -a -F ${patterns} -- "$f" | LC_ALL=C grep -a -v -e '^{"type":"api-request-' -e '^{"type":"queue-operation"' | LC_ALL=C cut -b 1-${LINE_BYTES}`,
+LC_ALL=C grep -a -F ${patterns} -- "$f"${skip} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
     ssh,
     signal,
   );
-  return text === null ? null : foldTasks(parseLines(text, "claude"));
+  return text === null ? null : foldTasks(parseLines(text, format));
 }
 
 /** How much of a background task's output the page gets: its end. */
 const OUTPUT_BYTES = 64 * 1024;
 
 /**
- * The end of a Claude background task's output, or null when its file is
- * gone. Claude names the file in the transcript (BackgroundTask.output),
- * but names a monitor's only at its end. Until then, the read looks for the
- * task's ID under the temp folders that Claude uses: the reading shell's
- * and the default one, which a runner's agent has, since its unit sets no
- * TMPDIR. The folder below names the session that ran the task, which can
- * differ from the transcript's, as after a /clear. It looks in no nix
- * shell's TMPDIR: a glob over /tmp/nix-shell.* reads every such folder,
- * which nix leaves behind by the ten thousand, and took 7 s.
+ * The end of a background task's output, or null when its file is gone.
+ * Claude names the file in the transcript (BackgroundTask.output), except for
+ * a running monitor, where the read looks under Claude's temp folders: the
+ * reading shell's and `/tmp`, which a runner's agent has since its unit sets
+ * no TMPDIR. It looks in no nix shell's TMPDIR: a glob over /tmp/nix-shell.*
+ * reads every such folder, which nix leaves behind by the ten thousand, and
+ * took 7 s. Antigravity names `<data folder>/brain/<session>/.system_generated/tasks/<id>.log`
+ * in the transcript, and with `session` the read also looks in both agy data
+ * folders (`antigravityRoots`).
  */
 // lessismore: a running monitor's output shows only from these temp folders.
 // Revisit when an agent runs Claude with another TMPDIR.
@@ -847,16 +1047,33 @@ export async function readTaskOutput(
   task: Pick<BackgroundTask, "id" | "output">,
   ssh: Ssh,
   signal?: AbortSignal,
+  session?: ConversationRef,
 ): Promise<string | null> {
   const { id, output } = task;
   if (!TASK_ID.test(id)) return null;
   const named =
-    output?.startsWith("/") && output.endsWith(`/tasks/${id}.output`)
+    output?.startsWith("/") &&
+    !output.includes("/../") &&
+    (output.endsWith(`/tasks/${id}.output`) ||
+      output.endsWith(`/.system_generated/tasks/${id}.log`))
       ? shellQuote(output)
       : "";
+  const agy =
+    session?.agent === "antigravity" && !session.value.includes("/")
+      ? antigravityRoots(session).map(
+          (root) =>
+            `${root}/brain/${shellQuote(session.value)}/.system_generated/tasks/${id}.log`,
+        )
+      : [];
   const found = `claude-$(id -u)/*/*/tasks/${id}.output`;
+  const candidates = [
+    named,
+    ...agy,
+    `"\${CLAUDE_CODE_TMPDIR:-\${TMPDIR:-/tmp}}"/${found}`,
+    `/tmp/${found}`,
+  ].filter(Boolean);
   const text = await runScript(
-    `for f in ${named} "\${CLAUDE_CODE_TMPDIR:-\${TMPDIR:-/tmp}}"/${found} /tmp/${found}; do
+    `for f in ${candidates.join(" ")}; do
   [ -f "$f" ] && exec tail -c ${OUTPUT_BYTES} "$f"
 done
 exit 1`,
@@ -868,8 +1085,8 @@ exit 1`,
   return text;
 }
 
-/** Claude's background task IDs, such as "bx5rh3rd2". They go into a shell script. */
-export const TASK_ID = /^[A-Za-z0-9]{1,64}$/;
+/** Background task IDs, such as Claude's "bx5rh3rd2" or Antigravity's "task-11". They go into a shell script. */
+export const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
 /**
  * The items of the lines in `text`, a part of a transcript in `format`, each
@@ -887,9 +1104,17 @@ export function parseLines(text: string, format: string): Item[] {
     }
   });
   if (format === "pi") lines = activeBranch(lines);
+  if (format === "antigravity") {
+    lines = antigravityActiveWalk(lines as { step_index?: unknown }[]).active;
+  }
+  let previous: unknown;
   return lines.flatMap((line) => {
     try {
-      return parse(line, undefined);
+      const items = parse(line, previous);
+      if (format === "antigravity" && isAntigravityPlanner(line)) {
+        previous = line;
+      }
+      return items;
     } catch {
       return []; // the parsers trust the field types, and this one was wrong
     }
@@ -967,7 +1192,9 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
     const parsed = await reader(at, row.slice(colon + 1), 0);
     items.push(
       ...parsed.items
-        .filter((i) => ["prompt", "reply", "usage", "rewind"].includes(i.kind))
+        .filter((i) =>
+          ["prompt", "reply", "usage", "rewind", "divider"].includes(i.kind),
+        )
         .map((i) => ({ ...i, at })),
     );
   }
@@ -1052,6 +1279,7 @@ ${watch}`;
       // keeps only 1 MB. Revisit when screenshots slow a remote connection.
       for await (const chunk of running.stdout) {
         const entries: Entry[] = [];
+        const batch: { line: unknown; entries: Entry[] }[] = [];
         let start = 0;
         for (;;) {
           const newline = chunk.indexOf(10, start);
@@ -1071,17 +1299,23 @@ ${watch}`;
             ];
             reader = await branchReader(file, from, ssh, controller.signal);
           } else {
-            entries.push(
-              ...(await reader(offset, text, bytes)).entries.map(clip),
-            );
+            const parsed = await reader(offset, text, bytes);
+            const clipped = parsed.entries.map(clip);
+            entries.push(...clipped);
+            batch.push({ line: parsed.line, entries: clipped });
             offset += bytes + 1;
           }
           kept = [];
           bytes = 0;
           start = newline + 1;
         }
-        if (entries.length && !controller.signal.aborted)
-          onEntries(entries, offset);
+        if (entries.length && !controller.signal.aborted) {
+          await loadAntigravityImages(file, batch, ssh, controller.signal, {
+            maxBytes: LINE_BYTES,
+            defer: true,
+          });
+          if (!controller.signal.aborted) onEntries(entries, offset);
+        }
       }
       const code = await running.exited;
       if (controller.signal.aborted) return { reason: "stopped", fresh: false };
@@ -1121,6 +1355,118 @@ ${watch}`;
       proc?.kill();
     },
   };
+}
+
+/**
+ * Fills the external image files that Antigravity transcript lines name in
+ * `media` (and offloaded MCP step resources), in one script on the agent's
+ * machine. Only validated files inside the conversation's brain folder are
+ * read, and symlinks are skipped. On pages and live updates (`defer: true`),
+ * an entry whose shown images exceed `maxBytes` or the page's remaining
+ * `pageBytes` budget keeps its size and count in `imageLine`, to load on a
+ * click via lineEntries (`maxBytes: ENTRY_BYTES`). Unsupported image types
+ * and images above ENTRY_BYTES carry `data: null`.
+ */
+export async function loadAntigravityImages(
+  file: Source,
+  lines: { line: unknown; entries: Entry[] }[],
+  ssh: Ssh,
+  signal: AbortSignal | undefined,
+  options: { maxBytes: number; pageBytes?: number; defer: boolean },
+): Promise<void> {
+  if (file.format !== "antigravity" || !file.find) return;
+  const targets: {
+    entry: Extract<Entry, { kind: "prompt" | "result" }>;
+    refs: MediaRef[];
+  }[] = [];
+  for (const { line, entries } of lines) {
+    const refs = antigravityMedia(line);
+    if (!refs.length) continue;
+    const entry = entries.find(
+      (e): e is Extract<Entry, { kind: "prompt" | "result" }> =>
+        e.kind === "prompt" || e.kind === "result",
+    );
+    if (entry) targets.push({ entry, refs });
+  }
+  if (!targets.length) return;
+
+  // Walk newest first so the newest entries on a page win the page budget.
+  const blocks: string[] = [];
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const { refs } = targets[i] as {
+      entry: Extract<Entry, { kind: "prompt" | "result" }>;
+      refs: MediaRef[];
+    };
+    const checks: string[] = [];
+    const emits: string[] = [];
+    for (const [k, ref] of refs.entries()) {
+      const p = `"$brain"/${shellQuote(ref.path)}`;
+      const shown = IMAGE_TYPES.has(ref.mime);
+      checks.push(
+        `s_${k}=-1\nif [ -f ${p} ] && [ ! -L ${p} ] && [ -r ${p} ]; then\n  s_${k}=$(($(wc -c < ${p}) + 0))${shown ? `\n  [ "$s_${k}" -gt 0 ] && total=$((total + s_${k}))` : ""}\nfi`,
+      );
+      if (shown) {
+        emits.push(
+          `if [ "$s_${k}" -gt 0 ]; then\n  if [ "$load" -eq 1 ]; then\n    printf '%s\\t%s\\t%s\\t' ${i} ${k} "$s_${k}"\n    base64 < ${p} | tr -d '\\n\\r'\n    printf '\\n'\n  else\n    printf '%s\\t%s\\t%s\\t\\n' ${i} ${k} "$s_${k}"\n  fi\nfi`,
+        );
+      } else {
+        emits.push(
+          `if [ "$s_${k}" -gt 0 ]; then\n  printf '%s\\t%s\\t%s\\t\\n' ${i} ${k} "$s_${k}"\nfi`,
+        );
+      }
+    }
+    const budgetCheck =
+      options.pageBytes === undefined ? "" : ' && [ "$total" -le "$budget" ]';
+    const budgetSub =
+      options.pageBytes === undefined ? "" : "\n  budget=$((budget - total))";
+    blocks.push(
+      `total=0\n${checks.join("\n")}\nload=0\nif [ "$total" -gt 0 ] && [ "$total" -le ${options.maxBytes} ]${budgetCheck}; then\n  load=1${budgetSub}\nfi\n${emits.join("\n")}`,
+    );
+  }
+
+  const script = `${file.find}
+brain=\${f%/.system_generated/logs/transcript_full.jsonl}
+${options.pageBytes === undefined ? "" : `budget=${options.pageBytes}`}
+${blocks.join("\n")}
+:`;
+
+  const output = await runScript(script, ssh, signal, "reading images");
+  if (!output) return;
+
+  const loaded = new Map<string, { bytes: number; data: string }>();
+  for (const row of output.split("\n")) {
+    if (!row) continue;
+    const t1 = row.indexOf("\t");
+    const t2 = row.indexOf("\t", t1 + 1);
+    const t3 = row.indexOf("\t", t2 + 1);
+    if (t1 < 0 || t2 < 0 || t3 < 0) continue;
+    const key = `${row.slice(0, t1)}:${row.slice(t1 + 1, t2)}`;
+    const bytes = Number(row.slice(t2 + 1, t3));
+    if (!Number.isFinite(bytes) || bytes <= 0) continue;
+    loaded.set(key, { bytes, data: row.slice(t3 + 1) });
+  }
+
+  for (const [i, { entry, refs }] of targets.entries()) {
+    const images: Image[] = [];
+    let deferredBytes = 0;
+    let deferredCount = 0;
+    for (const [k, ref] of refs.entries()) {
+      const got = loaded.get(`${i}:${k}`);
+      if (!got) continue;
+      if (got.data) {
+        images.push(image(ref.mime, got.data));
+      } else if (options.defer && IMAGE_TYPES.has(ref.mime)) {
+        deferredBytes += got.bytes;
+        deferredCount += 1;
+      } else {
+        images.push({ mime: ref.mime, bytes: got.bytes, data: null });
+      }
+    }
+    entry.images = images;
+    if (deferredCount > 0) {
+      entry.imageLine = { bytes: deferredBytes, count: deferredCount };
+    }
+  }
 }
 
 /**
@@ -1258,9 +1604,10 @@ function claudeFork(id: string, folder: string): string {
  * whose ID is in $id, or exit with 1 when the agent has no such subagent,
  * and with 3 when the user cannot read it. They run after the agent's own
  * find lines, which set $f to the agent's transcript. Each format checks
- * that the file belongs to the agent: Claude and Grok by its place, Codex
- * and Pi by the parent that the file's first line names. Null for a format
- * without subagents. See BRIEF.org, "Agent conversation page", Subagents.
+ * that the file belongs to the agent: Claude and Grok by its place, Codex,
+ * Pi, and Antigravity by the parent that the file's first line names. Null
+ * for a format without subagents. See BRIEF.org, "Agent conversation page",
+ * Subagents.
  */
 export function findSubagent(session: ConversationRef): string | null {
   // The JSON of a field in the child's first line that names the parent.
@@ -1281,6 +1628,9 @@ head -n 1 "$f" | grep -q -F ${names("parentSession")} || exit 1`;
     case "grok":
       return `[ -f "\${f%/*}/subagents/$id/meta.json" ] || exit 1
 ${newest(idPaths(session, '"$id"'))}`;
+    case "antigravity":
+      return `${newest(idPaths(session, '"$id"'))}
+head -n 1 "$f" | head -c 2048 | grep -q -F ${shellQuote(`sender=${session.value} priority=`)} || exit 1`;
     default:
       return null;
   }
@@ -1387,9 +1737,10 @@ function idPaths(session: ConversationRef, id: string): string[] {
     case "grok":
       return [`${folder}/sessions/*/${id}/updates.jsonl`];
     case "antigravity":
-      return [
-        `${folder}/antigravity-cli/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
-      ];
+      return antigravityRoots(session).map(
+        (root) =>
+          `${root}/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
+      );
     case "pi":
       // A Pi agent names its session by the file, but a resume by ID finds
       // the file by the ID at the end of its name (src/server/start.ts).
@@ -1397,6 +1748,16 @@ function idPaths(session: ConversationRef, id: string): string[] {
     default:
       return [];
   }
+}
+
+/**
+ * The agy data folders for an Antigravity session, as shell words: the
+ * record's own data folder, and agy's default `antigravity-cli` folder under
+ * a Gemini folder from before per-agent folders (src/runner/antigravity.ts).
+ */
+function antigravityRoots(session: ConversationRef): string[] {
+  const folder = configFolder(session);
+  return [folder, `${folder}/antigravity-cli`];
 }
 
 /** The variable that moves each harness's config folder, which a profile can set. */

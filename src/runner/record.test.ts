@@ -176,4 +176,21 @@ test("a conversation's marker and earlier stints read back, and malformed ones s
       "has bad fields: conversation",
     );
   }
+  // Malformed pending rewind is rejected too.
+  for (const rewind of [
+    { prompt: 2, bytes: 10 },
+    { prompt: "2", bytes: "bad" },
+    { prompt: "2", bytes: -1 },
+  ]) {
+    await writeFile(
+      join(dir, "agent.json"),
+      JSON.stringify({
+        ...newRecord(),
+        conversation: { ...conversation, rewind },
+      }),
+    );
+    await expect(readRecord(dir)).rejects.toThrow(
+      "has bad fields: conversation",
+    );
+  }
 });

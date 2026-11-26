@@ -7,6 +7,7 @@
 // The frame (frame.ts) saves them in the saved view each time the server
 // sends config.yaml, and the pages read them there.
 
+import { type AvySettings, DEFAULT_AVY } from "./avy.ts";
 import { type CompletionSettings, DEFAULT_COMPLETION } from "./completion.ts";
 import type { KeyConfig, KeySection } from "./keys.ts";
 
@@ -127,6 +128,11 @@ export function savedFocusPrompt(): boolean {
   return savedConversation().focusPrompt !== false;
 }
 
+/** config.yaml's conversation.scroll-to-bottom-on-send, as the frame saw it last: whether a sent prompt scrolls the conversation to its bottom, also when Robert scrolled up. On by default. */
+export function savedScrollToBottomOnSend(): boolean {
+  return savedConversation().scrollToBottomOnSend !== false;
+}
+
 /** config.yaml's conversation.show-tools, as the frame saw it last: whether a conversation opens with its tool calls shown. On by default. */
 export function savedShowTools(): boolean {
   return savedConversation().showTools !== false;
@@ -143,6 +149,7 @@ function savedConversation(): {
   column?: unknown;
   promptHeight?: unknown;
   focusPrompt?: unknown;
+  scrollToBottomOnSend?: unknown;
   showTools?: unknown;
   showThinking?: unknown;
 } {
@@ -202,6 +209,15 @@ export function savedEmacsSelection(): boolean {
   return savedView().emacsSelection === true;
 }
 
+/** config.yaml's avy section, as the frame saw it last. A setting that an older page did not save has its default. */
+export function savedAvy(): AvySettings {
+  const saved = savedView().avy;
+  return {
+    ...DEFAULT_AVY,
+    ...(saved && typeof saved === "object" ? saved : {}),
+  };
+}
+
 /** config.yaml's windmove-prompts, as the frame saw it last: whether the prompt boxes are steps of s-n and s-p. On by default. */
 export function savedWindmovePrompts(): boolean {
   return savedView().windmovePrompts !== false;
@@ -245,6 +261,7 @@ function savedView(): {
   emacsSelection?: unknown;
   keyHints?: unknown;
   windmovePrompts?: unknown;
+  avy?: unknown;
   filtersPerTab?: unknown;
 } {
   try {

@@ -2,7 +2,6 @@
 // mode that asks nothing. `ama agent start --profile claude` takes them on a
 // machine without config.yaml, and config.yaml's profiles go over them.
 
-import { ANTIGRAVITY_ASKS_NOTHING, ANTIGRAVITY_MODES } from "./antigravity.ts";
 import { CLAUDE_MODE_ASKS_NOTHING, CLAUDE_MODES } from "./claude.ts";
 import { CODEX_ASKS_NOTHING, CODEX_MODES } from "./codex.ts";
 import type { Harness } from "./record.ts";
@@ -34,15 +33,14 @@ export const DEFAULT_PROFILES: Record<string, ProfileConfig> = {
   codex: harness("codex", CODEX_ASKS_NOTHING),
   // Pi has no permission modes.
   pi: harness("pi", null),
-  antigravity: {
-    ...harness("antigravity", ANTIGRAVITY_ASKS_NOTHING),
-    command: "agy",
-  },
+  // agy runs with --dangerously-skip-permissions, so it has no permission
+  // modes (src/runner/antigravity.ts).
+  antigravity: { ...harness("antigravity", null), command: "agy" },
 };
 
 /**
- * Each harness's permission modes, and the one that asks nothing. Pi and
- * the fake harness have none.
+ * Each harness's permission modes, and the one that asks nothing. Pi,
+ * Antigravity, which always asks nothing, and the fake harness have none.
  */
 export const PERMISSION_MODES: Record<
   Harness,
@@ -51,10 +49,7 @@ export const PERMISSION_MODES: Record<
   claude: { modes: CLAUDE_MODES, asksNothing: CLAUDE_MODE_ASKS_NOTHING },
   codex: { modes: Object.keys(CODEX_MODES), asksNothing: CODEX_ASKS_NOTHING },
   pi: null,
-  antigravity: {
-    modes: ANTIGRAVITY_MODES,
-    asksNothing: ANTIGRAVITY_ASKS_NOTHING,
-  },
+  antigravity: null,
   fake: null,
 };
 

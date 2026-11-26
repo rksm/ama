@@ -366,7 +366,7 @@ export const SEARCH_PROMPTS = {
 
 const INSERT_CONVERSATION = {
   name: "insert-conversation",
-  label: "Insert conversation references into the prompt",
+  label: "Insert links to agents into the prompt",
   keys: ["C-x i"],
 } as const;
 
@@ -1167,18 +1167,43 @@ export const OVERVIEW = [
   EDITING,
 ] as const satisfies Table;
 
+/**
+ * The editing commands whose keys also apply in the conversation page's
+ * list, where they act on the cursor in a block's text (point.ts). C-x C-x
+ * and C-x h need no place here: a C-x sequence applies everywhere.
+ */
+const POINT: readonly string[] = [
+  "beginning-of-line",
+  "end-of-line",
+  "next-line",
+  "previous-line",
+  "forward-char",
+  "backward-char",
+  "forward-word",
+  "backward-word",
+  "forward-sentence",
+  "backward-sentence",
+  "forward-paragraph",
+  "backward-paragraph",
+  "kill-ring-save",
+  "select-word",
+  "select-line",
+  "select-paragraph",
+  "er/expand-region",
+  "er/contract-region",
+  "isearch-forward",
+  "isearch-backward",
+  "set-mark-command",
+];
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   {
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-block", label: "Next block", keys: ["n", "C-n", "↓"] },
-      {
-        name: "previous-block",
-        label: "Previous block",
-        keys: ["p", "C-p", "↑"],
-      },
+      { name: "next-block", label: "Next block", keys: ["n", "↓"] },
+      { name: "previous-block", label: "Previous block", keys: ["p", "↑"] },
       { name: "next-prompt", label: "Next prompt", keys: ["M-n"] },
       { name: "previous-prompt", label: "Previous prompt", keys: ["M-p"] },
       {
@@ -1197,6 +1222,41 @@ export const CONVERSATION = [
         name: "recenter",
         label: "Scroll the block to the center, top, or bottom, in turn",
         keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The cursor in a block's text (C-n, C-p: by blocks until it shows)",
+    context: "list",
+    commands: [
+      {
+        name: "text-cursor",
+        label:
+          "Show the cursor in the selected block's text, to move in it and select text. ESC hides it",
+        keys: ["SPC"],
+      },
+      ...EDITING.commands.filter((c) => POINT.includes(c.name)),
+    ],
+  },
+  {
+    title: "Avy: jump to text on screen, in the blocks and the text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "avy-goto-char-timer",
+        label:
+          "Type characters and pause, then jump to one of their matches by its label",
+        keys: ["C-'"],
+      },
+      {
+        name: "avy-goto-char-2-above",
+        label: "Type two characters, then jump to a match before the cursor",
+        keys: ["C-;", "<key-chord> b f"],
+      },
+      {
+        name: "avy-goto-char-2-below",
+        label: "Type two characters, then jump to a match after the cursor",
+        keys: ["<key-chord> p n"],
       },
     ],
   },
@@ -1243,10 +1303,16 @@ export const CONVERSATION = [
         keys: ["w b"],
       },
       {
+        name: "quote-into-prompt",
+        label:
+          "Put the selected text, or else the block, as a quote with a link to the block into this agent's prompt, and stay here",
+        keys: ["w >"],
+      },
+      {
         name: "copy-quote",
         label:
           "Copy the selected text, or else the block, as a quote with a link to the block",
-        keys: ["w >"],
+        keys: ["w <"],
       },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
@@ -1452,6 +1518,11 @@ export const CLOSED = [
       { name: "last-row", label: "Last loaded entry", keys: ["M->", "End"] },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the entry to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
     ],
   },
   {
@@ -1620,7 +1691,9 @@ function isKeyName(name: string): boolean {
  * A chord, as Emacs's key-chord writes it: "<key-chord> h ," runs its
  * command when h and , come right after each other, in either order. Both
  * keys type characters, so a chord works only in text fields, and the first
- * key types its character before the second one comes (see keyboard.ts).
+ * key types its character before the second one comes (see keyboard.ts). In
+ * the conversation's list, the commands of the cursor in a block's text
+ * (POINT) take chords too, on trial: their first key waits for the second.
  */
 const CHORD = /^<key-chord> (\S+) (\S+)$/u;
 
@@ -1652,6 +1725,21 @@ export function chordCommand<T extends Table>(
       }
   }
   return undefined;
+}
+
+/** Whether a key is one of the two keys of a chord in the contexts. */
+export function inChord(
+  table: Table,
+  key: string,
+  contexts: readonly Context[],
+): boolean {
+  return table.some(
+    ({ context, commands }) =>
+      contexts.includes(context) &&
+      commands.some(({ keys }) =>
+        keys.some((sequence) => CHORD.exec(sequence)?.slice(1).includes(key)),
+      ),
+  );
 }
 
 /** The commands that keyboard.ts and lookup read as one key. */
@@ -1742,9 +1830,9 @@ export function keyProblems(table: Table): string[] {
           found.add(
             `"${sequence}" (${name}) holds ${cancel}, which cancels a sequence`,
           );
-        if (context === "list" && CHORD.test(sequence))
+        if (context === "list" && CHORD.test(sequence) && !POINT.includes(name))
           found.add(
-            `"${sequence}" (${name}) is a chord, which works only in text fields`,
+            `"${sequence}" (${name}) is a chord, which works only in text fields and for the cursor in a block's text`,
           );
         if (context !== "list" && typesText(first) && !inList.has(name))
           found.add(

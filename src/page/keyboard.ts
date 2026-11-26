@@ -14,6 +14,7 @@ import type { Link } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
 import { agentAddress, agentName } from "./agent-links.ts";
+import { avyKey, avyRuns, measureField, popAvy, startAvy } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import { esc, iconButton } from "./html.ts";
 import {
@@ -21,6 +22,7 @@ import {
   type Context,
   chordCommand,
   type EDITING,
+  inChord,
   type KeyConfig,
   keepSelection,
   keyName,
@@ -107,6 +109,21 @@ export interface KeyPage<T extends Table> {
   focusPanel?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
+  /**
+   * The page's cursor in its text, as the conversation page's (point.ts),
+   * for the keys of the list. `commands` are the editing commands that the
+   * page runs itself on that cursor while no text field has the focus.
+   * While the cursor shows (`shown`), the browser's own move keys, such as
+   * the arrows, run these commands too (MOVE_KEYS). A cancel key first
+   * drops the cursor, before the page's own command of that key: `drop`
+   * turns the region off, or else hides the cursor, or with `all` both at
+   * once, and returns whether there was either.
+   */
+  point?: {
+    commands: Record<string, (arg?: boolean) => unknown>;
+    shown(): boolean;
+    drop(all: boolean): boolean;
+  };
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
   /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
@@ -198,7 +215,18 @@ function prefixHelp(
   next: readonly { key: string; label: string }[],
 ): string | Node {
   const prefix = `${keys.join(" ")}-`;
-  if (!next.length) return prefix;
+  return next.length ? keyList(prefix, next) : prefix;
+}
+
+/**
+ * A line of text and the keys that can follow it, for the echo area: one
+ * key per line in columns, in the order of prefixHelp. Avy lists its
+ * actions so (avy-ui.ts).
+ */
+export function keyList(
+  head: string,
+  next: readonly { key: string; label: string }[],
+): Node {
   const rank = (sequence: string) => {
     const key = sequence.split(" ")[0] ?? "";
     if (/^[a-z]$/i.test(key)) return 0;
@@ -213,7 +241,7 @@ function prefixHelp(
     );
   const box = document.createElement("div");
   box.className = "prefix-help";
-  box.innerHTML = `<div>${esc(prefix)}</div><ul>${lines.join("")}</ul>`;
+  box.innerHTML = `<div>${esc(head)}</div><ul>${lines.join("")}</ul>`;
   return box;
 }
 
@@ -558,7 +586,10 @@ const active = (): Registered | undefined =>
  * dialog that it opens. A command that the page lacks does nothing.
  */
 function run(page: Registered, command: string, arg: boolean): unknown {
-  const act = page.commands[command];
+  const point = isTextField(document.activeElement)
+    ? undefined
+    : page.page.point?.commands[command];
+  const act = point ?? page.commands[command];
   if (!act) return undefined;
   lastRun = { command, arg };
   return act(arg);
@@ -1237,7 +1268,7 @@ function sentenceEnds(text: string): number[] {
  * The end of the sentence after the index, where Emacs's M-e stops. A
  * paragraph's end ends its last sentence.
  */
-function sentenceEnd(value: string, index: number): number {
+export function sentenceEnd(value: string, index: number): number {
   let i = index;
   while (i < value.length && /\s/.test(value[i] ?? "")) i++;
   const end = paragraphEnd(value, i);
@@ -1249,7 +1280,7 @@ function sentenceEnd(value: string, index: number): number {
  * The start of the sentence before the index, where Emacs's M-a stops. A
  * paragraph's start starts its first sentence.
  */
-function sentenceStart(value: string, index: number): number {
+export function sentenceStart(value: string, index: number): number {
   let i = index;
   while (i > 0 && /\s/.test(value[i - 1] ?? "")) i--;
   const start = paragraphStart(value, i);
@@ -1718,10 +1749,104 @@ interface SearchStep {
   wrapped: boolean;
 }
 
-interface Isearch {
-  field: TextField;
-  /** The field's text, which the search counts on. */
+/**
+ * A text with a cursor, which a search or avy (avy-ui.ts) runs on: a text
+ * field's, or a page's own, as the conversation page's blocks (point.ts).
+ * A place is an index into `value`.
+ */
+export interface CursorText {
   value: string;
+  /** Whether the text has the keys, and is still the text of `value`. */
+  here(): boolean;
+  /** Takes the keys, for a jump from another text. */
+  focus(): void;
+  /** The parts of the text that show on screen now, or more. */
+  visible(): Region[];
+  /** Where the character at a place shows, as getBoundingClientRect measures, or null where it does not show. */
+  boxAt(index: number): DOMRect | null;
+  /** The cursor. */
+  point(): number;
+  /** Shows a match as the selection, with the cursor at its end, or with `backward` at its start. */
+  select(match: Region, backward: boolean): void;
+  /** Puts the cursor there, and with an active mark selects from the mark. */
+  moveTo(at: number): void;
+  /** Drops the match's selection and keeps the cursor, when the search ends. */
+  collapse(): void;
+  /** After a search or a jump that left the cursor away from `start`. */
+  ended(start: number): void;
+  /** The line around a place: a text field's line, and in a page's text the paragraph or the line of code. */
+  lineAt(index: number): Region;
+  /** Selects a part as the region, with the mark at its start and the cursor at its end. */
+  mark(part: Region): void;
+  /** Changes the text, where it can change: in a text field that is not read-only. */
+  edit?: {
+    /**
+     * Kills a part, as C-w kills the region. The cursor goes to its place,
+     * or with `stay` the cursor and the focus stay where they were.
+     */
+    kill(part: Region, stay: boolean): void;
+    /** Puts text in at the cursor, as C-y does. */
+    insert(text: string): void;
+  };
+}
+
+/** A text field as a text with a cursor. With emacs-selection, a search or a jump sets the mark where it started. */
+export const fieldText = (field: TextField): CursorText => {
+  const { value } = field;
+  return {
+    value,
+    here: () => document.activeElement === field && field.value === value,
+    focus: () => field.focus(),
+    ...measureField(field),
+    point: () => pointOf(field),
+    select: (match, backward) =>
+      field.setSelectionRange(...match, backward ? "backward" : "forward"),
+    moveTo: (at) => setPoint(field, at),
+    collapse: () => {
+      const point = pointOf(field);
+      if (field.value === value) field.setSelectionRange(point, point);
+    },
+    ended: (start) => {
+      if (savedEmacsSelection() && !markActive()) pushMark(field, start, false);
+    },
+    lineAt: (index) => [lineStart(value, index), lineEnd(value, index)],
+    mark: ([start, end]) => {
+      if (savedEmacsSelection()) pushMark(field, start);
+      field.setSelectionRange(start, end);
+    },
+    ...(field.readOnly
+      ? {}
+      : {
+          edit: {
+            kill: ([start, end], stay) => {
+              const active = document.activeElement;
+              const point = pointOf(field);
+              field.focus();
+              kill({ field, value: field.value, start, end }, start, end);
+              if (!stay) return;
+              const to =
+                point >= end ? point - (end - start) : Math.min(point, start);
+              field.setSelectionRange(to, to);
+              if (active === field) return;
+              if (active instanceof HTMLElement && active !== document.body)
+                active.focus();
+              else field.blur();
+            },
+            insert: (text) => {
+              insertKill(field, text, []);
+            },
+          },
+        }),
+  };
+};
+
+/** Puts text at the front of the kill ring and on the clipboard, as M-w does. */
+export function saveKill(text: string): void {
+  keepKill({ text, value: "", start: -1 }, false);
+}
+
+interface Isearch {
+  text: CursorText;
   /** The cursor when it started. */
   start: number;
   step: SearchStep;
@@ -1734,11 +1859,11 @@ let isearch: Isearch | undefined;
 /** The last search's string, which C-s or C-r searches again on an empty one. */
 let lastSearch = "";
 
-function startIsearch(at: Cursor, backward: boolean): void {
+/** Starts a search in a text, forward from its cursor or backward. */
+export function startIsearch(text: CursorText, backward: boolean): void {
   isearch = {
-    field: at.field,
-    value: at.value,
-    start: pointOf(at.field),
+    text,
+    start: text.point(),
     step: {
       text: "",
       backward,
@@ -1758,20 +1883,18 @@ function startIsearch(at: Cursor, backward: boolean): void {
  */
 function endSearch(): void {
   if (!isearch) return;
-  const { field, value, step } = isearch;
+  const { text, step } = isearch;
   if (step.text) lastSearch = step.text;
   isearch = undefined;
   echo("");
-  const point = pointOf(field);
-  if (field.value === value) field.setSelectionRange(point, point);
+  text.collapse();
 }
 
 /** Selects the step's match, or puts the cursor back where the search started, and says the step in the echo area. */
-function showSearch({ field, start, step }: Isearch): void {
+function showSearch({ text: searched, start, step }: Isearch): void {
   const { text, backward, match, failing, wrapped } = step;
-  if (match)
-    field.setSelectionRange(...match, backward ? "backward" : "forward");
-  else setPoint(field, start);
+  if (match) searched.select(match, backward);
+  else searched.moveTo(start);
   const words = [
     failing ? "Failing" : "",
     wrapped ? (failing ? "wrapped" : "Wrapped") : "",
@@ -1848,20 +1971,27 @@ function isearchKey(
 ): boolean {
   const state = isearch;
   if (!state) return false;
-  const { field, start, step, before } = state;
-  const here = document.activeElement === field && field.value === state.value;
+  const { text, start, step, before } = state;
+  const here = text.here();
   const char = typedChar(name);
   const turn = command === "isearch-forward" || command === "isearch-backward";
   if (here && (char !== undefined || turn)) {
     const backward = turn ? command === "isearch-backward" : step.backward;
     before.push(step);
-    state.step = nextStep(field.value, start, step, char, backward);
+    state.step = nextStep(text.value, start, step, char, backward);
     showSearch(state);
     return true;
   }
   if (here && name === "Backspace") {
     state.step = before.pop() ?? step;
     showSearch(state);
+    return true;
+  }
+  // Avy labels the search's matches on screen, as avy-isearch, and the
+  // search ends where it is.
+  if (here && command === "avy-goto-char-timer" && step.text) {
+    endSearch();
+    startAvy("timer", [text], step.text);
     return true;
   }
   // The first step never fails.
@@ -1873,10 +2003,9 @@ function isearchKey(
   endSearch();
   if (!here) return false;
   if (quits) echo("Quit");
-  const point = quits ? start : pointOf(field);
-  setPoint(field, point);
-  if (!quits && point !== start && savedEmacsSelection() && !markActive())
-    pushMark(field, start, false);
+  const point = quits ? start : text.point();
+  text.moveTo(point);
+  if (!quits && point !== start) text.ended(start);
   return quits || name === "RET";
 }
 
@@ -1890,7 +2019,7 @@ function isearchKey(
 // step. Quotes pair up within a line, and brackets across the text.
 
 /** A part of a field's text, from its start to its end. */
-type Region = [start: number, end: number];
+export type Region = [start: number, end: number];
 
 /** The units of text around the selection, as expand-region's mark functions find them. */
 function units(value: string, start: number): Region[] {
@@ -1945,7 +2074,11 @@ function units(value: string, start: number): Region[] {
  * selection and are larger, the one that starts last, and of those the one
  * that ends first. All text when no unit fits.
  */
-function expandRegion(value: string, start: number, end: number): Region {
+export function expandRegion(
+  value: string,
+  start: number,
+  end: number,
+): Region {
   // From a cursor amid white space, it starts at the next text.
   const blank = (char: string | undefined) => /^\s?$/.test(char ?? "");
   if (start === end && blank(value[start - 1]) && blank(value[start])) {
@@ -2131,8 +2264,8 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   }),
   "iy-go-to-char": onCursor((at) => startGoTo(at, false)),
   "iy-go-up-to-char-backward": onCursor((at) => startGoTo(at, true)),
-  "isearch-forward": onCursor((at) => startIsearch(at, false)),
-  "isearch-backward": onCursor((at) => startIsearch(at, true)),
+  "isearch-forward": onCursor((at) => startIsearch(fieldText(at.field), false)),
+  "isearch-backward": onCursor((at) => startIsearch(fieldText(at.field), true)),
   "er/expand-region": onCursor((at) => {
     const region = expandRegion(at.value, at.start, at.end);
     if (region[0] === at.start && region[1] === at.end) return;
@@ -2164,7 +2297,11 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     echo("Mark set");
   }),
   // The ring turns: the mark goes to its end.
-  "pop-to-mark-command": onMark((at) => {
+  // After an avy pick from another text, it goes back there, also without
+  // emacs-selection.
+  "pop-to-mark-command": onCursor((at) => {
+    if (popAvy()) return undefined;
+    if (!savedEmacsSelection()) return PASS;
     const marks = marksOf(at.field);
     const [mark, ...ring] = marks?.marks ?? [];
     if (!marks || mark === undefined) return echo("No mark set");
@@ -2394,12 +2531,14 @@ function editingKey(name: string): boolean {
 document.addEventListener(
   "keydown",
   (e) => {
-    const name = (goTo || isearch) && keyName(e, true);
+    const name = (avyRuns() || goTo || isearch) && keyName(e, true);
     if (!name) return;
     const command = commandOf(name, contexts());
-    const took = goTo
-      ? goToKey(name, command, quits(name))
-      : isearchKey(name, command, quits(name));
+    const took = avyRuns()
+      ? avyKey(name, quits(name))
+      : goTo
+        ? goToKey(name, command, quits(name))
+        : isearchKey(name, command, quits(name));
     if (!took) return;
     e.preventDefault();
     e.stopPropagation();
@@ -2439,6 +2578,7 @@ document.addEventListener("keydown", (e) => {
   }
   const page = active();
   if (!page) return;
+  if (listChord(e, name, page)) return;
   const where = contexts();
   // The second key of a chord takes back the first one's character and
   // runs the chord's command. A held key that repeats starts no chord.
@@ -2481,6 +2621,20 @@ document.addEventListener("keydown", (e) => {
       sharedCommands.cancel(false);
       return;
     }
+    // The page's cursor in its text: ESC hides it at once, another cancel
+    // key drops the region first, and while it shows, the browser's move
+    // keys move it, where the list binds them to moves by items.
+    const point = where[0] === "list" ? page.page.point : undefined;
+    if (point && quits(name) && point.drop(name === "ESC")) {
+      e.preventDefault();
+      return;
+    }
+    const moves = point?.shown() ? MOVE_KEYS[name] : undefined;
+    if (moves && point?.commands[moves]) {
+      e.preventDefault();
+      run(page, moves, false);
+      return;
+    }
     // A focused button, link, or checkbox, in the list or the panel, keeps
     // these keys, so the keyboard can still press it and move on from it.
     // A text field is no such control: in the panel, RET sends. Neither
@@ -2491,12 +2645,22 @@ document.addEventListener("keydown", (e) => {
       !(where[0] === "question" && commandOf(name, ["question"]));
     if (control && ["RET", "SPC", "TAB", "S-TAB"].includes(name)) return;
   }
+  pressKey(page, name, where, () => e.preventDefault());
+});
+
+/** Runs a key's command, or goes on with a sequence. `prevent` takes the key from the browser. */
+function pressKey(
+  page: Registered,
+  name: string,
+  where: Context[],
+  prevent: () => void,
+): void {
   const found = lookup(page.table, pending, name, where);
   if (found.type !== "prefix") commandCount++;
   if (found.type === "unbound") {
     const scroll = where[0] === "list" && SCROLL_KEYS[name];
     if (scroll) {
-      e.preventDefault();
+      prevent();
       scroll(page.root);
     }
     return;
@@ -2508,14 +2672,64 @@ document.addEventListener("keydown", (e) => {
     const passed = run(page, found.command, found.arg) === PASS;
     // The keys before the last of a sequence went to the page, so only a
     // single key passes.
-    if (!passed || keys.length > 1) e.preventDefault();
+    if (!passed || keys.length > 1) prevent();
     return;
   }
-  e.preventDefault();
+  prevent();
   if (found.type === "prefix") echo(prefixHelp(keys, found.next), true);
   else if (found.type === "quit") echo("Quit");
   else echo(`${keys.join(" ")} is undefined`);
-});
+}
+
+/**
+ * A key of the list that may start one of its chords, which waits for the
+ * chord's other key while the cursor shows in a block's text (point.ts).
+ */
+let held:
+  | {
+      page: Registered;
+      name: string;
+      time: number;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  | undefined;
+
+/**
+ * The list's chords, a trial: while the cursor shows in a block's text, a
+ * key that is part of a chord of the list, such as v of "<key-chord> v m",
+ * waits CHORD_DELAY for the other key, and then runs its own command. The
+ * list's plain letters type nothing, so the wait takes the place of the
+ * text field's take-back. Returns whether the key started or ended a chord.
+ */
+function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
+  const first = held;
+  held = undefined;
+  if (first) clearTimeout(first.timer);
+  const chords =
+    !pending.length &&
+    !e.repeat &&
+    !isTextField(document.activeElement) &&
+    page.page.point?.shown() === true;
+  const command =
+    chords &&
+    first?.page === page &&
+    e.timeStamp - first.time < CHORD_DELAY &&
+    chordCommand(page.table, first.name, name, ["list"]);
+  if (command) {
+    e.preventDefault();
+    run(page, command, false);
+    return true;
+  }
+  if (first) pressKey(first.page, first.name, contexts(), () => {});
+  if (!chords || !inChord(page.table, name, ["list"])) return false;
+  e.preventDefault();
+  const timer = setTimeout(() => {
+    held = undefined;
+    pressKey(page, name, contexts(), () => {});
+  }, CHORD_DELAY);
+  held = { page, name, time: e.timeStamp, timer };
+  return true;
+}
 
 /**
  * The browser's scroll keys, where no command of the page binds them and no
@@ -2533,27 +2747,29 @@ const SCROLL_KEYS: Record<string, (root: HTMLElement) => void> = {
   End: (root) => root.scrollTo({ top: root.scrollHeight }),
 };
 
+/** The browser's own move keys, by the editing command that moves the same way. */
+const MOVE_KEYS: Record<string, Commands<[typeof EDITING]>> = {
+  "←": "backward-char",
+  "→": "forward-char",
+  "↑": "previous-line",
+  "↓": "next-line",
+  Home: "beginning-of-line",
+  End: "end-of-line",
+  "C-←": "backward-word",
+  "C-→": "forward-word",
+  "C-Home": "beginning-of-buffer",
+  "C-End": "end-of-buffer",
+};
+
 // With an active mark, the browser's own moves select from the mark, as
 // the editing commands do: the browser would drop the selection. This runs
 // after the page's keys, so a key that the page took stays with it, as →
 // on Copilot's suggestion.
-const markMoves: Record<string, () => unknown> = {
-  "←": editing["backward-char"],
-  "→": editing["forward-char"],
-  "↑": editing["previous-line"],
-  "↓": editing["next-line"],
-  Home: editing["beginning-of-line"],
-  End: editing["end-of-line"],
-  "C-←": editing["backward-word"],
-  "C-→": editing["forward-word"],
-  "C-Home": editing["beginning-of-buffer"],
-  "C-End": editing["end-of-buffer"],
-};
 document.addEventListener("keydown", (e) => {
-  const move = markMoves[keyName(e, true) ?? ""];
+  const move = MOVE_KEYS[keyName(e, true) ?? ""];
   if (!move || e.defaultPrevented || !markActive()) return;
   e.preventDefault();
-  move();
+  editing[move]();
 });
 
 // A click on an item, or on a button in it, selects the item. It runs

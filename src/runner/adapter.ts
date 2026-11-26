@@ -116,6 +116,8 @@ export type AdapterEvent =
   | { type: "background"; tasks: string[] }
   /** A setting that the harness changed by itself, such as Claude's mode after a plan. */
   | { type: "settings"; settings: Settings }
+  /** The slash commands that the harness offers in its session, all of them after each update. */
+  | { type: "commands"; commands: HarnessCommand[] }
   /**
    * At an attach, how the harness is now: whether a turn runs, or null when
    * the harness does not say, and the harness IDs of the requests that still
@@ -147,6 +149,12 @@ export interface Settings {
   model?: string | null;
   effort?: string | null;
   permissionMode?: string | null;
+}
+
+/** A command that a harness announces in its session, without a leading "/". */
+export interface HarnessCommand {
+  name: string;
+  description: string;
 }
 
 export interface Prompt {

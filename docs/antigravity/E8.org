@@ -1,0 +1,44 @@
+#+TITLE: E8: Antigravity's file edit tools and diffs
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.17 (~agy --version~) through Robert's gateway wrapper on storm's PATH.
+- A scratch copy of =~/.gemini= under =/tmp/ama-agy-e7/gemini= (without hooks, with an empty MCP config, passed with ~--gemini-dir~), its own data folder ~--app-data-dir ama/e7~, and a scratch git workspace =/tmp/ama-agy-e7/project=.
+- Model: ~gemini-3.8-flash-high~, with ~--dangerously-skip-permissions~.
+- Four prompts on =/tmp/ama-agy-e7/project/notes.txt=:
+  1. Create =notes.txt= with 6 lines (~alpha~, ~beta~, ~gamma~, ~delta~, ~alpha~, ~omega~) using ~write_file~ without ~Overwrite~ or ~Append~.
+  2. Two parallel ~edit_file~ calls in one turn: replace ~beta\ngamma~ with ~BETA\nBETA-EXTRA\ngamma~ (1 replacement), and replace ~alpha~ with ~ALPHA~ (2 replacements).
+  3. A failing ~edit_file~ call (~NONEXISTENT_TEXT~ -> ~x~) alongside ~write_file~ with ~Append: true~ appending ~tail\n~.
+  4. Overwrite =notes.txt= with ~write_file~ and ~Overwrite: true~, followed by ~read_file~.
+- The ACP wire log is in =E8/wire.jsonl=, and the session's =transcript_full.jsonl= is saved as =src/conversation/fixtures/antigravity/edits.jsonl=.
+- I also scanned all Antigravity transcripts under =~/.gemini/antigravity-cli/brain= and =~/.gemini/ama/*/brain= to find every file-editing tool and result format in use.
+
+* Findings
+
+** What ACP sends vs. what the transcript keeps
+
+- Over ACP, ~tool_call_update~ (~status: "completed"~) sends ~content: [{type: "diff", path, oldText, newText}]~ with the whole file before and after for ~write_file~ (new, append, and overwrite) and ~edit_file~.
+- None of that goes into =transcript_full.jsonl=. The transcript holds only the ~PLANNER_RESPONSE~ step's ~tool_calls~ (their names and arguments) and each call's result step at ~step_index + 1 + k~.
+- In real transcripts, parallel calls in one ~PLANNER_RESPONSE~ are the rule: out of 193 file edits scanned, only 30 sat on the line immediately after ~PLANNER_RESPONSE~; the rest were call ~k >= 1~ in a multi-call turn (up to 16 calls in one step).
+
+** Edit tools in transcripts
+
+1. ~edit_file~ (agy 1.5.16 and 1.5.17):
+   - Arguments: ~Path~, ~Target~, ~Replacement~ (and optional ~ArtifactMetadata~).
+   - Success result (~GENERIC~, ~status: "DONE"~): ~Made 1 replacement in <Path> starting at line <N> (+A/-D lines).~ or ~Made <K> replacements in <Path> starting at line <N> (+A/-D lines).~. Checking against real edited files confirmed that ~line <N>~ is the 1-based line number where ~Target~ begins, not the first changed line inside ~Target~.
+   - Failure result (~GENERIC~, ~status: "ERROR"~): ~Encountered error in step execution: target content not found in the file; ...~.
+2. ~write_file~ (agy 1.5.16 and 1.5.17):
+   - Arguments: ~Path~, ~Content~, optional ~Overwrite~, optional ~Append~, optional ~ArtifactMetadata~.
+   - Success result (~GENERIC~, ~status: "DONE"~): always ~Created file.~ — for a new file, for ~Append: true~, and for ~Overwrite: true~ alike.
+3. ~replace_file_content~ (older transcripts):
+   - Arguments: ~TargetFile~, ~TargetContent~, ~ReplacementContent~, ~StartLine~, ~EndLine~, ~AllowMultiple~, ~Description~, ~Instruction~.
+   - Success result (~CODE_ACTION~, ~status: "DONE"~): names the file on the first line (~The following changes were made by the replace_file_content tool to: <path>. ...~) and includes a real unified diff with 3 lines of context and line numbers between ~[diff_block_start]~ and ~[diff_block_end]~.
+
+** What diffs the parser can honestly show
+
+- ~edit_file~ (succeeded): a line-level unified diff between ~Target~ and ~Replacement~ under ~--- <Path>~ / ~+++ <Path>~. When the result says ~Made 1 replacement ... starting at line <N>~, each hunk gets exact ~@@ -old,n +new,m @@~ line numbers. When it made multiple replacements, the other occurrences' line numbers are unknown, so the hunk header is left out. Failed edits get ~diff: null~.
+- ~write_file~ (succeeded, neither ~Overwrite~ nor ~Append~): ~write_file~ fails if the file already exists without ~Overwrite~ or ~Append~, so on success the file is new; shown as ~--- /dev/null~ / ~+++ <Path>~ with all lines added (~@@ -0,0 +1,N @@~).
+- ~write_file~ with ~Append: true~ (succeeded, not ~Overwrite~): only the lines of ~Content~ were added, with no removals and unknown prior line count; shown as ~--- <Path>~ / ~+++ <Path>~ with ~+~ lines and no hunk header.
+- ~write_file~ with ~Overwrite: true~: ~diff: null~. The transcript does not hold the file's previous text, and agy prints ~Created file.~ whether the file existed before or not, so showing all added lines would misrepresent an overwrite of an existing file. The call's input still shows the full ~Content~.
+- ~replace_file_content~ (succeeded): uses the unified diff inside ~[diff_block_start]~ ... ~[diff_block_end]~ on ~CODE_ACTION~ directly (works even without the call step), and falls back to diffing ~TargetContent~ against ~ReplacementContent~ without line numbers if a result lacks the diff block.

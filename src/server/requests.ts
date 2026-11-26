@@ -569,10 +569,43 @@ export async function runnerRoute(
           );
         if (!place)
           throw new EditRefused("the conversation holds no entry there");
-        copy = await writeEditedCopy(record, found.target.ssh, {
-          ...edit,
-          at: place.at,
-        });
+        if (own.agent === "antigravity") {
+          if (own.rewind) {
+            throw new EditRefused(
+              "the agent went back to a prompt: send a prompt before editing",
+            );
+          }
+          const raw = await machine.run(
+            ["agent", "edit-copy"],
+            JSON.stringify({
+              configDir: own.configDir,
+              session: own.value,
+              at: place.at,
+              n: edit.n,
+              text: edit.text,
+            }),
+          );
+          const result = JSON.parse(raw) as {
+            ok: boolean;
+            session?: string;
+            refused?: boolean;
+            error?: string;
+          };
+          if (!result.ok || !result.session) {
+            if (result.refused) {
+              throw new EditRefused(result.error ?? "edit refused");
+            }
+            throw new Error(result.error ?? "edit copy failed");
+          }
+          // lessismore: as for Claude, Codex, and Pi, a copy whose switch is
+          // later refused stays in the agent's data folder unused.
+          copy = result.session;
+        } else {
+          copy = await writeEditedCopy(record, found.target.ssh, {
+            ...edit,
+            at: place.at,
+          });
+        }
       } catch (err) {
         return errorResponse(
           err instanceof EditRefused ? 409 : 502,

@@ -99,6 +99,7 @@ export type Item = { time: string | null } & (
       error: boolean;
       diff: string | null;
       images: Image[];
+      imageLine?: ImageLine;
       /**
        * Other items repeat what the call did, as a Codex script's commands
        * do (codex.ts). So the page shows a call that has such a result
@@ -129,12 +130,12 @@ export type Item = { time: string | null } & (
 );
 
 /**
- * The line that holds a prompt's images, when it was too large to come with
- * the page: its byte offset, its size, and how many images it holds. Codex
- * keeps a prompt's images in the line before the prompt's own. The page
- * loads the two lines together on a click.
+ * The images of a prompt or tool result that were too large to come with
+ * the page: their size and count, and for Codex the byte offset `at` of the
+ * line before the prompt that holds them. The page loads the line (with
+ * `at` as `previous` when set) on a click.
  */
-export type ImageLine = { at: number; bytes: number; count: number };
+export type ImageLine = { at?: number; bytes: number; count: number };
 
 /** The tokens in a model's context, and the size of its context window when known. */
 export type ContextUse = { tokens: number; window: number | null };

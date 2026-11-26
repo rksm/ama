@@ -31,13 +31,14 @@ test("config.yaml sets the overview's max-width in pixels, or none for the full 
 
 const conversation = (text: string) => parseConfig(text).conversation;
 
-test("the conversation section sets the page's max-width, its column and margin in pixels, the prompt box's heights, the block viewer, the prompt's focus, and whether tools and thinking show", () => {
+test("the conversation section sets the page's max-width, its column and margin in pixels, the prompt box's heights, the block viewer, the prompt's focus, the scroll on a send, and whether tools and thinking show", () => {
   expect(DEFAULT_CONFIG.conversation).toEqual({
     maxWidth: 1100,
     column: { width: 680, margin: 124 },
     promptHeight: { min: 3, max: 50 },
     blockViewer: "desktop",
     focusPrompt: true,
+    scrollToBottomOnSend: true,
     showTools: true,
     showThinking: true,
   });
@@ -51,6 +52,7 @@ test("the conversation section sets the page's max-width, its column and margin 
         "  prompt-max-height: 80",
         "  block-viewer: emacsclient -n",
         "  focus-prompt: false",
+        "  scroll-to-bottom-on-send: false",
         "  show-tools: false",
         "  show-thinking: false",
       ].join("\n"),
@@ -61,6 +63,7 @@ test("the conversation section sets the page's max-width, its column and margin 
     promptHeight: { min: 3, max: 80 },
     blockViewer: "emacsclient -n",
     focusPrompt: false,
+    scrollToBottomOnSend: false,
     showTools: false,
     showThinking: false,
   });
@@ -93,6 +96,10 @@ test("the conversation section sets the page's max-width, its column and margin 
       "conversation: {focus-prompt: no}",
       "conversation.focus-prompt must be true or false",
     ],
+    [
+      "conversation: {scroll-to-bottom-on-send: 1}",
+      "conversation.scroll-to-bottom-on-send must be true or false",
+    ],
     ["conversation: {focus: false}", 'unknown key "conversation.focus"'],
   ] as const)
     expect(() => parseConfig(text)).toThrow(problem);
@@ -120,6 +127,34 @@ test("open-files turns the files of o on or off, on by default", () => {
   expect(() => parseConfig("open-files: no\n")).toThrow(
     "open-files must be true or false",
   );
+});
+
+test("the avy section sets the label keys, the pause, and the background, each over avy's default", () => {
+  expect(DEFAULT_CONFIG.avy).toEqual({
+    keys: "asdfghjkl",
+    timeout: 0.5,
+    background: false,
+    actionHelp: true,
+  });
+  expect(parseConfig("avy: {keys: astgneio, timeout: 0.4}\n").avy).toEqual({
+    keys: "astgneio",
+    timeout: 0.4,
+    background: false,
+    actionHelp: true,
+  });
+  expect(parseConfig("avy: {action-help: false}\n").avy.actionHelp).toBe(false);
+  expect(parseConfig("avy: {background: true}\n").avy.background).toBe(true);
+  for (const [text, problem] of [
+    ["avy: {keys: a}", "avy.keys must be two or more different characters"],
+    ["avy: {keys: aab}", "avy.keys must be two or more different characters"],
+    ["avy: {keys: 'a b'}", "avy.keys must be two or more different characters"],
+    ["avy: {timeout: 0}", "avy.timeout must be a number of seconds up to 10"],
+    ["avy: {background: 1}", "avy.background must be true or false"],
+    ["avy: {action-help: 1}", "avy.action-help must be true or false"],
+    ["avy: {style: pre}", 'unknown key "avy.style"'],
+    ["avy: fast", "avy must hold keys"],
+  ] as const)
+    expect(() => parseConfig(`${text}\n`)).toThrow(problem);
 });
 
 test("emacs-selection turns the mark on or off, off by default", () => {

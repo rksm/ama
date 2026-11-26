@@ -84,6 +84,11 @@ export function blockLink(name: string, part?: string): string {
   return `ama:${name}${part === undefined ? "" : `#${part}`}`;
 }
 
+/** The Markdown link with the text `label` to `url`, such as a blockLink. */
+export function markdownLink(label: string, url: string): string {
+  return `[${label.replace(/[[\]\\]/g, "\\$&")}](${url})`;
+}
+
 /**
  * The block that a conversation's hash #block=<block part> names: the
  * page's key of its entry (keyOf in blocks.ts), and whether `entry`, the
