@@ -2252,4 +2252,66 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
     kind: "rewind",
     after: -1,
   });
+
+  // readTasks drops tasks from an abandoned branch after a rewind to step 0
+  // even when the new branch has no update_steps call yet.
+  const taskSid = "agy-rewind-tasks";
+  const taskDir = join(
+    home,
+    ".gemini/antigravity-cli/brain",
+    taskSid,
+    ".system_generated/logs",
+  );
+  await mkdir(taskDir, { recursive: true });
+  const taskTranscript = [
+    JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nstart\n</USER_REQUEST>",
+    }),
+    JSON.stringify({
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [
+        {
+          name: "update_steps",
+          args: { steps: [{ title: "Dropped task", status: "in_progress" }] },
+        },
+      ],
+    }),
+    JSON.stringify({
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      content: "Created At: ...\nOK",
+    }),
+    // Rewind to step 0 with a fresh prompt and no tasks.
+    JSON.stringify({
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      content: "<USER_REQUEST>\nfresh\n</USER_REQUEST>",
+    }),
+  ].join("\n");
+  await writeFile(
+    join(taskDir, "transcript_full.jsonl"),
+    `${taskTranscript}\n`,
+  );
+  const tasks = await readTasks(
+    {
+      conversation: {
+        agent: "antigravity",
+        kind: "id",
+        value: taskSid,
+      },
+    },
+    machine,
+  );
+  expect(tasks?.list).toEqual([]);
 });

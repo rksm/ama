@@ -12,7 +12,6 @@ import {
   cutAntigravityDb,
   editAntigravityStepPayload,
   parseStepIndex,
-  pbReplaceExactString,
   pbVarints,
   readVarint,
   readVarintBig,
@@ -136,11 +135,16 @@ describe("protobuf helpers", () => {
     expect(readVarint(writeVarint(16384), 0)).toEqual([16384, 3]);
   });
 
-  test("rejects malformed or truncated varints", () => {
+  test("rejects malformed, truncated, or boundary-crossing packed varints", () => {
     expect(() => readVarint(new Uint8Array([0x80]), 0)).toThrow("malformed");
     expect(() => pbVarints(new Uint8Array([0x12, 0x05, 0x01]), 2)).toThrow(
       "truncated",
     );
+    // Packed field 2 of length 1 holding 0x80 followed by another field (0x08 0x01)
+    // must throw instead of reading across the packed field boundary.
+    expect(() =>
+      pbVarints(new Uint8Array([0x12, 0x01, 0x80, 0x08, 0x01]), 2),
+    ).toThrow("malformed");
   });
 });
 
@@ -342,15 +346,54 @@ describe("copyAntigravityConversation", () => {
     dstDb.close();
   });
 
-  test("pbReplaceExactString rewrites nested strings of different lengths", () => {
-    const inner = pbField(1, "old");
-    const outer = concat(pbField(2, "old"), pbField(3, inner));
-    const replaced = pbReplaceExactString(outer, "old", "much-longer-text");
-    expect(replaced.count).toBe(2);
-    expect(new TextDecoder().decode(replaced.out)).toContain(
-      "much-longer-text",
-    );
-    expect(new TextDecoder().decode(replaced.out)).not.toContain("old");
+  test("refuses copy when trajectory_meta row count or metadata blob field 6 differs from agy 1.5.17", async () => {
+    const srcDir = join(root, "ama", "bad-meta");
+    const dstDir = join(root, "ama", "bad-meta-dst");
+    const srcId = "11111111-1111-1111-1111-111111111111";
+    const dstId = "22222222-2222-2222-2222-222222222222";
+    await mkdir(join(srcDir, "conversations"), { recursive: true });
+    const srcDbPath = antigravityDbPath(srcDir, srcId);
+    makeRewindDb(srcDbPath, [], [], []);
+    const db = new Database(srcDbPath);
+    db.run("INSERT INTO trajectory_meta VALUES ('t1', ?, 4, 17)", [srcId]);
+    // Missing 'main' blob row.
+    db.close();
+    expect(() =>
+      copyAntigravityConversation({
+        srcConfigDir: srcDir,
+        srcId,
+        dstDataDir: dstDir,
+        dstId,
+      }),
+    ).toThrow("lacks trajectory_metadata_blob 'main'");
+
+    // Field 6 names a different ID.
+    const db2 = new Database(srcDbPath);
+    db2.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+      pbField(6, "other-id"),
+    ]);
+    db2.close();
+    expect(() =>
+      copyAntigravityConversation({
+        srcConfigDir: srcDir,
+        srcId,
+        dstDataDir: dstDir,
+        dstId,
+      }),
+    ).toThrow("field 6 does not name the source");
+
+    // Multiple trajectory_meta rows.
+    const db3 = new Database(srcDbPath);
+    db3.run("INSERT INTO trajectory_meta VALUES ('t2', ?, 4, 17)", [srcId]);
+    db3.close();
+    expect(() =>
+      copyAntigravityConversation({
+        srcConfigDir: srcDir,
+        srcId,
+        dstDataDir: dstDir,
+        dstId,
+      }),
+    ).toThrow("2 trajectory_meta rows");
   });
 });
 
@@ -670,5 +713,95 @@ describe("writeAntigravityEditedCopy", () => {
         text: "changed",
       }),
     ).toThrow("compaction");
+  });
+
+  test("edits the first prompt after a rewind using the page's n=1 (after the leading rewind entry)", async () => {
+    const dataDir = join(root, "ama", "rewound-edit");
+    const srcId = "88888888-8888-8888-8888-888888888888";
+    const raw = await readFile(
+      join(import.meta.dir, "fixtures/antigravity/rewind.jsonl"),
+      "utf8",
+    );
+    const lines = raw.trim().split("\n");
+    // Find the second step_index === 2 line (starts the new branch after rewind).
+    let off = 0;
+    let secondStep2At = -1;
+    let secondStep2Text = "";
+    for (const l of lines) {
+      const s = JSON.parse(l);
+      if (s.step_index === 2 && s.type === "USER_INPUT") {
+        secondStep2At = off;
+        secondStep2Text =
+          String(s.content)
+            .split("<USER_REQUEST>\n")[1]
+            ?.split("\n</USER_REQUEST>")[0] ?? "";
+      }
+      off += Buffer.byteLength(l) + 1;
+    }
+    expect(secondStep2At).toBeGreaterThan(0);
+
+    await mkdir(join(dataDir, "conversations"), { recursive: true });
+    await mkdir(
+      join(antigravityBrainDir(dataDir, srcId), ".system_generated", "logs"),
+      { recursive: true },
+    );
+    await writeFile(antigravityTranscriptPath(dataDir, srcId), raw);
+
+    const db = new Database(antigravityDbPath(dataDir, srcId));
+    db.run(
+      "CREATE TABLE trajectory_meta (trajectory_id text, cascade_id text, trajectory_type integer, source integer, PRIMARY KEY (trajectory_id))",
+    );
+    db.run(
+      "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, step_payload blob, PRIMARY KEY (idx))",
+    );
+    db.run(
+      "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
+    );
+    db.run("INSERT INTO trajectory_meta VALUES ('t1', ?, 4, 17)", [srcId]);
+    db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+      pbField(6, srcId),
+    ]);
+    db.run("INSERT INTO steps VALUES (2, 14, 3, ?)", [
+      userInputPayload(secondStep2Text),
+    ]);
+    db.close();
+
+    // n=0 on the rewind line is the synthetic rewind entry itself -> refused.
+    expect(() =>
+      writeAntigravityEditedCopy({
+        configDir: dataDir,
+        sessionId: srcId,
+        at: secondStep2At,
+        n: 0,
+        text: "Should refuse rewind item",
+      }),
+    ).toThrow(EditRefused);
+
+    // n=1 is the prompt on the rewind line -> succeeds!
+    const copyId = writeAntigravityEditedCopy({
+      configDir: dataDir,
+      sessionId: srcId,
+      at: secondStep2At,
+      n: 1,
+      text: "Edited post-rewind prompt.",
+    });
+    const copiedT = await readFile(
+      antigravityTranscriptPath(dataDir, copyId),
+      "utf8",
+    );
+    const activePrompts = parseLines(copiedT, "antigravity").filter(
+      (i) => i.kind === "prompt",
+    );
+    expect(activePrompts.at(-1)?.text).toBe("Edited post-rewind prompt.");
+    const copyDb = new Database(antigravityDbPath(dataDir, copyId), {
+      readonly: true,
+    });
+    const row = copyDb
+      .query("SELECT step_payload FROM steps WHERE idx = 2")
+      .get() as { step_payload: Uint8Array };
+    expect(new TextDecoder().decode(row.step_payload)).toContain(
+      "Edited post-rewind prompt.",
+    );
+    copyDb.close();
   });
 });

@@ -100,10 +100,13 @@ export interface RunnerFields {
   /** The newest runner, which a restart replaces. */
   run: AgentRecord["run"];
   /**
-   * The prompt that a Claude rewind went back to before, until the next turn
-   * (Conversation's rewind). The conversation page folds from it on.
+   * The prompt that a Claude or Antigravity rewind went back to before, until
+   * the next turn (Conversation's rewind). The conversation page folds from it
+   * on, only matching prompts before `rewindBytes`.
    */
   rewind: string | null;
+  /** The transcript byte size at `rewind`, or null when no rewind is pending. */
+  rewindBytes?: number | null;
   /** The protocol of the runner that wrote the record last. */
   proto: number;
   /** Why a code change needs a Restart to reach the agent, or null (restartReason). */
@@ -327,6 +330,7 @@ export function agentOf(record: AgentRecord): RecordView {
       context: record.context,
       run: record.run,
       rewind: record.conversation?.rewind?.prompt ?? null,
+      rewindBytes: record.conversation?.rewind?.bytes ?? null,
       proto: record.proto,
       needsRestart: restartReason(record),
       background: record.background ?? [],

@@ -1000,9 +1000,11 @@ async function readProfile(
 /**
  * The conversation to continue or to fork, as the CLI knows it: its ID, or a
  * Pi session file's path, or the whole conversation as a record names it,
- * of which it takes the value and the chain. The config folder stays empty
- * until the adapter names the conversation, and the runner's check of who
- * holds a conversation compares the IDs alone then.
+ * of which it takes the value, the chain, any pending rewind, and for
+ * Antigravity the source agent's per-agent data folder (`configDir`). For
+ * other harnesses `configDir` stays empty until the adapter names the
+ * conversation, and the runner's check of who holds a conversation compares
+ * the IDs alone then.
  */
 function conversationOf(harness: Harness, given: unknown): Conversation {
   const value = isObject(given) ? given.value : given;

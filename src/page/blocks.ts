@@ -176,6 +176,28 @@ export function dropped(entries: Entry[], at: number): boolean {
   return rewindRanges(entries).some((r) => r.after < at && at < r.at);
 }
 
+/**
+ * Finds the active prompt entry that a pending record rewind (`promptId`, with
+ * transcript byte size `maxBytes` when known) points to, or undefined.
+ * Requiring `at < maxBytes` keeps a reused step_index on the next branch
+ * (Antigravity) from being folded if the transcript line arrives before the
+ * record clears `rewind`.
+ */
+export function pendingRewindPrompt(
+  entries: Entry[],
+  promptId: string,
+  maxBytes: number | null,
+): Extract<Entry, { kind: "prompt" }> | undefined {
+  let match: Extract<Entry, { kind: "prompt" }> | undefined;
+  for (const e of entries) {
+    if (e.kind !== "prompt" || e.id !== promptId) continue;
+    if (maxBytes !== null && e.at >= maxBytes) continue;
+    if (dropped(entries, e.at)) continue;
+    if (!match || e.at > match.at) match = e;
+  }
+  return match;
+}
+
 /** A rewind fold's one line, with the counts that the Rewind dialog shows too. */
 export function rewindLabel(block: RewindBlock): string {
   return `Rewound · ${countLabel(entriesOf(block))} · not in the agent's context`;

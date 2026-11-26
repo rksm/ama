@@ -112,6 +112,7 @@ export const TASK_LINES = [
  * docs/antigravity/E5.org).
  */
 export const ANTIGRAVITY_TASK_LINES = [
+  '"type":"USER_INPUT"',
   '"name":"update_steps"',
   '\\nOK"',
   '"name":"run_command"',

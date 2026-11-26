@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { antigravityItems } from "./antigravity.ts";
+import { antigravityActiveWalk, antigravityItems } from "./antigravity.ts";
 import { EditRefused } from "./edited-copy.ts";
 
 /** SQLite step_type values observed in agy 1.5.17 (docs/antigravity/E10.org). */
@@ -182,10 +182,11 @@ export function pbVarints(buf: Uint8Array, fieldNum: number): number[] {
         throw new Error("truncated length-delimited protobuf field");
       }
       if (field === fieldNum) {
-        let sp = pos;
-        const end = pos + len;
-        while (sp < end) {
-          const [v, np] = readVarint(buf, sp);
+        // Slice to `len` so a truncated packed varint cannot read into the next field.
+        const packed = buf.subarray(pos, pos + len);
+        let sp = 0;
+        while (sp < packed.length) {
+          const [v, np] = readVarint(packed, sp);
           out.push(v);
           sp = np;
         }
@@ -215,72 +216,41 @@ export function concatBytes(chunks: Uint8Array[]): Uint8Array {
 }
 
 /**
- * Replaces every length-delimited UTF-8 field whose value equals `oldStr`
- * (recursing into nested protobuf messages) with `newStr`, rewriting varint
- * lengths as needed. Returns `{ out, count }`.
+ * Rewrites field 6 (`cascade_id`) of `trajectory_metadata_blob` directly from
+ * `srcId` to `dstId`, refusing if field 6 is missing or does not match `srcId`.
  */
-export function pbReplaceExactString(
-  buf: Uint8Array,
-  oldStr: string,
-  newStr: string,
-): { out: Uint8Array; count: number } {
-  const chunks: Uint8Array[] = [];
-  let pos = 0;
-  let count = 0;
-  while (pos < buf.length) {
-    const start = pos;
-    let tag: number;
-    try {
-      [tag, pos] = readVarint(buf, pos);
-    } catch {
-      return { out: buf, count: 0 };
-    }
-    const wire = tag & 7;
-    if (wire === 0) {
-      try {
-        [, pos] = readVarintBig(buf, pos);
-      } catch {
-        return { out: buf, count: 0 };
-      }
-      chunks.push(buf.subarray(start, pos));
-    } else if (wire === 1) {
-      if (pos + 8 > buf.length) return { out: buf, count: 0 };
-      pos += 8;
-      chunks.push(buf.subarray(start, pos));
-    } else if (wire === 5) {
-      if (pos + 4 > buf.length) return { out: buf, count: 0 };
-      pos += 4;
-      chunks.push(buf.subarray(start, pos));
-    } else if (wire === 2) {
-      let len: number;
-      try {
-        [len, pos] = readVarint(buf, pos);
-      } catch {
-        return { out: buf, count: 0 };
-      }
-      if (pos + len > buf.length) return { out: buf, count: 0 };
-      const payload = buf.subarray(pos, pos + len);
-      pos += len;
-      const text = UTF8_DECODER.decode(payload);
-      let next: Uint8Array = payload;
-      if (text === oldStr) {
-        next = UTF8_ENCODER.encode(newStr);
-        count++;
-      } else if (oldStr.length > 0 && text.includes(oldStr)) {
-        const sub = pbReplaceExactString(payload, oldStr, newStr);
-        if (sub.count > 0) {
-          next = sub.out;
-          count += sub.count;
-        }
-      }
-      chunks.push(writeVarint(tag), writeVarint(next.length), next);
-    } else {
-      return { out: buf, count: 0 };
-    }
+function rewriteMetadataCascadeId(
+  data: Uint8Array,
+  srcId: string,
+  dstId: string,
+): Uint8Array {
+  let fields: PbField[];
+  try {
+    fields = parsePbFields(data);
+  } catch {
+    throw new Error(
+      "cannot read trajectory_metadata_blob (format differs from agy 1.5.17)",
+    );
   }
-  return count > 0
-    ? { out: concatBytes(chunks), count }
-    : { out: buf, count: 0 };
+  let matched = 0;
+  const out = fields.map((f) => {
+    if (f.field === 6 && f.wire === 2 && f.payload) {
+      if (UTF8_DECODER.decode(f.payload) !== srcId) {
+        throw new Error(
+          "trajectory_metadata_blob field 6 does not name the source conversation (schema differs from agy 1.5.17)",
+        );
+      }
+      matched++;
+      return encodePbString(6, dstId);
+    }
+    return f.raw;
+  });
+  if (matched !== 1) {
+    throw new Error(
+      "trajectory_metadata_blob lacks field 6 cascade_id (schema differs from agy 1.5.17)",
+    );
+  }
+  return concatBytes(out);
 }
 
 // ---------------------------------------------------------------------------
@@ -459,8 +429,8 @@ export function copyAntigravityConversation(options: {
   dstId: string;
   /** Optional mutation of the copied SQLite DB before moving it into place. */
   mutateDb?: (db: Database) => void;
-  /** Optional transformation of the copied transcript bytes (up to its last newline). */
-  transformTranscript?: (raw: Buffer) => Buffer;
+  /** Pre-built transcript bytes to write instead of re-reading the source transcript. */
+  transcriptBytes?: Buffer;
 }): void {
   const { srcConfigDir, srcId, dstDataDir, dstId } = options;
   assertSessionId(srcId);
@@ -481,16 +451,17 @@ export function copyAntigravityConversation(options: {
   try {
     // 1. Copy transcript (up to its last complete line) BEFORE snapshotting
     // SQLite so the DB holds at least every step in the transcript.
-    if (existsSync(srcTranscript)) {
+    if (options.transcriptBytes !== undefined) {
+      mkdirSync(dirname(dstTranscript), { recursive: true, mode: 0o700 });
+      writeFileSync(dstTranscript, options.transcriptBytes, { mode: 0o600 });
+    } else if (existsSync(srcTranscript)) {
       const raw = readFileSync(srcTranscript);
       const lastNl = raw.lastIndexOf(0x0a);
       if (lastNl >= 0) {
-        const prefix = raw.subarray(0, lastNl + 1);
-        const body = options.transformTranscript
-          ? options.transformTranscript(prefix)
-          : prefix;
         mkdirSync(dirname(dstTranscript), { recursive: true, mode: 0o700 });
-        writeFileSync(dstTranscript, body, { mode: 0o600 });
+        writeFileSync(dstTranscript, raw.subarray(0, lastNl + 1), {
+          mode: 0o600,
+        });
       }
     }
 
@@ -520,6 +491,14 @@ export function copyAntigravityConversation(options: {
     try {
       assertSchema(dstDb, COPY_SCHEMA);
       dstDb.transaction(() => {
+        const metaCount = dstDb
+          .query("SELECT COUNT(*) as c FROM trajectory_meta")
+          .get() as { c: number } | null;
+        if (metaCount?.c !== 1) {
+          throw new Error(
+            `Antigravity's store holds ${metaCount?.c ?? 0} trajectory_meta rows (schema differs from agy 1.5.17)`,
+          );
+        }
         dstDb.run(
           "UPDATE trajectory_meta SET cascade_id = ?, trajectory_id = ?",
           [dstId, crypto.randomUUID()],
@@ -527,13 +506,16 @@ export function copyAntigravityConversation(options: {
         const meta = dstDb
           .query("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
           .get() as { data: Uint8Array | null } | null;
-        if (meta?.data) {
-          const updated = pbReplaceExactString(meta.data, srcId, dstId);
-          dstDb.run(
-            "UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'",
-            [updated.out],
+        if (!meta?.data) {
+          throw new Error(
+            "Antigravity's store lacks trajectory_metadata_blob 'main' (schema differs from agy 1.5.17)",
           );
         }
+        const updated = rewriteMetadataCascadeId(meta.data, srcId, dstId);
+        dstDb.run(
+          "UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'",
+          [updated],
+        );
       })();
       options.mutateDb?.(dstDb);
     } finally {
@@ -940,8 +922,9 @@ export function writeAntigravityEditedCopy(options: {
   const stepIndex = step.step_index;
 
   // Walk the active branch across the whole transcript so edits to rewound
-  // entries or entries hidden behind a compaction are refused.
-  const active: { at: number; step: number; type: unknown }[] = [];
+  // entries or entries hidden behind a compaction are refused, and lines that
+  // started a new branch account for the leading `rewind` item (n = 0).
+  const parsedRows: { at: number; step_index: number; type: unknown }[] = [];
   let cursor = 0;
   while (cursor < prefix.length) {
     const nl = prefix.indexOf(0x0a, cursor);
@@ -952,22 +935,20 @@ export function writeAntigravityEditedCopy(options: {
         type?: unknown;
       };
       if (typeof obj?.step_index === "number") {
-        const prev = active.at(-1)?.step;
-        if (prev !== undefined && obj.step_index <= prev) {
-          let cut = active.length;
-          while (cut > 0 && (active[cut - 1]?.step ?? -1) >= obj.step_index) {
-            cut--;
-          }
-          active.length = cut;
-        }
-        active.push({ at: cursor, step: obj.step_index, type: obj.type });
+        parsedRows.push({
+          at: cursor,
+          step_index: obj.step_index,
+          type: obj.type,
+        });
       }
     } catch {
       // Skip malformed lines.
     }
     cursor = nl + 1;
   }
-  if (!active.some((a) => a.at === at)) {
+  const { active, rewound: branchStarts } = antigravityActiveWalk(parsedRows);
+  const targetRow = active.find((a) => a.at === at);
+  if (!targetRow) {
     throw new EditRefused(
       "A rewind dropped this entry, so the copy does not hold it",
     );
@@ -978,10 +959,13 @@ export function writeAntigravityEditedCopy(options: {
     );
   }
 
+  // branchReader prepends a `rewind` item at n = 0 on the line that starts a
+  // new branch, shifting the prompt/reply entry numbers on that line by +1.
+  const entryIndex = branchStarts.has(targetRow) ? n - 1 : n;
   const entries = antigravityItems(step, undefined).filter(
     (i) => i.kind !== "usage",
   );
-  const entry = entries[n];
+  const entry = entryIndex >= 0 ? entries[entryIndex] : undefined;
   if (entry?.kind !== "prompt" && entry?.kind !== "reply") {
     throw new EditRefused("The transcript holds no prompt or reply there");
   }
@@ -995,7 +979,11 @@ export function writeAntigravityEditedCopy(options: {
     entry.text,
     text,
   );
-  const editedLineBytes = Buffer.from(editedLine, "utf8");
+  const editedTranscript = Buffer.concat([
+    prefix.subarray(0, at),
+    Buffer.from(editedLine, "utf8"),
+    prefix.subarray(lineEnd),
+  ]);
   const dstId = crypto.randomUUID();
 
   copyAntigravityConversation({
@@ -1003,17 +991,7 @@ export function writeAntigravityEditedCopy(options: {
     srcId: sessionId,
     dstDataDir: srcDataDir,
     dstId,
-    transformTranscript: (buf) => {
-      // Splice the edited line into the exact byte range of the target line.
-      if (buf.length < lineEnd + 1) {
-        throw new EditRefused("The transcript changed while editing");
-      }
-      return Buffer.concat([
-        buf.subarray(0, at),
-        editedLineBytes,
-        buf.subarray(lineEnd),
-      ]);
-    },
+    transcriptBytes: editedTranscript,
     mutateDb: (db) => {
       assertSchema(db, EDIT_SCHEMA);
       const row = db

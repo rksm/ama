@@ -10,6 +10,7 @@
 // The server calls these functions; the page never names a file.
 
 import {
+  antigravityActiveWalk,
   antigravityItems,
   antigravityMedia,
   antigravityNeedsCall,
@@ -603,6 +604,8 @@ export async function branchReader(
     const node = branchNode(file.format, parsed.line, parsed.entries);
     let after = file.parts.find((part) => part.start === at)?.after;
     if (file.format === "antigravity") {
+      // lessismore: out-of-order step_index values from a legacy shared-folder
+      // takeover (E4) also fold here; per-agent data folders prevent takeovers.
       const stepIndex =
         typeof (parsed.line as { step_index?: unknown } | undefined)
           ?.step_index === "number"
@@ -1099,7 +1102,9 @@ export function parseLines(text: string, format: string): Item[] {
     }
   });
   if (format === "pi") lines = activeBranch(lines);
-  if (format === "antigravity") lines = antigravityActiveBranch(lines);
+  if (format === "antigravity") {
+    lines = antigravityActiveWalk(lines as { step_index?: unknown }[]).active;
+  }
   let previous: unknown;
   return lines.flatMap((line) => {
     try {
@@ -1112,27 +1117,6 @@ export function parseLines(text: string, format: string): Item[] {
       return []; // the parsers trust the field types, and this one was wrong
     }
   });
-}
-
-/**
- * Keeps only the active branch of Antigravity transcript lines: when a line's
- * `step_index` is not above the previous line's, it drops back to the latest
- * earlier line with at least that index (docs/antigravity/E10.org).
- */
-function antigravityActiveBranch(lines: unknown[]): unknown[] {
-  const out: { step: number; line: unknown }[] = [];
-  for (const line of lines) {
-    const step = (line as { step_index?: unknown } | null)?.step_index;
-    if (typeof step !== "number") continue;
-    const prev = out.at(-1)?.step;
-    if (prev !== undefined && step <= prev) {
-      let cut = out.length;
-      while (cut > 0 && (out[cut - 1]?.step ?? -1) >= step) cut--;
-      out.length = cut;
-    }
-    out.push({ step, line });
-  }
-  return out.map((x) => x.line);
 }
 
 /** The head's first prompt and a bounded tail, with offsets for the shared history walk. */

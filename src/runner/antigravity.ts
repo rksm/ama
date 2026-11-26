@@ -527,11 +527,17 @@ export async function startAntigravity(
     }
   }
 
+  /** Time limit for starting a replacement `agy acp` process during a rewind. */
+  const REWIND_START_MS = 30_000;
+
   /** Spawns a fresh `agy acp`, initializes ACP, opens or resumes the session, and applies settings. */
-  async function openProcess(mode: "new" | "resume"): Promise<AgyProcess> {
+  async function openProcess(
+    mode: "new" | "resume",
+    timeoutMs?: number,
+  ): Promise<AgyProcess> {
     const proc = spawnProcess();
     active = proc;
-    try {
+    const run = async (): Promise<AgyProcess> => {
       await proc.call("initialize", {
         protocolVersion: 1,
         clientCapabilities: {
@@ -558,9 +564,26 @@ export async function startAntigravity(
       configOptions = opened.configOptions;
       await apply(proc, wanted);
       return proc;
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (timeoutMs !== undefined) {
+        return await Promise.race([
+          run(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("agy did not answer in time")),
+              timeoutMs,
+            );
+          }),
+        ]);
+      }
+      return await run();
     } catch (err) {
+      const killTimer = setTimeout(() => proc.child.kill("SIGKILL"), 5000);
       proc.child.kill("SIGTERM");
       await proc.ended;
+      clearTimeout(killTimer);
       const { code, signal } = await proc.child.exited;
       // ACP's error for a missing sign-in.
       const signIn =
@@ -570,6 +593,8 @@ export async function startAntigravity(
       throw new Error(
         `agy did not start (exit code ${code}, signal ${signal}): ${errorMessage(err)}.${signIn}`,
       );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
@@ -682,24 +707,38 @@ export async function startAntigravity(
     const old = live;
     owner = null;
     await old.stop();
+    const rewindStartMs =
+      Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS) > 0
+        ? Number(options.env.AMA_AGY_REWIND_TIMEOUT_MS)
+        : REWIND_START_MS;
+    let cut = false;
     try {
       cutAntigravityDb(dbPath, stepIndex);
-      const next = await openProcess("resume");
-      live = owner = next;
+      cut = true;
+      // Commit the rewind state as soon as SQLite is cut so a failed restart
+      // (or its recovery) never leaves the record out of step with the store.
       rewound = {
         prompt: promptId,
         bytes: antigravityTranscriptBytes(dataRoot, sessionId),
       };
       onEvent({ type: "conversation", conversation: currentConversation() });
+      const next = await openProcess("resume", rewindStartMs);
+      live = owner = next;
       onEvent({ type: "settings", settings: settingsOf() });
     } catch (err) {
-      const recovered = await openProcess("resume").catch(() => null);
+      const recovered = await openProcess("resume", rewindStartMs).catch(
+        () => null,
+      );
       if (recovered) {
         live = owner = recovered;
       } else {
         onEvent({ type: "exit", code: 1, signal: null });
       }
-      throw new Error(`Antigravity refused the rewind: ${errorMessage(err)}`);
+      throw new Error(
+        cut
+          ? `the rewind took, but agy did not start again: ${errorMessage(err)}`
+          : `Antigravity refused the rewind: ${errorMessage(err)}`,
+      );
     }
   }
   let rewinding: Promise<void> = Promise.resolve();

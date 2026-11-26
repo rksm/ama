@@ -597,6 +597,8 @@ export async function runnerRoute(
             }
             throw new Error(result.error ?? "edit copy failed");
           }
+          // lessismore: as for Claude, Codex, and Pi, a copy whose switch is
+          // later refused stays in the agent's data folder unused.
           copy = result.session;
         } else {
           copy = await writeEditedCopy(record, found.target.ssh, {

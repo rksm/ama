@@ -8,6 +8,7 @@ import {
   dropped,
   entriesOf,
   localRewind,
+  pendingRewindPrompt,
   type RunBlock,
   rewindLabel,
   runLabel,
@@ -352,4 +353,52 @@ test("a local rewind keeps what a rewind on the picked prompt's own line dropped
     after: kept.at,
   };
   expect(dropped([...loaded, rewound, next], picked.at)).toBe(true);
+});
+
+test("pendingRewindPrompt ignores a reused step_index at or after rewindBytes when the new prompt arrives first", () => {
+  const p0: Entry = {
+    at: 0,
+    n: 0,
+    time: null,
+    kind: "prompt",
+    text: "first",
+    absorbed: false,
+    images: [],
+    id: "0",
+  };
+  const oldP2: Entry = {
+    at: 827,
+    n: 0,
+    time: null,
+    kind: "prompt",
+    text: "old second",
+    absorbed: false,
+    images: [],
+    id: "2",
+  };
+  // Before the new prompt arrives, pendingRewindPrompt finds oldP2 (at < 21834).
+  expect(pendingRewindPrompt([p0, oldP2], "2", 21834)?.at).toBe(827);
+
+  // When the new branch's prompt (same id "2") arrives at byte 21834 before
+  // runner.rewind clears, oldP2 is dropped and newP2 has at >= 21834 -> undefined.
+  const rewindMark: Entry = {
+    at: 21834,
+    n: 0,
+    time: null,
+    kind: "rewind",
+    after: 826,
+  };
+  const newP2: Entry = {
+    at: 21834,
+    n: 1,
+    time: null,
+    kind: "prompt",
+    text: "new second",
+    absorbed: false,
+    images: [],
+    id: "2",
+  };
+  expect(
+    pendingRewindPrompt([p0, oldP2, rewindMark, newP2], "2", 21834),
+  ).toBeUndefined();
 });

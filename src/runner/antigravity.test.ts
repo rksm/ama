@@ -945,3 +945,97 @@ test("resume keeps conversation.rewind while the transcript has not grown, and d
   });
   await cleared.adapter.stop();
 });
+
+test("rewind keeps conversation.rewind in the record when the first restart fails and recovery succeeds", async () => {
+  const gemini = join(root, "gemini-fail-once");
+  const dataDir = join(gemini, "ama", basename(root));
+  await mkdir(join(dataDir, "conversations"), { recursive: true });
+  await mkdir(join(dataDir, "brain", SECOND, ".system_generated", "logs"), {
+    recursive: true,
+  });
+  const tBytes = Buffer.byteLength('{"step_index":0}\n{"step_index":2}\n');
+  await writeFile(
+    antigravityTranscriptPath(dataDir, SECOND),
+    '{"step_index":0}\n{"step_index":2}\n',
+  );
+  makeAgyDb(antigravityDbPath(dataDir, SECOND), SECOND);
+
+  // Spawn 1 succeeds, spawn 2 exits with error (failed post-cut restart), spawn 3 succeeds (recovery).
+  const countFile = join(root, "spawn-count");
+  const flakyAgy = join(root, "flaky-agy");
+  await writeFile(
+    flakyAgy,
+    `#!/bin/sh
+shift 2
+if [ "$1" = --app-data-dir ]; then shift 2; fi
+n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
+printf '%s' "$n" > ${JSON.stringify(countFile)}
+if [ "$n" -eq 2 ]; then exit 42; fi
+exec ${process.execPath} ${REPLAY} "$@"
+`,
+  );
+  await chmod(flakyAgy, 0o755);
+
+  const agy = await start(fixture("resume"), {
+    command: flakyAgy,
+    args: [fixture("resume"), "--gemini-dir", gemini],
+    from: { conversation: conversation(SECOND, dataDir), fork: false },
+  });
+  await agy.next("activity");
+
+  await expect(agy.adapter.rewind("2", false)).rejects.toThrow(
+    "the rewind took, but agy did not start again",
+  );
+  // SQLite was cut and the record received conversation.rewind despite the failed restart.
+  expect(agy.events.filter((e) => e.type === "conversation").at(-1)).toEqual({
+    type: "conversation",
+    conversation: {
+      ...conversation(SECOND, dataDir),
+      rewind: { prompt: "2", bytes: tBytes },
+    },
+  });
+  // Recovery process is alive (no exit emitted).
+  expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(0);
+  expect(await readFile(countFile, "utf8")).toBe("3");
+  await agy.adapter.stop();
+});
+
+test("rewind times out cleanly when the replacement agy hangs instead of blocking forever", async () => {
+  const gemini = join(root, "gemini-hang");
+  const dataDir = join(gemini, "ama", basename(root));
+  await mkdir(join(dataDir, "conversations"), { recursive: true });
+  makeAgyDb(antigravityDbPath(dataDir, SECOND), SECOND);
+
+  // Spawn 1 replays normally; spawns 2 and 3 hang without answering initialize.
+  const countFile = join(root, "hang-count");
+  const hangAgy = join(root, "hang-agy");
+  await writeFile(
+    hangAgy,
+    `#!/bin/sh
+shift 2
+if [ "$1" = --app-data-dir ]; then shift 2; fi
+n=$(($(cat ${JSON.stringify(countFile)} 2>/dev/null || echo 0) + 1))
+printf '%s' "$n" > ${JSON.stringify(countFile)}
+if [ "$n" -ge 2 ]; then exec sleep 30; fi
+exec ${process.execPath} ${REPLAY} "$@"
+`,
+  );
+  await chmod(hangAgy, 0o755);
+
+  const agy = await start(fixture("resume"), {
+    command: hangAgy,
+    args: [fixture("resume"), "--gemini-dir", gemini],
+    env: {
+      PATH: process.env.PATH ?? "",
+      AMA_AGY_REWIND_TIMEOUT_MS: "150",
+    },
+    from: { conversation: conversation(SECOND, dataDir), fork: false },
+  });
+  await agy.next("activity");
+
+  await expect(agy.adapter.rewind("2", false)).rejects.toThrow(
+    "agy did not answer in time",
+  );
+  // Both replacement and recovery timed out, so exit was emitted cleanly.
+  expect(agy.events.filter((e) => e.type === "exit")).toHaveLength(1);
+});

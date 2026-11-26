@@ -97,6 +97,7 @@ import {
   type ItemBlock,
   keyOf,
   localRewind,
+  pendingRewindPrompt,
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
@@ -381,25 +382,20 @@ export function openConversation(
    * own rewind once the transcript's entries alone drop the picked prompt.
    */
   function settleLocal(): void {
-    const kept = agentMessage?.agent?.record.runner.rewind;
+    const runner = agentMessage?.agent?.record.runner;
+    const kept = runner?.rewind ?? null;
+    const keptBytes = runner?.rewindBytes ?? null;
     const all = [...entries.values()];
-    let prompt: Entry | undefined;
-    if (kept) {
-      // Pick the newest non-dropped matching prompt so repeated rewinds to the
-      // same step_index (Antigravity) attach to the active branch.
-      for (const e of all) {
-        if (e.kind === "prompt" && e.id === kept && !dropped(all, e.at)) {
-          if (!prompt || e.at > prompt.at) prompt = e;
-        }
+    if (local && dropped(all, local.picked)) local = null;
+    if (kept && !local) {
+      const prompt = pendingRewindPrompt(all, kept, keptBytes);
+      if (prompt) {
+        local = {
+          rewind: localRewind(all, prompt.at),
+          picked: prompt.at,
+        };
       }
     }
-    if (kept && prompt && !local) {
-      local = {
-        rewind: localRewind(all, prompt.at),
-        picked: prompt.at,
-      };
-    }
-    if (local && dropped(all, local.picked)) local = null;
   }
   /** The loaded entries, with the page's own rewind. */
   const loaded = () =>

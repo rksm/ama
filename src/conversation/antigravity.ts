@@ -166,6 +166,33 @@ const TITLE_ARGS = [
 const SUBAGENT_PROMPT =
   /^[\s\S]*?<SYSTEM_MESSAGE>\n\[Message\] [^\n]*sender=(?!system )[^\s/]+ priority=\S+ content=([\s\S]*)\n<\/SYSTEM_MESSAGE>$/;
 
+/**
+ * Walks Antigravity transcript lines in order and keeps only the active branch:
+ * when a line's `step_index` is not above the previous line's, it starts a new
+ * branch and drops back to the latest earlier line with at least that index
+ * (docs/antigravity/E10.org). `rewound` holds the active lines that started a
+ * new branch (those that `branchReader` prefixes with a `rewind` item at n=0).
+ */
+export function antigravityActiveWalk<T extends { step_index?: unknown }>(
+  lines: readonly T[],
+): { active: T[]; rewound: Set<T> } {
+  const active: { step: number; line: T }[] = [];
+  const rewound = new Set<T>();
+  for (const line of lines) {
+    const step = line?.step_index;
+    if (typeof step !== "number") continue;
+    const prev = active.at(-1)?.step;
+    if (prev !== undefined && step <= prev) {
+      let cut = active.length;
+      while (cut > 0 && (active[cut - 1]?.step ?? -1) >= step) cut--;
+      active.length = cut;
+      rewound.add(line);
+    }
+    active.push({ step, line });
+  }
+  return { active: active.map((x) => x.line), rewound };
+}
+
 /** The items of one parsed transcript line. `previous` may be the step's PLANNER_RESPONSE. */
 export function antigravityItems(line: unknown, previous: unknown): Item[] {
   const step = line as Step;
