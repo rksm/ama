@@ -11,7 +11,7 @@
 // - GET prompts, and prompts?all: the prompts sent in the agent's folder,
 //   or in all folders, on its machine. See PromptHistory.
 // - GET background?id=<task ID>: the end of the output of one of the
-//   agent's Claude background tasks. See TaskOutput.
+//   agent's background tasks. See TaskOutput.
 // - GET subagents/<id>/conversation?before=<offset> and
 //   subagents/<id>/entry?at=<offset>: as above, for one subagent.
 //
@@ -275,7 +275,12 @@ export async function handleConversationRequest(
     if (!task) return errorResponse(404, "no such background task");
     try {
       const answer: TaskOutput = {
-        output: await reader.readTaskOutput(task, target.ssh, req.signal),
+        output: await reader.readTaskOutput(
+          task,
+          target.ssh,
+          req.signal,
+          agent.record.conversation ?? undefined,
+        ),
       };
       return Response.json(answer, { headers: NO_STORE });
     } catch (err) {

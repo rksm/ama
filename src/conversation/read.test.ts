@@ -1653,6 +1653,70 @@ test("readTasks greps the whole Claude transcript, and readTaskOutput finds a ta
   expect(
     await readTaskOutput(task("bjchmya29", join(home, "secret")), withTemp),
   ).toBe("\x1b[32mok\x1b[0m\nbuilt\n");
+
+  // Antigravity's background tasks and their .system_generated/tasks/*.log output.
+  const agyBgId = "62b864ba-0e74-4077-899d-e460e46a54ed";
+  const agyData = join(home, ".gemini", "ama", "agy-bg");
+  const agyBgRoot = join(agyData, "brain", agyBgId, ".system_generated");
+  await mkdir(join(agyBgRoot, "logs"), { recursive: true });
+  await mkdir(join(agyBgRoot, "tasks"), { recursive: true });
+  await writeFile(
+    join(agyBgRoot, "logs", "transcript_full.jsonl"),
+    readFileSync(
+      join(import.meta.dir, "fixtures", "antigravity", "background.jsonl"),
+      "utf8",
+    ),
+  );
+  const agyLog = join(agyBgRoot, "tasks", "task-3.log");
+  await writeFile(agyLog, "bg-ok\r\n");
+  const agyBgSession = {
+    agent: "antigravity",
+    kind: "id",
+    value: agyBgId,
+    configDir: agyData,
+  };
+  const agyBg = await readTasks({ conversation: agyBgSession }, machine);
+  expect(agyBg?.background.map((b) => [b.id, b.status, b.outcome])).toEqual([
+    ["task-3", "completed", "completed (exit code 0)"],
+    ["task-9", "failed", "failed with exit code 2"],
+    ["task-15", "stopped", "stopped"],
+  ]);
+  // Named log file directly, and fallback under the agent's data folder.
+  expect(await readTaskOutput(task("task-3", agyLog), withTemp)).toBe(
+    "bg-ok\r\n",
+  );
+  expect(
+    await readTaskOutput(
+      task("task-3", null),
+      withTemp,
+      undefined,
+      agyBgSession,
+    ),
+  ).toBe("bg-ok\r\n");
+  // Also finds logs under ~/.gemini/antigravity-cli/brain for older records.
+  const agyLegacyTasks = join(
+    home,
+    ".gemini",
+    "antigravity-cli",
+    "brain",
+    agyId,
+    ".system_generated",
+    "tasks",
+  );
+  await mkdir(agyLegacyTasks, { recursive: true });
+  await writeFile(join(agyLegacyTasks, "task-11.log"), "done\r\n");
+  expect(
+    await readTaskOutput(task("task-11", null), withTemp, undefined, {
+      agent: "antigravity",
+      kind: "id",
+      value: agyId,
+    }),
+  ).toBe("done\r\n");
+  // Rejects bad IDs and paths that leave .system_generated/tasks/<id>.log.
+  expect(await readTaskOutput(task("../task-3", agyLog), withTemp)).toBeNull();
+  expect(
+    await readTaskOutput(task("task-3", join(home, "secret")), withTemp),
+  ).toBeNull();
 });
 
 test("a prompt from Clippy's box comes without its view block, which the entry keeps", () => {

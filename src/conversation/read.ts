@@ -803,12 +803,11 @@ export async function promptsWith(
 }
 
 /**
- * Claude Code's or Antigravity's task list (and Claude's background tasks,
- * tasks.ts). One grep on the agent's machine finds the lines of the whole
- * transcript that name them, since a task can start long before its last
- * update. For Claude it leaves out records of API requests and of its queue,
- * which repeat the conversation. Null for other agents and without a
- * transcript.
+ * Claude Code's or Antigravity's task list and background tasks (tasks.ts).
+ * One grep on the agent's machine finds the lines of the whole transcript
+ * that name them, since a task can start long before its last update. For
+ * Claude it leaves out records of API requests and of its queue, which
+ * repeat the conversation. Null for other agents and without a transcript.
  */
 // lessismore: each read greps the whole transcript, up to about 0.7 MB of
 // lines for the largest ones. Revisit when the polls of remote agents get
@@ -840,15 +839,15 @@ LC_ALL=C grep -a -F ${patterns} -- "$f"${skip} | LC_ALL=C cut -b 1-${LINE_BYTES}
 const OUTPUT_BYTES = 64 * 1024;
 
 /**
- * The end of a Claude background task's output, or null when its file is
- * gone. Claude names the file in the transcript (BackgroundTask.output),
- * but names a monitor's only at its end. Until then, the read looks for the
- * task's ID under the temp folders that Claude uses: the reading shell's
- * and the default one, which a runner's agent has, since its unit sets no
- * TMPDIR. The folder below names the session that ran the task, which can
- * differ from the transcript's, as after a /clear. It looks in no nix
- * shell's TMPDIR: a glob over /tmp/nix-shell.* reads every such folder,
- * which nix leaves behind by the ten thousand, and took 7 s.
+ * The end of a background task's output, or null when its file is gone.
+ * Claude names the file in the transcript (BackgroundTask.output), except for
+ * a running monitor, where the read looks under Claude's temp folders: the
+ * reading shell's and `/tmp`, which a runner's agent has since its unit sets
+ * no TMPDIR. It looks in no nix shell's TMPDIR: a glob over /tmp/nix-shell.*
+ * reads every such folder, which nix leaves behind by the ten thousand, and
+ * took 7 s. Antigravity names `<data folder>/brain/<session>/.system_generated/tasks/<id>.log`
+ * in the transcript, and with `session` the read also looks in both agy data
+ * folders (`antigravityRoots`).
  */
 // lessismore: a running monitor's output shows only from these temp folders.
 // Revisit when an agent runs Claude with another TMPDIR.
@@ -856,16 +855,33 @@ export async function readTaskOutput(
   task: Pick<BackgroundTask, "id" | "output">,
   ssh: Ssh,
   signal?: AbortSignal,
+  session?: ConversationRef,
 ): Promise<string | null> {
   const { id, output } = task;
   if (!TASK_ID.test(id)) return null;
   const named =
-    output?.startsWith("/") && output.endsWith(`/tasks/${id}.output`)
+    output?.startsWith("/") &&
+    !output.includes("/../") &&
+    (output.endsWith(`/tasks/${id}.output`) ||
+      output.endsWith(`/.system_generated/tasks/${id}.log`))
       ? shellQuote(output)
       : "";
+  const agy =
+    session?.agent === "antigravity" && !session.value.includes("/")
+      ? antigravityRoots(session).map(
+          (root) =>
+            `${root}/brain/${shellQuote(session.value)}/.system_generated/tasks/${id}.log`,
+        )
+      : [];
   const found = `claude-$(id -u)/*/*/tasks/${id}.output`;
+  const candidates = [
+    named,
+    ...agy,
+    `"\${CLAUDE_CODE_TMPDIR:-\${TMPDIR:-/tmp}}"/${found}`,
+    `/tmp/${found}`,
+  ].filter(Boolean);
   const text = await runScript(
-    `for f in ${named} "\${CLAUDE_CODE_TMPDIR:-\${TMPDIR:-/tmp}}"/${found} /tmp/${found}; do
+    `for f in ${candidates.join(" ")}; do
   [ -f "$f" ] && exec tail -c ${OUTPUT_BYTES} "$f"
 done
 exit 1`,
@@ -877,8 +893,8 @@ exit 1`,
   return text;
 }
 
-/** Claude's background task IDs, such as "bx5rh3rd2". They go into a shell script. */
-export const TASK_ID = /^[A-Za-z0-9]{1,64}$/;
+/** Background task IDs, such as Claude's "bx5rh3rd2" or Antigravity's "task-11". They go into a shell script. */
+export const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
 /**
  * The items of the lines in `text`, a part of a transcript in `format`, each
@@ -1396,12 +1412,10 @@ function idPaths(session: ConversationRef, id: string): string[] {
     case "grok":
       return [`${folder}/sessions/*/${id}/updates.jsonl`];
     case "antigravity":
-      // The record names an agent's own data folder, or the Gemini folder
-      // for a conversation in agy's default one (src/runner/antigravity.ts).
-      return [
-        `${folder}/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
-        `${folder}/antigravity-cli/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
-      ];
+      return antigravityRoots(session).map(
+        (root) =>
+          `${root}/brain/${id}/.system_generated/logs/transcript_full.jsonl`,
+      );
     case "pi":
       // A Pi agent names its session by the file, but a resume by ID finds
       // the file by the ID at the end of its name (src/server/start.ts).
@@ -1409,6 +1423,16 @@ function idPaths(session: ConversationRef, id: string): string[] {
     default:
       return [];
   }
+}
+
+/**
+ * The agy data folders for an Antigravity session, as shell words: the
+ * record's own data folder, and agy's default `antigravity-cli` folder under
+ * a Gemini folder from before per-agent folders (src/runner/antigravity.ts).
+ */
+function antigravityRoots(session: ConversationRef): string[] {
+  const folder = configFolder(session);
+  return [folder, `${folder}/antigravity-cli`];
 }
 
 /** The variable that moves each harness's config folder, which a profile can set. */

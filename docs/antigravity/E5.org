@@ -1,0 +1,27 @@
+#+TITLE: E5: Antigravity's background tasks and subagents
+#+DATE: [2026-11-26 Thu]
+
+* What I ran
+
+- Antigravity CLI 1.5.17 (~agy --version~) through Robert's gateway wrapper on storm's PATH, in a scratch copy of =~/.gemini= (without hooks or MCP servers, passed with ~--gemini-dir~), its own data folder ~--app-data-dir ama/e5~, and a scratch workspace under =/tmp/ama-agy-e5/project= with a file =note.txt=.
+- Model: ~gemini-3.8-flash-high~.
+- Prompt 1 ran three commands with ~run_command~ and ~WaitMsBeforeAsync: 500~: ~sleep 2 && echo bg-ok~, ~sleep 2 && echo bg-fail && exit 2~, and ~sleep 60 && echo never~ checked with ~manage_task~ (~Action: "status"~) and killed with ~manage_task~ (~Action: "kill"~).
+- Prompt 2 ran ~invoke_subagent~ with ~TypeName: "research"~ and ~Role: "Note Reader"~ to read =note.txt= and report back.
+- The background-task lines (steps 0-25) are saved as =src/conversation/fixtures/antigravity/background.jsonl=.
+
+* Findings: background tasks
+
+- When a ~run_command~ call outlives ~WaitMsBeforeAsync~, its ~GENERIC~ result step (at ~step_index + 1 + k~, with ~status: "RUNNING"~) begins:
+
+#+BEGIN_EXAMPLE
+Tool is running as a background task with task id: 62b864ba-0e74-4077-899d-e460e46a54ed/task-3
+Task Description: sleep 2 && echo bg-ok
+Task logs are available at: file:///tmp/ama-agy-e5/gemini/ama/e5/brain/62b864ba-0e74-4077-899d-e460e46a54ed/.system_generated/tasks/task-3.log
+#+END_EXAMPLE
+
+- The log file sits at =<data folder>/brain/<session ID>/.system_generated/tasks/task-N.log= and holds the command's raw output (with CR LF endings).
+- ~manage_task~ with ~Action: "status"~ returns ~Task: <session ID>/task-N~, ~Status: RUNNING~ or ~Status: DONE~, and ~Log: file://...~. With ~Action: "kill"~ it returns ~Task "<session ID>/task-N" cancelled.~
+- When the task finishes, agy appends a ~SYSTEM_MESSAGE~ with ~sender=<session ID>/task-N~ and ~content=Task id "<session ID>/task-N" finished with result:\nCommand exited with code N.~ (or, for long output, a truncation header followed by ~Command exited with code N.~ before ~Command output:~; older transcripts indent ~The command exited with code N.~), and a ~Log: file://...~ line.
+- A killed task also appends a ~SYSTEM_MESSAGE~ with ~content=Task id "<session ID>/task-N" was canceled with result:\nTool execution was canceled~.
+- A server restart appends a ~SYSTEM_MESSAGE~ with ~[Notice] All your (subagents and )?background tasks have been stopped due to server restart.~, which stops any still-running background tasks.
+- The dashboard uses the short ID (~task-N~) as ~BackgroundTask.id~, the ~run_command~ call's ~toolSummary~ (or its command line) as ~title~, and reads the log file from the path named in the transcript or from both agy data folders (~<folder>/brain/...~ and ~<folder>/antigravity-cli/brain/...~).

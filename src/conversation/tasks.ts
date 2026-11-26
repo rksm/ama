@@ -10,6 +10,9 @@
 //   whole list on each call (`steps: [{title, status}]`, where `status` is
 //   pending, in_progress, done, skipped, or failed; done and skipped count as
 //   completed for the task list, failed stays open so the list stays visible).
+//   Its background tasks are `run_command` calls that outlive WaitMsBeforeAsync,
+//   checked or killed with `manage_task`, and ended by a system message
+//   (docs/antigravity/E5.org).
 //
 // The fold reads the parser's items, so a call's result applies the call:
 // a failed call changes nothing. A monitor ends at its timeout, at most an
@@ -35,7 +38,7 @@ export interface Task {
 }
 
 export interface BackgroundTask {
-  /** Claude's task ID, such as "bx5rh3rd2". It names the task's output file. */
+  /** The task ID, such as Claude's "bx5rh3rd2" or Antigravity's "task-11". It names the task's output file. */
   id: string;
   kind: "shell" | "monitor";
   /** The call's description, or its command. */
@@ -47,11 +50,11 @@ export interface BackgroundTask {
   status: string;
   /** When the call's result came. */
   started: string | null;
-  /** The end as Claude words it, such as "completed (exit code 0)", or null while it runs. */
+  /** The end as the harness words it, such as "completed (exit code 0)", or null while it runs. */
   outcome: string | null;
   /**
-   * The output file as Claude names it, under its temp folder. A monitor
-   * gets it only at its end.
+   * The output file as the harness names it: under Claude's temp folder, or
+   * under Antigravity's brain folder. A monitor gets it only at its end.
    */
   output: string | null;
 }
@@ -67,6 +70,15 @@ const CREATED = /^Task #(\S+) created successfully/;
 const SHELL_STARTED =
   /^Command running in background with ID: (\w+)\. Output is being written to: (\S+\.output)/;
 const MONITOR_STARTED = /^Monitor started \(task (\w+)/;
+const AGY_TASK_STARTED =
+  /^Tool is running as a background task with task id: (?:[^\s/]+\/)?([A-Za-z0-9][A-Za-z0-9-]{0,63})(?:\n|$)/;
+const AGY_TASK_LOG =
+  /^(?:Task logs are available at|Log): (file:\/\/\S+|\/\S+)/m;
+const AGY_TASK_STATUS = /^Status: (\w+)/m;
+const AGY_TASK_NOTICE =
+  /\[Message\] [^\n]*content=Task id "([^"]+)" (finished|was canceled) with result:\n([\s\S]*?)(?:\n<\/SYSTEM_MESSAGE>|$)/;
+const AGY_RESTART_NOTICE =
+  /\[Notice\] [^\n]*background tasks have been stopped due to server restart/;
 /** Monitor's default timeout, and the most it takes. */
 const MONITOR_TIMEOUT_MS = 300_000;
 const MONITOR_MAX_MS = 3_600_000;
@@ -94,11 +106,23 @@ export const TASK_LINES = [
 ];
 
 /**
- * Text that each Antigravity transcript line the fold needs holds: the
- * PLANNER_RESPONSE lines with an `update_steps` call, and the `GENERIC`
- * result steps that answer it with `OK` (docs/antigravity/E3.org).
+ * Text that each Antigravity transcript line the fold needs holds:
+ * `update_steps`, `run_command`, and `manage_task` calls, their results,
+ * and the system messages that end background tasks (docs/antigravity/E3.org,
+ * docs/antigravity/E5.org).
  */
-export const ANTIGRAVITY_TASK_LINES = ['"name":"update_steps"', '\\nOK"'];
+export const ANTIGRAVITY_TASK_LINES = [
+  '"name":"update_steps"',
+  '\\nOK"',
+  '"name":"run_command"',
+  '"name":"manage_task"',
+  "Tool is running as a background task with task id:",
+  "\\nStatus: ",
+  'cancelled."',
+  'canceled."',
+  'content=Task id \\"',
+  "background tasks have been stopped due to server restart",
+];
 
 /** The harnesses whose transcripts `readTasks` reads for a task list. */
 export const TASK_AGENTS: readonly string[] = ["claude", "antigravity"];
@@ -125,12 +149,17 @@ export function foldTasks(items: readonly Item[], now = Date.now()): Tasks {
     if (item.kind === "call") calls.set(item.id, item);
     if (item.kind === "context" && item.label === "task-notification") {
       notified(background, item.text);
+    } else if (item.kind === "context" && item.label === "system") {
+      agyNotified(background, item.text);
     }
     if (item.kind !== "result" || item.error) continue;
     const call = calls.get(item.id);
     if (!call) continue;
-    // The input of these tools is pretty JSON (claude.ts). Bash's is its command.
-    const input = call.tool === "Bash" ? {} : json(call.input);
+    // The input of these tools is pretty JSON. Bash's and run_command's is the command.
+    const input =
+      call.tool === "Bash" || call.tool === "run_command"
+        ? {}
+        : json(call.input);
     if (call.tool === "TaskCreate") {
       const id = item.output.match(CREATED)?.[1];
       const subject = text(input.subject);
@@ -208,6 +237,49 @@ export function foldTasks(items: readonly Item[], now = Date.now()): Tasks {
         task.status = "stopped";
         task.outcome = "stopped";
       }
+    } else if (call.tool === "run_command") {
+      const id = item.output.match(AGY_TASK_STARTED)?.[1];
+      if (!id) continue;
+      const args =
+        call.arguments && typeof call.arguments === "object"
+          ? (call.arguments as Record<string, unknown>)
+          : {};
+      background.set(id, {
+        id,
+        kind: "shell",
+        title: text(args.toolSummary) ?? call.title,
+        status: "running",
+        started: item.time,
+        outcome: null,
+        output: agyLogPath(item.output),
+      });
+    } else if (call.tool === "manage_task") {
+      const id = agyTaskId(input.TaskId);
+      const task = id ? background.get(id) : undefined;
+      if (!task) continue;
+      task.output = agyLogPath(item.output) ?? task.output;
+      if (input.Action === "kill") {
+        if (task.status === "running") {
+          task.status = "stopped";
+          task.outcome = "stopped";
+        }
+      } else if (input.Action === "status" && task.status === "running") {
+        const state = item.output.match(AGY_TASK_STATUS)?.[1]?.toUpperCase();
+        if (state === "DONE") {
+          task.status = "completed";
+          task.outcome = "completed";
+        } else if (state === "ERROR" || state === "FAILED") {
+          task.status = "failed";
+          task.outcome = "failed";
+        } else if (
+          state === "CANCELED" ||
+          state === "CANCELLED" ||
+          state === "KILLED"
+        ) {
+          task.status = "stopped";
+          task.outcome = "stopped";
+        }
+      }
     }
   }
   for (const [id, end] of timeouts) {
@@ -232,6 +304,75 @@ function notified(background: Map<string, BackgroundTask>, xml: string): void {
   const summary = unescapeXml(field("summary") ?? "");
   task.outcome = summary.match(/" ([^"]*)$/)?.[1] ?? status;
   task.output = field("output-file") ?? task.output;
+}
+
+/**
+ * Applies an Antigravity system message to its background task: a finished
+ * or canceled task notification, or a server restart that stopped every
+ * running background task.
+ */
+function agyNotified(
+  background: Map<string, BackgroundTask>,
+  message: string,
+): void {
+  if (AGY_RESTART_NOTICE.test(message)) {
+    for (const task of background.values()) {
+      if (task.status === "running") {
+        task.status = "stopped";
+        task.outcome = "stopped";
+      }
+    }
+    return;
+  }
+  const match = message.match(AGY_TASK_NOTICE);
+  if (!match) return;
+  const [, rawId, verb, body = ""] = match;
+  const id = agyTaskId(rawId);
+  const task = id ? background.get(id) : undefined;
+  if (!task) return;
+  task.output = agyLogPath(body) ?? task.output;
+  if (verb === "was canceled") {
+    task.status = "stopped";
+    task.outcome = "stopped";
+    return;
+  }
+  // Exit status sits before Command output: / Output:, also after a truncation header.
+  const head = body.split(/^\s*(?:Command output|Output):/m, 1)[0] ?? body;
+  const exit = head.match(
+    /^\s*(?:The c|C)ommand exited with code (\d+)\./m,
+  )?.[1];
+  if (exit === "0") {
+    task.status = "completed";
+    task.outcome = "completed (exit code 0)";
+  } else if (exit !== undefined) {
+    task.status = "failed";
+    task.outcome = `failed with exit code ${exit}`;
+  } else {
+    task.status = "completed";
+    task.outcome = "completed";
+  }
+}
+
+/** Short task ID from Antigravity's "<session ID>/task-N" or "task-N". */
+function agyTaskId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const id = value.includes("/")
+    ? value.slice(value.lastIndexOf("/") + 1)
+    : value;
+  return /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(id) ? id : null;
+}
+
+/** Absolute path of an Antigravity task log from a `file://` URI or path. */
+function agyLogPath(output: string): string | null {
+  const raw = output.match(AGY_TASK_LOG)?.[1];
+  if (!raw) return null;
+  if (!raw.startsWith("file://")) return raw;
+  const path = raw.slice("file://".length);
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
 }
 
 const unescapeXml = (s: string) =>
