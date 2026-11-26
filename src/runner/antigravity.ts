@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { splitLevel } from "../conversation/antigravity.ts";
 import {
+  AGENT_FOLDERS,
   antigravityTranscriptBytes,
   checkAntigravityRewind,
   copyAntigravityConversation,
@@ -1051,13 +1052,7 @@ function appended(dir: string): string {
   return `${INSTRUCTIONS}\n\nThe skills of ama are files. ${skills}/spawn/SKILL.md says how you start another agent and give it a task, and ${skills}/show/SKILL.md how you show a page or a picture in your conversation. Read a skill's file before you use it.`;
 }
 
-/**
- * The folder, inside the Gemini folder, of the agents' own data folders,
- * one per agent ID. agy takes a data folder only as a path inside the
- * Gemini folder, and only in `agy acp`, so a terminal's agy cannot open an
- * agent's conversation (E4).
- */
-export const AGENT_FOLDERS = "ama";
+export { AGENT_FOLDERS };
 
 /**
  * The data folder, inside the Gemini folder, that a record's folder names,

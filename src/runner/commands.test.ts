@@ -990,3 +990,66 @@ test("edit-copy edits an Antigravity conversation on the agent's machine and rep
     refused: true,
   });
 });
+
+test("find-antigravity finds a session in antigravity-cli or ama/<id> using geminiDir or HOME", async () => {
+  const { Database } = await import("bun:sqlite");
+  const gemini = join(root, "agy-find-gemini");
+  const cliDir = join(gemini, "antigravity-cli");
+  const agentDirPath = join(gemini, "ama", "worker-1");
+  const makeDb = async (dataDir: string, sid: string, uri: string) => {
+    await mkdir(join(dataDir, "conversations"), { recursive: true });
+    const db = new Database(join(dataDir, "conversations", `${sid}.db`));
+    db.exec(
+      "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id));",
+    );
+    const sidB = Buffer.from(sid, "utf8");
+    const uriB = Buffer.from(uri, "utf8");
+    db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+      Buffer.from([0x32, sidB.length, ...sidB, 0x3a, uriB.length, ...uriB]),
+    ]);
+    db.close();
+  };
+  const s1 = "11111111-aaaa-4000-8000-000000000001";
+  const s2 = "11111111-aaaa-4000-8000-000000000002";
+  await makeDb(cliDir, s1, "file:///tmp/my%20repo");
+  await makeDb(agentDirPath, s2, "file:///tmp/agent-repo");
+
+  const r1 = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: s1, geminiDir: gemini }),
+  );
+  expect(r1.code).toBe(0);
+  expect(JSON.parse(r1.stdout)).toEqual({
+    found: { configDir: cliDir, cwd: "/tmp/my repo" },
+  });
+
+  const r2 = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: s2, geminiDir: gemini }),
+  );
+  expect(r2.code).toBe(0);
+  expect(JSON.parse(r2.stdout)).toEqual({
+    found: { configDir: agentDirPath, cwd: "/tmp/agent-repo" },
+  });
+
+  const missing = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: "missing", geminiDir: gemini }),
+  );
+  expect(missing.code).toBe(0);
+  expect(JSON.parse(missing.stdout)).toEqual({ found: null });
+
+  // Without geminiDir, resolves $HOME/.gemini on the machine.
+  const fakeHome = join(root, "fake-home");
+  const homeCli = join(fakeHome, ".gemini", "antigravity-cli");
+  await makeDb(homeCli, s1, "file:///tmp/from-home");
+  const fromHome = await ama(
+    ["agent", "find-antigravity"],
+    JSON.stringify({ session: s1, geminiDir: null }),
+    { HOME: fakeHome },
+  );
+  expect(fromHome.code).toBe(0);
+  expect(JSON.parse(fromHome.stdout)).toEqual({
+    found: { configDir: homeCli, cwd: "/tmp/from-home" },
+  });
+});

@@ -16,13 +16,17 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
+import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import {
   type ParseArgsConfig,
   parseArgs,
   stripVTControlCharacters,
 } from "node:util";
-import { writeAntigravityEditedCopy } from "../conversation/antigravity-store.ts";
+import {
+  findAntigravitySession,
+  writeAntigravityEditedCopy,
+} from "../conversation/antigravity-store.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
 import type { Answer } from "../conversation/question.ts";
 import { type Config, readConfig } from "../server/config.ts";
@@ -344,6 +348,31 @@ const AGENT_COMMANDS: Record<string, Command> = {
         JSON.stringify({ ok: false, refused: true, error: err.message }),
       );
     }
+    return 0;
+  },
+
+  async "find-antigravity"(args, env) {
+    noPositionals(parse(args, {}).positionals);
+    let data: unknown;
+    try {
+      data = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError("find-antigravity needs JSON on stdin");
+    }
+    if (
+      !isObject(data) ||
+      typeof data.session !== "string" ||
+      (data.geminiDir !== undefined &&
+        data.geminiDir !== null &&
+        typeof data.geminiDir !== "string")
+    ) {
+      throw new UsageError(
+        "find-antigravity needs session and optional geminiDir",
+      );
+    }
+    const geminiDir = data.geminiDir || join(env.HOME || homedir(), ".gemini");
+    const found = findAntigravitySession(geminiDir, data.session);
+    console.log(JSON.stringify({ found }));
     return 0;
   },
 

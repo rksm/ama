@@ -1,6 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,6 +16,8 @@ import {
   copyAntigravityConversation,
   cutAntigravityDb,
   editAntigravityStepPayload,
+  findAntigravitySession,
+  readAntigravityCwd,
   writeAntigravityEditedCopy,
 } from "./antigravity-store.ts";
 import { EditRefused } from "./edited-copy.ts";
@@ -569,5 +579,83 @@ describe("writeAntigravityEditedCopy", () => {
       "Edited post-rewind prompt.",
     );
     copyDb.close();
+  });
+
+  test("readAntigravityCwd decodes file:// URIs from field 7 or field 1.1 read-only", async () => {
+    const dir = join(root, "cwd-check");
+    const id1 = "99999999-1111-1111-1111-111111111111";
+    const uri1 = "file:///tmp/proj%20with%20spaces%20&%20%27quotes%27";
+    const db1 = await makeStore(dir, id1, {
+      metaBlob: Buffer.concat([
+        pb(1, Buffer.concat([pb(1, uri1), pb(3, "")])),
+        pb(6, id1),
+        pb(7, uri1),
+        pb(7, "file:///tmp/other"),
+      ]),
+    });
+    expect(readAntigravityCwd(db1)).toBe("/tmp/proj with spaces & 'quotes'");
+    // Opening read-only leaves no WAL/SHM files behind.
+    expect(await readdir(join(dir, "conversations"))).toEqual([`${id1}.db`]);
+
+    // Falls back to field 1.1 when field 7 is absent.
+    const id2 = "99999999-2222-2222-2222-222222222222";
+    const db2 = await makeStore(dir, id2, {
+      metaBlob: Buffer.concat([
+        pb(1, pb(1, "file:///tmp/from-field-1")),
+        pb(6, id2),
+      ]),
+    });
+    expect(readAntigravityCwd(db2)).toBe("/tmp/from-field-1");
+
+    // Returns null when neither field names a folder.
+    const id3 = "99999999-3333-3333-3333-333333333333";
+    const db3 = await makeStore(dir, id3, {
+      metaBlob: Buffer.concat([pb(6, id3), pb(18, "cli-project")]),
+    });
+    expect(readAntigravityCwd(db3)).toBeNull();
+  });
+
+  test("findAntigravitySession searches antigravity-cli and ama/<agent> read-only", async () => {
+    const gemini = join(root, "gemini-find");
+    const termId = "aaaaaaaa-0000-4000-8000-000000000001";
+    const agentId = "aaaaaaaa-0000-4000-8000-000000000002";
+    const bothId = "aaaaaaaa-0000-4000-8000-000000000003";
+    const noCwdId = "aaaaaaaa-0000-4000-8000-000000000004";
+
+    const cliDir = join(gemini, "antigravity-cli");
+    const a1Dir = join(gemini, "ama", "agent-one");
+    await makeStore(cliDir, termId, {
+      metaBlob: Buffer.concat([pb(6, termId), pb(7, "file:///work/term")]),
+    });
+    await makeStore(a1Dir, agentId, {
+      metaBlob: Buffer.concat([pb(6, agentId), pb(7, "file:///work/agent")]),
+    });
+    const oldDb = await makeStore(cliDir, bothId, {
+      metaBlob: Buffer.concat([pb(6, bothId), pb(7, "file:///work/old")]),
+    });
+    const newDb = await makeStore(a1Dir, bothId, {
+      metaBlob: Buffer.concat([pb(6, bothId), pb(7, "file:///work/new")]),
+    });
+    await utimes(oldDb, 1000, 1000);
+    await utimes(newDb, 2000, 2000);
+    await makeStore(cliDir, noCwdId);
+
+    expect(findAntigravitySession(gemini, termId)).toEqual({
+      configDir: cliDir,
+      cwd: "/work/term",
+    });
+    expect(findAntigravitySession(gemini, agentId)).toEqual({
+      configDir: a1Dir,
+      cwd: "/work/agent",
+    });
+    expect(findAntigravitySession(gemini, bothId)).toEqual({
+      configDir: a1Dir,
+      cwd: "/work/new",
+    });
+    expect(findAntigravitySession(gemini, "missing-id")).toBeNull();
+    expect(findAntigravitySession(gemini, "../escape")).toBeNull();
+    expect(() => findAntigravitySession(gemini, noCwdId)).toThrow(
+      "names no folder",
+    );
   });
 });

@@ -9,6 +9,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -16,12 +17,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   antigravityActiveWalk,
   antigravityItems,
   antigravityStepIndexFromPrefix,
 } from "./antigravity.ts";
 import { EditRefused } from "./edited-copy.ts";
+
+/**
+ * The folder, inside the Gemini folder, of the agents' own data folders,
+ * one per agent ID. agy takes a data folder only as a path inside the
+ * Gemini folder, and only in `agy acp`, so a terminal's agy cannot open an
+ * agent's conversation (docs/antigravity/E4.org).
+ */
+export const AGENT_FOLDERS = "ama";
 
 /** SQLite step_type values observed in agy 1.5.17 (docs/antigravity/E10.org). */
 const USER_INPUT = 14;
@@ -71,6 +81,110 @@ export function antigravityTranscriptBytes(
   } catch {
     return 0;
   }
+}
+
+function uriToPath(raw: string): string | null {
+  if (raw.startsWith("file://")) {
+    try {
+      return fileURLToPath(raw);
+    } catch {
+      return null;
+    }
+  }
+  return raw.startsWith("/") ? raw : null;
+}
+
+/**
+ * Reads the working folder of an Antigravity conversation from its SQLite
+ * `trajectory_metadata_blob` ('main'), opening the database strictly read-only.
+ * Field 7 (repeated URI) and field 1.1 (workspace metadata URI) both record
+ * the session's cwd first as a percent-encoded `file://` URI (docs/antigravity/E13.org).
+ * Returns null when the blob has no workspace URI.
+ */
+export function readAntigravityCwd(dbPath: string): string | null {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    assertSchema(db, { trajectory_metadata_blob: ["id", "data"] });
+    const meta = db
+      .query("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
+      .get() as { data: Uint8Array | null } | null;
+    if (!meta?.data) return null;
+    let fields: PbField[];
+    try {
+      fields = parsePbFields(meta.data);
+    } catch {
+      throw new Error(
+        "cannot read trajectory_metadata_blob (format differs from agy 1.5.17)",
+      );
+    }
+    for (const f of fields) {
+      if (f.field !== 7 || !f.payload) continue;
+      const path = uriToPath(textOf(f.payload));
+      if (path) return path;
+    }
+    for (const f of fields) {
+      if (f.field !== 1 || !f.payload) continue;
+      let subs: PbField[];
+      try {
+        subs = parsePbFields(f.payload);
+      } catch {
+        continue;
+      }
+      for (const s of subs) {
+        if (s.field !== 1 || !s.payload) continue;
+        const path = uriToPath(textOf(s.payload));
+        if (path) return path;
+      }
+    }
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Looks for an Antigravity session under `geminiDir`: in agy's default data
+ * folder (`antigravity-cli`, used by terminal `agy`) and in each agent's own
+ * data folder (`ama/<agent ID>`). Opens only read-only; returns the newest
+ * matching data folder and its decoded working directory, or null if absent.
+ */
+export function findAntigravitySession(
+  geminiDir: string,
+  sessionId: string,
+): { configDir: string; cwd: string } | null {
+  if (!SESSION_ID.test(sessionId)) return null;
+  const candidates: string[] = [join(geminiDir, "antigravity-cli")];
+  const agentsRoot = join(geminiDir, AGENT_FOLDERS);
+  try {
+    for (const entry of readdirSync(agentsRoot, { withFileTypes: true })) {
+      if (entry.isDirectory()) candidates.push(join(agentsRoot, entry.name));
+    }
+  } catch {
+    // No per-agent folder yet.
+  }
+  let best: { dir: string; db: string; mtime: number } | null = null;
+  for (const dir of candidates) {
+    const db = join(dir, "conversations", `${sessionId}.db`);
+    let mtime: number;
+    try {
+      const st = statSync(db);
+      if (!st.isFile()) continue;
+      mtime = st.mtimeMs;
+    } catch {
+      continue;
+    }
+    try {
+      const wal = statSync(`${db}-wal`);
+      if (wal.mtimeMs > mtime) mtime = wal.mtimeMs;
+    } catch {
+      // No active WAL.
+    }
+    if (!best || mtime > best.mtime) best = { dir, db, mtime };
+  }
+  if (!best) return null;
+  const cwd = readAntigravityCwd(best.db);
+  if (!cwd) throw new Error(`${best.db} names no folder`);
+  return { configDir: best.dir, cwd };
 }
 
 // ---------------------------------------------------------------------------

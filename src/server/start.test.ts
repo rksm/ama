@@ -20,6 +20,8 @@ function setup(
   fail: (args: string[]) => string | null = () => null,
   profiles?: Record<string, ProfileConfig>,
   defaultAgent = "claude",
+  answer: (args: string[], stdin: unknown) => string | undefined = () =>
+    undefined,
 ) {
   const store = new Store(7, [local]);
   store.setConfig(
@@ -29,6 +31,7 @@ function setup(
       agentModels: {
         ...DEFAULT_CONFIG.agentModels,
         claude: { model: "claude-haiku-5-5", effort: "low" },
+        antigravity: { model: "gemini-3.8-flash", effort: "high" },
       },
       profiles: profiles ?? {
         ...DEFAULT_CONFIG.profiles,
@@ -53,12 +56,13 @@ function setup(
       return { ok: true };
     },
     async run(args, stdin) {
-      runs.push({
-        args,
-        stdin: typeof stdin === "string" && stdin ? JSON.parse(stdin) : stdin,
-      });
+      const parsed =
+        typeof stdin === "string" && stdin ? JSON.parse(stdin) : stdin;
+      runs.push({ args, stdin: parsed });
       const error = fail(args);
       if (error) throw new Error(error);
+      const custom = answer(args, parsed);
+      if (custom !== undefined) return custom;
       return args[1] === "log" ? "starting\nthe harness ended\n" : "{}";
     },
     stream: () => ({ stop() {} }),
@@ -315,4 +319,104 @@ test("the pages get the profiles without the values of their environment", () =>
   expect(store.getConfig().profiles.work?.env).toEqual({
     CLAUDE_CONFIG_DIR: "/w",
   });
+});
+
+test("a start with an Antigravity session ID finds it on the machine and forks a copy in the new agent's folder", async () => {
+  const agyId = "0b7c1e2a-0000-4000-8000-000000000099";
+  const profiles: Record<string, ProfileConfig> = {
+    agyDefault: {
+      harness: "antigravity",
+      command: "agy",
+      args: [],
+      env: {},
+      permissionMode: null,
+    },
+    agyDup: {
+      harness: "antigravity",
+      command: "agy",
+      args: ["--disable-telemetry"],
+      env: {},
+      permissionMode: null,
+    },
+    agyCustom: {
+      harness: "antigravity",
+      command: "agy",
+      args: ["--gemini-dir", "/alt/gemini"],
+      env: {},
+      permissionMode: null,
+    },
+  };
+  const { runs, route } = setup(
+    undefined,
+    profiles,
+    "agyDefault",
+    (args, stdin) => {
+      if (args[1] !== "find-antigravity") return undefined;
+      const body = stdin as { session: string; geminiDir: string | null };
+      if (body.session === agyId && body.geminiDir === "/alt/gemini") {
+        return JSON.stringify({
+          found: {
+            configDir: "/alt/gemini/antigravity-cli",
+            cwd: "/work/my proj",
+          },
+        });
+      }
+      return JSON.stringify({ found: null });
+    },
+  );
+  const res = await route({
+    session: agyId,
+    id: "a1",
+    workspaceId: "w2",
+    after: null,
+  });
+  expect(res?.status).toBe(200);
+  // Deduplicates the two default-Gemini profiles (queries null once, then /alt/gemini).
+  expect(runs).toEqual([
+    {
+      args: ["agent", "find-antigravity"],
+      stdin: { session: agyId, geminiDir: null },
+    },
+    {
+      args: ["agent", "find-antigravity"],
+      stdin: { session: agyId, geminiDir: "/alt/gemini" },
+    },
+    {
+      args: ["workspace", "create", "--json"],
+      stdin: { id: "w2", name: "my proj", folder: "/work/my proj" },
+    },
+    {
+      args: ["agent", "start", "--json"],
+      stdin: {
+        id: "a1",
+        profile: {
+          harness: "antigravity",
+          name: "agyCustom",
+          command: "agy",
+          args: ["--gemini-dir", "/alt/gemini"],
+          env: {},
+        },
+        folder: "/work/my proj",
+        workspace: "w2",
+        fork: {
+          source: "ama:antigravity",
+          agent: "antigravity",
+          kind: "id",
+          value: agyId,
+          configDir: "/alt/gemini/antigravity-cli",
+        },
+      },
+    },
+  ]);
+
+  // Pi session paths skip Antigravity profiles.
+  const piOnly = setup(undefined, profiles, "agyDefault");
+  const miss = await piOnly.route({
+    session: "/tmp/pi-session.jsonl",
+    id: "a2",
+    workspaceId: "w3",
+    after: null,
+  });
+  expect(miss?.status).toBe(400);
+  expect(piOnly.runs).toEqual([]);
 });
