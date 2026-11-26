@@ -23,6 +23,7 @@
 // the runner's log.
 
 import { basename } from "node:path";
+import { type ModelSetting, readModel } from "../conversation/model.ts";
 import {
   CONFIG_VARIABLES,
   findTranscript,
@@ -154,6 +155,7 @@ export async function startRoute(
       (found.fork
         ? { fork: found.conversation }
         : { continue: found.conversation })),
+    ...(found?.model && { model: found.model }),
     ...(newWorkspace && {
       create: {
         name: workspaceLabel?.trim() || basename(cwd) || cwd,
@@ -187,6 +189,8 @@ export async function startAgent(
     continue?: string | Conversation;
     /** The conversation to fork, as `ama agent start --fork` takes it. */
     fork?: string | Conversation;
+    /** The model and effort that the conversation used, when the harness forgets them. */
+    model?: ModelSetting;
   },
 ): Promise<Response> {
   const { id, name, profile, cwd, workspace, agentName, create } = start;
@@ -201,9 +205,10 @@ export async function startAgent(
     }
     // A conversation keeps the model that it has, as a worker's does.
     const models =
-      profile.harness === "fake" || start.continue || start.fork
+      start.model ??
+      (profile.harness === "fake" || start.continue || start.fork
         ? null
-        : store.getConfig().agentModels[profile.harness];
+        : store.getConfig().agentModels[profile.harness]);
     await machine.run(
       ["agent", "start", "--json"],
       json({
@@ -248,6 +253,11 @@ interface FoundSession {
   conversation: string | Conversation;
   /** Antigravity continues a copy in the new agent's own data folder. */
   fork?: boolean;
+  /**
+   * The model and effort that an Antigravity session used last: agy resumes
+   * a conversation in a new process with its default model (E1).
+   */
+  model?: ModelSetting;
 }
 
 /**
@@ -294,18 +304,20 @@ async function findSession(
         ),
       ) as { found?: { configDir: string; cwd: string } | null };
       if (!result.found) continue;
+      const conversation: Conversation = {
+        source: "ama:antigravity",
+        agent: "antigravity",
+        kind: "id",
+        value: session,
+        configDir: result.found.configDir,
+      };
       return {
         name,
         profile,
         cwd: result.found.cwd,
-        conversation: {
-          source: "ama:antigravity",
-          agent: "antigravity",
-          kind: "id",
-          value: session,
-          configDir: result.found.configDir,
-        },
+        conversation,
         fork: true,
+        model: await readModel({ conversation }, target.ssh),
       };
     }
     const variable = CONFIG_VARIABLES[profile.harness];

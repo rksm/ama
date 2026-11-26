@@ -420,3 +420,47 @@ test("a start with an Antigravity session ID finds it on the machine and forks a
   expect(miss?.status).toBe(400);
   expect(piOnly.runs).toEqual([]);
 });
+
+test("a start with an Antigravity session ID keeps the model and effort that the session used", async () => {
+  const agyId = "0b7c1e2a-0000-4000-8000-000000000098";
+  const configDir = mkdtempSync(join(tmpdir(), "agy-model-"));
+  const logs = join(configDir, "brain", agyId, ".system_generated", "logs");
+  mkdirSync(logs, { recursive: true });
+  const step = (index: number, model: string) =>
+    JSON.stringify({ step_index: index, type: "PLANNER_RESPONSE", model });
+  writeFileSync(
+    join(logs, "transcript_full.jsonl"),
+    `${step(1, "gemini-3.8-flash-low")}\n${step(3, "gemini-4-neon-xhigh")}\n`,
+  );
+  const profiles: Record<string, ProfileConfig> = {
+    agy: {
+      harness: "antigravity",
+      command: "agy",
+      args: [],
+      env: {},
+      permissionMode: null,
+    },
+  };
+  const { runs, route } = setup(undefined, profiles, "agy", (args) =>
+    args[1] === "find-antigravity"
+      ? JSON.stringify({ found: { configDir, cwd: "/work" } })
+      : undefined,
+  );
+  try {
+    const res = await route({
+      session: agyId,
+      id: "a1",
+      workspaceId: "w2",
+      after: null,
+    });
+    expect(res?.status).toBe(200);
+    // agy resumes with its default model, so the start names the newest one.
+    expect(runs.at(-1)?.stdin).toMatchObject({
+      fork: { value: agyId, configDir },
+      model: "gemini-4-neon",
+      effort: "xhigh",
+    });
+  } finally {
+    rmSync(configDir, { recursive: true, force: true });
+  }
+});
