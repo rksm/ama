@@ -8,6 +8,18 @@
 
 import type { Item } from "./entries.ts";
 
+/**
+ * The efforts that end agy's model IDs, weakest first, as its --effort names
+ * them: in transcripts, in `agy models`, and through a model gateway.
+ */
+export const LEVELS = ["low", "medium", "high", "xhigh", "max"];
+
+/** A model ID as its family and the effort that ends it, if one does. */
+export function splitLevel(id: string): { base: string; level: string | null } {
+  const level = LEVELS.find((l) => id.endsWith(`-${l}`)) ?? null;
+  return { base: level ? id.slice(0, -level.length - 1) : id, level };
+}
+
 type Step = {
   step_index?: number;
   source?: string;

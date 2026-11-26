@@ -5,6 +5,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { splitLevel } from "../conversation/antigravity.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
   Adapter,
@@ -24,15 +25,6 @@ type ConfigOption = {
   currentValue: string;
   options?: { value: string }[];
 };
-
-/** The efforts that end agy's model IDs through a model gateway, as its --effort names them. */
-const LEVELS = ["low", "medium", "high", "xhigh", "max"];
-
-/** A model ID as its family and the effort that ends it, if one does. */
-function splitLevel(id: string): { base: string; level: string | null } {
-  const level = LEVELS.find((l) => id.endsWith(`-${l}`)) ?? null;
-  return { base: level ? id.slice(0, -level.length - 1) : id, level };
-}
 
 /**
  * What to set for a model and an effort, from the session's config options:

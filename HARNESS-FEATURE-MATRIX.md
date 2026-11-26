@@ -167,7 +167,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Divider of a harness that died in a turn       | yes    | yes   | yes | not checked | the closed record's `turn` and `call`                            |
 | Rewinds as folds                               | yes    | yes   | yes | n/a         | `branchReader` and the rollout chain in `read.ts`                |
 | Subagents: list and read                       | yes    | yes   | yes | no          | `findSubagent`, `subagentBase` in `read.ts`, `subagents.ts`      |
-| Model and effort                               | yes    | yes   | yes | partial     | `FORMATS` in `src/conversation/model.ts`, the record             |
+| Model and effort                               | yes    | yes   | yes | yes         | `FORMATS` in `src/conversation/model.ts`, the record             |
 | A closed agent's conversation, read-only       | yes    | yes   | yes | not checked | `/closed/<id>`, `src/server/closed.ts`                           |
 | Artifacts: pages and pictures of `ama show`    | yes    | yes   | yes | not checked | the marker in a shell result: `artifactsIn` in `src/shared/artifacts.ts`, `blocks.ts` |
 | Agent links in replies                         | yes    | yes   | yes | not checked | the app's instructions; `src/page/agent-links.ts`, `markdown.ts` |
