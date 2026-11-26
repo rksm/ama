@@ -142,6 +142,7 @@ import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
+import { createPoint } from "./point.ts";
 import { quoteText } from "./quote.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
@@ -3868,9 +3869,25 @@ export function openConversation(
     function hold(action: () => void): void {
       const top = view.scrollTop;
       action();
+      point.follow();
       pinned = false;
       keyScrolled = view.scrollTop !== top;
     }
+
+    /** The cursor in a block's text, which the editing keys move while no text field has the focus (point.ts). */
+    const point = createPoint({
+      view,
+      container,
+      block: selectedBlock,
+      select: (key) => select(key),
+      moveBlock: (direction) =>
+        moveSelection(direction === "forward" ? "next-row" : "previous-row"),
+      area: readingArea,
+      hold,
+      copy: (text) => void copyLong(text, "text"),
+      echo,
+      signal,
+    });
 
     // ---------------------------------------------------------------------------
     // A reload for new code (reload.ts) keeps the view's part: the block at
@@ -4493,6 +4510,7 @@ export function openConversation(
       "last-block": () => {
         moveSelection("last-row");
         followBottom(false);
+        point.follow();
       },
       "page-down": () => hold(() => scrollScreen(1)),
       "page-up": () => hold(() => scrollScreen(-1)),
@@ -4696,6 +4714,8 @@ export function openConversation(
           return true;
         },
         editor: ".block-editor",
+        point: point.commands,
+        dropPoint: point.drop,
         // In Clippy's box, cancel (ESC, C-g) minimizes the box once nothing
         // else is left to cancel, such as selected text or a completion
         // list, and the keys go back to the layout's window.

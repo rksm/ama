@@ -568,8 +568,8 @@ keys:
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
-    next-block: [n, C-n, ↓]
-    previous-block: [p, C-p, ↑]
+    next-block: [n, ↓]
+    previous-block: [p, ↑]
     next-prompt: [M-n]
     previous-prompt: [M-p]
     first-block: [M-<, Home]

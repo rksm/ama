@@ -107,6 +107,18 @@ export interface KeyPage<T extends Table> {
   focusPanel?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
+  /**
+   * The editing commands that the page runs itself while no text field has
+   * the focus: the conversation page's, on the cursor in a block's text
+   * (point.ts).
+   */
+  point?: Record<string, () => unknown>;
+  /**
+   * A cancel key in the list, before the page's own command of that key:
+   * drops the region or the cursor in a block's text. Returns whether there
+   * was one.
+   */
+  dropPoint?: () => boolean;
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
   /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
@@ -558,7 +570,10 @@ const active = (): Registered | undefined =>
  * dialog that it opens. A command that the page lacks does nothing.
  */
 function run(page: Registered, command: string, arg: boolean): unknown {
-  const act = page.commands[command];
+  const point = isTextField(document.activeElement)
+    ? undefined
+    : page.page.point?.[command];
+  const act = point ?? page.commands[command];
   if (!act) return undefined;
   lastRun = { command, arg };
   return act(arg);
@@ -2479,6 +2494,10 @@ document.addEventListener("keydown", (e) => {
     if (markActive() && quits(name)) {
       e.preventDefault();
       sharedCommands.cancel(false);
+      return;
+    }
+    if (where[0] === "list" && quits(name) && page.page.dropPoint?.()) {
+      e.preventDefault();
       return;
     }
     // A focused button, link, or checkbox, in the list or the panel, keeps

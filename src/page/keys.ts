@@ -1167,18 +1167,32 @@ export const OVERVIEW = [
   EDITING,
 ] as const satisfies Table;
 
+/**
+ * The editing commands whose keys also apply in the conversation page's
+ * list, where they act on the cursor in a block's text (point.ts). C-x C-x
+ * needs no place here: a C-x sequence applies everywhere.
+ */
+const POINT: readonly string[] = [
+  "beginning-of-line",
+  "end-of-line",
+  "next-line",
+  "previous-line",
+  "forward-char",
+  "backward-char",
+  "forward-word",
+  "backward-word",
+  "kill-ring-save",
+  "set-mark-command",
+];
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   {
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-block", label: "Next block", keys: ["n", "C-n", "↓"] },
-      {
-        name: "previous-block",
-        label: "Previous block",
-        keys: ["p", "C-p", "↑"],
-      },
+      { name: "next-block", label: "Next block", keys: ["n", "↓"] },
+      { name: "previous-block", label: "Previous block", keys: ["p", "↑"] },
       { name: "next-prompt", label: "Next prompt", keys: ["M-n"] },
       { name: "previous-prompt", label: "Previous prompt", keys: ["M-p"] },
       {
@@ -1199,6 +1213,11 @@ export const CONVERSATION = [
         keys: ["C-l"],
       },
     ],
+  },
+  {
+    title: "The cursor in a block's text (C-n, C-p: by blocks until it shows)",
+    context: "list",
+    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },
   {
     title: "Scrolling, also in text fields",

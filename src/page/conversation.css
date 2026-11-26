@@ -1248,6 +1248,33 @@
     font: 12px / 17px var(--mono);
     white-space: pre-wrap;
   }
+
+  /* The cursor in a block's text (point.ts), which the page draws since a
+     browser draws none outside a text field. It measures from main and
+     scrolls with the text. With emacs-selection it is a block as wide as
+     its character, as in the prompt box (style.css), and else a line. */
+  main {
+    position: relative;
+  }
+  .point {
+    position: absolute;
+    width: 2px;
+    background: var(--focus);
+    pointer-events: none;
+  }
+  /* It hides while the keys go elsewhere: to the panel, a text field, or another window. */
+  :scope.keys-elsewhere .point,
+  .window:not(.active) :scope .point {
+    display: none;
+  }
+  :root[data-emacs-selection] :scope .point {
+    width: max(var(--char), 0.5em);
+    opacity: 0.4;
+  }
+  /* While it shows, it skips what is no text of the conversation, and a region leaves it out. */
+  :scope.with-point #entries :is(.head, button) {
+    user-select: none;
+  }
 }
 
 @keyframes pulse {
