@@ -21,6 +21,9 @@
   --hdr: light-dark(#e8ecf1, #272c33);
   --hdr-sep: light-dark(#cdd4dd, #3a424c);
   --sel: light-dark(#e1e8f1, #2a3441);
+  /* The conversation page's summary: a shade of the mode line's blue, so that it stands apart from the conversation. */
+  --summary: light-dark(#d6e0ec, #24303f);
+  --summary-dim: light-dark(#4a5a6c, #a3b2c4);
   --rule: light-dark(#dce1e7, #2e343c);
   /* The edges of chips, buttons, and fields. */
   --edge: light-dark(#a3adb9, #4e5864);

@@ -1576,7 +1576,9 @@ export function openConversation(
       byId("folder-short").textContent =
         `${shown.machine}:${parts.length > 2 ? `…/${parts.at(-1)}` : path}`;
 
-      byId("summary").replaceChildren(...shown.summary);
+      const summary = byId("summary");
+      summary.className = `summary ${shown.status.kind}`;
+      summary.replaceChildren(...shown.summary);
       renderSummaryTime(shown.summarized, agent);
 
       const working = !gone && agentMessage?.agent?.record.status === "working";
@@ -3098,6 +3100,7 @@ export function openConversation(
     view.addEventListener(
       "scroll",
       () => {
+        view.classList.toggle("scrolled", view.scrollTop > 0);
         const bottom = atBottom();
         // Also a key move that reaches the bottom shows what came.
         if (bottom) newBelow.hidden = true;

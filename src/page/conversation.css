@@ -23,6 +23,8 @@
     --page-inset: max(0px, calc((100% - var(--frame)) / 2));
     /* The gap between the column and what stands in a margin beside it. */
     --head-gap: 18px;
+    /* How far the conversation fades out under the head. */
+    --fade: 32px;
   }
   /* Narrower than the frame (conversation.ts), the column takes the room, 16 px from the window's edges. */
   :scope.narrow {
@@ -56,6 +58,15 @@
     position: sticky;
     top: 0;
     z-index: 2;
+  }
+  /* While the conversation runs under the head, it fades out there, so no cut line of text touches the head. The class follows the scroll (conversation.ts). */
+  :scope.scrolled .page-head::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: var(--fade);
+    background: linear-gradient(var(--bg) 20%, transparent);
+    pointer-events: none;
   }
   /* A segment's display would show it while hidden. */
   .mode-line .segment[hidden] {
@@ -148,9 +159,9 @@
     align-items: baseline;
     padding: 10px var(--page-inset) 11px
       calc(var(--page-inset) + var(--gutter-start));
-    --dim: var(--dim-raised);
-    background: var(--hdr);
-    border-bottom: 1px solid var(--hdr-sep);
+    --dim: var(--summary-dim);
+    background: var(--summary);
+    border-bottom: 2px solid var(--ml-sep);
   }
   /* t s hides the line (conversation.ts), and its display would show it. */
   .header-line[hidden] {
@@ -180,6 +191,19 @@
   .header-line .gutter:disabled {
     cursor: default;
   }
+  /* A bar beside the summary in the agent's status color: the summary carries
+     the status's class (.s-*), which sets its color, and its lines keep the
+     text's. */
+  #summary {
+    border-left: 3px solid currentColor;
+    padding-left: 1.2ch;
+    margin-left: calc(-1.2ch - 3px);
+    /* .s-silenced's outline belongs to a badge. */
+    box-shadow: none;
+  }
+  #summary > * {
+    color: var(--text);
+  }
   .summary .work {
     font-weight: 600;
   }
@@ -193,7 +217,7 @@
    * would scroll the page to its top.
    */
   #entries > * {
-    scroll-margin-top: var(--bar-height, 0px);
+    scroll-margin-top: calc(var(--bar-height, 0px) + var(--fade));
     scroll-margin-bottom: var(--dock-height, 0px);
   }
   /* The marker of new entries below sits above the panel, in the middle, in the echo area's look. */
