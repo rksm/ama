@@ -1247,6 +1247,18 @@ export const CONVERSATION = [
           "Open the block's text read-only, with config.yaml's conversation.block-viewer",
         keys: ["C-g"],
       },
+      {
+        name: "quote-into-prompt",
+        label:
+          "Quote the selected text, or else the block, into this agent's prompt; with C-u, into another agent's",
+        keys: [">"],
+      },
+      {
+        name: "quote-into-other-prompt",
+        label:
+          "Quote the selected text, or else the block, into another open agent's prompt",
+        keys: [],
+      },
     ],
   },
   {

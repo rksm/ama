@@ -27,6 +27,10 @@ test("an agent link opens the agent's page in the dashboard, without a tab of it
   expect(reply("[w](ama:agent-1:quiet-otter-k7m2x)")).toContain(
     '<a href="/agents/agent-1/quiet-otter-k7m2x" data-agent="agent-1:quiet-otter-k7m2x"',
   );
+  // A link to a block of the agent's conversation, as a quote writes it.
+  expect(reply("[w](ama:storm:quiet-otter-k7m2x#81234.0.mif3k2l9)")).toContain(
+    '<a href="/agents/storm/quiet-otter-k7m2x#block=81234.0.mif3k2l9" data-agent="storm:quiet-otter-k7m2x#81234.0.mif3k2l9"',
+  );
   // An ID that no agent can have stays text.
   expect(reply("[w](ama:../../api/state)")).not.toContain("<a");
   expect(links("[w](ama:quiet-otter-k7m2x)")).toEqual([

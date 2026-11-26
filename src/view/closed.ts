@@ -75,6 +75,8 @@ export interface ClosedAgentsJson {
 /** One closed agent, with what the dashboard knew about it when it left. */
 export interface ClosedAgentJson {
   id: string;
+  /** The agent's own ID, which its agent links name (src/page/agent-links.ts). */
+  agentId: string;
   closedAt: string;
   /** Why the agent closed, from its record, such as "the runner died". */
   reason: string;
