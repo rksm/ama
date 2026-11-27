@@ -635,3 +635,38 @@ test("after a scroll that left the cursor behind, its next key starts at the fir
     Math.abs((await js<number>(`${SCROLLER}.scrollTop`)) - top),
   ).toBeLessThan(100);
 });
+
+// After the checks above, whose replies it adds to.
+test("C-p goes up from a prompt whose view folds above its text", async () => {
+  appendFileSync(
+    join(CLAUDE_DIR, "projects", "-tmp", `${conversation}.jsonl`),
+    reply("Before the view.") +
+      prompt(
+        '<ama-view>\n{"windows":{"a":1}}\n</ama-view>\n\nTell the agent.',
+      ) +
+      reply("After the view."),
+  );
+  await load(page);
+  await until(`!!${blockWith("After the view.")}`);
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC M-> p");
+  expect((await point()).at).toBe("|Tell the agent.");
+  // Chrome lands on the fold's summary as an element, and from the
+  // summary's text it moves up nowhere, so the page goes on itself. The
+  // column follows the summary's indent, so only the text counts here.
+  const seen: string[] = [];
+  for (const key of ["C-p", "C-p", "C-n", "C-n"]) {
+    await press(key);
+    seen.push((await point()).at.replace("|", ""));
+  }
+  expect(seen).toEqual([
+    "view · 1 window",
+    "Before the view.",
+    "view · 1 window",
+    "Tell the agent.",
+  ]);
+  expect(await selected()).toEqual([await keyOf("Tell the agent.")]);
+  await press("C-p C-p");
+  expect(await selected()).toEqual([await keyOf("Before the view.")]);
+  expect((await point()).cursor).toBe(true);
+});

@@ -475,6 +475,45 @@ export function createPoint(options: {
     });
 
   /**
+   * After the browser's move by a line from `old`, which showed at `from`:
+   * Chrome 155 lands on a fold's summary as an element, not in its text, and
+   * from a summary's text it moves up nowhere. A move that did not land in
+   * the conversation's text, or did not move, goes on to the nearest text
+   * that way on another line, at its old column where that line is in view.
+   */
+  function otherLine(
+    selection: Selection,
+    old: [Node, number],
+    from: DOMRect,
+    direction: Direction,
+  ): void {
+    const { focusNode, focusOffset } = selection;
+    const landed = focusNode instanceof Text && rendered(focusNode);
+    if (landed && !(focusNode === old[0] && focusOffset === old[1])) return;
+    const up = direction === "backward";
+    for (const text of texts(old[0], direction)) {
+      const edge = edgeOf(text, up ? "forward" : "backward");
+      const box = boxAt(...edge);
+      if (!box || (up ? box.bottom > from.top + 1 : box.top < from.bottom - 1))
+        continue;
+      const at = document.caretPositionFromPoint(
+        from.left,
+        box.top + box.height / 2,
+      );
+      const node = at?.offsetNode;
+      const column =
+        at && node instanceof Text && blockOf(node) && rendered(node)
+          ? boxAt(node, at.offset)
+          : null;
+      const sameLine = column && Math.abs(column.top - box.top) < 3;
+      goTo(selection, sameLine ? [node as Text, at?.offset ?? 0] : edge);
+      return;
+    }
+    // No other line that way: the point stays.
+    goTo(selection, old as Place);
+  }
+
+  /**
    * A move by a line. Chrome 155 jumps over a code block when it moves up
    * to it from below: a pre scrolls sideways, and its lines are no lines
    * for that move. So after the browser's move, the page looks for a line
@@ -482,9 +521,12 @@ export function createPoint(options: {
    */
   function lineStep(selection: Selection, direction: Direction): void {
     const from = focusBox();
+    const { focusNode, focusOffset } = selection;
     const extend = marked || !selection.isCollapsed;
     selection.modify(extend ? "extend" : "move", direction, "line");
     if (!from || !inText()) return;
+    if (focusNode)
+      otherLine(selection, [focusNode, focusOffset], from, direction);
     // The scroll brings the room between the two places into view.
     const before = view.scrollTop;
     settle();
