@@ -71,6 +71,7 @@ import {
   post,
   postJson,
 } from "./agent-panel.ts";
+import { agentStartEntries } from "./agent-starts.ts";
 import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
@@ -113,7 +114,6 @@ import {
 import { move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
-import { metaAgentEntries } from "./meta-agent.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
@@ -2930,7 +2930,7 @@ export function openOverview(
       );
       if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
       entries.push(
-        ...metaAgentEntries(root, notice, signal),
+        ...agentStartEntries(root, notice, signal),
         { label: "Resume a session by its ID", run: askSession },
         {
           label: "Rename a label",

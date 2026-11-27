@@ -35,6 +35,7 @@ import {
 } from "./machine.ts";
 import { removeMetaWorktree } from "./meta.ts";
 import { resumeAfterBoot } from "./reboot.ts";
+import { removeScratchFolder } from "./scratch.ts";
 import type { Store } from "./state.ts";
 
 export type AgentStatus = "idle" | "working" | "blocked";
@@ -151,16 +152,18 @@ export function followMachine(
   };
   // A workspace's rename writes only its own file, so the record may name
   // the workspace as it was when the agent started.
-  // A meta agent's worktree is on this machine, where the repo is.
+  // A meta agent's worktree is on this machine, where the repo is, and so is
+  // a scratch agent's folder.
   const recordClosed = (record: AgentRecord) => {
     store.recordClosedRunner(
       target.id,
       agentOf(record),
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
     );
-    const { metaRepo } = store.getConfig();
-    if (metaRepo && target.ssh === null)
-      void removeMetaWorktree(metaRepo, record, process.env);
+    const { metaRepo, scratchDir } = store.getConfig();
+    if (target.ssh !== null) return;
+    if (metaRepo) void removeMetaWorktree(metaRepo, record, process.env);
+    void removeScratchFolder(scratchDir, record);
   };
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */

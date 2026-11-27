@@ -16,7 +16,13 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { evalCommand, serveEval, serverSocket } from "../src/live/eval.ts";
 import type { OpenPage } from "../src/server/page-streams.ts";
@@ -2027,6 +2033,54 @@ test("with config.yaml's meta-repo, the palette's Start meta agent starts an age
     expect(agent?.record.runner?.profile).toBe("meta");
     // The other checks expect the four agents.
     await session.ama(["agent", "close", started]);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+    await load(base);
+  }
+});
+
+test("the palette's Start scratch agent asks for the profile, starts the agent in a folder of its own, and opens its conversation", async () => {
+  const scratch = join(session.dir, "scratch");
+  await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}scratch-dir: ${scratch}\n`);
+  try {
+    await waitFor(
+      async () => dashboard?.store.getConfig().scratchDir === scratch,
+      "the config with the scratch folder",
+    );
+    await press("M-x");
+    await type("start scratch agent");
+    await press("RET");
+    // The profiles, default-agent first.
+    await until(
+      `document.getElementById("palette-input").placeholder === "Start a scratch agent with the profile"`,
+    );
+    expect(
+      await js<string[]>(
+        `[...document.querySelectorAll("#palette-list li")].filter((li) => li.checkVisibility()).map((li) => li.textContent.trim())`,
+      ),
+    ).toEqual(["claude", "codex", "pi", "antigravity"]);
+    await type("pi");
+    await press("RET");
+    await waitFor(
+      async () =>
+        (await js<string>("location.pathname")).startsWith("/agents/"),
+      "the scratch agent's conversation page",
+      25_000,
+    );
+    const started = decodeURIComponent(
+      (await js<string>("location.pathname")).split("/").at(-1) ?? "",
+    );
+    const agent = (await targetState()).agents.find(
+      (a) => a.record.id === started,
+    );
+    expect(agent?.record.cwd).toBe(join(scratch, started));
+    expect(agent?.record.runner?.profile).toBe("pi");
+    // The other checks expect the four agents.
+    await session.ama(["agent", "close", started]);
+    await waitFor(
+      async () => !existsSync(join(scratch, started)),
+      "the scratch folder gone",
+    );
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
     await load(base);

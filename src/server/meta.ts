@@ -86,26 +86,30 @@ export async function startMetaAgent(
     profile: profiles.meta,
     cwd: folder,
     workspace,
-    agentName: nextName(target?.agents ?? []),
+    agentName: nextName("meta", target?.agents ?? []),
     ...(!shared && { create: { name: WORKSPACE, folder: repo } }),
   });
-  // Every page opens the conversation from the answer (src/page/meta-agent.ts).
+  // Every page opens the conversation from the answer (src/page/agent-starts.ts).
   return answer.ok ? started(store, here, workspace, id) : answer;
 }
 
 /**
- * The name of the next meta agent: "meta <n>", with n one more than the
- * highest of the open agents that have such a name, or "meta 1". A start
- * that is sent again keeps its agent's name, since it starts none.
+ * The name of the next meta or scratch agent: "<kind> <n>", with n one more
+ * than the highest of the open agents that have such a name, or "<kind> 1".
+ * A start that is sent again keeps its agent's name, since it starts none.
  * lessismore: two starts within the seconds before the store lists the
- * first agent get the same name. Revisit when Robert starts meta agents
- * that quickly.
+ * first agent get the same name. Revisit when Robert starts them that
+ * quickly.
  */
-export function nextName(agents: { record: { name?: string } }[]): string {
+export function nextName(
+  kind: "meta" | "scratch",
+  agents: { record: { name?: string } }[],
+): string {
+  const pattern = new RegExp(`^${kind} (\\d+)$`);
   const numbers = agents.map((agent) =>
-    Number(/^meta (\d+)$/.exec(agent.record.name ?? "")?.[1] ?? 0),
+    Number(pattern.exec(agent.record.name ?? "")?.[1] ?? 0),
   );
-  return `meta ${Math.max(0, ...numbers) + 1}`;
+  return `${kind} ${Math.max(0, ...numbers) + 1}`;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   dayGroups,
 } from "../view/closed.ts";
 import { age, shortSession, when } from "../view/view.ts";
+import { agentStartEntries } from "./agent-starts.ts";
 import {
   type BufferHandle,
   displayOtherWindow,
@@ -48,7 +49,6 @@ import {
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
 import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
-import { metaAgentEntries } from "./meta-agent.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { askResumeFolder, resumeClosed } from "./resume.ts";
 import { savedKeys, savedOpenFiles, showSavedMaxWidth } from "./start.ts";
@@ -731,7 +731,7 @@ export function openClosed(
       );
       if (before !== null)
         choices.push({ label: "Load older", run: loadOlder });
-      return [...choices, ...metaAgentEntries(root, say, signal)];
+      return [...choices, ...agentStartEntries(root, say, signal)];
     }
 
     const {

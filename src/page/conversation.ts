@@ -84,6 +84,7 @@ import {
   postJson,
   type TextEditor,
 } from "./agent-panel.ts";
+import { agentStartEntries } from "./agent-starts.ts";
 import { renderAnsi } from "./ansi.ts";
 import { startAvy } from "./avy-ui.ts";
 import {
@@ -145,7 +146,6 @@ import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import { metaAgentEntries } from "./meta-agent.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint } from "./point.ts";
 import { quoteText } from "./quote.ts";
@@ -4847,7 +4847,7 @@ export function openConversation(
         items: BLOCKS,
         // Clippy's box shows only Clippy's conversation.
         paletteEntries: () =>
-          boxed ? [] : metaAgentEntries(view, lastingNotice, signal),
+          boxed ? [] : agentStartEntries(view, lastingNotice, signal),
         panel: byId("dock"),
         focusPanel: () => {
           if (byId("dock").hidden) return false;

@@ -361,6 +361,13 @@ resume-after-restart: false
 # meta: {harness: claude}. null offers no meta agent.
 meta-repo: null
 
+# The folder of the scratch agents: throwaway agents for a quick question.
+# The palette's "Start scratch agent" asks for the profile, and starts an
+# agent on this machine in a new folder in here, in the workspace
+# "*scratch*", with the label scratch. When the agent closes on request,
+# its folder goes. An absolute path, or one from ~/.
+scratch-dir: ~/.cache/all-my-agents/scratch
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and
