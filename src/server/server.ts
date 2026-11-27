@@ -84,6 +84,7 @@ import {
 import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
+import { startScratchAgent } from "./scratch.ts";
 import {
   answerSessions,
   listSessions,
@@ -586,6 +587,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         startMetaAgent(req, server, store, targets, machines),
+      "/api/scratch-agents": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        startScratchAgent(req, server, store, targets, machines),
       "/api/clippy": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??

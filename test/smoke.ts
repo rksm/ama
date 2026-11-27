@@ -27,10 +27,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { claudeTranscript } from "../src/runner/fixtures/switch.ts";
@@ -817,6 +819,67 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   await waitFor(
     () => seen.agents.get(started.agentId)?.record.name === "meta 2",
     "the meta agent meta 2",
+  );
+}, 60_000);
+
+test("the dashboard starts a scratch agent in a folder of its own, and deletes the folder when it closes on request", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const scratch = join(session.dir, "scratch");
+  await Bun.write(
+    CONFIG_FILE,
+    `scratch-dir: ${scratch}\nprofiles:\n  pi: ${fakeConfigProfile()}\n`,
+  );
+  await waitFor(
+    () => dashboard?.store.getConfig().scratchDir === scratch,
+    "the config with the scratch folder",
+  );
+  const startScratch = (id: string, profile = "pi") =>
+    fetch(new URL("api/scratch-agents", base), {
+      method: "POST",
+      headers: { Origin: base.origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ id, workspaceId: `${id}-workspace`, profile }),
+    });
+  expect((await startScratch("scratch-none", "none")).status).toBe(400);
+
+  const res = await startScratch("scratch1");
+  expect(res.status).toBe(200);
+  const { workspace, conversation } = (await res.json()) as {
+    workspace: string;
+    conversation: string | null;
+  };
+  expect(conversation).toBe(`/agents/local/scratch1`);
+  const folder = join(scratch, "scratch1");
+  expect(existsSync(folder)).toBe(true);
+  await waitFor(
+    () => seen.agents.get("scratch1")?.record.cwd === folder,
+    "the scratch agent in its folder",
+  );
+  const agent = seen.agents.get("scratch1");
+  expect(agent?.record.name).toBe("scratch 1");
+  expect(agent?.ruleLabels).toContain("scratch");
+  expect(seen.workspaces.find((w) => w.id === workspace)?.label).toBe(
+    "*scratch*",
+  );
+  // The next one joins the workspace, with the next number.
+  const next = (await (await startScratch("scratch2")).json()) as {
+    workspace: string;
+  };
+  expect(next.workspace).toBe(workspace);
+  await waitFor(
+    () => seen.agents.get("scratch2")?.record.name === "scratch 2",
+    "the scratch agent scratch 2",
+  );
+
+  // A close on request deletes the folder, with what the agent left in it.
+  writeFileSync(join(folder, "notes.txt"), "a throwaway\n");
+  await session.ama(["agent", "close", "scratch1"]);
+  await waitFor(() => !existsSync(folder), "the scratch folder gone");
+  expect(existsSync(join(scratch, "scratch2"))).toBe(true);
+  await session.ama(["agent", "close", "scratch2"]);
+  await waitFor(
+    () => !existsSync(join(scratch, "scratch2")),
+    "the second scratch folder gone",
   );
 }, 60_000);
 

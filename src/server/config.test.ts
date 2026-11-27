@@ -655,6 +655,13 @@ test("stale-days takes a number of days above 0, 7 by default", () => {
   );
 });
 
+test("scratch-dir names an absolute path or one from ~/", () => {
+  expect(parseConfig("scratch-dir: /tmp/s/\n").scratchDir).toBe("/tmp/s");
+  expect(parseConfig("scratch-dir: ~/scratch\n").scratchDir).toBe("~/scratch");
+  for (const bad of ["scratch", "~", "/", "~other/x", "null"])
+    expect(() => parseConfig(`scratch-dir: ${bad}\n`)).toThrow("scratch-dir");
+});
+
 test("meta-repo names an absolute path and needs a profile meta", () => {
   expect(DEFAULT_CONFIG.metaRepo).toBeNull();
   const config = parseConfig(

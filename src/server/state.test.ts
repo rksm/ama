@@ -605,6 +605,7 @@ test("a meta agent carries the label ama and a worker the label worker, besides 
         ...DEFAULT_CONFIG.labels,
         rules: [{ label: "dev", folder: "/src/ama*" }],
       },
+      scratchDir: "/scratch",
     },
     null,
   );
@@ -626,8 +627,10 @@ test("a meta agent carries the label ama and a worker the label worker, besides 
       agent("w1:p2", { cwd: "/src/ama", runner: runner("claude") }),
       // A worker that the meta agent started, with its profile and folder.
       agent("w1:p3", { cwd: "/src/ama.meta-x", runner: runner("meta", "p1") }),
+      agent("w1:p4", { cwd: "/scratch/p4", runner: runner("claude") }),
     ],
   });
+  expect(store.agent("local", "w1:p4")?.ruleLabels).toEqual(["scratch"]);
   expect(store.agent("local", "w1:p1")?.ruleLabels).toEqual(["ama", "dev"]);
   expect(store.agent("local", "w1:p2")?.ruleLabels).toEqual(["dev"]);
   // Its worker shows only with the sub-agents, as a worker and no meta agent.

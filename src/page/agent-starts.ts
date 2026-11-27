@@ -1,0 +1,93 @@
+// "Start meta agent" and "Start scratch agent" in the palette of every page.
+// The server starts the agent on this machine, a meta agent in a worktree of
+// config.yaml's meta-repo (BRIEF.org, "Meta agents", src/server/meta.ts), a
+// scratch agent in a new folder under its scratch-dir with the profile that
+// Robert picks (BRIEF.org, "Scratch agents", src/server/scratch.ts), and
+// answers once the store lists it. The window then shows its conversation.
+
+import type { Config } from "../server/config.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { agentId, randomId } from "../shared/ids.ts";
+import { postJson } from "./agent-panel.ts";
+import { go } from "./frame.ts";
+import { echo } from "./keyboard.ts";
+import { openPalette, type PaletteEntry } from "./palette.ts";
+import { store } from "./store.ts";
+
+/**
+ * The palette's entries: "Start meta agent" while config.yaml names a
+ * meta-repo, and "Start scratch agent". A failure shows in `notice`, the
+ * calling page's. After the view's `signal` aborted, the window stays where
+ * it went.
+ */
+export function agentStartEntries(
+  root: HTMLElement,
+  notice: (text: string) => void,
+  signal: AbortSignal,
+): PaletteEntry[] {
+  const config = store.config;
+  if (!config) return [];
+  const start = (kind: string, url: string, body: object) =>
+    void startAgent(root, notice, signal, kind, url, body);
+  const meta: PaletteEntry = {
+    label: "Start meta agent",
+    run: () =>
+      start("a meta agent", "/api/meta-agents", {
+        id: agentId("", { meta: true }),
+        workspaceId: randomId(),
+      }),
+  };
+  const scratch: PaletteEntry = {
+    label: "Start scratch agent",
+    run: () =>
+      openPalette(
+        profileNames(config).map((profile) => ({
+          label: profile,
+          run: () =>
+            start("a scratch agent", "/api/scratch-agents", {
+              id: agentId("scratch"),
+              workspaceId: randomId(),
+              profile,
+            }),
+        })),
+        "Start a scratch agent with the profile",
+        { signal },
+      ),
+  };
+  return config.metaRepo ? [meta, scratch] : [scratch];
+}
+
+/** The profiles of config.yaml, default-agent first, as the Start dialog orders its buttons. */
+function profileNames({ profiles, defaultAgent }: Config): string[] {
+  return Object.keys(profiles).sort(
+    (a, b) => Number(b === defaultAgent) - Number(a === defaultAgent),
+  );
+}
+
+async function startAgent(
+  root: HTMLElement,
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  kind: string,
+  url: string,
+  body: object,
+): Promise<void> {
+  echo(`Starting ${kind}…`, true, signal);
+  try {
+    const { conversation } = await postJson<{ conversation: string | null }>(
+      url,
+      body,
+    );
+    echo(
+      conversation ? "" : `Started ${kind}. The overview lists it soon.`,
+      false,
+      signal,
+    );
+    // The hash tells the page that the agent is new, so its prompt box takes
+    // the focus (conversation.ts).
+    if (conversation && !signal.aborted) go(root, `${conversation}#started`);
+  } catch (err) {
+    echo("", false, signal);
+    notice(`Starting ${kind} failed: ${errorMessage(err)}`);
+  }
+}

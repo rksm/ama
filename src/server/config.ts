@@ -226,6 +226,11 @@ export interface Config {
    * for no meta agents (see src/server/meta.ts).
    */
   metaRepo: string | null;
+  /**
+   * The folder of the scratch agents' folders, absolute or from "~/" (see
+   * src/server/scratch.ts).
+   */
+  scratchDir: string;
 }
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
@@ -272,6 +277,7 @@ export const DEFAULT_CONFIG: Config = {
   staleDays: 7,
   resumeAfterRestart: false,
   metaRepo: null,
+  scratchDir: "~/.cache/all-my-agents/scratch",
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -360,6 +366,14 @@ export function parseConfig(text: string): Config {
       else
         problems.push(
           `meta-repo must be the absolute path of the app's repo, or null, not ${JSON.stringify(value)}`,
+        );
+    } else if (key === "scratch-dir") {
+      // A trailing slash would keep the label's folder rule from matching.
+      if (typeof value === "string" && /^(\/|~\/)./.test(value))
+        config.scratchDir = value.replace(/\/+$/, "");
+      else
+        problems.push(
+          `scratch-dir must be an absolute path or one from ~/, such as ~/scratch, not ${JSON.stringify(value)}`,
         );
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);

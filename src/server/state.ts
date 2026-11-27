@@ -27,7 +27,7 @@ import type {
 import type { Snippets } from "./snippets.ts";
 
 /** The labels that the store gives by what an agent's record says (Store.ruleLabels). */
-const OWN_LABELS = ["ama", "worker"];
+const OWN_LABELS = ["ama", "worker", "scratch"];
 
 export type TargetStatus = "connecting" | "online" | "offline";
 
@@ -1033,15 +1033,18 @@ export class Store {
   /**
    * The labels of config.yaml's rules, and the store's own (OWN_LABELS):
    * worker for an agent that another agent started, which the page lists
-   * only with the sub-agents, and ama for a meta agent, which "Start meta
-   * agent" starts with the profile meta (meta.ts).
+   * only with the sub-agents, ama for a meta agent, which "Start meta agent"
+   * starts with the profile meta (meta.ts), and scratch for an agent whose
+   * folder is under scratch-dir, where "Start scratch agent" starts one
+   * (scratch.ts).
    */
   private ruleLabels(targetId: string, record: RecordView): string[] {
     const workspace = this.entry(targetId).workspaces.find(
       (w) => w.id === record.workspaceId,
     );
+    const scratch = { label: "scratch", folder: this.config.scratchDir };
     const labels = ruleLabels(
-      this.config.labels.rules,
+      [...this.config.labels.rules, scratch],
       record.cwd,
       workspace?.label,
     );

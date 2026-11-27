@@ -53,9 +53,11 @@ test("a worktree without an .envrc, and a machine without direnv, ask direnv not
 test("a meta agent gets the number after the highest of the agents named meta <n>", () => {
   const named = (...names: string[]) =>
     names.map((name) => ({ record: { name } }));
-  expect(nextName([])).toBe("meta 1");
-  expect(nextName(named("meta 2", "fix", "meta 10", "meta x"))).toBe("meta 11");
-  expect(nextName(named("meta agent", "my meta 3"))).toBe("meta 1");
+  expect(nextName("meta", [])).toBe("meta 1");
+  expect(nextName("meta", named("meta 2", "fix", "meta 10", "meta x"))).toBe(
+    "meta 11",
+  );
+  expect(nextName("meta", named("meta agent", "my meta 3"))).toBe("meta 1");
 });
 
 test("a meta agent that closed on request loses its worktree and branch, unless that loses work", async () => {
