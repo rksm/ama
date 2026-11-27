@@ -1474,6 +1474,42 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   ).toBe(true);
 });
 
+test("C-c b in the question form opens the side chat, whose prompt box asks it while the agent is blocked", async () => {
+  const form = "#dock .question-form";
+  const box = "#dock textarea";
+  const formShown = () =>
+    js<boolean>(`!document.querySelector("${form}").hidden`);
+  const boxShown = () =>
+    js<boolean>(`!document.querySelector("#dock .prompt-form").hidden`);
+  await press("RET");
+  await type("ask choice");
+  await press("C-c C-c");
+  await until(`!document.querySelector("${form}").hidden`);
+  await waitFor(() => isFocused(`${form} input.pick`), "the focus in the form");
+  expect(await boxShown()).toBe(false);
+  await press("C-c b");
+  expect(await boxShown()).toBe(true);
+  expect(await isFocused(box)).toBe(true);
+  await type("What does it ask?");
+  await press("RET");
+  await waitFor(
+    async () => (await count("#dock .side-a")) === 1,
+    "the side answer",
+  );
+  expect(await formShown()).toBe(true);
+  // Set aside, the box hides again, and the form takes the focus.
+  await press("C-c b");
+  expect(await boxShown()).toBe(false);
+  expect(await isFocused(`${form} input.pick`)).toBe(true);
+  await press("RET");
+  await until(`document.querySelector("${form}").hidden`);
+  expect(await boxShown()).toBe(true);
+  await press("RET C-c B");
+  expect(
+    await js<boolean>(`document.querySelector("#dock .side-box").hidden`),
+  ).toBe(true);
+});
+
 test("C-c f, as F, with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
   const answers = () => count("#dock .side-a");
   const sideShown = () =>
@@ -3967,24 +4003,42 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
   await waitFor(async () => (await unread()) === false, "read again");
 });
 
-test("C-M-u marks an idle agent unread and goes back to the overview, and the agent stays unread", async () => {
+test("C-M-u marks an idle agent unread and goes back to the overview, which selects it also under Unread only, and the agent stays unread", async () => {
   await session.workspace("marked", "marked", "/tmp");
   const marked = await session.agent("marked", "marked", { folder: "/tmp" });
-  const unread = async () => {
+  const unread = async (id = marked) => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups
-      .flatMap((g) => g.agents)
-      .find((a) => a.agentId === marked)?.unread;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === id)
+      ?.unread;
   };
   // Only a turn makes an agent unread, and the page marks it read.
   await waitFor(async () => (await unread()) !== undefined, "marked");
   await session.prompt(marked, "hello");
   await waitFor(async () => (await unread()) === true, "the turn");
-  await load(new URL(`agents/local/${encodeURIComponent(marked)}`, base).href);
+  // Another unread agent, whose row the selection could move to.
+  const other = await session.agent("marked-other", "marked", {
+    folder: "/tmp",
+  });
+  await waitFor(async () => (await unread(other)) !== undefined, "other");
+  await session.prompt(other, "hello");
+  await waitFor(async () => (await unread(other)) === true, "other's turn");
+  // The tab's overview shows only the unread agents, and opens the agent.
+  await load(new URL("?unread=only", base).href);
+  const link = `#rows tr[data-key="agent local/${marked}"] a[data-act="conversation"]`;
+  await until(`!!document.querySelector('${link}')`);
+  await js(`document.querySelector('${link}').click()`);
   await waitFor(async () => (await unread()) === false, "read on open");
   await press("C-M-u");
-  await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");
+  await waitFor(
+    () => js<boolean>(`location.search.includes("unread=only")`),
+    "the overview under Unread only",
+  );
+  // The overview lists the agent at once and selects it, before the server's mark comes.
+  await waitFor(
+    async () => (await selected()).includes(`agent local/${marked}`),
+    "the agent selected",
+  );
   await waitFor(async () => (await unread()) === true, "unread");
   // The conversation is gone, so nothing marks it read again.
   await Bun.sleep(1_000);
