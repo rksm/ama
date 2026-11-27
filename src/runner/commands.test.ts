@@ -553,6 +553,24 @@ test("get, a wait that runs out, and read with a request", async () => {
   expect((await ama(["agent", "get", "a2"])).stderr).toContain("no agent a2");
 });
 
+test("an agent that closes itself closes at the end of its turn", async () => {
+  const id = "a1";
+  await startAgent(id);
+  const done = join(root, "done");
+  await ama(["agent", "prompt", id, `hold ${done}`]);
+  await until(id, (r) => r.activity === "working");
+  // The agent's own shell names it in AMA_AGENT.
+  const closed = await ama(["agent", "close", id], "", { AMA_AGENT: id });
+  expect(closed.json()).toEqual({ ok: true, atTurnEnd: true });
+  expect((await ama(["agent", "get", id])).json().activity).toBe("working");
+  await writeFile(done, "");
+  expect((await ama(["agent", "wait", id])).json().closed).toMatchObject({
+    by: "request",
+    reason: "closed itself at the end of its turn",
+    turn: false,
+  });
+});
+
 test("wait waits for an idle agent's background tasks, and for the turn that their end starts", async () => {
   const id = "a1";
   await startAgent(id);

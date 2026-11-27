@@ -1,6 +1,7 @@
-// The app's own skills. Every agent of a runner gets `spawn` and `show`, in
-// any harness: `spawn` says how an agent starts another one, and `show` how
-// it shows a page or a picture in its conversation. The logic writes them
+// The app's own skills. Every agent of a runner gets `spawn`, `show`, and
+// `close`, in any harness: `spawn` says how an agent starts another one,
+// `show` how it shows a page or a picture in its conversation, and `close`
+// how it closes itself. The logic writes them
 // into the agent's folder at each start and attach, so that they describe the
 // commands of the code that runs, and the path stays the same for the
 // harness's life. Each adapter names the folder to its harness: Claude Code
@@ -18,12 +19,19 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
+import close from "./skills/close/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
 import show from "./skills/show/SKILL.md" with { type: "text" };
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 
 /** The app's skills by name, each as its SKILL.md. `ama skill NAME` prints one. */
-export const SKILLS: Record<string, string> = { spawn, show, live, clippy };
+export const SKILLS: Record<string, string> = {
+  spawn,
+  show,
+  close,
+  live,
+  clippy,
+};
 
 /**
  * What every agent's harness gets on top of its own system prompt, since an
@@ -43,10 +51,11 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  // Every agent gets spawn and show. Only a meta agent needs live, and the
-  // repo's AGENTS.md has it read `ama skill live`.
+  // Every agent gets spawn, show, and close. Only a meta agent needs live,
+  // and the repo's AGENTS.md has it read `ama skill live`.
   "skills/spawn/SKILL.md": spawn,
   "skills/show/SKILL.md": show,
+  "skills/close/SKILL.md": close,
 };
 
 /** The plugin with the app's skills in the agent's folder. */

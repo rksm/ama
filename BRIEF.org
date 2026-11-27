@@ -250,6 +250,7 @@ Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.o
 - F83 :: Every agent has the skill ~spawn~, in any harness, without a change to Robert's own skills. It says how the agent starts another agent with a model and an effort, gives it a task, and reads its reply. A start by an agent that names no profile gives a worker that runs as the agent does: with the profile and the permission mode of its record, and with its model and effort. A named model comes with that model's own effort. ~ama skill spawn~ prints the skill's text, so that a skill ~spawn~ among Robert's own can pass on to it.
 - F84 :: An agent shows an HTML page, with its own scripts and styles, or a picture inside its conversation with ~ama show~. The page needs no other local file, shows again each time the conversation shows, also for a closed agent, and runs in a sandbox apart from the dashboard. Every agent has the skill ~show~, which says how. See [[*Artifacts]].
 - F85 :: An agent links each other agent of ama that it names, as =[the reviewer](ama:quiet-otter-k7m2x)=, since its harness gets the app's instructions on top of its own system prompt. A click on such a link, or its pick in =o=, shows that agent's page in the link's window, or for Clippy's box in the layout's last active window: its conversation, or once it closed, its entry on the Recently closed page. See [[*Agent links]].
+- F86 :: An agent closes itself when Robert asks it to, with the skill ~close~, which every agent has. Its runner closes at the end of the agent's turn, so the turn and its last reply stay whole.
 
 ** Operation
 
@@ -866,7 +867,7 @@ One JSON line per connection, and one JSON line back, as Herdr's socket does tod
 | ~rewind~ | Goes back to a prompt, with or without the files. |
 | ~side~ | Asks a side question, with the earlier questions and answers of its side chat, and answers with the harness's answer. |
 | ~harness~ | Moves the agent to another profile, with its harness, name, command, arguments, and variables, and a model, an effort, and a permission mode. See below. With ~preview~ it changes nothing and answers what the next model would get. |
-| ~close~ | Ends the harness and closes the agent. The queue stays in the record. |
+| ~close~ | Ends the harness and closes the agent. The queue stays in the record. With ~atTurnEnd~, while a turn runs, it answers at once with ~atTurnEnd: true~ and closes at the turn's end, with the reason "closed itself at the end of its turn". |
 
 Rules for all of them:
 
@@ -970,7 +971,7 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 
 - The runner starts ~agy acp~ with the profile's arguments after the subcommand, since agy's flags belong to it, and speaks ACP over its stdin and stdout. It offers no file system and no terminal, so agy runs its own tools.
 - A new agent's session comes from ~session/new~, which names its ID, so the record names it before the first prompt. Each agent runs ~agy acp --app-data-dir ama/<agent ID>~, since another agy that starts would take over its running conversation (E4). The record keeps the ID and that data folder, =<Gemini folder>/ama/<agent ID>=, where the Gemini folder is the profile's ~--gemini-dir~ or =~/.gemini=. A resume calls ~session/resume~ in the data folder that the record names: an agent from before names the Gemini folder itself, and goes on in agy's default data folder. ~ama agent forget~ deletes the agent's own =<Gemini folder>/ama/<agent ID>= folder (which holds its conversation, edit copies, and rewinds), and never removes anything for a legacy record that names the Gemini folder itself.
-- The app's instructions go into ~session/new~ as ~_meta.antigravity.systemPrompt.append~, and the session keeps them. agy takes no folder of skills for one session, so they also name the files of the skills ~spawn~ and ~show~ in the agent's folder.
+- The app's instructions go into ~session/new~ as ~_meta.antigravity.systemPrompt.append~, and the session keeps them. agy takes no folder of skills for one session, so they also name the files of the skills ~spawn~, ~show~, and ~close~ in the agent's folder.
 - Each start sets the record's model and effort as the config options ~model~ and ~thought_level~, since a resume in a new process comes back with agy's default. Through a model gateway, which offers IDs that end in their effort and no ~thought_level~, the adapter sets the ID of the model and the effort, such as ~gemini-3.8-flash-high~, or the family's only ID without an effort (~pickModel~). A caller may also name an ID with its effort. The record keeps a model as a family, such as ~gemini-3.8-flash~, and the effort apart, such as ~high~.
 - A prompt sends ~session/prompt~ and makes the agent work, without waiting for the answer, which comes at the turn's end. A steer sends another prompt. The answer to the newest prompt ends the turn. Its ID starts with ~prompt-~, so a logic also knows the answer to an earlier logic's prompt.
 - ~session/request_permission~ makes a permission request whose options are agy's. The question's ID holds the options' IDs, which the answer names. ~initialize~ advertises ~clientCapabilities.elicitation: { form: {} }~, so ~ask_question~ arrives as an ~elicitation/create~ request (~q1~, ~q1_other~, …) that becomes a ~choice~ request with single-select, multi-select, and free-text ("Other") answers; each question's ID holds its field mapping for attach, and an unrecognized elicitation schema is declined with a note. An agy that started without that capability, as under an older logic, asks in plain text, and the next prompt answers it. An interrupt sends ~session/cancel~ and answers each waiting permission with ~cancelled~ and each waiting elicitation with ~{action: "cancel"}~.
@@ -1074,6 +1075,7 @@ The harness process gets no ~HERDR_*~, ~CLAUDECODE~, or ~CLAUDE_CODE_*~ variable
 ** Closed agents, Resume, Restart, and a reboot
 
 - Close sends ~close~. The record stays, with ~closed~ set.
+- An agent closes itself with the skill ~close~ (=src/runner/skills/close/SKILL.md=), which runs ~ama agent close "$AMA_AGENT"~ in the agent's shell. A close of the agent that ~AMA_AGENT~ and ~AMA_SESSION~ name sends ~atTurnEnd~: the request comes from the agent's own tool call, so a close at once would cut its turn, could lose its last reply, and would stop a harness that waits on that call. A reload of the logic during that turn forgets the close, and the agent stays open.
 - Resume starts a runner for the closed agent. The adapter continues the record's conversation with the record's model, effort, and permission mode.
 - Restart stops the unit and resumes the agent, for an agent that should run the current code or whose runner hangs.
 - The terminal hand-off is a close. The Recently closed page shows the command that continues the conversation in a terminal, as today. A later Resume takes the conversation back, with what the terminal added.
@@ -2516,7 +2518,7 @@ The other commands need no dashboard:
 - ~ama agent~ and ~ama workspace~ start and drive agents on a machine ([[*The machine commands]]). ~ama agent --help~ prints their usage, and ~ama skill spawn~ shows how an agent starts and drives another.
 - ~ama live~ changes the code that the running app runs ([[*Design of the live changes]]).
 - ~ama show FILE [--title TITLE]~ shows an HTML page or a picture in the conversation of the agent that runs it ([[*Artifacts]]).
-- ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, and ~live~, which tells a meta agent how it changes the running app.
+- ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, ~close~, which tells it how it closes itself, and ~live~, which tells a meta agent how it changes the running app.
 - ~ama run~ is an agent's runner, which only its unit starts.
 
 ** User service

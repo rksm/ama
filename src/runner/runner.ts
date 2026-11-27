@@ -384,6 +384,12 @@ export async function startRunner(
   /** The next send of the reply to the streams, or null. */
   let replyTimer: ReturnType<typeof setTimeout> | null = null;
   let closing: Promise<Closed> | null = null;
+  /**
+   * The agent asked to close itself during its turn, so the turn's end
+   * closes it. lessismore: a reload of the logic during that turn forgets it,
+   * and the agent stays open. Revisit when an agent's self-close goes missing.
+   */
+  let closeAtTurnEnd = false;
   /** A reload: the logic answers no more, and ends once its work is saved. */
   let reloading: Promise<void> | null = null;
   /** Set once the holder keeps the harness's lines for the next logic. */
@@ -561,6 +567,10 @@ export async function startRunner(
         record.seq += 1;
         record.activity = "idle";
         calls.length = 0;
+        if (closeAtTurnEnd) {
+          void close("request", "closed itself at the end of its turn");
+          return;
+        }
         break;
       case "conversation": {
         const named = event.conversation;
@@ -1491,8 +1501,15 @@ export async function startRunner(
       },
     },
     close: {
-      fields: [],
+      fields: ["atTurnEnd"],
       run: async (r) => {
+        // An agent that closes itself asks during its own turn. Its close
+        // waits for the turn's end, so that the turn and its last reply stay
+        // whole, and the harness's stop does not wait on the call that asks.
+        if (r.atTurnEnd === true && record.activity === "working") {
+          closeAtTurnEnd = true;
+          return accept(r, ok({ atTurnEnd: true }));
+        }
         // The close's write keeps it.
         remember(r, ok());
         await close("request", "closed on request");

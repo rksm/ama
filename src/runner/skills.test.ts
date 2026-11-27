@@ -14,15 +14,19 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-test("the agent's folder gets the plugin with the skills spawn and show, also a second time", async () => {
+test("the agent's folder gets the plugin with the skills spawn, show, and close, also a second time", async () => {
   await writeSkills(dir);
   await writeSkills(dir);
   const plugin = JSON.parse(
     readFileSync(join(pluginDir(dir), ".claude-plugin", "plugin.json"), "utf8"),
   );
   expect(plugin.name).toBe("ama");
-  expect(readdirSync(skillsDir(dir)).sort()).toEqual(["show", "spawn"]);
-  for (const name of ["show", "spawn"]) {
+  expect(readdirSync(skillsDir(dir)).sort()).toEqual([
+    "close",
+    "show",
+    "spawn",
+  ]);
+  for (const name of ["close", "show", "spawn"]) {
     expect(readdirSync(join(skillsDir(dir), name))).toEqual(["SKILL.md"]);
     const skill = readFileSync(join(skillsDir(dir), name, "SKILL.md"), "utf8");
     // The frontmatter that each harness lists the skill by.
