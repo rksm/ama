@@ -29,6 +29,7 @@ import {
   type StatsJson,
 } from "../src/view/stats.ts";
 import {
+  cdp,
   js,
   keysOf,
   load,
@@ -419,4 +420,39 @@ test("Fetch prices gets the price list, and the models' turns then have a cost",
     prices.models.find((m) => m.model === "claude-opus-5-5")?.price?.from,
   ).toBe("anthropic/claude-opus-5.5");
   expect(prices.unpriced).toEqual([]);
+});
+
+test("g reads the transcripts again and says so, also after a click on the slider", async () => {
+  // The requests of the page from here on.
+  await js(
+    `(() => { window.__gets = []; const real = window.fetch; window.fetch = (input, init) => { window.__gets.push(String(input)); return real(input, init); }; })()`,
+  );
+  const reads = () =>
+    js<number>(
+      `window.__gets.filter((url) => url === "/api/stats?refresh").length`,
+    );
+  await press("g");
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Read the transcripts of 2 agents")`,
+  );
+  expect(await reads()).toBe(1);
+  // A click on the slider leaves the focus on the page, so the keys go on.
+  const at = await js<{ x: number; y: number }>(
+    `(() => { const box = document.getElementById("share"); box.scrollIntoView({ block: "center" }); const r = box.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+  );
+  for (const type of ["mousePressed", "mouseReleased"])
+    await cdp("Input.dispatchMouseEvent", {
+      type,
+      ...at,
+      button: "left",
+      clickCount: 1,
+    });
+  expect(await js<string>(`document.getElementById("share").value`)).not.toBe(
+    "10",
+  );
+  expect(await js<string>(`document.activeElement.tagName`)).toBe("BODY");
+  await press("g");
+  await until(
+    `window.__gets.filter((url) => url === "/api/stats?refresh").length === 2`,
+  );
 });

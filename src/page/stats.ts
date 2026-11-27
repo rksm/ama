@@ -314,8 +314,15 @@ export function openStats(
     for (const view of views) view.render(part);
   };
 
-  /** Loads the turns. With `refresh`, the server reads the transcripts again, and the page asks until it has. */
-  async function load(refresh: boolean): Promise<void> {
+  /**
+   * Loads the turns. With `refresh`, the server reads the transcripts again,
+   * and the page asks until it has. `done` then hears how it went: the error,
+   * or nothing.
+   */
+  async function load(
+    refresh: boolean,
+    done?: (error: string) => void,
+  ): Promise<void> {
     const request = ++loads;
     let error = "";
     try {
@@ -334,9 +341,9 @@ export function openStats(
     }
     notice = error || (json?.scan.errors[0] ?? "");
     update();
-    if (!json?.scan.running || error) return;
+    if (!json?.scan.running || error) return done?.(notice);
     const timer = setTimeout(() => {
-      if (request === loads) void load(false);
+      if (request === loads) void load(false, done);
     }, POLL_MS);
     signal.addEventListener("abort", () => clearTimeout(timer));
   }
@@ -695,6 +702,19 @@ export function openStats(
     // -----------------------------------------------------------------------
     // Controls
 
+    /** Reads the transcripts again, and says so, since the numbers may stay as they are. */
+    function reload(): void {
+      echo("Reading the transcripts…", true, signal);
+      void load(true, (error) =>
+        echo(
+          error ||
+            `Read the transcripts of ${fmt.num(json?.scan.total ?? 0)} agents`,
+          false,
+          signal,
+        ),
+      );
+    }
+
     /** A menu under one of the chip line's buttons. */
     function menuAt(name: string, items: MenuItem[]): void {
       const at = chips.querySelector<HTMLElement>(`[data-chip="${name}"]`);
@@ -751,7 +771,7 @@ export function openStats(
     signal.addEventListener("abort", () => {
       if (chips.contains(menuAnchor())) closeMenu(false);
     });
-    find("scan").addEventListener("click", () => void load(true), { signal });
+    find("scan").addEventListener("click", reload, { signal });
     find("subs").addEventListener(
       "click",
       () => setFilter({ ...filter, subs: !filter.subs }),
@@ -760,6 +780,9 @@ export function openStats(
     shareBox.addEventListener("input", () => setShare(Number(shareBox.value)), {
       signal,
     });
+    // A slider counts as a text field for the keys, so the page would take
+    // none while the focus stays in it after a drag.
+    shareBox.addEventListener("pointerup", () => shareBox.blur(), { signal });
     find("fetch-prices").addEventListener("click", () => void fetchPrices(), {
       signal,
     });
@@ -879,7 +902,7 @@ export function openStats(
         else echo("No agent selected");
       },
 
-      reload: () => load(true),
+      reload,
       range: () => menuAt("range", rangeItems()),
       "add-filter": addFilter,
       "reset-filters": () => setFilter(DEFAULT_FILTER),

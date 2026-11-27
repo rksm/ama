@@ -2067,7 +2067,7 @@ The selected item is a stat's row, or an agent's row under "Agents in this span"
 | =t= then =r= | pick the range |
 | =f= | add a filter: a dimension, then one of its values |
 | =t= then =s= | count the sub-agents' turns, or leave them out |
-| =g= | read the transcripts again |
+| =g= | read the transcripts again. The echo area says so, and then how many agents it read, since the numbers may stay as they are |
 | =q= | back to the overview |
 | =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
 
@@ -2424,7 +2424,7 @@ The page (=src/page/stats.ts=) does all the counting, so a filter asks the serve
 - The ledger has one row per stat, in the sections "Your prompts", "Speed", "Tokens and cost", "Errors", and "Tools". A row shows the stat's value, its change against the same span before, a small chart over time, and its split by harness. A change is green or red only where less or more is better. Between them stand rows that state a fact, such as the busiest hour, the longest turn, and the most used tool.
 - A stat opens into its chart over time, by harness: stacked columns for a stat that adds up, lines for a median or a rate. Under it, the stat splits by each dimension, six values each. A click on a bar switches its value on or off in the filter. A click with Ctrl or Cmd keeps only that value, and when it is the only one already, shows all again. The dimension's own chart keeps showing all its values, so the filter can widen again. The first stat, the prompts, starts open.
 - "Your week" shows the prompts of the range by weekday and hour, in one hue.
-- "Agents in this span" lists the agents that worked the longest, each with its turns as bars on the range's time axis, in its harness's color. A slider sets the share of the agents that show, 10% at first and up to all of them. An agent's name links to its page. A sub-agent has a row of its own, marked "sub-agent", without a link once it closed, since it has no page then. A harness's own subagent has no row.
+- "Agents in this span" lists the agents that worked the longest, each with its turns as bars on the range's time axis, in its harness's color. A slider sets the share of the agents that show, 10% at first and up to all of them. The slider gives up the focus after a drag: it counts as a text field for the keys, so the page would take none while it holds the focus. An agent's name links to its page. A sub-agent has a row of its own, marked "sub-agent", without a link once it closed, since it has no page then. A harness's own subagent has no row.
 - A harness has the same color in every chart, in a fixed order, and a number that no chart splits is a quiet slate. The colors hold for both themes.
 - "Prices" lists each model of the range's turns: its price per million tokens read fresh, read from the cache, written to the cache, and written, where the price is from (=config.yaml=, the model's ID in the fetched list, the harness's own cost, or no price), its tokens, and its cost. Its heading names the list's source and when it came, and "Fetch prices" gets the list anew and then loads the turns with their new cost.
 - Below 860 px the rows drop the change and the split by harness, and the prices their cache columns and source. Below 480 px a model shows only its tokens and its cost. The page never scrolls sideways.
