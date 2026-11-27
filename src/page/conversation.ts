@@ -4652,10 +4652,18 @@ export function openConversation(
         fileMachine(),
         signal,
         "The loaded conversation has no link or file",
-        (name) => void followAgent(view, name),
+        (name, otherWindow) => void followAgent(view, name, otherWindow),
       );
       // After openLinks, whose echo would hide it.
       if (failed) echo(failed);
+    }
+
+    /** The link at the cursor in a block's text, while the cursor shows. */
+    function linkAtCursor(): HTMLAnchorElement | null | undefined {
+      const at = point.shown()
+        ? document.getSelection()?.focusNode?.parentElement
+        : null;
+      return at?.closest<HTMLAnchorElement>("a[href]");
     }
 
     const RUN: Run<typeof CONVERSATION> = {
@@ -4739,12 +4747,14 @@ export function openConversation(
       // click does. A closed or gone agent and a subagent have no panel, so
       // otherwise RET does nothing there.
       prompt: () => {
-        const at = point.shown()
-          ? document.getSelection()?.focusNode?.parentElement
-          : null;
-        const link = at?.closest<HTMLAnchorElement>("a[href]");
+        const link = linkAtCursor();
         if (link) link.click();
         else agentPanel.focus();
+      },
+      "agent-link-other-window": () => {
+        const name = linkAtCursor()?.dataset.agent;
+        if (name) void followAgent(view, name, true);
+        else echo("No agent link at the cursor");
       },
       back: goBack,
       "mark-unread": markUnread,

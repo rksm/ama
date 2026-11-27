@@ -369,8 +369,9 @@ async function editSnippets(): Promise<void> {
  * copies the links or the paths. `none` is the echo when there is none.
  * The list closes when the calling buffer's `signal` aborts. A page that
  * passes `openAgent` also lists the agent links among the links
- * (agent-links.ts): open shows the agent's page through it, open-in-browser
- * shows that page in a tab of its own, and copy copies the agent's name.
+ * (agent-links.ts): open shows the agent's page through it, "Open in
+ * other ama window" through it with `otherWindow`, open-in-browser shows
+ * that page in a tab of its own, and copy copies the agent's name.
  */
 export function openLinks(
   links: Link[],
@@ -379,7 +380,7 @@ export function openLinks(
   machine: string,
   signal: AbortSignal,
   none = "The summary has no link or file",
-  openAgent?: (name: string) => void,
+  openAgent?: (name: string, otherWindow?: boolean) => void,
 ): void {
   const agentEntries = (link: Link) => {
     const name = agentName(link.url);
@@ -394,6 +395,7 @@ export function openLinks(
           : `${link.label}: ${agent}`,
         text: agent,
         open: () => openAgent(name),
+        openOther: () => openAgent(name, true),
         browse: () =>
           void agentAddress(name).then(
             (address) => window.open(address, "_blank", "noopener"),
@@ -402,7 +404,14 @@ export function openLinks(
       },
     ];
   };
-  const entries = [
+  const entries: {
+    label: string;
+    text: string;
+    open: () => void;
+    /** An agent link's open in the other window. */
+    openOther?: () => void;
+    browse: () => void;
+  }[] = [
     ...links.flatMap(agentEntries),
     ...webLinks(links).map((l) => ({
       // A bare address is its own label.
@@ -450,6 +459,17 @@ export function openLinks(
             for (const entry of chosen) entry.open();
           },
         },
+        // Another link or a file opens as with Open.
+        ...(entries.some((e) => e.openOther)
+          ? [
+              {
+                label: "Open in other ama window",
+                run: (chosen: typeof entries) => {
+                  for (const entry of chosen) (entry.openOther ?? entry.open)();
+                },
+              },
+            ]
+          : []),
         {
           label: "Open in the browser",
           command: "open-in-browser",

@@ -627,6 +627,7 @@ keys:
     show-tools: [t t]
     show-thinking: [t T]
     prompt: [RET]
+    agent-link-other-window: [M-RET]
     back: [q]
     subagents: [s]
     model: [m]

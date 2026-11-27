@@ -1434,6 +1434,12 @@ export const CONVERSATION = [
         keys: ["RET"],
       },
       {
+        name: "agent-link-other-window",
+        label:
+          "Show the agent of the agent link at the cursor in a block's text in the other window, or in a new one beside",
+        keys: ["M-RET"],
+      },
+      {
         name: "back",
         label:
           "Back to the overview, the Recently closed page, or the parent agent",
