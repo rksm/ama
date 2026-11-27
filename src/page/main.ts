@@ -118,6 +118,7 @@ import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
+  changeFolder,
   moveAgent,
   moveWorkspace,
   renameAgent,
@@ -2721,6 +2722,8 @@ export function openOverview(
         ),
       restart: () =>
         withAgent((r) => restartAgent(notice, signal, r.target.id, r.agent)),
+      "change-folder": () =>
+        withAgent((r) => changeFolder(notice, signal, r.target.id, r.agent)),
       "rename-agent": () =>
         withAgent((r) => renameAgent(notice, r.target.id, r.agent)),
       "move-agent": () =>

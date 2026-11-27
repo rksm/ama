@@ -616,6 +616,17 @@ export const RESTART = {
 } as const;
 
 /**
+ * Moves a runner's agent to another folder at the end of its turn, with a
+ * restart in that folder (runner-actions.ts). The overview and the
+ * conversation page bind it, without default keys.
+ */
+export const CHANGE_FOLDER = {
+  name: "change-folder",
+  label: "Change the agent's folder, at the end of its turn",
+  keys: [],
+} as const;
+
+/**
  * Rename a runner's agent and move it to another workspace, in the palette
  * (runner-actions.ts). The overview and the conversation page bind them,
  * without default keys.
@@ -1071,6 +1082,7 @@ export const OVERVIEW = [
       RESUME,
       FORK,
       RESTART,
+      CHANGE_FOLDER,
       RENAME_AGENT,
       MOVE_AGENT,
       PERMISSION_MODE,
@@ -1470,6 +1482,7 @@ export const CONVERSATION = [
       RESUME,
       FORK,
       RESTART,
+      CHANGE_FOLDER,
       RENAME_AGENT,
       MOVE_AGENT,
       PERMISSION_MODE,

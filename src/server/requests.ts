@@ -65,6 +65,8 @@ import {
   type AgentPath,
   type ClosePlan,
   findAgent,
+  findFolder,
+  isFolder,
   isLabel,
   MAX_LABEL_LENGTH,
 } from "./actions.ts";
@@ -103,6 +105,7 @@ const ACTIONS = new Set([
   "close",
   "cleanup",
   "restart",
+  "cd",
   "rename",
   "move",
   "rewind",
@@ -700,6 +703,39 @@ export async function runnerRoute(
         store,
         save,
       );
+    case "cd": {
+      const asked: unknown = body?.folder;
+      if (!isFolder(asked)) {
+        return errorResponse(
+          400,
+          "folder must be an absolute path, or ~ or a path that starts with ~/",
+        );
+      }
+      // The move waits for the agent's turn to end.
+      server.timeout(req, 0);
+      let folder: string | null;
+      try {
+        folder = await findFolder(found.target, asked);
+      } catch (err) {
+        return errorResponse(502, errorMessage(err));
+      }
+      if (folder === null) {
+        return errorResponse(
+          409,
+          `${found.target.label} has no folder ${asked}`,
+        );
+      }
+      return reopenRunner(
+        "cd",
+        found.agent.record,
+        found.agent.summary !== null && !found.agent.outdated,
+        found.target,
+        machine,
+        store,
+        save,
+        folder,
+      );
+    }
     case "side": {
       const { question, history } = body ?? {};
       const error = sideError(question, history);

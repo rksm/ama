@@ -440,6 +440,7 @@ keys:
     resume: [R]
     fork: [F, C-c f]
     restart: []
+    change-folder: []
     rename-agent: []
     move-agent: []
     permission-mode: []

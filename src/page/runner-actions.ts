@@ -12,6 +12,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { agentUrl, post, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
+import { askFolder } from "./resume.ts";
 
 /** The agents whose restart runs, so a second one waits for the first. */
 const restarting = new Set<string>();
@@ -36,6 +37,32 @@ export async function restartAgent(
   restarting.delete(key);
   echo(error ? "" : "Restarted", false, signal);
   if (error) notice(`Restart failed: ${error}`);
+}
+
+/**
+ * Asks in the palette for a folder on the agent's machine, and moves the
+ * agent there: its runner restarts in that folder once its turn ended, on
+ * the same conversation, in the same workspace. A failure shows in `notice`.
+ */
+export function changeFolder(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  machine: string,
+  agent: AgentView,
+): Promise<void> {
+  const pane = agent.record.id;
+  const name = agent.record.name ?? pane;
+  const title = `Move ${name} from ${agent.record.cwd ?? "its folder"} to`;
+  return askFolder(machine, title, "Move to", signal, async (folder) => {
+    const key = `${machine}/${pane}`;
+    if (restarting.has(key)) return echo("A restart of the agent runs already");
+    restarting.add(key);
+    echo(`${name} moves to ${folder} once its turn ended`, false, signal);
+    const error = await post(agentUrl(machine, pane, "cd"), { folder });
+    restarting.delete(key);
+    echo(error ? "" : `Moved ${name} to ${folder}`, false, signal);
+    if (error) notice(`The move to ${folder} failed: ${error}`);
+  });
 }
 
 /**

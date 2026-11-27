@@ -156,6 +156,7 @@ import {
   resumeCommand,
 } from "./resume.ts";
 import {
+  changeFolder,
   moveAgent,
   renameAgent,
   restartAgent,
@@ -4768,6 +4769,10 @@ export function openConversation(
       restart: () =>
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),
+        ),
+      "change-folder": () =>
+        withLiveAgent("moves", (a) =>
+          changeFolder(lastingNotice, signal, machine, a),
         ),
       // A closed agent cannot be renamed or moved: its record waits for a resume.
       "rename-agent": () =>

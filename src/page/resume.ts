@@ -147,37 +147,49 @@ export async function resumeClosed(
 
 /**
  * Asks in the palette for the folder to resume the closed agent in, since
- * its own is gone: one of the folders under the machine's home folder, as
- * the Start dialog lists them, or a typed path. The pick goes to `resume`.
- * After the buffer's `signal` aborted, the list does not open.
+ * its own is gone. The pick goes to `resume`.
  */
-export async function askResumeFolder(
+export function askResumeFolder(
   entry: ClosedAgentJson,
   signal: AbortSignal,
   resume: (folder: string) => void,
 ): Promise<void> {
-  echo(`Loading the folders of ${entry.machine}…`, true, signal);
+  const title = `${entry.cwd ?? "The folder"} is gone. Resume ${entry.name ?? entry.agent ?? "the agent"} in`;
+  return askFolder(entry.machine, title, "Resume in", signal, resume);
+}
+
+/**
+ * Asks in the palette for a folder on the machine: one of the folders
+ * under its home folder, as the Start dialog lists them, or a typed path,
+ * which the palette offers as `verb` and the path. The pick goes to `pick`.
+ * After the buffer's `signal` aborted, the list does not open.
+ */
+export async function askFolder(
+  machine: string,
+  title: string,
+  verb: string,
+  signal: AbortSignal,
+  pick: (folder: string) => void,
+): Promise<void> {
+  echo(`Loading the folders of ${machine}…`, true, signal);
   let folders: string[] = [];
   try {
-    const res = await fetch(
-      `/api/folders/${encodeURIComponent(entry.machine)}`,
-      {
-        signal,
-      },
-    );
+    const res = await fetch(`/api/folders/${encodeURIComponent(machine)}`, {
+      signal,
+    });
     if (res.ok) folders = (await res.json()).folders;
   } catch {
     // A typed folder still works.
   }
   echo("", false, signal);
   openPalette(
-    folders.map((folder) => ({ label: folder, run: () => resume(folder) })),
-    `${entry.cwd ?? "The folder"} is gone. Resume ${entry.name ?? entry.agent ?? "the agent"} in`,
+    folders.map((folder) => ({ label: folder, run: () => pick(folder) })),
+    title,
     {
       forTyped: (typed) => {
         const folder = typed.trim();
         return folder
-          ? { label: `Resume in ${folder}`, run: () => resume(folder) }
+          ? { label: `${verb} ${folder}`, run: () => pick(folder) }
           : undefined;
       },
       signal,
