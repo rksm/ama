@@ -145,6 +145,8 @@ export interface KeyPage<T extends Table> {
   paletteEntries?: () => PaletteEntry[];
   /** A note under the help's tables, such as the keys of the page's dialog. */
   helpNote?: string;
+  /** Hears each change of the selected item, by its data-key. */
+  onSelect?: (key: string | undefined) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -742,6 +744,7 @@ export function registerKeys<T extends Table>(
     shown.find((r) => r.key === selected);
 
   function select(key: string | undefined, scroll = false): void {
+    if (key !== selected) page.onSelect?.(key);
     selected = key;
     // The marked element too: it may no longer be an item, such as a block
     // that the conversation page hid.

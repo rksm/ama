@@ -581,7 +581,17 @@ export const isClippy = (
   agent: string,
 ): boolean => clippy?.target === target && clippy.agent === agent;
 
-export function buildView(state: State, filters: Filters, now: number): View {
+/**
+ * The agents of `state` as `filters` show them. `kept` names an agent that
+ * shows though the filters hide it, by its machine's ID or label and its
+ * ID: the overview keeps the agent that Robert came back from (main.ts).
+ */
+export function buildView(
+  state: State,
+  filters: Filters,
+  now: number,
+  kept?: { machine: string; id: string },
+): View {
   const rows: Row[] = [];
   for (const { agents, ...target } of state.targets) {
     for (const agent of agents) {
@@ -625,25 +635,29 @@ export function buildView(state: State, filters: Filters, now: number): View {
       ? undefined
       : (findWorkspace(state.targets, filters.workspace) ?? null);
   const search = filters.search.trim().toLowerCase();
+  const isKept = (row: Row) =>
+    row.agent.record.id === kept?.id &&
+    (kept.machine === row.target.id || kept.machine === row.target.label);
   const filtered = rows.filter(
     (row) =>
-      filters.statuses.includes(row.status) &&
-      // A name that matches nothing (null) shows no agents.
-      (machine === undefined || row.target.id === machine?.id) &&
-      (workspace === undefined ||
-        (row.target.id === workspace?.target.id &&
-          row.agent.record.workspaceId === workspace.workspace.id)) &&
-      !(filters.hideStale && row.stale) &&
-      (!filters.unreadOnly || isUnread(row.agent)) &&
-      filters.labels
-        .map(readLabelTerm)
-        .every(
-          ({ label, excluded }) =>
-            (label === NO_LABEL
-              ? row.labels.length === 0
-              : row.labels.includes(label)) !== excluded,
-        ) &&
-      (!search || searchText(row).includes(search)),
+      isKept(row) ||
+      (filters.statuses.includes(row.status) &&
+        // A name that matches nothing (null) shows no agents.
+        (machine === undefined || row.target.id === machine?.id) &&
+        (workspace === undefined ||
+          (row.target.id === workspace?.target.id &&
+            row.agent.record.workspaceId === workspace.workspace.id)) &&
+        !(filters.hideStale && row.stale) &&
+        (!filters.unreadOnly || isUnread(row.agent)) &&
+        filters.labels
+          .map(readLabelTerm)
+          .every(
+            ({ label, excluded }) =>
+              (label === NO_LABEL
+                ? row.labels.length === 0
+                : row.labels.includes(label)) !== excluded,
+          ) &&
+        (!search || searchText(row).includes(search))),
   );
   const shown =
     filters.sort === "workspace-activity"

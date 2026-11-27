@@ -1103,7 +1103,7 @@ export function openOverview(
       // A late timer or answer finds the buffer gone.
       if (signal.aborted) return;
       const state = storeState();
-      const table = buildView(state, view, Date.now());
+      const table = buildView(state, view, Date.now(), kept);
       // The table is rebuilt, so put the keyboard focus back on the same row button.
       const focused = byId("rows").contains(document.activeElement)
         ? (document.activeElement as HTMLElement).dataset
@@ -2281,12 +2281,17 @@ export function openOverview(
      * the overview, as by q, C-x ←, or Back (ViewStart.from).
      */
     let cameFrom = from === undefined ? undefined : conversationAgent(from);
+    /**
+     * The agent of cameFrom, which shows though the filters hide it, such as
+     * one that its page marked read under the filter "unread", until the
+     * selection leaves its row (onSelect).
+     */
+    let kept = cameFrom;
 
     /**
      * After the first render with the state: selects the row of the agent in
-     * cameFrom in place of the view's place, and opens its group. When the
-     * filters hide the agent, the place stays, and the echo area says so. An
-     * agent that the server does not list leaves the place too.
+     * cameFrom in place of the view's place, and opens its group. An agent
+     * that the server does not list leaves the place.
      */
     function selectCameFrom(rows: Row[], groups: RowGroup[]): void {
       if (!cameFrom || !store.loaded) return;
@@ -2297,11 +2302,22 @@ export function openOverview(
           r.agent.record.id === id &&
           (machine === r.target.id || machine === r.target.label),
       );
-      if (!row) return;
-      const group = groups.find((g) => g.rows.includes(row));
-      if (group) selectRow(row, group);
-      else
-        echo(`The filters hide ${row.agent.record.name || id}`, false, signal);
+      const group = row && groups.find((g) => g.rows.includes(row));
+      if (!row || !group) {
+        kept = undefined;
+        return;
+      }
+      // By the machine's ID, as agentKey names the row.
+      kept = { machine: row.target.id, id };
+      selectRow(row, group);
+    }
+
+    /** Hides the agent of kept again once another row is selected. */
+    function onSelect(key: string | undefined): void {
+      if (!kept || cameFrom) return;
+      if (key === `agent ${kept.machine}/${kept.id}`) return;
+      kept = undefined;
+      scheduleRender();
     }
 
     /**
@@ -2967,6 +2983,7 @@ export function openOverview(
         run: RUN,
         items: "#rows tr[data-key]",
         panel: byId("panel"),
+        onSelect,
         focusPanel: () => {
           if (!panel) return false;
           agentPanel.focus();
