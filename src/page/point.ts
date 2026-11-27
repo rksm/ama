@@ -11,11 +11,11 @@
 import { popAvy } from "./avy-ui.ts";
 import {
   type CursorText,
+  EDGE,
   expandRegion,
   type Region,
   sentenceEnd,
   sentenceStart,
-  startIsearch,
 } from "./keyboard.ts";
 import type { Commands, EDITING } from "./keys.ts";
 
@@ -32,7 +32,10 @@ const MARGIN = 40;
 export interface Point {
   /**
    * The editing commands that act on the point while no text field has the
-   * focus (KeyPage.point in keyboard.ts).
+   * focus (KeyPage.point in keyboard.ts). A plain forward move that had
+   * nowhere to go, at the end of the last text, returns EDGE: it goes on in
+   * the prompt box, which stands below the blocks as a shell's prompt below
+   * its output.
    */
   commands: Record<string, (arg?: boolean) => unknown>;
   /** The text of all blocks, with the point as its cursor, for avy (avy-ui.ts). */
@@ -58,8 +61,12 @@ export interface Point {
    * text stays, also elsewhere on the page, and so does the view's scroll.
    */
   restore(): void;
-  /** C-p on the first line of the prompt box: the point goes to the last line of the last block. */
-  fromPanel(): void;
+  /**
+   * A backward move from the start of the prompt box, or C-p on its first
+   * line: the point goes to the end of the last block's text, or for C-p to
+   * its last line, and a move by more than a character goes on from there.
+   */
+  fromPanel(command: string): void;
 }
 
 export function createPoint(options: {
@@ -75,8 +82,6 @@ export function createPoint(options: {
   moveBlock: (direction: Direction) => void;
   /** Selects the last block. */
   selectLast: () => void;
-  /** Takes the focus into the prompt box, for C-n below the last line of text. */
-  toPanel: () => void;
   /** The part of the window that shows the blocks, as getBoundingClientRect measures. */
   area: () => { top: number; bottom: number };
   /** Runs a key's move, after which the view stops following its bottom. */
@@ -415,12 +420,14 @@ export function createPoint(options: {
   /**
    * A move of the point. A key that finds the point elsewhere, as after a
    * click outside the blocks, only puts it into the selected block. The
-   * point stays inside the blocks.
+   * point stays inside the blocks. Returns whether a plain move, without
+   * a region, had nowhere to go.
    */
-  function move(step: (selection: Selection) => void): void {
+  function move(step: (selection: Selection) => void): boolean {
     const at = enter();
-    if (!at || at.fresh) return;
+    if (!at || at.fresh) return false;
     const { selection } = at;
+    const plain = !marked && selection.isCollapsed;
     const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
     step(selection);
     if (!inText() && anchorNode && focusNode)
@@ -431,7 +438,15 @@ export function createPoint(options: {
         focusOffset,
       );
     settle();
+    return (
+      plain &&
+      selection.focusNode === focusNode &&
+      selection.focusOffset === focusOffset
+    );
   }
+
+  /** A forward move: at the end of the last text it goes on in the prompt box (EDGE). */
+  const onward = (stuck: boolean) => (stuck ? EDGE : undefined);
 
   const pushMark = (place: Place) =>
     (marks = [place, ...marks].slice(0, MARK_RING + 1));
@@ -505,18 +520,16 @@ export function createPoint(options: {
 
   /**
    * C-n and C-p. Below the last line of text, C-n goes on into the prompt
-   * box, as the box's C-p comes back from its first line (fromPanel): the
-   * box stands below the blocks as a shell's prompt below its output.
+   * box (EDGE), as the box's C-p comes back from its first line (fromPanel).
    */
-  function line(direction: Direction): void {
+  function line(direction: Direction): unknown {
     const down = direction === "forward";
     comeAlong();
     // A block without text, as a folded run, has no line: the move goes by blocks.
     if (!blockEnds()) {
       const block = options.block();
       options.moveBlock(direction);
-      if (down && options.block() === block) options.toPanel();
-      return;
+      return onward(down && options.block() === block);
     }
     const { focusNode, focusOffset, isCollapsed } = inText() ?? {};
     // Only a plain move from inside the selected block can leave the blocks.
@@ -532,10 +545,10 @@ export function createPoint(options: {
     // The move scrolls, so the two boxes compare in the text's own place.
     const lower =
       to && from && to.top + view.scrollTop - scrolled > from.top + 1;
-    if (!leaves || !focusNode || lower) return;
+    if (!leaves || !focusNode || lower) return undefined;
     // No line below: the browser went to the line's end, or stayed.
     document.getSelection()?.collapse(focusNode, focusOffset);
-    options.toPanel();
+    return EDGE;
   }
 
   // Firefox knows no move by paragraphs, so the page finds them itself.
@@ -800,12 +813,10 @@ export function createPoint(options: {
     };
   }
 
-  const search = (backward: boolean) => startIsearch(searchText(), backward);
-
   const commands = {
-    "forward-char": () => modify("forward", "character"),
+    "forward-char": () => onward(modify("forward", "character")),
     "backward-char": () => modify("backward", "character"),
-    "forward-word": () => modify("forward", "word"),
+    "forward-word": () => onward(modify("forward", "word")),
     "backward-word": () => modify("backward", "word"),
     "beginning-of-line": () => modify("backward", "lineboundary"),
     "end-of-line": () => modify("forward", "lineboundary"),
@@ -813,7 +824,7 @@ export function createPoint(options: {
     "previous-line": () => line("backward"),
     "beginning-of-buffer": () => blockEdge("backward"),
     "end-of-buffer": () => blockEdge("forward"),
-    "forward-sentence": () => sentence("forward"),
+    "forward-sentence": () => onward(sentence("forward")),
     "backward-sentence": () => sentence("backward"),
     "er/expand-region": () => {
       const at = selectedRegion();
@@ -835,10 +846,8 @@ export function createPoint(options: {
       if (region[0] === region[1]) expanded = null;
       selectRegion(at.selection, at.text, region);
     },
-    "forward-paragraph": () => paragraph("forward"),
+    "forward-paragraph": () => onward(paragraph("forward")),
     "backward-paragraph": () => paragraph("backward"),
-    "isearch-forward": () => search(false),
-    "isearch-backward": () => search(true),
     "select-word": () => {
       const word = (selection: Selection) =>
         selection.modify("extend", "forward", "word");
@@ -928,7 +937,7 @@ export function createPoint(options: {
       marked = false;
     },
   } satisfies Partial<
-    Record<Commands<[typeof EDITING]>, (arg?: boolean) => void>
+    Record<Commands<[typeof EDITING]>, (arg?: boolean) => unknown>
   >;
 
   /** Whether the place is in the block's text as the page shows it. */
@@ -985,7 +994,13 @@ export function createPoint(options: {
     commands: Object.fromEntries(
       Object.entries(commands).map(([name, run]) => [
         name,
-        (arg?: boolean) => options.hold(() => run(arg)),
+        (arg?: boolean) => {
+          let result: unknown;
+          options.hold(() => {
+            result = run(arg);
+          });
+          return result;
+        },
       ]),
     ),
     text: searchText,
@@ -1018,16 +1033,19 @@ export function createPoint(options: {
       draw();
     },
     restore,
-    fromPanel: () =>
+    fromPanel: (command) =>
       options.hold(() => {
         options.selectLast();
         const ends = blockEnds();
         const selection = document.getSelection();
         if (!ends || !selection) return;
         selection.collapse(...edgeOf(ends.last, "forward"));
-        selection.modify("move", "backward", "lineboundary");
         marked = false;
+        if (command === "previous-line")
+          selection.modify("move", "backward", "lineboundary");
         settle();
+        if (command !== "previous-line" && command !== "backward-char")
+          (commands as Record<string, () => unknown>)[command]?.();
       }),
   };
 }

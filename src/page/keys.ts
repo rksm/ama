@@ -1325,7 +1325,7 @@ export const CONVERSATION = [
   },
   {
     title:
-      "The cursor in the selected block's text (also the arrows, Home, and End; C-n below the last line: into the prompt box)",
+      "The cursor in the selected block's text (also the arrows, Home, and End; a move at the text's end goes on in the prompt box)",
     context: "list",
     commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },

@@ -4008,7 +4008,6 @@ export function openConversation(
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
       selectLast: () => moveSelection("last-row"),
-      toPanel: () => agentPanel.focus(),
       area: readingArea,
       hold,
       copy: (text) => void copyLong(text, "text"),
@@ -4904,6 +4903,15 @@ export function openConversation(
         },
         editor: ".block-editor",
         point,
+        // A search goes through the blocks and on into the prompt box.
+        texts: () => {
+          const box = [
+            ...byId("dock").querySelectorAll<HTMLTextAreaElement>(
+              "textarea.overtype-input",
+            ),
+          ].find((field) => field.checkVisibility());
+          return box ? [point.text(), fieldText(box)] : [point.text()];
+        },
         // In Clippy's box, cancel (ESC, C-g) minimizes the box once nothing
         // else is left to cancel, such as selected text or a completion
         // list, and the keys go back to the layout's window.

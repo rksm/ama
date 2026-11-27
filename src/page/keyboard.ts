@@ -86,6 +86,13 @@ import { store } from "./store.ts";
  */
 export const PASS = "pass";
 
+/**
+ * What a forward move of a page's cursor in its text returns when it had
+ * nowhere to go (KeyPage.point): the move then goes on in the page's prompt
+ * box (run).
+ */
+export const EDGE = "edge";
+
 /** What each of a page's own commands does. `arg` is the prefix argument C-u. A command may return PASS. */
 export type Run<T extends Table> = Record<
   Exclude<Commands<T>, SharedCommand>,
@@ -129,15 +136,23 @@ export interface KeyPage<T extends Table> {
    * browser's own move keys, such as the arrows, run these commands too
    * (MOVE_KEYS). A cancel key first turns the cursor's region off, before
    * the page's own command of that key: `drop` returns whether there was
-   * one. The prompt box stands below the text: C-p on the box's first line
-   * takes the keys back to the list, with the cursor on the text's last
-   * line (`fromPanel`), as the page's C-n goes into the box from there.
+   * one. The prompt box stands below the text, and a plain move goes on
+   * from one into the other (run): a forward move that returns EDGE goes on
+   * at the box's start, and a backward move at the box's start, or C-p on
+   * its first line, goes on from the text's end (`fromPanel`, with the
+   * move's command).
    */
   point?: {
     commands: Record<string, (arg?: boolean) => unknown>;
     drop(): boolean;
-    fromPanel(): void;
+    fromPanel(command: string): void;
   };
+  /**
+   * The page's texts that one search goes through, in the page's order, as
+   * a conversation's blocks and its prompt box. A search that starts in one
+   * of them goes on into the next (joinTexts).
+   */
+  texts?: () => CursorText[];
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
   /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
@@ -631,7 +646,64 @@ function run(page: Registered, command: string, arg: boolean): unknown {
   const act = point ?? page.commands[name];
   if (!act) return undefined;
   lastRun = { command: name, arg };
-  return atCursors(name, () => act(arg));
+  if (UP.has(name) && leaveBox(name)) return undefined;
+  const result = atCursors(name, () => act(arg));
+  if (result === EDGE) enterBox(page, name);
+  return result;
+}
+
+/** The backward moves that go on from the start of a page's prompt box into the page's text above it. */
+const UP = new Set([
+  "backward-char",
+  "backward-word",
+  "backward-sentence",
+  "backward-paragraph",
+]);
+
+/**
+ * The cursor of the page's text above the focused prompt box, when a plain
+ * move may leave the box: on a page with such a cursor (KeyPage.point),
+ * without a region, an active mark, or other cursors.
+ */
+function pointAbove(): NonNullable<KeyPage<Table>["point"]> | undefined {
+  const field = document.activeElement;
+  const plain =
+    (field instanceof HTMLTextAreaElement ||
+      field instanceof HTMLInputElement) &&
+    contexts()[0] === "panel" &&
+    field.selectionStart === field.selectionEnd &&
+    !marksOf(field)?.active &&
+    !cursorsOf();
+  return plain ? active()?.page.point : undefined;
+}
+
+/**
+ * A backward move at the start of a page's prompt box goes on from the end
+ * of the page's text. The box keeps its text. Returns whether it left.
+ */
+function leaveBox(command: string): boolean {
+  const field = document.activeElement as HTMLElement | null;
+  const point = pointAbove();
+  if (!point || !field || pointOf(field as TextField) !== 0) return false;
+  field.blur();
+  point.fromPanel(command);
+  return true;
+}
+
+/**
+ * A forward move at the end of a page's text (EDGE) goes on at the start of
+ * its prompt box: a move by a character or a line stops there, and a longer
+ * one goes on from there.
+ */
+function enterBox(page: Registered, command: string): void {
+  if (!page.page.focusPanel?.()) return;
+  const field = document.activeElement;
+  // The question form takes the focus while the agent is blocked.
+  if (!(field instanceof HTMLTextAreaElement)) return;
+  dropSelection(field);
+  field.setSelectionRange(0, 0);
+  if (command !== "forward-char" && command !== "next-line")
+    sharedCommands[command as SharedCommand]?.(false);
 }
 
 /** What registerKeys gives a page. */
@@ -1813,6 +1885,8 @@ export interface CursorText {
   lineAt(index: number): Region;
   /** Selects a part as the region, with the mark at its start and the cursor at its end. */
   mark(part: Region): void;
+  /** The texts that this one joins (joinTexts), which avy labels each on its own. */
+  parts?: CursorText[];
   /** Changes the text, where it can change: in a text field that is not read-only. */
   edit?: {
     /**
@@ -1889,13 +1963,96 @@ interface Isearch {
   before: SearchStep[];
 }
 
+/**
+ * Texts in a row as one text, for a search that goes on from one into the
+ * next, as from a conversation's blocks into its prompt box. A line break
+ * parts them, so no match spans two. The keys are in the part that has them,
+ * and a match or a move in another part takes them there.
+ */
+function joinTexts(texts: CursorText[]): CursorText {
+  const [only] = texts;
+  if (only && texts.length === 1) return only;
+  const parts: { text: CursorText; start: number }[] = [];
+  let value = "";
+  for (const text of texts) {
+    if (parts.length) value += "\n";
+    parts.push({ text, start: value.length });
+    value += text.value;
+  }
+  /** The part that has the keys. */
+  const own = () => parts.find(({ text }) => text.here());
+  /** The part that holds an index, which takes the keys with `go`, and the index in it. */
+  const at = (index: number, go = false) => {
+    const part = parts.findLast(({ start }) => start <= index) ?? parts[0];
+    if (!part) throw new Error("joinTexts needs a text");
+    if (go && !part.text.here()) part.text.focus();
+    const local = Math.min(index - part.start, part.text.value.length);
+    return { ...part, local: Math.max(0, local) };
+  };
+  return {
+    value,
+    parts: texts,
+    here: () => own() !== undefined,
+    focus: () => parts[0]?.text.focus(),
+    visible: () =>
+      parts.flatMap(({ text, start }) =>
+        text.visible().map(([s, e]): Region => [s + start, e + start]),
+      ),
+    boxAt: (index) => {
+      const { text, local } = at(index);
+      return text.boxAt(local);
+    },
+    point: () => {
+      const part = own();
+      return part ? part.start + part.text.point() : 0;
+    },
+    select: ([from, to], backward) => {
+      const { text, start } = at(from, true);
+      text.select([from - start, to - start], backward);
+    },
+    moveTo: (index) => {
+      const { text, local } = at(index, true);
+      text.moveTo(local);
+    },
+    collapse: () => own()?.text.collapse(),
+    // A search that started in another part has its mark at this part's edge.
+    ended: (from) => {
+      const part = own();
+      if (!part) return;
+      const local = Math.min(from - part.start, part.text.value.length);
+      part.text.ended(Math.max(0, local));
+    },
+    lineAt: (index) => {
+      const { text, start, local } = at(index);
+      const [from, to] = text.lineAt(local);
+      return [from + start, to + start];
+    },
+    mark: ([from, to]) => {
+      const { text, start } = at(from, true);
+      text.mark([from - start, to - start]);
+    },
+  };
+}
+
+/**
+ * C-s and C-r: a search in the focused text field, or on a page with texts
+ * of its own (KeyPage.texts), from the one that has the keys through all of
+ * them.
+ */
+function search(backward: boolean): void {
+  const texts = active()?.page.texts?.() ?? [];
+  if (texts.some((text) => text.here()))
+    startIsearch(joinTexts(texts), backward);
+  else onCursor((at) => startIsearch(fieldText(at.field), backward))();
+}
+
 /** The search that runs, if any. */
 let isearch: Isearch | undefined;
 /** The last search's string, which C-s or C-r searches again on an empty one. */
 let lastSearch = "";
 
 /** Starts a search in a text, forward from its cursor or backward. */
-export function startIsearch(text: CursorText, backward: boolean): void {
+function startIsearch(text: CursorText, backward: boolean): void {
   isearch = {
     text,
     start: text.point(),
@@ -2026,7 +2183,7 @@ function isearchKey(
   // search ends where it is.
   if (here && command === "avy-goto-char-timer" && step.text) {
     endSearch();
-    startAvy("timer", [text], step.text);
+    startAvy("timer", text.parts ?? [text], step.text);
     return true;
   }
   // The first step never fails.
@@ -2170,23 +2327,17 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   "beginning-of-line": onMove((at) => lineStart(at.value, at.start)),
   "end-of-line": onMove((at) => lineEnd(at.value, at.end)),
   "next-line": onMove((at) => lineMove(at, "forward")),
-  "previous-line": onCursor((at) => {
-    const { field, start } = at;
-    const point = active()?.page.point;
+  "previous-line": onCursor(({ field, value, start }) => {
     // From the first line of a page's prompt box, a plain C-p goes on up
-    // into the page's text (KeyPage.point). The box keeps its cursor.
-    const leaves =
-      contexts()[0] === "panel" &&
-      start === at.end &&
-      !marksOf(field)?.active &&
-      !cursorsOf() &&
-      lineStart(at.value, start) === 0;
+    // into the page's text, as the backward moves do from the box's start
+    // (leaveBox). The box keeps its cursor.
+    const point = lineStart(value, start) === 0 ? pointAbove() : undefined;
     previousLine();
     // The browser went to the text's start: no line on screen is above.
-    if (!leaves || !point || field.selectionStart !== 0) return;
+    if (!point || field.selectionStart !== 0) return;
     field.setSelectionRange(start, start);
     field.blur();
-    point.fromPanel();
+    point.fromPanel("previous-line");
   }),
   "forward-char": onMove((at) => charMove(at.value, at.end, 1)),
   "backward-char": onMove((at) => charMove(at.value, at.start, -1)),
@@ -2319,8 +2470,8 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   }),
   "iy-go-to-char": onCursor((at) => startGoTo(at, false)),
   "iy-go-up-to-char-backward": onCursor((at) => startGoTo(at, true)),
-  "isearch-forward": onCursor((at) => startIsearch(fieldText(at.field), false)),
-  "isearch-backward": onCursor((at) => startIsearch(fieldText(at.field), true)),
+  "isearch-forward": () => search(false),
+  "isearch-backward": () => search(true),
   "er/expand-region": onCursor((at) => {
     const region = expandRegion(at.value, at.start, at.end);
     if (region[0] === at.start && region[1] === at.end) return;
@@ -3216,7 +3367,11 @@ const MOVE_KEYS: Record<string, Commands<[typeof EDITING]>> = {
 // that the page took stays with it, as → on Copilot's suggestion.
 document.addEventListener("keydown", (e) => {
   const move = MOVE_KEYS[keyName(e, true) ?? ""];
-  if (!move || e.defaultPrevented || !(markActive() || cursorsOf())) return;
+  if (!move || e.defaultPrevented) return;
+  // At the start of a page's prompt box, ← and C-← go on into the page's
+  // text, as C-b and M-b do.
+  if (UP.has(move) && leaveBox(move)) return e.preventDefault();
+  if (!(markActive() || cursorsOf())) return;
   e.preventDefault();
   atCursors(move, editing[move]);
 });

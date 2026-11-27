@@ -262,12 +262,9 @@ test("C-n and C-p move by lines and into the next block, n takes the cursor alon
     at: "|The last answer.",
     cursor: true,
   });
-  // The cursor stays inside the blocks.
-  await press("C-e C-f");
-  expect((await point()).at).toBe("The last answer.|");
-  // The prompt box stands below the last line. It keeps its text and its cursor.
+  // The prompt box stands below the last line.
   const inBox = `document.activeElement?.matches("#dock textarea")`;
-  await press("C-n");
+  await press("C-e C-n");
   await until(inBox);
   await type("one");
   await press("C-j");
@@ -283,13 +280,14 @@ test("C-n and C-p move by lines and into the next block, n takes the cursor alon
     region: "",
     cursor: true,
   });
+  // C-n goes on at the box's start, and the box kept its text.
   await press("C-n");
   await until(inBox);
   expect(
     await js<[string, number]>(
       "[document.activeElement.value, document.activeElement.selectionStart]",
     ),
-  ).toEqual(["one\ntwo", 2]);
+  ).toEqual(["one\ntwo", 0]);
   // The draft would stay for the next checks.
   await press("C-x h Backspace");
 });
@@ -469,6 +467,104 @@ test("C-s and C-r search all blocks, an accepted search leaves the cursor at its
     region: "",
     cursor: true,
   });
+});
+
+test("the plain moves go on from the last block into the prompt box and back, and so do the arrows", async () => {
+  await open();
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  const box = () =>
+    js<[string, number]>(
+      "[document.activeElement.value, document.activeElement.selectionStart]",
+    );
+  await press("RET");
+  await until(inBox);
+  await type("one two three");
+  await press("ESC M-> C-e");
+  expect((await point()).at).toBe("The last answer.|");
+  // C-f goes on at the box's start, and C-b comes back to the text's end.
+  await press("C-f");
+  await until(inBox);
+  expect(await box()).toEqual(["one two three", 0]);
+  await press("C-b");
+  await until(`!${inBox}`);
+  expect((await point()).at).toBe("The last answer.|");
+  // A longer move goes on from the edge: by a word, and by a sentence.
+  await press("M-f");
+  await until(inBox);
+  expect(await box()).toEqual(["one two three", 3]);
+  // The browser's move by a word stops at the period.
+  await press("M-b M-b");
+  await until(`!${inBox}`);
+  expect((await point()).at).toBe("The last answer|.");
+  await press("M-e M-e");
+  await until(inBox);
+  expect(await box()).toEqual(["one two three", 13]);
+  await press("M-a M-a");
+  await until(`!${inBox}`);
+  expect((await point()).at).toBe("|The last answer.");
+  // The arrows cross as C-f and C-b do.
+  await press("C-e <right>");
+  await until(inBox);
+  expect((await box())[1]).toBe(0);
+  await press("<left>");
+  await until(`!${inBox}`);
+  expect((await point()).at).toBe("The last answer.|");
+  // With a region, a move stays in its text.
+  await press("C-SPC C-f");
+  expect(await js<boolean>(inBox)).toBe(false);
+  await press("C-g C-n");
+  await until(inBox);
+  await press("C-x h C-b");
+  expect(await js<boolean>(inBox)).toBe(true);
+  // The draft would stay for the next checks.
+  await press("C-x h Backspace");
+});
+
+test("a search goes on from the blocks into the prompt box, and from the box back into the blocks", async () => {
+  await open();
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  await press("RET");
+  await until(inBox);
+  await type("the answer in the box");
+  await press("ESC C-s");
+  await type("answer");
+  expect(await point()).toMatchObject({
+    at: "The last answer|.",
+    region: "answer",
+  });
+  // The next match is in the box, which takes the keys.
+  await press("C-s");
+  await until(inBox);
+  expect(
+    await js<[number, number]>(
+      "[document.activeElement.selectionStart, document.activeElement.selectionEnd]",
+    ),
+  ).toEqual([4, 10]);
+  expect(await text("#echo")).toBe("I-search: answer");
+  // Backward again, the match in the blocks, and a quit goes back to the start.
+  await press("C-r C-r");
+  await until(`!${inBox}`);
+  expect((await point()).region).toBe("answer");
+  await press("C-g");
+  expect(await point()).toMatchObject({
+    at: "|alpha beta gamma delta",
+    region: "",
+  });
+  // From the box, backward into the blocks, where RET leaves the cursor.
+  await press("M-> C-n");
+  await until(inBox);
+  await press("C-r");
+  await type("gamma");
+  await until(`!${inBox}`);
+  await press("RET");
+  expect(await point()).toMatchObject({
+    at: "alpha beta |gamma delta",
+    region: "",
+    cursor: true,
+  });
+  await press("M-> C-n");
+  await until(inBox);
+  await press("C-x h Backspace");
 });
 
 // It runs last, since its reply changes which blocks the others select.
