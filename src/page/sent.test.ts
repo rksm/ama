@@ -118,14 +118,16 @@ test("a pasted prompt that Claude wraps and whose tabs it turns into spaces take
 });
 
 test("a built-in command that Claude Code runs itself takes its sent prompt away", () => {
-  // As /fork with a directive of two lines, in both forms Claude Code writes
-  // a command in: a system line, and in older versions a user line.
+  // As /fork with a directive of two lines, in the forms Claude Code writes
+  // a command in: a system line, in older versions a user line, and as typed.
   const typed = "/fork Look into the build.\nIt fails on NixOS.";
   const content =
     "<command-name>/fork</command-name>\n            <command-message>fork</command-message>\n            <command-args>Look into the build.\nIt fails on NixOS.</command-args>";
+  // Claude Code 2.1.332 writes a command that it cannot run as typed.
   const lines = [
     { type: "system", subtype: "local_command", content },
     { type: "user", message: { role: "user", content } },
+    { type: "system", subtype: "local_command", content: typed },
   ];
   for (const line of lines) {
     const entries = claudeItems(line, undefined)

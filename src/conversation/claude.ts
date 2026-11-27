@@ -65,6 +65,8 @@ type Line = {
   origin?: { kind?: string } | null;
   /** A system line's text. */
   content?: string;
+  /** What a local command's output reports, such as a command that did not run. */
+  commandOutcome?: { kind?: string };
   message?: {
     /** The API's ID of the message, which every line of its blocks names. */
     id?: string;
@@ -115,14 +117,31 @@ export function claudeItems(line: unknown, _previous: unknown): Item[] {
     return [context(text, time)];
   }
   if (e.type === "attachment") return attachmentItems(e, time);
-  // A local command, such as /model, and its output.
+  // A local command, such as /model, and its output. Claude Code 2.1.332
+  // writes some commands as typed, such as one that it cannot run without
+  // its terminal UI, and the output of such a command reports its outcome.
   if (e.type === "system" && e.subtype === "local_command" && e.content) {
-    return [context(e.content, time)];
+    const text = e.content.trim();
+    if (text.startsWith("/")) {
+      return [{ kind: "context", label: "command", text, time }];
+    }
+    if (FAILED.includes(e.commandOutcome?.kind ?? "")) {
+      const output = text.replace(/<\/?local-command-stdout>/g, "").trim();
+      return [{ kind: "divider", label: "Command failed", text: output, time }];
+    }
+    return [context(text, time)];
   }
   // The isCompactSummary user line marks a compaction, so its system
   // compact_boundary line makes no item.
   return [];
 }
+
+/**
+ * The outcomes of a local command that did not do what it was asked:
+ * Claude Code cannot open its panel here, knows no such command, or ran it
+ * and it failed. "restart_required" is no failure.
+ */
+const FAILED = ["unavailable_headless", "unknown", "failed"];
 
 function assistantItems(e: Line, time: string | null): Item[] {
   const blocks = blocksOf(e.message?.content);

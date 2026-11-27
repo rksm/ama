@@ -162,6 +162,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Injected context (reminders, hooks, skills)    | yes    | yes   | yes | yes         | parsers                                                          |
 | Compaction divider                             | yes    | yes   | yes | yes         | parsers                                                          |
 | Interruption divider                           | yes    | yes   | yes | no          | parsers                                                          |
+| Divider of a built-in command that did not run | yes    | n/a   | n/a | n/a         | `FAILED` in `claude.ts`, from the output's `commandOutcome`      |
 | Harness switch divider, from the marker line   | yes    | yes   | yes | no          | `markerDivider` in `src/conversation/marker.ts`, parsers         |
 | A call's raw arguments, for a harness switch   | yes    | partial | yes | yes         | the call item's `arguments`, parsers; `clip` drops them        |
 | Switch onto it: the writer                     | yes    | yes   | yes | no          | `claudeLines` in `src/conversation/claude-writer.ts`; `codexItems` in `src/conversation/codex-writer.ts`; `piSessionLines` in `src/conversation/pi-writer.ts` |
