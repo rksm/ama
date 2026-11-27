@@ -352,9 +352,13 @@ export function openStats(
     const chips = find("chips");
     const shareBox = find<HTMLInputElement>("share");
     const tip = tooltip(root);
-    /** Ends the listeners of the charts that the last render drew. */
+    /** Ends the listeners of the charts that the last render drew: the stats' charts, and the agents' axis. */
     let drawn = new AbortController();
-    signal.addEventListener("abort", () => drawn.abort());
+    let axis = new AbortController();
+    signal.addEventListener("abort", () => {
+      drawn.abort();
+      axis.abort();
+    });
 
     function render(part?: "agents"): void {
       const range = span();
@@ -555,6 +559,8 @@ export function openStats(
         ? `the ${count} of ${fmt.num(all.length)} that worked the longest. A bar is a turn.`
         : "none";
       // The axis and the turns' bars sit on the buckets' scale.
+      axis.abort();
+      axis = new AbortController();
       const ticks = buckets(range, unitFor(range));
       const from = ticks[0]?.from ?? range[0];
       const length = (ticks.at(-1)?.to ?? range[1]) - from || 1;
@@ -563,7 +569,7 @@ export function openStats(
         ticks,
         [],
         { format: fmt.num, height: 20, axis: false, name: "The time axis" },
-        signal,
+        axis.signal,
       );
       find("agents").innerHTML = all
         .slice(0, count)
