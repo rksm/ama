@@ -30,6 +30,7 @@ import {
   type Measure,
   type MeasureId,
   OTHER,
+  own,
   parseStatsQuery,
   RANGES,
   readTurns,
@@ -39,6 +40,7 @@ import {
   type StatTurn,
   select,
   series,
+  solo,
   spanLabel,
   spanOf,
   statsQuery,
@@ -72,6 +74,7 @@ const MARKUP = `
     </span>
     <span class="spacer"></span>
     <span class="zone quiet">
+      <button type="button" class="segment toggle" id="subs" aria-pressed="true" title="Count the turns of sub-agents too: of the agents that other agents started, and of the harnesses' own subagents">sub-agents</button>
       <button type="button" class="segment" id="scan" title="Read the transcripts again"></button>
     </span>
   </nav>
@@ -118,9 +121,10 @@ const FACTS = {
   perDay: {
     label: "Prompts per active day",
     of: (turns) => {
-      const days = new Set(turns.map((t) => new Date(t.at).toDateString()));
+      const mine = own(turns);
+      const days = new Set(mine.map((t) => new Date(t.at).toDateString()));
       return [
-        days.size ? fmt.num(turns.length / days.size) : "–",
+        days.size ? fmt.num(mine.length / days.size) : "–",
         `${days.size} ${days.size === 1 ? "day" : "days"} with a prompt`,
       ];
     },
@@ -128,7 +132,7 @@ const FACTS = {
   busiest: {
     label: "Busiest hour of the day",
     of: (turns) => {
-      const top = groupBy(turns, (t) => t.hour)[0];
+      const top = groupBy(own(turns), (t) => t.hour)[0];
       return top
         ? [
             `${String(top.key).padStart(2, "0")}:00`,
@@ -140,7 +144,7 @@ const FACTS = {
   longest: {
     label: "Longest turn",
     of: (turns) => {
-      const turn = biggest(turns, (t) => t.took);
+      const turn = biggest(own(turns), (t) => t.took);
       return turn
         ? [
             fmt.span(turn.took),
@@ -151,10 +155,13 @@ const FACTS = {
   },
   perPrompt: {
     label: "Tokens per prompt",
-    of: (turns) => [
-      turns.length ? fmt.num(MEASURES.tokens.of(turns) / turns.length) : "–",
-      "the input, the cache, and the output of a whole turn",
-    ],
+    of: (turns) => {
+      const prompts = MEASURES.prompts.of(turns);
+      return [
+        prompts ? fmt.num(MEASURES.tokens.of(turns) / prompts) : "–",
+        "the input, the cache, and the output of a whole turn",
+      ];
+    },
   },
   statuses: {
     label: "Most frequent API error",
@@ -174,10 +181,13 @@ const FACTS = {
   },
   callsPerPrompt: {
     label: "Tool calls per prompt",
-    of: (turns) => [
-      turns.length ? (MEASURES.calls.of(turns) / turns.length).toFixed(1) : "–",
-      "",
-    ],
+    of: (turns) => {
+      const prompts = MEASURES.prompts.of(turns);
+      return [
+        prompts ? (MEASURES.calls.of(turns) / prompts).toFixed(1) : "–",
+        "",
+      ];
+    },
   },
   tools: {
     label: "Most used tool",
@@ -215,7 +225,10 @@ const LEDGER: [string, (MeasureId | keyof typeof FACTS)[]][] = [
     ],
   ],
   ["Speed", ["took", "took90", "first", "longest"]],
-  ["Tokens and cost", ["tokens", "output", "cache", "cost", "perPrompt"]],
+  [
+    "Tokens and cost",
+    ["tokens", "output", "subTokens", "cache", "cost", "perPrompt"],
+  ],
   ["Errors", ["errors", "failed", "statuses"]],
   ["Tools", ["calls", "callsPerPrompt", "tools"]],
 ];
@@ -234,6 +247,9 @@ const harnessName = (id: string) => HARNESSES[id]?.[0] ?? id;
 const harnessColor = (id: string) => HARNESSES[id]?.[1] ?? "var(--other)";
 const valueName = (dimension: Dimension, value: string) =>
   dimension === "harness" ? harnessName(value) : value;
+
+/** The stats whose chart shows when the page opens. */
+const OPEN_AT_FIRST: MeasureId[] = ["prompts"];
 
 /** What a reload keeps of the buffer: the stats that are open. */
 interface SavedBuffer {
@@ -270,7 +286,11 @@ export function openStats(
   let now = Date.now();
   /** The stats whose chart shows. */
   const open = new Set<MeasureId>(
-    ((saved as SavedBuffer | undefined)?.open ?? ["prompts"]).filter(isMeasure),
+    (
+      address.searchParams.get("open")?.split(",") ??
+      (saved as SavedBuffer | undefined)?.open ??
+      OPEN_AT_FIRST
+    ).filter(isMeasure),
   );
   let notice = "";
   /** Counts loads. An answer that arrives after a newer load is dropped. */
@@ -325,10 +345,16 @@ export function openStats(
   /** The span that the filter names, and the turns in it that pass the filter. */
   const span = (): Span => spanOf(filter, now, turns[0]?.at ?? now);
 
-  /** The address's query: the filter, and the agents' share unless it is the default. */
+  /**
+   * The address's query: the filter, and the agents' share and the open stats
+   * unless they are the defaults. So a window that comes back to the page, as
+   * after a look at an agent, shows it as it left it.
+   */
   function query(): string {
     const params = new URLSearchParams(statsQuery(filter));
     if (share !== 10) params.set("agents", String(share));
+    if ([...open].join() !== OPEN_AT_FIRST.join())
+      params.set("open", [...open].join(","));
     return params.toString();
   }
 
@@ -367,6 +393,10 @@ export function openStats(
         drawn.abort();
         drawn = new AbortController();
         renderChrome(shown);
+        // The rows come with the turns, all at once: the selection and the
+        // scroll then go back to the place where the window left the page
+        // (keyboard.ts, updateSelection).
+        if (!json) return;
         renderLedger(range, shown);
         renderWeek(shown);
       }
@@ -378,6 +408,7 @@ export function openStats(
 
     function renderChrome(shown: readonly StatTurn[]): void {
       const scan = json?.scan;
+      find("subs").setAttribute("aria-pressed", String(filter.subs));
       find("scan").textContent = !json
         ? "loading"
         : scan?.running
@@ -399,7 +430,7 @@ export function openStats(
         `<span class="filter-chip add"><button type="button" data-chip="add" aria-haspopup="menu" aria-expanded="false">+ filter</button></span>`;
       find("lede").textContent = !json
         ? "Loading the stats…"
-        : `${fmt.num(shown.length)} prompts to ${fmt.num(MEASURES.agents.of(shown))} agents, ${spanLabel(filter)}.${filter.span || filter.days ? " Change compares with the same span before." : ""}`;
+        : `${fmt.num(MEASURES.prompts.of(shown))} prompts to ${fmt.num(MEASURES.agents.of(shown))} agents, ${spanLabel(filter)}.${filter.span || filter.days ? " Change compares with the same span before." : ""}`;
       find("notice").textContent = notice;
     }
 
@@ -582,7 +613,7 @@ export function openStats(
             })
             .join("");
           const harness = turns.at(-1)?.harness ?? "";
-          return `<div class="agent-row" data-key="agent:${esc(agent.id)}" data-page="${esc(agent.page)}"><span class="who" title="${esc(`${agent.name}, ${agent.project}, ${agent.machine}: ${turns.length} turns in ${fmt.span(worked)}`)}"><i class="key" style="--c:${harnessColor(harness)}"></i><a href="${esc(agent.page)}">${esc(agent.name)}</a><span class="project">${esc(agent.project)}</span><span class="worked">${esc(fmt.short(worked))}</span></span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${bars}</svg></div>`;
+          return `<div class="agent-row" data-key="agent:${esc(agent.id)}" data-page="${esc(agent.page)}"><span class="who" title="${esc(`${agent.name}, ${agent.project}, ${agent.machine}: ${turns.length} turns in ${fmt.span(worked)}`)}"><i class="key" style="--c:${harnessColor(harness)}"></i>${agent.page ? `<a href="${esc(agent.page)}">${esc(agent.name)}</a>` : `<span class="closed-sub">${esc(agent.name)}</span>`}<span class="project">${esc(agent.kind === "worker" ? `sub-agent, ${agent.project}` : agent.project)}</span><span class="worked">${esc(fmt.short(worked))}</span></span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${bars}</svg></div>`;
         })
         .join("");
     }
@@ -647,6 +678,11 @@ export function openStats(
       if (chips.contains(menuAnchor())) closeMenu(false);
     });
     find("scan").addEventListener("click", () => void load(true), { signal });
+    find("subs").addEventListener(
+      "click",
+      () => setFilter({ ...filter, subs: !filter.subs }),
+      { signal },
+    );
     shareBox.addEventListener("input", () => setShare(Number(shareBox.value)), {
       signal,
     });
@@ -654,10 +690,18 @@ export function openStats(
       signal,
     });
 
-    function toggle(id: MeasureId): void {
-      if (open.has(id)) open.delete(id);
-      else open.add(id);
+    /** Opens or closes a stat's chart: as `show` says, or the other way than it is. */
+    function toggle(id: MeasureId, show = !open.has(id)): void {
+      if (show === open.has(id)) return;
+      if (show) open.add(id);
+      else open.delete(id);
       update();
+    }
+    /** Runs `action` on the selected stat, or says that none is selected. */
+    function withStat(action: (id: MeasureId) => void): void {
+      const { stat } = selected();
+      if (stat) action(stat);
+      else echo("No stat selected");
     }
 
     rows.addEventListener(
@@ -668,7 +712,9 @@ export function openStats(
         const dimension = pick?.closest<HTMLElement>("[data-dimension]")
           ?.dataset.dimension as Dimension | undefined;
         if (pick && dimension) {
-          setFilter(toggled(filter, dimension, pick.dataset.pick ?? ""));
+          // Ctrl or Cmd keeps only this value, or all when it is the only one.
+          const change = event.ctrlKey || event.metaKey ? solo : toggled;
+          setFilter(change(filter, dimension, pick.dataset.pick ?? ""));
           return;
         }
         const stat = target.closest<HTMLElement>(".stat")?.dataset.key;
@@ -734,11 +780,9 @@ export function openStats(
       "page-up": () => moveSelection("page-up"),
       recenter: () => recenter(),
 
-      "toggle-fold": () => {
-        const { stat } = selected();
-        if (stat) toggle(stat);
-        else echo("No stat selected");
-      },
+      "toggle-fold": () => withStat((id) => toggle(id)),
+      fold: () => withStat((id) => toggle(id, false)),
+      unfold: () => withStat((id) => toggle(id, true)),
       "toggle-fold-all": () => {
         const all = open.size === STATS_IDS.length;
         open.clear();
@@ -749,6 +793,7 @@ export function openStats(
         const { stat, page } = selected();
         if (stat) toggle(stat);
         else if (page) go(root, page);
+        else if (selectedItem()) echo("A sub-agent that closed has no page");
         else echo("No row selected");
       },
       "display-other-window": () => {
@@ -761,6 +806,7 @@ export function openStats(
       range: () => menuAt("range", rangeItems()),
       "add-filter": addFilter,
       "reset-filters": () => setFilter(DEFAULT_FILTER),
+      "count-sub-agents": () => setFilter({ ...filter, subs: !filter.subs }),
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
     };

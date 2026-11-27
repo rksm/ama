@@ -2058,10 +2058,12 @@ The selected item is a stat's row, or an agent's row under "Agents in this span"
 | =C-l= | scroll the selected row to the center, then the top, then the bottom, as on the overview |
 | =TAB= | open or close the selected stat's chart |
 | =S-TAB= | close all charts, or open all when all are closed |
+| =→=, =←= | open or close the selected stat's chart |
 | =v=, =RET= | open the selected agent's page, or the selected stat's chart |
 | =C-o= | show the selected agent's page in the other window |
 | =t= then =r= | pick the range |
 | =f= | add a filter: a dimension, then one of its values |
+| =t= then =s= | count the sub-agents' turns, or leave them out |
 | =g= | read the transcripts again |
 | =q= | back to the overview |
 | =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
@@ -2393,27 +2395,30 @@ The page:
 A page at =/stats= shows numbers about the agents' turns: how Robert prompts, how fast the agents answer, what they spend, and what fails. The menu of =ama= in the overview's mode line leads to it, and so does the command ~stats~, without a default key, on every other page.
 
 What counts:
-- The agents are the open agents and the agents of the closed list ([[*Recently closed agents]]), on every machine that is online. A hidden sub-agent counts nowhere.
+- The agents are the open agents and the agents of the closed list ([[*Recently closed agents]]), on every machine that is online.
+- Sub-agents count too, in two kinds. A sub-agent is an agent that another agent started: the overview hides it, and the closed list leaves it out, so the store hands the stats the open ones and the closed ones that it heard of (~Store.subAgents~). A harness's own subagent, such as one of Claude Code's Agent tool or a Codex child thread, has a transcript of its own, which the server lists and reads as the conversation page does (=src/conversation/subagents.ts=). Its turns count to the agent that started it.
+- An agent wrote the prompt of a sub-agent's turn, and the turn runs inside the turn of the agent that started it. So the stats about Robert's prompts and about the speed count only the turns of the agents that he prompts: the prompts, the agents prompted, the prompt length, the wait, the stopped turns, the response times, and the week. The tokens, the cost, the tool calls, and the errors count the sub-agents' turns too. A prompt that Robert sends to a sub-agent himself counts as an agent's.
 - A turn runs from a prompt to the last transcript line before the next prompt. Every prompt starts a turn, also one that the agent got while it worked. So "Prompts" counts the turns.
 - A turn has the time of its prompt, the prompt's length, how long it took, how long until its first reply text, its model and effort, its tokens, its tool calls by tool and how many of them failed, the HTTP status of each API error, and whether Robert stopped it. A turn that waited on a background task counts as that long.
-- The tokens are those of all the turn's model calls: read fresh, read from the cache, written to the cache, and written. A sub-agent's tokens are not in it: its transcript is a file of its own.
+- The tokens are those of all the turn's model calls: read fresh, read from the cache, written to the cache, and written.
 - The estimated cost is each turn's tokens at its model's price in =config.yaml='s ~stats.prices~. Pi records its own cost, which counts as it is. A turn of a model without a price has no cost, and the page names such models.
 - After a harness switch, each stint's turns count under its own harness, without the part that the next harness imported.
 - A turn that two transcripts hold counts once: a fork's transcript holds its source's turns, and a conversation that another agent resumed belongs to both.
 
 How the server reads them (=src/server/stats.ts=):
 - One script per transcript, on the agent's machine, prints the lines that the turns need: for Claude Code the model's lines, the prompts, and the tool results that failed, without the records of API requests, which fill most of a long transcript. The conversation page's parsers make the items, and =src/conversation/stats.ts= folds them into turns. For that, a ~usage~ item says what its model call spent, and Codex's turn context gives a ~model~ item with the turn's model and effort.
-- =stats.json= in ~--state-dir~ keeps each transcript's turns and the byte that the read reached. The next read takes only what the agent wrote since, for Claude Code and Codex, whose later lines parse without the earlier ones. A Pi, Grok, or Antigravity transcript is read whole each time. An agent that closed is read once.
+- =stats.json= in ~--state-dir~ keeps each transcript's turns and the byte that the read reached. The next read takes only what the agent wrote since, for Claude Code and Codex, whose later lines parse without the earlier ones. A Pi, Grok, or Antigravity transcript is read whole each time. An agent that closed is read once, and so is a subagent's transcript that did not change since the last read.
 - ~GET /api/stats~ answers at once with what the file holds. With ~refresh~, it also starts a read, four transcripts at a time. The page asks again every 1.5 s until the read ended.
 - A line of more than 1 MB leaves the machine cut and counts nowhere, such as a prompt with large images.
 
 The page (=src/page/stats.ts=) does all the counting, so a filter asks the server nothing:
 - The chrome of the overview: a mode line with =◀ All agents=, the page's name, and the read's state, such as "380 agents, 2,272 turns" or "reading 12 of 380 agents", which reads the transcripts again; then a chip line with the filter and =Commands M-x= and =Keys ?=.
-- The filter is a range and, per dimension, the values that count. The ranges are the last 24 hours, 7, 30, or 90 days, and all time, and a drag over a chart picks a span of its own. The dimensions are the harness, the model, the effort, the project, the kind of agent, and the machine. A project is the folder's name, and a worktree counts to its repo: =<repo>.meta-<id>=, and =<repo>.<suffix>= when an agent's folder =<repo>= lies next to it. The filter lives in the page's query: ~days~, ~from~ and ~to~ in ms, one parameter per dimension with its values, and ~agents~.
+- The mode line's switch "sub-agents" says whether the sub-agents' turns count, and they do at first. Off, the numbers are those of the agents that Robert prompts alone. The row "Tokens of sub-agents" says what they add.
+- The filter is a range and, per dimension, the values that count. The ranges are the last 24 hours, 7, 30, or 90 days, and all time, and a drag over a chart picks a span of its own. The dimensions are the harness, the model, the effort, the project, the kind of agent, and the machine. A project is the folder's name, and a worktree counts to its repo: =<repo>.meta-<id>=, and =<repo>.<suffix>= when an agent's folder =<repo>= lies next to it. The page's query holds the filter and the rest of what the page shows: ~days~, ~from~ and ~to~ in ms, one parameter per dimension with its values, ~subs=0~ without the sub-agents, ~agents~ with the share of the agents, and ~open~ with the open stats. So a window that goes to an agent's page and comes back shows the page as it left it, with its selection and its scroll, which the frame keeps: the rows come only with the turns, all at once.
 - The ledger has one row per stat, in the sections "Your prompts", "Speed", "Tokens and cost", "Errors", and "Tools". A row shows the stat's value, its change against the same span before, a small chart over time, and its split by harness. A change is green or red only where less or more is better. Between them stand rows that state a fact, such as the busiest hour, the longest turn, and the most used tool.
-- A stat opens into its chart over time, by harness: stacked columns for a stat that adds up, lines for a median or a rate. Under it, the stat splits by each dimension, six values each. A click on a bar filters by its value, and the dimension's own chart keeps showing all its values, so the filter can widen again. The first stat, the prompts, starts open.
+- A stat opens into its chart over time, by harness: stacked columns for a stat that adds up, lines for a median or a rate. Under it, the stat splits by each dimension, six values each. A click on a bar switches its value on or off in the filter. A click with Ctrl or Cmd keeps only that value, and when it is the only one already, shows all again. The dimension's own chart keeps showing all its values, so the filter can widen again. The first stat, the prompts, starts open.
 - "Your week" shows the prompts of the range by weekday and hour, in one hue.
-- "Agents in this span" lists the agents that worked the longest, each with its turns as bars on the range's time axis, in its harness's color. A slider sets the share of the agents that show, 10% at first and up to all of them. An agent's name links to its page.
+- "Agents in this span" lists the agents that worked the longest, each with its turns as bars on the range's time axis, in its harness's color. A slider sets the share of the agents that show, 10% at first and up to all of them. An agent's name links to its page. A sub-agent has a row of its own, marked "sub-agent", without a link once it closed, since it has no page then. A harness's own subagent has no row.
 - A harness has the same color in every chart, in a fixed order, and a number that no chart splits is a quiet slate. The colors hold for both themes.
 - Below 860 px the rows drop the change and the split by harness, and the page never scrolls sideways.
 

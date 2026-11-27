@@ -447,6 +447,8 @@ keys:
     recenter: [C-l]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
+    fold: [←]
+    unfold: [→]
     refresh: [r]
     edit-labels: [l]
     sub-agents: [t a]
@@ -585,8 +587,6 @@ keys:
     next-waiting: [N]
     previous-waiting: [P]
     jump: [M-j]
-    fold: [←]
-    unfold: [→]
     open: [C-RET]
     status-needs_you: [S y]
     status-in_progress: [S i]
@@ -673,6 +673,7 @@ keys:
     conversation: [v, RET]
     range: [t r]
     add-filter: [f]
+    count-sub-agents: [t s]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

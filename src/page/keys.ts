@@ -1721,6 +1721,8 @@ export const STATS = [
         label: "Close all charts, or open all when all are closed",
         keys: ["S-TAB"],
       },
+      { name: "fold", label: "Close the stat's chart", keys: ["←"] },
+      { name: "unfold", label: "Open the stat's chart", keys: ["→"] },
       {
         name: "conversation",
         label: "Open the agent's conversation, or the stat's chart",
@@ -1737,6 +1739,11 @@ export const STATS = [
       { name: "range", label: "Pick the time range", keys: ["t r"] },
       { name: "add-filter", label: "Add a filter", keys: ["f"] },
       { name: "reset-filters", label: "Reset the filters", keys: [] },
+      {
+        name: "count-sub-agents",
+        label: "Count the turns of sub-agents, or leave them out",
+        keys: ["t s"],
+      },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       HELP,

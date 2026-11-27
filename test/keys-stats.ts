@@ -4,9 +4,10 @@
 // The turns come from two closed agents, whose records the check writes into
 // its session of fake agents (test/fake-session.ts) and whose entries it
 // writes into the dashboard's closed.json: a Pi agent and a Claude agent,
-// each with a test fixture as its transcript. The server reads them as it
-// reads any transcript. The fixtures' turns are old, so the page shows all
-// time.
+// each with a test fixture as its transcript. The Claude agent's transcript
+// is a copy with a subagent's transcript in the folder next to it, as Claude
+// Code keeps it. The server reads them as it reads any transcript. The
+// fixtures' turns are old, so the page shows all time.
 
 import {
   afterAll,
@@ -16,7 +17,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentRecord } from "../src/runner/record.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
@@ -65,7 +66,7 @@ function entry(
       source: `ama:${harness}`,
       agent: harness,
       kind: "path",
-      value: join(FIXTURES, transcript),
+      value: transcript,
       configDir: "",
     },
     closed: {
@@ -92,15 +93,21 @@ function entry(
   };
 }
 
+/** The Claude agent's transcript, and the folder of its subagents. */
+const CLAUDE = join(session.dir, "claude", "conversation.jsonl");
+const SUBAGENT = "a1b2c3d4e5f60718";
+
 const ENTRIES = [
-  entry("with-pi", "pi", "pi/session.jsonl"),
-  entry("with-claude", "claude", "claude/conversation.jsonl"),
+  entry("with-pi", "pi", join(FIXTURES, "pi", "session.jsonl")),
+  entry("with-claude", "claude", CLAUDE),
 ];
 
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 /** The turns as the server has them once its read ended. */
 let turns: ReturnType<typeof readTurns> = [];
+/** The turns that a prompt of Robert's started: all but the subagent's. */
+let mine: typeof turns = [];
 
 /** A data attribute of each element that a selector matches. */
 const dataOf = (selector: string, name: string) =>
@@ -115,6 +122,17 @@ const address = () => js<string>("location.pathname + location.search");
 beforeAll(async () => {
   await session.start();
   mkdirSync(join(session.dir, "state"));
+  const subagents = join(session.dir, "claude", "conversation", "subagents");
+  mkdirSync(subagents, { recursive: true });
+  cpSync(join(FIXTURES, "claude", "conversation.jsonl"), CLAUDE);
+  cpSync(
+    join(FIXTURES, "claude", "subagent.jsonl"),
+    join(subagents, `agent-${SUBAGENT}.jsonl`),
+  );
+  writeFileSync(
+    join(subagents, `agent-${SUBAGENT}.meta.json`),
+    JSON.stringify({ agentType: "Explore" }),
+  );
   for (const closed of RECORDS) await session.closedRecord(closed);
   await Bun.write(
     join(session.dir, "state", "closed.json"),
@@ -136,6 +154,7 @@ beforeAll(async () => {
   }
   if (!json) throw new Error("no stats");
   turns = readTurns(json);
+  mine = turns.filter((t) => t.sub === 0);
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
 
@@ -165,11 +184,11 @@ test("the server reads the turns of both harnesses from their transcripts", () =
 
 test("the ledger counts the turns, and the first stat's chart shows", async () => {
   expect(await text('#rows .stat[data-key="prompts"] .value')).toBe(
-    String(turns.length),
+    String(mine.length),
   );
   expect(await text('#rows .stat[data-key="agents"] .value')).toBe("2");
   expect(await text("#lede")).toContain(
-    `${turns.length} prompts to 2 agents, all time`,
+    `${mine.length} prompts to 2 agents, all time`,
   );
   expect(await details()).toEqual(["prompts"]);
   expect(
@@ -182,7 +201,7 @@ test("the ledger counts the turns, and the first stat's chart shows", async () =
     await js<number>(
       `[...document.querySelectorAll("#week i")].reduce((sum, cell) => sum + Number(cell.dataset.n), 0)`,
     ),
-  ).toBe(turns.length);
+  ).toBe(mine.length);
 });
 
 test("n and p move over the stats, TAB folds one, and S-TAB all", async () => {
@@ -206,7 +225,7 @@ test("a click on a bar filters by it, and the chip's × takes the filter off", a
   await js(
     `document.querySelector('#rows [data-dimension="harness"] [data-pick="pi"]').click()`,
   );
-  const pi = turns.filter((t) => t.harness === "pi").length;
+  const pi = mine.filter((t) => t.harness === "pi").length;
   await until(
     `document.querySelector('#rows .stat[data-key="prompts"] .value').textContent === ${JSON.stringify(String(pi))}`,
   );
@@ -219,7 +238,7 @@ test("a click on a bar filters by it, and the chip's × takes the filter off", a
   expect(await agents()).toEqual(["agent:local:with-pi"]);
   await js(`document.querySelector('#chips [data-remove="harness"]').click()`);
   await until(
-    `document.querySelector('#rows .stat[data-key="prompts"] .value').textContent === ${JSON.stringify(String(turns.length))}`,
+    `document.querySelector('#rows .stat[data-key="prompts"] .value').textContent === ${JSON.stringify(String(mine.length))}`,
   );
   expect(await address()).toBe("/stats?days=0");
 });
@@ -255,26 +274,98 @@ test("the agents of the span show by the share that the slider sets, up to all",
     await js<number>(
       `document.querySelectorAll("#agents .agent-row rect").length`,
     ),
-  ).toBe(turns.length);
+  ).toBe(mine.length);
   // The stat's chart stayed as it was: only the agents rendered again.
   expect(await details()).toEqual(["prompts"]);
 });
 
-test("RET on an agent's row opens the agent's page, and q goes back to the overview", async () => {
+test("RET on an agent's row opens the agent's page, and Back shows the stats page as it was", async () => {
+  // Open stats, all agents, a selected agent, and a scroll position.
+  await press("n");
+  await press("n");
+  await press("<right>");
   await js(`document.getElementById("share-all").click()`);
   await until(`document.querySelectorAll("#agents .agent-row").length === 2`);
-  // Without a selection, a move selects the first row.
-  await press("n");
   await press("M->");
   const [key] = await selected();
   expect(key).toMatch(/^agent:local:with-/);
+  const before = {
+    address: await address(),
+    details: await details(),
+    scroll: await js<number>(`${SCROLLER}.scrollTop`),
+  };
+  expect(before.address).toBe("/stats?days=0&agents=100&open=prompts%2Cagents");
+  expect(before.scroll).toBeGreaterThan(0);
   await press("RET");
   await until(`location.pathname.startsWith("/closed/")`);
   expect(await address()).toBe(`/closed/${key?.slice("agent:local:".length)}`);
-  await load(new URL("stats?days=0", base).href);
-  await until(`document.querySelectorAll("#rows .stat").length > 0`);
+  await js("history.back()");
+  await until(
+    `location.pathname === "/stats" && document.querySelectorAll("#agents .agent-row").length === 2`,
+  );
+  expect(await selected()).toEqual([key]);
+  expect({
+    address: await address(),
+    details: await details(),
+    scroll: await js<number>(`${SCROLLER}.scrollTop`),
+  }).toEqual(before);
   await press("q");
   await until(`location.pathname === "/"`);
+});
+
+test("← and → close and open the selected stat's chart", async () => {
+  await press("n");
+  await press("<left>");
+  expect(await details()).toEqual([]);
+  // A second ← changes nothing.
+  await press("<left>");
+  expect(await details()).toEqual([]);
+  await press("<right>");
+  await press("<right>");
+  expect(await details()).toEqual(["prompts"]);
+});
+
+test("Ctrl-click on a bar keeps only its value, and again shows all", async () => {
+  const click = (value: string, ctrlKey: boolean) =>
+    js(
+      `document.querySelector('#rows [data-dimension="harness"] [data-pick="${value}"]').dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: ${ctrlKey} }))`,
+    );
+  const only = () =>
+    js<string | null>(`new URLSearchParams(location.search).get("harness")`);
+  await click("pi", false);
+  await click("claude", false);
+  expect(await only()).toBe("pi,claude");
+  await click("claude", true);
+  expect(await only()).toBe("claude");
+  await click("pi", true);
+  expect(await only()).toBe("pi");
+  await click("pi", true);
+  expect(await only()).toBeNull();
+});
+
+test("the sub-agents switch counts the subagent's tokens in or leaves them out, and never its prompt", async () => {
+  // The server read the subagent's transcript from the folder next to the agent's.
+  const subagent = turns.filter((t) => t.sub === 2);
+  expect(subagent).toHaveLength(1);
+  expect(subagent[0]?.agent.name).toBe("with-claude");
+  const value = (id: string) => text(`#rows .stat[data-key="${id}"] .value`);
+  const prompts = String(mine.length);
+  expect(await value("prompts")).toBe(prompts);
+  expect(await value("subTokens")).not.toBe("0");
+  const tokens = await value("tokens");
+  await press("t s");
+  await until(
+    `document.getElementById("subs").getAttribute("aria-pressed") === "false"`,
+  );
+  expect(await value("subTokens")).toBe("0");
+  expect(await value("tokens")).not.toBe(tokens);
+  expect(await value("prompts")).toBe(prompts);
+  expect(await address()).toBe("/stats?days=0&subs=0");
+  await js(`document.getElementById("subs").click()`);
+  await until(
+    `document.getElementById("subs").getAttribute("aria-pressed") === "true"`,
+  );
+  expect(await value("tokens")).toBe(tokens);
 });
 
 test("the page scrolls in its window, and a narrow window keeps it inside", async () => {

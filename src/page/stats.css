@@ -371,7 +371,7 @@
     border-right: 1px solid var(--rule);
     white-space: nowrap;
   }
-  .agent-row .who a {
+  .agent-row .who :is(a, .closed-sub) {
     min-width: 4ch;
     overflow: hidden;
     text-overflow: ellipsis;

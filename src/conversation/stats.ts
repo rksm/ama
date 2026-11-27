@@ -62,21 +62,27 @@ export const emptyFold = (): TurnFold => ({
   named: null,
 });
 
-/** Adds the items, in the transcript's order, to the fold. Items before the first prompt count nowhere. */
-export function foldTurns(fold: TurnFold, items: Item[]): void {
+/**
+ * Adds the items, in the transcript's order, to the fold. Items before the
+ * first prompt count nowhere, unless `whole` says that the transcript is a
+ * subagent's: then they make a turn without a prompt, since the agent that
+ * started it gave it its task in another way.
+ */
+export function foldTurns(fold: TurnFold, items: Item[], whole = false): void {
   for (const item of items) {
     const time = item.time ? Date.parse(item.time) : Number.NaN;
     if (item.kind === "model") {
       fold.named = { model: item.model, effort: item.effort };
       continue;
     }
-    if (item.kind === "prompt") {
+    const starts = item.kind === "prompt" || (whole && fold.turns.length === 0);
+    if (starts) {
       if (Number.isNaN(time)) continue;
       fold.turns.push({
         at: time,
         took: 0,
         first: null,
-        chars: item.text.length,
+        chars: item.kind === "prompt" ? item.text.length : 0,
         model: null,
         effort: null,
         input: 0,
@@ -89,7 +95,7 @@ export function foldTurns(fold: TurnFold, items: Item[]): void {
         errors: [],
         interrupted: false,
       });
-      continue;
+      if (item.kind === "prompt") continue;
     }
     const turn = fold.turns.at(-1);
     if (!turn) continue;
@@ -143,8 +149,10 @@ export const readsOn = (format: string) =>
 
 /**
  * The items of the agent's transcript from byte `from` on, a line start, and
- * the offset that the read reached. A last line that the agent still writes
- * waits for the next read. Null without a transcript.
+ * the offset that the read reached. The read starts no earlier than the
+ * transcript's own part: after what a harness switch imported, or after the
+ * history that a subagent got as a copy. A last line that the agent still
+ * writes waits for the next read. Null without a transcript.
  */
 // lessismore: a line of more than 1 MB leaves the machine cut and counts
 // nowhere, such as a prompt with large images. Revisit when the prompt
@@ -161,6 +169,7 @@ export async function readTurnItems(
   const text = await runScript(
     `${sourceScript(file)}
 from=${from}
+[ "$from" -ge "$base" ] || from=$base
 [ "$from" -le "$size" ] || from=$size
 [ "$size" -eq "$from" ] || [ $(( $(bytes $((size - 1)) 1 | wc -l) )) -eq 1 ] || size=$from
 echo "$size"

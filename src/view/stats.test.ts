@@ -11,6 +11,7 @@ import {
   type StatsJson,
   select,
   series,
+  solo,
   spanOf,
   statsQuery,
   type TurnRow,
@@ -31,6 +32,7 @@ function json(): StatsJson {
     took: number,
     output: number,
     cost: number | null,
+    sub: 0 | 1 | 2 = 0,
   ): TurnRow => [
     agent,
     harness,
@@ -49,6 +51,7 @@ function json(): StatsJson {
     1,
     harness === 1 ? [429] : [],
     0,
+    sub,
   ];
   return {
     agents: [
@@ -129,8 +132,11 @@ test("the filter keeps a span and the values of each dimension, and reads back f
     days: 7,
     span: null,
     only: { harness: ["codex", "pi"], project: ["ama"] },
+    subs: false,
   };
-  expect(statsQuery(filter)).toBe("days=7&harness=codex%2Cpi&project=ama");
+  expect(statsQuery(filter)).toBe(
+    "days=7&harness=codex%2Cpi&project=ama&subs=0",
+  );
   expect(parseStatsQuery(new URLSearchParams(statsQuery(filter)))).toEqual(
     filter,
   );
@@ -139,8 +145,75 @@ test("the filter keeps a span and the values of each dimension, and reads back f
     days: 30,
     span: [5, 9],
     only: {},
+    subs: true,
   });
   expect(spanOf({ ...DEFAULT_FILTER, days: 0 }, now, 123)).toEqual([123, now]);
+});
+
+test("a pick of one value keeps only it, and a second pick of it shows all again", () => {
+  const two = { ...DEFAULT_FILTER, only: { harness: ["codex", "pi"] } };
+  const one = solo(two, "harness", "pi");
+  expect(one.only.harness).toEqual(["pi"]);
+  expect(solo(one, "harness", "pi").only.harness).toEqual([]);
+  expect(solo(one, "harness", "codex").only.harness).toEqual(["codex"]);
+  expect(solo(DEFAULT_FILTER, "model", "opus").only).toEqual({
+    model: ["opus"],
+  });
+});
+
+test("a sub-agent's turns count for the tokens and the tools, not as Robert's prompts, and only while the filter counts them", () => {
+  const data = json();
+  // A sub-agent of its own, and a harness's subagent of agent a.
+  data.agents.push({
+    id: "storm:w",
+    machine: "storm",
+    name: "w",
+    project: "ama",
+    kind: "worker",
+    page: "",
+  });
+  const row = data.turns[0];
+  if (!row) throw new Error("no row");
+  const subTurn = (agent: number, minute: number, sub: 1 | 2): TurnRow => {
+    const copy = [...row] as TurnRow;
+    copy[0] = agent;
+    copy[4] = at(24, 12) + minute * 60_000;
+    copy[5] = 5000;
+    copy[17] = sub;
+    return copy;
+  };
+  data.turns.push(subTurn(2, 0, 1), subTurn(0, 1, 2));
+  const turns = readTurns(data);
+  expect(turns.map((t) => t.sub)).toEqual([0, 0, 1, 2, 0]);
+  expect(MEASURES.prompts.of(turns)).toBe(3);
+  expect(MEASURES.agents.of(turns)).toBe(2);
+  // The medians and the wait are those of Robert's turns.
+  expect(MEASURES.took.of(turns)).toBe(60);
+  expect(turns.map((t) => t.waited)).toEqual([
+    null,
+    25 * 3600 - 60,
+    null,
+    null,
+    null,
+  ]);
+  expect(MEASURES.tokens.of(turns)).toBe(3100 + 2 * 1050);
+  expect(MEASURES.subTokens.of(turns)).toBe(2 * 1050);
+  expect(MEASURES.calls.of(turns)).toBe(10);
+  expect(
+    week(turns)
+      .flat()
+      .reduce((a, b) => a + b, 0),
+  ).toBe(3);
+  // The sub-agent has a row of its own, and the subagent's turn none.
+  expect(agentsOf(turns).map((a) => [a.agent.name, a.turns.length])).toEqual([
+    ["w", 1],
+    ["a", 2],
+    ["b", 1],
+  ]);
+  const off = { ...DEFAULT_FILTER, subs: false };
+  const span = spanOf(off, at(24, 18), 0);
+  expect(select(turns, off, span)).toHaveLength(3);
+  expect(select(turns, DEFAULT_FILTER, span)).toHaveLength(5);
 });
 
 test("a series holds a value per bucket of the span, split by a dimension", () => {

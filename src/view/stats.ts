@@ -14,15 +14,17 @@ export interface StatsAgentJson {
   name: string;
   /** Its folder's name, without a worktree's suffix (projectOf). */
   project: string;
+  /** "worker" is a sub-agent: an agent that another agent started. */
   kind: "agent" | "meta" | "scratch" | "worker";
-  /** The path of its page: the conversation of an open agent, or the closed agent's. */
+  /** The path of its page: the conversation of an open agent, or the closed agent's. Empty for a sub-agent that closed, which has none. */
   page: string;
 }
 
 /**
  * One turn, as a row: a year of turns stays small that way. The columns are
  * the agent's index, the indexes of its harness, model, and effort in the
- * lists of StatsJson, and the fields of Turn in the order of `toRow`.
+ * lists of StatsJson, the fields of Turn in the order of `toRow`, and whose
+ * turn it is (StatTurn.sub).
  */
 export type TurnRow = [
   agent: number,
@@ -42,6 +44,7 @@ export type TurnRow = [
   failed: number,
   errors: number[],
   interrupted: 0 | 1,
+  sub: 0 | 1 | 2,
 ];
 
 export interface StatsJson {
@@ -66,6 +69,7 @@ export function toRow(
   harness: number,
   model: number,
   effort: number,
+  sub: 0 | 1 | 2,
 ): TurnRow {
   return [
     agent,
@@ -85,6 +89,7 @@ export function toRow(
     turn.failed,
     turn.errors,
     turn.interrupted ? 1 : 0,
+    sub,
   ];
 }
 
@@ -109,7 +114,14 @@ export interface StatTurn {
   failed: number;
   errors: number[];
   interrupted: boolean;
-  /** How long the agent had been idle when the prompt came, in seconds. Null for an agent's first turn. */
+  /**
+   * Whose turn it is: 0 for a turn of an agent that Robert prompts, 1 for a
+   * turn of a sub-agent, an agent that another agent started, and 2 for a
+   * turn of a harness's own subagent, which counts to the agent that started
+   * it. Another agent wrote the prompt of a turn of 1 or 2.
+   */
+  sub: 0 | 1 | 2;
+  /** How long the agent had been idle when the prompt came, in seconds. Null for an agent's first turn, and for a sub-agent's turn. */
   waited: number | null;
   /** The prompt's hour of the day and weekday, Monday first, in the reader's time zone. */
   hour: number;
@@ -125,10 +137,11 @@ export function readTurns(json: StatsJson): StatTurn[] {
       row;
     const [, , , , , , , , , , , output, cost, tools, failed, errors, stopped] =
       row;
+    const sub = row[17] ?? 0;
     const agent = json.agents[a];
     if (!agent) return [];
-    const before = end.get(agent);
-    end.set(agent, at + took * 1000);
+    const before = sub === 0 ? end.get(agent) : undefined;
+    if (sub === 0) end.set(agent, at + took * 1000);
     const date = new Date(at);
     return [
       {
@@ -150,6 +163,7 @@ export function readTurns(json: StatsJson): StatTurn[] {
         failed,
         errors,
         interrupted: stopped === 1,
+        sub,
         waited: before === undefined ? null : Math.max(0, (at - before) / 1000),
         hour: date.getHours(),
         weekday: (date.getDay() + 6) % 7,
@@ -259,10 +273,18 @@ export interface Measure {
 }
 
 const tokens = (t: StatTurn) => t.input + t.cacheRead + t.cacheWrite + t.output;
+/**
+ * The turns that Robert's prompts started. The stats about his prompts and
+ * about the speed count only these: a sub-agent's turn has an agent's prompt,
+ * and runs inside the turn of the agent that started it.
+ */
+export const own = (turns: readonly StatTurn[]) =>
+  turns.filter((t) => t.sub === 0);
+/** The median over the turns that Robert's prompts started. */
 const median =
   (of: (t: StatTurn) => number | null) => (turns: readonly StatTurn[]) =>
     quantile(
-      turns.flatMap((t) => of(t) ?? []),
+      own(turns).flatMap((t) => of(t) ?? []),
       0.5,
     );
 const share =
@@ -275,13 +297,13 @@ const share =
 export const MEASURES = {
   prompts: {
     label: "Prompts",
-    of: (turns) => turns.length,
+    of: (turns) => own(turns).length,
     format: fmt.num,
     adds: true,
   },
   agents: {
     label: "Agents prompted",
-    of: (turns) => new Set(turns.map((t) => t.agent)).size,
+    of: (turns) => new Set(own(turns).map((t) => t.agent)).size,
     format: fmt.num,
     adds: false,
   },
@@ -300,7 +322,7 @@ export const MEASURES = {
   },
   interrupted: {
     label: "Turns you stopped",
-    of: (turns) => turns.filter((t) => t.interrupted).length,
+    of: (turns) => own(turns).filter((t) => t.interrupted).length,
     format: fmt.num,
     adds: true,
   },
@@ -315,7 +337,7 @@ export const MEASURES = {
     label: "Response time, 90th percentile",
     of: (turns) =>
       quantile(
-        turns.map((t) => t.took),
+        own(turns).map((t) => t.took),
         0.9,
       ),
     format: fmt.span,
@@ -338,6 +360,16 @@ export const MEASURES = {
   output: {
     label: "Output tokens",
     of: (turns) => sum(turns, (t) => t.output),
+    format: fmt.num,
+    adds: true,
+  },
+  subTokens: {
+    label: "Tokens of sub-agents",
+    of: (turns) =>
+      sum(
+        turns.filter((t) => t.sub !== 0),
+        tokens,
+      ),
     format: fmt.num,
     adds: true,
   },
@@ -420,15 +452,22 @@ export const RANGES = [1, 7, 30, 90, 0] as const;
 /**
  * What the page counts: the turns of the last `days` days, or of all time
  * with 0, or of the span from `from` to `to` in ms, which wins, and of each
- * dimension only the values that its list names.
+ * dimension only the values that its list names. `subs` says whether the
+ * turns of sub-agents count too (StatTurn.sub).
  */
 export interface StatsFilter {
   days: number;
   span: [from: number, to: number] | null;
   only: Partial<Record<Dimension, string[]>>;
+  subs: boolean;
 }
 
-export const DEFAULT_FILTER: StatsFilter = { days: 30, span: null, only: {} };
+export const DEFAULT_FILTER: StatsFilter = {
+  days: 30,
+  span: null,
+  only: {},
+  subs: true,
+};
 
 /** The filter that the page's query names. A value that does not parse keeps its default. */
 export function parseStatsQuery(params: URLSearchParams): StatsFilter {
@@ -446,6 +485,7 @@ export function parseStatsQuery(params: URLSearchParams): StatsFilter {
       : DEFAULT_FILTER.days,
     span: from > 0 && to > from ? [from, to] : null,
     only,
+    subs: params.get("subs") !== "0",
   };
 }
 
@@ -462,6 +502,7 @@ export function statsQuery(filter: StatsFilter): string {
     const values = filter.only[id];
     if (values?.length) params.set(id, values.join(","));
   }
+  if (!filter.subs) params.set("subs", "0");
   return params.toString();
 }
 
@@ -495,6 +536,7 @@ export function select(
     (t) =>
       t.at >= span[0] &&
       t.at < span[1] &&
+      (filter.subs || t.sub === 0) &&
       only.every(({ of, values }) => values.includes(of(t))),
   );
 }
@@ -509,6 +551,20 @@ export function toggled(
   const values = had.includes(value)
     ? had.filter((v) => v !== value)
     : [...had, value];
+  return { ...filter, only: { ...filter.only, [dimension]: values } };
+}
+
+/**
+ * The filter with only this value of the dimension, or with all its values
+ * when the value was the only one already.
+ */
+export function solo(
+  filter: StatsFilter,
+  dimension: Dimension,
+  value: string,
+): StatsFilter {
+  const had = filter.only[dimension] ?? [];
+  const values = had.length === 1 && had[0] === value ? [] : [value];
   return { ...filter, only: { ...filter.only, [dimension]: values } };
 }
 
@@ -636,21 +692,28 @@ export function series(
   };
 }
 
-/** The prompts of each hour of each weekday: 7 rows of 24, Monday first. */
+/** Robert's prompts of each hour of each weekday: 7 rows of 24, Monday first. */
 export function week(turns: readonly StatTurn[]): number[][] {
   const cells = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
-  for (const t of turns) {
+  for (const t of own(turns)) {
     const row = cells[t.weekday];
     if (row) row[t.hour] = (row[t.hour] ?? 0) + 1;
   }
   return cells;
 }
 
-/** The agents of the turns with their turns, the one that worked the longest first. */
+/**
+ * The agents of the turns with their turns, the one that worked the longest
+ * first. A harness's own subagent has no row: its turns ran inside its
+ * agent's.
+ */
 export function agentsOf(
   turns: readonly StatTurn[],
 ): { agent: StatsAgentJson; turns: StatTurn[]; worked: number }[] {
-  return groupBy(turns, (t) => t.agent)
+  return groupBy(
+    turns.filter((t) => t.sub !== 2),
+    (t) => t.agent,
+  )
     .map((g) => ({
       agent: g.key,
       turns: g.turns,
