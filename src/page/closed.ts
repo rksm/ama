@@ -719,6 +719,7 @@ export function openClosed(
       reload: () => load(false),
       search: () => searchBox.select(),
       overview: () => go(root, "/"),
+      stats: () => go(root, "/stats"),
     };
 
     /** The palette's entries after the commands. A choice works as if Robert made it on the page. */

@@ -672,6 +672,16 @@ export const RECENTLY_CLOSED = {
 } as const;
 
 /**
+ * Opens the stats page. The other pages bind it, without default keys:
+ * config.yaml's keys section can give it some.
+ */
+export const STATS_PAGE = {
+  name: "stats",
+  label: "Open the stats page",
+  keys: [],
+} as const;
+
+/**
  * Opens the label picker (labels.ts): for the overview's selected agent or
  * workspace, and for the conversation page's agent.
  */
@@ -1187,6 +1197,7 @@ export const OVERVIEW = [
       { name: "reset-filters", label: "Reset the filters", keys: [] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       RECENTLY_CLOSED,
+      STATS_PAGE,
     ],
   },
   {
@@ -1451,6 +1462,7 @@ export const CONVERSATION = [
         keys: ["s"],
       },
       RECENTLY_CLOSED,
+      STATS_PAGE,
       {
         name: "open-link",
         label:
@@ -1648,7 +1660,72 @@ export const CLOSED = [
       { name: "reload", label: "Load the list again", keys: ["g"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
+      STATS_PAGE,
       SUB_AGENTS,
+      HELP,
+      PREFIX_ARGUMENT,
+    ],
+  },
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The stats page's bindings. See BRIEF.org, "Keyboard". The moves take the
+ * overview's names, so they are Moves too. The selected item is a stat's
+ * row, or an agent's row under "Agents in this span".
+ */
+export const STATS = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
+      { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
+      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the row to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The selected row",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "Open or close the stat's chart",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Close all charts, or open all when all are closed",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "conversation",
+        label: "Open the agent's conversation, or the stat's chart",
+        keys: ["v", "RET"],
+      },
+      DISPLAY_OTHER_WINDOW,
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read the transcripts again", keys: ["g"] },
+      { name: "range", label: "Pick the time range", keys: ["t r"] },
+      { name: "add-filter", label: "Add a filter", keys: ["f"] },
+      { name: "reset-filters", label: "Reset the filters", keys: [] },
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      RECENTLY_CLOSED,
       HELP,
       PREFIX_ARGUMENT,
     ],
@@ -1736,6 +1813,7 @@ export const TABLES = {
   overview: OVERVIEW,
   conversation: CONVERSATION,
   closed: CLOSED,
+  stats: STATS,
   palette: PALETTE,
 } as const;
 

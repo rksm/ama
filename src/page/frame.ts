@@ -127,6 +127,7 @@ import {
   showKeyHints,
   showTheme,
 } from "./start.ts";
+import { openStats } from "./stats.ts";
 import { apply, store } from "./store.ts";
 import { openStream, pageId } from "./stream.ts";
 
@@ -188,6 +189,7 @@ export type Open = (
 const OPENS: Record<BufferKind, Open> = {
   overview: openOverview,
   "recently-closed": openClosed,
+  stats: openStats,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,

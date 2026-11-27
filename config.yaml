@@ -466,6 +466,10 @@ keys:
     open-link: [o]
     search: [/, C-s]
     recently-closed: []
+    stats: []
+    reset-filters: []
+    reload: [g]
+    overview: [q]
     help: ["?"]
     prefix-argument: [C-u]
     palette: [M-x]
@@ -616,7 +620,6 @@ keys:
     filter-label: [t l]
     group-by: [t g]
     sort-by: [t o]
-    reset-filters: []
     next-agent: [M-n]
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
@@ -664,8 +667,11 @@ keys:
     show-log: []
     conversation: [v, RET]
     forget: [k y]
-    reload: [g]
-    overview: [q]
+  # The stats page at /stats.
+  stats:
+    conversation: [v, RET]
+    range: [t r]
+    add-filter: [f]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

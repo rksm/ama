@@ -1,0 +1,827 @@
+// The stats page, the frame's buffer at /stats (frame.ts): numbers about the
+// agents' turns, as a ledger of stats (BRIEF.org, "Stats"). Each stat is a
+// row with its value, its change against the span before, and a small chart
+// over time, and opens into a chart with the splits by each dimension. Below
+// come the week, the prompts by weekday and hour, and the agents of the span
+// with their turns on one time axis.
+//
+// The server sends every turn (GET /api/stats, src/view/stats.ts), and the
+// page counts: a filter changes the numbers without a request. The filter
+// lives in the address's query. Keys drive the page as BRIEF.org's "Keyboard"
+// says; the selected item is a stat's row or an agent's row.
+//
+// It is a page module as frame.ts says. openStats opens the tab's one buffer
+// of the page, which holds the turns, the filter, the open stats, and the
+// share of the agents that show. Each window on it builds a view with its
+// own DOM, selection, and scroll.
+
+import type { Change } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
+import {
+  agentsOf,
+  buckets,
+  DEFAULT_FILTER,
+  DIMENSION_IDS,
+  DIMENSIONS,
+  type Dimension,
+  fmt,
+  groupBy,
+  MEASURES,
+  type Measure,
+  type MeasureId,
+  OTHER,
+  parseStatsQuery,
+  RANGES,
+  readTurns,
+  type Span,
+  type StatsFilter,
+  type StatsJson,
+  type StatTurn,
+  select,
+  series,
+  spanLabel,
+  spanOf,
+  statsQuery,
+  toggled,
+  unitFor,
+  week,
+  weekdayName,
+} from "../view/stats.ts";
+import { agentStartEntries } from "./agent-starts.ts";
+import {
+  type BufferHandle,
+  displayOtherWindow,
+  go,
+  setAddress,
+  type ViewStart,
+} from "./frame.ts";
+import { bindReferences, esc } from "./html.ts";
+import { echo, type Run, registerKeys } from "./keyboard.ts";
+import { STATS } from "./keys.ts";
+import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import type { PaletteEntry } from "./palette.ts";
+import { savedKeys, showSavedMaxWidth } from "./start.ts";
+import { barsHtml, spark, timeChart, tooltip } from "./stats-charts.ts";
+
+const MARKUP = `
+<header class="top">
+  <nav class="mode-line" aria-label="Stats">
+    <span class="zone">
+      <a href="/" class="segment back" title="All agents (q)">◀ <span class="roomy">All agents</span></a>
+      <h1 class="segment title">Stats</h1>
+    </span>
+    <span class="spacer"></span>
+    <span class="zone quiet">
+      <button type="button" class="segment" id="scan" title="Read the transcripts again"></button>
+    </span>
+  </nav>
+  <search class="chip-line">
+    <span class="chips" id="chips"></span>
+    <span class="tools">
+      <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
+      <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
+    </span>
+  </search>
+</header>
+<main>
+  <p class="sub" id="lede"></p>
+  <p id="notice" class="notice" role="status"></p>
+  <div class="cols" aria-hidden="true"><span>Stat</span><span class="value">Value</span><span class="change">Change</span><span>Over time</span><span class="by">By harness</span></div>
+  <div id="rows"></div>
+  <section>
+    <h2 class="section">Your week <span class="what" id="week-note"></span></h2>
+    <div id="week"></div>
+  </section>
+  <section>
+    <h2 class="section">Agents in this span <span class="what" id="agents-note"></span>
+      <label class="share">show <input type="range" id="share" min="1" max="100" step="1" aria-label="The share of the agents that show, in percent" /> <output id="share-value"></output></label>
+      <button type="button" class="tool" id="share-all">all</button>
+    </h2>
+    <div class="agent-row axis"><span></span><div id="axis"></div></div>
+    <div id="agents"></div>
+  </section>
+</main>`;
+
+/** A row that states a fact about the turns: a value and a note. */
+interface Fact {
+  label: string;
+  of: (turns: readonly StatTurn[]) => [value: string, note: string];
+}
+
+const biggest = <T>(xs: readonly T[], of: (x: T) => number): T | undefined =>
+  xs.reduce<T | undefined>(
+    (best, x) => (best === undefined || of(x) > of(best) ? x : best),
+    undefined,
+  );
+
+const FACTS = {
+  perDay: {
+    label: "Prompts per active day",
+    of: (turns) => {
+      const days = new Set(turns.map((t) => new Date(t.at).toDateString()));
+      return [
+        days.size ? fmt.num(turns.length / days.size) : "–",
+        `${days.size} ${days.size === 1 ? "day" : "days"} with a prompt`,
+      ];
+    },
+  },
+  busiest: {
+    label: "Busiest hour of the day",
+    of: (turns) => {
+      const top = groupBy(turns, (t) => t.hour)[0];
+      return top
+        ? [
+            `${String(top.key).padStart(2, "0")}:00`,
+            `${fmt.num(top.turns.length)} prompts between ${top.key}:00 and ${top.key + 1}:00`,
+          ]
+        : ["–", ""];
+    },
+  },
+  longest: {
+    label: "Longest turn",
+    of: (turns) => {
+      const turn = biggest(turns, (t) => t.took);
+      return turn
+        ? [
+            fmt.span(turn.took),
+            `${turn.agent.name}, ${turn.agent.project}, ${fmt.time(turn.at)}`,
+          ]
+        : ["–", ""];
+    },
+  },
+  perPrompt: {
+    label: "Tokens per prompt",
+    of: (turns) => [
+      turns.length ? fmt.num(MEASURES.tokens.of(turns) / turns.length) : "–",
+      "the input, the cache, and the output of a whole turn",
+    ],
+  },
+  statuses: {
+    label: "Most frequent API error",
+    of: (turns) => {
+      const by = new Map<number, number>();
+      for (const status of turns.flatMap((t) => t.errors))
+        by.set(status, (by.get(status) ?? 0) + 1);
+      const name = (status: number) => (status ? String(status) : "no status");
+      const top = [...by].sort((a, b) => b[1] - a[1]);
+      return top[0]
+        ? [
+            name(top[0][0]),
+            top.map(([status, n]) => `${name(status)}: ${n}`).join("   "),
+          ]
+        : ["–", "none"];
+    },
+  },
+  callsPerPrompt: {
+    label: "Tool calls per prompt",
+    of: (turns) => [
+      turns.length ? (MEASURES.calls.of(turns) / turns.length).toFixed(1) : "–",
+      "",
+    ],
+  },
+  tools: {
+    label: "Most used tool",
+    of: (turns) => {
+      const by = new Map<string, number>();
+      for (const t of turns)
+        for (const [tool, n] of Object.entries(t.tools))
+          by.set(tool, (by.get(tool) ?? 0) + n);
+      const top = [...by].sort((a, b) => b[1] - a[1]);
+      return top[0]
+        ? [
+            top[0][0],
+            top
+              .slice(1, 6)
+              .map(([tool, n]) => `${tool} ${fmt.num(n)}`)
+              .join("   "),
+          ]
+        : ["–", ""];
+    },
+  },
+} satisfies Record<string, Fact>;
+
+/** The ledger: each section's rows, a measure or a fact. */
+const LEDGER: [string, (MeasureId | keyof typeof FACTS)[]][] = [
+  [
+    "Your prompts",
+    [
+      "prompts",
+      "agents",
+      "perDay",
+      "busiest",
+      "chars",
+      "waited",
+      "interrupted",
+    ],
+  ],
+  ["Speed", ["took", "took90", "first", "longest"]],
+  ["Tokens and cost", ["tokens", "output", "cache", "cost", "perPrompt"]],
+  ["Errors", ["errors", "failed", "statuses"]],
+  ["Tools", ["calls", "callsPerPrompt", "tools"]],
+];
+const isMeasure = (id: string): id is MeasureId => Object.hasOwn(MEASURES, id);
+const STATS_IDS = LEDGER.flatMap(([, rows]) => rows).filter(isMeasure);
+
+/** Each harness's name and the color of its marks, in a fixed order. */
+const HARNESSES: Record<string, [name: string, color: string]> = {
+  claude: ["Claude Code", "var(--s1)"],
+  codex: ["Codex", "var(--s2)"],
+  pi: ["Pi", "var(--s3)"],
+  antigravity: ["Antigravity", "var(--s4)"],
+  grok: ["Grok", "var(--s5)"],
+};
+const harnessName = (id: string) => HARNESSES[id]?.[0] ?? id;
+const harnessColor = (id: string) => HARNESSES[id]?.[1] ?? "var(--other)";
+const valueName = (dimension: Dimension, value: string) =>
+  dimension === "harness" ? harnessName(value) : value;
+
+/** What a reload keeps of the buffer: the stats that are open. */
+interface SavedBuffer {
+  open: string[];
+}
+
+/** What a reload keeps of a view: its scroll position. */
+interface SavedView {
+  scrollY: number;
+}
+
+/** How often the page asks again while the server reads the transcripts. */
+const POLL_MS = 1500;
+
+/** Opens the stats buffer, with the filter of the address's query (frame.ts, Open). */
+export function openStats(
+  address: URL,
+  signal: AbortSignal,
+  saved: unknown,
+): BufferHandle {
+  // -------------------------------------------------------------------------
+  // The buffer's state. Only the buffer's functions change it, and then call
+  // update(), which renders every view.
+
+  let filter: StatsFilter = parseStatsQuery(address.searchParams);
+  /** The share of the span's agents that "Agents in this span" shows, in percent. */
+  let share = Math.max(
+    1,
+    Math.min(100, Number(address.searchParams.get("agents")) || 10),
+  );
+  let json: StatsJson | null = null;
+  let turns: StatTurn[] = [];
+  /** When the turns loaded: the end of a range such as "last 30 days". */
+  let now = Date.now();
+  /** The stats whose chart shows. */
+  const open = new Set<MeasureId>(
+    ((saved as SavedBuffer | undefined)?.open ?? ["prompts"]).filter(isMeasure),
+  );
+  let notice = "";
+  /** Counts loads. An answer that arrives after a newer load is dropped. */
+  let loads = 0;
+
+  const views = new Set<{
+    render(part?: "agents"): void;
+    changed(change?: Change): void;
+  }>();
+  /** Renders every view: all of it, or only the agents of the span. */
+  const update = (part?: "agents") => {
+    for (const view of views) view.render(part);
+  };
+
+  /** Loads the turns. With `refresh`, the server reads the transcripts again, and the page asks until it has. */
+  async function load(refresh: boolean): Promise<void> {
+    const request = ++loads;
+    let error = "";
+    try {
+      const res = await fetch(`/api/stats${refresh ? "?refresh" : ""}`, {
+        signal,
+      });
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+      if (request !== loads) return;
+      json = reply as StatsJson;
+      turns = readTurns(json);
+      now = Date.now();
+    } catch (err) {
+      if (signal.aborted || request !== loads) return;
+      error = `Could not load the stats: ${errorMessage(err)}`;
+    }
+    notice = error || (json?.scan.errors[0] ?? "");
+    update();
+    if (!json?.scan.running || error) return;
+    const timer = setTimeout(() => {
+      if (request === loads) void load(false);
+    }, POLL_MS);
+    signal.addEventListener("abort", () => clearTimeout(timer));
+  }
+
+  function setFilter(next: StatsFilter): void {
+    filter = next;
+    update();
+  }
+
+  function setShare(percent: number): void {
+    share = Math.max(1, Math.min(100, Math.round(percent)));
+    update("agents");
+  }
+
+  /** The span that the filter names, and the turns in it that pass the filter. */
+  const span = (): Span => spanOf(filter, now, turns[0]?.at ?? now);
+
+  /** The address's query: the filter, and the agents' share unless it is the default. */
+  function query(): string {
+    const params = new URLSearchParams(statsQuery(filter));
+    if (share !== 10) params.set("agents", String(share));
+    return params.toString();
+  }
+
+  void load(true);
+
+  // -------------------------------------------------------------------------
+  // A view of the buffer in a window's root.
+
+  function view(
+    root: HTMLElement,
+    signal: AbortSignal,
+    start: ViewStart,
+  ): { snapshot(): SavedView; restored: Promise<void> } {
+    root.classList.add("stats");
+    root.innerHTML = MARKUP;
+    bindReferences(root);
+    showSavedMaxWidth(root, "overview");
+    const find = <T extends HTMLElement = HTMLElement>(id: string) =>
+      root.querySelector(`#${id}`) as T;
+    const rows = find("rows");
+    const chips = find("chips");
+    const shareBox = find<HTMLInputElement>("share");
+    const tip = tooltip(root);
+    /** Ends the listeners of the charts that the last render drew. */
+    let drawn = new AbortController();
+    signal.addEventListener("abort", () => drawn.abort());
+
+    function render(part?: "agents"): void {
+      const range = span();
+      const shown = select(turns, filter, range);
+      if (part !== "agents") {
+        drawn.abort();
+        drawn = new AbortController();
+        renderChrome(shown);
+        renderLedger(range, shown);
+        renderWeek(shown);
+      }
+      renderAgents(range, shown);
+      const q = query();
+      setAddress(root, `${address.pathname}${q ? `?${q}` : ""}`);
+      updateSelection();
+    }
+
+    function renderChrome(shown: readonly StatTurn[]): void {
+      const scan = json?.scan;
+      find("scan").textContent = !json
+        ? "loading"
+        : scan?.running
+          ? `reading ${scan.done} of ${scan.total} agents`
+          : `${fmt.num(json.agents.length)} agents, ${fmt.num(turns.length)} turns`;
+      const chip = (word: string, value: string, name: string, remove = true) =>
+        `<span class="filter-chip"><button type="button" data-chip="${name}" aria-haspopup="menu" aria-expanded="false"><span class="word">${esc(word)}</span>${esc(value)}<span class="drop">▾</span></button>${remove ? `<button type="button" class="remove" data-remove="${name}" title="Remove this filter">×</button>` : ""}</span>`;
+      chips.innerHTML =
+        chip("range", spanLabel(filter), "range", filter.span !== null) +
+        DIMENSION_IDS.map((id) => {
+          const values = (filter.only[id] ?? []).map((v) => valueName(id, v));
+          if (!values.length) return "";
+          const text =
+            values.length > 2
+              ? `${values[0]} +${values.length - 1}`
+              : values.join(", ");
+          return chip(DIMENSIONS[id].label, text, id);
+        }).join("") +
+        `<span class="filter-chip add"><button type="button" data-chip="add" aria-haspopup="menu" aria-expanded="false">+ filter</button></span>`;
+      find("lede").textContent = !json
+        ? "Loading the stats…"
+        : `${fmt.num(shown.length)} prompts to ${fmt.num(MEASURES.agents.of(shown))} agents, ${spanLabel(filter)}.${filter.span || filter.days ? " Change compares with the same span before." : ""}`;
+      find("notice").textContent = notice;
+    }
+
+    /** A stat's cell "By harness": the shares as one thin bar, or each harness's value. */
+    function byHarness(measure: Measure, shown: readonly StatTurn[]): string {
+      const by = groupBy(shown, (t) => t.harness);
+      const title = esc(
+        by
+          .map(
+            (g) =>
+              `${harnessName(g.key)} ${measure.format(measure.of(g.turns))}`,
+          )
+          .join(", "),
+      );
+      if (measure.adds)
+        return `<span class="parts" title="${title}">${by.map((g) => `<i style="--c:${harnessColor(g.key)};flex:${Math.max(measure.of(g.turns) ?? 0, 0)}"></i>`).join("")}</span>`;
+      const short = (n: number | null) =>
+        measure.format === fmt.span ? fmt.short(n) : measure.format(n);
+      return `<span class="each" title="${title}">${by
+        .slice(0, 3)
+        .map(
+          (g) =>
+            `<span><i class="key" style="--c:${harnessColor(g.key)}"></i>${esc(short(measure.of(g.turns)))}</span>`,
+        )
+        .join("")}</span>`;
+    }
+
+    function renderLedger(range: Span, shown: readonly StatTurn[]): void {
+      const unit = unitFor(range);
+      // The same span right before, for the change. All time has none.
+      const before =
+        filter.span || filter.days
+          ? select(turns, filter, [range[0] - (range[1] - range[0]), range[0]])
+          : [];
+      let html = "";
+      for (const [title, ids] of LEDGER) {
+        html += `<h2 class="section">${esc(title)}</h2>`;
+        for (const id of ids) {
+          if (!isMeasure(id)) {
+            const fact: Fact = FACTS[id];
+            const [value, note] = fact.of(shown);
+            html += `<div class="fact"><span class="name">${esc(fact.label)}</span><span class="value">${esc(value)}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            continue;
+          }
+          const measure: Measure = MEASURES[id];
+          const value = measure.of(shown);
+          const was = measure.of(before);
+          const change = value !== null && was ? (value - was) / was : null;
+          const tone =
+            change === null ||
+            Math.abs(change) < 0.05 ||
+            measure.less === undefined
+              ? ""
+              : change > 0 === measure.less
+                ? " worse"
+                : " better";
+          const over = series(shown, range, unit, id).groups[0]?.values ?? [];
+          html += `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(measure.label)}</span><span class="value">${esc(measure.format(value))}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${spark(over, !measure.adds)}</span><span class="by">${byHarness(measure, shown)}</span></div>`;
+          if (open.has(id))
+            html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+        }
+      }
+      if (json?.unpriced.length)
+        html += `<div class="fact"><span class="name">Models without a price</span><span class="value">${json.unpriced.length}</span><span class="note" title="${esc(json.unpriced.join(", "))}">${esc(json.unpriced.join(", "))}. config.yaml's stats.prices sets them.</span></div>`;
+      rows.innerHTML = html;
+      for (const detail of rows.querySelectorAll<HTMLElement>("[data-detail]"))
+        drawDetail(detail, range, shown);
+    }
+
+    /** Draws an open stat: its chart over time by harness, and its split by each dimension. */
+    function drawDetail(
+      detail: HTMLElement,
+      range: Span,
+      shown: readonly StatTurn[],
+    ): void {
+      const id = detail.dataset.detail as MeasureId;
+      const measure: Measure = MEASURES[id];
+      const unit = unitFor(range);
+      const { buckets: all, groups } = series(
+        shown,
+        range,
+        unit,
+        id,
+        "harness",
+      );
+      const marks = groups.map((g) => ({
+        label: g.key === OTHER ? "other" : harnessName(g.key),
+        color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
+        values: g.values,
+      }));
+      const legend = detail.querySelector(".legend") as HTMLElement;
+      legend.innerHTML = `${marks.map((g) => `<span><i class="key${measure.adds ? "" : " stroke"}" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">${esc(measure.label)} per ${unit}. Drag over the chart to pick a span.</span>`;
+      timeChart(
+        detail.querySelector(".time") as HTMLElement,
+        all,
+        marks,
+        {
+          format: measure.format,
+          height: 170,
+          lines: !measure.adds,
+          name: `${measure.label} per ${unit}, by harness`,
+          tip,
+          onBrush: (from, to) => setFilter({ ...filter, span: [from, to] }),
+        },
+        drawn.signal,
+      );
+      for (const box of detail.querySelectorAll<HTMLElement>(
+        "[data-dimension]",
+      )) {
+        const dimension = box.dataset.dimension as Dimension;
+        const only = filter.only[dimension] ?? [];
+        // The chart of a dimension shows what the other filters leave, so its own filter can widen again.
+        const by = groupBy(
+          select(turns, filter, range, dimension),
+          DIMENSIONS[dimension].of,
+        );
+        box.innerHTML = barsHtml(
+          by.slice(0, 6).map((g) => ({
+            key: g.key,
+            label: valueName(dimension, g.key),
+            value: measure.of(g.turns),
+            off: only.length > 0 && !only.includes(g.key),
+            ...(dimension === "harness" && { color: harnessColor(g.key) }),
+          })),
+          measure.format,
+        );
+      }
+    }
+
+    function renderWeek(shown: readonly StatTurn[]): void {
+      const cells = week(shown);
+      const max = Math.max(...cells.flat(), 1);
+      find("week-note").textContent =
+        `prompts by weekday and hour, ${spanLabel(filter)}. The darkest cell holds ${fmt.num(max)}.`;
+      let html = `<span></span>${Array.from({ length: 24 }, (_, h) => `<span class="hour">${h % 3 ? "" : String(h).padStart(2, "0")}</span>`).join("")}`;
+      cells.forEach((row, day) => {
+        html += `<span class="day">${weekdayName(day)}</span>${row
+          .map(
+            (n, hour) =>
+              // One hue, from the surface to the mark: an empty cell keeps a trace of it.
+              `<i data-day="${day}" data-hour="${hour}" data-n="${n}" style="--share:${n ? Math.round(14 + (n / max) * 86) : 0}%"></i>`,
+          )
+          .join("")}`;
+      });
+      find("week").innerHTML = html;
+    }
+
+    function renderAgents(range: Span, shown: readonly StatTurn[]): void {
+      const all = agentsOf(shown);
+      const count = Math.max(
+        Math.min(1, all.length),
+        Math.ceil((all.length * share) / 100),
+      );
+      shareBox.value = String(share);
+      find("share-value").textContent = `${share}%`;
+      find("agents-note").textContent = all.length
+        ? `the ${count} of ${fmt.num(all.length)} that worked the longest. A bar is a turn.`
+        : "none";
+      // The axis and the turns' bars sit on the buckets' scale.
+      const ticks = buckets(range, unitFor(range));
+      const from = ticks[0]?.from ?? range[0];
+      const length = (ticks.at(-1)?.to ?? range[1]) - from || 1;
+      timeChart(
+        find("axis"),
+        ticks,
+        [],
+        { format: fmt.num, height: 20, axis: false, name: "The time axis" },
+        signal,
+      );
+      find("agents").innerHTML = all
+        .slice(0, count)
+        .map(({ agent, turns, worked }) => {
+          const bars = turns
+            .map((t) => {
+              const x = ((t.at - from) / length) * 1000;
+              const w = Math.max(1.5, ((t.took * 1000) / length) * 1000);
+              return `<rect x="${x.toFixed(1)}" y="6" width="${w.toFixed(1)}" height="12" rx="1.5" fill="${harnessColor(t.harness)}"/>`;
+            })
+            .join("");
+          const harness = turns.at(-1)?.harness ?? "";
+          return `<div class="agent-row" data-key="agent:${esc(agent.id)}" data-page="${esc(agent.page)}"><span class="who" title="${esc(`${agent.name}, ${agent.project}, ${agent.machine}: ${turns.length} turns in ${fmt.span(worked)}`)}"><i class="key" style="--c:${harnessColor(harness)}"></i><a href="${esc(agent.page)}">${esc(agent.name)}</a><span class="project">${esc(agent.project)}</span><span class="worked">${esc(fmt.short(worked))}</span></span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${bars}</svg></div>`;
+        })
+        .join("");
+    }
+
+    // -----------------------------------------------------------------------
+    // Controls
+
+    /** A menu under one of the chip line's buttons. */
+    function menuAt(name: string, items: MenuItem[]): void {
+      const at = chips.querySelector<HTMLElement>(`[data-chip="${name}"]`);
+      if (!at) return;
+      if (menuAnchor() === at) closeMenu();
+      else showMenu(at, items);
+    }
+    const rangeItems = (): MenuItem[] =>
+      RANGES.map((days) => ({
+        label: spanLabel({ ...DEFAULT_FILTER, days }),
+        checked: !filter.span && filter.days === days,
+        run: () => setFilter({ ...filter, days, span: null }),
+      }));
+    /** A dimension's values with their prompts, under the other filters. */
+    const valueItems = (dimension: Dimension): MenuItem[] =>
+      groupBy(
+        select(turns, filter, span(), dimension),
+        DIMENSIONS[dimension].of,
+      )
+        .slice(0, 30)
+        .map((g) => ({
+          label: `${valueName(dimension, g.key)}  ${fmt.num(g.turns.length)}`,
+          checked: filter.only[dimension]?.includes(g.key) ?? false,
+          run: () => setFilter(toggled(filter, dimension, g.key)),
+        }));
+    const addFilter = () =>
+      menuAt(
+        "add",
+        DIMENSION_IDS.map((id) => ({
+          label: DIMENSIONS[id].label,
+          keepOpen: true,
+          run: () => {
+            const at = chips.querySelector<HTMLElement>('[data-chip="add"]');
+            if (at) showMenu(at, valueItems(id));
+          },
+        })),
+      );
+
+    chips.addEventListener(
+      "click",
+      (event) => {
+        const button = (event.target as Element).closest<HTMLElement>("button");
+        const remove = button?.dataset.remove;
+        const name = button?.dataset.chip;
+        if (remove === "range") setFilter({ ...filter, span: null });
+        else if (remove)
+          setFilter({ ...filter, only: { ...filter.only, [remove]: [] } });
+        else if (name === "range") menuAt("range", rangeItems());
+        else if (name === "add") addFilter();
+        else if (name) menuAt(name, valueItems(name as Dimension));
+      },
+      { signal },
+    );
+    signal.addEventListener("abort", () => {
+      if (chips.contains(menuAnchor())) closeMenu(false);
+    });
+    find("scan").addEventListener("click", () => void load(true), { signal });
+    shareBox.addEventListener("input", () => setShare(Number(shareBox.value)), {
+      signal,
+    });
+    find("share-all").addEventListener("click", () => setShare(100), {
+      signal,
+    });
+
+    function toggle(id: MeasureId): void {
+      if (open.has(id)) open.delete(id);
+      else open.add(id);
+      update();
+    }
+
+    rows.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target as Element;
+        const pick = target.closest<HTMLElement>("[data-pick]");
+        const dimension = pick?.closest<HTMLElement>("[data-dimension]")
+          ?.dataset.dimension as Dimension | undefined;
+        if (pick && dimension) {
+          setFilter(toggled(filter, dimension, pick.dataset.pick ?? ""));
+          return;
+        }
+        const stat = target.closest<HTMLElement>(".stat")?.dataset.key;
+        if (!stat || !isMeasure(stat)) return;
+        selectItem(stat);
+        toggle(stat);
+      },
+      { signal },
+    );
+    find("agents").addEventListener(
+      "click",
+      (event) => {
+        const row = (event.target as Element).closest<HTMLElement>(
+          ".agent-row",
+        );
+        if (row?.dataset.key) selectItem(row.dataset.key);
+      },
+      { signal },
+    );
+    find("week").addEventListener(
+      "pointermove",
+      (event) => {
+        const { day, hour, n } = (event.target as HTMLElement).dataset;
+        if (day === undefined || hour === undefined) return tip.hide();
+        tip.show(
+          event,
+          `${weekdayName(Number(day))}, ${hour.padStart(2, "0")}:00 to ${String(Number(hour) + 1).padStart(2, "0")}:00`,
+          [{ name: "prompts", value: n ?? "0" }],
+        );
+      },
+      { signal },
+    );
+    find("week").addEventListener("pointerleave", () => tip.hide(), { signal });
+    // The charts follow the window's width.
+    let width = root.clientWidth;
+    const resized = new ResizeObserver(() => {
+      if (root.clientWidth === width) return;
+      width = root.clientWidth;
+      render();
+    });
+    resized.observe(root);
+    signal.addEventListener("abort", () => resized.disconnect());
+
+    // -----------------------------------------------------------------------
+    // Keys. keyboard.ts runs the shared ones and the selection.
+
+    /** The selected row's stat, or the page of its agent. */
+    function selected(): { stat?: MeasureId; page?: string } {
+      const key = selectedItem()?.key ?? "";
+      if (isMeasure(key)) return { stat: key };
+      const row = [...root.querySelectorAll<HTMLElement>(".agent-row")].find(
+        (r) => r.dataset.key === key,
+      );
+      return row?.dataset.page ? { page: row.dataset.page } : {};
+    }
+
+    const RUN: Run<typeof STATS> = {
+      "next-row": () => moveSelection("next-row"),
+      "previous-row": () => moveSelection("previous-row"),
+      "first-row": () => moveSelection("first-row"),
+      "last-row": () => moveSelection("last-row"),
+      "page-down": () => moveSelection("page-down"),
+      "page-up": () => moveSelection("page-up"),
+      recenter: () => recenter(),
+
+      "toggle-fold": () => {
+        const { stat } = selected();
+        if (stat) toggle(stat);
+        else echo("No stat selected");
+      },
+      "toggle-fold-all": () => {
+        const all = open.size === STATS_IDS.length;
+        open.clear();
+        if (!all) for (const id of STATS_IDS) open.add(id);
+        update();
+      },
+      conversation: () => {
+        const { stat, page } = selected();
+        if (stat) toggle(stat);
+        else if (page) go(root, page);
+        else echo("No row selected");
+      },
+      "display-other-window": () => {
+        const { page } = selected();
+        if (page) displayOtherWindow(root, page);
+        else echo("No agent selected");
+      },
+
+      reload: () => load(true),
+      range: () => menuAt("range", rangeItems()),
+      "add-filter": addFilter,
+      "reset-filters": () => setFilter(DEFAULT_FILTER),
+      overview: () => go(root, "/"),
+      "recently-closed": () => go(root, "/closed"),
+    };
+
+    /** The palette's entries after the commands. */
+    function paletteEntries(): PaletteEntry[] {
+      return [
+        ...RANGES.map((days) => ({
+          label: `Range: ${spanLabel({ ...DEFAULT_FILTER, days })}`,
+          run: () => setFilter({ ...filter, days, span: null }),
+        })),
+        { label: "Agents in this span: show all", run: () => setShare(100) },
+        ...agentStartEntries(root, (text) => echo(text), signal),
+      ];
+    }
+
+    const {
+      bindKeys,
+      moveSelection,
+      recenter,
+      select: selectItem,
+      selectedItem,
+      showCommandKeys,
+      updateSelection,
+    } = registerKeys(
+      root,
+      {
+        table: STATS,
+        place: start.place,
+        run: RUN,
+        items: "#rows .stat[data-key], #agents .agent-row[data-key]",
+        paletteEntries,
+        helpNote:
+          "A click on a bar of a chart filters by it, and a drag over a chart picks its span.",
+      },
+      signal,
+    );
+    bindKeys(savedKeys("stats"), savedKeys("palette"));
+    showCommandKeys();
+
+    const hooks = {
+      render,
+      changed(change?: Change) {
+        if (change?.type !== "config") return;
+        showSavedMaxWidth(root, "overview");
+        bindKeys(change.config.keys.stats, change.config.keys.palette);
+      },
+    };
+    views.add(hooks);
+    signal.addEventListener("abort", () => views.delete(hooks));
+    render();
+
+    const scrollY = (start.saved as SavedView | undefined)?.scrollY;
+    if (typeof scrollY === "number") root.scrollTop = scrollY;
+    return {
+      snapshot: () => ({ scrollY: root.scrollTop }),
+      restored: Promise.resolve(),
+    };
+  }
+
+  return {
+    title: () => "Stats",
+    view,
+    live: () => ({ json, turns, filter, share }),
+    snapshot: (): SavedBuffer => ({ open: [...open] }),
+    changed: (change) => {
+      for (const view of views) view.changed(change);
+    },
+  };
+}

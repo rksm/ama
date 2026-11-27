@@ -1298,6 +1298,7 @@ export function openOverview(
           key: keyOf("recently-closed"),
           run: () => go(root, "/closed"),
         },
+        { label: "Stats", key: keyOf("stats"), run: () => go(root, "/stats") },
         { label: "Keys", key: keyOf("help"), run: () => runCommand("help") },
       ];
     }
@@ -2830,6 +2831,7 @@ export function openOverview(
       "sort-by": () => pickOption(sortItems(), "Sort by"),
       search: () => byId<HTMLInputElement>("q").select(),
       "recently-closed": () => go(root, "/closed"),
+      stats: () => go(root, "/stats"),
 
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

@@ -27,6 +27,7 @@ const B = "/agents/storm/b";
 test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/")).toBe("overview");
   expect(bufferKind("/closed")).toBe("recently-closed");
+  expect(bufferKind("/stats")).toBe("stats");
   expect(bufferKind("/agents/storm/a")).toBe("agent");
   expect(bufferKind("/agents/storm/a/subagents/x")).toBe("subagent");
   expect(bufferKind("/closed/a")).toBe("closed-agent");
@@ -277,7 +278,7 @@ test("the buffer menu lists buffers never shown in the overview's order", () => 
       open: [A, B],
       closed: ["/closed/new", "/closed/old"],
     }),
-  ).toEqual(["/", "/closed", A, B, "/closed/new", "/closed/old"]);
+  ).toEqual(["/", "/closed", "/stats", A, B, "/closed/new", "/closed/old"]);
 });
 
 test("the buffer menu puts recent buffers first and shown ones last", () => {
@@ -301,7 +302,16 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
       open: [A, B, "/agents/storm/c"],
       closed: ["/closed/new"],
     }),
-  ).toEqual(["/closed/new", sub, "/", "/closed", "/agents/storm/c", B, A]);
+  ).toEqual([
+    "/closed/new",
+    sub,
+    "/",
+    "/closed",
+    "/stats",
+    "/agents/storm/c",
+    B,
+    A,
+  ]);
 });
 
 describe("the buffers of the agents that closed", () => {

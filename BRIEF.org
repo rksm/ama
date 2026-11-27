@@ -1412,6 +1412,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~resume-after-restart~ | ~true~ or ~false~ | ~false~ | Whether the dashboard resumes the agents that a reboot closed, by itself and once per boot. Without it, the palette's "Resume all that the restart closed" does that ([[*Closed agents, Resume, Restart, and a reboot]]). |
 | ~meta-repo~ | an absolute path, or ~null~ | ~null~ | The app's own git repo. With it, the palette of every page offers "Start meta agent", which makes a worktree of the repo at the head of its branch ~live~ and starts an agent there with the profile ~meta~, which ~profiles~ must then hold ([[*Meta agents]]). |
 | ~scratch-dir~ | an absolute path, or one from =~/= | =~/.cache/all-my-agents/scratch= | The folder of the scratch agents' folders ([[*Scratch agents]]). |
+| ~stats.prices~ | a price per model name: ~input~, ~cache-read~, ~cache-write~, and ~output~, in dollars per million tokens | Anthropic's list prices of Claude Fable 5.2 and 5.1, Opus 5.5, and Sonnet 5.5 | The prices behind the stats page's estimated cost ([[*Stats]]). A name also prices each model whose name starts with it, and the longest such name wins. A model that the file names replaces its default, and the others keep theirs. |
 | ~agent-models.<agent>.model~, ~agent-models.<agent>.effort~ | one word each, by the names that the agent's program takes on its command line | the program's own | The model and the effort that a new ~claude~, ~codex~, or ~pi~ agent starts with (see [[*Starting agents]]). Resume and Fork do not use them: they go on with the model and effort of their record. |
 | ~labels.rules~ | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
 | ~labels.ai~ | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
@@ -2042,11 +2043,34 @@ Output per workspace: one line. A second, cheap Codex call writes it from the ag
 - The opener runs on the server's machine, also when the page runs on another machine or on a phone, as =C-g='s editor does.
 - The action Open in the browser of =o='s list (~open-in-browser~) opens a link or a file with the desktop's default browser, whatever ~open-links~ and ~file-opener~ say. On Linux, the server asks =xdg-settings get default-web-browser= for it and starts it with =gtk-launch=, since =xdg-open= would open a file with its type's default, such as an editor. On macOS it runs =open=, which does the same for a file. Like the desktop's opener, it opens only the files of the server's machine, and only with ~open-files~ on.
 
+*** The stats page
+
+The selected item is a stat's row, or an agent's row under "Agents in this span".
+
+| Keys | Command |
+|------+---------|
+| =n=, =C-n=, =↓= | next row |
+| =p=, =C-p=, =↑= | previous row |
+| =M-<=, =M->=, =Home=, =End= | first or last row |
+| =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
+| =C-l= | scroll the selected row to the center, then the top, then the bottom, as on the overview |
+| =TAB= | open or close the selected stat's chart |
+| =S-TAB= | close all charts, or open all when all are closed |
+| =v=, =RET= | open the selected agent's page, or the selected stat's chart |
+| =C-o= | show the selected agent's page in the other window |
+| =t= then =r= | pick the range |
+| =f= | add a filter: a dimension, then one of its values |
+| =g= | read the transcripts again |
+| =q= | back to the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+
+~reset-filters~ and ~recently-closed~ have no default keys. The palette lists the page's commands, one entry per range, and "Agents in this span: show all".
+
 ** Storage
 
 The machine keeps each agent's record, its read mark, and its closed record ([[*The record]]). The dashboard keeps its own state in ~--state-dir~:
 
-- =summaries.json= holds the summaries, the workspace lines, the labels, the statuses set by hand, the silences, the "auto" switch, and the pending close-and-cleanups, so that a server restart keeps them all ([[*The server across an apply]]). =closed.json= holds the list of closed agents (see [[*Recently closed agents]]).
+- =summaries.json= holds the summaries, the workspace lines, the labels, the statuses set by hand, the silences, the "auto" switch, and the pending close-and-cleanups, so that a server restart keeps them all ([[*The server across an apply]]). =closed.json= holds the list of closed agents (see [[*Recently closed agents]]), and =stats.json= the turns that the stats page counts (see [[*Stats]]).
 - The key of an agent's state is its machine plus its agent ID. An agent keeps its ID for life ([[*The dashboard server]]). A workspace's line and labels hang on its machine plus its workspace ID.
 - With each summary, the server stores the time it ran, the agent's last activity at that time, its ~seq~ from before the transcript read, the conversation it was made from, the effort, and the run time.
 - A summary is outdated when the agent's last activity is newer than the stored one, or when its ~seq~ differs from the stored one. So a change of the agent during the transcript read leaves the summary outdated.
@@ -2361,6 +2385,37 @@ The page:
 
 =src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
 
+** Stats
+
+A page at =/stats= shows numbers about the agents' turns: how Robert prompts, how fast the agents answer, what they spend, and what fails. The menu of =ama= in the overview's mode line leads to it, and so does the command ~stats~, without a default key, on every other page.
+
+What counts:
+- The agents are the open agents and the agents of the closed list ([[*Recently closed agents]]), on every machine that is online. A hidden sub-agent counts nowhere.
+- A turn runs from a prompt to the last transcript line before the next prompt. Every prompt starts a turn, also one that the agent got while it worked. So "Prompts" counts the turns.
+- A turn has the time of its prompt, the prompt's length, how long it took, how long until its first reply text, its model and effort, its tokens, its tool calls by tool and how many of them failed, the HTTP status of each API error, and whether Robert stopped it. A turn that waited on a background task counts as that long.
+- The tokens are those of all the turn's model calls: read fresh, read from the cache, written to the cache, and written. A sub-agent's tokens are not in it: its transcript is a file of its own.
+- The estimated cost is each turn's tokens at its model's price in =config.yaml='s ~stats.prices~. Pi records its own cost, which counts as it is. A turn of a model without a price has no cost, and the page names such models.
+- After a harness switch, each stint's turns count under its own harness, without the part that the next harness imported.
+- A turn that two transcripts hold counts once: a fork's transcript holds its source's turns, and a conversation that another agent resumed belongs to both.
+
+How the server reads them (=src/server/stats.ts=):
+- One script per transcript, on the agent's machine, prints the lines that the turns need: for Claude Code the model's lines, the prompts, and the tool results that failed, without the records of API requests, which fill most of a long transcript. The conversation page's parsers make the items, and =src/conversation/stats.ts= folds them into turns. For that, a ~usage~ item says what its model call spent, and Codex's turn context gives a ~model~ item with the turn's model and effort.
+- =stats.json= in ~--state-dir~ keeps each transcript's turns and the byte that the read reached. The next read takes only what the agent wrote since, for Claude Code and Codex, whose later lines parse without the earlier ones. A Pi, Grok, or Antigravity transcript is read whole each time. An agent that closed is read once.
+- ~GET /api/stats~ answers at once with what the file holds. With ~refresh~, it also starts a read, four transcripts at a time. The page asks again every 1.5 s until the read ended.
+- A line of more than 1 MB leaves the machine cut and counts nowhere, such as a prompt with large images.
+
+The page (=src/page/stats.ts=) does all the counting, so a filter asks the server nothing:
+- The chrome of the overview: a mode line with =◀ All agents=, the page's name, and the read's state, such as "380 agents, 2,272 turns" or "reading 12 of 380 agents", which reads the transcripts again; then a chip line with the filter and =Commands M-x= and =Keys ?=.
+- The filter is a range and, per dimension, the values that count. The ranges are the last 24 hours, 7, 30, or 90 days, and all time, and a drag over a chart picks a span of its own. The dimensions are the harness, the model, the effort, the project, the kind of agent, and the machine. A project is the folder's name, and a worktree counts to its repo: =<repo>.meta-<id>=, and =<repo>.<suffix>= when an agent's folder =<repo>= lies next to it. The filter lives in the page's query: ~days~, ~from~ and ~to~ in ms, one parameter per dimension with its values, and ~agents~.
+- The ledger has one row per stat, in the sections "Your prompts", "Speed", "Tokens and cost", "Errors", and "Tools". A row shows the stat's value, its change against the same span before, a small chart over time, and its split by harness. A change is green or red only where less or more is better. Between them stand rows that state a fact, such as the busiest hour, the longest turn, and the most used tool.
+- A stat opens into its chart over time, by harness: stacked columns for a stat that adds up, lines for a median or a rate. Under it, the stat splits by each dimension, six values each. A click on a bar filters by its value, and the dimension's own chart keeps showing all its values, so the filter can widen again. The first stat, the prompts, starts open.
+- "Your week" shows the prompts of the range by weekday and hour, in one hue.
+- "Agents in this span" lists the agents that worked the longest, each with its turns as bars on the range's time axis, in its harness's color. A slider sets the share of the agents that show, 10% at first and up to all of them. An agent's name links to its page.
+- A harness has the same color in every chart, in a fixed order, and a number that no chart splits is a quiet slate. The colors hold for both themes.
+- Below 860 px the rows drop the change and the split by harness, and the page never scrolls sideways.
+
+=src/view/stats.ts= holds what the server and the page share: the JSON of ~GET /api/stats~, with a turn as a row, the filter and its query, the measures, the dimensions, the buckets of time, and the numbers' formats.
+
 ** HTTP API
 
 Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding, and only Robert gets in from the tailnet. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]). In a path, =<machine>= is a machine's ID or label, and =<agent>= an agent's ID on it.
@@ -2374,6 +2429,7 @@ The pages:
 | GET | ~/agents/<machine>/<agent>/subagents/<id>~ | a subagent's conversation page |
 | GET | ~/closed~ | the page of recently closed agents |
 | GET | ~/closed/<id>~ | a closed agent's conversation page |
+| GET | ~/stats~ | the stats page |
 | GET | ~/icon.svg~ | the web app's icon |
 
 The state and the view:
@@ -2478,6 +2534,7 @@ The closed agents:
 | GET | ~/api/closed?machine=<machine>&search=<text>&before=<cursor>~ | the newest 100 closed agents that match: ~{machines, entries, before}~, with ~before~ the cursor of the next page, or null after the last |
 | GET | ~/api/closed/<id>~ | one closed agent |
 | POST | ~/api/closed/<id>/resume~ | ~{folder?}~: starts the agent again under its ID, in ~folder~ or else its own (see [[*Closed agents, Resume, Restart, and a reboot]]). Answers ~{workspace, agentId, conversation}~ as a fork does, or 409 with ~folderGone: true~ when the machine has no such folder |
+| GET | ~/api/stats~ | the turns of every agent, as the last read left them: ~{agents, harnesses, models, efforts, turns, unpriced, scan}~ ([[*Stats]]). With ~refresh~, the server also reads the transcripts again, and ~scan.running~ says until when |
 | POST | ~/api/closed/<id>/refresh~ | summarizes the agent again from its transcript and answers the entry. 409 when the dashboard reads no transcript of it or the summaries are off |
 | POST | ~/api/closed/<id>/forget~ | deletes the agent's folder on its machine and removes the entry |
 | GET | ~/api/closed/<id>/log~ | ~{log}~: the end of the runner's log. 409 for an agent whose runner never ran |

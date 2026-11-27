@@ -4759,6 +4759,7 @@ export function openConversation(
       back: goBack,
       "mark-unread": markUnread,
       "recently-closed": () => go(root, "/closed"),
+      stats: () => go(root, "/stats"),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
       subagents: () => {
