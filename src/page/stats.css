@@ -449,6 +449,15 @@
     .price {
       grid-template-columns: minmax(10ch, 1fr) repeat(2, 7ch) 8ch 9ch;
     }
+  }
+  /* A phone shows each model's tokens and cost, without its prices. */
+  @container (max-width: 480px) {
+    .price > :is(:nth-child(2), :nth-child(5)) {
+      display: none;
+    }
+    .price {
+      grid-template-columns: minmax(8ch, 1fr) 8ch 9ch;
+    }
     .fact .note {
       grid-column: 3;
     }

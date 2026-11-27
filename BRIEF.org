@@ -2427,7 +2427,7 @@ The page (=src/page/stats.ts=) does all the counting, so a filter asks the serve
 - "Agents in this span" lists the agents that worked the longest, each with its turns as bars on the range's time axis, in its harness's color. A slider sets the share of the agents that show, 10% at first and up to all of them. An agent's name links to its page. A sub-agent has a row of its own, marked "sub-agent", without a link once it closed, since it has no page then. A harness's own subagent has no row.
 - A harness has the same color in every chart, in a fixed order, and a number that no chart splits is a quiet slate. The colors hold for both themes.
 - "Prices" lists each model of the range's turns: its price per million tokens read fresh, read from the cache, written to the cache, and written, where the price is from (=config.yaml=, the model's ID in the fetched list, the harness's own cost, or no price), its tokens, and its cost. Its heading names the list's source and when it came, and "Fetch prices" gets the list anew and then loads the turns with their new cost.
-- Below 860 px the rows drop the change and the split by harness, and the page never scrolls sideways.
+- Below 860 px the rows drop the change and the split by harness, and the prices their cache columns and source. Below 480 px a model shows only its tokens and its cost. The page never scrolls sideways.
 
 =src/view/stats.ts= holds what the server and the page share: the JSON of ~GET /api/stats~, with a turn as a row, the filter and its query, the measures, the dimensions, the buckets of time, and the numbers' formats.
 
