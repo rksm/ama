@@ -1751,10 +1751,12 @@ function takeBack(first: FirstKey): boolean {
 // where it started, kill-region (C-w) and kill-ring-save (M-w) take the text
 // from there to the cursor, and every other key ends it and does what it
 // does. With emacs-selection, the end sets the mark where it started, so
-// C-x C-x goes back there. A count, such as C-u 3, is left out.
+// C-x C-x goes back there. A count, such as C-u 3, is left out. It runs in
+// the text that has the keys (ownText), so on a conversation it goes on
+// from the blocks into the prompt box and back, as a search does.
 
 interface GoTo {
-  field: TextField;
+  text: CursorText;
   /** iy-go-up-to-char-backward, else iy-go-to-char. */
   backward: boolean;
   /** The cursor when it started. */
@@ -1766,15 +1768,19 @@ interface GoTo {
 /** The go-to that runs, if any. */
 let goTo: GoTo | undefined;
 
-function startGoTo(at: Cursor, backward: boolean): void {
-  goTo = { field: at.field, backward, start: pointOf(at.field) };
+function startGoTo(backward: boolean): void {
+  // Other cursors go along only inside their own field.
+  const field = cursorsOf()?.field;
+  const text = field ? fieldText(field) : ownText();
+  if (!text) return;
+  goTo = { text, backward, start: text.point() };
   echo(backward ? "Go back up to char: " : "Go to char: ", true);
 }
 
 /** Moves the cursor to the go-to's character, or says that there is none. */
-function jump({ field, backward, char = "" }: GoTo): void {
-  const { value } = field;
-  const point = pointOf(field);
+function jump({ text, backward, char = "" }: GoTo): void {
+  const { value } = text;
+  const point = text.point();
   const before = charMove(value, point, -1) - char.length;
   const found = !backward
     ? value.indexOf(char, point)
@@ -1782,7 +1788,7 @@ function jump({ field, backward, char = "" }: GoTo): void {
       ? -1
       : value.lastIndexOf(char, before);
   if (found < 0) echo(`Search failed: "${char}"`);
-  else setPoint(field, found + char.length);
+  else text.moveTo(found + char.length);
 }
 
 /**
@@ -1798,13 +1804,13 @@ function goToKey(
 ): boolean {
   const state = goTo;
   if (!state) return false;
-  const { field, start } = state;
+  const { text, start } = state;
   const char = typedChar(name);
-  const here = document.activeElement === field;
+  const here = text.here();
   if (here && char !== undefined && (state.char ?? char) === char) {
     if (!state.char) echo("");
     state.char = char;
-    const cursors = cursorsOf(field);
+    const cursors = cursorsOf();
     if (cursors)
       forEachCursor(cursors.field, cursors.carets, () => jump(state));
     else jump(state);
@@ -1813,7 +1819,7 @@ function goToKey(
   goTo = undefined;
   if (!here) return false;
   if (quits) {
-    setPoint(field, start);
+    text.moveTo(start);
     echo("Quit");
     return true;
   }
@@ -1821,11 +1827,10 @@ function goToKey(
     echo("");
     return false;
   }
-  const point = pointOf(field);
+  const point = text.point();
   if (command === "kill-region" || command === "kill-ring-save")
-    field.setSelectionRange(Math.min(start, point), Math.max(start, point));
-  else if (savedEmacsSelection() && !marksOf(field)?.active)
-    pushMark(field, start, false);
+    text.select([Math.min(start, point), Math.max(start, point)], false);
+  else if (point !== start) text.ended(start);
   return false;
 }
 
@@ -2035,15 +2040,23 @@ function joinTexts(texts: CursorText[]): CursorText {
 }
 
 /**
- * C-s and C-r: a search in the focused text field, or on a page with texts
- * of its own (KeyPage.texts), from the one that has the keys through all of
- * them.
+ * The text that has the keys, for a search or a go-to: the focused text
+ * field, or on a page with texts of its own (KeyPage.texts), all of them as
+ * one, when one of them has the keys.
  */
-function search(backward: boolean): void {
+function ownText(): CursorText | undefined {
   const texts = active()?.page.texts?.() ?? [];
-  if (texts.some((text) => text.here()))
-    startIsearch(joinTexts(texts), backward);
-  else onCursor((at) => startIsearch(fieldText(at.field), backward))();
+  if (texts.some((text) => text.here())) return joinTexts(texts);
+  const field = document.activeElement;
+  const text =
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+  return text && field.selectionStart !== null ? fieldText(field) : undefined;
+}
+
+/** C-s and C-r. */
+function search(backward: boolean): void {
+  const text = ownText();
+  if (text) startIsearch(text, backward);
 }
 
 /** The search that runs, if any. */
@@ -2468,8 +2481,8 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     at.field.select();
     markSelection(at.field);
   }),
-  "iy-go-to-char": onCursor((at) => startGoTo(at, false)),
-  "iy-go-up-to-char-backward": onCursor((at) => startGoTo(at, true)),
+  "iy-go-to-char": () => startGoTo(false),
+  "iy-go-up-to-char-backward": () => startGoTo(true),
   "isearch-forward": () => search(false),
   "isearch-backward": () => search(true),
   "er/expand-region": onCursor((at) => {

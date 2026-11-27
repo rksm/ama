@@ -1281,6 +1281,8 @@ const POINT: readonly string[] = [
   "er/contract-region",
   "isearch-forward",
   "isearch-backward",
+  "iy-go-to-char",
+  "iy-go-up-to-char-backward",
   "set-mark-command",
 ];
 

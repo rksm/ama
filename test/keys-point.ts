@@ -581,6 +581,45 @@ test("a search goes on from the blocks into the prompt box, and from the box bac
   await press("C-x h Backspace");
 });
 
+test("the chords h , and m h go to a character in the blocks' text, also in the next block and in the prompt box", async () => {
+  await open();
+  const [first, second] = [
+    await keyOf("alpha beta"),
+    await keyOf("Second question"),
+  ];
+  await press("h ,");
+  expect(await text("#echo")).toBe("Go to char: ");
+  await type("d");
+  expect((await point()).at).toBe("alpha beta gamma d|elta");
+  // Typed again, the character goes on, here into the next block.
+  await type("d");
+  expect((await point()).at).toBe("Second| question. Is it clear? Yes.");
+  expect(await selected()).toEqual([second]);
+  // A quit goes back to where it started.
+  await press("C-g");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  expect(await selected()).toEqual([first]);
+  // Backward, and another key ends it and does what it does.
+  await press("C-e m h");
+  expect(await text("#echo")).toBe("Go back up to char: ");
+  await type("b");
+  expect((await point()).at).toBe("alpha b|eta gamma delta");
+  await press("C-f");
+  expect((await point()).at).toBe("alpha be|ta gamma delta");
+  // From the last block, it goes on into the prompt box.
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  await press("RET");
+  await until(inBox);
+  await type("xyz");
+  await press("ESC M-> h ,");
+  await type("z");
+  await until(inBox);
+  expect(await js<number>("document.activeElement.selectionStart")).toBe(3);
+  await press("C-b");
+  expect(await js<number>("document.activeElement.selectionStart")).toBe(2);
+  await press("C-x h Backspace");
+});
+
 // It runs last, since its reply changes which blocks the others select.
 test("RET follows the link at the cursor, and goes to the prompt box elsewhere, also on a link where the cursor only rests", async () => {
   appendFileSync(
