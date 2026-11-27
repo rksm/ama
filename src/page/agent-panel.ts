@@ -1391,6 +1391,20 @@ export function createAgentPanel(options: {
     const shown = node.querySelector(".overtype-placeholder");
     if (shown) shown.textContent = placeholder;
     promptForm.classList.toggle("side-mode", side);
+    showPromptForm();
+  }
+
+  /**
+   * Shows the prompt form while the agent lives, and while it is blocked
+   * only for the open side chat, which the box then asks. A box that hides
+   * with the focus gives it to the question form.
+   */
+  function showPromptForm(): void {
+    const status = agent?.status ?? null;
+    const side = sideBox !== null && agent !== null && sideOpen(agentKey());
+    promptForm.hidden = status === null || (status === "blocked" && !side);
+    if (promptForm.hidden && promptForm.contains(document.activeElement))
+      questionForm.focus();
   }
   part("div.prompt-box").before(text.completion.node);
   // A click places the caret after this, so only a focus by key or by the
@@ -2359,7 +2373,9 @@ export function createAgentPanel(options: {
   });
 
   function send(): void {
-    if (!promptForm.hidden) promptForm.requestSubmit();
+    // Both forms show while a blocked agent's side chat is open.
+    const answering = questionForm.node.contains(document.activeElement);
+    if (!promptForm.hidden && !answering) promptForm.requestSubmit();
     else if (!questionForm.node.hidden) questionForm.node.requestSubmit();
   }
 
@@ -2421,11 +2437,10 @@ export function createAgentPanel(options: {
       const next = blocked ? question : null;
       // A new question gets a fresh form. The same one keeps its picks.
       const focused = questionForm.node.contains(document.activeElement);
-      // A new question takes the focus from the prompt box, which hides
-      // for it, so the form's keys apply at once, as after a page load.
-      let typing = false;
+      // A new question takes the focus from the prompt box when the box
+      // hides for it (showPromptForm), so the form's keys apply at once, as
+      // after a page load.
       if (next && next.callId !== questionForm.callId()) {
-        typing = document.activeElement === promptBox;
         questionForm.show(next);
         showAnswers();
       }
@@ -2436,7 +2451,7 @@ export function createAgentPanel(options: {
       if (status !== "working" && stopping.has(agentKey())) endStop(agentKey());
       questionForm.node.hidden = asked === null;
       showStop();
-      promptForm.hidden = status === null || blocked;
+      showPromptForm();
       // Two changes take the focus out of the form while Robert works in
       // it. A new question replaces its content: the agent can ask again
       // before the dashboard sees it stop waiting. And a flicker of the
@@ -2449,7 +2464,7 @@ export function createAgentPanel(options: {
         const away = !form.contains(document.activeElement);
         const onPage = document.activeElement === document.body;
         const back = refocus === questionForm.callId() && onPage;
-        if (away && (focused || back || typing)) questionForm.focus();
+        if (away && (focused || back)) questionForm.focus();
         refocus = null;
       }
     },
@@ -2610,7 +2625,10 @@ export function createAgentPanel(options: {
       text.fit();
     },
     toggleSide() {
-      if (sideBox && agent) toggleSide(agentKey(), turns);
+      if (!sideBox || !agent) return;
+      toggleSide(agentKey(), turns);
+      // A blocked agent's prompt box shows for the side chat that opened.
+      if (sideOpen(agentKey()) && !promptForm.hidden) promptBox.focus();
     },
     closeSide() {
       if (sideBox && agent) closeSide(agentKey());

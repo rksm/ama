@@ -1474,6 +1474,42 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   ).toBe(true);
 });
 
+test("C-c b in the question form opens the side chat, whose prompt box asks it while the agent is blocked", async () => {
+  const form = "#dock .question-form";
+  const box = "#dock textarea";
+  const formShown = () =>
+    js<boolean>(`!document.querySelector("${form}").hidden`);
+  const boxShown = () =>
+    js<boolean>(`!document.querySelector("#dock .prompt-form").hidden`);
+  await press("RET");
+  await type("ask choice");
+  await press("C-c C-c");
+  await until(`!document.querySelector("${form}").hidden`);
+  await waitFor(() => isFocused(`${form} input.pick`), "the focus in the form");
+  expect(await boxShown()).toBe(false);
+  await press("C-c b");
+  expect(await boxShown()).toBe(true);
+  expect(await isFocused(box)).toBe(true);
+  await type("What does it ask?");
+  await press("RET");
+  await waitFor(
+    async () => (await count("#dock .side-a")) === 1,
+    "the side answer",
+  );
+  expect(await formShown()).toBe(true);
+  // Set aside, the box hides again, and the form takes the focus.
+  await press("C-c b");
+  expect(await boxShown()).toBe(false);
+  expect(await isFocused(`${form} input.pick`)).toBe(true);
+  await press("RET");
+  await until(`document.querySelector("${form}").hidden`);
+  expect(await boxShown()).toBe(true);
+  await press("RET C-c B");
+  expect(
+    await js<boolean>(`document.querySelector("#dock .side-box").hidden`),
+  ).toBe(true);
+});
+
 test("C-c f, as F, with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
   const answers = () => count("#dock .side-a");
   const sideShown = () =>
