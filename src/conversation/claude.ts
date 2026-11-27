@@ -62,6 +62,8 @@ type Line = {
   isMeta?: boolean;
   isCompactSummary?: boolean;
   isApiErrorMessage?: boolean;
+  /** The reasoning effort of an assistant line's model call. */
+  effort?: string;
   origin?: { kind?: string } | null;
   /** A system line's text. */
   content?: string;
@@ -185,6 +187,15 @@ function assistantItems(e: Line, time: string | null): Item[] {
       tokens,
       window: CONTEXT_WINDOW,
       model: null,
+      spent: {
+        ...(id && { id }),
+        ...(e.message?.model && { model: e.message.model }),
+        ...(e.effort && { effort: e.effort }),
+        input: u?.input_tokens ?? 0,
+        cacheRead: u?.cache_read_input_tokens ?? 0,
+        cacheWrite: u?.cache_creation_input_tokens ?? 0,
+        output: u?.output_tokens ?? 0,
+      },
       time,
     });
   }

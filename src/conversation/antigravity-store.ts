@@ -24,6 +24,7 @@ import {
   antigravityStepIndexFromPrefix,
 } from "./antigravity.ts";
 import { EditRefused } from "./edited-copy.ts";
+import { isShown } from "./entries.ts";
 
 /**
  * The folder, inside the Gemini folder, of the agents' own data folders,
@@ -829,9 +830,7 @@ export function writeAntigravityEditedCopy(options: {
   }
 
   const entryIndex = branchStarts.has(targetRow) ? n - 1 : n;
-  const entries = antigravityItems(step, undefined).filter(
-    (i) => i.kind !== "usage",
-  );
+  const entries = antigravityItems(step, undefined).filter(isShown);
   const entry = entryIndex >= 0 ? entries[entryIndex] : undefined;
   if (entry?.kind !== "prompt" && entry?.kind !== "reply") {
     throw new EditRefused(noEntry);

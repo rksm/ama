@@ -532,6 +532,16 @@ test("an assistant line's usage: the tokens it read and wrote, in a window of 1M
     tokens: 2_123,
     window: 1_000_000,
     model: null,
+    // What the stats count of the call.
+    spent: {
+      id: "msg_demo_1",
+      model: "claude-opus-5-5",
+      effort: "high",
+      input: 3,
+      cacheRead: 2000,
+      cacheWrite: 0,
+      output: 120,
+    },
     time: "2026-11-01T09:00:05.000Z",
   });
 });

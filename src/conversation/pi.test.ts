@@ -263,6 +263,15 @@ test("an assistant message's usage names its model, whose window only Pi's catal
     tokens: 160,
     window: null,
     model: "anthropic/claude-sonnet-4-5",
+    // What the stats count of the call, with Pi's own cost.
+    spent: {
+      model: "claude-sonnet-4-5",
+      input: 120,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 40,
+      cost: 0.001,
+    },
     time: time(8),
   });
 });

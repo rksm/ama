@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { claudeItems } from "../conversation/claude.ts";
 import { codexItems } from "../conversation/codex.ts";
-import { clip, type Entry } from "../conversation/entries.ts";
+import { clip, type Entry, isShown } from "../conversation/entries.ts";
 import type { SentFile } from "../view/attachments.ts";
 import { addText, unrecorded, withoutSent } from "./sent.ts";
 
@@ -43,7 +43,7 @@ test("a shell command after ! takes its sent prompt away", () => {
     },
     undefined,
   )
-    .filter((item) => item.kind !== "usage")
+    .filter(isShown)
     .map((item, n) => clip({ ...item, at: 0, n }));
   expect(unrecorded([sent("! git pull")], entries)).toEqual([]);
   expect(unrecorded([sent("!git pull")], entries)).toEqual([]);
@@ -88,7 +88,7 @@ test("a long prompt with outer whitespace stays whole and takes its sent prompt 
   };
   for (const [parser, items] of Object.entries(lines)) {
     const entries = items
-      .filter((item) => item.kind !== "usage")
+      .filter(isShown)
       .map((item) => clip({ ...item, at: 0, n: 0 }));
     expect(entries.map((e) => [parser, e.kind, e.clipped])).toEqual([
       [parser, "prompt", undefined],
@@ -112,7 +112,7 @@ test("a pasted prompt that Claude wraps and whose tabs it turns into spaces take
     },
   };
   const entries = claudeItems(line, undefined)
-    .filter((item) => item.kind !== "usage")
+    .filter(isShown)
     .map((item, n) => clip({ ...item, at: 0, n }));
   expect(unrecorded([sent(text)], entries)).toEqual([]);
 });
@@ -131,7 +131,7 @@ test("a built-in command that Claude Code runs itself takes its sent prompt away
   ];
   for (const line of lines) {
     const entries = claudeItems(line, undefined)
-      .filter((item) => item.kind !== "usage")
+      .filter(isShown)
       .map((item, n) => clip({ ...item, at: 0, n }));
     expect(unrecorded([sent(typed)], entries)).toEqual([]);
   }

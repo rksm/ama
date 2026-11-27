@@ -368,6 +368,22 @@ meta-repo: null
 # its folder goes. An absolute path, or one from ~/.
 scratch-dir: ~/.cache/all-my-agents/scratch
 
+# The stats page. prices holds the price of each model's tokens in dollars
+# per million: read fresh (input), read from the cache (cache-read), written
+# to the cache (cache-write), and written (output). The stats page's
+# estimated cost counts each turn's tokens at its model's price. A name also
+# prices each model whose name starts with it, and the longest such name
+# wins. A model without a price has no cost, and the page names it. The
+# defaults are Anthropic's list prices of 2026-11, with a cache write of 5
+# minutes. A model that your file names replaces its default, and the
+# others keep theirs. Pi records its own cost, which counts as it is.
+stats:
+  prices:
+    claude-fable-5-2: { input: 8, cache-read: 0.2, cache-write: 10, output: 40 }
+    claude-fable-5-1: { input: 10, cache-read: 0.25, cache-write: 12.5, output: 50 }
+    claude-opus-5-5: { input: 4, cache-read: 0.2, cache-write: 5, output: 20 }
+    claude-sonnet-5-5: { input: 2, cache-read: 0.1, cache-write: 2.5, output: 10 }
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and

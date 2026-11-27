@@ -1,0 +1,660 @@
+// What the stats page and the server share (BRIEF.org, "Stats"): the JSON of
+// GET /api/stats, the filter and its query parameters, the measures, the
+// dimensions, the buckets of time, and the numbers' formats. The page does
+// all the counting, so a filter never asks the server. The page imports this
+// file, so it uses no Bun or DOM APIs.
+
+import type { Turn } from "../conversation/stats.ts";
+
+/** An agent whose turns the stats count: an open one, or one of the closed list. */
+export interface StatsAgentJson {
+  /** `<machine>:<agent ID>`, as the view names an agent. */
+  id: string;
+  machine: string;
+  name: string;
+  /** Its folder's name, without a worktree's suffix (projectOf). */
+  project: string;
+  kind: "agent" | "meta" | "scratch" | "worker";
+  /** The path of its page: the conversation of an open agent, or the closed agent's. */
+  page: string;
+}
+
+/**
+ * One turn, as a row: a year of turns stays small that way. The columns are
+ * the agent's index, the indexes of its harness, model, and effort in the
+ * lists of StatsJson, and the fields of Turn in the order of `toRow`.
+ */
+export type TurnRow = [
+  agent: number,
+  harness: number,
+  model: number,
+  effort: number,
+  at: number,
+  took: number,
+  first: number | null,
+  chars: number,
+  input: number,
+  cacheRead: number,
+  cacheWrite: number,
+  output: number,
+  cost: number | null,
+  tools: Record<string, number>,
+  failed: number,
+  errors: number[],
+  interrupted: 0 | 1,
+];
+
+export interface StatsJson {
+  agents: StatsAgentJson[];
+  harnesses: string[];
+  /** A model that no transcript line names is "unknown". */
+  models: string[];
+  /** A turn without an effort has "default". */
+  efforts: string[];
+  turns: TurnRow[];
+  /** The models that config.yaml's stats.prices give no price: their turns have no cost. */
+  unpriced: string[];
+  /** The read of the transcripts: how many agents it has read, and whether it still runs. */
+  scan: { done: number; total: number; running: boolean; errors: string[] };
+}
+
+/** Puts a turn into its row. `cost` is the turn's price, by the harness or by the prices. */
+export function toRow(
+  turn: Turn,
+  cost: number | null,
+  agent: number,
+  harness: number,
+  model: number,
+  effort: number,
+): TurnRow {
+  return [
+    agent,
+    harness,
+    model,
+    effort,
+    turn.at,
+    Math.round(turn.took * 10) / 10,
+    turn.first === null ? null : Math.round(turn.first * 10) / 10,
+    turn.chars,
+    turn.input,
+    turn.cacheRead,
+    turn.cacheWrite,
+    turn.output,
+    cost === null ? null : Math.round(cost * 1e4) / 1e4,
+    turn.tools,
+    turn.failed,
+    turn.errors,
+    turn.interrupted ? 1 : 0,
+  ];
+}
+
+/** A turn as the page counts it. */
+export interface StatTurn {
+  agent: StatsAgentJson;
+  harness: string;
+  model: string;
+  effort: string;
+  at: number;
+  took: number;
+  first: number | null;
+  chars: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  cost: number | null;
+  tools: Record<string, number>;
+  /** All its tool calls. */
+  calls: number;
+  failed: number;
+  errors: number[];
+  interrupted: boolean;
+  /** How long the agent had been idle when the prompt came, in seconds. Null for an agent's first turn. */
+  waited: number | null;
+  /** The prompt's hour of the day and weekday, Monday first, in the reader's time zone. */
+  hour: number;
+  weekday: number;
+}
+
+/** The turns of the JSON, oldest first. */
+export function readTurns(json: StatsJson): StatTurn[] {
+  const end = new Map<StatsAgentJson, number>();
+  const rows = [...json.turns].sort((a, b) => a[4] - b[4]);
+  return rows.flatMap((row): StatTurn[] => {
+    const [a, h, m, e, at, took, first, chars, input, cacheRead, cacheWrite] =
+      row;
+    const [, , , , , , , , , , , output, cost, tools, failed, errors, stopped] =
+      row;
+    const agent = json.agents[a];
+    if (!agent) return [];
+    const before = end.get(agent);
+    end.set(agent, at + took * 1000);
+    const date = new Date(at);
+    return [
+      {
+        agent,
+        harness: json.harnesses[h] ?? "unknown",
+        model: json.models[m] ?? "unknown",
+        effort: json.efforts[e] ?? "default",
+        at,
+        took,
+        first,
+        chars,
+        input,
+        cacheRead,
+        cacheWrite,
+        output,
+        cost,
+        tools,
+        calls: Object.values(tools).reduce((sum, n) => sum + n, 0),
+        failed,
+        errors,
+        interrupted: stopped === 1,
+        waited: before === undefined ? null : Math.max(0, (at - before) / 1000),
+        hour: date.getHours(),
+        weekday: (date.getDay() + 6) % 7,
+      },
+    ];
+  });
+}
+
+/**
+ * A folder's project: its name, without the suffix of a worktree. A meta
+ * agent's worktree is `<repo>.meta-<id>`, and a folder `<repo>.<suffix>`
+ * counts as a worktree when `folders`, the agents' folders, hold `<repo>`
+ * next to it.
+ */
+export function projectOf(
+  folder: string,
+  folders: ReadonlySet<string>,
+): string {
+  const path = folder.replace(/\/+$/, "").replace(/\.meta-[a-z0-9-]+$/, "");
+  const name = path.lastIndexOf("/") + 1;
+  for (let dot = path.indexOf(".", name); dot > 0; ) {
+    if (folders.has(path.slice(0, dot))) return path.slice(name, dot);
+    dot = path.indexOf(".", dot + 1);
+  }
+  return path.slice(name) || "/";
+}
+
+// ---- numbers ----
+
+export const sum = <T>(xs: readonly T[], of: (x: T) => number): number =>
+  xs.reduce((total, x) => total + of(x), 0);
+
+/** The value below which the share `q` of the values lies, or null without values. */
+export function quantile(xs: readonly number[], q: number): number | null {
+  if (xs.length === 0) return null;
+  const sorted = [...xs].sort((a, b) => a - b);
+  return (
+    sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? null
+  );
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+export const fmt = {
+  /** 1,234, then 12.3k, 1.23M, and 1.23B. */
+  num(n: number | null): string {
+    if (n === null) return "–";
+    const a = Math.abs(n);
+    if (a >= 1e9) return `${(n / 1e9).toFixed(a >= 1e10 ? 1 : 2)}B`;
+    if (a >= 1e6) return `${(n / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M`;
+    if (a >= 1e4) return `${(n / 1e3).toFixed(a >= 1e5 ? 0 : 1)}k`;
+    return Math.round(n).toLocaleString("en-US");
+  },
+  /** A span of seconds: "45 s", "3 min 05 s", "2 h 10 min", "1.5 d". */
+  span(seconds: number | null): string {
+    if (seconds === null) return "–";
+    const s = Math.round(seconds);
+    if (s < 60) return `${s} s`;
+    if (s < 3600) return `${Math.floor(s / 60)} min ${two(s % 60)} s`;
+    if (s < 86400)
+      return `${Math.floor(s / 3600)} h ${two(Math.floor((s % 3600) / 60))} min`;
+    return `${(s / 86400).toFixed(1)} d`;
+  },
+  /** A span for a narrow place: "45s", "3m 05s", "2h 10m". */
+  short(seconds: number | null): string {
+    if (seconds === null) return "–";
+    const s = Math.round(seconds);
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ${two(s % 60)}s`;
+    return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`;
+  },
+  usd(n: number | null): string {
+    if (n === null) return "–";
+    if (n >= 1e4) return `$${(n / 1e3).toFixed(1)}k`;
+    if (n >= 100) return `$${Math.round(n).toLocaleString("en-US")}`;
+    return `$${n.toFixed(2)}`;
+  },
+  pct(n: number | null): string {
+    return n === null ? "–" : `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`;
+  },
+  day(ms: number): string {
+    return new Date(ms).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+    });
+  },
+  time(ms: number): string {
+    return new Date(ms).toLocaleString("en-GB", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  },
+};
+
+// ---- measures: what a number says about a set of turns ----
+
+export interface Measure {
+  label: string;
+  of: (turns: readonly StatTurn[]) => number | null;
+  format: (n: number | null) => string;
+  /** Its values add up over buckets and groups, so it draws as stacked columns. The others draw as lines. */
+  adds: boolean;
+  /** Whether less is better, for the color of a change. Without it, a change has no color. */
+  less?: boolean;
+}
+
+const tokens = (t: StatTurn) => t.input + t.cacheRead + t.cacheWrite + t.output;
+const median =
+  (of: (t: StatTurn) => number | null) => (turns: readonly StatTurn[]) =>
+    quantile(
+      turns.flatMap((t) => of(t) ?? []),
+      0.5,
+    );
+const share =
+  (part: (t: StatTurn) => number, whole: (t: StatTurn) => number) =>
+  (turns: readonly StatTurn[]) => {
+    const all = sum(turns, whole);
+    return all > 0 ? sum(turns, part) / all : null;
+  };
+
+export const MEASURES = {
+  prompts: {
+    label: "Prompts",
+    of: (turns) => turns.length,
+    format: fmt.num,
+    adds: true,
+  },
+  agents: {
+    label: "Agents prompted",
+    of: (turns) => new Set(turns.map((t) => t.agent)).size,
+    format: fmt.num,
+    adds: false,
+  },
+  chars: {
+    label: "Prompt length, median",
+    of: median((t) => t.chars),
+    format: fmt.num,
+    adds: false,
+  },
+  waited: {
+    label: "Agent waited for you, median",
+    of: median((t) => t.waited),
+    format: fmt.span,
+    adds: false,
+    less: true,
+  },
+  interrupted: {
+    label: "Turns you stopped",
+    of: (turns) => turns.filter((t) => t.interrupted).length,
+    format: fmt.num,
+    adds: true,
+  },
+  took: {
+    label: "Response time, median",
+    of: median((t) => t.took),
+    format: fmt.span,
+    adds: false,
+    less: true,
+  },
+  took90: {
+    label: "Response time, 90th percentile",
+    of: (turns) =>
+      quantile(
+        turns.map((t) => t.took),
+        0.9,
+      ),
+    format: fmt.span,
+    adds: false,
+    less: true,
+  },
+  first: {
+    label: "Time to the first reply text, median",
+    of: median((t) => t.first),
+    format: fmt.span,
+    adds: false,
+    less: true,
+  },
+  tokens: {
+    label: "Tokens processed",
+    of: (turns) => sum(turns, tokens),
+    format: fmt.num,
+    adds: true,
+  },
+  output: {
+    label: "Output tokens",
+    of: (turns) => sum(turns, (t) => t.output),
+    format: fmt.num,
+    adds: true,
+  },
+  cache: {
+    label: "Cache hit rate",
+    of: share(
+      (t) => t.cacheRead,
+      (t) => t.input + t.cacheRead + t.cacheWrite,
+    ),
+    format: fmt.pct,
+    adds: false,
+  },
+  cost: {
+    label: "Estimated cost",
+    of: (turns) => sum(turns, (t) => t.cost ?? 0),
+    format: fmt.usd,
+    adds: true,
+    less: true,
+  },
+  calls: {
+    label: "Tool calls",
+    of: (turns) => sum(turns, (t) => t.calls),
+    format: fmt.num,
+    adds: true,
+  },
+  failed: {
+    label: "Failed tool calls",
+    of: share(
+      (t) => t.failed,
+      (t) => t.calls,
+    ),
+    format: fmt.pct,
+    adds: false,
+    less: true,
+  },
+  errors: {
+    label: "API errors",
+    of: (turns) => sum(turns, (t) => t.errors.length),
+    format: fmt.num,
+    adds: true,
+    less: true,
+  },
+} satisfies Record<string, Measure>;
+export type MeasureId = keyof typeof MEASURES;
+
+// ---- dimensions: what the turns split and filter by ----
+
+export const DIMENSIONS = {
+  harness: { label: "harness", of: (t: StatTurn) => t.harness },
+  model: { label: "model", of: (t: StatTurn) => t.model },
+  effort: { label: "effort", of: (t: StatTurn) => t.effort },
+  project: { label: "project", of: (t: StatTurn) => t.agent.project },
+  kind: { label: "kind", of: (t: StatTurn) => t.agent.kind },
+  machine: { label: "machine", of: (t: StatTurn) => t.agent.machine },
+};
+export type Dimension = keyof typeof DIMENSIONS;
+export const DIMENSION_IDS = Object.keys(DIMENSIONS) as Dimension[];
+
+/** The turns by a key, the largest group first. */
+export function groupBy<K>(
+  turns: readonly StatTurn[],
+  of: (t: StatTurn) => K,
+): { key: K; turns: StatTurn[] }[] {
+  const groups = new Map<K, StatTurn[]>();
+  for (const t of turns) {
+    const group = groups.get(of(t));
+    if (group) group.push(t);
+    else groups.set(of(t), [t]);
+  }
+  return [...groups]
+    .map(([key, turns]) => ({ key, turns }))
+    .sort((a, b) => b.turns.length - a.turns.length);
+}
+
+// ---- the filter ----
+
+/** The days of each range that the page offers. 0 is all time. */
+export const RANGES = [1, 7, 30, 90, 0] as const;
+
+/**
+ * What the page counts: the turns of the last `days` days, or of all time
+ * with 0, or of the span from `from` to `to` in ms, which wins, and of each
+ * dimension only the values that its list names.
+ */
+export interface StatsFilter {
+  days: number;
+  span: [from: number, to: number] | null;
+  only: Partial<Record<Dimension, string[]>>;
+}
+
+export const DEFAULT_FILTER: StatsFilter = { days: 30, span: null, only: {} };
+
+/** The filter that the page's query names. A value that does not parse keeps its default. */
+export function parseStatsQuery(params: URLSearchParams): StatsFilter {
+  const days = Number(params.get("days") ?? DEFAULT_FILTER.days);
+  const from = Number(params.get("from"));
+  const to = Number(params.get("to"));
+  const only: StatsFilter["only"] = {};
+  for (const id of DIMENSION_IDS) {
+    const values = params.get(id)?.split(",").filter(Boolean);
+    if (values?.length) only[id] = values;
+  }
+  return {
+    days: (RANGES as readonly number[]).includes(days)
+      ? days
+      : DEFAULT_FILTER.days,
+    span: from > 0 && to > from ? [from, to] : null,
+    only,
+  };
+}
+
+/** The filter as a query, without what the default says. */
+export function statsQuery(filter: StatsFilter): string {
+  const params = new URLSearchParams();
+  if (filter.span) {
+    params.set("from", String(filter.span[0]));
+    params.set("to", String(filter.span[1]));
+  } else if (filter.days !== DEFAULT_FILTER.days) {
+    params.set("days", String(filter.days));
+  }
+  for (const id of DIMENSION_IDS) {
+    const values = filter.only[id];
+    if (values?.length) params.set(id, values.join(","));
+  }
+  return params.toString();
+}
+
+export type Span = [from: number, to: number];
+
+/** The span that the filter names, in ms. `first` is the oldest turn's time, for all time. */
+export function spanOf(filter: StatsFilter, now: number, first: number): Span {
+  if (filter.span) return filter.span;
+  return [filter.days ? now - filter.days * 86_400_000 : first, now];
+}
+
+export function spanLabel(filter: StatsFilter): string {
+  if (filter.span)
+    return `${fmt.day(filter.span[0])} to ${fmt.day(filter.span[1] - 1)}`;
+  if (filter.days === 0) return "all time";
+  return filter.days === 1 ? "last 24 hours" : `last ${filter.days} days`;
+}
+
+/** The turns of the span that pass the filter, without the filter of the dimension `except`. */
+export function select(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  except?: Dimension,
+): StatTurn[] {
+  const only = DIMENSION_IDS.flatMap((id) => {
+    const values = id === except ? undefined : filter.only[id];
+    return values?.length ? [{ of: DIMENSIONS[id].of, values }] : [];
+  });
+  return turns.filter(
+    (t) =>
+      t.at >= span[0] &&
+      t.at < span[1] &&
+      only.every(({ of, values }) => values.includes(of(t))),
+  );
+}
+
+/** The filter with the value of the dimension switched on or off. */
+export function toggled(
+  filter: StatsFilter,
+  dimension: Dimension,
+  value: string,
+): StatsFilter {
+  const had = filter.only[dimension] ?? [];
+  const values = had.includes(value)
+    ? had.filter((v) => v !== value)
+    : [...had, value];
+  return { ...filter, only: { ...filter.only, [dimension]: values } };
+}
+
+// ---- buckets of time, in the reader's time zone ----
+
+export type Unit = "hour" | "day" | "week" | "month";
+
+/** The bucket size that fits the span: hours up to two days, days up to 100, then weeks. */
+export const unitFor = ([from, to]: Span): Unit =>
+  to - from <= 2 * 86_400_000
+    ? "hour"
+    : to - from <= 100 * 86_400_000
+      ? "day"
+      : "week";
+
+function floor(ms: number, unit: Unit): Date {
+  const d = new Date(ms);
+  if (unit === "hour") d.setMinutes(0, 0, 0);
+  else d.setHours(0, 0, 0, 0);
+  if (unit === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  if (unit === "month") d.setDate(1);
+  return d;
+}
+
+function next(ms: number, unit: Unit): number {
+  const d = new Date(ms);
+  if (unit === "hour") d.setHours(d.getHours() + 1);
+  else if (unit === "day") d.setDate(d.getDate() + 1);
+  else if (unit === "week") d.setDate(d.getDate() + 7);
+  else d.setMonth(d.getMonth() + 1);
+  return d.getTime();
+}
+
+export interface Bucket {
+  from: number;
+  to: number;
+  /** Its full name, for a tooltip. */
+  label: string;
+  /** Its tick on the axis. */
+  tick: string;
+  /** The name of the day or month that it starts, for the tick that leads it. */
+  lead: string | null;
+}
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const weekdayName = (weekday: number) => WEEKDAYS[weekday] ?? "";
+
+/** The buckets that cover the span, oldest first. */
+export function buckets(span: Span, unit: Unit): Bucket[] {
+  const out: Bucket[] = [];
+  const month = (d: Date) => d.toLocaleDateString("en-GB", { month: "short" });
+  for (let at = floor(span[0], unit).getTime(); at < span[1]; ) {
+    const d = new Date(at);
+    const to = next(at, unit);
+    const label =
+      unit === "hour"
+        ? `${fmt.day(at)}, ${two(d.getHours())}:00`
+        : unit === "month"
+          ? d.toLocaleDateString("en-GB", { month: "short", year: "numeric" })
+          : unit === "week"
+            ? `week of ${fmt.day(at)}`
+            : `${weekdayName((d.getDay() + 6) % 7)} ${fmt.day(at)}`;
+    const tick =
+      unit === "hour"
+        ? two(d.getHours())
+        : unit === "month"
+          ? month(d)
+          : String(d.getDate());
+    const lead =
+      unit === "hour"
+        ? d.getHours() === 0
+          ? fmt.day(at)
+          : null
+        : unit !== "month" && d.getDate() <= (unit === "week" ? 7 : 1)
+          ? month(d)
+          : null;
+    out.push({ from: at, to, label, tick, lead });
+    at = to;
+  }
+  return out;
+}
+
+export interface Series {
+  buckets: Bucket[];
+  /** One group without a dimension, or else the `top` largest and "other". */
+  groups: { key: string; values: (number | null)[] }[];
+}
+
+/** The key of the group that holds what the largest groups leave. */
+export const OTHER = "other";
+
+/** A measure over the span's buckets, split by a dimension or not. */
+export function series(
+  turns: readonly StatTurn[],
+  span: Span,
+  unit: Unit,
+  measure: MeasureId,
+  dimension?: Dimension,
+  top = 5,
+): Series {
+  const all = buckets(span, unit);
+  const { of, adds } = MEASURES[measure] as Measure;
+  const values = (rows: readonly StatTurn[]) => {
+    const per: StatTurn[][] = all.map(() => []);
+    let i = 0;
+    // The turns come oldest first, and so do the buckets.
+    for (const t of rows) {
+      while (i < all.length - 1 && t.at >= (all[i]?.to ?? 0)) i++;
+      if (t.at >= (all[i]?.from ?? 0)) per[i]?.push(t);
+    }
+    return per.map((x) => (x.length ? of(x) : adds ? 0 : null));
+  };
+  if (!dimension) {
+    return { buckets: all, groups: [{ key: measure, values: values(turns) }] };
+  }
+  const groups = groupBy(turns, DIMENSIONS[dimension].of);
+  const rest = groups.slice(top).flatMap((g) => g.turns);
+  rest.sort((a, b) => a.at - b.at);
+  return {
+    buckets: all,
+    groups: [
+      ...groups.slice(0, top),
+      ...(rest.length ? [{ key: OTHER, turns: rest }] : []),
+    ].map((g) => ({ key: g.key, values: values(g.turns) })),
+  };
+}
+
+/** The prompts of each hour of each weekday: 7 rows of 24, Monday first. */
+export function week(turns: readonly StatTurn[]): number[][] {
+  const cells = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+  for (const t of turns) {
+    const row = cells[t.weekday];
+    if (row) row[t.hour] = (row[t.hour] ?? 0) + 1;
+  }
+  return cells;
+}
+
+/** The agents of the turns with their turns, the one that worked the longest first. */
+export function agentsOf(
+  turns: readonly StatTurn[],
+): { agent: StatsAgentJson; turns: StatTurn[]; worked: number }[] {
+  return groupBy(turns, (t) => t.agent)
+    .map((g) => ({
+      agent: g.key,
+      turns: g.turns,
+      worked: sum(g.turns, (t) => t.took),
+    }))
+    .sort((a, b) => b.worked - a.worked);
+}

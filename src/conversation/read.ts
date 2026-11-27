@@ -29,6 +29,7 @@ import {
   type Image,
   type Item,
   image,
+  isShown,
   largeItem,
   withoutView,
 } from "./entries.ts";
@@ -693,9 +694,7 @@ export async function branchReader(
     return {
       line: parsed.line,
       items,
-      entries: items
-        .filter((i) => i.kind !== "usage")
-        .map((item, n) => ({ ...item, at, n })),
+      entries: items.filter(isShown).map((item, n) => ({ ...item, at, n })),
     };
   };
 }
@@ -1467,7 +1466,7 @@ function parseLine(
   } catch {
     return { entries: [], items: [], line: undefined }; // such as a line a crash left
   }
-  const shown = items.filter((item) => item.kind !== "usage");
+  const shown = items.filter(isShown);
   return { entries: shown.map((item, n) => ({ ...item, at, n })), items, line };
 }
 

@@ -1,0 +1,178 @@
+// The turns of a conversation, for the stats page (BRIEF.org, "Stats"). A
+// turn runs from a prompt to the last line before the next prompt. The fold
+// reads the items that the conversation page's parsers make, so what counts
+// as a prompt, a reply, or a tool call has one home per harness.
+
+import type { Item, Spent } from "./entries.ts";
+import {
+  type Agent,
+  LINE_BYTES,
+  parseLines,
+  runScript,
+  type Ssh,
+  shellQuote,
+  source,
+  sourceScript,
+} from "./read.ts";
+
+/** One turn of an agent. Times are in ms since the epoch, spans in seconds. */
+export interface Turn {
+  /** When the prompt came. */
+  at: number;
+  /** From the prompt to the turn's last transcript line. */
+  took: number;
+  /** From the prompt to the first reply text, or null without one. */
+  first: number | null;
+  /** The prompt's length in characters. */
+  chars: number;
+  /** The model and effort of the turn's last model call that names them. */
+  model: string | null;
+  effort: string | null;
+  /** The tokens of all its model calls: read fresh, read from and written to the cache, and written. */
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  /** The harness's own price of the turn in dollars, which only Pi records. */
+  cost: number | null;
+  /** Its tool calls, by tool. */
+  tools: Record<string, number>;
+  /** The tool calls that failed. */
+  failed: number;
+  /** The HTTP status of each API error, or 0 when the transcript names none. */
+  errors: number[];
+  /** Robert stopped the turn. */
+  interrupted: boolean;
+}
+
+/**
+ * The fold over a conversation's items, which a later read of the same
+ * transcript goes on with: its turns, the last counted model call that has an
+ * ID, and the model and effort that Codex named last.
+ */
+export interface TurnFold {
+  turns: Turn[];
+  last: Spent | null;
+  named: { model: string; effort: string | null } | null;
+}
+
+export const emptyFold = (): TurnFold => ({
+  turns: [],
+  last: null,
+  named: null,
+});
+
+/** Adds the items, in the transcript's order, to the fold. Items before the first prompt count nowhere. */
+export function foldTurns(fold: TurnFold, items: Item[]): void {
+  for (const item of items) {
+    const time = item.time ? Date.parse(item.time) : Number.NaN;
+    if (item.kind === "model") {
+      fold.named = { model: item.model, effort: item.effort };
+      continue;
+    }
+    if (item.kind === "prompt") {
+      if (Number.isNaN(time)) continue;
+      fold.turns.push({
+        at: time,
+        took: 0,
+        first: null,
+        chars: item.text.length,
+        model: null,
+        effort: null,
+        input: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+        cost: null,
+        tools: {},
+        failed: 0,
+        errors: [],
+        interrupted: false,
+      });
+      continue;
+    }
+    const turn = fold.turns.at(-1);
+    if (!turn) continue;
+    const after = Number.isNaN(time) ? null : (time - turn.at) / 1000;
+    if (after !== null && after > turn.took) turn.took = after;
+    if (item.kind === "reply") {
+      turn.first ??= after;
+    } else if (item.kind === "call") {
+      turn.tools[item.tool] = (turn.tools[item.tool] ?? 0) + 1;
+    } else if (item.kind === "result") {
+      if (item.error) turn.failed++;
+    } else if (item.kind === "divider") {
+      if (item.label === "Interrupted") turn.interrupted = true;
+      // Claude's "API error", and Pi's "Error" of a model call that failed.
+      if (item.label === "API error" || item.label === "Error") {
+        turn.errors.push(Number(/\b[45]\d\d\b/.exec(item.text)?.[0] ?? 0));
+      }
+    } else if (item.kind === "usage" && item.spent) {
+      spend(fold, turn, item.spent);
+    }
+  }
+}
+
+/** Counts a model call. Lines that repeat a call's ID repeat its counts: the last one counts. */
+function spend(fold: TurnFold, turn: Turn, spent: Spent): void {
+  const again = spent.id !== undefined && spent.id === fold.last?.id;
+  for (const key of ["input", "cacheRead", "cacheWrite", "output"] as const) {
+    turn[key] += spent[key] - (again ? (fold.last?.[key] ?? 0) : 0);
+  }
+  if (spent.cost !== undefined && !again) {
+    turn.cost = (turn.cost ?? 0) + spent.cost;
+  }
+  turn.model = spent.model ?? fold.named?.model ?? turn.model;
+  turn.effort = spent.effort ?? fold.named?.effort ?? turn.effort;
+  fold.last = spent.id === undefined ? null : spent;
+}
+
+/**
+ * The lines of a Claude transcript that the turns need: the model's lines and
+ * the prompts. A tool's result stays only when it failed. The records of API
+ * requests and of the queue repeat the conversation, and fill most of a long
+ * transcript.
+ */
+const CLAUDE_LINES = `LC_ALL=C grep -a -F -e ${shellQuote('"type":"assistant"')} -e ${shellQuote('"type":"user"')} \
+| LC_ALL=C grep -a -v -e '^{"type":"api-request-' -e '^{"type":"queue-operation"' \
+| LC_ALL=C sed -e '/"is_error":true/b' -e '/"type":"tool_result"/d'`;
+
+/** A harness whose later lines parse without the earlier ones, so a read can go on where the last one ended. */
+export const readsOn = (format: string) =>
+  format === "claude" || format === "codex";
+
+/**
+ * The items of the agent's transcript from byte `from` on, a line start, and
+ * the offset that the read reached. A last line that the agent still writes
+ * waits for the next read. Null without a transcript.
+ */
+// lessismore: a line of more than 1 MB leaves the machine cut and counts
+// nowhere, such as a prompt with large images. Revisit when the prompt
+// counts of such agents matter.
+export async function readTurnItems(
+  agent: Agent,
+  from: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<{ items: Item[]; reached: number } | null> {
+  const file = await source(agent, ssh, signal);
+  if (!file) return null;
+  const lines = file.format === "claude" ? ` | ${CLAUDE_LINES}` : "";
+  const text = await runScript(
+    `${sourceScript(file)}
+from=${from}
+[ "$from" -le "$size" ] || from=$size
+[ "$size" -eq "$from" ] || [ $(( $(bytes $((size - 1)) 1 | wc -l) )) -eq 1 ] || size=$from
+echo "$size"
+bytes "$from" "$((size - from))"${lines} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
+    ssh,
+    signal,
+    "reading the stats",
+  );
+  if (text === null) return null;
+  const header = text.indexOf("\n");
+  return {
+    items: parseLines(text.slice(header + 1), file.format),
+    reached: Number(text.slice(0, header)),
+  };
+}

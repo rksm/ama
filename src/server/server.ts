@@ -105,6 +105,7 @@ import {
   Store,
   summaryKey,
 } from "./state.ts";
+import { loadStats, Stats, statsFile } from "./stats.ts";
 import { otherWords } from "./words.ts";
 import { workspaceRoute } from "./workspaces.ts";
 
@@ -166,6 +167,15 @@ export async function startDashboard(options: DashboardOptions) {
   const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
   const saved = await loadSaved(file);
   const store = new Store(targets, saved, closed);
+  const statsPath = statsFile(options.stateDir);
+  const statsSaver = saver(statsPath, () => stats.saved());
+  const stats = new Stats(
+    await loadStats(statsPath),
+    statsSaver.save,
+    store,
+    closed,
+    targets,
+  );
   const { save, flushed } = saver(file, () => ({
     ...store.saved(),
     cleanups: cleaner.saved(),
@@ -272,6 +282,7 @@ export async function startDashboard(options: DashboardOptions) {
     },
     save,
     closed,
+    stats,
     editor: options.editor,
     configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
@@ -317,7 +328,11 @@ export async function startDashboard(options: DashboardOptions) {
       stopConfig();
       stopSnippets();
       server.stop(true);
-      await Promise.all([flushed(), closedSaver.flushed()]);
+      await Promise.all([
+        flushed(),
+        closedSaver.flushed(),
+        statsSaver.flushed(),
+      ]);
     },
   };
 }
@@ -362,6 +377,8 @@ export interface ServeOptions {
   /** Saves the store's summaries and statuses set by hand. */
   save: () => void;
   closed: ClosedList;
+  /** The stats page's turns. Without it, the page's route answers 404. */
+  stats?: Stats;
   waitMs?: number;
   editor?: string;
   /** config.yaml, which edit-config opens (config.ts). */
@@ -476,6 +493,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/agents/:machine/:pane/subagents/:id": framePage,
       "/closed": framePage,
       "/closed/:id": framePage,
+      "/stats": framePage,
       "/icon.svg": new Response(ICON, {
         headers: { "content-type": "image/svg+xml" },
       }),
@@ -668,6 +686,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
+      "/api/stats": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.stats?.respond(req, store.getConfig().stats.prices) ??
+        errorResponse(404, "Not found"),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??

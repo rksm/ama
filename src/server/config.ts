@@ -231,7 +231,38 @@ export interface Config {
    * src/server/scratch.ts).
    */
   scratchDir: string;
+  /** The stats page: the price of each model's tokens (see src/server/stats.ts). */
+  stats: { prices: Record<string, Price> };
 }
+
+/** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
+export interface Price {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/**
+ * Anthropic's list prices of 2026-11, with a cache write of 5 minutes. A name
+ * also prices each model whose name starts with it.
+ */
+const DEFAULT_PRICES: Record<string, Price> = {
+  "claude-fable-5-2": { input: 8, cacheRead: 0.2, cacheWrite: 10, output: 40 },
+  "claude-fable-5-1": {
+    input: 10,
+    cacheRead: 0.25,
+    cacheWrite: 12.5,
+    output: 50,
+  },
+  "claude-opus-5-5": { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
+  "claude-sonnet-5-5": {
+    input: 2,
+    cacheRead: 0.1,
+    cacheWrite: 2.5,
+    output: 10,
+  },
+};
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
 export const DEFAULT_CONFIG: Config = {
@@ -278,6 +309,7 @@ export const DEFAULT_CONFIG: Config = {
   resumeAfterRestart: false,
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
+  stats: { prices: DEFAULT_PRICES },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -375,6 +407,8 @@ export function parseConfig(text: string): Config {
         problems.push(
           `scratch-dir must be an absolute path or one from ~/, such as ~/scratch, not ${JSON.stringify(value)}`,
         );
+    } else if (key === "stats") {
+      config.stats = parseStats(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -558,6 +592,45 @@ function parseColumn(value: unknown, problems: string[]): Column {
       );
   }
   return column;
+}
+
+/** The stats section. A model that the file names replaces its default price, and the others keep theirs. */
+function parseStats(value: unknown, problems: string[]): Config["stats"] {
+  const prices = { ...DEFAULT_CONFIG.stats.prices };
+  const given: unknown =
+    typeof value === "object" && value !== null
+      ? (value as { prices?: unknown }).prices
+      : undefined;
+  if (value === null || given === null) return { prices };
+  if (
+    typeof given !== "object" ||
+    Array.isArray(given) ||
+    Object.keys(value as object).some((key) => key !== "prices")
+  ) {
+    problems.push("stats must hold prices, a price per model name");
+    return { prices };
+  }
+  const fields = ["input", "cache-read", "cache-write", "output"];
+  for (const [model, price] of Object.entries(given as object)) {
+    const p = (price ?? {}) as Record<string, unknown>;
+    const ok =
+      typeof price === "object" &&
+      Object.keys(p).every((key) => fields.includes(key)) &&
+      fields.every((key) => typeof p[key] === "number" && p[key] >= 0);
+    if (!ok) {
+      problems.push(
+        `stats.prices.${model} must hold input, cache-read, cache-write, and output in dollars per million tokens`,
+      );
+      continue;
+    }
+    prices[model] = {
+      input: p.input as number,
+      cacheRead: p["cache-read"] as number,
+      cacheWrite: p["cache-write"] as number,
+      output: p.output as number,
+    };
+  }
+  return { prices };
 }
 
 /** The summaries section. A missing key keeps its default. */
