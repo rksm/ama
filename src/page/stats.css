@@ -307,6 +307,42 @@
     font-weight: 600;
   }
 
+  /* The prices: a row per model, with its price, where it is from, and what its turns cost. */
+  .price {
+    display: grid;
+    grid-template-columns:
+      minmax(16ch, 34ch) repeat(4, minmax(7ch, 11ch)) minmax(14ch, 1fr)
+      10ch 10ch;
+    gap: 0 2ch;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 2ch;
+    border-bottom: 1px solid var(--rule);
+  }
+  .price.cols {
+    padding-block: 6px 4px;
+    border-bottom: 0;
+  }
+  .price .n {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .price :is(.model, .from) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .price .from {
+    color: var(--dim);
+  }
+  .price.none .from {
+    color: var(--needs);
+  }
+  .section .tool:disabled {
+    color: var(--dim-raised);
+    cursor: default;
+  }
+
   /* The week: weekdays down, hours across. One hue says how many prompts. */
   #week {
     display: grid;
@@ -406,8 +442,12 @@
       --who: 16ch;
     }
     :is(.cols, .stat) :is(.change, .by),
+    .price :is(.cache, .from),
     .agent-row :is(.project, .worked) {
       display: none;
+    }
+    .price {
+      grid-template-columns: minmax(10ch, 1fr) repeat(2, 7ch) 8ch 9ch;
     }
     .fact .note {
       grid-column: 3;

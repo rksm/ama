@@ -1746,6 +1746,11 @@ export const STATS = [
         label: "Count the turns of sub-agents, or leave them out",
         keys: ["t s"],
       },
+      {
+        name: "fetch-prices",
+        label: "Get the public price list anew",
+        keys: [],
+      },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       HELP,

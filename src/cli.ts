@@ -15,6 +15,7 @@ import {
   watchGroup,
 } from "./group-watch.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
+import type { PricesJson } from "./view/stats.ts";
 import {
   type AgentJson,
   type AgentsJson,
@@ -37,6 +38,7 @@ export const COMMANDS = [
   "agents",
   "refresh",
   "closed",
+  "prices",
   "label",
   "watch",
 ] as const;
@@ -76,6 +78,12 @@ export const USAGE = `Usage:
              [--url URL]
       Prints the newest 100 agents that closed in the last 365 days and
       match, with a resume command for each, in a table per day.
+
+  ama prices [--fetch] [--format md|json] [--url URL]
+      Prints the price of each model that the stats page counts, in dollars
+      per million tokens, and where the price is from. With --fetch, the
+      dashboard first gets the public price list anew, as the page's
+      "Fetch prices" does.
 
   ama label add|remove (--agent MACHINE:ID | --workspace MACHINE:ID)
             NAME... [--url URL]
@@ -165,6 +173,8 @@ export interface Command {
   label?: { path: string; body: Record<string, unknown> };
   /** The agents of the command "watch", as "<machine>:<agent ID>". */
   watch?: string[];
+  /** For the command "prices": get the price list anew first. */
+  fetch?: boolean;
 }
 
 export function parseCommand(
@@ -221,6 +231,19 @@ export function parseCommand(
     command.watch = extra;
     return command;
   }
+  if (name === "prices") {
+    const other = Object.keys(values).find(
+      (key) => !["fetch", "format", "url"].includes(key),
+    );
+    if (other)
+      throw new Failure(
+        `prices takes only --fetch, --format, and --url, not --${other}`,
+        2,
+      );
+    command.fetch = values.fetch ?? false;
+    return command;
+  }
+  if (values.fetch) throw new Failure("--fetch belongs to prices", 2);
   if (name === "closed") {
     const other = Object.keys(values).find(
       (key) => !["machine", "search", "format", "url"].includes(key),
@@ -324,6 +347,7 @@ function parseFlags(args: string[]) {
       agent: text,
       force: { type: "boolean" },
       wait: { type: "boolean" },
+      fetch: { type: "boolean" },
     },
   });
 }
@@ -371,6 +395,18 @@ export async function runCli(
       }
       return 0;
     }
+    if (command.name === "prices") {
+      const prices = (await call(
+        new URL("/api/stats/prices", url),
+        command.fetch ? post(url, {}) : {},
+      )) as PricesJson;
+      console.log(
+        command.format === "json"
+          ? JSON.stringify(prices, null, 2)
+          : pricesMarkdown(prices),
+      );
+      return 0;
+    }
     if (command.name === "closed") {
       const closed = (await call(withQuery("/api/closed"))) as ClosedAgentsJson;
       console.log(
@@ -409,6 +445,30 @@ export async function runCli(
     if (err.exitCode === 2) console.error("Run ama --help for the usage.");
     return err.exitCode;
   }
+}
+
+/** The prices as Markdown: the fetched list, and a table row per model that the stats count. */
+export function pricesMarkdown(prices: PricesJson): string {
+  const list =
+    prices.fetchedAt === null
+      ? "No price list fetched yet. `ama prices --fetch` gets one."
+      : `Price list: ${prices.source}, ${prices.listed} models, fetched ${when(prices.fetchedAt)}.`;
+  const rows = prices.models.map(({ model, price, counted }) => {
+    const cells = price
+      ? [price.input, price.cacheRead, price.cacheWrite, price.output]
+      : ["–", "–", "–", "–"];
+    const from =
+      price?.from ?? (counted ? "the harness's own cost" : "no price");
+    return `| \`${model}\` | ${cells.join(" | ")} | ${from} |`;
+  });
+  return [
+    `The prices of the ${rows.length} models that the stats count, in dollars per million tokens.`,
+    list,
+    "",
+    "| Model | Input | Cache read | Cache write | Output | From |",
+    "|---|---|---|---|---|---|",
+    ...rows,
+  ].join("\n");
 }
 
 /** Where the dashboard shows the agent, or null when no machine has it. */

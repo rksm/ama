@@ -55,10 +55,40 @@ export interface StatsJson {
   /** A turn without an effort has "default". */
   efforts: string[];
   turns: TurnRow[];
-  /** The models that config.yaml's stats.prices give no price: their turns have no cost. */
+  /** The models without a price, whose turns have no cost: config.yaml's stats.prices names none, and neither does the fetched list. */
   unpriced: string[];
+  /**
+   * The prices behind the cost: where the fetched list is from and when it
+   * came, in ms, or null before the first fetch, each model's price in
+   * dollars per million tokens, and the models whose turns bring the
+   * harness's own cost, as Pi's do.
+   */
+  prices: {
+    source: string | null;
+    fetchedAt: number | null;
+    of: Record<string, ModelPrice>;
+    counted: string[];
+  };
   /** The read of the transcripts: how many agents it has read, and whether it still runs. */
   scan: { done: number; total: number; running: boolean; errors: string[] };
+}
+
+/** A model's price in dollars per million tokens, and where it is from: "config.yaml", or the model's ID in the fetched list. */
+export interface ModelPrice {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  from: string;
+}
+
+/** The JSON of /api/stats/prices: the fetched list's source, time, and size, and the price of each model that the stats count. */
+export interface PricesJson {
+  source: string | null;
+  fetchedAt: number | null;
+  listed: number;
+  models: { model: string; price: ModelPrice | null; counted: boolean }[];
+  unpriced: string[];
 }
 
 /** Puts a turn into its row. `cost` is the turn's price, by the harness or by the prices. */

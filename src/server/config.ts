@@ -231,7 +231,7 @@ export interface Config {
    * src/server/scratch.ts).
    */
   scratchDir: string;
-  /** The stats page: the price of each model's tokens (see src/server/stats.ts). */
+  /** The stats page: Robert's own price of a model's tokens, which wins over the fetched one (see src/server/prices.ts). */
   stats: { prices: Record<string, Price> };
 }
 
@@ -242,27 +242,6 @@ export interface Price {
   cacheWrite: number;
   output: number;
 }
-
-/**
- * Anthropic's list prices of 2026-11, with a cache write of 5 minutes. A name
- * also prices each model whose name starts with it.
- */
-const DEFAULT_PRICES: Record<string, Price> = {
-  "claude-fable-5-2": { input: 8, cacheRead: 0.2, cacheWrite: 10, output: 40 },
-  "claude-fable-5-1": {
-    input: 10,
-    cacheRead: 0.25,
-    cacheWrite: 12.5,
-    output: 50,
-  },
-  "claude-opus-5-5": { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
-  "claude-sonnet-5-5": {
-    input: 2,
-    cacheRead: 0.1,
-    cacheWrite: 2.5,
-    output: 10,
-  },
-};
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
 export const DEFAULT_CONFIG: Config = {
@@ -309,7 +288,7 @@ export const DEFAULT_CONFIG: Config = {
   resumeAfterRestart: false,
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
-  stats: { prices: DEFAULT_PRICES },
+  stats: { prices: {} },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -594,7 +573,7 @@ function parseColumn(value: unknown, problems: string[]): Column {
   return column;
 }
 
-/** The stats section. A model that the file names replaces its default price, and the others keep theirs. */
+/** The stats section: a price for each model that the file names. */
 function parseStats(value: unknown, problems: string[]): Config["stats"] {
   const prices = { ...DEFAULT_CONFIG.stats.prices };
   const given: unknown =

@@ -71,6 +71,7 @@ import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
+import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
@@ -157,6 +158,8 @@ export interface DashboardOptions {
   askCopilot?: CopilotAsker;
   /** Reads an agent and asks Codex whether its cleanup is done. Tests pass a stand-in, so no Codex runs. */
   cleanup?: CleanupClient;
+  /** Gets the public price list for the stats page's cost (prices.ts). Tests pass a stand-in, so no check reaches the network. */
+  fetchPrices?: () => Promise<unknown>;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -167,6 +170,13 @@ export async function startDashboard(options: DashboardOptions) {
   const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
   const saved = await loadSaved(file);
   const store = new Store(targets, saved, closed);
+  const pricesPath = pricesFile(options.stateDir);
+  const pricesSaver = saver(pricesPath, () => prices.saved());
+  const prices = new Prices(
+    await loadPrices(pricesPath),
+    pricesSaver.save,
+    options.fetchPrices,
+  );
   const statsPath = statsFile(options.stateDir);
   const statsSaver = saver(statsPath, () => stats.saved());
   const stats = new Stats(
@@ -175,6 +185,7 @@ export async function startDashboard(options: DashboardOptions) {
     store,
     closed,
     targets,
+    prices,
   );
   const { save, flushed } = saver(file, () => ({
     ...store.saved(),
@@ -332,6 +343,7 @@ export async function startDashboard(options: DashboardOptions) {
         flushed(),
         closedSaver.flushed(),
         statsSaver.flushed(),
+        pricesSaver.flushed(),
       ]);
     },
   };
@@ -689,6 +701,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/stats": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.stats?.respond(req, store.getConfig().stats.prices) ??
+        errorResponse(404, "Not found"),
+      "/api/stats/prices": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.stats?.respondPrices(req, store.getConfig().stats.prices) ??
         errorResponse(404, "Not found"),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>

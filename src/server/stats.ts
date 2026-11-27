@@ -23,6 +23,7 @@ import {
 import { listSubagents } from "../conversation/subagents.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  type PricesJson,
   projectOf,
   type StatsAgentJson,
   type StatsJson,
@@ -30,9 +31,11 @@ import {
   toRow,
 } from "../view/stats.ts";
 import { conversationAddress } from "../view/view.ts";
+import { checkAction, errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
 import type { Price } from "./config.ts";
 import type { Target } from "./machine.ts";
+import type { Priced, Prices } from "./prices.ts";
 import type { RecordView } from "./records.ts";
 import { loadJson } from "./saved.ts";
 import type { Store } from "./state.ts";
@@ -88,22 +91,6 @@ export function loadStats(file: string): Promise<Record<string, Scan>> {
 const keyOf = (target: Target, conversation: Stint["conversation"]) =>
   `${target.id}|${conversation.agent}|${conversation.value}`;
 
-/**
- * The price of the model: that of its own name, or of the longest name that
- * its name starts with. Null without one.
- */
-export function priceOf(
-  model: string,
-  prices: Record<string, Price>,
-): Price | null {
-  let best: string | null = null;
-  for (const name of Object.keys(prices)) {
-    if (model.startsWith(name) && name.length > (best?.length ?? -1))
-      best = name;
-  }
-  return best === null ? null : (prices[best] ?? null);
-}
-
 /** What the turn cost, in dollars: the harness's own count, or else its tokens at the model's price. */
 export function costOf(turn: Turn, price: Price | null): number | null {
   if (turn.cost !== null) return turn.cost;
@@ -130,6 +117,7 @@ export class Stats {
     private readonly store: Store,
     private readonly closed: ClosedList,
     private readonly targets: Target[],
+    private readonly prices: Prices,
     /** Reads a transcript's new items. Tests pass a stand-in for each read. */
     private readonly read = readTurnItems,
     private readonly chain = readChain,
@@ -303,7 +291,7 @@ export class Stats {
   }
 
   /** The turns that stats.json holds, of the agents that the dashboard lists now. */
-  json(prices: Record<string, Price>): StatsJson {
+  json(own: Record<string, Price>): StatsJson {
     const jobs = this.jobs();
     const folders = new Set(
       jobs.map((j) => (j.record.cwd ?? "").replace(/\/+$/, "")),
@@ -318,6 +306,9 @@ export class Stats {
     const efforts: string[] = [];
     const turns: TurnRow[] = [];
     const unpriced = new Set<string>();
+    /** Each model's price, and the models whose turns bring the harness's own cost. */
+    const priced: Record<string, Priced> = {};
+    const harnessCost = new Set<string>();
     // A fork's transcript holds its source's turns too, and a conversation
     // that an agent resumed belongs to both agents: each turn counts once.
     const seen = new Set<string>();
@@ -334,7 +325,10 @@ export class Stats {
         if (seen.has(same)) return;
         seen.add(same);
         const model = turn.model ?? "unknown";
-        const cost = costOf(turn, priceOf(model, prices));
+        const price = this.prices.of(model, own);
+        if (price) priced[model] = price;
+        if (turn.cost !== null) harnessCost.add(model);
+        const cost = costOf(turn, price);
         if (cost === null && turn.model) unpriced.add(model);
         turns.push(
           toRow(
@@ -384,6 +378,12 @@ export class Stats {
       efforts,
       turns,
       unpriced: [...unpriced].sort(),
+      prices: {
+        source: this.prices.fetched?.source ?? null,
+        fetchedAt: this.prices.fetched?.fetchedAt ?? null,
+        of: priced,
+        counted: [...harnessCost].sort(),
+      },
       scan: {
         done: this.done,
         total: this.total,
@@ -394,8 +394,47 @@ export class Stats {
   }
 
   /** Answers GET /api/stats. With `refresh`, it also starts a read. */
-  respond(req: Request, prices: Record<string, Price>): Response {
+  respond(req: Request, own: Record<string, Price>): Response {
     if (new URL(req.url).searchParams.has("refresh")) void this.refresh();
-    return Response.json(this.json(prices));
+    return Response.json(this.json(own));
+  }
+
+  /**
+   * Answers /api/stats/prices with the price of each model that the stats
+   * count. A POST fetches the public price list first.
+   */
+  async respondPrices(
+    req: Request,
+    own: Record<string, Price>,
+  ): Promise<Response> {
+    if (req.method === "POST") {
+      const refused = checkAction(req);
+      if (refused) return refused;
+      try {
+        await this.prices.fetch();
+      } catch (err) {
+        return errorResponse(
+          502,
+          `Could not fetch the prices: ${errorMessage(err)}`,
+        );
+      }
+    } else if (req.method !== "GET") {
+      return errorResponse(405, "Method not allowed");
+    }
+    const { models, prices, unpriced } = this.json(own);
+    const json: PricesJson = {
+      source: prices.source,
+      fetchedAt: prices.fetchedAt,
+      listed: Object.keys(this.prices.fetched?.prices ?? {}).length,
+      models: models
+        .filter((model) => model !== "unknown")
+        .map((model) => ({
+          model,
+          price: prices.of[model] ?? null,
+          counted: prices.counted.includes(model),
+        })),
+      unpriced,
+    };
+    return Response.json(json);
   }
 }

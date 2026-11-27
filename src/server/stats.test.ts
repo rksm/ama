@@ -2,20 +2,15 @@ import { expect, test } from "bun:test";
 import type { Item } from "../conversation/entries.ts";
 import type { ConversationRef } from "../conversation/read.ts";
 import { ClosedList } from "./closed.ts";
+import { Prices } from "./prices.ts";
 import type { RecordView } from "./records.ts";
 import type { Store } from "./state.ts";
-import { costOf, priceOf, Stats } from "./stats.ts";
+import { costOf, Stats } from "./stats.ts";
 
 const PRICES = {
   claude: { input: 1, cacheRead: 0.1, cacheWrite: 2, output: 10 },
   "claude-opus": { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
 };
-
-test("a model takes the price of the longest name that its name starts with", () => {
-  expect(priceOf("claude-opus-5-5", PRICES)).toBe(PRICES["claude-opus"]);
-  expect(priceOf("claude-sonnet-5-5", PRICES)).toBe(PRICES.claude);
-  expect(priceOf("gpt-6", PRICES)).toBeNull();
-});
 
 const record = (id: string, conversation: ConversationRef, cwd: string) =>
   ({
@@ -82,6 +77,7 @@ test("a read takes only what a transcript got since the last one, and nothing of
     store,
     closed,
     [target],
+    new Prices(null),
     async (agent, from) => {
       const id = agent.conversation?.value ?? "";
       reads.push(`${id}@${from}`);
@@ -133,8 +129,24 @@ test("a read takes only what a transcript got since the last one, and nothing of
   expect(json.turns.map((row) => row[0])).toEqual([0, 0, 0, 1]);
   expect(json.turns[0]?.[12]).toBe(4.02);
   expect(json.unpriced).toEqual([]);
+  // The price is Robert's own, and no harness counted a cost itself.
+  expect(json.prices).toEqual({
+    source: null,
+    fetchedAt: null,
+    of: {
+      "claude-opus-5-5": { ...PRICES["claude-opus"], from: "config.yaml" },
+    },
+    counted: [],
+  });
   // What the file keeps reads back.
-  const again = new Stats(stats.saved(), () => {}, store, closed, [target]);
+  const again = new Stats(
+    stats.saved(),
+    () => {},
+    store,
+    closed,
+    [target],
+    new Prices(null),
+  );
   expect(again.json(PRICES).turns).toEqual(json.turns);
 });
 
@@ -176,6 +188,7 @@ test("a sub-agent's turns and a harness's subagent's turns count, each marked", 
     store,
     new ClosedList([]),
     [target],
+    new Prices(null),
     async (agent, from) => {
       const id = `${agent.conversation?.value}${agent.subagent ? `/${agent.subagent}` : ""}`;
       reads.push(`${id}@${from}`);

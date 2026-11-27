@@ -23,7 +23,11 @@ import type { AgentRecord } from "../src/runner/record.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
 import { record } from "../src/server/fixtures/record.ts";
 import { agentOf } from "../src/server/records.ts";
-import { readTurns, type StatsJson } from "../src/view/stats.ts";
+import {
+  type PricesJson,
+  readTurns,
+  type StatsJson,
+} from "../src/view/stats.ts";
 import {
   js,
   keysOf,
@@ -377,4 +381,42 @@ test("the page scrolls in its window, and a narrow window keeps it inside", asyn
   expect(
     await js<boolean>(`${SCROLLER}.scrollWidth <= ${SCROLLER}.clientWidth`),
   ).toBe(true);
+});
+
+// Last: the fetched list stays in the dashboard for what runs after it.
+test("Fetch prices gets the price list, and the models' turns then have a cost", async () => {
+  const row = (model: string) =>
+    js<string[]>(
+      `[...[...document.querySelectorAll("#prices .price")].find((row) => row.querySelector(".model").textContent === ${JSON.stringify(model)}).children].map((cell) => cell.textContent)`,
+    );
+  const cost = () => text('#rows .stat[data-key="cost"] .value');
+  expect(await text("#prices-note")).toContain("No price list yet");
+  const [, , , , , from, , costBefore] = await row("claude-opus-5-5");
+  expect([from, costBefore]).toEqual(["no price", "–"]);
+  // Pi counted its turns' cost itself.
+  const pi = mine.find((t) => t.harness === "pi")?.model ?? "";
+  expect((await row(pi))[5]).toBe("the harness's own cost");
+  const before = await cost();
+  await js(`document.getElementById("fetch-prices").click()`);
+  await until(
+    `document.getElementById("prices-note").textContent.includes("openrouter.ai")`,
+  );
+  expect((await row("claude-opus-5-5")).slice(1, 6)).toEqual([
+    "4",
+    "0.2",
+    "5",
+    "20",
+    "anthropic/claude-opus-5.5",
+  ]);
+  expect((await row("claude-opus-5-5"))[7]).not.toBe("–");
+  expect(await cost()).not.toBe(before);
+  // The CLI's route answers the same prices.
+  const prices = (await (
+    await fetch(new URL("api/stats/prices", base))
+  ).json()) as PricesJson;
+  expect(prices.listed).toBe(1);
+  expect(
+    prices.models.find((m) => m.model === "claude-opus-5-5")?.price?.from,
+  ).toBe("anthropic/claude-opus-5.5");
+  expect(prices.unpriced).toEqual([]);
 });

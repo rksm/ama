@@ -1413,7 +1413,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~resume-after-restart~ | ~true~ or ~false~ | ~false~ | Whether the dashboard resumes the agents that a reboot closed, by itself and once per boot. Without it, the palette's "Resume all that the restart closed" does that ([[*Closed agents, Resume, Restart, and a reboot]]). |
 | ~meta-repo~ | an absolute path, or ~null~ | ~null~ | The app's own git repo. With it, the palette of every page offers "Start meta agent", which makes a worktree of the repo at the head of its branch ~live~ and starts an agent there with the profile ~meta~, which ~profiles~ must then hold ([[*Meta agents]]). |
 | ~scratch-dir~ | an absolute path, or one from =~/= | =~/.cache/all-my-agents/scratch= | The folder of the scratch agents' folders ([[*Scratch agents]]). |
-| ~stats.prices~ | a price per model name: ~input~, ~cache-read~, ~cache-write~, and ~output~, in dollars per million tokens | Anthropic's list prices of Claude Fable 5.2 and 5.1, Opus 5.5, and Sonnet 5.5 | The prices behind the stats page's estimated cost ([[*Stats]]). A name also prices each model whose name starts with it, and the longest such name wins. A model that the file names replaces its default, and the others keep theirs. |
+| ~stats.prices~ | a price per model name: ~input~, ~cache-read~, ~cache-write~, and ~output~, in dollars per million tokens | none | Robert's own price of a model, for the stats page's estimated cost ([[*Stats]]). It wins over the fetched price list. A name also prices each model whose name starts with it, and the longest such name wins. |
 | ~agent-models.<agent>.model~, ~agent-models.<agent>.effort~ | one word each, by the names that the agent's program takes on its command line | the program's own | The model and the effort that a new ~claude~, ~codex~, or ~pi~ agent starts with (see [[*Starting agents]]). Resume and Fork do not use them: they go on with the model and effort of their record. |
 | ~labels.rules~ | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
 | ~labels.ai~ | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
@@ -2069,13 +2069,13 @@ The selected item is a stat's row, or an agent's row under "Agents in this span"
 | =q= | back to the overview |
 | =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
 
-~reset-filters~ and ~recently-closed~ have no default keys. The palette lists the page's commands, one entry per range, and "Agents in this span: show all".
+~reset-filters~, ~fetch-prices~, and ~recently-closed~ have no default keys. The palette lists the page's commands, one entry per range, and "Agents in this span: show all".
 
 ** Storage
 
 The machine keeps each agent's record, its read mark, and its closed record ([[*The record]]). The dashboard keeps its own state in ~--state-dir~:
 
-- =summaries.json= holds the summaries, the workspace lines, the labels, the statuses set by hand, the silences, the "auto" switch, and the pending close-and-cleanups, so that a server restart keeps them all ([[*The server across an apply]]). =closed.json= holds the list of closed agents (see [[*Recently closed agents]]), and =stats.json= the turns that the stats page counts (see [[*Stats]]).
+- =summaries.json= holds the summaries, the workspace lines, the labels, the statuses set by hand, the silences, the "auto" switch, and the pending close-and-cleanups, so that a server restart keeps them all ([[*The server across an apply]]). =closed.json= holds the list of closed agents (see [[*Recently closed agents]]), =stats.json= the turns that the stats page counts, and =prices.json= the fetched price list (see [[*Stats]]).
 - The key of an agent's state is its machine plus its agent ID. An agent keeps its ID for life ([[*The dashboard server]]). A workspace's line and labels hang on its machine plus its workspace ID.
 - With each summary, the server stores the time it ran, the agent's last activity at that time, its ~seq~ from before the transcript read, the conversation it was made from, the effort, and the run time.
 - A summary is outdated when the agent's last activity is newer than the stored one, or when its ~seq~ differs from the stored one. So a change of the agent during the transcript read leaves the summary outdated.
@@ -2402,7 +2402,10 @@ What counts:
 - A turn runs from a prompt to the last transcript line before the next prompt. Every prompt starts a turn, also one that the agent got while it worked. So "Prompts" counts the turns.
 - A turn has the time of its prompt, the prompt's length, how long it took, how long until its first reply text, its model and effort, its tokens, its tool calls by tool and how many of them failed, the HTTP status of each API error, and whether Robert stopped it. A turn that waited on a background task counts as that long.
 - The tokens are those of all the turn's model calls: read fresh, read from the cache, written to the cache, and written.
-- The estimated cost is each turn's tokens at its model's price in =config.yaml='s ~stats.prices~. Pi records its own cost, which counts as it is. A turn of a model without a price has no cost, and the page names such models.
+- The estimated cost is each turn's tokens at its model's price. Pi records the cost of each model call itself, as its provider, such as OpenRouter, reports it, and that counts as it is. A turn of a model without a price has no cost, and the page names such models.
+- A model's price is Robert's own from =config.yaml='s ~stats.prices~, or else the one of a public price list (=src/server/prices.ts=): OpenRouter's list of models at =https://openrouter.ai/api/v1/models=, which names each provider's models with their prices per token, for a fresh token, a token read from the cache, one written to it, and one written, without a key. The server fetches it only when Robert asks, with the page's "Fetch prices" or ~ama prices --fetch~, and keeps it in =prices.json= in ~--state-dir~. The request carries nothing of his. A failed fetch keeps the last list.
+- A transcript names a model as its harness does, such as =claude-opus-5-5=, and the list as =anthropic/claude-opus-5.5=. So the names compare without the provider, in lower case, and with =-= for =.=, and a name also prices each model whose name starts with it, the longest such name first: =gemini-4-neon= prices Antigravity's =gemini-4-neon-xhigh=. The list's variants, such as =:batch=, and its aliases count as no model.
+- The list's higher price of a model for a long prompt is left out, so a call over that limit, such as 272k tokens for a GPT model, counts too low.
 - After a harness switch, each stint's turns count under its own harness, without the part that the next harness imported.
 - A turn that two transcripts hold counts once: a fork's transcript holds its source's turns, and a conversation that another agent resumed belongs to both.
 
@@ -2421,6 +2424,7 @@ The page (=src/page/stats.ts=) does all the counting, so a filter asks the serve
 - "Your week" shows the prompts of the range by weekday and hour, in one hue.
 - "Agents in this span" lists the agents that worked the longest, each with its turns as bars on the range's time axis, in its harness's color. A slider sets the share of the agents that show, 10% at first and up to all of them. An agent's name links to its page. A sub-agent has a row of its own, marked "sub-agent", without a link once it closed, since it has no page then. A harness's own subagent has no row.
 - A harness has the same color in every chart, in a fixed order, and a number that no chart splits is a quiet slate. The colors hold for both themes.
+- "Prices" lists each model of the range's turns: its price per million tokens read fresh, read from the cache, written to the cache, and written, where the price is from (=config.yaml=, the model's ID in the fetched list, the harness's own cost, or no price), its tokens, and its cost. Its heading names the list's source and when it came, and "Fetch prices" gets the list anew and then loads the turns with their new cost.
 - Below 860 px the rows drop the change and the split by harness, and the page never scrolls sideways.
 
 =src/view/stats.ts= holds what the server and the page share: the JSON of ~GET /api/stats~, with a turn as a row, the filter and its query, the measures, the dimensions, the buckets of time, and the numbers' formats.
@@ -2544,7 +2548,9 @@ The closed agents:
 | GET | ~/api/closed?machine=<machine>&search=<text>&before=<cursor>~ | the newest 100 closed agents that match: ~{machines, entries, before}~, with ~before~ the cursor of the next page, or null after the last |
 | GET | ~/api/closed/<id>~ | one closed agent |
 | POST | ~/api/closed/<id>/resume~ | ~{folder?}~: starts the agent again under its ID, in ~folder~ or else its own (see [[*Closed agents, Resume, Restart, and a reboot]]). Answers ~{workspace, agentId, conversation}~ as a fork does, or 409 with ~folderGone: true~ when the machine has no such folder |
-| GET | ~/api/stats~ | the turns of every agent, as the last read left them: ~{agents, harnesses, models, efforts, turns, unpriced, scan}~ ([[*Stats]]). With ~refresh~, the server also reads the transcripts again, and ~scan.running~ says until when |
+| GET | ~/api/stats~ | the turns of every agent, as the last read left them: ~{agents, harnesses, models, efforts, turns, unpriced, prices, scan}~ ([[*Stats]]). With ~refresh~, the server also reads the transcripts again, and ~scan.running~ says until when |
+| GET | ~/api/stats/prices~ | the price of each model that the stats count: ~{source, fetchedAt, listed, models, unpriced}~, with ~models~ as ~{model, price, counted}~, where ~counted~ says that the harness counts the model's cost itself |
+| POST | ~/api/stats/prices~ | fetches the public price list anew, and answers as the GET. 502 when the fetch failed |
 | POST | ~/api/closed/<id>/refresh~ | summarizes the agent again from its transcript and answers the entry. 409 when the dashboard reads no transcript of it or the summaries are off |
 | POST | ~/api/closed/<id>/forget~ | deletes the agent's folder on its machine and removes the entry |
 | GET | ~/api/closed/<id>/log~ | ~{log}~: the end of the runner's log. 409 for an agent whose runner never ran |
@@ -2592,6 +2598,7 @@ These commands ask the running dashboard over HTTP for its view (=src/cli.ts=):
 - ~ama agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does, and lists the agent's labels, as =#ama #urgent=. A workspace's heading lists the workspace's labels the same way.
 - ~ama refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of the agents that the filters show, of one workspace, or of one agent, then prints the view. With ~--workspace~ or ~--agent~, the other filters narrow only the output.
 - ~ama closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day, with each agent's labels as in ~agents~.
+- ~ama prices [--fetch] [--format md|json]~ prints the price of each model that the stats page counts, in dollars per million tokens, and where the price is from, as ~GET /api/stats/prices~ returns them. With ~--fetch~, the dashboard gets the public price list anew first, as the page's "Fetch prices" does.
 - ~ama label add|remove (--agent A | --workspace W) NAME...~ adds labels to an agent or a workspace, or removes them, and prints the labels then stored on it. ~label rename OLD NEW~ and ~label delete NAME~ change a label on every agent, workspace, and closed agent, and print in how many places it was stored. The CLI makes the typed names lowercase.
 - ~ama watch MACHINE:ID...~ watches a group of agents for an agent's background monitor, and prints one line per event: an agent that needs Robert, finishes, closes, or cannot be seen. Once every agent finished or closed, it prints one line for the group and exits. =CLIPPY.org=, "The group watch", holds its rules.
 - ~--url~, or ~AMA_URL~, names the server. The default is ~http://127.0.0.1:4781~.

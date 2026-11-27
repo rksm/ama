@@ -82,6 +82,7 @@ function json(): StatsJson {
       row(1, 1, at(24, 15), 20, 20, null),
     ],
     unpriced: ["astra"],
+    prices: { source: null, fetchedAt: null, of: {}, counted: [] },
     scan: { done: 2, total: 2, running: false, errors: [] },
   };
 }

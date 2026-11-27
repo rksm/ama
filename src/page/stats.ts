@@ -92,6 +92,13 @@ const MARKUP = `
   <div class="cols" aria-hidden="true"><span>Stat</span><span class="value">Value</span><span class="change">Change</span><span>Over time</span><span class="by">By harness</span></div>
   <div id="rows"></div>
   <section>
+    <h2 class="section">Prices <span class="what" id="prices-note"></span>
+      <button type="button" class="tool" id="fetch-prices" title="Get the public price list anew">Fetch prices</button>
+    </h2>
+    <div class="price cols" aria-hidden="true"><span>Model</span><span class="n">Input</span><span class="n cache">Cache read</span><span class="n cache">Cache write</span><span class="n">Output</span><span class="from">From</span><span class="n">Tokens</span><span class="n">Cost</span></div>
+    <div id="prices"></div>
+  </section>
+  <section>
     <h2 class="section">Your week <span class="what" id="week-note"></span></h2>
     <div id="week"></div>
   </section>
@@ -293,6 +300,8 @@ export function openStats(
     ).filter(isMeasure),
   );
   let notice = "";
+  /** A fetch of the price list runs. */
+  let fetching = false;
   /** Counts loads. An answer that arrives after a newer load is dropped. */
   let loads = 0;
 
@@ -335,6 +344,32 @@ export function openStats(
   function setFilter(next: StatsFilter): void {
     filter = next;
     update();
+  }
+
+  /** Has the server get the public price list anew, and loads the turns with their new cost. */
+  async function fetchPrices(): Promise<void> {
+    if (fetching) return;
+    fetching = true;
+    update();
+    let error = "";
+    try {
+      const res = await fetch("/api/stats/prices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        signal,
+      });
+      const reply = await res.json().catch(() => undefined);
+      if (!res.ok) error = reply?.error ?? `HTTP ${res.status}`;
+    } catch (err) {
+      error = `Could not fetch the prices: ${errorMessage(err)}`;
+    }
+    if (signal.aborted) return;
+    fetching = false;
+    if (error) {
+      notice = error;
+      update();
+    } else await load(false);
   }
 
   function setShare(percent: number): void {
@@ -398,6 +433,7 @@ export function openStats(
         // (keyboard.ts, updateSelection).
         if (!json) return;
         renderLedger(range, shown);
+        renderPrices(shown);
         renderWeek(shown);
       }
       renderAgents(range, shown);
@@ -494,7 +530,7 @@ export function openStats(
         }
       }
       if (json?.unpriced.length)
-        html += `<div class="fact"><span class="name">Models without a price</span><span class="value">${json.unpriced.length}</span><span class="note" title="${esc(json.unpriced.join(", "))}">${esc(json.unpriced.join(", "))}. config.yaml's stats.prices sets them.</span></div>`;
+        html += `<div class="fact"><span class="name">Models without a price</span><span class="value">${json.unpriced.length}</span><span class="note" title="${esc(json.unpriced.join(", "))}">${esc(json.unpriced.join(", "))}. Fetch prices, under Prices, gets a list.</span></div>`;
       rows.innerHTML = html;
       for (const detail of rows.querySelectorAll<HTMLElement>("[data-detail]"))
         drawDetail(detail, range, shown);
@@ -558,6 +594,44 @@ export function openStats(
           measure.format,
         );
       }
+    }
+
+    /** The price of each model of the turns, where it is from, and what the model's turns cost. */
+    function renderPrices(shown: readonly StatTurn[]): void {
+      const prices = json?.prices;
+      const button = find<HTMLButtonElement>("fetch-prices");
+      button.disabled = fetching;
+      button.textContent = fetching ? "Fetching…" : "Fetch prices";
+      find("prices-note").textContent = !prices
+        ? ""
+        : prices.fetchedAt === null
+          ? "in dollars per million tokens. No price list yet: Fetch prices gets one."
+          : `in dollars per million tokens, from ${new URL(prices.source ?? "").hostname}'s list of ${fmt.time(prices.fetchedAt)}. Your own in config.yaml win.`;
+      const money = (n: number) => String(Math.round(n * 1e4) / 1e4);
+      find("prices").innerHTML = groupBy(shown, (t) => t.model)
+        .map((g) => ({ ...g, tokens: MEASURES.tokens.of(g.turns) }))
+        .sort((a, b) => b.tokens - a.tokens)
+        .map(({ key, turns, tokens }) => {
+          const price = prices?.of[key];
+          const from =
+            price?.from ??
+            (prices?.counted.includes(key)
+              ? "the harness's own cost"
+              : key === "unknown"
+                ? "the transcript names no model"
+                : "no price");
+          const cells = price
+            ? [
+                price.input,
+                price.cacheRead,
+                price.cacheWrite,
+                price.output,
+              ].map(money)
+            : ["–", "–", "–", "–"];
+          const priced = price || prices?.counted.includes(key);
+          return `<div class="price${priced ? "" : " none"}"><span class="model" title="${esc(key)}">${esc(key)}</span><span class="n">${cells[0]}</span><span class="n cache">${cells[1]}</span><span class="n cache">${cells[2]}</span><span class="n">${cells[3]}</span><span class="from" title="${esc(from)}">${esc(from)}</span><span class="n">${esc(fmt.num(tokens))}</span><span class="n">${priced ? esc(MEASURES.cost.format(MEASURES.cost.of(turns))) : "–"}</span></div>`;
+        })
+        .join("");
     }
 
     function renderWeek(shown: readonly StatTurn[]): void {
@@ -686,6 +760,9 @@ export function openStats(
     shareBox.addEventListener("input", () => setShare(Number(shareBox.value)), {
       signal,
     });
+    find("fetch-prices").addEventListener("click", () => void fetchPrices(), {
+      signal,
+    });
     find("share-all").addEventListener("click", () => setShare(100), {
       signal,
     });
@@ -807,6 +884,7 @@ export function openStats(
       "add-filter": addFilter,
       "reset-filters": () => setFilter(DEFAULT_FILTER),
       "count-sub-agents": () => setFilter({ ...filter, subs: !filter.subs }),
+      "fetch-prices": () => fetchPrices(),
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
     };
