@@ -173,7 +173,7 @@ import {
   savedShowTools,
   showSavedColumn,
 } from "./start.ts";
-import { store } from "./store.ts";
+import { setUnread, store } from "./store.ts";
 import { openStream } from "./stream.ts";
 import { nextReply, type Streamed, shownReply } from "./streamed.ts";
 import { subagentRows } from "./subagents.ts";
@@ -4489,7 +4489,9 @@ export function openConversation(
     /**
      * Marks the agent unread and goes back, as to come back to it later. The
      * page goes first: while it shows the agent, it marks it read at each
-     * change (markRead), so it would take the mark back at once.
+     * change (markRead), so it would take the mark back at once. The tab's
+     * store takes the mark before the server does (setUnread), so the
+     * overview selects the agent also under "Unread only".
      */
     function markUnread(): void {
       const agent = gone ? null : agentMessage?.agent;
@@ -4504,14 +4506,16 @@ export function openConversation(
         return;
       }
       const name = agent.record.name ?? pane;
+      setUnread(machine, pane, true);
       goBack();
-      void act(machine, pane, "unread").then((error) =>
+      void act(machine, pane, "unread").then((error) => {
+        if (error) setUnread(machine, pane, false);
         echo(
           error
             ? `Marking ${name} unread failed: ${error}`
             : `Marked ${name} unread`,
-        ),
-      );
+        );
+      });
     }
 
     function closeAgent(mode: CloseMode): void {

@@ -13,6 +13,7 @@ import type {
   State,
   TargetInfo,
 } from "../server/state.ts";
+import { findMachine } from "../view/view.ts";
 import {
   savedTheme,
   saveView,
@@ -112,6 +113,21 @@ export function apply(change: Change): void {
       target.agents.set(agent.record.id, agent);
     for (const paneId of change.remove) target.agents.delete(paneId);
   }
+}
+
+/**
+ * Sets an agent's unread mark in the tab's copy before the server's change
+ * comes. Mark unread goes back to the overview at once (markUnread in
+ * conversation.ts), so under "Unread only" the overview lists the agent and
+ * selects its row at its first render. The server's next change of the
+ * agent replaces the copy.
+ */
+export function setUnread(machine: string, id: string, unread: boolean): void {
+  const infos = [...store.targets.values()].map((target) => target.info);
+  const target = store.targets.get(findMachine(infos, machine)?.id ?? "");
+  const agent = target?.agents.get(id);
+  if (target && agent)
+    target.agents.set(id, { ...agent, record: { ...agent.record, unread } });
 }
 
 /** Shows the theme "auto", "light", or "dark", and saves it for every page and the next load. */

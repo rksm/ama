@@ -4003,24 +4003,42 @@ test("the page marks an unread agent read only with the focus: when it opens, wh
   await waitFor(async () => (await unread()) === false, "read again");
 });
 
-test("C-M-u marks an idle agent unread and goes back to the overview, and the agent stays unread", async () => {
+test("C-M-u marks an idle agent unread and goes back to the overview, which selects it also under Unread only, and the agent stays unread", async () => {
   await session.workspace("marked", "marked", "/tmp");
   const marked = await session.agent("marked", "marked", { folder: "/tmp" });
-  const unread = async () => {
+  const unread = async (id = marked) => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups
-      .flatMap((g) => g.agents)
-      .find((a) => a.agentId === marked)?.unread;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === id)
+      ?.unread;
   };
   // Only a turn makes an agent unread, and the page marks it read.
   await waitFor(async () => (await unread()) !== undefined, "marked");
   await session.prompt(marked, "hello");
   await waitFor(async () => (await unread()) === true, "the turn");
-  await load(new URL(`agents/local/${encodeURIComponent(marked)}`, base).href);
+  // Another unread agent, whose row the selection could move to.
+  const other = await session.agent("marked-other", "marked", {
+    folder: "/tmp",
+  });
+  await waitFor(async () => (await unread(other)) !== undefined, "other");
+  await session.prompt(other, "hello");
+  await waitFor(async () => (await unread(other)) === true, "other's turn");
+  // The tab's overview shows only the unread agents, and opens the agent.
+  await load(new URL("?unread=only", base).href);
+  const link = `#rows tr[data-key="agent local/${marked}"] a[data-act="conversation"]`;
+  await until(`!!document.querySelector('${link}')`);
+  await js(`document.querySelector('${link}').click()`);
   await waitFor(async () => (await unread()) === false, "read on open");
   await press("C-M-u");
-  await waitFor(() => js<boolean>(`location.pathname === "/"`), "the overview");
+  await waitFor(
+    () => js<boolean>(`location.search.includes("unread=only")`),
+    "the overview under Unread only",
+  );
+  // The overview lists the agent at once and selects it, before the server's mark comes.
+  await waitFor(
+    async () => (await selected()).includes(`agent local/${marked}`),
+    "the agent selected",
+  );
   await waitFor(async () => (await unread()) === true, "unread");
   // The conversation is gone, so nothing marks it read again.
   await Bun.sleep(1_000);
