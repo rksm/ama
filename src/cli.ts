@@ -457,8 +457,10 @@ export function pricesMarkdown(prices: PricesJson): string {
     const cells = price
       ? [price.input, price.cacheRead, price.cacheWrite, price.output]
       : ["–", "–", "–", "–"];
-    const from =
-      price?.from ?? (counted ? "the harness's own cost" : "no price");
+    // The cost that a harness counted itself wins over a price.
+    const from = counted
+      ? "the harness's own cost"
+      : (price?.from ?? "no price");
     return `| \`${model}\` | ${cells.join(" | ")} | ${from} |`;
   });
   return [

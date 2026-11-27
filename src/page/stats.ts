@@ -613,13 +613,13 @@ export function openStats(
         .sort((a, b) => b.tokens - a.tokens)
         .map(({ key, turns, tokens }) => {
           const price = prices?.of[key];
-          const from =
-            price?.from ??
-            (prices?.counted.includes(key)
-              ? "the harness's own cost"
-              : key === "unknown"
+          // The cost that a harness counted itself wins over a price.
+          const from = prices?.counted.includes(key)
+            ? "the harness's own cost"
+            : (price?.from ??
+              (key === "unknown"
                 ? "the transcript names no model"
-                : "no price");
+                : "no price"));
           const cells = price
             ? [
                 price.input,
