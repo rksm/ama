@@ -153,6 +153,8 @@ export const USAGE = `Usage:
       Answers the oldest request, or REQUEST, with one ANSWER per question:
       the numbers of options, counted from 1, as "2" or "1,3", or a text.
   ama agent close ID
+      Closes the agent. An agent that closes itself, by its own AMA_AGENT,
+      closes at the end of its turn.
   ama agent reload ID
       Ends the runner's logic, and its holder starts the logic again, while
       the agent's harness runs on. What the new code cannot change in the
@@ -571,9 +573,15 @@ const AGENT_COMMANDS: Record<string, Command> = {
 
   async close(args, env) {
     const { values, positionals } = parse(args, {});
-    const { paths } = sessionOf(values, env);
+    const { session, paths } = sessionOf(values, env);
+    const id = oneId(positionals);
+    // An agent asks during its own turn, so its close waits for the turn's end.
+    const atTurnEnd = id === env.AMA_AGENT && session === env.AMA_SESSION;
     return printAnswer(
-      await send(paths, oneId(positionals), { type: "close" }),
+      await send(paths, id, {
+        type: "close",
+        ...(atTurnEnd ? { atTurnEnd } : {}),
+      }),
     );
   },
 
