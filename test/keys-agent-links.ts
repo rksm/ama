@@ -263,7 +263,6 @@ test("M-RET on an agent link at the cursor shows the agent in the other window",
   const other = await splitWindow();
   await until(`!!${link("helper", other)}`);
   await press("M->");
-  await press("SPC");
   await js(
     `getSelection().collapse(${link("the one that finished")}.firstChild, 2)`,
   );

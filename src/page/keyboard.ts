@@ -125,17 +125,18 @@ export interface KeyPage<T extends Table> {
   /**
    * The page's cursor in its text, as the conversation page's (point.ts),
    * for the keys of the list. `commands` are the editing commands that the
-   * page runs itself on that cursor while no text field has the focus.
-   * While the cursor shows (`shown`), the browser's own move keys, such as
-   * the arrows, run these commands too (MOVE_KEYS). A cancel key first
-   * drops the cursor, before the page's own command of that key: `drop`
-   * turns the region off, or else hides the cursor, or with `all` both at
-   * once, and returns whether there was either.
+   * page runs itself on that cursor while no text field has the focus. The
+   * browser's own move keys, such as the arrows, run these commands too
+   * (MOVE_KEYS). A cancel key first turns the cursor's region off, before
+   * the page's own command of that key: `drop` returns whether there was
+   * one. The prompt box stands below the text: C-p on the box's first line
+   * takes the keys back to the list, with the cursor on the text's last
+   * line (`fromPanel`), as the page's C-n goes into the box from there.
    */
   point?: {
     commands: Record<string, (arg?: boolean) => unknown>;
-    shown(): boolean;
-    drop(all: boolean): boolean;
+    drop(): boolean;
+    fromPanel(): void;
   };
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
@@ -2157,6 +2158,8 @@ function selectRegion(field: TextField, [start, end]: Region): void {
   else marks.marks[0] = end;
 }
 
+const previousLine = onMove((at) => lineMove(at, "backward"));
+
 /**
  * The commands of EDITING, as in Emacs. Lines are the text's lines, not the
  * wrapped ones on screen, except for C-n and C-p in Chrome. The edits go
@@ -2167,7 +2170,24 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
   "beginning-of-line": onMove((at) => lineStart(at.value, at.start)),
   "end-of-line": onMove((at) => lineEnd(at.value, at.end)),
   "next-line": onMove((at) => lineMove(at, "forward")),
-  "previous-line": onMove((at) => lineMove(at, "backward")),
+  "previous-line": onCursor((at) => {
+    const { field, start } = at;
+    const point = active()?.page.point;
+    // From the first line of a page's prompt box, a plain C-p goes on up
+    // into the page's text (KeyPage.point). The box keeps its cursor.
+    const leaves =
+      contexts()[0] === "panel" &&
+      start === at.end &&
+      !marksOf(field)?.active &&
+      !cursorsOf() &&
+      lineStart(at.value, start) === 0;
+    previousLine();
+    // The browser went to the text's start: no line on screen is above.
+    if (!leaves || !point || field.selectionStart !== 0) return;
+    field.setSelectionRange(start, start);
+    field.blur();
+    point.fromPanel();
+  }),
   "forward-char": onMove((at) => charMove(at.value, at.end, 1)),
   "backward-char": onMove((at) => charMove(at.value, at.start, -1)),
   "forward-word": onMove((at) => wordEnd(at.value, at.end)),
@@ -3047,15 +3067,14 @@ document.addEventListener("keydown", (e) => {
       sharedCommands.cancel(false);
       return;
     }
-    // The page's cursor in its text: ESC hides it at once, another cancel
-    // key drops the region first, and while it shows, the browser's move
-    // keys move it, where the list binds them to moves by items.
+    // The page's cursor in its text: a cancel key turns its region off
+    // first, and the browser's move keys move it.
     const point = where[0] === "list" ? page.page.point : undefined;
-    if (point && quits(name) && point.drop(name === "ESC")) {
+    if (point && quits(name) && point.drop()) {
       e.preventDefault();
       return;
     }
-    const moves = point?.shown() ? MOVE_KEYS[name] : undefined;
+    const moves = point ? MOVE_KEYS[name] : undefined;
     if (moves && point?.commands[moves]) {
       e.preventDefault();
       run(page, moves, false);
@@ -3113,7 +3132,7 @@ function pressKey(
 
 /**
  * A key of the list that may start one of its chords, which waits for the
- * chord's other key while the cursor shows in a block's text (point.ts).
+ * chord's other key on a page with a cursor in its text (point.ts).
  */
 let held:
   | {
@@ -3125,7 +3144,7 @@ let held:
   | undefined;
 
 /**
- * The list's chords, a trial: while the cursor shows in a block's text, a
+ * The list's chords, a trial: on a page with a cursor in its text, a
  * key that is part of a chord of the list, such as v of "<key-chord> v m",
  * waits CHORD_DELAY for the other key, and then runs its own command. The
  * list's plain letters type nothing, so the wait takes the place of the
@@ -3139,7 +3158,7 @@ function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
     !pending.length &&
     !e.repeat &&
     !isTextField(document.activeElement) &&
-    page.page.point?.shown() === true;
+    page.page.point !== undefined;
   const command =
     chords &&
     first?.page === page &&

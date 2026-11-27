@@ -1300,19 +1300,19 @@ export const CONVERSATION = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-block", label: "Next block", keys: ["n", "↓"] },
-      { name: "previous-block", label: "Previous block", keys: ["p", "↑"] },
+      { name: "next-block", label: "Next block", keys: ["n"] },
+      { name: "previous-block", label: "Previous block", keys: ["p"] },
       { name: "next-prompt", label: "Next prompt", keys: ["M-n"] },
       { name: "previous-prompt", label: "Previous prompt", keys: ["M-p"] },
       {
         name: "first-block",
         label: "First loaded block",
-        keys: ["M-<", "Home"],
+        keys: ["M-<"],
       },
       {
         name: "last-block",
         label: "Last block, and follow new entries",
-        keys: ["M->", "End"],
+        keys: ["M->"],
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
@@ -1324,17 +1324,10 @@ export const CONVERSATION = [
     ],
   },
   {
-    title: "The cursor in a block's text (C-n, C-p: by blocks until it shows)",
+    title:
+      "The cursor in the selected block's text (also the arrows, Home, and End; C-n below the last line: into the prompt box)",
     context: "list",
-    commands: [
-      {
-        name: "text-cursor",
-        label:
-          "Show the cursor in the selected block's text, to move in it and select text. ESC hides it",
-        keys: ["SPC"],
-      },
-      ...EDITING.commands.filter((c) => POINT.includes(c.name)),
-    ],
+    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },
   {
     title: "Avy: jump to text on screen, in the blocks and the text fields",

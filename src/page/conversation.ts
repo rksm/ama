@@ -2268,6 +2268,7 @@ export function openConversation(
       renderSent();
       renderTop();
       updateSelection();
+      point.restore();
     }
 
     let cutOff: HTMLElement | null = null;
@@ -3566,11 +3567,15 @@ export function openConversation(
         block = (
           start instanceof Element ? start : start.parentElement
         )?.closest<HTMLElement>(".buffer .entry[data-key]");
-        // A triple-click selects up to the start of the next block, which
-        // adds none of its text, so only text after the block refuses.
+        // A triple-click selects up to the start of the next block's text,
+        // past its head, which a selection leaves out (conversation.css). It
+        // adds none of that text, so only text after the block refuses.
         const after = range.cloneRange();
         if (block) after.setStartAfter(block);
-        if (!block || after.toString()) {
+        const beyond = after.cloneContents();
+        for (const skipped of beyond.querySelectorAll(".head, button"))
+          skipped.remove();
+        if (!block || beyond.textContent) {
           echo("Select text inside one block to quote it");
           return null;
         }
@@ -3971,7 +3976,7 @@ export function openConversation(
 
     /**
      * Runs a key's move or fold. The view then stays with the selection: the
-     * page stops following new entries until M->, End, or a scroll to the
+     * page stops following new entries until M-> or a scroll to the
      * bottom.
      */
     function hold(action: () => void): void {
@@ -3994,7 +3999,7 @@ export function openConversation(
         .map(fieldText),
     ];
 
-    /** The cursor in a block's text, which the editing keys move while no text field has the focus (point.ts). */
+    /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
       container,
@@ -4002,6 +4007,8 @@ export function openConversation(
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
+      selectLast: () => moveSelection("last-row"),
+      toPanel: () => agentPanel.focus(),
       area: readingArea,
       hold,
       copy: (text) => void copyLong(text, "text"),
@@ -4659,30 +4666,20 @@ export function openConversation(
       if (failed) echo(failed);
     }
 
-    /** The link at the cursor in a block's text, while the cursor shows. */
-    function linkAtCursor(): HTMLAnchorElement | null | undefined {
-      const at = point.shown()
-        ? document.getSelection()?.focusNode?.parentElement
-        : null;
-      return at?.closest<HTMLAnchorElement>("a[href]");
-    }
+    /** The link at the cursor in a block's text, unless the cursor only rests where a move by blocks put it. */
+    const linkAtCursor = () =>
+      point.node()?.parentElement?.closest<HTMLAnchorElement>("a[href]");
 
     const RUN: Run<typeof CONVERSATION> = {
       "next-block": () => hold(() => moveSelection("next-row")),
       "previous-block": () => hold(() => moveSelection("previous-row")),
       "next-prompt": () => hold(() => moveSelection("next-prompt")),
       "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
-      // With the cursor in a block's text, they go to the start and the end of that text.
-      "first-block": () =>
-        point.shown()
-          ? point.commands["beginning-of-buffer"]?.()
-          : hold(() => moveSelection("first-row")),
-      "text-cursor": point.enter,
+      "first-block": () => hold(() => moveSelection("first-row")),
       "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
       "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
       "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
-      "last-block": () =>
-        point.shown() ? point.commands["end-of-buffer"]?.() : toBottom(),
+      "last-block": toBottom,
       "page-down": () => hold(() => scrollScreen(1)),
       "page-up": () => hold(() => scrollScreen(-1)),
       recenter: () => hold(recenter),

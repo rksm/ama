@@ -1299,17 +1299,23 @@
     background: var(--focus);
     pointer-events: none;
   }
-  /* It hides while the keys go elsewhere: to the panel, a text field, or another window. */
+  /* It shows while the list has the keys, and hides while they go elsewhere: to the panel, a text field, or another window. */
   :scope.keys-elsewhere .point,
   .window:not(.active) :scope .point {
     display: none;
+  }
+  /* A touch screen has no keys that move it. */
+  @media (pointer: coarse) {
+    .point {
+      display: none;
+    }
   }
   :root[data-emacs-selection] :scope .point {
     width: max(var(--char), 0.5em);
     opacity: 0.4;
   }
-  /* While it shows, it skips what is no text of the conversation, and a region leaves it out. */
-  :scope.with-point #entries :is(.head, button) {
+  /* It skips what is no text of the conversation, and a region leaves it out. */
+  #entries :is(.head, button) {
     user-select: none;
   }
 }

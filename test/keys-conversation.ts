@@ -515,7 +515,8 @@ test("a rewind fold starts closed, selects, toggles with TAB, and copies with w 
   }
 });
 
-test("the selection starts at the last block, and n, p, C-p, and the arrows move it", async () => {
+// Each block here is one line, so a move by a line selects the next block.
+test("the selection starts at the last block, n and p move it, and C-p and the arrows take it along with the cursor", async () => {
   const keys = await blocks();
   expect(keys).toHaveLength(6);
   expect(await selected()).toEqual([keys[LAST]]);
@@ -3874,7 +3875,7 @@ test("the conversation mounts again in the same document after a subagent's and 
 
   await expectViewStill();
   // At the bottom, the page follows a new entry.
-  await press("End");
+  await press("M->");
   const saved = await Bun.file(transcript).text();
   try {
     appendFileSync(transcript, reply(LONG));
