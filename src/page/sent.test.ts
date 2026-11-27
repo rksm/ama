@@ -3,7 +3,7 @@ import { claudeItems } from "../conversation/claude.ts";
 import { codexItems } from "../conversation/codex.ts";
 import { clip, type Entry } from "../conversation/entries.ts";
 import type { SentFile } from "../view/attachments.ts";
-import { addText, unrecorded } from "./sent.ts";
+import { addText, unrecorded, withoutSent } from "./sent.ts";
 
 /** A prompt that the page sent, with images as data URLs. */
 const sent = (text: string, images: string[] = [], files: SentFile[] = []) => ({
@@ -218,4 +218,18 @@ test("a prompt without images matches only its whole text, image paths too", () 
   const a = sent("Inspect /tmp/a.png");
   expect(unrecorded([a], [prompt("Inspect /tmp/b.png")])).toEqual([a]);
   expect(unrecorded([a], [prompt("Inspect  /tmp/a.png")])).toEqual([]);
+});
+
+test("withoutSent drops only the newest matching sent prompt", () => {
+  const first = sent("fix it");
+  const other = sent("check [Image #1]", [PNG]);
+  const second = sent("fix it");
+  expect(withoutSent([first, other, second], prompt("fix it"))).toEqual([
+    first,
+    other,
+  ]);
+  expect(withoutSent([first, other], prompt("check [Image #4]"))).toEqual([
+    first,
+  ]);
+  expect(withoutSent([first], prompt("else"))).toEqual([first]);
 });

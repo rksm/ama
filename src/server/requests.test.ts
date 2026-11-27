@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
+import type { Page } from "../conversation/read.ts";
 import { DEFAULT_PROFILES } from "../runner/profiles.ts";
 import type { AgentRecord, Conversation } from "../runner/record.ts";
 import { Cleaner, type CleanupClient, realCleanupClient } from "./cleanup.ts";
@@ -59,6 +60,8 @@ function setup(
   sessions: Session[] = [],
   /** Custom reply for `machine.run(args, stdin)` when needed by a test. */
   runAnswer?: (args: string[], stdin: unknown) => string | undefined,
+  /** What `newestPage` returns when called. */
+  newestPage?: Page | null,
 ) {
   const store = new Store([local]);
   store.applySnapshot("local", snapshot(fields));
@@ -138,7 +141,10 @@ function setup(
       cleaner,
       switcher,
       () => {},
-      { lineEntries: async (_agent, _ssh, at) => lines.get(at) ?? null },
+      {
+        lineEntries: async (_agent, _ssh, at) => lines.get(at) ?? null,
+        newestPage: async () => newestPage ?? null,
+      },
       async () => sessions,
       async () => ({ models: MODELS, commands: [] }),
     );
@@ -221,7 +227,7 @@ test("an unknown action or agent answers 404, and the cleanup's wait ends with c
     new Cleaner(store),
     new Switcher(store, new Map()),
     () => {},
-    { lineEntries: async () => null },
+    { lineEntries: async () => null, newestPage: async () => null },
     async () => [],
     async () => ({ models: [], commands: [] }),
   );
@@ -367,7 +373,7 @@ test("close-and-cleanup reads an Antigravity transcript and closes once Codex re
       cleaner,
       new Switcher(store, machines),
       () => {},
-      { lineEntries: async () => [] },
+      { lineEntries: async () => [], newestPage: async () => null },
       async () => [],
       async () => ({ models: [], commands: [] }),
     );
@@ -502,6 +508,210 @@ test("stop sends interrupt with the page's ID, and dequeue names the prompt", as
     { type: "interrupt", id: "s1", at: 5 },
     { type: "dequeue", prompt: "p1" },
   ]);
+});
+
+test("stop rewinds the last prompt back into the box when the agent has not replied yet", async () => {
+  const conv = claude("c1");
+  const idleRecord = record({
+    harness: "claude",
+    conversation: conv,
+    activity: "idle",
+  });
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
+  const pageWith = (entries: Entry[]): Page => ({
+    entries,
+    before: null,
+    end: 200,
+  });
+  const promptEntry = (
+    at: number,
+    id: string,
+    text = "Oops typo.",
+    extra: Partial<Extract<Entry, { kind: "prompt" }>> = {},
+  ): Entry => ({
+    kind: "prompt",
+    text,
+    absorbed: false,
+    images: [],
+    time: null,
+    at,
+    n: 0,
+    id,
+    ...extra,
+  });
+
+  // Unreplied prompt followed only by thinking, context, and Interrupted divider -> rewinds.
+  const unanswered = setup(
+    { harness: "claude", conversation: conv, activity: "working" },
+    {
+      interrupt: {
+        ok: true,
+        prompts: [{ id: "q1", text: "queued", images: [], held: false }],
+      },
+      get: { ok: true, record: idleRecord },
+      rewind: { ok: true },
+    },
+    new Map([
+      [
+        40,
+        [
+          promptEntry(40, "u1", " [Image #3] Oops typo. ", {
+            images: [{ mime: "image/png", bytes: 8, data: PNG }],
+          }),
+        ],
+      ],
+    ]),
+    [],
+    undefined,
+    pageWith([
+      promptEntry(40, "u1", " [Image #3] Oops typo. ", {
+        imageLine: { at: 30, bytes: 2_000_000, count: 1 },
+      }),
+      { kind: "thinking", text: "thinking...", time: null, at: 50, n: 0 },
+      {
+        kind: "context",
+        label: "hook",
+        text: "hook output",
+        time: null,
+        at: 60,
+        n: 0,
+      },
+      {
+        kind: "divider",
+        label: "Interrupted",
+        text: "",
+        time: null,
+        at: 70,
+        n: 0,
+      },
+    ]),
+  );
+  const res = await unanswered.route("stop", { id: "s1", at: 5 });
+  expect(res?.status).toBe(200);
+  expect(await res?.json()).toEqual({
+    ok: true,
+    prompts: [{ id: "q1", text: "queued", images: [], held: false }],
+    rewound: {
+      at: 40,
+      text: "[Image #3] Oops typo.",
+      images: [PNG],
+      missingImages: 0,
+    },
+  });
+  expect(unanswered.calls.map((c) => c.request)).toMatchObject([
+    { type: "interrupt", id: "s1", at: 5 },
+    { type: "get" },
+    {
+      type: "rewind",
+      id: "s1 rewind",
+      conversation: "c1",
+      prompt: "u1",
+      files: false,
+    },
+  ]);
+
+  // Any reply, tool call, or compaction after the prompt stops the auto-rewind.
+  for (const blocking of [
+    { kind: "reply", text: "Hi", final: true, time: null, at: 50, n: 0 },
+    {
+      kind: "reply",
+      text: "Working...",
+      final: false,
+      time: null,
+      at: 50,
+      n: 0,
+    },
+    {
+      kind: "call",
+      id: "c1",
+      tool: "Bash",
+      title: "ls",
+      input: "ls",
+      time: null,
+      at: 50,
+      n: 0,
+    },
+    {
+      kind: "divider",
+      label: "Compacted",
+      text: "summary",
+      time: null,
+      at: 50,
+      n: 0,
+    },
+  ] satisfies Entry[]) {
+    const replied = setup(
+      { harness: "claude", conversation: conv, activity: "working" },
+      {
+        interrupt: { ok: true, prompts: [] },
+        get: { ok: true, record: idleRecord },
+      },
+      new Map(),
+      [],
+      undefined,
+      pageWith([promptEntry(40, "u1"), blocking]),
+    );
+    const out = await replied.route("stop", { id: "s2", at: 6 });
+    expect(await out?.json()).toEqual({ ok: true, prompts: [] });
+    expect(replied.calls.map((c) => c.request.type)).toEqual([
+      "interrupt",
+      "get",
+    ]);
+  }
+
+  // A steered Codex prompt sharing its turn ID with an earlier prompt does not rewind both.
+  const steered = setup(
+    { harness: "codex", conversation: conv, activity: "working" },
+    {
+      interrupt: { ok: true, prompts: [] },
+      get: { ok: true, record: { ...idleRecord, harness: "codex" } },
+    },
+    new Map(),
+    [],
+    undefined,
+    pageWith([
+      promptEntry(20, "turn-1", "First"),
+      {
+        kind: "call",
+        id: "call-1",
+        tool: "shell",
+        title: "ls",
+        input: "ls",
+        time: null,
+        at: 30,
+        n: 0,
+      },
+      promptEntry(40, "turn-1", "Steered"),
+    ]),
+  );
+  expect(
+    await (await steered.route("stop", { id: "s3", at: 7 }))?.json(),
+  ).toEqual({ ok: true, prompts: [] });
+  expect(steered.calls.map((c) => c.request.type)).toEqual([
+    "interrupt",
+    "get",
+  ]);
+
+  // A refused rewind leaves the stop successful and reports rewindError.
+  const refused = setup(
+    { harness: "claude", conversation: conv, activity: "working" },
+    {
+      interrupt: { ok: true, prompts: [] },
+      get: { ok: true, record: idleRecord },
+      rewind: { ok: false, error: "failed", message: "Claude refused" },
+    },
+    new Map(),
+    [],
+    undefined,
+    pageWith([promptEntry(40, "u1", "Oops")]),
+  );
+  const failed = await refused.route("stop", { id: "s4", at: 8 });
+  expect(failed?.status).toBe(200);
+  expect(await failed?.json()).toEqual({
+    ok: true,
+    prompts: [],
+    rewindError: "Claude refused",
+  });
 });
 
 test("answer names the request by the form's call ID, with the answers or chat", async () => {
@@ -975,7 +1185,7 @@ test("an Antigravity resume checks the runner's session list and switches in the
       ),
       new Switcher(store, machines),
       () => {},
-      { lineEntries: async () => [] },
+      { lineEntries: async () => [], newestPage: async () => null },
       listSessions,
       async () => ({ models: [], commands: [] }),
     );

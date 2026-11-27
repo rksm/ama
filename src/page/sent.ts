@@ -25,6 +25,15 @@ export function unrecorded(sent: Prompt[], arrived: Entry[]): Prompt[] {
 }
 
 /**
+ * `sent` without the newest mark recorded by `entry`: used when stopping an
+ * unanswered turn rewinds its prompt before its transcript entry arrived.
+ */
+export function withoutSent(sent: Prompt[], entry: Entry): Prompt[] {
+  const i = sent.findLastIndex((prompt) => records(entry, prompt));
+  return i === -1 ? sent : sent.toSpliced(i, 1);
+}
+
+/**
  * Whether an entry records a sent prompt. A prompt entry records it, and so
  * does the "command" context of a built-in command that the agent's program
  * runs itself, such as Claude Code's /fork, and the call of the tool "!"

@@ -162,7 +162,7 @@ import {
   restartAgent,
   switchMode,
 } from "./runner-actions.ts";
-import { unrecorded } from "./sent.ts";
+import { unrecorded, withoutSent } from "./sent.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -382,6 +382,8 @@ export function openConversation(
     rewind: ReturnType<typeof localRewind>;
     /** The picked prompt's offset. The rewind can start before it (see localRewind). */
     picked: number;
+    /** True when the rewound prompt was not in `entries` yet when localRewind ran. */
+    waiting?: boolean;
   } | null = null;
 
   /**
@@ -401,6 +403,17 @@ export function openConversation(
         : null;
     const all = [...entries.values()];
     if (local && dropped(all, local.picked)) local = null;
+    else if (local?.waiting) {
+      const picked = local.picked;
+      if (all.some((e) => e.at >= picked)) {
+        // Once the rewound prompt (and any interrupt divider right after it)
+        // arrives from the live stream, widen the local fold to cover them.
+        local = {
+          rewind: localRewind(all, picked),
+          picked,
+        };
+      }
+    }
     if (kept && !local) {
       const prompt = pendingRewindPrompt(all, kept, keptBytes);
       if (prompt) {
@@ -1086,7 +1099,12 @@ export function openConversation(
    * came.
    */
   function markRewound(at: number): void {
-    local = { rewind: localRewind([...entries.values()], at), picked: at };
+    const all = [...entries.values()];
+    local = {
+      rewind: localRewind(all, at),
+      picked: at,
+      waiting: !all.some((e) => e.at === at),
+    };
     settleLocal();
     update();
   }
@@ -2977,6 +2995,18 @@ export function openConversation(
         if (!savedScrollToBottomOnSend() && !pinned && !atBottom()) return;
         glide = true;
         followBottom(true);
+      },
+      onStopRewind: ({ at, text }) => {
+        sent = withoutSent(sent, {
+          kind: "prompt",
+          text,
+          absorbed: false,
+          images: [],
+          time: null,
+          at,
+          n: 0,
+        });
+        markRewound(at);
       },
       height: savedPromptHeight(),
       completion: savedCompletion,

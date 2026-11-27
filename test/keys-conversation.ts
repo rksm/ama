@@ -1218,6 +1218,68 @@ test("a rewind of a working agent puts its queued prompts into the box, and mark
   await press("ESC");
 });
 
+test("stopping a working agent before it replies rewinds the last prompt back into the box before queued prompts", async () => {
+  const saved = await Bun.file(transcript).text();
+  const box = "#dock textarea";
+  const queued = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock ul.queue li")].map((li) => li.firstChild.textContent)`,
+    );
+  try {
+    appendFileSync(
+      transcript,
+      user("Prompt with a typo.", {
+        uuid: "u-unreplied",
+        parentUuid: null,
+      }),
+    );
+    await waitFor(
+      async () =>
+        (await text("#entries"))?.includes("Prompt with a typo.") ?? false,
+      "the unreplied prompt in the transcript",
+    );
+    await session.prompt(pane, "work 20000");
+    await waitFor(
+      () => js<boolean>(`!document.querySelector("#dock button.stop").hidden`),
+      "the Stop button",
+    );
+    await press("RET");
+    await type("queued follow-up");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await queued()).includes("Queued: queued follow-up"),
+      "queued follow-up in the queue",
+    );
+    await press("C-c C-k");
+    await waitFor(
+      async () =>
+        (await js<string>(`document.querySelector("${box}").value`)) ===
+        "Prompt with a typo.\n\nqueued follow-up",
+      "both prompts in the box",
+      5_000,
+    );
+    expect(await isFocused(box)).toBe(true);
+    expect(
+      await js<string>(
+        `document.querySelector("#dock p.result").textContent ?? ""`,
+      ),
+    ).toBe("Stopped. The prompt and queued prompts are in this box now.");
+    expect(await session.log(pane)).toContain("rewound to: u-unreplied");
+    await waitFor(
+      () =>
+        js<boolean>(
+          `[...document.querySelectorAll("#entries .prompt")].find((p) => p.textContent.includes("Prompt with a typo."))?.classList.contains("rewound") ?? false`,
+        ),
+      "the rewound prompt folded",
+    );
+    await press("C-x h");
+    await press("C-w");
+    await press("ESC");
+  } finally {
+    await Bun.write(transcript, saved);
+  }
+});
+
 test("the reply shows while the agent writes it, and its transcript entry takes its place once, without a jump", async () => {
   const words = "Alpha beta gamma delta epsilon zeta.";
   const streamed = () =>
