@@ -440,28 +440,33 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       `pi did not start (exit code ${code}, signal ${signal}): ${errorMessage(err)}`,
     );
   }
-  if (!attach) {
+  /** Names the session of get_state's answer, unless `named`, and what Pi runs with. */
+  function report(state: Line, named = false): void {
+    if (!named) {
+      onEvent({
+        type: "conversation",
+        conversation: {
+          source: "ama:pi",
+          agent: "pi",
+          kind: "path",
+          value: String(state.sessionFile),
+          configDir,
+        },
+      });
+    }
+    // Such as "low" for "off" on a model without "off".
+    const model = state.model as Line | undefined;
+    thinking = String(state.thinkingLevel);
     onEvent({
-      type: "conversation",
-      conversation: {
-        source: "ama:pi",
-        agent: "pi",
-        kind: "path",
-        value: String(state.sessionFile),
-        configDir,
+      type: "settings",
+      settings: {
+        ...(model && { model: `${model.provider}/${model.id}` }),
+        effort: thinking,
       },
     });
   }
-  // What Pi runs with, such as "low" for "off" on a model without "off".
-  const model = state.model as Line | undefined;
-  thinking = String(state.thinkingLevel);
-  onEvent({
-    type: "settings",
-    settings: {
-      ...(model && { model: `${model.provider}/${model.id}` }),
-      effort: thinking,
-    },
-  });
+  // The record knows the session already at an attach.
+  report(state, attach !== null);
   if (attach) {
     // A command's dialog waits without a run (E-pi, F4).
     // Not streaming, it may still wait in a command's dialog, which no run
@@ -529,6 +534,13 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       if (result.disposition !== "handled") {
         throw new Error("Pi has no /ama-rewind: its extension did not load");
       }
+      await readContext();
+    },
+    // Pi's /new is its terminal's: RPC has new_session.
+    clear: async () => {
+      const { cancelled } = await call("new_session");
+      if (cancelled) throw new Error("an extension of Pi kept the session");
+      report(await call("get_state"));
       await readContext();
     },
     // The extension's /ama-side, which runs at once, also during a turn,

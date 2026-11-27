@@ -108,6 +108,7 @@ const ACTIONS = new Set([
   "cleanup",
   "restart",
   "cd",
+  "clear",
   "rename",
   "move",
   "rewind",
@@ -732,6 +733,15 @@ export async function runnerRoute(
         store,
         save,
       );
+    case "clear": {
+      const conversation = found.agent.record.conversation?.value;
+      if (!conversation) {
+        return errorResponse(409, "the agent names no conversation yet");
+      }
+      // A start of a new conversation can take a few seconds.
+      server.timeout(req, 0);
+      return call({ type: "clear", conversation });
+    }
     case "cd": {
       const asked: unknown = body?.folder;
       if (!isFolder(asked)) {

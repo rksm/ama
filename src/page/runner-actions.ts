@@ -1,6 +1,6 @@
 // The commands of a runner's agent that the overview and the conversation
-// page share: Restart, the agent's name and workspace, and its permission
-// mode. The overview
+// page share: Restart, a new conversation, the agent's folder, name, and
+// workspace, and its permission mode. The overview
 // also renames and moves a workspace, restarts every agent that needs a
 // Restart, and resumes the agents that a reboot closed. Each asks in the palette and sends one request; the live state
 // then shows the change. A failure shows in the notice that the calling
@@ -37,6 +37,24 @@ export async function restartAgent(
   restarting.delete(key);
   echo(error ? "" : "Restarted", false, signal);
   if (error) notice(`Restart failed: ${error}`);
+}
+
+/**
+ * Starts a new conversation for the agent with its harness's own command,
+ * as Claude's /clear. The runner refuses during a turn and while the queue
+ * holds a prompt. A failure shows in `notice`.
+ */
+export async function newConversation(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  machine: string,
+  agent: AgentView,
+): Promise<void> {
+  const pane = agent.record.id;
+  echo("Starting a new conversation…", true, signal);
+  const error = await post(agentUrl(machine, pane, "clear"), {});
+  echo(error ? "" : "Started a new conversation", false, signal);
+  if (error) notice(`The new conversation failed: ${error}`);
 }
 
 /**

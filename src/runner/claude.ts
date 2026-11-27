@@ -762,6 +762,11 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       waiting.delete(harnessId);
       reply(answers);
     },
+    // Claude runs /clear as a turn, and names the new session in it.
+    clear: () => {
+      rewound = null;
+      return live.send({ text: "/clear", images: [] });
+    },
     // Each takes effect at Claude's next model request, also in a turn (E9).
     set: async (settings) => {
       const { model, effort, permissionMode } = settings;

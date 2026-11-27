@@ -456,6 +456,7 @@ keys:
     resume: [R]
     fork: [F, C-c f]
     restart: []
+    new-conversation: []
     change-folder: []
     rename-agent: []
     move-agent: []

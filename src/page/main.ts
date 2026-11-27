@@ -121,6 +121,7 @@ import {
   changeFolder,
   moveAgent,
   moveWorkspace,
+  newConversation,
   renameAgent,
   renameWorkspace,
   restartAgent,
@@ -2739,6 +2740,8 @@ export function openOverview(
         ),
       restart: () =>
         withAgent((r) => restartAgent(notice, signal, r.target.id, r.agent)),
+      "new-conversation": () =>
+        withAgent((r) => newConversation(notice, signal, r.target.id, r.agent)),
       "change-folder": () =>
         withAgent((r) => changeFolder(notice, signal, r.target.id, r.agent)),
       "rename-agent": () =>

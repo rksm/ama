@@ -990,6 +990,31 @@ test("switch and rewind wait for an idle agent on their conversation", async () 
   expect(after.closed).toBeNull();
 });
 
+test("clear waits for an idle agent on its conversation, and goes on in a new one", async () => {
+  const { agent, record } = await idleAgent();
+  const conversation = record.conversation?.value;
+  await call(agent, { type: "prompt", text: "work 300" });
+  await until(agent, (r) => r.activity === "working");
+  expect(await call(agent, { type: "clear", conversation })).toMatchObject({
+    ok: false,
+    error: "busy",
+  });
+  await until(agent, (r) => r.turns === 1);
+  expect(
+    await call(agent, { type: "clear", conversation: "other" }),
+  ).toMatchObject({ ok: false, error: "conversation_changed" });
+
+  expect(await call(agent, { type: "clear", conversation })).toEqual({
+    ok: true,
+  });
+  const cleared = await until(
+    agent,
+    (r) => r.conversation?.value !== conversation && r.activity === "idle",
+  );
+  expect(cleared.closed).toBeNull();
+  expect(cleared.conversation).not.toHaveProperty("marker");
+});
+
 test("a close keeps the queue, and a resume holds it for the page", async () => {
   const { agent, runner } = await idleAgent();
   await call(agent, { type: "prompt", text: "work 20000" });

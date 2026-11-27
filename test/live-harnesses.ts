@@ -7,9 +7,9 @@
 // and Codex), a stop, a resume that keeps the conversation, and a harness
 // switch onto the next harness and back. After the switch, the next model
 // names a word from before it, runs a command, and names a reply from
-// before it after a resume.
+// before it after a resume. Then a clear goes on in a new conversation.
 // Antigravity runs a reply and its transcript, a side question, a stop, a
-// resume, a fork, a rewind, an edit, and a switch away onto Claude Code; it
+// resume, a fork and a clear of it, a rewind, an edit, and a switch away onto Claude Code; it
 // runs with --dangerously-skip-permissions, and refuses switches onto it. Only a real harness shows a change of its protocol or of its
 // transcript, and a switch writes a history in each harness's own format,
 // so `just update-harnesses` runs these before an update goes live
@@ -299,6 +299,36 @@ async function beforeFirstPrompt(id: string): Promise<void> {
   await ama(["agent", "resume", id]);
 }
 
+/**
+ * Starts a new conversation with the harness's own command, and checks that
+ * the next prompt goes into it, on the same model: the new transcript holds
+ * that prompt, and not the codeword of the old conversation.
+ */
+async function checkClear(id: string): Promise<void> {
+  const before = await settle(id);
+  const old = before.conversation?.value;
+  await ama(
+    ["agent", "call", id],
+    JSON.stringify({ type: "clear", conversation: old }),
+  );
+  // Claude names the new conversation in its /clear's turn.
+  let now = await record(id);
+  for (let i = 0; i < 300; i++) {
+    if (now.conversation?.value !== old && now.activity === "idle") break;
+    await Bun.sleep(100);
+    now = await record(id);
+  }
+  expect(now.conversation?.value).not.toBe(old);
+  expect(now.model).toBe(before.model);
+  await ama(["agent", "prompt", id], "Reply with exactly one word: fresh");
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain("fresh");
+  const { excerpt } = await readTranscript(agentOf(now), null);
+  expect(excerpt).toContain("Reply with exactly one word: fresh");
+  expect(excerpt).not.toContain(WORD);
+}
+
 /** Answers the agent's oldest request with its option that allows. */
 async function allow(id: string, request: AgentRecord["requests"][number]) {
   const options = request.question.questions[0]?.options ?? [];
@@ -309,7 +339,7 @@ async function allow(id: string, request: AgentRecord["requests"][number]) {
 
 for (const harness of Object.keys(HARNESSES) as Harness[]) {
   const next = NEXT[harness];
-  test.concurrent(`${harness}: a reload and a resume before the first prompt, a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, and a switch onto ${next} and back`, async () => {
+  test.concurrent(`${harness}: a reload and a resume before the first prompt, a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, a switch onto ${next} and back, and a clear`, async () => {
     const id = `live-${harness}`;
     const folder = join(root, harness, "folder");
     await mkdir(folder);
@@ -451,11 +481,14 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     now = await settle(id);
     expect(now.activity).toBe("idle");
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain(WORD);
+
+    // A clear goes on in a new conversation.
+    await checkClear(id);
     await ama(["agent", "close", id]);
   }, 600_000);
 }
 
-test.concurrent("antigravity: a reload and a resume before the first prompt, a reply and its transcript, a side question, a stop, a resume, a fork, a rewind, an edit, and a switch away onto claude", async () => {
+test.concurrent("antigravity: a reload and a resume before the first prompt, a reply and its transcript, a side question, a stop, a resume, a fork and its clear, a rewind, an edit, and a switch away onto claude", async () => {
   const id = "live-agy";
   const forkId = "live-agy-f";
   const folder = join(root, "antigravity", "folder");
@@ -547,6 +580,9 @@ test.concurrent("antigravity: a reload and a resume before the first prompt, a r
   const forkedNow = await settle(forkId);
   expect(forkedNow.activity).toBe("idle");
   expect((await ama(["agent", "read", forkId])).toLowerCase()).toContain(WORD);
+  // A clear goes on in a new conversation. The fork's, since the switch
+  // below needs the agent's own.
+  await checkClear(forkId);
   await ama(["agent", "close", forkId]);
 
   // A rewind cuts SQLite in place and restarts agy acp so the next prompt

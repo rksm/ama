@@ -158,6 +158,7 @@ import {
 import {
   changeFolder,
   moveAgent,
+  newConversation,
   renameAgent,
   restartAgent,
   switchMode,
@@ -4810,6 +4811,10 @@ export function openConversation(
       restart: () =>
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),
+        ),
+      "new-conversation": () =>
+        withLiveAgent("clears", (a) =>
+          newConversation(lastingNotice, signal, machine, a),
         ),
       "change-folder": () =>
         withLiveAgent("moves", (a) =>

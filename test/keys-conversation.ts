@@ -3893,6 +3893,58 @@ test("the conversation mounts again in the same document after a subagent's and 
   }
 });
 
+test("new-conversation in M-x goes on in a new conversation, and refuses during a turn", async () => {
+  const clearer = await session.agent("clearer", workspace, { folder: "/tmp" });
+  const record = async () =>
+    JSON.parse(await session.ama(["agent", "get", clearer])) as {
+      activity: string;
+      conversation: { value: string } | null;
+    };
+  await waitFor(
+    async () => (await record()).activity === "idle",
+    "an idle agent",
+  );
+  const before = (await record()).conversation?.value;
+  await load(new URL(`agents/local/${encodeURIComponent(clearer)}`, base).href);
+  await leavePromptBox();
+  const clear = async () => {
+    await press("M-x");
+    await type("start a new conversation");
+    await press("RET");
+  };
+  await clear();
+  await waitFor(
+    async () => (await text("#echo")) === "Started a new conversation",
+    "the echo of the new conversation",
+  );
+  const after = (await record()).conversation?.value;
+  expect(after).toBeTruthy();
+  expect(after).not.toBe(before);
+  // The page shows the new conversation, as after any new session.
+  await waitFor(
+    async () =>
+      (await text("#notice")) ===
+      "A new session started. The page shows it from here on.",
+    "the notice of the new session",
+  );
+
+  // The runner refuses while a turn runs, and the notice says why.
+  await session.ama(["agent", "prompt", clearer, "work 20000"]);
+  await waitFor(
+    async () => (await record()).activity === "working",
+    "the working agent",
+  );
+  await clear();
+  await waitFor(
+    async () =>
+      (await text("#notice")) ===
+      "The new conversation failed: the agent is working",
+    "the notice of the refusal",
+  );
+  expect((await record()).conversation?.value).toBe(after);
+  await session.ama(["agent", "close", clearer]);
+});
+
 test("when the agent closes, the window goes back to the buffer before its conversation", async () => {
   const leaver = await session.agent("leaver", workspace, { folder: "/tmp" });
   await waitFor(async () => {

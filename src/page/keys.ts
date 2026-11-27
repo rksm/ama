@@ -616,6 +616,17 @@ export const RESTART = {
 } as const;
 
 /**
+ * Starts a new conversation for a runner's agent, with its harness's own
+ * command (runner-actions.ts). The overview and the conversation page bind
+ * it, without default keys.
+ */
+export const NEW_CONVERSATION = {
+  name: "new-conversation",
+  label: "Start a new conversation, as /clear does",
+  keys: [],
+} as const;
+
+/**
  * Moves a runner's agent to another folder at the end of its turn, with a
  * restart in that folder (runner-actions.ts). The overview and the
  * conversation page bind it, without default keys.
@@ -1092,6 +1103,7 @@ export const OVERVIEW = [
       RESUME,
       FORK,
       RESTART,
+      NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
       MOVE_AGENT,
@@ -1500,6 +1512,7 @@ export const CONVERSATION = [
       RESUME,
       FORK,
       RESTART,
+      NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
       MOVE_AGENT,
