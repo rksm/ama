@@ -1587,6 +1587,7 @@ In the list:
 | =K= | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel |
 | =R= | resume another conversation of a Claude, Codex, or Antigravity agent, from a list in the palette |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
+| =s-k= | start a new conversation for the agent, as ~/clear~ does, also from the prompt box (~new-conversation~, see "New conversation" in [[*Agent actions]]) |
 | =C-c C-k= | stop the agent's turn in its agent panel, which opens |
 | =w= then =i=, =s=, or =d= | copy the agent's ID, the session ID, or the working directory |
 | =o= | open the summary's link or file, or the working directory (see [[*Files]]). With several, pick one in the palette |
@@ -1610,7 +1611,6 @@ In the list:
 
 These commands of the list have no default keys, so the palette is their way in:
 - ~restart~: restart the agent's runner with the current code
-- ~new-conversation~: start a new conversation for the agent, as ~/clear~ does
 - ~change-folder~: move the agent to another folder at the end of its turn
 - ~rename-agent~
 - ~move-agent~: move the agent to another workspace
@@ -1818,13 +1818,14 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =r= | rewind the agent to the selected prompt, after the Rewind dialog |
 | =R= | resume another conversation of a Claude, Codex, or Antigravity agent, from a list in the palette. On a closed agent's page: resume the agent under its ID and open its conversation, as on the Recently closed page |
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
+| =s-k= | start a new conversation for the agent, as ~/clear~ does, also from the prompt box (~new-conversation~, see "New conversation" in [[*Agent actions]]) |
 | =l= | edit the agent's labels in the label picker (see [[*Labels]]) |
 | =C-M-u= | mark an idle agent unread and go back to the overview, also from the prompt box. The page goes first, since it marks its agent read while it shows it |
 | =k= | close the agent, after the Close dialog |
 | =K= | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel |
 | =?=, =M-x=, =s-R=, =C-u=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
 
-~restart~, ~new-conversation~, ~change-folder~, ~rename-agent~, ~move-agent~, ~permission-mode~, and ~recently-closed~ have no default keys here either. They act on the page's agent while it is open.
+~restart~, ~change-folder~, ~rename-agent~, ~move-agent~, ~permission-mode~, and ~recently-closed~ have no default keys here either. They act on the page's agent while it is open.
 
 In the Rewind, Close, and Switch dialogs, =y= confirms, and =n=, Escape, and =C-g= cancel, as on the overview. Cancel has the focus, so =RET= cancels too.
 
@@ -2141,7 +2142,7 @@ Each action that changes an agent sends one request to the agent's runner. The m
 - Switch the permission mode :: ~permission-mode~ in the palette, on the overview and on the conversation page, for a Claude or Codex agent. The palette lists the modes of the agent's harness (~GET mode~), with the current one checked, and the server sends the runner's ~set~ with the picked one. Pi has no permission modes.
 - Rename and move :: ~rename-agent~ asks in the palette for the agent's new name, and ~move-agent~ for another workspace of its machine. The server sends the runner's ~set~ with the name, or with the workspace's ID, name, and folder. ~rename-workspace~ and ~move-workspace~ on the overview rename a workspace and move it in the order, through ~ama workspace~ (=src/server/workspaces.ts=). A workspace keeps its ID, so its labels and its line stay with it.
 - Restart :: ~restart~ in the palette, and the Restart button of a row that offers it. The server stops the agent's runner, also one that hangs, and resumes the agent with the code that ~ama~ has now ([[*Closed agents, Resume, Restart, and a reboot]]). A Restart loses the agent's background tasks and MCP connections. A silence and an up-to-date summary carry over.
-- New conversation :: ~new-conversation~ in the palette sends the runner's ~clear~ (~POST clear~): the agent goes on in a new conversation, with its ID, workspace, folder, model, effort, and mode, and the conversation page shows the new conversation. Each harness does it with its own command, without a restart: Claude Code runs ~/clear~ as a turn and names the new session in it, Codex's app-server starts a thread with ~thread/start~, Pi's RPC starts a session with ~new_session~, and Antigravity's ACP opens one with ~session/new~ in the same ~agy~. Codex's ~/new~ and Pi's ~/new~ belong to their terminal UIs, so typed alone they would reach the model as text. The runner refuses while a turn runs or the queue holds a prompt, and the notice says so. The old conversation stays in the harness's data folder, so =R= resumes it for Claude Code and Codex. A typed ~/clear~ still goes to the harness as typed: Claude Code clears, and the other harnesses get the text.
+- New conversation :: =s-k= (~new-conversation~) in the list, in the prompt box, and in the palette sends the runner's ~clear~ (~POST clear~): the agent goes on in a new conversation, with its ID, workspace, folder, model, effort, and mode, and the conversation page shows the new conversation. Each harness does it with its own command, without a restart: Claude Code runs ~/clear~ as a turn and names the new session in it, Codex's app-server starts a thread with ~thread/start~, Pi's RPC starts a session with ~new_session~, and Antigravity's ACP opens one with ~session/new~ in the same ~agy~. Codex's ~/new~ and Pi's ~/new~ belong to their terminal UIs, so typed alone they would reach the model as text. The runner refuses while a turn runs or the queue holds a prompt, and the notice says so. The old conversation stays in the harness's data folder, so =R= resumes it for Claude Code and Codex. A typed ~/clear~ still goes to the harness as typed: Claude Code clears, and the other harnesses get the text.
 - Change folder :: ~change-folder~ in the palette asks for a folder on the agent's machine, as a Resume whose folder is gone does, and moves the agent there with ~ama agent cd~: a Restart in that folder, once the turn ended and the queue is empty. The agent keeps its conversation, its ID, and its workspace, and the record keeps the new folder. The harnesses' own ~/cd~ needs their terminal UI, which a runner's agent does not have: Claude Code 2.1.332 answers it with "isn't available in this environment".
 - Restart all :: the overview's ~restart-all~ in the palette restarts at once every agent on an online machine whose row offers Restart. When some of them work on a turn, the palette first asks whether to restart those too, or only the others, since a Restart cuts the turn. The echo area counts the restarted agents, and the notice names each that failed.
 - Resume a conversation :: for a Claude Code or Codex agent, sending ~/resume~ alone from the prompt box, and =R= on the overview and on the conversation page. The palette lists the conversations that the program can resume in the agent's folder, newest first, in place of sending the command. ~/resume~ with more text, and ~/resume~ to another program, goes to the agent as typed. Each entry names the conversation by its title, or else by its first prompt, with its age, and "another agent runs it" when another open agent runs it. Below come its first prompt, when the title names it, and the start of its ID, so typed words find it by either. When Robert picks one, the server checks that the program lists the session, and sends the runner's ~switch~ to it. The runner refuses a switch while a turn runs or the queue holds a prompt, and a switch onto a conversation that another open agent holds fails with that agent's name. The echo area says "Resuming …" and then "Resumed …", and the conversation page shows the resumed conversation, as for any new session.

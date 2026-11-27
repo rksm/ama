@@ -3893,7 +3893,7 @@ test("the conversation mounts again in the same document after a subagent's and 
   }
 });
 
-test("new-conversation in M-x goes on in a new conversation, and refuses during a turn", async () => {
+test("s-k goes on in a new conversation, from the list and the prompt box, and refuses during a turn", async () => {
   const clearer = await session.agent("clearer", workspace, { folder: "/tmp" });
   const record = async () =>
     JSON.parse(await session.ama(["agent", "get", clearer])) as {
@@ -3907,12 +3907,7 @@ test("new-conversation in M-x goes on in a new conversation, and refuses during 
   const before = (await record()).conversation?.value;
   await load(new URL(`agents/local/${encodeURIComponent(clearer)}`, base).href);
   await leavePromptBox();
-  const clear = async () => {
-    await press("M-x");
-    await type("start a new conversation");
-    await press("RET");
-  };
-  await clear();
+  await press("s-k");
   await waitFor(
     async () => (await text("#echo")) === "Started a new conversation",
     "the echo of the new conversation",
@@ -3934,7 +3929,10 @@ test("new-conversation in M-x goes on in a new conversation, and refuses during 
     async () => (await record()).activity === "working",
     "the working agent",
   );
-  await clear();
+  // In the prompt box too.
+  await press("RET");
+  await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+  await press("s-k");
   await waitFor(
     async () =>
       (await text("#notice")) ===

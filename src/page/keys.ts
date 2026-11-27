@@ -618,12 +618,12 @@ export const RESTART = {
 /**
  * Starts a new conversation for a runner's agent, with its harness's own
  * command (runner-actions.ts). The overview and the conversation page bind
- * it, without default keys.
+ * it in the list and in the agent panel, as stop.
  */
 export const NEW_CONVERSATION = {
   name: "new-conversation",
   label: "Start a new conversation, as /clear does",
-  keys: [],
+  keys: ["s-k"],
 } as const;
 
 /**
@@ -1239,6 +1239,7 @@ export const OVERVIEW = [
       },
       STEER,
       STOP,
+      NEW_CONVERSATION,
       SEARCH_PROMPTS,
       INSERT_CONVERSATION,
       ...SENT_PROMPTS,
@@ -1550,6 +1551,7 @@ export const CONVERSATION = [
       },
       STEER,
       STOP,
+      NEW_CONVERSATION,
       {
         name: "generate-recommended-reply",
         label: "Insert a recommended reply at the cursor",
