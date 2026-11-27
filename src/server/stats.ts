@@ -234,8 +234,10 @@ export class Stats {
   private async scan(job: Job): Promise<void> {
     const { target, conversation } = job;
     const newest = this.scans.get(keyOf(target, conversation));
+    // A closed agent is read once. A scan without a list of subagents is
+    // from before the stats counted them, and gets one.
     if (
-      newest &&
+      newest?.subagents &&
       job.closedAt !== undefined &&
       newest.closedAt === job.closedAt
     )
