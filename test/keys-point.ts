@@ -288,6 +288,12 @@ test("C-n and C-p move by lines and into the next block, n takes the cursor alon
       "[document.activeElement.value, document.activeElement.selectionStart]",
     ),
   ).toEqual(["one\ntwo", 0]);
+  // ↑ on the box's first line goes up as C-p does.
+  await press("<up>");
+  await until(`!${inBox}`);
+  expect((await point()).at).toBe("|The last answer.");
+  await press("C-n");
+  await until(inBox);
   // The draft would stay for the next checks.
   await press("C-x h Backspace");
 });
@@ -311,7 +317,7 @@ test("the cursor skips a block's head, and w < copies the region as a quote", as
   );
 });
 
-test("the arrows move the cursor, M-> and M-< take it to the last and the first block, and SPC scrolls", async () => {
+test("the arrows move the cursor, M-> and M-< take it to the end of the last block and to the first block, and SPC scrolls", async () => {
   await open();
   await press("<right>");
   expect((await point()).at).toBe("a|lpha beta gamma delta");
@@ -319,12 +325,20 @@ test("the arrows move the cursor, M-> and M-< take it to the last and the first 
   expect((await point()).at).toBe("|line one\nline two\n");
   await press("<up>");
   expect((await point()).at).toBe("|alpha beta gamma delta");
+  // M-> is the end of the blocks, and from there the end of the prompt box.
   await press("M->");
   expect(await selected()).toEqual([await keyOf("The last answer.")]);
   expect(await point()).toMatchObject({
-    at: "|The last answer.",
+    at: "The last answer.|",
     cursor: true,
   });
+  await press("M->");
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await type("end");
+  await press("ESC M-> M->");
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  expect(await js<number>("document.activeElement.selectionStart")).toBe(3);
+  await press("C-x h Backspace ESC");
   await press("M-<");
   expect(await selected()).toEqual([await keyOf("First question")]);
   expect(await point()).toMatchObject({ at: "|First question", cursor: true });
@@ -590,7 +604,7 @@ test("RET follows the link at the cursor, and goes to the prompt box elsewhere, 
   }, true)`);
   // A block that starts with a link: after a move by blocks, RET still goes
   // to the prompt box, also when the cursor comes back from there.
-  await press("ESC M->");
+  await press("ESC M-> p n");
   expect((await point()).at).toBe("|Start");
   await press("RET");
   await until(inBox);

@@ -3369,8 +3369,21 @@ document.addEventListener("keydown", (e) => {
   const move = MOVE_KEYS[keyName(e, true) ?? ""];
   if (!move || e.defaultPrevented) return;
   // At the start of a page's prompt box, ← and C-← go on into the page's
-  // text, as C-b and M-b do.
+  // text, as C-b and M-b do, and so does ↑ on the box's first line, as C-p.
   if (UP.has(move) && leaveBox(move)) return e.preventDefault();
+  const field = document.activeElement;
+  const page = active();
+  if (
+    move === "previous-line" &&
+    page &&
+    field instanceof HTMLTextAreaElement &&
+    lineStart(field.value, pointOf(field)) === 0 &&
+    pointAbove()
+  ) {
+    e.preventDefault();
+    run(page, move, false);
+    return;
+  }
   if (!(markActive() || cursorsOf())) return;
   e.preventDefault();
   atCursors(move, editing[move]);

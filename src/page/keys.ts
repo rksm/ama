@@ -373,22 +373,22 @@ const INSERT_CONVERSATION = {
 
 /**
  * Steps through the prompts of the agent's conversation in the prompt box,
- * as a shell's ↑ and ↓ do: ↑ at the box's start puts the prompt sent before in place of the
- * box's text, and ↓ at its end the one sent after, and at last the text
- * that the box held before the first ↑. Elsewhere in the box, the keys
- * move the cursor. The panel of the overview and of the conversation page
- * bind them.
+ * as a shell's history: s-↑ puts the prompt sent before in place of the
+ * box's text, and s-↓ the one sent after, and at last the text that the
+ * box held before the first s-↑. The panel of the overview and of the
+ * conversation page bind them. ↑ and ↓ move the cursor, on the conversation
+ * page also up into the conversation's text.
  */
 export const SENT_PROMPTS = [
   {
     name: "previous-sent-prompt",
-    label: "At the start of the prompt box: the prompt sent before",
-    keys: ["↑"],
+    label: "The prompt sent before, in place of the prompt box's text",
+    keys: ["s-↑"],
   },
   {
     name: "next-sent-prompt",
-    label: "At the end of the prompt box: the prompt sent after, or the draft",
-    keys: ["↓"],
+    label: "The prompt sent after, or the draft",
+    keys: ["s-↓"],
   },
 ] as const;
 
@@ -1311,7 +1311,8 @@ export const CONVERSATION = [
       },
       {
         name: "last-block",
-        label: "Last block, and follow new entries",
+        label:
+          "The end of the last block, and follow new entries. From there: the end of the prompt box",
         keys: ["M->"],
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },

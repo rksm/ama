@@ -242,7 +242,7 @@ const MARKUP = `
     <button type="button" data-command="open-link">open a file <kbd data-key="open-link"></kbd></button>
   </nav>
 </main>
-<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as its key does without the cursor in a block's text. -->
+<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as M-> does. -->
 <button type="button" id="new-below" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
 <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
 <div id="dock" class="dock" hidden>
@@ -3148,7 +3148,7 @@ export function openConversation(
     let glide = false;
     /** The marker of new entries below, which goes once the page follows the bottom again. */
     const newBelow = byId("new-below");
-    newBelow.addEventListener("click", toBottom, { signal });
+    newBelow.addEventListener("click", () => toBottom(), { signal });
     const atBottom = () =>
       view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
     view.addEventListener(
@@ -3204,11 +3204,16 @@ export function openConversation(
       if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
     });
 
-    /** Selects the last block and follows new entries again. A cursor in a block's text goes along. */
-    function toBottom(): void {
+    /**
+     * Selects the last block and follows new entries again, with the cursor
+     * at the end of the block's text. Returns whether that moved the
+     * selection or the cursor.
+     */
+    function toBottom(): boolean {
+      const block = selectedBlock();
       moveSelection("last-row");
       followBottom(false);
-      point.follow();
+      return point.toEnd() || selectedBlock() !== block;
     }
 
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
@@ -4678,7 +4683,15 @@ export function openConversation(
       "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
       "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
       "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
-      "last-block": toBottom,
+      // M->, as the end of the buffer: of the blocks, and from there of the
+      // prompt box, which stands below them.
+      "last-block": () => {
+        if (toBottom()) return;
+        agentPanel.focus();
+        const box = document.activeElement;
+        if (box instanceof HTMLTextAreaElement)
+          box.setSelectionRange(box.value.length, box.value.length);
+      },
       "page-down": () => hold(() => scrollScreen(1)),
       "page-up": () => hold(() => scrollScreen(-1)),
       recenter: () => hold(recenter),

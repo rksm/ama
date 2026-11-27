@@ -714,10 +714,10 @@ export interface AgentPanel {
   quote(text: string): void;
   /**
    * Steps through the prompts of the agent's conversation that the page
-   * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
-   * start, and -1 to the one sent after, at its end, and from the newest to
-   * the box's text before the first step. Returns PASS elsewhere, so the
-   * key moves the cursor.
+   * loaded, as a shell's history: 1 to the one sent before, and -1 to the
+   * one sent after, and from the newest to the box's text before the first
+   * step. Returns PASS outside the prompt box and without a walk to go
+   * forward in.
    */
   stepSentPrompts(step: 1 | -1): typeof PASS | undefined;
   /**
@@ -2237,7 +2237,7 @@ export function createAgentPanel(options: {
   }
 
   /**
-   * The walk of ↑ and ↓ through the prompts of the agent's conversation
+   * The walk of s-↑ and s-↓ through the prompts of the agent's conversation
    * (stepSentPrompts): its agent, the prompts, newest first, the one that
    * the box shows, or -1 for the draft, the box's text when the walk began.
    * A send, the walk's way back to the draft, and another agent end it.
@@ -2270,13 +2270,7 @@ export function createAgentPanel(options: {
       return;
     }
     walk.at = at;
-    // The cursor ends at the end, where the next ↓ goes on. The next ↑
-    // goes on from the start.
     replaceText(walk.prompts[at] ?? walk.draft);
-    if (step === 1) {
-      promptBox.setSelectionRange(0, 0);
-      promptBox.scrollTop = 0;
-    }
     if (at < 0) walk = null;
   }
 
@@ -2662,14 +2656,10 @@ export function createAgentPanel(options: {
         );
     },
     stepSentPrompts(step) {
-      const { value, selectionStart, selectionEnd } = promptBox;
-      const edge = step === 1 ? 0 : value.length;
-      const atEdge = selectionStart === edge && selectionEnd === edge;
       if (
         document.activeElement !== promptBox ||
         promptForm.hidden ||
         editing.has(agentKey()) ||
-        !atEdge ||
         (step === -1 && walk?.key !== agentKey())
       )
         return PASS;

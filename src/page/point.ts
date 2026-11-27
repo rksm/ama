@@ -62,6 +62,11 @@ export interface Point {
    */
   restore(): void;
   /**
+   * M->: puts the point at the end of the selected block's text, or with an
+   * active mark selects up to there. Returns whether that moved it.
+   */
+  toEnd(): boolean;
+  /**
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
    * its last line, and a move by more than a character goes on from there.
@@ -1075,6 +1080,17 @@ export function createPoint(options: {
       draw();
     },
     restore,
+    toEnd() {
+      const ends = blockEnds();
+      const selection = document.getSelection();
+      if (!ends || !selection) return false;
+      const [node, offset] = edgeOf(ends.last, "forward");
+      const there =
+        selection.focusNode === node && selection.focusOffset === offset;
+      goTo(selection, [node, offset]);
+      settle();
+      return !there;
+    },
     fromPanel: (command) =>
       options.hold(() => {
         options.selectLast();

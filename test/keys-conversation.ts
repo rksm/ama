@@ -4408,40 +4408,23 @@ test("M-r lists the prompts of the agent's folder, TAB those of all folders, RET
   await js(`document.execCommand("undo")`);
   expect(await prompt()).toBe("draft");
 
-  // ↑ at the box's start steps back through the conversation's prompts,
-  // not those of the folder that M-r lists, ↓ at its end forward, and past
-  // the newest the draft comes back. Elsewhere in the box, the keys only
-  // move the cursor.
-  const cursorAt = (at: "start" | "end") =>
-    js(
-      `{ const b = document.querySelector("${box}"); const at = ${at === "start" ? 0 : "b.value.length"}; b.setSelectionRange(at, at) }`,
-    );
-  await cursorAt("end");
-  await press("<down>");
+  // s-↑ steps back through the conversation's prompts, not those of the
+  // folder that M-r lists, s-↓ forward, and past the newest the draft comes
+  // back. Without a walk, s-↓ starts none.
+  await press("s-<down>");
   expect(await prompt()).toBe("draft");
-  const cursor = () =>
-    js<number>(`document.querySelector("${box}").selectionStart`);
-  // A prompt that ↑ brings has the cursor at its start, so the next ↑ goes
-  // on at once, and one that ↓ brings at its end.
-  await cursorAt("start");
-  await press("<up>");
+  await press("s-<up>");
   expect(await prompt()).toBe("Second prompt");
-  expect(await cursor()).toBe(0);
-  await press("<up>");
+  await press("s-<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  await press("<up>");
+  await press("s-<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  // Elsewhere in the box, ↓ only moves the cursor.
-  await press("<down>");
-  expect(await prompt()).toBe(`First prompt ${marker}`);
-  await cursorAt("end");
-  await press("<down>");
+  await press("s-<down>");
   expect(await prompt()).toBe("Second prompt");
-  expect(await cursor()).toBe("Second prompt".length);
-  await press("<down>");
+  await press("s-<down>");
   expect(await prompt()).toBe("draft");
-  // The walk ended, so ↓ starts none.
-  await press("<down>");
+  // The walk ended, so s-↓ starts none.
+  await press("s-<down>");
   expect(await prompt()).toBe("draft");
 });
 
