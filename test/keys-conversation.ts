@@ -1813,6 +1813,22 @@ test("C-x C-f lists the files and folders in the agent's folder, and a folder go
     const list = await names();
     return list.length > 0 && list.every((n) => n.startsWith("$HOME/"));
   }, "what $HOME holds");
+  // A path from "~/" also matches the folders deeper under the home
+  // folder, as the Start dialog does. The home folder is the real one, so
+  // the check picks a folder of its list.
+  const res = await fetch(new URL("api/folders/local", base));
+  const { folders } = (await res.json()) as { folders: string[] };
+  const deep = folders.find((f) => /^~\/[^/]+\/[^/]+\/$/.test(f)) ?? "";
+  const name = deep.split("/").at(-2) ?? "";
+  await js(
+    `document.execCommand("insertText", false, ${JSON.stringify(` ~/${name}`)})`,
+  );
+  await press("C-x C-f");
+  await waitFor(
+    async () => (await names()).includes(deep),
+    `the folder ${deep}`,
+  );
+  await press("C-g");
   // A path after a backtick completes too, and a file closes the backtick.
   await js("document.execCommand('insertText', false, ' `main')");
   await press("C-x C-f");

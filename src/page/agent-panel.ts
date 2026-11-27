@@ -959,13 +959,21 @@ export function createTextEditor(options: {
     },
     files: (folder) => {
       const agent = options.agent();
-      return (
-        agent &&
-        getJson(
-          agentUrl(agent.machine, agent.pane, "files") +
-            (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
-        )
+      if (!agent) return null;
+      const listed = getJson<string[]>(
+        agentUrl(agent.machine, agent.pane, "files") +
+          (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
       );
+      if (!folder?.startsWith("~/")) return listed;
+      // A path from the home folder also matches the folders under it, as
+      // the Start dialog's folder field does, so "~/skillsh" finds
+      // "~/projects/ai/skillshare/".
+      const deep = getJson<{ folders: string[] }>(
+        `/api/folders/${encodeURIComponent(agent.machine)}`,
+      );
+      return Promise.all([listed, deep]).then(([own, { folders }]) => [
+        ...new Set([...own, ...folders]),
+      ]);
     },
     messages: () =>
       recentMessages(options.entries(), options.completion().messages),
