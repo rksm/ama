@@ -115,3 +115,187 @@ export function quotaPools(accounts: QuotaAccount[], now: number): QuotaPool[] {
     };
   });
 }
+
+// ---------------------------------------------------------------------------
+// What an agent shows of its pool (BRIEF.org, "Quota"): the pages share it.
+
+/** A window with less than 10% left warns. */
+export const WARN_USED = 0.9;
+
+const DAY = 86_400_000;
+
+/**
+ * The pool that a model draws on: the model decides it, not the harness, so
+ * Claude Code on a GPT model draws on the Codex accounts. An Antigravity
+ * model draws on its group's windows, as "gemini 7d". Null for a model that
+ * no pool serves.
+ */
+export function modelPool(
+  model: string,
+): { provider: string; group: string | null } | null {
+  const m = model.toLowerCase();
+  if (m.startsWith("claude-")) return { provider: "claude", group: null };
+  if (/^(gpt-|o\d)/.test(m)) return { provider: "codex", group: null };
+  if (m.startsWith("gemini-"))
+    return { provider: "antigravity", group: "gemini" };
+  if (m.startsWith("grok-")) return { provider: "xai", group: null };
+  return null;
+}
+
+/** A pool's name for people, such as "Claude" for "claude". */
+export function poolName(provider: string): string {
+  const names: Record<string, string> = {
+    claude: "Claude",
+    codex: "Codex",
+    antigravity: "Antigravity",
+    xai: "xAI",
+  };
+  return (
+    names[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1)
+  );
+}
+
+/**
+ * A window's name, read: the group or limit before its span, as Antigravity's
+ * "gemini 7d" and Codex's "<limit> 7d", the span, and the model after it, as
+ * Claude's "7d_opus".
+ */
+function parseWindow(name: string): {
+  before: string | null;
+  count: number;
+  unit: string;
+  after: string | null;
+} | null {
+  const m = /^(?:(.+) )?(\d+)([mhd])(?:_(.+))?$/.exec(name);
+  if (!m) return null;
+  return {
+    before: m[1] ?? null,
+    count: Number(m[2]),
+    unit: m[3] as string,
+    after: m[4] ?? null,
+  };
+}
+
+/** A window's span in ms, such as 5 hours for "5h" and "gemini 5h", or null. */
+export function windowSpan(name: string): number | null {
+  const w = parseWindow(name);
+  if (!w) return null;
+  const unit = { m: 60_000, h: 3_600_000, d: DAY }[w.unit] ?? 0;
+  return w.count * unit;
+}
+
+/** A window's name for the quota page, such as "7 days", "7 days, opus", or "Gemini, 5 hours". */
+export function windowLabel(name: string): string {
+  const w = parseWindow(name);
+  if (!w) return name;
+  const units = { m: "minute", h: "hour", d: "day" }[w.unit] ?? w.unit;
+  const span = `${w.count} ${units}${w.count === 1 ? "" : "s"}`;
+  const before =
+    w.before && w.before.charAt(0).toUpperCase() + w.before.slice(1);
+  return [before, span, w.after].filter(Boolean).join(", ");
+}
+
+/**
+ * A window's short name for a mode line, such as "7d" or "7d opus". An
+ * Antigravity group goes, since an agent's model names it.
+ */
+export function windowShort(name: string, provider: string): string {
+  const w = parseWindow(name);
+  if (!w) return name;
+  const span = `${w.count}${w.unit}`;
+  const before = provider === "antigravity" ? null : w.before;
+  return [span, w.after, before].filter(Boolean).join(" ");
+}
+
+/**
+ * Whether a pool's window binds a model: the pool's own windows, such as
+ * Claude's "5h" and "7d", bind every model; a model's own window, as
+ * "7d_opus", binds the models that it names, and so does a limit of its
+ * own, as Codex's "<limit> 7d"; an Antigravity model binds its group's.
+ */
+export function windowBinds(
+  name: string,
+  model: string,
+  group: string | null,
+): boolean {
+  const w = parseWindow(name);
+  if (!w) return false;
+  const m = model.toLowerCase();
+  if (group) return w.before === group && !w.after;
+  if (w.before) return m.includes(w.before.toLowerCase());
+  if (w.after) return m.includes(w.after.toLowerCase());
+  return true;
+}
+
+/** What an agent on a model shows of its pool. */
+export interface ModelQuota {
+  provider: string;
+  /** The windows of the pool that bind the model. */
+  windows: PoolWindow[];
+  /** The weekly window that shows by default: the fullest of the model's 7-day windows. */
+  week: PoolWindow | null;
+  /** The windows with less than 10% left, the fullest first. */
+  near: PoolWindow[];
+  /** Every account of the pool rests in a cooldown now. */
+  out: boolean;
+  /** When the first resting account comes back, while out, or null. */
+  backAt: number | null;
+  /** The accounts of the pool that are not disabled. */
+  accounts: number;
+  /** Of these, the ones that no cooldown rests now. */
+  usable: number;
+}
+
+/** What an agent on `model` shows of its pool at `now`, or null when no pool serves the model. */
+export function modelQuota(
+  quota: QuotaJson,
+  model: string,
+  now: number,
+): ModelQuota | null {
+  const which = modelPool(model);
+  const pool = which && quota.pools.find((p) => p.provider === which.provider);
+  if (!which || !pool) return null;
+  const windows = pool.windows.filter((w) =>
+    windowBinds(w.name, model, which.group),
+  );
+  const week = windows
+    .filter((w) => windowSpan(w.name) === 7 * DAY)
+    .reduce<PoolWindow | null>(
+      (top, w) => (top && top.used >= w.used ? top : w),
+      null,
+    );
+  // A cooldown ends by itself, so the accounts count at `now`, not at the fetch.
+  const accounts = quota.accounts.filter(
+    (a) => a.provider === which.provider && !a.disabled,
+  );
+  const resting = accounts
+    .map((a) => a.coolingUntil ?? 0)
+    .filter((until) => until > now);
+  const out = accounts.length > 0 && resting.length === accounts.length;
+  return {
+    provider: which.provider,
+    windows,
+    week,
+    near: windows
+      .filter((w) => w.used >= WARN_USED)
+      .sort((a, b) => b.used - a.used),
+    out,
+    backAt: out ? Math.min(...resting) : null,
+    accounts: accounts.length,
+    usable: accounts.length - resting.length,
+  };
+}
+
+/**
+ * The window that an agent's segment shows: the one that Robert picked, by
+ * its short name, when the model has it, or else the week.
+ */
+export function shownWindow(
+  quota: ModelQuota,
+  picked: string | null,
+): PoolWindow | null {
+  const own =
+    picked &&
+    quota.windows.find((w) => windowShort(w.name, quota.provider) === picked);
+  return own || quota.week || quota.windows[0] || null;
+}
