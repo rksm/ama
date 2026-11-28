@@ -517,6 +517,11 @@
   .lines .past {
     stroke-width: 2;
   }
+  /* The seed's estimates from the transcripts, before the measured mean. */
+  .lines .estimated,
+  .pace-key.estimated line {
+    opacity: 0.4;
+  }
   .lines .pace-window,
   .pace-key.pace-window line {
     stroke-dasharray: 5 3;

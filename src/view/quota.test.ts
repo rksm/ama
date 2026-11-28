@@ -202,6 +202,7 @@ describe("the forecast", () => {
           recent: null,
           usual: null,
           past: [],
+          estimatedUntil: null,
           ...history,
         },
       ],

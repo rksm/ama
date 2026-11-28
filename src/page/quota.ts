@@ -706,11 +706,18 @@ export function openQuota(
               ([t, used], i) => `${i ? "L" : "M"}${x(t).toFixed(2)},${y(used)}`,
             )
             .join("");
-        const past = (
-          json.history.find((h) => h.provider === provider && h.name === name)
-            ?.past ?? []
-        ).filter(([t]) => t < now);
-        let lines = `<path class="past" d="${path([...past, [now, f.used]])}"/>`;
+        const history = json.history.find(
+          (h) => h.provider === provider && h.name === name,
+        );
+        // The seed's estimates from the transcripts draw lighter, up to the
+        // first measured sample.
+        const until = history?.estimatedUntil ?? 0;
+        const past = (history?.past ?? []).filter(([t]) => t < now);
+        const estimated = past.filter(([t]) => t < until);
+        const measured = past.filter(([t]) => t >= until);
+        let lines = `<path class="past" d="${path([...estimated.slice(-1), ...measured, [now, f.used]])}"/>`;
+        if (estimated.length)
+          lines += `<path class="past estimated" d="${path(estimated)}"/>`;
         for (const p of f.paces) {
           if (p.series.length)
             lines += `<path class="pace-${p.pace}" d="${path(p.series)}"/>`;
@@ -726,7 +733,10 @@ export function openQuota(
         const group = name.includes(" ")
           ? `<span class="group">${esc(name.charAt(0).toUpperCase() + name.slice(1, name.indexOf(" ")))} models</span>`
           : "";
-        return `<div class="axis-row chart" style="--c: var(--c-${esc(provider)}, var(--mark))"><div class="who"><span class="who-name">Pool forecast</span>${group}${keys}</div><div class="track" style="--cols:${s.cols}"><svg class="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line class="full" x1="0" x2="100" y1="0" y2="0"/>${lines}</svg><span class="y top">100%</span><span class="y bottom">0</span>${nowLine}</div></div>`;
+        const estimate = estimated.length
+          ? `<span class="pace-key estimated"><svg viewBox="0 0 30 8" aria-hidden="true"><line x1="0" x2="30" y1="4" y2="4"/></svg>Estimated</span>`
+          : "";
+        return `<div class="axis-row chart" style="--c: var(--c-${esc(provider)}, var(--mark))"><div class="who"><span class="who-name">Pool forecast</span>${group}${keys}${estimate}</div><div class="track" style="--cols:${s.cols}"><svg class="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line class="full" x1="0" x2="100" y1="0" y2="0"/>${lines}</svg><span class="y top">100%</span><span class="y bottom">0</span>${nowLine}</div></div>`;
       }
     }
 

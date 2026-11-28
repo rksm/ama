@@ -140,6 +140,7 @@ export class Quota {
         (quota) => {
           this.last = quota;
           this.publish(quota, null);
+          this.seed(quota);
           return quota;
         },
         (err) => {
@@ -151,6 +152,20 @@ export class Quota {
         this.running = null;
       });
     return this.running;
+  }
+
+  /** Runs the history's seed, if it wants to, and sends the answer again with what the history then says. */
+  private seed(quota: QuotaJson): void {
+    this.history?.seed(quota).then(
+      (ran) => {
+        const history = this.history;
+        if (!ran || !history || !this.last) return;
+        this.last = { ...this.last, history: history.summaries(this.last) };
+        this.publish(this.last, null);
+      },
+      (err) =>
+        console.error(`ama: the quota's seed failed: ${errorMessage(err)}`),
+    );
   }
 
   private async fetch(): Promise<QuotaJson> {

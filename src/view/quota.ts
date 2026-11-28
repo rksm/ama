@@ -92,6 +92,8 @@ export interface WindowHistory {
   usual: number[] | null;
   /** The pool's mean at past times, as the forecast counts it: [ms, share used], oldest first. */
   past: [number, number][];
+  /** The time before which the samples are the seed's estimates from the transcripts, or null. */
+  estimatedUntil: number | null;
 }
 
 /**

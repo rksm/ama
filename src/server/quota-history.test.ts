@@ -9,6 +9,7 @@ import {
   type SavedHistory,
   summary,
 } from "./quota-history.ts";
+import type { Spend } from "./quota-seed.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -36,7 +37,7 @@ function answer(at: number, windows: [used: number, resetAt: number][]) {
   return { fetchedAt: at, accounts, pools: quotaPools(accounts, at) };
 }
 
-const empty = (): SavedHistory => ({ last: {}, samples: {} });
+const empty = (): SavedHistory => ({ last: {}, samples: {}, estimated: {} });
 
 describe("the quota's history", () => {
   test("adds the pool's mean and the use since the last answer, all of an account's use after its reset", () => {
@@ -75,6 +76,7 @@ describe("the quota's history", () => {
   test("keeps 5 weeks, and one sample an hour before the last 2 days, with the use of the samples it merges", () => {
     const history = new QuotaHistory({
       last: {},
+      estimated: {},
       samples: {
         "claude 7d": [
           [start - 40 * DAY, 0.1, 0.01],
@@ -142,6 +144,73 @@ describe("the quota's history", () => {
     ).toHaveLength(9);
   });
 
+  test("puts the seed's estimates before a short history, once a run", async () => {
+    const now = start + 10 * DAY;
+    // Two accounts whose weeks began 48 hours ago, used 0.48 in all.
+    const spends: Spend[] = [];
+    for (let at = start + HOUR / 2; at < now; at += HOUR)
+      spends.push({
+        provider: "claude",
+        group: null,
+        model: "claude-opus-5-5",
+        at,
+        weight: 100,
+      });
+    let reads = 0;
+    const history = new QuotaHistory(
+      { last: {}, estimated: {}, samples: {} },
+      () => {},
+      async () => {
+        reads++;
+        return spends;
+      },
+    );
+    const week = now + 120 * HOUR;
+    history.add(
+      answer(now - 2 * HOUR, [
+        [0.2, week],
+        [0.27, week],
+      ]),
+    );
+    const quota = answer(now, [
+      [0.2, week],
+      [0.28, week],
+    ]);
+    history.add(quota);
+    expect(await history.seed(quota)).toBe(true);
+    const samples = history.saved().samples["claude 7d"] ?? [];
+    expect(samples[0]?.[0]).toBe(start + HOUR);
+    expect(samples.at(-2)).toEqual([now - 2 * HOUR, 0.235, null]);
+    expect(history.saved().estimated).toEqual({ "claude 7d": now - 2 * HOUR });
+    const [summary] = history.summaries(quota);
+    expect(summary?.estimatedUntil).toBe(now - 2 * HOUR);
+    // The estimates hold 10 days, so a usual week shows: an hour's 100 is
+    // 0.01 of an account.
+    expect(summary?.usual?.[hourOfWeek(now - 5 * HOUR)]).toBeCloseTo(0.01, 4);
+    expect(await history.seed(quota)).toBe(false);
+    expect(reads).toBe(1);
+  });
+
+  test("seeds no window whose history holds a week", async () => {
+    const history = new QuotaHistory(
+      {
+        last: {},
+        estimated: {},
+        samples: { "claude 7d": [[start - 8 * DAY, 0.1, null]] },
+      },
+      () => {},
+      async () => [],
+    );
+    expect(
+      await history.seed(
+        answer(start, [
+          [0.2, start + DAY],
+          [0.2, start + DAY],
+        ]),
+      ),
+    ).toBe(false);
+  });
+
   test("loads without the entries of the wrong shape", async () => {
     const dir = await mkdtemp(join(tmpdir(), "quota-history-"));
     try {
@@ -161,6 +230,7 @@ describe("the quota's history", () => {
       expect(await loadQuotaHistory(file)).toEqual({
         last: { "a 7d": [0.5, start] },
         samples: { "claude 7d": [[start, 0.5, null]] },
+        estimated: {},
       });
       expect(await loadQuotaHistory(join(dir, "none.json"))).toEqual(empty());
     } finally {

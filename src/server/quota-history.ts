@@ -4,7 +4,9 @@
 // last numbers. It keeps 5 weeks of samples in quota-history.json in the
 // state folder, every sample of the last 2 days and one an hour before
 // them, and derives from them what each answer carries: the pace of the
-// last 24 hours, the pace of a usual week, and the mean so far.
+// last 24 hours, the pace of a usual week, and the mean so far. While a
+// window's history is shorter than a week, the seed (quota-seed.ts) puts
+// estimates from the transcripts before its first sample, once a run.
 
 import {
   forecastAccounts,
@@ -13,23 +15,26 @@ import {
   type WindowHistory,
   windowSpan,
 } from "../view/quota.ts";
+import { estimate, SEED_MS, type Spend } from "./quota-seed.ts";
 import { loadJson } from "./saved.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** How long the history keeps its samples. */
-const KEEP_MS = 35 * DAY;
+/** How long the history keeps its samples, which is as far as the seed reaches. */
+const KEEP_MS = SEED_MS;
 /** Samples older than this merge into one an hour. */
 const FINE_MS = 2 * DAY;
 
 /** A sample of a pool's window: when, the pool's mean then, and the use since the sample before, in accounts, or null when no account had numbers before. */
-type Sample = [at: number, used: number, gain: number | null];
+export type Sample = [at: number, used: number, gain: number | null];
 
 export interface SavedHistory {
   /** Each account's last numbers of each window, by "<account id> <window>": its use, up to 1, and its reset. */
   last: Record<string, [used: number, resetAt: number]>;
   /** Each pool window's samples, by "<provider> <window>", oldest first. */
   samples: Record<string, Sample[]>;
+  /** For each pool window that the seed reached: the time before which its samples are estimates, or 0 when it made none. */
+  estimated: Record<string, number>;
 }
 
 export function quotaHistoryFile(stateDir: string): string {
@@ -43,7 +48,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 /** The saved history, without the entries of the wrong shape that a hand edit can leave. */
 export function loadQuotaHistory(file: string): Promise<SavedHistory> {
-  return loadJson(file, { last: {}, samples: {} }, (data) => {
+  return loadJson(file, { last: {}, samples: {}, estimated: {} }, (data) => {
     if (!isObject(data) || !isObject(data.last) || !isObject(data.samples))
       throw new Error("not a quota history");
     const last = Object.entries(data.last).filter(
@@ -66,9 +71,14 @@ export function loadQuotaHistory(file: string): Promise<SavedHistory> {
         ),
       ],
     );
+    // A history from before the seed has none.
+    const estimated = Object.entries(
+      isObject(data.estimated) ? data.estimated : {},
+    ).filter((e): e is [string, number] => isNumber(e[1]));
     return {
       last: Object.fromEntries(last),
       samples: Object.fromEntries(samples),
+      estimated: Object.fromEntries(estimated),
     };
   });
 }
@@ -76,9 +86,14 @@ export function loadQuotaHistory(file: string): Promise<SavedHistory> {
 const round = (n: number) => Math.round(n * 10_000) / 10_000;
 
 export class QuotaHistory {
+  /** The seed runs once a run of the server. */
+  private seeded = false;
+
   constructor(
     private data: SavedHistory,
     private readonly save: () => void = () => {},
+    /** The spends of the last weeks, for the seed; without it, no seed runs. */
+    private readonly spends?: () => Promise<Spend[]>,
   ) {}
 
   saved(): SavedHistory {
@@ -121,18 +136,60 @@ export class QuotaHistory {
     for (const [key, samples] of Object.entries(this.data.samples)) {
       const kept = thin(samples, now);
       if (kept.length) this.data.samples[key] = kept;
-      else delete this.data.samples[key];
+      else {
+        delete this.data.samples[key];
+        delete this.data.estimated[key];
+      }
     }
     this.save();
+    return this.summaries(quota);
+  }
+
+  /**
+   * Puts the seed's estimates before the first sample of each window of the
+   * answer whose history is shorter than a week and that no seed reached,
+   * once a run. Resolves to whether it ran.
+   */
+  async seed(quota: Omit<QuotaJson, "history">): Promise<boolean> {
+    const now = quota.fetchedAt;
+    const keys = quota.pools.flatMap((pool) =>
+      pool.windows.map((w) => `${pool.provider} ${w.name}`),
+    );
+    const short = keys.filter(
+      (key) =>
+        !(key in this.data.estimated) &&
+        now - (this.data.samples[key]?.[0]?.[0] ?? now) < 7 * DAY,
+    );
+    if (this.seeded || !this.spends || !short.length) return false;
+    this.seeded = true;
+    const spends = await this.spends();
+    // The samples may have grown while the spends were read.
+    const ends = Object.fromEntries(
+      short.map((key) => [key, this.data.samples[key]?.[0]?.[0] ?? now]),
+    );
+    const estimates = estimate(quota, spends, now, ends);
+    for (const key of short) {
+      const made = estimates[key] ?? [];
+      this.data.samples[key] = [...made, ...(this.data.samples[key] ?? [])];
+      this.data.estimated[key] = made.length ? (ends[key] ?? now) : 0;
+    }
+    this.save();
+    return true;
+  }
+
+  /** What the history says of each window of the answer's pools, at its fetch. */
+  summaries(quota: Omit<QuotaJson, "history">): WindowHistory[] {
     return quota.pools.flatMap((pool) =>
-      pool.windows.map((w) =>
-        summary(
+      pool.windows.map((w) => {
+        const key = `${pool.provider} ${w.name}`;
+        return summary(
           pool.provider,
           w.name,
-          this.data.samples[`${pool.provider} ${w.name}`] ?? [],
-          now,
-        ),
-      ),
+          this.data.samples[key] ?? [],
+          quota.fetchedAt,
+          this.data.estimated[key] || null,
+        );
+      }),
     );
   }
 }
@@ -168,6 +225,7 @@ export function summary(
   name: string,
   samples: Sample[],
   now: number,
+  estimatedUntil: number | null = null,
 ): WindowHistory {
   const weekly = (windowSpan(name) ?? 0) > DAY;
   const spans: { from: number; to: number; gain: number }[] = [];
@@ -221,5 +279,5 @@ export function summary(
       continue;
     past.push([at, used]);
   }
-  return { provider, name, recent, usual, past };
+  return { provider, name, recent, usual, past, estimatedUntil };
 }

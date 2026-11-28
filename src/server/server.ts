@@ -79,6 +79,7 @@ import {
   QuotaHistory,
   quotaHistoryFile,
 } from "./quota-history.ts";
+import { type ReadCalls, readSpends } from "./quota-seed.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -168,6 +169,8 @@ export interface DashboardOptions {
   fetchPrices?: () => Promise<unknown>;
   /** Asks CLIProxyAPI for the quota (quota.ts). Tests pass a stand-in, so no check reaches the proxy. */
   askQuota?: AskProxy;
+  /** Reads a machine's model calls for the seed of the quota's history (quota-seed.ts). Tests pass a stand-in, so no check reads Robert's transcripts. */
+  readCalls?: ReadCalls;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -282,6 +285,7 @@ export async function startDashboard(options: DashboardOptions) {
   const quotaHistory = new QuotaHistory(
     await loadQuotaHistory(quotaHistoryPath),
     quotaHistorySaver.save,
+    () => readSpends(stats, targets, options.readCalls),
   );
   const quota = new Quota(
     () => store.getConfig().quota,
