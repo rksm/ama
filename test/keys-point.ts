@@ -788,3 +788,50 @@ test("C-p goes up from a prompt whose view folds above its text", async () => {
   expect(await selected()).toEqual([await keyOf("Before the view.")]);
   expect((await point()).cursor).toBe(true);
 });
+
+// After the checks above, for the long reply that they added.
+test("the page follows the bottom again once a move goes into the prompt box, or the box takes the keys at the bottom", async () => {
+  const file = join(CLAUDE_DIR, "projects", "-tmp", `${conversation}.jsonl`);
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  const gap = () =>
+    js<number>(
+      `${SCROLLER}.scrollHeight - ${SCROLLER}.scrollTop - ${SCROLLER}.clientHeight`,
+    );
+  const long = (name: string) =>
+    Array.from({ length: 40 }, (_, i) => `${name} ${i}`).join("\n\n");
+  /** A new long reply comes, and the view is at the bottom after it. */
+  const follows = async (name: string) => {
+    appendFileSync(file, prompt(`Ask ${name}`) + reply(long(name)));
+    await until(`!!${blockWith(`${name} 39`)}`);
+    await until(
+      `${SCROLLER}.scrollHeight - ${SCROLLER}.scrollTop - ${SCROLLER}.clientHeight < 40`,
+    );
+  };
+  await load(page);
+  await until(`!!${blockWith("After the view.")}`);
+  await until(inBox);
+  await follows("one");
+  // A move by blocks goes up and stops the following. C-c C-n then goes
+  // down again, and after the last block into the box.
+  await press("ESC p C-c C-n");
+  expect(await gap()).toBeGreaterThan(200);
+  await press("C-c C-n");
+  await until(inBox);
+  expect(await gap()).toBeLessThan(40);
+  await follows("two");
+  // M-n after the last prompt goes into the box too.
+  await press("M-p");
+  await until(`!${inBox}`);
+  expect(await gap()).toBeGreaterThan(200);
+  await press("M-n");
+  await until(inBox);
+  expect(await gap()).toBeLessThan(40);
+  await follows("three");
+  // C-v pages to the bottom, which starts no following by itself. RET there does.
+  await press("ESC M-<");
+  for (let i = 0; i < 60 && (await gap()) >= 40; i++) await press("C-v");
+  expect(await gap()).toBeLessThan(40);
+  await press("RET");
+  await until(inBox);
+  await follows("four");
+});

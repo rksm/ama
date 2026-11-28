@@ -3163,6 +3163,16 @@ export function openConversation(
       },
       { passive: true },
     );
+    // A key's scroll to the bottom leaves `pinned` alone. Once the keys go
+    // into the panel there, Robert reads on no more, and the page follows
+    // the bottom again.
+    byId("dock").addEventListener(
+      "focusin",
+      () => {
+        if (atBottom()) pinned = true;
+      },
+      { signal },
+    );
     // Robert scrolls up with the wheel, a finger, or the scrollbar. The panel
     // scrolls on its own, so a gesture there stops nothing.
     // lessismore: a key that the page leaves to the browser, such as S-SPC,
@@ -3257,6 +3267,8 @@ export function openConversation(
             field.setSelectionRange(0, 0);
         }
       });
+      // In the box, the cursor is at the conversation's end.
+      if (focusedBox()) followBottom(false);
     }
 
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
@@ -4056,6 +4068,7 @@ export function openConversation(
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
       selectEdge: (edge) => moveSelection(`${edge}-row`),
+      below: () => followBottom(false),
       area: readingArea,
       hold,
       copy: (text) => void copyLong(text, "text"),
@@ -4728,7 +4741,9 @@ export function openConversation(
         if (focusedBox()) return;
         const block = selectedBlock();
         hold(() => moveSelection("next-prompt"));
-        if (selectedBlock() === block) agentPanel.focus();
+        if (selectedBlock() !== block) return;
+        agentPanel.focus();
+        if (focusedBox()) followBottom(false);
       },
       "previous-prompt": () =>
         hold(() => {

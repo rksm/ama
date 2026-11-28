@@ -89,6 +89,8 @@ export function createPoint(options: {
   moveBlock: (direction: Direction) => void;
   /** Selects the first block, or the last one. */
   selectEdge: (edge: "first" | "last") => void;
+  /** A move went on below the last text (EDGE), into the prompt box: the view goes to the bottom and follows it again. */
+  below: () => void;
   /** The part of the window that shows the blocks, as getBoundingClientRect measures. */
   area: () => { top: number; bottom: number };
   /** Runs a key's move, after which the view stops following its bottom. */
@@ -1048,6 +1050,7 @@ export function createPoint(options: {
           options.hold(() => {
             result = run(arg);
           });
+          if (result === EDGE) options.below();
           return result;
         },
       ]),
