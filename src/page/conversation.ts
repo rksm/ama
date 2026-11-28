@@ -3216,6 +3216,15 @@ export function openConversation(
       return point.toEdge("forward") || selectedBlock() !== block;
     }
 
+    /** The prompt box while it has the focus. */
+    function focusedBox(): HTMLTextAreaElement | null {
+      const focus = document.activeElement;
+      return focus instanceof HTMLTextAreaElement &&
+        byId("dock").contains(focus)
+        ? focus
+        : null;
+    }
+
     /**
      * C-c C-p and C-c C-n: to the start of the block before or after, as p
      * and n, but C-c C-p first goes to the start of the block that holds the
@@ -3224,11 +3233,7 @@ export function openConversation(
      * text's start, and from there to the last block.
      */
     function blockMove(direction: "forward" | "backward"): void {
-      const focus = document.activeElement;
-      const box =
-        focus instanceof HTMLTextAreaElement && byId("dock").contains(focus)
-          ? focus
-          : null;
+      const box = focusedBox();
       const back = direction === "backward";
       if (box && !back) return;
       if (box && (box.selectionStart > 0 || box.selectionEnd > 0)) {
@@ -4717,8 +4722,22 @@ export function openConversation(
       "previous-block": () => hold(() => moveSelection("previous-row")),
       "backward-block": () => blockMove("backward"),
       "forward-block": () => blockMove("forward"),
-      "next-prompt": () => hold(() => moveSelection("next-prompt")),
-      "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
+      // The prompt box holds the prompt after the last one: M-n goes on into
+      // it, and M-p in the box goes to the last prompt.
+      "next-prompt": () => {
+        if (focusedBox()) return;
+        const block = selectedBlock();
+        hold(() => moveSelection("next-prompt"));
+        if (selectedBlock() === block) agentPanel.focus();
+      },
+      "previous-prompt": () =>
+        hold(() => {
+          const box = focusedBox();
+          box?.blur();
+          if (box) moveSelection("last-row");
+          if (!box || selectedBlock()?.dataset.prompt === undefined)
+            moveSelection("previous-prompt");
+        }),
       "first-block": () => hold(() => moveSelection("first-row")),
       "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
       "avy-goto-char-2-above": () => startAvy("above", avyTexts()),

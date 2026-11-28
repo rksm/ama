@@ -1316,6 +1316,24 @@ const BLOCK_MOVES = [
   },
 ] as const;
 
+/**
+ * The moves from prompt to prompt, which also work in the prompt box: it
+ * holds the prompt after the last one. The conversation page binds them in
+ * the list and in the panel.
+ */
+const PROMPT_MOVES = [
+  {
+    name: "next-prompt",
+    label: "Next prompt, or after the last one the prompt box",
+    keys: ["M-n"],
+  },
+  {
+    name: "previous-prompt",
+    label: "Previous prompt. In the prompt box: the last prompt",
+    keys: ["M-p"],
+  },
+] as const;
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   {
@@ -1325,8 +1343,7 @@ export const CONVERSATION = [
       { name: "next-block", label: "Next block", keys: ["n"] },
       { name: "previous-block", label: "Previous block", keys: ["p"] },
       ...BLOCK_MOVES,
-      { name: "next-prompt", label: "Next prompt", keys: ["M-n"] },
-      { name: "previous-prompt", label: "Previous prompt", keys: ["M-p"] },
+      ...PROMPT_MOVES,
       {
         name: "first-block",
         label: "First loaded block",
@@ -1594,6 +1611,7 @@ export const CONVERSATION = [
       },
       FORK,
       ...BLOCK_MOVES,
+      ...PROMPT_MOVES,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",

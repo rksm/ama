@@ -660,6 +660,22 @@ test("C-c C-p goes to the start of the block and then of the block before, C-c C
   await press("RET C-x h Backspace");
 });
 
+test("M-p in the prompt box goes to the last prompt, and M-n after the last prompt into the box", async () => {
+  await open();
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  await press("RET");
+  await until(inBox);
+  await press("M-p");
+  await until(`!${inBox}`);
+  expect(await selected()).toEqual([await keyOf("Second question")]);
+  expect((await point()).at).toBe("|Second question. Is it clear? Yes.");
+  await press("M-p");
+  expect(await selected()).toEqual([await keyOf("First question")]);
+  await press("M-n M-n");
+  await until(inBox);
+  expect(await selected()).toEqual([await keyOf("Second question")]);
+});
+
 // It runs last, since its reply changes which blocks the others select.
 test("RET follows the link at the cursor, and goes to the prompt box elsewhere, also on a link where the cursor only rests", async () => {
   appendFileSync(
