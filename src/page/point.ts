@@ -824,6 +824,14 @@ export function createPoint(options: {
         const { top, bottom } = options.area();
         return box && box.top >= top && box.bottom <= bottom ? box : null;
       },
+      rangeOf: ([start, end]) => {
+        const [from, to] = [placeOf(start), placeOf(end, true)];
+        if (!from || !to) return null;
+        const range = document.createRange();
+        range.setStart(...from);
+        range.setEnd(...to);
+        return range;
+      },
       point: () => {
         const { focusNode, focusOffset } = inText() ?? {};
         const found = nodes.find(({ node }) => node === focusNode);

@@ -1880,6 +1880,8 @@ export interface CursorText {
   visible(): Region[];
   /** Where the character at a place shows, as getBoundingClientRect measures, or null where it does not show. */
   boxAt(index: number): DOMRect | null;
+  /** The range of the page's text where a part shows, for the search's highlights, or null where the page shows no such text. */
+  rangeOf(part: Region): Range | null;
   /** The cursor. */
   point(): number;
   /** Shows a match as the selection, with the cursor at its end, or with `backward` at its start. */
@@ -2011,6 +2013,10 @@ function joinTexts(texts: CursorText[]): CursorText {
       const { text, local } = at(index);
       return text.boxAt(local);
     },
+    rangeOf: ([from, to]) => {
+      const { text, start } = at(from);
+      return text.rangeOf([from - start, to - start]);
+    },
     point: () => {
       const part = own();
       return part ? part.start + part.text.point() : 0;
@@ -2082,6 +2088,11 @@ function startIsearch(text: CursorText, backward: boolean): void {
     },
     before: [],
   };
+  pageChanges.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
   showSearch(isearch);
 }
 
@@ -2095,15 +2106,19 @@ function endSearch(): void {
   const { text, step } = isearch;
   if (step.text) lastSearch = step.text;
   isearch = undefined;
+  pageChanges.disconnect();
+  CSS.highlights.delete("isearch");
   echo("");
   text.collapse();
 }
 
 /** Selects the step's match, or puts the cursor back where the search started, and says the step in the echo area. */
-function showSearch({ text: searched, start, step }: Isearch): void {
+function showSearch(state: Isearch): void {
+  const { text: searched, start, step } = state;
   const { text, backward, match, failing, wrapped } = step;
   if (match) searched.select(match, backward);
   else searched.moveTo(start);
+  highlightMatches(state);
   const words = [
     failing ? "Failing" : "",
     wrapped ? (failing ? "wrapped" : "Wrapped") : "",
@@ -2111,6 +2126,42 @@ function showSearch({ text: searched, start, step }: Isearch): void {
   ];
   echo(`${words.filter(Boolean).join(" ")} ${text}`, true);
 }
+
+/**
+ * Highlights the other matches of `text` that show on screen, as Emacs's
+ * lazy highlight: the selection shows the match itself. A match that a part
+ * of the screen's text cuts gets no highlight.
+ */
+function highlightMatches({ text: searched, step }: Isearch): void {
+  const { text, match } = step;
+  const ranges: Range[] = [];
+  const pattern = searchPattern(text, "g");
+  for (const [start, end] of text ? searched.visible() : []) {
+    for (const found of searched.value.slice(start, end).matchAll(pattern)) {
+      const from = start + found.index;
+      if (from === match?.[0]) continue;
+      const range = searched.rangeOf([from, from + found[0].length]);
+      if (range) ranges.push(range);
+    }
+  }
+  CSS.highlights.set("isearch", new Highlight(...ranges));
+}
+
+// The highlights follow the text that a scroll brings on screen, and a
+// change of the page, as when OverType builds its copy of the prompt box
+// again, which ends the ranges in the old copy.
+const highlightAgain = () => {
+  if (isearch) highlightMatches(isearch);
+};
+addEventListener("scroll", highlightAgain, { capture: true, passive: true });
+const pageChanges = new MutationObserver(highlightAgain);
+
+/** The pattern of a search string. A string in lower case matches any case. */
+const searchPattern = (text: string, flag: "g" | "y") =>
+  new RegExp(
+    RegExp.escape(text),
+    (text === text.toLowerCase() ? "iu" : "u") + flag,
+  );
 
 /**
  * The match of `text` in `value` that starts nearest to `from`: at or after
@@ -2122,8 +2173,7 @@ function findText(
   from: number,
   backward: boolean,
 ): Region | undefined {
-  const flags = text === text.toLowerCase() ? "iuy" : "uy";
-  const pattern = new RegExp(RegExp.escape(text), flags);
+  const pattern = searchPattern(text, "y");
   for (let i = from; i >= 0 && i <= value.length; i += backward ? -1 : 1) {
     pattern.lastIndex = i;
     const found = pattern.exec(value);

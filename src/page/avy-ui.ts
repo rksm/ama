@@ -348,18 +348,20 @@ addEventListener("scroll", follow, { capture: true, passive: true });
 addEventListener("resize", follow);
 
 /**
- * Where the characters of a text field show, for avy's marks. A script can
- * measure no character inside a text field, so only a field of OverType
- * counts, as the prompt box: OverType shows the text in a copy behind the
- * transparent field (copyLines in copilot.ts). A plain field has no marks.
+ * Where the characters of a text field show, for avy's marks and the
+ * search's highlights. A script can measure no character inside a text
+ * field, so only a field of OverType counts, as the prompt box: OverType
+ * shows the text in a copy behind the transparent field (copyLines in
+ * copilot.ts). A plain field has no marks.
  */
 export function measureField(
   field: HTMLInputElement | HTMLTextAreaElement,
-): Pick<CursorText, "visible" | "boxAt"> {
+): Pick<CursorText, "visible" | "boxAt" | "rangeOf"> {
   const preview = field
     .closest(".overtype-wrapper")
     ?.querySelector<HTMLElement>(".overtype-preview");
-  if (!preview) return { visible: () => [], boxAt: () => null };
+  if (!preview)
+    return { visible: () => [], boxAt: () => null, rangeOf: () => null };
   /** Each line of the field's text: its part of the text, its element in the copy, and where it starts in that element's text. */
   let lines: { part: Region; element: Element; start: number }[] | undefined;
   const read = () => {
@@ -383,6 +385,35 @@ export function measureField(
       box.bottom <= frame.bottom + 1
     );
   };
+  /** The copy's range of a part of one line. */
+  const rangeOf = ([from, to]: Region): Range | null => {
+    const line = read().findLast(({ part }) => part[0] <= from);
+    if (!line) return null;
+    let start = line.start + from - line.part[0];
+    let end = start + to - from;
+    const range = document.createRange();
+    let started = false;
+    const walker = document.createTreeWalker(
+      line.element,
+      NodeFilter.SHOW_TEXT,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      // Copilot's suggestion and a snippet's fields are no text of the field.
+      if (node.parentElement?.closest(".copilot, .snippet-layer")) continue;
+      const { length } = node as Text;
+      if (!started && start < length) {
+        range.setStart(node, start);
+        started = true;
+      }
+      if (started && end <= length) {
+        range.setEnd(node, end);
+        return range;
+      }
+      start -= length;
+      end -= length;
+    }
+    return null;
+  };
   return {
     visible: () => {
       const frame = field.getBoundingClientRect();
@@ -394,27 +425,9 @@ export function measureField(
         .map(({ part }) => part);
     },
     boxAt: (index) => {
-      const line = read().findLast(({ part }) => part[0] <= index);
-      if (!line) return null;
-      let offset = line.start + index - line.part[0];
-      const walker = document.createTreeWalker(
-        line.element,
-        NodeFilter.SHOW_TEXT,
-      );
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        // Copilot's suggestion and a snippet's fields are no text of the field.
-        if (node.parentElement?.closest(".copilot, .snippet-layer")) continue;
-        const { length } = node as Text;
-        if (offset < length) {
-          const range = document.createRange();
-          range.setStart(node, offset);
-          range.setEnd(node, offset + 1);
-          const [box] = range.getClientRects();
-          return box && inField(box) ? box : null;
-        }
-        offset -= length;
-      }
-      return null;
+      const [box] = rangeOf([index, index + 1])?.getClientRects() ?? [];
+      return box && inField(box) ? box : null;
     },
+    rangeOf,
   };
 }

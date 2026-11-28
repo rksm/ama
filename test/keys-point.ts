@@ -588,6 +588,33 @@ test("a search goes on from the blocks into the prompt box, and from the box bac
   await press("C-x h Backspace");
 });
 
+test("a search highlights the other matches on screen, in the blocks and in the prompt box, until it ends", async () => {
+  await open();
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  /** Each highlight's text, and whether it is in the prompt box's copy. */
+  const highlights = () =>
+    js<[string, boolean][]>(
+      `[...(CSS.highlights.get("isearch") ?? [])].map((range) => [String(range), !!range.startContainer.parentElement.closest(".overtype-preview")])`,
+    );
+  await press("RET");
+  await until(inBox);
+  await type("a Line in the box");
+  await press("ESC C-s");
+  await type("line");
+  expect((await point()).region).toBe("line");
+  // OverType builds its copy of the box again soon after a step.
+  await Bun.sleep(200);
+  expect(await highlights()).toEqual([
+    ["line", false],
+    ["Line", true],
+  ]);
+  await press("RET");
+  expect(await highlights()).toEqual([]);
+  await press("M-> C-n");
+  await until(inBox);
+  await press("C-x h Backspace");
+});
+
 test("the chords h , and m h go to a character in the blocks' text, also in the next block and in the prompt box", async () => {
   await open();
   const [first, second] = [

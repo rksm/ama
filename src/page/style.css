@@ -1717,6 +1717,11 @@ a.work:focus-visible {
   font: 13px / 1.5 var(--mono);
   white-space: pre-wrap;
 }
+/* The other matches on screen while a search runs (highlightMatches in
+   keyboard.ts), as avy's matches. The selection shows the match itself. */
+::highlight(isearch) {
+  background-color: color-mix(in srgb, var(--needs) 40%, transparent);
+}
 /* Avy's marks (avy-ui.ts), in a layer over the windows: the matches while
    Robert types, then a label at each match, and with avy.background a
    veil that dims the window's text behind them. */
