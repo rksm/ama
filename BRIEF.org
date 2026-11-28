@@ -1742,6 +1742,7 @@ The command ~recently-closed~ opens the Recently closed page in the same tab, on
 Typed words filter the list. An entry stays when what it shows contains every word, in any case, and the list marks each place of each word in its label and the lines with it, as Helm does. A list can put its entries in sections, as the buffer menu does: a heading in the mode line's colors leads each section and stays at the top while its entries scroll, and a section whose entries the words hide hides. The palette is 1000 px wide, or the window's width less 32 px, and its list up to 76% of the window's height. The palette's own commands have these default keys:
 - =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list.
 - =PgUp= and =PgDn= move by one page.
+- In a list with sections, such as the buffer menu, =→= and =←= go to the first entry of the next and the previous section, as Helm's =helm-next-source= does. In a list without sections, they move the cursor in the field.
 - =M-<= and =M->= go to the first and the last entry.
 - =RET= runs the entry.
 - =C-g= or =ESC= closes the palette.

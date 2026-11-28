@@ -1815,6 +1815,16 @@ export const PALETTE = [
       },
       { name: "next-page", label: "One page down", keys: ["PgDn"] },
       { name: "previous-page", label: "One page up", keys: ["PgUp"] },
+      {
+        name: "next-section",
+        label: "In a list with sections: first entry of the next section",
+        keys: ["→"],
+      },
+      {
+        name: "previous-section",
+        label: "In a list with sections: first entry of the previous section",
+        keys: ["←"],
+      },
       { name: "first-entry", label: "First entry", keys: ["M-<"] },
       { name: "last-entry", label: "Last entry", keys: ["M->"] },
       { name: "run-entry", label: "Run the entry", keys: ["RET"] },

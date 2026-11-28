@@ -331,6 +331,38 @@ test("typed words narrow the buffer menu in its sections, hide the empty ones, m
   await showing("1", agents.two);
 });
 
+test("→ and ← go to the first entry of the next and the previous section, and in a list without sections move the cursor", async () => {
+  const activeEntry = () =>
+    js<string>(
+      `document.querySelector("#palette-list li[aria-selected=true] .label").firstChild.textContent`,
+    );
+  const cursor = () =>
+    js<number>(`document.querySelector("#palette input").selectionStart`);
+  await openMenu("C-x b");
+  await type("recent");
+  expect(await sections()).toEqual([
+    ["Pages", ["Recently closed"]],
+    ["Closed", ["gone · recent"]],
+  ]);
+  await press("<right>");
+  expect(await activeEntry()).toBe("gone · recent");
+  // The last section stays, and the field's cursor too.
+  await press("<right>");
+  expect(await activeEntry()).toBe("gone · recent");
+  expect(await cursor()).toBe(6);
+  await press("<left>");
+  expect(await activeEntry()).toBe("Recently closed");
+  await press("<left>");
+  expect(await activeEntry()).toBe("Recently closed");
+  await press("C-g");
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("ab");
+  await press("<left>");
+  expect(await cursor()).toBe(1);
+  await press("C-g");
+});
+
 test("the buffer menu opens at once, the closed agents join it when they come, and a late answer opens nothing over another list", async () => {
   // GET /api/closed answers 1.5 s late.
   await js(`(() => {

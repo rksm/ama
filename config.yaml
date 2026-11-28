@@ -681,6 +681,8 @@ keys:
     previous-entry: [↑, C-p, M-p]
     next-page: [PgDn]
     previous-page: [PgUp]
+    next-section: [→]
+    previous-section: [←]
     first-entry: [M-<]
     last-entry: [M->]
     run-entry: [RET]
