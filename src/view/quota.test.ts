@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  forecast,
+  hourOfWeek,
   modelPool,
   modelQuota,
   type QuotaAccount,
   type QuotaJson,
   quotaPools,
   shownWindow,
+  type WindowHistory,
   windowBinds,
   windowLabel,
   windowShort,
@@ -45,7 +48,12 @@ function account(
 }
 
 function json(accounts: QuotaAccount[]): QuotaJson {
-  return { fetchedAt: now, accounts, pools: quotaPools(accounts, now) };
+  return {
+    fetchedAt: now,
+    accounts,
+    pools: quotaPools(accounts, now),
+    history: [],
+  };
 }
 
 describe("a model's pool", () => {
@@ -169,5 +177,108 @@ describe("what an agent shows", () => {
     );
     expect(xai?.windows).toEqual([]);
     expect(xai?.out).toBe(true);
+  });
+});
+
+describe("the forecast", () => {
+  const DAY = 24 * HOUR;
+  /** A pool of accounts with a 7-day window each, used and resetting in so many hours. */
+  function pool(
+    windows: [used: number, hours: number][],
+    history: Partial<WindowHistory> = {},
+    name = "7d",
+  ): QuotaJson {
+    const accounts = windows.map(([used, hours]) => {
+      const a = account("claude", [[name, used]]);
+      (a.windows[0] as { resetAt: number }).resetAt = now + hours * HOUR;
+      return a;
+    });
+    return {
+      ...json(accounts),
+      history: [
+        {
+          provider: "claude",
+          name,
+          recent: null,
+          usual: null,
+          past: [],
+          ...history,
+        },
+      ],
+    };
+  }
+  const pace = (quota: QuotaJson, which: string, name = "7d") =>
+    forecast(quota, "claude", name, now)?.paces.find((p) => p.pace === which);
+
+  test("runs dry at a fast pace, until the first reset brings room back", () => {
+    // Room for one account, used at 0.1 an hour: dry after 10 hours.
+    const quota = pool(
+      [
+        [0.5, 48],
+        [0.5, 96],
+      ],
+      { recent: 0.1 },
+    );
+    const recent = pace(quota, "recent");
+    expect(recent?.dry).toEqual({
+      from: now + 10 * HOUR,
+      until: now + 48 * HOUR,
+    });
+    expect(recent?.peak).toBe(1);
+    // The window so far: 0.5 in 120 hours and 0.5 in 72 hours, which lasts.
+    const window = pace(quota, "window");
+    expect(window?.perHour).toBeCloseTo(0.5 / 120 + 0.5 / 72, 6);
+    expect(window?.dry).toBeNull();
+    // Without a week of history, the usual week has no pace.
+    expect(pace(quota, "usual")).toMatchObject({ perHour: null, dry: null });
+  });
+
+  test("gives an account all its room back at its reset", () => {
+    const quota = pool(
+      [
+        [0.9, 2],
+        [0.9, 30],
+      ],
+      { recent: 0.03 },
+    );
+    const recent = pace(quota, "recent");
+    expect(recent?.dry).toBeNull();
+    // The highest mean comes just before the first reset.
+    expect(recent?.peak).toBeCloseTo(0.93, 6);
+    expect(recent?.peakAt).toBe(now + 2 * HOUR);
+    // The chart drops at the reset.
+    const at = (recent?.series ?? []).filter(([t]) => t === now + 2 * HOUR);
+    expect(at.map(([, used]) => used)).toEqual([
+      expect.closeTo(0.93, 6),
+      expect.closeTo(0.465, 6),
+    ]);
+    expect(forecast(quota, "claude", "7d", now)?.end).toBe(now + 30 * HOUR);
+  });
+
+  test("walks a usual week by the hour of the week", () => {
+    const usual = new Array<number>(168).fill(0);
+    // Two hours of 0.4 an hour, from 23:00 UTC on.
+    usual[hourOfWeek(now + 3 * HOUR)] = 0.4;
+    usual[hourOfWeek(now + 4 * HOUR)] = 0.4;
+    const quota = pool([[0, 10]], { usual }, "5h");
+    const walked = pace(quota, "usual", "5h");
+    expect(walked?.perHour).toBe(0);
+    expect(walked?.dry).toBeNull();
+    expect(walked?.peak).toBeCloseTo(0.8, 6);
+    expect(hourOfWeek(now + 7 * DAY)).toBe(hourOfWeek(now));
+  });
+
+  test("counts an account without the window with all its room", () => {
+    const named = account("claude", [["5h", 0.8]]);
+    const none = account("claude", [["7d", 0.2]]);
+    const quota = json([named, none]);
+    expect(forecast(quota, "claude", "5h", now)?.used).toBeCloseTo(0.4, 6);
+  });
+
+  test("says whether the pool goes on with credits", () => {
+    const codex = account("codex", [["7d", 1]]);
+    expect(forecast(json([codex]), "codex", "7d", now)?.credits).toBe(false);
+    codex.credits = { balance: 43_443, unlimited: false };
+    expect(forecast(json([codex]), "codex", "7d", now)?.credits).toBe(true);
   });
 });

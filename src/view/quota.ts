@@ -1,8 +1,8 @@
 // The quota of Robert's model accounts, as GET /api/quota returns it
-// (BRIEF.org, "Quota"), and the rule that sums a provider's accounts into
-// its pool. The server reads the accounts from CLIProxyAPI
-// (src/server/quota.ts). The pages and the CLI share this file, so it uses
-// no Bun or DOM API.
+// (BRIEF.org, "Quota"), the rule that sums a provider's accounts into its
+// pool, and the forecast's walk. The server reads the accounts from
+// CLIProxyAPI (src/server/quota.ts). The pages and the CLI share this file,
+// so it uses no Bun or DOM API.
 
 /** A limit window of an account, as the account's newest response that named it said. */
 export interface QuotaWindow {
@@ -74,6 +74,24 @@ export interface QuotaJson {
   fetchedAt: number;
   accounts: QuotaAccount[];
   pools: QuotaPool[];
+  /** What the server's saved answers say of each pool's windows, for the forecast. */
+  history: WindowHistory[];
+}
+
+/**
+ * What the server's saved answers say of a pool's window
+ * (src/server/quota-history.ts). Use counts in accounts: 1 is one account's
+ * whole window.
+ */
+export interface WindowHistory {
+  provider: string;
+  name: string;
+  /** The pool's use per hour over the last 24 hours, or the last hour for a window of 5 hours; null while the history is shorter. */
+  recent: number | null;
+  /** The pool's use per hour at each hour of the week (hourOfWeek), over the saved weeks; null before a week of history. */
+  usual: number[] | null;
+  /** The pool's mean at past times, as the forecast counts it: [ms, share used], oldest first. */
+  past: [number, number][];
 }
 
 /**
@@ -122,7 +140,8 @@ export function quotaPools(accounts: QuotaAccount[], now: number): QuotaPool[] {
 /** A window with less than 10% left warns. */
 export const WARN_USED = 0.9;
 
-const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 /**
  * The pool that a model draws on: the model decides it, not the harness, so
@@ -315,4 +334,177 @@ export function quotaTime(ms: number, now: number): string {
     day: "numeric",
     month: "short",
   });
+}
+
+// ---------------------------------------------------------------------------
+// The forecast (BRIEF.org, "The forecast"): whether a pool runs dry before
+// its accounts reset, at three paces. The server's history and the quota
+// page share it.
+
+/**
+ * The accounts that a forecast of a pool's window counts, at `now`: every
+ * account that is not disabled, with its use up to 1 and its reset. One that
+ * names no such window, or whose window has passed, has all its room, and a
+ * window that would start with its next request.
+ */
+export function forecastAccounts(
+  accounts: QuotaAccount[],
+  provider: string,
+  name: string,
+  now: number,
+): { id: string; used: number; resetAt: number }[] {
+  const span = windowSpan(name) ?? 0;
+  return accounts
+    .filter((a) => a.provider === provider && !a.disabled)
+    .map((a) => {
+      const own = a.windows.find((w) => w.name === name);
+      return own?.resetAt && own.resetAt > now
+        ? { id: a.id, used: Math.min(1, own.used), resetAt: own.resetAt }
+        : { id: a.id, used: 0, resetAt: now + span };
+    });
+}
+
+/** The hour of the week of a time, 0 to 167, by which the usual week counts. Any week start serves, as long as the server and the page share it. */
+export function hourOfWeek(ms: number): number {
+  return Math.floor(ms / HOUR) % 168;
+}
+
+/** The pace that a forecast moves a pool on at: the last 24 hours (the last hour for a window of 5 hours), the window so far, or a usual week. */
+export type Pace = "recent" | "window" | "usual";
+
+export interface PaceForecast {
+  pace: Pace;
+  /** The pace now, in accounts per hour, or null when the history is too short for it. */
+  perHour: number | null;
+  /** The highest mean ahead, up to 1, and when the pool reaches it. */
+  peak: number;
+  peakAt: number;
+  /** When the pool runs dry, and when the next reset brings room back, or null. */
+  dry: { from: number; until: number } | null;
+  /** The pool's mean at each step from now to the end: [ms, share used]. */
+  series: [number, number][];
+}
+
+export interface Forecast {
+  /** The pool's mean now, over the accounts that the forecast counts. */
+  used: number;
+  /** When each account has reset once, where the forecast ends. */
+  end: number;
+  /** The pool goes on with credits once it runs dry, as Codex does. */
+  credits: boolean;
+  paces: PaceForecast[];
+}
+
+/**
+ * Where three paces take a pool's window from `now`, or null for a window
+ * without a span or a pool without accounts. Each pace walks the pool on
+ * in steps: the accounts with room share the step's use evenly, and an
+ * account gets all its room back at its reset. The pool runs dry once no
+ * account has room left. The walk ends when each account has reset once.
+ */
+export function forecast(
+  quota: QuotaJson,
+  provider: string,
+  name: string,
+  now: number,
+): Forecast | null {
+  const span = windowSpan(name);
+  const accounts = forecastAccounts(quota.accounts, provider, name, now);
+  if (!span || !accounts.length) return null;
+  const history = quota.history.find(
+    (h) => h.provider === provider && h.name === name,
+  );
+  // Each account's use since its window began, per hour, at least over a
+  // twentieth of the window, so a window that just began does not shoot up.
+  const sinceStart = accounts.reduce(
+    (sum, a) =>
+      sum + a.used / (Math.max(span / 20, now - (a.resetAt - span)) / HOUR),
+    0,
+  );
+  const recent = history?.recent ?? null;
+  const usual = history?.usual ?? null;
+  const rates: [Pace, ((t: number) => number) | null][] = [
+    ["recent", recent === null ? null : () => recent],
+    ["window", () => sinceStart],
+    ["usual", usual && ((t) => usual[hourOfWeek(t)] ?? 0)],
+  ];
+  const used = accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
+  const end = Math.max(...accounts.map((a) => a.resetAt));
+  return {
+    used,
+    end,
+    credits: quota.accounts.some(
+      (a) =>
+        a.provider === provider &&
+        !a.disabled &&
+        (a.credits?.unlimited || (a.credits?.balance ?? 0) > 0),
+    ),
+    paces: rates.map(([pace, rate]) =>
+      rate
+        ? { pace, perHour: rate(now), ...walk(accounts, rate, span, now) }
+        : {
+            pace,
+            perHour: null,
+            peak: used,
+            peakAt: now,
+            dry: null,
+            series: [],
+          },
+    ),
+  };
+}
+
+/** A pace's walk: see forecast. */
+function walk(
+  start: { used: number; resetAt: number }[],
+  rate: (t: number) => number,
+  span: number,
+  now: number,
+): Pick<PaceForecast, "peak" | "peakAt" | "dry" | "series"> {
+  const step = span > DAY ? HOUR : 5 * 60_000;
+  const accounts = start.map((a) => ({ ...a }));
+  const mean = () =>
+    accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
+  const end = Math.max(...accounts.map((a) => a.resetAt));
+  let peak = mean();
+  let peakAt = now;
+  let dry: PaceForecast["dry"] = null;
+  const series: [number, number][] = [[now, peak]];
+  for (let t = now; t < end; t += step) {
+    let use = (rate(t) * step) / HOUR;
+    // Shared evenly, and again among the rest once an account is full.
+    while (use > 1e-9) {
+      const open = accounts.filter((a) => a.used < 1);
+      if (!open.length) break;
+      const share = use / open.length;
+      use = 0;
+      for (const a of open) {
+        const take = Math.min(share, 1 - a.used);
+        a.used += take;
+        use += share - take;
+      }
+    }
+    const next = t + step;
+    const m = mean();
+    series.push([next, m]);
+    if (!dry && accounts.every((a) => a.used >= 1 - 1e-9))
+      dry = {
+        from: next,
+        until: Math.min(...accounts.map((a) => a.resetAt)),
+      };
+    if (!dry && m > peak) {
+      peak = m;
+      peakAt = next;
+    }
+    // The mean before a reset and after it, so that a chart drops there.
+    const resetting = accounts.filter((a) => a.resetAt <= next);
+    for (const a of resetting) {
+      a.used = 0;
+      a.resetAt += span;
+    }
+    if (resetting.length) series.push([next, mean()]);
+  }
+  return dry
+    ? { peak: 1, peakAt: dry.from, dry, series }
+    : { peak, peakAt, dry, series };
 }

@@ -21,6 +21,7 @@ import {
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
+import type { QuotaHistory } from "./quota-history.ts";
 
 /** How often the server looks whether a page is open and the answer old. */
 const TICK_MS = 60_000;
@@ -104,6 +105,8 @@ export class Quota {
     ) => void,
     /** Tests pass a stand-in, so no check reaches the proxy. */
     private readonly ask: AskProxy = askProxy,
+    /** Takes a sample of each answer, for the forecast; without it, an answer has no history. */
+    private readonly history?: QuotaHistory,
   ) {}
 
   get on(): boolean {
@@ -177,7 +180,12 @@ export class Quota {
         }
       }),
     );
-    return { fetchedAt, accounts, pools: quotaPools(accounts, fetchedAt) };
+    const quota = {
+      fetchedAt,
+      accounts,
+      pools: quotaPools(accounts, fetchedAt),
+    };
+    return { ...quota, history: this.history?.add(quota) ?? [] };
   }
 
   /** Calls a provider with an account's token, and returns the JSON of its answer. */

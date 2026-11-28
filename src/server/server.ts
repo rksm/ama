@@ -74,6 +74,11 @@ import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { type AskProxy, Quota } from "./quota.ts";
+import {
+  loadQuotaHistory,
+  QuotaHistory,
+  quotaHistoryFile,
+} from "./quota-history.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -272,11 +277,18 @@ export async function startDashboard(options: DashboardOptions) {
   cleaner.restore(saved.cleanups ?? [], targets);
   const switcher = new Switcher(store, machines);
   const pages = new PageStreams();
+  const quotaHistoryPath = quotaHistoryFile(options.stateDir);
+  const quotaHistorySaver = saver(quotaHistoryPath, () => quotaHistory.saved());
+  const quotaHistory = new QuotaHistory(
+    await loadQuotaHistory(quotaHistoryPath),
+    quotaHistorySaver.save,
+  );
   const quota = new Quota(
     () => store.getConfig().quota,
     targets,
     (json, error) => store.setQuota(json, error),
     options.askQuota,
+    quotaHistory,
   );
   quota.start(() => pages.list().open.length > 0);
   await machinesKnown(store, READY_MS);
@@ -356,6 +368,7 @@ export async function startDashboard(options: DashboardOptions) {
         closedSaver.flushed(),
         statsSaver.flushed(),
         pricesSaver.flushed(),
+        quotaHistorySaver.flushed(),
       ]);
     },
   };
