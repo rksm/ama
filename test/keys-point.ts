@@ -703,6 +703,29 @@ test("M-p in the prompt box goes to the last prompt, and M-n after the last prom
   expect(await selected()).toEqual([await keyOf("Second question")]);
 });
 
+test("each M-w in a block's text goes to the kill ring, so C-y in the prompt box puts the last copy in and M-y the one before", async () => {
+  await open();
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  await press("C-SPC M-f M-w");
+  await untilClipboard("alpha");
+  await press("C-f C-SPC M-f M-w");
+  await untilClipboard("beta");
+  // A copy of the whole block goes there too.
+  await press("n w w");
+  await untilClipboard("Second question. Is it clear? Yes.");
+  await press("RET");
+  await until(inBox);
+  const box = () => js<string>("document.activeElement.value");
+  await press("C-y");
+  await until(`document.activeElement.value !== ""`);
+  expect(await box()).toBe("Second question. Is it clear? Yes.");
+  await press("M-y");
+  expect(await box()).toBe("beta");
+  await press("M-y");
+  expect(await box()).toBe("alpha");
+  await press("C-x h Backspace");
+});
+
 // It runs last, since its reply changes which blocks the others select.
 test("RET follows the link at the cursor, and goes to the prompt box elsewhere, also on a link where the cursor only rests", async () => {
   appendFileSync(

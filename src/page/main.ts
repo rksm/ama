@@ -104,6 +104,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  copyToClipboard,
   echo,
   openLinks,
   type Run,
@@ -1838,7 +1839,7 @@ export function openOverview(
       button?: HTMLElement | null,
     ): Promise<void> {
       try {
-        await navigator.clipboard.writeText(value);
+        await copyToClipboard(value);
       } catch (err) {
         notice(`Could not copy ${value}: ${err}`);
         return;

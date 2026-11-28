@@ -513,7 +513,7 @@ export function openLinks(
 /** Copies links or paths, one per line, and says so in the echo area. */
 async function copyText(text: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     const lines = text.split("\n").length;
     echo(lines > 1 ? `Copied ${lines} lines` : `Copied ${text}`);
   } catch (err) {
@@ -1494,6 +1494,17 @@ function keepKill(kill: typeof killed, append: boolean): void {
 function keepCopy(text: string): void {
   const { kills } = killRing();
   if (text && text !== kills[0]) saveKillRing([text, ...kills], 0);
+}
+
+/**
+ * A copy by a page's own command, as of a block, a region of a block's
+ * text, a quote, or an ID: the text goes on the clipboard and to the front
+ * of the kill ring, as M-w's does in Emacs. So C-y puts it in, and M-y the
+ * copies before it. Rejects when the browser refuses the clipboard.
+ */
+export async function copyToClipboard(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
+  keepCopy(text);
 }
 
 /**

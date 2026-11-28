@@ -41,6 +41,7 @@ import {
   workLink,
 } from "./html.ts";
 import {
+  copyToClipboard,
   echo,
   openLinks,
   type Run,
@@ -570,7 +571,7 @@ export function openClosed(
       button?: HTMLElement,
     ): Promise<void> {
       try {
-        await navigator.clipboard.writeText(value);
+        await copyToClipboard(value);
       } catch (err) {
         say(`Could not copy the ${what}: ${err}`);
         return;

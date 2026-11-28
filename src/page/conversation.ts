@@ -133,6 +133,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  copyToClipboard,
   fieldText,
   openLinks,
   type Run,
@@ -3576,7 +3577,7 @@ export function openConversation(
     /** Copies a text and says how long it was, or why the copy failed. */
     async function copyLong(text: string, what: string): Promise<boolean> {
       try {
-        await navigator.clipboard.writeText(text);
+        await copyToClipboard(text);
       } catch (err) {
         notice(`Could not copy the ${what}: ${errorMessage(err)}`);
         return false;
@@ -4002,7 +4003,7 @@ export function openConversation(
     /** Copies a short value, such as the agent's ID, and names it in the echo area. */
     async function copyValue(value: string, what: string): Promise<void> {
       try {
-        await navigator.clipboard.writeText(value);
+        await copyToClipboard(value);
       } catch (err) {
         return notice(`Could not copy the ${what}: ${errorMessage(err)}`);
       }
