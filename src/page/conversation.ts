@@ -2083,6 +2083,7 @@ export function openConversation(
       }
       if (hint === "page") startPage();
       fitBar();
+      if (hint === "page") focusEmpty();
     }
 
     /**
@@ -3075,7 +3076,27 @@ export function openConversation(
         if ((started || savedFocusPrompt()) && inActiveWindow(root))
           agentPanel.focus();
         started = false;
+        focusEmpty();
       }
+    }
+
+    /**
+     * An empty conversation has nothing to read, as a new agent's and one
+     * that New conversation cleared. So its prompt box takes the keys, also
+     * with conversation.focus-prompt false: when the empty page comes, or
+     * when the panel first shows after it. As there, not on a touch screen
+     * and only in the active window, and not while a dialog or another field
+     * has the keys.
+     */
+    function focusEmpty(): void {
+      if (transcript === undefined || entries.size > 0) return;
+      if (byId("dock").hidden || !inActiveWindow(root)) return;
+      if (matchMedia("(pointer: coarse)").matches) return;
+      const focus = document.activeElement;
+      const busy =
+        document.querySelector("dialog[open]") !== null ||
+        focus?.matches("input, textarea, select") === true;
+      if (!busy) agentPanel.focus();
     }
 
     /** The marks that the last render showed: their images load again only when the marks change. */
