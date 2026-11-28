@@ -14,7 +14,14 @@ import type { Link } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
 import { agentAddress, agentName } from "./agent-links.ts";
-import { avyKey, avyRuns, measureField, popAvy, startAvy } from "./avy-ui.ts";
+import {
+  avyKey,
+  avyRuns,
+  measureField,
+  pointLine,
+  popAvy,
+  startAvy,
+} from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import {
   type Caret,
@@ -37,10 +44,10 @@ import {
   chordCommand,
   type EDITING,
   inChord,
-  type JOIN_LINES,
   type KeyConfig,
   keepSelection,
   keyName,
+  type LINES,
   lookup,
   type Move,
   type MULTIPLE_CURSORS,
@@ -2939,6 +2946,21 @@ const cycleCursors = (step: 1 | -1) =>
   });
 
 /**
+ * The last C-l in a text field, as recenter's on a page: the field, its
+ * cursor and scroll position, and the step, 0 for the center, 1 for the top,
+ * and 2 for the bottom. The cycle goes on only while the cursor and the
+ * scroll position stay as the last C-l left them.
+ */
+let textRecentered:
+  | {
+      field: HTMLTextAreaElement;
+      point: number;
+      scrollTop: number;
+      step: number;
+    }
+  | undefined;
+
+/**
  * Changes the focused text field's text as `join` says (join.ts), through
  * execCommand, as the editing commands do.
  */
@@ -2954,7 +2976,7 @@ function joinCommand(
   });
 }
 
-const joinCommands: Record<Commands<[typeof JOIN_LINES]>, () => unknown> = {
+const lineCommands: Record<Commands<[typeof LINES]>, () => unknown> = {
   "join-line": joinCommand((value, start, end) =>
     joinLines(value, start, end, false),
   ),
@@ -2967,6 +2989,27 @@ const joinCommands: Record<Commands<[typeof JOIN_LINES]>, () => unknown> = {
   "join-lines-space-separated": joinCommand((value, start, end) =>
     joinLinesWith(value, start, end, " "),
   ),
+  "recenter-top-bottom": onCursor(({ field }) => {
+    if (!(field instanceof HTMLTextAreaElement)) return;
+    const line = pointLine(field);
+    if (!line) return;
+    const last = textRecentered;
+    const step =
+      last?.field === field &&
+      last.point === pointOf(field) &&
+      last.scrollTop === field.scrollTop
+        ? (last.step + 1) % 3
+        : 0;
+    const margin = Number.parseFloat(getComputedStyle(field).paddingTop);
+    const height = field.clientHeight;
+    field.scrollTop = [
+      (line.top + line.bottom - height) / 2,
+      line.top - margin,
+      line.bottom - height + margin,
+    ][step] as number;
+    const point = pointOf(field);
+    textRecentered = { field, point, scrollTop: field.scrollTop, step };
+  }),
 };
 
 const cursorCommands: Record<
@@ -3174,7 +3217,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   "prefix-argument": () => {},
   ...editing,
   ...cursorCommands,
-  ...joinCommands,
+  ...lineCommands,
 };
 
 // A touch screen's keyboard has no M-x, so a button opens the palette

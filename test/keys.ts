@@ -2428,7 +2428,7 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await press("ESC");
 });
 
-test("the prompt box scrolls its cursor into view after a move that the page makes, as M-> and M-<", async () => {
+test("the prompt box scrolls its cursor into view after a move that the page makes, as M-> and M-<, and C-l scrolls the cursor's line to the center, the top, and the bottom", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   const preview = `${box}.parentElement.querySelector(".overtype-preview")`;
   const scroll = () =>
@@ -2450,6 +2450,29 @@ test("the prompt box scrolls its cursor into view after a move that the page mak
   );
   const [top, , previewTop] = await scroll();
   expect(previewTop).toBe(top);
+  // C-l scrolls the cursor's line to the center, then the top, then the
+  // bottom of the box, inside its padding.
+  const line = `[...${preview}.querySelectorAll("div")].find((d) => d.textContent === "line 30")`;
+  const at = (place: string) =>
+    until(`(() => {
+      const l = ${line}.getBoundingClientRect();
+      const b = ${box}.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(${box}).paddingTop);
+      const off = { center: (l.top + l.bottom - b.top - b.bottom) / 2, top: l.top - b.top - pad, bottom: b.bottom - pad - l.bottom }.${place};
+      return Math.abs(off) < 2;
+    })()`);
+  await js(
+    `${box}.setSelectionRange(${text.indexOf("line 30")}, ${text.indexOf("line 30")})`,
+  );
+  await at("top");
+  await press("C-l");
+  await at("center");
+  await press("C-l");
+  await at("top");
+  await press("C-l");
+  await at("bottom");
+  await press("C-l");
+  await at("center");
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });

@@ -63,7 +63,7 @@ import {
 } from "../view/snippets.ts";
 import { age, findMachine } from "../view/view.ts";
 import { blockLink, markdownLink } from "./agent-links.ts";
-import { measureField } from "./avy-ui.ts";
+import { pointLine } from "./avy-ui.ts";
 import {
   type AgentEntry,
   closedAgentEntries,
@@ -920,35 +920,18 @@ export function createTextEditor(options: {
   fit();
   // Chrome scrolls a text field to its cursor only when the browser itself
   // moves it, as when it types. So after each move of the cursor, also a
-  // command's, the box scrolls its cursor into view. A script can measure
-  // no character in a text field, so the cursor's place comes from
-  // OverType's copy of the text, which scrolls with the box.
+  // command's, the box scrolls its cursor into view.
   box.addEventListener(
     "selectionchange",
     () => {
       if (document.activeElement !== box) return;
       if (box.scrollHeight <= box.clientHeight) return;
-      const point =
-        box.selectionDirection === "backward"
-          ? box.selectionStart
-          : box.selectionEnd;
-      // The character after the cursor, or at a line's end the one before.
-      const { rangeOf } = measureField(box);
-      const char = rangeOf([point, point + 1]) ?? rangeOf([point - 1, point]);
-      if (!char) return;
-      const at = char.getBoundingClientRect();
-      const style = getComputedStyle(box);
-      // The cursor's whole line, which is higher than its character.
-      const leading = (Number.parseFloat(style.lineHeight) - at.height) / 2;
-      const y = at.top - editor.preview.getBoundingClientRect().top;
-      const top = y + editor.preview.scrollTop - leading;
-      const bottom = top + at.height + 2 * leading;
-      const margin = Number.parseFloat(style.paddingTop);
-      if (top < box.scrollTop + margin) box.scrollTop = top - margin;
-      else if (bottom > box.scrollTop + box.clientHeight - margin)
-        box.scrollTop = bottom - box.clientHeight + margin;
-      else return;
-      editor.preview.scrollTop = box.scrollTop;
+      const line = pointLine(box);
+      if (!line) return;
+      const margin = Number.parseFloat(getComputedStyle(box).paddingTop);
+      if (line.top < box.scrollTop + margin) box.scrollTop = line.top - margin;
+      else if (line.bottom > box.scrollTop + box.clientHeight - margin)
+        box.scrollTop = line.bottom - box.clientHeight + margin;
     },
     { signal: ended.signal },
   );
