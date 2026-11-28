@@ -59,6 +59,15 @@ import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
+  modelQuota,
+  poolName,
+  quotaTime,
+  shownWindow,
+  windowLabel,
+  windowShort,
+} from "../view/quota.ts";
+import {
+  age,
   buildView,
   canMarkUnread,
   contextTitle,
@@ -149,6 +158,7 @@ import * as markdown from "./markdown.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint } from "./point.ts";
+import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
 import {
   askResumeFolder,
@@ -171,9 +181,11 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedQuotaWindow,
   savedScrollToBottomOnSend,
   savedShowThinking,
   savedShowTools,
+  saveView,
   showSavedColumn,
 } from "./start.ts";
 import { setUnread, store } from "./store.ts";
@@ -212,6 +224,7 @@ const MARKUP = `
     <div class="zone quiet facts">
       <button type="button" class="segment" id="model" aria-haspopup="menu" aria-expanded="false" title="Switch the model and the effort (m)" hidden></button>
       <span class="segment" id="context" hidden></span>
+      <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
@@ -247,7 +260,9 @@ const MARKUP = `
 <button type="button" id="new-below" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
 <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
 <div id="dock" class="dock" hidden>
-  <!-- On a phone, the model, the context, and the subagents move here, above the prompt box (placeFacts in conversation.ts). -->
+  <!-- A quota window of the agent's pool near its limit, or a pool that no account serves (renderQuota). -->
+  <p id="quota-warning" class="quota-warning" role="status" hidden></p>
+  <!-- On a phone, the model, the context, the quota, and the subagents move here, above the prompt box (placeFacts in conversation.ts). -->
   <nav class="mode-line" id="dock-line" aria-label="Model and context"></nav>
   <!-- The keys of the prompt box, and the page's commands and keys. conversation.ts names the keys as they bind, and RET's as immediate-send has it. -->
   <div class="hints">
@@ -297,6 +312,7 @@ const NOTICE_MS = 6_000;
 const FIT_STEPS = [
   "tokens",
   "context",
+  "quota",
   "gauge",
   "folder",
   "workspace",
@@ -1492,6 +1508,148 @@ export function openConversation(
       return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
     }
 
+    /** The agent's model and the quota of its pool, or null without one (BRIEF.org, "Quota"). */
+    function agentQuota(now: number) {
+      const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+      const model = agent?.model?.model ?? agent?.record.runner.model ?? null;
+      const quota =
+        model && store.quota ? modelQuota(store.quota, model, now) : null;
+      return model && quota ? { model, quota } : null;
+    }
+
+    /**
+     * The quota of the agent's pool: the mode line's segment shows the
+     * pool's week, or the window that Robert picked, and "out until" first
+     * while no account serves the model. A window with less than 10% left
+     * joins the segment, in amber, and the line above the prompt box says
+     * it in words, as it says that the pool is out.
+     */
+    function renderQuota(): void {
+      const now = Date.now();
+      const found = agentQuota(now);
+      const segment = byId<HTMLButtonElement>("quota");
+      const warning = byId("quota-warning");
+      const shown = found && shownWindow(found.quota, savedQuotaWindow());
+      segment.hidden = !found || (!shown && !found.quota.out);
+      warning.hidden = true;
+      if (!found || segment.hidden) return;
+      const { model, quota } = found;
+      const name = poolName(quota.provider);
+      const pct = (used: number) => `${Math.round(used * 100)}%`;
+      const short = (w: { name: string }) =>
+        windowShort(w.name, quota.provider);
+      const until = (at: number | null) =>
+        at === null ? "" : ` until ${quotaTime(at, now)}`;
+      const parts: (Node | string)[] = [];
+      if (quota.out)
+        parts.push(el("span", "quota-out", `out${until(quota.backAt)}`));
+      if (shown) {
+        const gauge = el("span", "gauge");
+        gauge.append(el("span"));
+        (gauge.firstChild as HTMLElement).style.width =
+          `${Math.min(100, shown.used * 100)}%`;
+        parts.push(
+          ...(quota.out ? [" · "] : []),
+          el("span", "quota-label", "quota"),
+          gauge,
+          el(
+            "span",
+            quota.near.includes(shown) ? "quota-near" : "",
+            pct(shown.used),
+          ),
+          el("span", "muted", short(shown)),
+        );
+      }
+      const near = quota.near.find((w) => w !== shown);
+      if (near && !quota.out)
+        parts.push(
+          " · ",
+          el("span", "quota-near", `${short(near)} ${pct(near.used)}`),
+        );
+      parts.push(el("span", "drop", "▾"));
+      segment.replaceChildren(...parts);
+      segment.title = [
+        `${name} pool for ${model}: ${quota.usable} of ${quota.accounts} accounts usable${quota.out ? `, the first back${until(quota.backAt)}` : ""}.`,
+        ...quota.windows.map(
+          (w) =>
+            `${windowLabel(w.name)}: ${pct(w.used)}${w.known < quota.accounts ? `, ${w.known} of ${quota.accounts} accounts name it` : ""}${w.resetAt ? `, first reset ${quotaTime(w.resetAt, now)}` : ""}`,
+        ),
+      ].join("\n");
+      const top = quota.near[0];
+      if (quota.out) {
+        warning.className = "quota-warning out";
+        warning.textContent = `No ${name} account serves ${model}${until(quota.backAt)}. A prompt now meets a rate limit.`;
+      } else if (top) {
+        warning.className = "quota-warning";
+        // Codex goes on with an account's credits once its window is used up.
+        const credits = store.quota?.accounts.some(
+          (a) => a.provider === quota.provider && (a.credits?.balance ?? 0) > 0,
+        );
+        warning.textContent = `${name} ${windowLabel(top.name)}: ${pct(top.used)} used, ${pct(Math.max(0, 1 - top.used))} left${until(top.resetAt)}.${credits && top.used >= 1 ? ` ${name} goes on with its credits.` : ""}`;
+      }
+      warning.hidden = !quota.out && !top;
+    }
+
+    /** The quota segment's menu: the windows of the model, of which the segment shows the checked one, and the quota's commands. */
+    function showQuotaMenu(): void {
+      const now = Date.now();
+      const found = agentQuota(now);
+      if (!found) return;
+      const { model, quota } = found;
+      const shown = shownWindow(quota, savedQuotaWindow());
+      const pick = (w: (typeof quota.windows)[number]) => () => {
+        // The week is the default, so picking it forgets the pick.
+        saveView({
+          quotaWindow:
+            w === quota.week ? null : windowShort(w.name, quota.provider),
+        });
+        renderQuota();
+        fitBar();
+      };
+      showMenu(
+        byId("quota"),
+        [
+          ...quota.windows.map((w) => ({
+            label: windowLabel(w.name),
+            detail: `${Math.round(w.used * 100)}% used${w.resetAt ? `, first reset ${quotaTime(w.resetAt, now)}` : ""}${w.known < quota.accounts ? `, ${w.known} of ${quota.accounts} accounts name it` : ""}`,
+            checked: w === shown,
+            run: pick(w),
+          })),
+          {
+            label: "Ask the providers now",
+            key: commandKey("fetch-quota"),
+            className: "part",
+            run: () => void fetchQuota(),
+          },
+          {
+            label: "Open the quota page",
+            key: commandKey("quota"),
+            run: () => go(root, "/quota"),
+          },
+        ],
+        {
+          note: `${poolName(quota.provider)} pool for ${model}: ${quota.usable} of ${quota.accounts} accounts usable, asked ${store.quota ? age(store.quota.fetchedAt, now) : "never"}. The segment shows the checked window.`,
+        },
+      );
+    }
+
+    /** Has the server ask the providers now; the new quota comes as a change of the store. */
+    async function fetchQuota(): Promise<void> {
+      echo("Asking the providers for the quota…");
+      try {
+        await requestQuota(true, signal);
+        echo("Asked the providers for the quota");
+      } catch (err) {
+        if (!signal.aborted) echo(`Could not ask: ${errorMessage(err)}`);
+      }
+    }
+    // The cooldowns end and the resets pass between two answers.
+    const quotaTicker = setInterval(() => {
+      renderQuota();
+      fitBar();
+    }, 60_000);
+    signal.addEventListener("abort", () => clearInterval(quotaTicker));
+
     function renderHeader(): void {
       // A closed agent's header waits for its entry.
       if (closedId !== null && !closedEntry) return;
@@ -1599,6 +1757,7 @@ export function openConversation(
         } else parts.push(counts);
         context.replaceChildren(...parts);
       }
+      renderQuota();
 
       // The server ends the stream on purpose to read again, so a closed
       // stream that the browser reopens is normal.
@@ -1704,6 +1863,9 @@ export function openConversation(
     );
     byId("model").addEventListener("click", () =>
       toggleMenu("model", () => void pickModel("menu")),
+    );
+    byId("quota").addEventListener("click", () =>
+      toggleMenu("quota", showQuotaMenu),
     );
     byId("folder").addEventListener("click", copyFolder);
 
@@ -3050,7 +3212,12 @@ export function openConversation(
      * (BRIEF.org, "Agent conversation page"), and otherwise in the mode line.
      */
     function placeFacts(): void {
-      const facts = [byId("model"), byId("context"), byId("subagents-button")];
+      const facts = [
+        byId("model"),
+        byId("context"),
+        byId("quota"),
+        byId("subagents-button"),
+      ];
       const line = byId("dock-line");
       const below = !boxed && view.offsetWidth <= 480 && !byId("dock").hidden;
       // A move takes the focus from a segment, so they move only when their place changes.
@@ -4853,6 +5020,12 @@ export function openConversation(
       "show-tools": toggleTools,
       "show-thinking": toggleThinking,
       "refresh-summary": () => void refreshSummary(),
+      "fetch-quota": () => void fetchQuota(),
+      "quota-window": () => {
+        if (byId("quota").hidden)
+          return echo("No quota applies to this agent's model");
+        toggleMenu("quota", showQuotaMenu);
+      },
 
       // With the cursor on a link in a block's text, RET follows it, as a
       // click does. A closed or gone agent and a subagent have no panel, so
@@ -4871,6 +5044,7 @@ export function openConversation(
       "mark-unread": markUnread,
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
+      quota: () => go(root, "/quota"),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
       subagents: () => {
@@ -5102,6 +5276,11 @@ export function openConversation(
     }
 
     const changed = (change?: Change) => {
+      if (change?.type === "quota") {
+        renderQuota();
+        fitBar();
+        return;
+      }
       // The frame saved config.yaml's settings in the saved view before, and
       // showed its emacs-selection. The completion reads them at each use.
       if (change?.type !== "config") return;

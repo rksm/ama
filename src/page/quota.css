@@ -1,0 +1,539 @@
+/* The quota page (quota.ts). style.css holds the colors, the themes, and
+   the chrome. The import puts it first. @scope keeps the rules here inside
+   the page's root, and makes them win over style.css's at the same
+   specificity. */
+@import "./style.css";
+
+@scope (.quota) {
+  /* A pool's color on the time axis, as the stats page colors the harnesses,
+     and the quiet slate of the bars that no pool colors. */
+  :scope {
+    --c-claude: light-dark(#257de0, #338ced);
+    --c-codex: light-dark(#e0611f, #e76624);
+    --c-antigravity: light-dark(#00a383, #00a888);
+    --c-xai: light-dark(#d9578f, #e24d8b);
+    --mark: light-dark(#5d7187, #8195ab);
+    --mark-soft: light-dark(#d5dce4, #39424d);
+    --hatch: repeating-linear-gradient(
+      135deg,
+      var(--blocked) 0 3px,
+      transparent 3px 7px
+    );
+    --cols-ledger: minmax(15ch, 22ch) 6ch minmax(150px, 1fr) minmax(13ch, 22ch)
+      minmax(9ch, 13ch);
+  }
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
+  .mode-line .failed {
+    color: var(--needs);
+  }
+  main {
+    padding: 0 0 48px;
+  }
+  .sub {
+    max-width: 80ch;
+    margin: 10px 2ch 6px;
+    font: 15px / 22px var(--prose);
+    color: var(--dim);
+  }
+  .notice {
+    margin: 8px 2ch;
+  }
+  .tight {
+    color: var(--needs);
+  }
+  .out {
+    color: var(--blocked);
+  }
+  .dim {
+    color: var(--dim);
+  }
+
+  /* The Ledger: a row per pool and window. */
+  .cols,
+  .stat,
+  .fact {
+    display: grid;
+    grid-template-columns: var(--cols-ledger);
+    gap: 0 2ch;
+    align-items: center;
+    padding: 0 2ch;
+  }
+  .cols {
+    padding-block: 8px 6px;
+    color: var(--dim);
+  }
+  :is(.cols, .stat) .value {
+    text-align: right;
+  }
+  .section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 1.5ch;
+    margin: 0;
+    padding: 5px 2ch;
+    font: 600 15px / 22px var(--prose);
+    background: var(--hdr);
+    border-block: 1px solid var(--hdr-sep);
+  }
+  .section .what {
+    font: 400 13px / 20px var(--mono);
+    color: var(--dim-raised);
+  }
+  .section .activity {
+    display: inline-flex;
+    align-items: center;
+    gap: 1ch;
+    margin-left: auto;
+  }
+  .stat,
+  .fact {
+    min-height: 34px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .stat {
+    cursor: pointer;
+  }
+  .stat:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 50%, transparent);
+  }
+  .stat .name {
+    overflow: hidden;
+    font-family: var(--prose);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .fold {
+    display: inline-block;
+    width: 2ch;
+    font-family: var(--mono);
+    color: var(--dim);
+  }
+  .stat .value {
+    font-weight: 600;
+  }
+  .stat.tight .value {
+    color: var(--needs);
+  }
+  .fact .name {
+    padding-left: 2ch;
+    color: var(--dim);
+  }
+  .fact .note {
+    grid-column: 2 / -1;
+    padding-block: 6px;
+    font: 15px / 22px var(--prose);
+  }
+  /* The pool's mean as a bar, and each account's use as a tick on it. */
+  .spread {
+    display: flex;
+    align-items: center;
+    gap: 1.5ch;
+    min-width: 0;
+  }
+  .meter {
+    position: relative;
+    flex: 1;
+    height: 8px;
+    background: var(--mark-soft);
+    border-radius: 4px;
+  }
+  .meter .fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--mark);
+    border-radius: 4px;
+  }
+  .stat.tight .meter .fill {
+    background: var(--needs);
+  }
+  .meter b {
+    position: absolute;
+    top: -4px;
+    width: 2px;
+    height: 16px;
+    margin-left: -1px;
+    background: var(--text);
+  }
+  .meter b.out {
+    background: var(--blocked);
+  }
+  .cover {
+    flex: none;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .reset,
+  .age {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .age {
+    color: var(--dim);
+  }
+  .spark {
+    display: block;
+  }
+  .spark .ok {
+    fill: var(--mark);
+  }
+  .spark .failed {
+    fill: var(--blocked);
+  }
+
+  /* An open row: the accounts behind its mean, and the sum. */
+  .detail {
+    padding: 10px 2ch 14px 4ch;
+    background: var(--code);
+    border-bottom: 1px solid var(--rule);
+  }
+  .accounts {
+    display: grid;
+    grid-template-columns:
+      minmax(12ch, 26ch) minmax(12ch, 20ch) 5ch minmax(100px, 1fr)
+      minmax(12ch, 20ch) minmax(12ch, 20ch);
+    gap: 4px 2ch;
+    align-items: center;
+  }
+  .accounts .who {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .accounts .head {
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .accounts .n {
+    text-align: right;
+  }
+  .accounts .track {
+    position: relative;
+    height: 10px;
+    background: var(--mark-soft);
+  }
+  .accounts .track i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--mark);
+  }
+  .accounts .track i.out {
+    background: var(--blocked);
+  }
+  .accounts .track .mean {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    border-left: 2px dotted var(--text);
+  }
+  .accounts .unknown {
+    grid-column: span 2;
+    font: 14px / 20px var(--prose);
+    color: var(--dim);
+  }
+  .sum {
+    margin: 10px 0 0;
+    font: 14px / 21px var(--prose);
+    color: var(--dim);
+  }
+  .sum code {
+    font-family: var(--mono);
+    color: var(--text);
+  }
+
+  /* The windows on a time axis: a row per account, and per group of an
+     Antigravity account. */
+  .span-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 0.6ch;
+    margin-left: auto;
+    font: 400 13px / 20px var(--mono);
+  }
+  .span-tools .tool {
+    height: 24px;
+  }
+  .span-tools .tool[aria-pressed="true"] {
+    font-weight: 600;
+    background: var(--sel);
+    box-shadow: inset 0 -2px 0 var(--text);
+  }
+  .windows {
+    padding: 0 2ch 6px;
+  }
+  .axis-row {
+    display: grid;
+    grid-template-columns: minmax(18ch, 26ch) minmax(0, 1fr);
+    gap: 0 1.5ch;
+    align-items: center;
+    border-bottom: 1px solid var(--rule);
+  }
+  .axis-row.disabled {
+    opacity: 0.55;
+  }
+  .axis-row .who {
+    min-width: 0;
+    padding: 6px 0;
+  }
+  .who-name {
+    display: flex;
+    align-items: center;
+    gap: 0.8ch;
+    overflow: hidden;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    background: var(--c);
+    border-radius: 50%;
+  }
+  .group {
+    display: block;
+    font: 13px / 18px var(--prose);
+    color: var(--dim);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 0.6ch;
+    margin-top: 3px;
+  }
+  .chip {
+    padding: 0 0.6ch;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--dim-raised);
+    background: var(--hdr);
+    border-radius: 2px;
+  }
+  .chip b {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .chip.tight b {
+    color: var(--needs);
+  }
+  .chip.out b {
+    color: var(--blocked);
+  }
+  .axis-row .track {
+    position: relative;
+    align-self: stretch;
+    min-height: 44px;
+    overflow: hidden;
+    background-image: linear-gradient(
+      to right,
+      var(--rule) 1px,
+      transparent 1px
+    );
+    background-size: calc(100% / var(--cols)) 100%;
+  }
+  .axis-row.head .track {
+    min-height: 38px;
+    background: none;
+  }
+  .tick {
+    position: absolute;
+    top: 3px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--dim);
+    text-align: center;
+    white-space: nowrap;
+  }
+  .tick .day {
+    display: block;
+  }
+  .tick .n {
+    display: block;
+    color: var(--text);
+  }
+  .tick.today .n {
+    font-weight: 600;
+  }
+  .bar {
+    position: absolute;
+    top: 50%;
+    z-index: 1;
+    height: 22px;
+    margin-top: -11px;
+    padding: 0 0.8ch;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 20px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    border-radius: 3px;
+  }
+  .bar.elapsed {
+    color: var(--dim);
+    background: color-mix(in oklab, var(--c) 13%, transparent);
+  }
+  .bar.current {
+    color: var(--text);
+    background: color-mix(in oklab, var(--c) 10%, transparent);
+    border: 1px solid var(--c);
+  }
+  .bar.current.tight {
+    border-color: var(--needs);
+  }
+  .bar.current .use {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--used);
+    background: color-mix(in oklab, var(--c) 42%, transparent);
+  }
+  .bar .label {
+    position: relative;
+  }
+  .bar.next {
+    color: var(--dim);
+    border: 1px dashed var(--edge);
+  }
+  .cool {
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    z-index: 2;
+    background: var(--hatch);
+    border-radius: 2px;
+  }
+  .now {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 2px solid var(--focus);
+  }
+  .axis-row .none {
+    position: absolute;
+    top: 50%;
+    left: 1ch;
+    z-index: 1;
+    margin-top: -10px;
+    padding-right: 0.6ch;
+    font: 13px / 20px var(--prose);
+    color: var(--dim);
+    background: var(--bg);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 2.5ch;
+    margin: 8px 2ch 0;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .legend .key {
+    display: inline-block;
+    width: 3ch;
+    height: 12px;
+    margin-right: 0.8ch;
+    vertical-align: -1px;
+    border-radius: 2px;
+  }
+  .legend .key.current {
+    background: color-mix(in oklab, var(--c-claude) 42%, transparent);
+    border: 1px solid var(--c-claude);
+  }
+  .legend .key.elapsed {
+    background: color-mix(in oklab, var(--c-claude) 13%, transparent);
+  }
+  .legend .key.next {
+    border: 1px dashed var(--edge);
+  }
+  .legend .key.cool {
+    background: var(--hatch);
+  }
+  .legend .key.now {
+    width: 0;
+    border-left: 2px solid var(--focus);
+    border-radius: 0;
+  }
+
+  /* A narrow window drops the ages and the counts of the Ledger and the
+     numbers' columns of the accounts; a phone stacks each account's name
+     over its time axis. The page never scrolls sideways. */
+  @container (max-width: 860px) {
+    :scope {
+      --cols-ledger: minmax(12ch, 1fr) 6ch minmax(100px, 1.4fr)
+        minmax(10ch, 16ch);
+    }
+    :is(.cols, .stat) .age,
+    .cover {
+      display: none;
+    }
+    .accounts {
+      grid-template-columns: minmax(8ch, 1fr) minmax(10ch, 1fr) 5ch minmax(
+          60px,
+          1fr
+        );
+    }
+    .accounts :is(.col-when, .col-seen) {
+      display: none;
+    }
+    .accounts .unknown {
+      grid-column: span 1;
+    }
+  }
+  @container (max-width: 600px) {
+    .axis-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .axis-row .who {
+      padding-bottom: 0;
+    }
+    .axis-row.head .who {
+      display: none;
+    }
+    .tick .day {
+      display: none;
+    }
+  }
+  @container (max-width: 480px) {
+    :scope {
+      --cols-ledger: minmax(0, 1fr) 6ch 14ch;
+    }
+    :is(.cols, .stat) .spread {
+      display: none;
+    }
+    .section .activity {
+      margin-left: 0;
+    }
+    .detail {
+      padding-left: 2ch;
+    }
+    .accounts {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5ch;
+    }
+    .accounts .col-bar {
+      display: none;
+    }
+    .accounts .unknown {
+      grid-column: 1 / -1;
+    }
+    .fact {
+      display: block;
+      padding-block: 6px;
+    }
+    .fact .name {
+      display: block;
+      padding-left: 0;
+      font-size: 13px;
+    }
+    .fact .note {
+      padding-block: 0;
+    }
+  }
+}

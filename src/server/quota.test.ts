@@ -1,6 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { type QuotaAccount, quotaPools } from "../view/quota.ts";
 import { parseConfig } from "./config.ts";
+import {
+  ANSWERED_AT,
+  cannedProxy,
+  claudeAndGpt,
+  claudeUsage,
+  codexUsage,
+  FAILING,
+  gemini,
+} from "./fixtures/quota.ts";
 import type { Target } from "./machine.ts";
 import {
   type AskProxy,
@@ -152,54 +161,6 @@ describe("quotaPools", () => {
   });
 });
 
-// What the providers answered on 2026-11-28, cut to the parts that count.
-const claudeUsage = {
-  five_hour: null,
-  seven_day: { utilization: 4.0, resets_at: "2026-12-05T13:59:59.89+00:00" },
-  seven_day_opus: {
-    utilization: 12.0,
-    resets_at: "2026-12-05T13:59:59.89+00:00",
-  },
-  seven_day_sonnet: null,
-  extra_usage: { is_enabled: false, utilization: 0.0 },
-};
-const codexUsage = {
-  plan_type: "pro",
-  rate_limit: {
-    primary_window: {
-      used_percent: 100,
-      limit_window_seconds: 604800,
-      reset_at: 1796134299,
-    },
-    secondary_window: null,
-  },
-  additional_rate_limits: null,
-  credits: { has_credits: true, unlimited: false, balance: "43443.6786635000" },
-};
-const bucket = (
-  window: string,
-  remainingFraction: number,
-  resetTime: string | null,
-) => ({
-  window,
-  remainingFraction,
-  resetTime,
-});
-const claudeAndGpt = {
-  displayName: "Claude and GPT models",
-  buckets: [
-    bucket("weekly", 0.9986024, "2026-12-03T02:34:03Z"),
-    bucket("5h", 1, null),
-  ],
-};
-const gemini = {
-  displayName: "Gemini Models",
-  buckets: [
-    bucket("weekly", 0.75429845, "2026-12-03T10:16:55Z"),
-    bucket("5h", 0.9776493, "2026-11-28T23:52:28Z"),
-  ],
-};
-
 describe("the providers' answers", () => {
   test("Claude names its windows in percent", () => {
     expect(claudeWindows(claudeUsage, at).map((w) => [w.name, w.used])).toEqual(
@@ -275,7 +236,7 @@ describe("Quota", () => {
         body: JSON.stringify(body),
       });
       if (url.includes("anthropic"))
-        return auth_index === "d0ef6fed9a447567"
+        return auth_index === FAILING
           ? { status_code: 500, body: "" }
           : ok(claudeUsage);
       if (url.includes("chatgpt")) return ok(codexUsage);
@@ -329,6 +290,28 @@ describe("Quota", () => {
     ]);
     expect(byId("xai-7.json")?.windows).toEqual([]);
     expect(published).toEqual([json]);
+  });
+
+  test("a test dashboard's stand-in moves the proxy's answers to now", async () => {
+    const quota = new Quota(config("/key"), [here], () => {}, cannedProxy());
+    const json = await quota.get();
+    const limited = json.accounts.find((a) => a.id === "claude-1.json");
+    // The cooldown ends as long after the fetch as after the fixture's answer.
+    expect(
+      Math.abs(
+        (limited?.coolingUntil ?? 0) -
+          json.fetchedAt -
+          (Date.parse("2026-11-28T16:20:16.041Z") - ANSWERED_AT),
+      ),
+    ).toBeLessThan(5_000);
+    expect(limited?.error).toBe("api.anthropic.com answered 500");
+    const pool = (provider: string) =>
+      json.pools.find((p) => p.provider === provider);
+    expect(pool("claude")?.usable).toBe(3);
+    expect(
+      pool("antigravity")?.windows.find((w) => w.name === "gemini 7d")?.used,
+    ).toBeCloseTo(0.246, 3);
+    expect(pool("codex")?.windows[0]?.used).toBeCloseTo(1);
   });
 
   test("asks once for requests close together, and anew on a POST", async () => {

@@ -114,12 +114,35 @@
     height: 100%;
     background: var(--ml-text);
   }
+  /* The quota of the agent's pool (renderQuota): "out" in red, and a window
+     with less than 10% left in amber. */
+  .mode-line .quota-out {
+    color: var(--blocked);
+    font-weight: 600;
+  }
+  .mode-line .quota-near {
+    color: var(--needs);
+    font-weight: 600;
+  }
+  /* The line above the prompt box that says it in words. */
+  .quota-warning {
+    margin: 0 0 6px;
+    padding: 3px 1.2ch;
+    font: 14px / 21px var(--prose);
+    background: color-mix(in oklab, var(--needs) 12%, var(--bg));
+    border-left: 3px solid var(--needs);
+  }
+  .quota-warning.out {
+    background: color-mix(in oklab, var(--blocked) 12%, var(--bg));
+    border-left-color: var(--blocked);
+  }
   .mode-line .connection {
     color: var(--needs);
   }
   /* The steps of a mode line that would take two lines, each a class that fitBar sets (FIT_STEPS in conversation.ts). Each part's title holds its full text. */
   .mode-line.fit-tokens .tokens,
   .mode-line.fit-context .context-label,
+  .mode-line.fit-quota .quota-label,
   .mode-line.fit-gauge .gauge,
   .mode-line.fit-folder #folder-path,
   .mode-line:not(.fit-folder) #folder-short,

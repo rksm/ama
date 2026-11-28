@@ -278,7 +278,16 @@ test("the buffer menu lists buffers never shown in the overview's order", () => 
       open: [A, B],
       closed: ["/closed/new", "/closed/old"],
     }),
-  ).toEqual(["/", "/closed", "/stats", A, B, "/closed/new", "/closed/old"]);
+  ).toEqual([
+    "/",
+    "/closed",
+    "/stats",
+    "/quota",
+    A,
+    B,
+    "/closed/new",
+    "/closed/old",
+  ]);
 });
 
 test("the buffer menu puts recent buffers first and shown ones last", () => {
@@ -308,6 +317,7 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
     "/",
     "/closed",
     "/stats",
+    "/quota",
     "/agents/storm/c",
     B,
     A,

@@ -487,6 +487,7 @@ keys:
     search: [/, C-s]
     recently-closed: []
     stats: []
+    quota: []
     reset-filters: []
     reload: [g]
     overview: [q]
@@ -684,6 +685,8 @@ keys:
     scroll-up: [PgUp]
     save-edit: [C-c C-c]
     cancel-edit: [ESC, C-c k, C-c C-k]
+    fetch-quota: []
+    quota-window: []
   # The Recently closed page at /closed.
   closed:
     copy-resume: [w r]
@@ -697,6 +700,13 @@ keys:
     add-filter: [f]
     count-sub-agents: [t s]
     fetch-prices: []
+  # The quota page at /quota.
+  quota:
+    windows-span: [v]
+    windows-earlier: ["["]
+    windows-later: ["]"]
+    windows-now: [.]
+    fetch-quota: [g]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

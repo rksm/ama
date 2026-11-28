@@ -287,7 +287,14 @@ export const DEFAULT_CONFIG: Config = {
   avy: DEFAULT_AVY,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   completion: DEFAULT_COMPLETION,
-  keys: { overview: {}, conversation: {}, closed: {}, stats: {}, palette: {} },
+  keys: {
+    overview: {},
+    conversation: {},
+    closed: {},
+    stats: {},
+    quota: {},
+    palette: {},
+  },
   defaultAgent: "claude",
   clippyProfile: "claude",
   agentModels: {

@@ -73,7 +73,7 @@ import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
-import { Quota } from "./quota.ts";
+import { type AskProxy, Quota } from "./quota.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -161,6 +161,8 @@ export interface DashboardOptions {
   cleanup?: CleanupClient;
   /** Gets the public price list for the stats page's cost (prices.ts). Tests pass a stand-in, so no check reaches the network. */
   fetchPrices?: () => Promise<unknown>;
+  /** Asks CLIProxyAPI for the quota (quota.ts). Tests pass a stand-in, so no check reaches the proxy. */
+  askQuota?: AskProxy;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -274,6 +276,7 @@ export async function startDashboard(options: DashboardOptions) {
     () => store.getConfig().quota,
     targets,
     (json, error) => store.setQuota(json, error),
+    options.askQuota,
   );
   quota.start(() => pages.list().open.length > 0);
   await machinesKnown(store, READY_MS);
@@ -517,6 +520,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/closed": framePage,
       "/closed/:id": framePage,
       "/stats": framePage,
+      "/quota": framePage,
       "/icon.svg": new Response(ICON, {
         headers: { "content-type": "image/svg+xml" },
       }),

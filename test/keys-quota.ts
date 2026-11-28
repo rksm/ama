@@ -1,0 +1,249 @@
+// Keyboard check of the quota page and of the quota in a conversation's mode
+// line, in headless Chrome. `just keys` runs it with the other key checks.
+//
+// The test dashboard asks a stand-in for CLIProxyAPI (cannedProxy in
+// src/server/fixtures/quota.ts): the proxy's answers of 2026-11-28, moved
+// to now. Its first Claude account named the only 5-hour window, at 101%,
+// and its provider does not answer, so the Claude pool's 5 hours are at
+// 100% while its week is at 9%; both Codex accounts used their week and go
+// on with credits. The config turns the quota on with a key file that the
+// stand-in never reads. Two fake agents run models of the two pools.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { join } from "node:path";
+import type { QuotaJson } from "../src/view/quota.ts";
+import {
+  js,
+  keysOf,
+  load,
+  press,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+} from "./browser.ts";
+import { CHECK_MS, fakeProfile, fakeSession } from "./fake-session.ts";
+
+const session = fakeSession("keys");
+
+setDefaultTimeout(CHECK_MS);
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+
+/** The server's last answer. */
+const answer = async (): Promise<QuotaJson> =>
+  (await fetch(new URL("api/quota", base))).json();
+const rows = () => keysOf("#rows .stat[data-key]");
+const pressed = (id: string) =>
+  js<string | null>(
+    `document.getElementById(${JSON.stringify(id)}).getAttribute("aria-pressed")`,
+  );
+
+/** Starts a fake agent that names `model`, as the record of a real one does. */
+async function agent(id: string, model: string): Promise<void> {
+  await session.ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      id,
+      "--name",
+      id,
+      "--profile",
+      "-",
+      "--folder",
+      session.dir,
+      "--workspace",
+      "keys",
+      "--model",
+      model,
+    ],
+    JSON.stringify(fakeProfile()),
+  );
+}
+
+beforeAll(async () => {
+  await session.start();
+  await session.workspace("keys", "keys");
+  await agent("fable", "claude-fable-5-2");
+  await agent("sol", "gpt-6.2-sol");
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    "quota:\n  key-file: /no/key/needed\n",
+  );
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+/** Opens the quota page once its Ledger shows. */
+async function quotaPage(): Promise<void> {
+  await load(new URL("quota", base).href);
+  await until(`document.querySelectorAll("#rows .stat").length > 0`);
+}
+
+/** Opens an agent's conversation once its quota shows. */
+async function conversation(id: string): Promise<void> {
+  await load(new URL(`agents/local/${id}`, base).href);
+  await until(`!document.getElementById("quota").hidden`);
+}
+
+test("the Ledger shows each pool's windows, and TAB opens one into its accounts", async () => {
+  await quotaPage();
+  expect(await rows()).toEqual([
+    "claude 5h",
+    "claude 7d",
+    "claude 7d_oi",
+    "claude 7d_opus",
+    "codex 7d",
+    "antigravity gemini 5h",
+    "antigravity gemini 7d",
+    "antigravity claude 5h",
+    "antigravity claude 7d",
+  ]);
+  expect(await text('#rows .stat[data-key="claude 7d"] .value')).toBe("9%");
+  expect(await text('#rows .stat[data-key="claude 5h"] .cover')).toBe("1 of 4");
+  // The account whose provider did not answer, with its cooldown.
+  expect(await text("#rows")).toContain("api.anthropic.com answered 500");
+  expect(await text("#rows")).toContain("in cooldown");
+  // xai names no quota.
+  expect(await text("#rows")).toContain("xAI names no quota");
+
+  await press("n");
+  expect(await selected()).toEqual(["claude 5h"]);
+  await press("n");
+  await press("TAB");
+  expect(await text("#rows .detail .sum")).toContain(
+    "(25% + 4% + 4% + 4%) ÷ 4 = 9%",
+  );
+  await press("<left>");
+  expect(
+    await js<number>(`document.querySelectorAll("#rows .detail").length`),
+  ).toBe(0);
+  await press("S-TAB");
+  expect(
+    await js<number>(`document.querySelectorAll("#rows .detail").length`),
+  ).toBe(9);
+  await press("S-TAB");
+  expect(
+    await js<number>(`document.querySelectorAll("#rows .detail").length`),
+  ).toBe(0);
+});
+
+test("the windows lie on a time axis, weekly or 5 hours, and move", async () => {
+  await quotaPage();
+  expect(await pressed("span-7d")).toBe("true");
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#windows .bar.current").length`,
+    ),
+  ).toBeGreaterThan(5);
+  // The first Claude account rests, so its row shows its cooldown.
+  expect(
+    await js<number>(`document.querySelectorAll("#windows .cool").length`),
+  ).toBe(1);
+  const week = await text("#span-note");
+  await press("v");
+  expect(await pressed("span-5h")).toBe("true");
+  const hours = await text("#span-note");
+  expect(hours).not.toBe(week);
+  await press("[");
+  expect(await text("#span-note")).not.toBe(hours);
+  await press(".");
+  expect(await text("#span-note")).toBe(hours);
+  await press("v");
+  expect(await text("#span-note")).toBe(week);
+});
+
+test("g asks the providers now, as the mode line's segment says", async () => {
+  await quotaPage();
+  const before = (await answer()).fetchedAt;
+  expect(await text("#fetch")).toContain("asked");
+  await press("g");
+  await until(
+    `fetch("/api/quota").then((r) => r.json()).then((j) => j.fetchedAt > ${before})`,
+  );
+  await until(
+    `document.getElementById("echo").textContent.includes("Asked the providers")`,
+  );
+});
+
+test("the quota command opens the page from another page", async () => {
+  await load(base);
+  await until(`document.querySelector("#mode-line")`);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("open the quota page");
+  await press("RET");
+  await until(`location.pathname === "/quota"`);
+  await until(`document.querySelectorAll("#rows .stat").length > 0`);
+});
+
+test("a conversation shows its pool's week, and the low window in amber and above the prompt box", async () => {
+  await conversation("fable");
+  const segment = await text("#quota");
+  expect(segment).toContain("9%");
+  expect(segment).toContain("7d");
+  expect(await text("#quota .quota-near")).toBe("5h 100%");
+  expect(
+    await js<boolean>(`document.getElementById("quota-warning").hidden`),
+  ).toBe(false);
+  expect(await text("#quota-warning")).toContain(
+    "Claude 5 hours: 100% used, 0% left",
+  );
+});
+
+test("Claude Code on a GPT model shows the Codex pool, which goes on with credits", async () => {
+  await conversation("sol");
+  expect(await text("#quota .quota-near")).toBe("100%");
+  expect(await text("#quota-warning")).toContain(
+    "Codex goes on with its credits",
+  );
+});
+
+test("the segment's menu, and quota-window, pick the window that it shows", async () => {
+  await conversation("fable");
+  await js(`document.getElementById("quota").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".menu:popover-open .menu-item .label")].map((l) => l.firstChild.textContent)`,
+    ),
+  ).toEqual([
+    "5 hours",
+    "7 days",
+    "Ask the providers now",
+    "Open the quota page",
+  ]);
+  await js(
+    `[...document.querySelectorAll(".menu:popover-open .menu-item")].find((b) => b.textContent.startsWith("5 hours")).click()`,
+  );
+  await until(`document.querySelector("#quota .muted")?.textContent === "5h"`);
+  // The 5 hours show, so no other window joins the segment.
+  expect(
+    await js<number>(`document.querySelectorAll("#quota .quota-near").length`),
+  ).toBe(1);
+  expect(await text("#quota .quota-near")).toBe("100%");
+  // The palette's quota-window opens the same menu, without a key.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("pick the quota window");
+  await press("RET");
+  await until(
+    `document.getElementById("quota").getAttribute("aria-expanded") === "true"`,
+  );
+  await js(
+    `[...document.querySelectorAll(".menu:popover-open .menu-item")].find((b) => b.textContent.startsWith("7 days")).click()`,
+  );
+  await until(`document.querySelector("#quota .muted")?.textContent === "7d"`);
+});

@@ -1301,6 +1301,7 @@ export function openOverview(
           run: () => go(root, "/closed"),
         },
         { label: "Stats", key: keyOf("stats"), run: () => go(root, "/stats") },
+        { label: "Quota", key: keyOf("quota"), run: () => go(root, "/quota") },
         { label: "Keys", key: keyOf("help"), run: () => runCommand("help") },
       ];
     }
@@ -2836,6 +2837,7 @@ export function openOverview(
       search: () => byId<HTMLInputElement>("q").select(),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
+      quota: () => go(root, "/quota"),
 
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

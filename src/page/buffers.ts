@@ -13,6 +13,7 @@ export type BufferKind =
   | "overview"
   | "recently-closed"
   | "stats"
+  | "quota"
   | "agent"
   | "subagent"
   | "closed-agent";
@@ -21,6 +22,7 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/$/, "overview"],
   [/^\/closed$/, "recently-closed"],
   [/^\/stats$/, "stats"],
+  [/^\/quota$/, "quota"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
   [/^\/closed\/[^/]+$/, "closed-agent"],
@@ -293,7 +295,14 @@ export function rankBuffers({
   open,
   closed,
 }: MenuBuffers): string[] {
-  const listed = new Set(["/", "/closed", "/stats", ...open, ...closed]);
+  const listed = new Set([
+    "/",
+    "/closed",
+    "/stats",
+    "/quota",
+    ...open,
+    ...closed,
+  ]);
   const isListed = (address: string) =>
     listed.has(address) ||
     (bufferKind(address) === "subagent" &&

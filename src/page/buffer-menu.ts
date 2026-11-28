@@ -43,6 +43,7 @@ const KIND_SECTION: Record<BufferKind, string> = {
   overview: "Pages",
   "recently-closed": "Pages",
   stats: "Pages",
+  quota: "Pages",
   "closed-agent": "Closed",
   subagent: "Subagents",
 };
@@ -75,6 +76,14 @@ export function openBufferMenu(
     [
       "/stats",
       { label: "Stats", detail: "Numbers about the agents", chip: page },
+    ],
+    [
+      "/quota",
+      {
+        label: "Quota",
+        detail: "How much of the model accounts' limits is used",
+        chip: page,
+      },
     ],
   ]);
 

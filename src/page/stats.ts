@@ -910,6 +910,7 @@ export function openStats(
       "fetch-prices": () => fetchPrices(),
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
+      quota: () => go(root, "/quota"),
     };
 
     /** The palette's entries after the commands. */

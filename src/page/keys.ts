@@ -693,6 +693,22 @@ export const STATS_PAGE = {
 } as const;
 
 /**
+ * Opens the quota page. The other pages bind it, without default keys:
+ * config.yaml's keys section can give it some.
+ */
+export const QUOTA_PAGE = {
+  name: "quota",
+  label: "Open the quota page",
+  keys: [],
+} as const;
+
+/** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
+const FETCH_QUOTA = {
+  name: "fetch-quota",
+  label: "Ask the providers for the quota now",
+} as const;
+
+/**
  * Opens the label picker (labels.ts): for the overview's selected agent or
  * workspace, and for the conversation page's agent.
  */
@@ -1243,6 +1259,7 @@ export const OVERVIEW = [
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       RECENTLY_CLOSED,
       STATS_PAGE,
+      QUOTA_PAGE,
     ],
   },
   {
@@ -1544,6 +1561,13 @@ export const CONVERSATION = [
       },
       RECENTLY_CLOSED,
       STATS_PAGE,
+      QUOTA_PAGE,
+      { ...FETCH_QUOTA, keys: [] },
+      {
+        name: "quota-window",
+        label: "Pick the quota window that the mode line shows",
+        keys: [],
+      },
       {
         name: "open-link",
         label:
@@ -1747,6 +1771,7 @@ export const CLOSED = [
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       STATS_PAGE,
+      QUOTA_PAGE,
       SUB_AGENTS,
       HELP,
       PREFIX_ARGUMENT,
@@ -1824,6 +1849,87 @@ export const STATS = [
       },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
+      QUOTA_PAGE,
+      HELP,
+      PREFIX_ARGUMENT,
+    ],
+  },
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The quota page's bindings. See BRIEF.org, "Keyboard". The selected item is
+ * a window's row of the Ledger. The windows on the time axis under it move
+ * with their own keys.
+ */
+export const QUOTA = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
+      { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
+      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the row to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The selected row",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "Show or hide the accounts behind the window",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Hide all accounts, or show all when all are hidden",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "fold",
+        label: "Hide the accounts behind the window",
+        keys: ["←"],
+      },
+      {
+        name: "unfold",
+        label: "Show the accounts behind the window",
+        keys: ["→"],
+      },
+    ],
+  },
+  {
+    title: "The windows",
+    context: "list",
+    commands: [
+      {
+        name: "windows-span",
+        label: "Show the weekly windows, or the 5-hour ones",
+        keys: ["v"],
+      },
+      { name: "windows-earlier", label: "Show an earlier span", keys: ["["] },
+      { name: "windows-later", label: "Show a later span", keys: ["]"] },
+      { name: "windows-now", label: "Show the span around now", keys: ["."] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { ...FETCH_QUOTA, keys: ["g"] },
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      RECENTLY_CLOSED,
+      STATS_PAGE,
       HELP,
       PREFIX_ARGUMENT,
     ],
@@ -1922,6 +2028,7 @@ export const TABLES = {
   conversation: CONVERSATION,
   closed: CLOSED,
   stats: STATS,
+  quota: QUOTA,
   palette: PALETTE,
 } as const;
 
