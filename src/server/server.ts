@@ -73,6 +73,7 @@ import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
+import { Quota } from "./quota.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -294,6 +295,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     stats,
+    quota: new Quota(() => store.getConfig().quota, targets),
     editor: options.editor,
     configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
@@ -391,6 +393,8 @@ export interface ServeOptions {
   closed: ClosedList;
   /** The stats page's turns. Without it, the page's route answers 404. */
   stats?: Stats;
+  /** The model accounts' quota. Without it, the quota route answers 404. */
+  quota?: Quota;
   waitMs?: number;
   editor?: string;
   /** config.yaml, which edit-config opens (config.ts). */
@@ -705,6 +709,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/stats/prices": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.stats?.respondPrices(req, store.getConfig().stats.prices) ??
+        errorResponse(404, "Not found"),
+      "/api/quota": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.quota?.respond(req) ??
         errorResponse(404, "Not found"),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>

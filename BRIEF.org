@@ -1414,6 +1414,9 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~meta-repo~ | an absolute path, or ~null~ | ~null~ | The app's own git repo. With it, the palette of every page offers "Start meta agent", which makes a worktree of the repo at the head of its branch ~live~ and starts an agent there with the profile ~meta~, which ~profiles~ must then hold ([[*Meta agents]]). |
 | ~scratch-dir~ | an absolute path, or one from =~/= | =~/.cache/all-my-agents/scratch= | The folder of the scratch agents' folders ([[*Scratch agents]]). |
 | ~stats.prices~ | a price per model name: ~input~, ~cache-read~, ~cache-write~, and ~output~, in dollars per million tokens | none | Robert's own price of a model, for the stats page's estimated cost ([[*Stats]]). It wins over the fetched price list. A name also prices each model whose name starts with it, and the longest such name wins. |
+| ~quota.machine~ | a machine's label, or null | null | The machine of ~machines~ that runs CLIProxyAPI, or this machine for null ([[*Quota]]). |
+| ~quota.url~ | an address without a path | =http://127.0.0.1:8317= | The proxy's address on that machine. |
+| ~quota.key-file~ | an absolute path, or one from =~/=, or null | null | A file on the server's machine that holds the proxy's management key in plain text. Quota is off while it is null. |
 | ~agent-models.<agent>.model~, ~agent-models.<agent>.effort~ | one word each, by the names that the agent's program takes on its command line | the program's own | The model and the effort that a new ~claude~, ~codex~, or ~pi~ agent starts with (see [[*Starting agents]]). Resume and Fork do not use them: they go on with the model and effort of their record. |
 | ~labels.rules~ | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
 | ~labels.ai~ | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
@@ -2440,6 +2443,20 @@ The page (=src/page/stats.ts=) does all the counting, so a filter asks the serve
 
 =src/view/stats.ts= holds what the server and the page share: the JSON of ~GET /api/stats~, with a turn as a row, the filter and its query, the measures, the dimensions, the buckets of time, and the numbers' formats.
 
+** Quota
+
+All of Robert's harnesses reach their models through CLIProxyAPI, a proxy on agent-1 that hands each conversation to one of his accounts for its provider, such as one of several Claude accounts. Its router is ~weighted-round-robin~ with session affinity for 24 h. The proxy keeps the rate-limit headers of each account's last response, and of the last response per model. The server reads them, and shows how much of each account's limits is used, and how much of each provider's pool. The pages that show it are still in design.
+
+- The source is the proxy's management API, ~GET /v0/management/auth-files~. It takes only requests from its own machine, since =allow-remote= is off, and a request through =tailscale serve= would come with a tailnet address. So the server runs curl on the proxy's machine, over SSH, with the key in a here-document on stdin, never on a command line (=src/server/quota.ts=). The proxy keeps only a hash of its key, so =config.yaml='s ~quota.key-file~ names a file on the server's machine with the key in plain text. Five wrong keys ban the address for 30 minutes.
+- The section ~quota~ of =config.yaml= names the proxy's machine, its address there, and the key file. Quota is off while the key file is null, as in the repo's defaults.
+- A window is a limit's span, such as 5 hours or 7 days, and its use. Claude's headers name each window, such as =5h=, =7d=, and a model's own =7d_oi=, with the use as a fraction, the reset in Unix seconds, and a status such as ~allowed~ or ~rejected~. They leave out the 5h window while the 7d one binds, so a missing window is unknown, not unused. Codex names a primary and a secondary window by their minutes, with the use in percent; it has only the weekly one now, and a window of 0 minutes counts as none. Codex also names its plan and its credits, which it spends once a window is used up. Antigravity's and xai's responses carry no quota, so their accounts have only the proxy's cooldown and request counts.
+- Each window of an account comes from its newest response that named it. A window whose reset passed counts as unused.
+- An account in cooldown is one that the proxy rests after a limit, until the cooldown's ~retry_at~.
+- A pool is a provider's accounts, which its agents draw on alike. A pool's window is the mean use of the accounts that named it, each counted up to 100%, with the earliest reset among them and the number of accounts in the mean. A disabled account adds nothing. An account in cooldown counts with its use. Robert's example: one Claude account at 50% of its 7 days and one at 100% make 75%.
+- ~GET /api/quota~ asks the proxy at most every 30 s. Requests within that time get the last answer, and requests close together share one call.
+
+=src/view/quota.ts= holds the JSON of ~GET /api/quota~ and the rule of the pools, for the server, the pages, and the CLI.
+
 ** HTTP API
 
 Every route with data checks the ~Host~ header first, so a page cannot read it through DNS rebinding, and only Robert gets in from the tailnet. The page and its files hold no data. The routes that change something also check ~Origin~ and take only JSON (see [[*Agent actions]]). In a path, =<machine>= is a machine's ID or label, and =<agent>= an agent's ID on it.
@@ -2562,6 +2579,7 @@ The closed agents:
 | GET | ~/api/stats~ | the turns of every agent, as the last read left them: ~{agents, harnesses, models, efforts, turns, unpriced, prices, scan}~ ([[*Stats]]). With ~refresh~, the server also reads the transcripts again, and ~scan.running~ says until when |
 | GET | ~/api/stats/prices~ | the price of each model that the stats count: ~{source, fetchedAt, listed, models, unpriced}~, with ~models~ as ~{model, price, counted}~, where ~counted~ says that the harness counts the model's cost itself |
 | POST | ~/api/stats/prices~ | fetches the public price list anew, and answers as the GET. 502 when the fetch failed |
+| GET | ~/api/quota~ | the model accounts' quota from CLIProxyAPI: ~{fetchedAt, accounts, pools}~ ([[*Quota]]). 404 while =config.yaml= names no key file, 502 when the proxy does not answer |
 | POST | ~/api/closed/<id>/refresh~ | summarizes the agent again from its transcript and answers the entry. 409 when the dashboard reads no transcript of it or the summaries are off |
 | POST | ~/api/closed/<id>/forget~ | deletes the agent's folder on its machine and removes the entry |
 | GET | ~/api/closed/<id>/log~ | ~{log}~: the end of the runner's log. 409 for an agent whose runner never ran |

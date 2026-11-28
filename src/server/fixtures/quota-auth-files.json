@@ -1,0 +1,598 @@
+{
+  "observed_at": "2026-11-28T14:43:49.316558022Z",
+  "files": [
+    {
+      "id": "antigravity-0.json",
+      "auth_index": "99c815bebcc92a7b",
+      "provider": "antigravity",
+      "label": "antigravity-0@example.com",
+      "email": "antigravity-0@example.com",
+      "name": "antigravity-0.json",
+      "disabled": false,
+      "unavailable": false,
+      "status": "active",
+      "status_message": "",
+      "quota": {
+        "signals": {}
+      },
+      "model_quotas": null,
+      "cooldowns": [],
+      "success": 615,
+      "failed": 6,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 23,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 23,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 6,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "claude-1.json",
+      "auth_index": "d0ef6fed9a447567",
+      "provider": "claude",
+      "label": "claude-1@example.com",
+      "email": "claude-1@example.com",
+      "name": "claude-1.json",
+      "disabled": false,
+      "unavailable": true,
+      "status": "error",
+      "status_message": "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"This request would exceed your account's rate limit. Please try again later.\"},\"request_id\":\"req_x\"}",
+      "quota": {
+        "observed_at": "2026-11-28T13:50:54.005065074Z",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1795882800",
+          "Anthropic-Ratelimit-Unified-5h-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-5h-Surpassed-Threshold": "1.0",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "1.01",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796396400",
+          "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.25",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled_until",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+          "Anthropic-Ratelimit-Unified-Reset": "1795882800",
+          "Anthropic-Ratelimit-Unified-Status": "rejected",
+          "Retry-After": "8946"
+        }
+      },
+      "model_quotas": {
+        "claude-fable-5-2": {
+          "observed_at": "2026-11-28T12:17:42.672410427Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.54",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796396400",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.2",
+            "Anthropic-Ratelimit-Unified-7d_oi-Reset": "1796396400",
+            "Anthropic-Ratelimit-Unified-7d_oi-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.28",
+            "Anthropic-Ratelimit-Unified-Fallback": "available",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled_until",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+            "Anthropic-Ratelimit-Unified-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        },
+        "claude-opus-5-5": {
+          "observed_at": "2026-11-28T13:50:54.005065074Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-5h-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-5h-Surpassed-Threshold": "1.0",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "1.01",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796396400",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.25",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled_until",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+            "Anthropic-Ratelimit-Unified-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-Status": "rejected",
+            "Retry-After": "8946"
+          }
+        }
+      },
+      "cooldowns": [
+        {
+          "scope": "credential",
+          "reason": "credential_quota",
+          "retry_at": "2026-11-28T16:20:16.041864371Z",
+          "remaining_seconds": 5787
+        },
+        {
+          "scope": "model",
+          "model_key": "claude-fable-5-2",
+          "reason": "credential_quota",
+          "retry_at": "2026-11-28T16:20:16.041864371Z",
+          "remaining_seconds": 5787
+        },
+        {
+          "scope": "model",
+          "model_key": "claude-opus-5-5",
+          "reason": "quota",
+          "retry_at": "2026-11-28T16:20:16.041864371Z",
+          "remaining_seconds": 5787,
+          "backoff_level": 0,
+          "http_status": 429
+        }
+      ],
+      "success": 616,
+      "failed": 1,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 0,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 0,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 0,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "claude-2.json",
+      "auth_index": "2d84e24c15c251d5",
+      "provider": "claude",
+      "label": "claude-2@example.com",
+      "email": "claude-2@example.com",
+      "name": "claude-2.json",
+      "disabled": false,
+      "unavailable": false,
+      "status": "active",
+      "status_message": "",
+      "quota": {
+        "observed_at": "2026-11-28T14:43:39.347443586Z",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796479200",
+          "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.02",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+          "Anthropic-Ratelimit-Unified-Reset": "1796479200",
+          "Anthropic-Ratelimit-Unified-Status": "allowed"
+        }
+      },
+      "model_quotas": {
+        "claude-opus-5-5": {
+          "observed_at": "2026-11-28T14:43:39.347443586Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796479200",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.02",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+            "Anthropic-Ratelimit-Unified-Reset": "1796479200",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        }
+      },
+      "cooldowns": [],
+      "success": 536,
+      "failed": 1,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 113,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 155,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 52,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "claude-3.json",
+      "auth_index": "0e96ccd33b7ac0ff",
+      "provider": "claude",
+      "label": "claude-3@example.com",
+      "email": "claude-3@example.com",
+      "name": "claude-3.json",
+      "disabled": false,
+      "unavailable": false,
+      "status": "active",
+      "status_message": "",
+      "quota": {
+        "observed_at": "2026-11-28T14:43:30.225835133Z",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796425200",
+          "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.07",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+          "Anthropic-Ratelimit-Unified-Reset": "1796425200",
+          "Anthropic-Ratelimit-Unified-Status": "allowed"
+        }
+      },
+      "model_quotas": {
+        "claude-fable-5-2": {
+          "observed_at": "2026-11-28T13:55:48.354301756Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796425200",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.04",
+            "Anthropic-Ratelimit-Unified-7d_oi-Reset": "1796425200",
+            "Anthropic-Ratelimit-Unified-7d_oi-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.03",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+            "Anthropic-Ratelimit-Unified-Reset": "1796425200",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        },
+        "claude-opus-5-5": {
+          "observed_at": "2026-11-28T14:43:30.225835133Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796425200",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.07",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "out_of_credits",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "seven_day",
+            "Anthropic-Ratelimit-Unified-Reset": "1796425200",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        }
+      },
+      "cooldowns": [],
+      "success": 1144,
+      "failed": 0,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 176,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 104,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 48,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "claude-4.json",
+      "auth_index": "c44111714280a3bf",
+      "provider": "claude",
+      "label": "claude-4@example.com",
+      "email": "claude-4@example.com",
+      "name": "claude-4.json",
+      "disabled": false,
+      "unavailable": false,
+      "status": "active",
+      "status_message": "",
+      "quota": {
+        "observed_at": "2026-11-28T14:43:48.601088305Z",
+        "signals": {
+          "Anthropic-Ratelimit-Unified-5h-Reset": "1795882800",
+          "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-5h-Utilization": "0.26",
+          "Anthropic-Ratelimit-Unified-7d-Reset": "1796342400",
+          "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+          "Anthropic-Ratelimit-Unified-7d-Utilization": "0.51",
+          "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+          "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled",
+          "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+          "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+          "Anthropic-Ratelimit-Unified-Reset": "1795882800",
+          "Anthropic-Ratelimit-Unified-Status": "allowed"
+        }
+      },
+      "model_quotas": {
+        "claude-fable-5-2": {
+          "observed_at": "2026-11-28T13:55:22.58140261Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.15",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796342400",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.49",
+            "Anthropic-Ratelimit-Unified-7d_oi-Reset": "1796342400",
+            "Anthropic-Ratelimit-Unified-7d_oi-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.51",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+            "Anthropic-Ratelimit-Unified-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        },
+        "claude-opus-5-5": {
+          "observed_at": "2026-11-28T14:43:48.601088305Z",
+          "signals": {
+            "Anthropic-Ratelimit-Unified-5h-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-5h-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-5h-Utilization": "0.26",
+            "Anthropic-Ratelimit-Unified-7d-Reset": "1796342400",
+            "Anthropic-Ratelimit-Unified-7d-Status": "allowed",
+            "Anthropic-Ratelimit-Unified-7d-Utilization": "0.51",
+            "Anthropic-Ratelimit-Unified-Fallback-Percentage": "0.5",
+            "Anthropic-Ratelimit-Unified-Overage-Disabled-Reason": "org_level_disabled",
+            "Anthropic-Ratelimit-Unified-Overage-Status": "rejected",
+            "Anthropic-Ratelimit-Unified-Representative-Claim": "five_hour",
+            "Anthropic-Ratelimit-Unified-Reset": "1795882800",
+            "Anthropic-Ratelimit-Unified-Status": "allowed"
+          }
+        }
+      },
+      "cooldowns": [],
+      "success": 1062,
+      "failed": 0,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 153,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 87,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 8,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "codex-5.json",
+      "auth_index": "ae0c03c81bafdaad",
+      "provider": "codex",
+      "label": "codex-5@example.com",
+      "email": "codex-5@example.com",
+      "name": "codex-5.json",
+      "disabled": false,
+      "unavailable": false,
+      "status": "active",
+      "status_message": "",
+      "quota": {
+        "observed_at": "2026-11-28T14:43:47.85008797Z",
+        "signals": {
+          "X-Codex-Active-Limit": "premium",
+          "X-Codex-Credits-Balance": "44294.8695700000",
+          "X-Codex-Credits-Has-Credits": "True",
+          "X-Codex-Credits-Unlimited": "False",
+          "X-Codex-Plan-Type": "pro",
+          "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+          "X-Codex-Primary-Reset-After-Seconds": "257290",
+          "X-Codex-Primary-Reset-At": "1796134299",
+          "X-Codex-Primary-Used-Percent": "100",
+          "X-Codex-Primary-Window-Minutes": "10080",
+          "X-Codex-Secondary-Reset-After-Seconds": "0",
+          "X-Codex-Secondary-Used-Percent": "0",
+          "X-Codex-Secondary-Window-Minutes": "0"
+        }
+      },
+      "model_quotas": {
+        "gpt-6-astra": {
+          "observed_at": "2026-11-28T14:43:47.85008797Z",
+          "signals": {
+            "X-Codex-Active-Limit": "premium",
+            "X-Codex-Credits-Balance": "44294.8695700000",
+            "X-Codex-Credits-Has-Credits": "True",
+            "X-Codex-Credits-Unlimited": "False",
+            "X-Codex-Plan-Type": "pro",
+            "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+            "X-Codex-Primary-Reset-After-Seconds": "257290",
+            "X-Codex-Primary-Reset-At": "1796134299",
+            "X-Codex-Primary-Used-Percent": "100",
+            "X-Codex-Primary-Window-Minutes": "10080",
+            "X-Codex-Secondary-Reset-After-Seconds": "0",
+            "X-Codex-Secondary-Used-Percent": "0",
+            "X-Codex-Secondary-Window-Minutes": "0"
+          }
+        },
+        "gpt-6-luna": {
+          "observed_at": "2026-11-28T14:42:26.335282221Z",
+          "signals": {
+            "X-Codex-Active-Limit": "premium",
+            "X-Codex-Credits-Balance": "44329.6401240000",
+            "X-Codex-Credits-Has-Credits": "True",
+            "X-Codex-Credits-Unlimited": "False",
+            "X-Codex-Plan-Type": "pro",
+            "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+            "X-Codex-Primary-Reset-After-Seconds": "257356",
+            "X-Codex-Primary-Reset-At": "1796134299",
+            "X-Codex-Primary-Used-Percent": "100",
+            "X-Codex-Primary-Window-Minutes": "10080",
+            "X-Codex-Secondary-Reset-After-Seconds": "0",
+            "X-Codex-Secondary-Used-Percent": "0",
+            "X-Codex-Secondary-Window-Minutes": "0"
+          }
+        },
+        "gpt-6.1-sol": {
+          "observed_at": "2026-11-28T14:43:44.272644519Z",
+          "signals": {
+            "X-Codex-Active-Limit": "premium",
+            "X-Codex-Credits-Balance": "44275.2792100000",
+            "X-Codex-Credits-Has-Credits": "True",
+            "X-Codex-Credits-Unlimited": "False",
+            "X-Codex-Plan-Type": "pro",
+            "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+            "X-Codex-Primary-Reset-After-Seconds": "257278",
+            "X-Codex-Primary-Reset-At": "1796134299",
+            "X-Codex-Primary-Used-Percent": "100",
+            "X-Codex-Primary-Window-Minutes": "10080",
+            "X-Codex-Secondary-Reset-After-Seconds": "0",
+            "X-Codex-Secondary-Used-Percent": "0",
+            "X-Codex-Secondary-Window-Minutes": "0"
+          }
+        }
+      },
+      "cooldowns": [],
+      "success": 1957,
+      "failed": 1,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 97,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 134,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 64,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "codex-6.json",
+      "auth_index": "0500167299c8c50e",
+      "provider": "codex",
+      "label": "codex-6@example.com",
+      "email": "codex-6@example.com",
+      "name": "codex-6.json",
+      "disabled": false,
+      "unavailable": false,
+      "status": "active",
+      "status_message": "",
+      "quota": {
+        "observed_at": "2026-11-28T14:03:42.001772892Z",
+        "signals": {
+          "X-Codex-Active-Limit": "premium",
+          "X-Codex-Credits-Balance": "57321.0068170000",
+          "X-Codex-Credits-Has-Credits": "True",
+          "X-Codex-Credits-Unlimited": "False",
+          "X-Codex-Plan-Type": "pro",
+          "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+          "X-Codex-Primary-Reset-After-Seconds": "339301",
+          "X-Codex-Primary-Reset-At": "1796213919",
+          "X-Codex-Primary-Used-Percent": "7",
+          "X-Codex-Primary-Window-Minutes": "10080",
+          "X-Codex-Secondary-Reset-After-Seconds": "0",
+          "X-Codex-Secondary-Used-Percent": "0",
+          "X-Codex-Secondary-Window-Minutes": "0"
+        }
+      },
+      "model_quotas": {
+        "gpt-6.1-sol": {
+          "observed_at": "2026-11-28T14:03:42.001772892Z",
+          "signals": {
+            "X-Codex-Active-Limit": "premium",
+            "X-Codex-Credits-Balance": "57321.0068170000",
+            "X-Codex-Credits-Has-Credits": "True",
+            "X-Codex-Credits-Unlimited": "False",
+            "X-Codex-Plan-Type": "pro",
+            "X-Codex-Primary-Over-Secondary-Limit-Percent": "0",
+            "X-Codex-Primary-Reset-After-Seconds": "339301",
+            "X-Codex-Primary-Reset-At": "1796213919",
+            "X-Codex-Primary-Used-Percent": "7",
+            "X-Codex-Primary-Window-Minutes": "10080",
+            "X-Codex-Secondary-Reset-After-Seconds": "0",
+            "X-Codex-Secondary-Used-Percent": "0",
+            "X-Codex-Secondary-Window-Minutes": "0"
+          }
+        }
+      },
+      "cooldowns": [],
+      "success": 47,
+      "failed": 0,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 0,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 0,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 0,
+          "failed": 0
+        }
+      ]
+    },
+    {
+      "id": "xai-7.json",
+      "auth_index": "55675ff9f38b5f1d",
+      "provider": "xai",
+      "label": "xai-7@example.com",
+      "email": "xai-7@example.com",
+      "name": "xai-7.json",
+      "disabled": false,
+      "unavailable": false,
+      "status": "active",
+      "status_message": "",
+      "quota": {
+        "signals": {}
+      },
+      "model_quotas": null,
+      "cooldowns": [],
+      "success": 0,
+      "failed": 0,
+      "recent_requests": [
+        {
+          "time": "14:20-14:30",
+          "success": 0,
+          "failed": 0
+        },
+        {
+          "time": "14:30-14:40",
+          "success": 0,
+          "failed": 0
+        },
+        {
+          "time": "14:40-14:50",
+          "success": 0,
+          "failed": 0
+        }
+      ]
+    }
+  ]
+}
