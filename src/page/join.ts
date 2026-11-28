@@ -1,6 +1,6 @@
 // The joins of lines in a text field, as Robert's rk/join-line and
-// rk/join-lines-with in Emacs. This rule lives apart from the DOM code, so
-// tests can run it.
+// rk/join-lines-with in Emacs, and their moves, as move-text. These rules
+// live apart from the DOM code, so tests can run them.
 
 import type { Shift } from "./indent.ts";
 
@@ -78,4 +78,36 @@ export function joinLinesWith(
     .filter((line) => line !== "")
     .join(separator);
   return { from, to, text, start: from, end: from };
+}
+
+/**
+ * Moves the lines that the selection from `start` to `end` touches past the
+ * line above them, with `step` -1, or below them, with 1, as Emacs's
+ * move-text-up and move-text-down. The selection moves with its text.
+ * Undefined at the text's first or last line.
+ */
+export function moveLines(
+  value: string,
+  start: number,
+  end: number,
+  step: -1 | 1,
+): Shift | undefined {
+  const [from, to] = linesOf(value, start, end);
+  const lines = value.slice(from, to);
+  if (step === -1) {
+    if (from === 0) return undefined;
+    const above = lineStart(value, from - 1);
+    const other = value.slice(above, from - 1);
+    const by = other.length + 1;
+    const text = `${lines}\n${other}`;
+    return { from: above, to, text, start: start - by, end: end - by };
+  }
+  if (to === value.length) return undefined;
+  const below = lineEnd(value, to + 1);
+  const other = value.slice(to + 1, below);
+  const by = other.length + 1;
+  const text = `${other}\n${lines}`;
+  // A selection that ends at the start of the last line ends with the text.
+  const last = Math.min(end + by, value.length);
+  return { from, to: below, text, start: start + by, end: last };
 }

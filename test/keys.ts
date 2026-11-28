@@ -1401,6 +1401,22 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("s-D");
   expect(await value()).toBe("abab\ncd\ncd\nef");
   expect(await selection()).toEqual([2, 2]);
+  // C-s-n and C-s-p move the line, or the lines of the selection, past the
+  // line below or above, and the cursor or the selection with them.
+  await press("C-s-n");
+  expect(await value()).toBe("cd\nabab\ncd\nef");
+  expect(await selection()).toEqual([5, 5]);
+  await js(
+    `document.querySelector("${PROMPT}").setSelectionRange(4, 9, "backward")`,
+  );
+  await press("C-s-p");
+  expect(await value()).toBe("abab\ncd\ncd\nef");
+  expect(await selection()).toEqual([1, 6]);
+  expect(
+    await js<string>(`document.querySelector("${PROMPT}").selectionDirection`),
+  ).toBe("backward");
+  await press("C-s-p");
+  expect(await value()).toBe("abab\ncd\ncd\nef");
   await js(
     `document.querySelector("${PROMPT}").setSelectionRange(1, 3, "backward")`,
   );
@@ -2412,6 +2428,55 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await press("ESC");
 });
 
+test("the prompt box scrolls its cursor into view after a move that the page makes, as M-> and M-<, and C-l scrolls the cursor's line to the center, the top, and the bottom", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  const preview = `${box}.parentElement.querySelector(".overtype-preview")`;
+  const scroll = () =>
+    js<number[]>(
+      `[${box}.scrollTop, ${box}.scrollHeight - ${box}.clientHeight, ${preview}.scrollTop]`,
+    );
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  const text = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(text)})`,
+  );
+  await press("M-<");
+  await until(`${box}.scrollTop === 0`);
+  expect((await scroll())[2]).toBe(0);
+  await press("M->");
+  await until(
+    `${box}.scrollTop > 0 && ${box}.scrollTop === ${box}.scrollHeight - ${box}.clientHeight`,
+  );
+  const [top, , previewTop] = await scroll();
+  expect(previewTop).toBe(top);
+  // C-l scrolls the cursor's line to the center, then the top, then the
+  // bottom of the box, inside its padding.
+  const line = `[...${preview}.querySelectorAll("div")].find((d) => d.textContent === "line 30")`;
+  const at = (place: string) =>
+    until(`(() => {
+      const l = ${line}.getBoundingClientRect();
+      const b = ${box}.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(${box}).paddingTop);
+      const off = { center: (l.top + l.bottom - b.top - b.bottom) / 2, top: l.top - b.top - pad, bottom: b.bottom - pad - l.bottom }.${place};
+      return Math.abs(off) < 2;
+    })()`);
+  await js(
+    `${box}.setSelectionRange(${text.indexOf("line 30")}, ${text.indexOf("line 30")})`,
+  );
+  await at("top");
+  await press("C-l");
+  await at("center");
+  await press("C-l");
+  await at("top");
+  await press("C-l");
+  await at("bottom");
+  await press("C-l");
+  await at("center");
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
 test("M-^ and C-c j join lines as Robert's rk/join-line, and with emacs-selection C-c j , and C-c j SPC join the region's lines", async () => {
   const setting = () =>
     js<unknown>(
@@ -2451,6 +2516,17 @@ test("M-^ and C-c j join lines as Robert's rk/join-line, and with emacs-selectio
     await press("C-c j SPC");
     expect(await value()).toBe("a b");
     expect(await cursor()).toBe(0);
+    // The region stays on after C-s-n, as in Emacs, so C-f goes on selecting.
+    await write("a\nb\nc");
+    await js(`${box}.setSelectionRange(0, 0)`);
+    await press("C-SPC");
+    await press("C-f");
+    await press("C-s-n");
+    expect(await value()).toBe("b\na\nc");
+    await press("C-f");
+    expect(
+      await js<number[]>(`[${box}.selectionStart, ${box}.selectionEnd]`),
+    ).toEqual([2, 4]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }

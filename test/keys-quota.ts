@@ -7,7 +7,11 @@
 // and its provider does not answer, so the Claude pool's 5 hours are at
 // 100% while its week is at 9%; both Codex accounts used their week and go
 // on with credits. The config turns the quota on with a key file that the
-// stand-in never reads. Two fake agents run models of the two pools.
+// stand-in never reads. Two fake agents run models of the two pools. The
+// state folder holds 30 hours of history for Claude's week, a quarter of
+// an account an hour, so the forecast's last 24 hours run that pool dry, and
+// the seed estimates the weeks before it from the stand-in's Claude Code
+// calls (cannedCalls).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
@@ -28,6 +32,7 @@ import {
 import { CHECK_MS, fakeProfile, fakeSession } from "./fake-session.ts";
 
 const session = fakeSession("keys");
+const HOUR = 3_600_000;
 
 setDefaultTimeout(CHECK_MS);
 
@@ -74,6 +79,20 @@ beforeAll(async () => {
   await Bun.write(
     join(session.dir, "config.yaml"),
     "quota:\n  key-file: /no/key/needed\n",
+  );
+  const now = Date.now();
+  await Bun.write(
+    join(session.dir, "state", "quota-history.json"),
+    JSON.stringify({
+      last: {},
+      samples: {
+        "claude 7d": Array.from({ length: 31 }, (_, k) => [
+          now - (30 - k) * HOUR,
+          0.09,
+          k ? 0.25 : null,
+        ]),
+      },
+    }),
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -163,6 +182,51 @@ test("the windows lie on a time axis, weekly or 5 hours, and move", async () => 
   expect(await text("#span-note")).toBe(hours);
   await press("v");
   expect(await text("#span-note")).toBe(week);
+});
+
+test("the forecast's gauges say where each pace takes a pool, and a chart shows it on the time axis", async () => {
+  await quotaPage();
+  const ends = (key: string) =>
+    js<string[]>(
+      `[...document.querySelectorAll('#rows .stat[data-key="${key}"] .forecast .end')].map((e) => e.textContent)`,
+    );
+  const [recent, week] = await ends("claude 7d");
+  expect(recent).toStartWith("dry ");
+  expect(week).toStartWith("≤ ");
+  // Codex's accounts used their week, so it goes on with its credits.
+  expect((await ends("codex 7d"))[1]).toStartWith("credits ");
+  // A chart under each pool's accounts, and Claude's draws its saved means.
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#windows .axis-row.chart").length`,
+    ),
+  ).toBeGreaterThan(2);
+  expect(
+    await js<number>(
+      `document.querySelector("#windows .axis-row.chart .past").getAttribute("d").split("L").length`,
+    ),
+  ).toBeGreaterThan(20);
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#windows .axis-row.chart rect.dry").length`,
+    ),
+  ).toBeGreaterThan(0);
+});
+
+test("the seed estimates the weeks before the history from the transcripts' calls", async () => {
+  await quotaPage();
+  // The stand-in's calls go back 8 days, so the usual week has a pace.
+  await until(`document.querySelector("#windows .axis-row.chart .estimated")`);
+  await until(
+    `document.querySelector('#rows .stat[data-key="claude 7d"] .forecast .end:last-child').textContent !== "—"`,
+  );
+  expect(await text("#windows .axis-row.chart .who")).toContain("Estimated");
+  // Codex's calls are not in the stand-in, so its usual week still waits.
+  expect(
+    await js<string>(
+      `document.querySelector('#rows .stat[data-key="codex 7d"] .forecast').title`,
+    ),
+  ).toContain("Usual week: needs a week of history");
 });
 
 test("g asks the providers now, as the mode line's segment says", async () => {

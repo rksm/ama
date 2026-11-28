@@ -152,7 +152,7 @@ export type SharedCommand =
   | "prefix-argument"
   | Commands<[typeof EDITING]>
   | Commands<[typeof MULTIPLE_CURSORS]>
-  | Commands<[typeof JOIN_LINES]>;
+  | Commands<[typeof LINES]>;
 
 export const HELP = {
   name: "help",
@@ -826,12 +826,12 @@ export const MULTIPLE_CURSORS = {
 } as const satisfies Section;
 
 /**
- * Joins of lines in the prompt box and the block editor, as Robert's
- * rk/join-line and rk/join-lines-with in Emacs (join.ts). keyboard.ts runs
- * them.
+ * Line commands of the prompt box and the block editor: the joins, as
+ * Robert's rk/join-line and rk/join-lines-with in Emacs (join.ts), and
+ * Emacs's recenter-top-bottom. keyboard.ts runs them.
  */
-export const JOIN_LINES = {
-  title: "Joining lines",
+export const LINES = {
+  title: "Lines",
   context: "writing",
   commands: [
     {
@@ -854,6 +854,12 @@ export const JOIN_LINES = {
       name: "join-lines-space-separated",
       label: "Join the selected lines with spaces",
       keys: ["C-c j SPC"],
+    },
+    {
+      name: "recenter-top-bottom",
+      label:
+        "Scroll the cursor's line to the center, then the top, then the bottom",
+      keys: ["C-l"],
     },
   ],
 } as const satisfies Section;
@@ -947,6 +953,16 @@ export const EDITING = {
       name: "duplicate-line",
       label: "Copy the line below it, or the selected text before it",
       keys: ["s-D"],
+    },
+    {
+      name: "move-text-up",
+      label: "Move the line, or the selected lines, up one line",
+      keys: ["C-s-p"],
+    },
+    {
+      name: "move-text-down",
+      label: "Move the line, or the selected lines, down one line",
+      keys: ["C-s-n"],
     },
     { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
     {
@@ -1302,7 +1318,7 @@ export const OVERVIEW = [
   },
   WRITING,
   MULTIPLE_CURSORS,
-  JOIN_LINES,
+  LINES,
   EDITING,
 ] as const satisfies Table;
 
@@ -1701,7 +1717,7 @@ export const CONVERSATION = [
   },
   WRITING,
   MULTIPLE_CURSORS,
-  JOIN_LINES,
+  LINES,
   EDITING,
 ] as const satisfies Table;
 

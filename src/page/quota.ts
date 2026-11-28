@@ -1,9 +1,12 @@
 // The quota page, the frame's buffer at /quota (frame.ts): how much of the
 // limits of Robert's model accounts is used (BRIEF.org, "Quota"). The
 // Ledger has a row per pool and window, with the pool's mean use, and opens
-// into the accounts behind it. Under it, the windows of each account lie on
-// a time axis: the current one filled to its use, the one before it as
-// elapsed, the next one dashed, and a cooldown hatched.
+// into the accounts behind it, and a gauge per pace of the forecast says how
+// far the pool gets before its accounts reset (BRIEF.org, "The forecast").
+// Under it, the windows of each account lie on a time axis: the current one
+// filled to its use, the one before it as elapsed, the next one dashed, and
+// a cooldown hatched; under each pool's accounts, a chart of its mean so far
+// and of each pace from now on.
 //
 // The server asks the providers and sends each answer to the pages as the
 // change "quota", which the store keeps (store.quota). The page asks GET
@@ -18,6 +21,9 @@
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  type Forecast,
+  forecast,
+  type PaceForecast,
   type PoolWindow,
   poolName,
   type QuotaAccount,
@@ -62,9 +68,9 @@ const MARKUP = `
   </search>
 </header>
 <main>
-  <p class="sub" id="lede">Each pool is the mean use of its accounts in each window. An agent's conversation shows its pool's week. The server asks the providers again while a page is open, and <kbd data-key="fetch-quota"></kbd> asks them now. <kbd data-key="toggle-fold"></kbd> shows the accounts behind a window.</p>
+  <p class="sub" id="lede">Each pool is the mean use of its accounts in each window. An agent's conversation shows its pool's week. The server asks the providers again while a page is open, and <kbd data-key="fetch-quota"></kbd> asks them now. <kbd data-key="toggle-fold"></kbd> shows the accounts behind a window. The forecast moves each pool on at three paces, the last 24 hours, the window so far, and a usual week, and says whether it runs dry before its accounts reset.</p>
   <p id="notice" class="notice" role="status"></p>
-  <div class="cols" aria-hidden="true"><span>Window</span><span class="value">Pool</span><span class="spread">Each account</span><span>First reset</span><span class="age">Numbers</span></div>
+  <div class="cols" aria-hidden="true"><span>Window</span><span class="value">Pool</span><span class="spread">Each account</span><span class="forecast">Forecast</span><span>First reset</span><span class="age">Numbers</span></div>
   <div id="rows"></div>
   <section>
     <h2 class="section">Windows <span class="what" id="span-note"></span>
@@ -77,7 +83,7 @@ const MARKUP = `
       </span>
     </h2>
     <div id="windows" class="windows"></div>
-    <p class="legend"><span><i class="key current"></i>current window, filled to its use</span><span><i class="key elapsed"></i>elapsed</span><span><i class="key next"></i>next</span><span><i class="key cool"></i>cooldown</span><span><i class="key now"></i>now</span></p>
+    <p class="legend"><span><i class="key current"></i>current window, filled to its use</span><span><i class="key elapsed"></i>elapsed</span><span><i class="key next"></i>next</span><span><i class="key cool"></i>cooldown</span><span><i class="key now"></i>now</span><span><i class="key dry"></i>forecast: the pool runs dry</span></p>
   </section>
 </main>`;
 
@@ -122,6 +128,85 @@ function duration(ms: number): string {
       : `${hours} h`;
   const days = Math.floor(hours / 24);
   return hours % 24 && days < 3 ? `${days} d ${hours % 24} h` : `${days} d`;
+}
+
+/** A pace's names: short for its gauge, long for the gauge's title and the chart. */
+function paceNames(
+  pace: PaceForecast["pace"],
+  weekly: boolean,
+): [string, string] {
+  if (pace === "recent")
+    return weekly ? ["24 h", "Last 24 hours"] : ["1 h", "Last hour"];
+  if (pace === "window")
+    return weekly ? ["week", "This week"] : ["window", "This window"];
+  return ["usual", "Usual week"];
+}
+
+/** Where a pace takes the pool: its class, and its words, short for the gauge and long for its title. */
+function outcome(
+  f: Forecast,
+  p: PaceForecast,
+  weekly: boolean,
+  now: number,
+): { cls: string; short: string; long: string } {
+  // To the hour for a week, and to 5 minutes for 5 hours.
+  const unit = weekly ? HOUR : 5 * MINUTE;
+  const when = (ms: number) => quotaTime(Math.round(ms / unit) * unit, now);
+  if (p.perHour === null)
+    return {
+      cls: "dim",
+      short: "—",
+      long: `needs ${p.pace === "usual" ? "a week" : weekly ? "a day" : "an hour"} of history`,
+    };
+  if (p.dry && f.credits)
+    return {
+      cls: "tight",
+      short: `credits ${when(p.dry.from)}`,
+      long: `on credits ${when(p.dry.from)} to ${when(p.dry.until)}`,
+    };
+  if (p.dry)
+    return {
+      cls: "out",
+      short: `dry ${when(p.dry.from)}`,
+      long:
+        p.dry.until - p.dry.from < HOUR
+          ? `runs dry ${when(p.dry.from)} for ${duration(p.dry.until - p.dry.from)}`
+          : `runs dry ${when(p.dry.from)}, back ${when(p.dry.until)}`,
+    };
+  return {
+    cls: p.peak >= WARN_USED ? "tight" : "",
+    short: `≤ ${pct(p.peak)}`,
+    long: `peaks at ${pct(p.peak)}${p.peakAt > now ? ` ${when(p.peakAt)}` : ""}`,
+  };
+}
+
+/** The Ledger's forecast of a pool's window: a gauge per pace, from the mean now to the highest mean ahead. */
+function gauges(
+  json: QuotaJson,
+  provider: string,
+  name: string,
+  now: number,
+): string {
+  const f = forecast(json, provider, name, now);
+  if (!f) return `<span class="forecast"></span>`;
+  const weekly = (windowSpan(name) ?? 0) > DAY;
+  const lines: string[] = [];
+  let html = "";
+  for (const p of f.paces) {
+    const [short, long] = paceNames(p.pace, weekly);
+    const o = outcome(f, p, weekly, now);
+    lines.push(`${long}: ${o.long}`);
+    const kind = p.dry
+      ? f.credits
+        ? "credits"
+        : "dry"
+      : p.peak >= WARN_USED
+        ? "near"
+        : "";
+    html += `<span class="pace-name">${short}</span><span class="gauge ${kind}"><i class="used" style="width:${f.used * 100}%"></i>${p.perHour === null ? "" : `<i class="ahead" style="left:${f.used * 100}%;width:${Math.max(0, p.peak - f.used) * 100}%"></i>`}</span><span class="end ${o.cls}">${esc(o.short)}</span>`;
+  }
+  const title = `${lines.join("\n")}\nFrom ${pct(f.used)} now, over every account that is not disabled.`;
+  return `<span class="forecast" title="${esc(title)}">${html}</span>`;
 }
 
 /** The pools of the answer, in the page's order. */
@@ -322,7 +407,8 @@ export function openQuota(
         const failed = accounts.reduce((s, a) => s + a.requests.failed, 0);
         html += `<h2 class="section">${esc(poolName(pool.provider))} <span class="what">${pool.accounts} ${pool.accounts === 1 ? "account" : "accounts"}${plans.length ? `, ${esc(plans.join(", "))}` : ""}, ${usable} usable${resting.length ? ` · <span class="out">${resting.map((a) => esc(a.label)).join(", ")} in cooldown</span>` : ""} · ${esc(MODELS[pool.provider] ?? `${pool.provider} models`)}</span>
           <span class="activity what">${spark(accounts)} ${sent.toLocaleString("en-US")} requests, ${failed} failed</span></h2>`;
-        for (const w of windowsOf(pool)) html += row(pool, w, accounts, now);
+        for (const w of windowsOf(pool))
+          html += row(json, pool, w, accounts, now);
         for (const [name, note] of facts(pool, accounts, now))
           html += `<div class="fact"><span class="name">${name}</span><span class="note">${note}</span></div>`;
       }
@@ -331,6 +417,7 @@ export function openQuota(
 
     /** A pool's window: its mean, each account's use, its first reset, and the age of its numbers. */
     function row(
+      json: QuotaJson,
       pool: QuotaPool,
       w: PoolWindow,
       accounts: QuotaAccount[],
@@ -363,6 +450,7 @@ export function openQuota(
           <span class="name"><span class="fold">${shown ? "▾" : "▸"}</span>${esc(windowLabel(w.name))}</span>
           <span class="value">${pct(w.used)}</span>
           <span class="spread"><span class="meter"><i class="fill" style="width:${Math.min(100, w.used * 100)}%"></i>${ticks}</span><span class="cover">${w.known} of ${pool.accounts}</span></span>
+          ${gauges(json, pool.provider, w.name, now)}
           <span class="reset">${reset}</span>
           <span class="age">${seen}</span></div>${shown ? detail(w, accounts, now) : ""}`;
     }
@@ -590,8 +678,66 @@ export function openQuota(
             html += `<div class="axis-row ${a.disabled ? "disabled" : ""}" style="--c: var(--c-${esc(pool.provider)}, var(--mark))"><div class="who"><span class="who-name"><span class="dot"></span>${esc(a.label)}</span>${title}<span class="chips">${chips.join("")}</span></div><div class="track" style="--cols:${s.cols}">${bars}${nowLine}</div></div>`;
           }
         }
+        // Under the pool's accounts, a chart of each window that their rows
+        // show: one per Antigravity group.
+        const shown = pool.windows
+          .map((w) => w.name)
+          .filter(
+            (name) =>
+              name === span ||
+              (pool.provider === "antigravity" && name.endsWith(` ${span}`)),
+          )
+          .sort(
+            (a, b) =>
+              Number(b.startsWith("gemini ")) - Number(a.startsWith("gemini ")),
+          );
+        for (const name of shown) html += chart(pool.provider, name);
       }
       return html;
+
+      /** A pool's window on the axis: its mean so far, and a line per pace from now on, shaded where the pool runs dry. */
+      function chart(provider: string, name: string): string {
+        const f = forecast(json, provider, name, now);
+        if (!f) return "";
+        const y = (used: number) => (100 - used * 100).toFixed(2);
+        const path = (points: [number, number][]) =>
+          points
+            .map(
+              ([t, used], i) => `${i ? "L" : "M"}${x(t).toFixed(2)},${y(used)}`,
+            )
+            .join("");
+        const history = json.history.find(
+          (h) => h.provider === provider && h.name === name,
+        );
+        // The seed's estimates from the transcripts draw lighter, up to the
+        // first measured sample.
+        const until = history?.estimatedUntil ?? 0;
+        const past = (history?.past ?? []).filter(([t]) => t < now);
+        const estimated = past.filter(([t]) => t < until);
+        const measured = past.filter(([t]) => t >= until);
+        let lines = `<path class="past" d="${path([...estimated.slice(-1), ...measured, [now, f.used]])}"/>`;
+        if (estimated.length)
+          lines += `<path class="past estimated" d="${path(estimated)}"/>`;
+        for (const p of f.paces) {
+          if (p.series.length)
+            lines += `<path class="pace-${p.pace}" d="${path(p.series)}"/>`;
+          if (p.dry)
+            lines += `<rect class="${f.credits ? "credits" : "dry"}" x="${x(p.dry.from)}" y="0" width="${Math.max(0.2, x(p.dry.until) - x(p.dry.from))}" height="100"/>`;
+        }
+        const keys = f.paces
+          .map(
+            (p) =>
+              `<span class="pace-key pace-${p.pace}"><svg viewBox="0 0 30 8" aria-hidden="true"><line x1="0" x2="30" y1="4" y2="4"/></svg>${paceNames(p.pace, span === "7d")[1]}</span>`,
+          )
+          .join("");
+        const group = name.includes(" ")
+          ? `<span class="group">${esc(name.charAt(0).toUpperCase() + name.slice(1, name.indexOf(" ")))} models</span>`
+          : "";
+        const estimate = estimated.length
+          ? `<span class="pace-key estimated"><svg viewBox="0 0 30 8" aria-hidden="true"><line x1="0" x2="30" y1="4" y2="4"/></svg>Estimated</span>`
+          : "";
+        return `<div class="axis-row chart" style="--c: var(--c-${esc(provider)}, var(--mark))"><div class="who"><span class="who-name">Pool forecast</span>${group}${keys}${estimate}</div><div class="track" style="--cols:${s.cols}"><svg class="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line class="full" x1="0" x2="100" y1="0" y2="0"/>${lines}</svg><span class="y top">100%</span><span class="y bottom">0</span>${nowLine}</div></div>`;
+      }
     }
 
     // -----------------------------------------------------------------------

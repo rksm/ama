@@ -3,7 +3,9 @@
 // providers answered. The unit tests read them as they are, and
 // cannedProxy() answers a test dashboard with them, moved to now.
 
+import type { Call } from "../../conversation/usage.ts";
 import type { AskProxy } from "../quota.ts";
+import type { ReadCalls } from "../quota-seed.ts";
 
 /** When the proxy listed the accounts of quota-auth-files.json. */
 export const ANSWERED_AT = Date.parse("2026-11-28T14:43:49Z");
@@ -111,4 +113,27 @@ function shifted<T>(value: T, ms: number): T {
     return v;
   };
   return move(value) as T;
+}
+
+/**
+ * A stand-in for a machine's model calls (src/conversation/usage.ts), so
+ * that a test dashboard's seed reads no transcript: a Claude Code call every
+ * 15 minutes over the last 8 days, which gives the seed a week to estimate.
+ */
+export function cannedCalls(): ReadCalls {
+  return async () => {
+    const calls: Call[] = [];
+    const now = Date.now();
+    for (let at = now - 8 * 86_400_000; at < now; at += 15 * 60_000)
+      calls.push({
+        harness: "claude",
+        at,
+        model: "claude-opus-5-5",
+        input: 10,
+        cacheRead: 40_000,
+        cacheWrite: 2_000,
+        output: 1_000,
+      });
+    return calls;
+  };
 }

@@ -19,8 +19,8 @@
       var(--blocked) 0 3px,
       transparent 3px 7px
     );
-    --cols-ledger: minmax(15ch, 22ch) 6ch minmax(150px, 1fr) minmax(13ch, 22ch)
-      minmax(9ch, 13ch);
+    --cols-ledger: minmax(15ch, 22ch) 6ch minmax(120px, 1fr) minmax(32ch, 36ch)
+      minmax(13ch, 20ch) minmax(9ch, 13ch);
   }
   .top {
     position: sticky;
@@ -187,6 +187,54 @@
   }
   .spark .failed {
     fill: var(--blocked);
+  }
+
+  /* The forecast of a window (BRIEF.org, "The forecast"): a gauge per pace,
+     filled from the mean now to the highest mean ahead. */
+  .stat .forecast {
+    display: grid;
+    grid-template-columns: 6ch minmax(50px, 1fr) 17ch;
+    gap: 0 1ch;
+    align-items: center;
+    padding-block: 4px;
+    font-size: 12px;
+    line-height: 14px;
+  }
+  .forecast .pace-name {
+    color: var(--dim);
+  }
+  .forecast .end {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .forecast .end.out {
+    font-weight: 600;
+  }
+  .gauge {
+    position: relative;
+    height: 5px;
+    overflow: hidden;
+    background: var(--mark-soft);
+    border-radius: 3px;
+  }
+  .gauge i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+  }
+  .gauge .used {
+    left: 0;
+    background: var(--mark);
+  }
+  .gauge .ahead {
+    background: color-mix(in oklab, var(--mark) 45%, transparent);
+  }
+  .gauge:is(.near, .credits) .ahead {
+    background: var(--needs);
+  }
+  .gauge.dry .ahead {
+    background: var(--blocked);
   }
 
   /* An open row: the accounts behind its mean, and the sum. */
@@ -427,6 +475,88 @@
     color: var(--dim);
     background: var(--bg);
   }
+  /* A pool's forecast on the time axis: its mean so far, solid, and a line
+     per pace from now on, shaded where the pool runs dry. */
+  .axis-row.chart .track {
+    min-height: 72px;
+  }
+  .axis-row.chart .who {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--dim);
+  }
+  .pace-key {
+    display: flex;
+    align-items: center;
+    gap: 0.8ch;
+  }
+  .pace-key svg {
+    width: 3.5ch;
+    height: 8px;
+  }
+  .pace-key line {
+    stroke: var(--c);
+    stroke-width: 2;
+  }
+  .lines {
+    position: absolute;
+    top: 8px;
+    left: 0;
+    width: 100%;
+    height: calc(100% - 16px);
+    overflow: visible;
+  }
+  .lines * {
+    vector-effect: non-scaling-stroke;
+  }
+  .lines path {
+    fill: none;
+    stroke: var(--c);
+    stroke-width: 1.6;
+  }
+  .lines .past {
+    stroke-width: 2;
+  }
+  /* The seed's estimates from the transcripts, before the measured mean. */
+  .lines .estimated,
+  .pace-key.estimated line {
+    opacity: 0.4;
+  }
+  .lines .pace-window,
+  .pace-key.pace-window line {
+    stroke-dasharray: 5 3;
+  }
+  .lines .pace-usual,
+  .pace-key.pace-usual line {
+    stroke-dasharray: 1.5 3;
+    stroke-width: 2;
+  }
+  .lines .full {
+    stroke: var(--blocked);
+    stroke-dasharray: 2 3;
+    opacity: 0.7;
+  }
+  .lines .dry {
+    fill: var(--blocked);
+    opacity: 0.22;
+  }
+  .lines .credits {
+    fill: var(--needs);
+    opacity: 0.22;
+  }
+  .axis-row.chart .y {
+    position: absolute;
+    left: 3px;
+    font-size: 10px;
+    line-height: 10px;
+    color: var(--dim);
+  }
+  .y.top {
+    top: 3px;
+  }
+  .y.bottom {
+    bottom: 3px;
+  }
   .legend {
     display: flex;
     flex-wrap: wrap;
@@ -456,6 +586,9 @@
   .legend .key.cool {
     background: var(--hatch);
   }
+  .legend .key.dry {
+    background: color-mix(in oklab, var(--blocked) 22%, transparent);
+  }
   .legend .key.now {
     width: 0;
     border-left: 2px solid var(--focus);
@@ -467,8 +600,8 @@
      over its time axis. The page never scrolls sideways. */
   @container (max-width: 860px) {
     :scope {
-      --cols-ledger: minmax(12ch, 1fr) 6ch minmax(100px, 1.4fr)
-        minmax(10ch, 16ch);
+      --cols-ledger: minmax(12ch, 1fr) 6ch minmax(80px, 1fr) minmax(31ch, 34ch)
+        minmax(10ch, 14ch);
     }
     :is(.cols, .stat) .age,
     .cover {
@@ -485,6 +618,21 @@
     }
     .accounts .unknown {
       grid-column: span 1;
+    }
+  }
+  /* Narrower still, a window's forecast takes a line of its own. */
+  @container (max-width: 700px) {
+    :scope {
+      --cols-ledger: minmax(12ch, 1fr) 6ch minmax(100px, 1.4fr)
+        minmax(10ch, 16ch);
+    }
+    .cols .forecast {
+      display: none;
+    }
+    .stat .forecast {
+      grid-column: 1 / -1;
+      order: 1;
+      padding: 0 0 6px 2ch;
     }
   }
   @container (max-width: 600px) {

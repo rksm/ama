@@ -431,3 +431,33 @@ export function measureField(
     rangeOf,
   };
 }
+
+/**
+ * The line of the field's cursor, from its top to its bottom, in the
+ * field's scrolled text (measureField), or null in a plain field. The
+ * prompt box scrolls its cursor into view by it, and C-l centers it.
+ */
+export function pointLine(
+  field: HTMLTextAreaElement,
+): { top: number; bottom: number } | null {
+  const preview = field
+    .closest(".overtype-wrapper")
+    ?.querySelector<HTMLElement>(".overtype-preview");
+  const point =
+    field.selectionDirection === "backward"
+      ? field.selectionStart
+      : field.selectionEnd;
+  // The character after the cursor, or at a line's end the one before.
+  const { rangeOf } = measureField(field);
+  const char = rangeOf([point, point + 1]) ?? rangeOf([point - 1, point]);
+  if (!preview || !char) return null;
+  const at = char.getBoundingClientRect();
+  // The whole line is higher than its character.
+  const lineHeight = Number.parseFloat(getComputedStyle(field).lineHeight);
+  const leading = (lineHeight - at.height) / 2;
+  // The copy scrolls with the field, maybe a frame later, so the place is
+  // the copy's own.
+  const y = at.top - preview.getBoundingClientRect().top;
+  const top = y + preview.scrollTop - leading;
+  return { top, bottom: top + lineHeight };
+}

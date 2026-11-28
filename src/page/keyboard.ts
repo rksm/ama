@@ -14,7 +14,14 @@ import type { Link } from "../ai/summary.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
 import { agentAddress, agentName } from "./agent-links.ts";
-import { avyKey, avyRuns, measureField, popAvy, startAvy } from "./avy-ui.ts";
+import {
+  avyKey,
+  avyRuns,
+  measureField,
+  pointLine,
+  popAvy,
+  startAvy,
+} from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import {
   type Caret,
@@ -30,17 +37,17 @@ import {
 } from "./cursors.ts";
 import { esc, iconButton } from "./html.ts";
 import type { Shift } from "./indent.ts";
-import { joinLines, joinLinesWith } from "./join.ts";
+import { joinLines, joinLinesWith, moveLines } from "./join.ts";
 import {
   type Commands,
   type Context,
   chordCommand,
   type EDITING,
   inChord,
-  type JOIN_LINES,
   type KeyConfig,
   keepSelection,
   keyName,
+  type LINES,
   lookup,
   type Move,
   type MULTIPLE_CURSORS,
@@ -2399,6 +2406,30 @@ function selectRegion(field: TextField, [start, end]: Region): void {
 const previousLine = onMove((at) => lineMove(at, "backward"));
 
 /**
+ * As move-text-up and move-text-down in Emacs (moveLines in join.ts): the
+ * selection, with its direction, and an active region move with the text.
+ */
+const moveText = (step: -1 | 1) =>
+  onCursor(({ field, value, start, end }) => {
+    const change = moveLines(value, start, end, step);
+    if (!change) return;
+    const caret = caretOf(field);
+    field.setSelectionRange(change.from, change.to);
+    document.execCommand("insertText", false, change.text);
+    const [anchor, point] =
+      caret.point < caret.anchor
+        ? [change.end, change.start]
+        : [change.start, change.end];
+    selectCaret(field, { ...caret, anchor, point });
+    // The edit turned the region off, and Emacs keeps it on.
+    const marks = marksOf(field);
+    if (caret.active && marks) {
+      marks.marks[0] = anchor;
+      marks.active = true;
+    }
+  });
+
+/**
  * The commands of EDITING, as in Emacs. Lines are the text's lines, not the
  * wrapped ones on screen, except for C-n and C-p in Chrome. The edits go
  * through execCommand, which keeps the field's undo history and sends the
@@ -2501,6 +2532,8 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     const point = end + 1 + at.start - start;
     at.field.setSelectionRange(point, point);
   }),
+  "move-text-up": moveText(-1),
+  "move-text-down": moveText(1),
   // The selected text is the region, as the page has no mark. A selection
   // comes between C-w and an earlier kill, so C-w starts a new kill, as in
   // Emacs.
@@ -2913,6 +2946,21 @@ const cycleCursors = (step: 1 | -1) =>
   });
 
 /**
+ * The last C-l in a text field, as recenter's on a page: the field, its
+ * cursor and scroll position, and the step, 0 for the center, 1 for the top,
+ * and 2 for the bottom. The cycle goes on only while the cursor and the
+ * scroll position stay as the last C-l left them.
+ */
+let textRecentered:
+  | {
+      field: HTMLTextAreaElement;
+      point: number;
+      scrollTop: number;
+      step: number;
+    }
+  | undefined;
+
+/**
  * Changes the focused text field's text as `join` says (join.ts), through
  * execCommand, as the editing commands do.
  */
@@ -2928,7 +2976,7 @@ function joinCommand(
   });
 }
 
-const joinCommands: Record<Commands<[typeof JOIN_LINES]>, () => unknown> = {
+const lineCommands: Record<Commands<[typeof LINES]>, () => unknown> = {
   "join-line": joinCommand((value, start, end) =>
     joinLines(value, start, end, false),
   ),
@@ -2941,6 +2989,27 @@ const joinCommands: Record<Commands<[typeof JOIN_LINES]>, () => unknown> = {
   "join-lines-space-separated": joinCommand((value, start, end) =>
     joinLinesWith(value, start, end, " "),
   ),
+  "recenter-top-bottom": onCursor(({ field }) => {
+    if (!(field instanceof HTMLTextAreaElement)) return;
+    const line = pointLine(field);
+    if (!line) return;
+    const last = textRecentered;
+    const step =
+      last?.field === field &&
+      last.point === pointOf(field) &&
+      last.scrollTop === field.scrollTop
+        ? (last.step + 1) % 3
+        : 0;
+    const margin = Number.parseFloat(getComputedStyle(field).paddingTop);
+    const height = field.clientHeight;
+    field.scrollTop = [
+      (line.top + line.bottom - height) / 2,
+      line.top - margin,
+      line.bottom - height + margin,
+    ][step] as number;
+    const point = pointOf(field);
+    textRecentered = { field, point, scrollTop: field.scrollTop, step };
+  }),
 };
 
 const cursorCommands: Record<
@@ -3148,7 +3217,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   "prefix-argument": () => {},
   ...editing,
   ...cursorCommands,
-  ...joinCommands,
+  ...lineCommands,
 };
 
 // A touch screen's keyboard has no M-x, so a button opens the palette

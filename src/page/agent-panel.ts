@@ -63,6 +63,7 @@ import {
 } from "../view/snippets.ts";
 import { age, findMachine } from "../view/view.ts";
 import { blockLink, markdownLink } from "./agent-links.ts";
+import { pointLine } from "./avy-ui.ts";
 import {
   type AgentEntry,
   closedAgentEntries,
@@ -917,6 +918,23 @@ export function createTextEditor(options: {
   });
   resized.observe(editor.container);
   fit();
+  // Chrome scrolls a text field to its cursor only when the browser itself
+  // moves it, as when it types. So after each move of the cursor, also a
+  // command's, the box scrolls its cursor into view.
+  box.addEventListener(
+    "selectionchange",
+    () => {
+      if (document.activeElement !== box) return;
+      if (box.scrollHeight <= box.clientHeight) return;
+      const line = pointLine(box);
+      if (!line) return;
+      const margin = Number.parseFloat(getComputedStyle(box).paddingTop);
+      if (line.top < box.scrollTop + margin) box.scrollTop = line.top - margin;
+      else if (line.bottom > box.scrollTop + box.clientHeight - margin)
+        box.scrollTop = line.bottom - box.clientHeight + margin;
+    },
+    { signal: ended.signal },
+  );
   /**
    * The texts of the other conversations' newest prompts and replies, as the
    * server orders them for the agent (words.ts), and when their load began.
