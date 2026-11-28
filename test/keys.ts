@@ -2428,6 +2428,32 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await press("ESC");
 });
 
+test("the prompt box scrolls its cursor into view after a move that the page makes, as M-> and M-<", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  const preview = `${box}.parentElement.querySelector(".overtype-preview")`;
+  const scroll = () =>
+    js<number[]>(
+      `[${box}.scrollTop, ${box}.scrollHeight - ${box}.clientHeight, ${preview}.scrollTop]`,
+    );
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  const text = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(text)})`,
+  );
+  await press("M-<");
+  await until(`${box}.scrollTop === 0`);
+  expect((await scroll())[2]).toBe(0);
+  await press("M->");
+  await until(
+    `${box}.scrollTop > 0 && ${box}.scrollTop === ${box}.scrollHeight - ${box}.clientHeight`,
+  );
+  const [top, , previewTop] = await scroll();
+  expect(previewTop).toBe(top);
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
 test("M-^ and C-c j join lines as Robert's rk/join-line, and with emacs-selection C-c j , and C-c j SPC join the region's lines", async () => {
   const setting = () =>
     js<unknown>(
