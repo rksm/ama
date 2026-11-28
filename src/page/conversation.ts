@@ -3965,8 +3965,8 @@ export function openConversation(
     }
 
     /**
-     * C-g in the block editor: opens its text in $EDITOR on the server's
-     * machine, as the prompt box's C-g does. The text stays read-only until the
+     * C-c ' in the block editor: opens its text in $EDITOR on the server's
+     * machine, as the prompt box's C-c ' does. The text stays read-only until the
      * editor exits, and then takes the edited text.
      */
     async function editInEditor(editor: NonNullable<typeof blockEditor>) {
@@ -4923,7 +4923,7 @@ export function openConversation(
       // else on the prompt box.
       newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
       ...agentPanel.immediateSend,
-      // C-g opens the prompt in the editor, or cancels as elsewhere.
+      // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {
         const editor = focusedEditor();
         if (editor) void editInEditor(editor);

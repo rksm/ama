@@ -38,7 +38,7 @@ conversation:
   # in percent of the window's height, from 1 to 100. It sizes the
   # overview's agent panel too.
   prompt-max-height: 50
-  # What opens a block for C-g, on the server's machine: desktop or a
+  # What opens a block for C-c ', on the server's machine: desktop or a
   # command line, as for file-opener. It gets a read-only .md file with the
   # block's text in $XDG_RUNTIME_DIR, which the server deletes after a day.
   block-viewer: desktop
@@ -504,7 +504,7 @@ keys:
     steer: [M-RET]
     answer-question: [RET]
     newline: [C-j, S-RET]
-    edit: [C-g]
+    edit: ["C-c '"]
     search-prompts: [M-r]
     insert-conversation: [C-x i]
     previous-sent-prompt: [M-↑]
@@ -640,7 +640,7 @@ keys:
     copy-block-part: [w b]
     quote-into-prompt: [w >]
     copy-quote: [w <]
-    view-block: [C-g]
+    view-block: ["C-c '"]
     show-summary: [t s]
     show-context: [t c]
     show-tools: [t t]

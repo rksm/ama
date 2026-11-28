@@ -1,7 +1,7 @@
 // The files that o offers besides the links (see BRIEF.org, "Files"): the
 // check of the paths that the conversation page finds in its messages, and
 // the opening of a file with config.yaml's file-opener. A summary's files
-// come checked from src/ai/summary.ts. C-g on a conversation block opens the
+// come checked from src/ai/summary.ts. C-c ' on a conversation block opens the
 // block's text as a file with config.yaml's conversation.block-viewer. The
 // prompt box's complete-file lists the files in the agent's working
 // directory, and the Start dialog's folder field the folders under the home

@@ -1594,13 +1594,13 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await control(false);
 });
 
-test("C-g opens the prompt in the editor, and the box takes the edited text", async () => {
+test("C-c ' opens the prompt in the editor, and the box takes the edited text", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   await select(agentKey(pane.idle));
   await press("C-RET");
   await type("Fix the draft");
   // The test dashboard's editor is a stand-in: sed -i s/draft/edited/.
-  await press("C-g");
+  await press("C-c '");
   await waitFor(
     async () => (await js<string>(`${box}.value`)) === "Fix the edited",
     "the edited text",
@@ -2320,8 +2320,7 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect(await selection()).toEqual([0, 18, "backward"]);
     await press("M-f");
     expect(await selection()).toEqual([3, 18, "backward"]);
-    // C-g turns the region off, though the prompt box binds it to edit, and
-    // the arrows move again.
+    // C-g turns the region off, and the arrows move again.
     await press("C-g");
     await press("<right>");
     expect((await selection()).slice(0, 2)).toEqual([4, 4]);

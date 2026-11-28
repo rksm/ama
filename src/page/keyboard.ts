@@ -278,7 +278,7 @@ export function keyList(
 
 /**
  * Runs cancel, as C-g and ESC do. A page command that takes one of their
- * keys, such as the panel's edit on C-g, runs it where it does not apply.
+ * keys, as a config may give the panel's edit C-g, runs it where it does not apply.
  */
 export function cancel(): void {
   sharedCommands.cancel(false);
@@ -1798,7 +1798,7 @@ function jump({ text, backward, char = "" }: GoTo): void {
 /**
  * A key while a go-to runs. `command` is the command that the key runs
  * otherwise, and `quits` says whether it is a cancel key, also where the
- * panel binds it to another command, as C-g to edit. Returns whether the
+ * panel binds it to another command, as a config may bind C-g to edit. Returns whether the
  * go-to took the key.
  */
 function goToKey(
@@ -3110,7 +3110,7 @@ function commandOf(name: string, contexts: Context[]): string | undefined {
 
 /**
  * Whether a key is a cancel key, also where the focus binds it to another
- * command, as the panel's C-g to edit.
+ * command, as a config may bind the panel's C-g to edit.
  */
 function quits(name: string): boolean {
   return commandOf(name, ["everywhere"]) === "cancel";
@@ -3126,7 +3126,7 @@ function modalKey(dialog: Element, name: string): boolean {
   if (dialog !== help)
     return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
   // The keys of help and of cancel close the help, also a cancel key that
-  // the list binds to a command of its own, as the conversation page's C-g.
+  // the list binds to a command of its own, as a config may bind C-g there.
   const closes = commandOf(name, ["list"]) === "help" || quits(name);
   if (closes) help.close();
   return closes;

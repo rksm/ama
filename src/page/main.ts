@@ -2841,7 +2841,7 @@ export function openOverview(
       "answer-question": () => agentPanel.answerQuestion(),
       newline: () => agentPanel.newline(),
       ...agentPanel.immediateSend,
-      // C-g opens the prompt in the editor, or cancels as elsewhere.
+      // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {
         if (!agentPanel.edit()) cancel();
       },

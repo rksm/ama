@@ -131,7 +131,7 @@ export interface DashboardOptions {
   pollMs?: number;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
-  /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
+  /** The command that opens a prompt for C-c ', as $EDITOR (see edit.ts). Without it, C-c ' fails. */
   editor?: string;
   /**
    * The desktop's opener for config.yaml's open-links: desktop,

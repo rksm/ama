@@ -141,7 +141,7 @@ export interface Config {
      * percent of the window's height.
      */
     promptHeight: PromptHeight;
-    /** What opens a conversation block's text for C-g, as fileOpener does (see files.ts). */
+    /** What opens a conversation block's text for C-c ', as fileOpener does (see files.ts). */
     blockViewer: string;
     /** Whether the prompt box takes the focus when a conversation opens. */
     focusPrompt: boolean;

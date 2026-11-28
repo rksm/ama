@@ -1,4 +1,4 @@
-// C-g in the prompt box: the server opens the prompt in Robert's $EDITOR and
+// C-c ' in the prompt box: the server opens the prompt in Robert's $EDITOR and
 // sends the text back once the editor exits. The editor runs on this
 // machine, wherever the browser runs. Robert's $EDITOR is emacsclient, which
 // opens the file in his running Emacs and waits for C-x #.

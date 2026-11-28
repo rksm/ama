@@ -199,7 +199,7 @@ export function createSnippetFields(options: {
       const { text, stops } = expand(snippet, start);
       box.focus();
       replace(start, end, text);
-      // A read-only box, as during C-g's edit, takes no text.
+      // A read-only box, as during an edit in $EDITOR, takes no text.
       if (box.value.slice(start, start + text.length) !== text) return;
       active = { stops, order: tabOrder(stops), at: 0, text: box.value };
       go(0);

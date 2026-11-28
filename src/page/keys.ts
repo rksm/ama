@@ -742,7 +742,7 @@ export const WRITING = {
     {
       name: "edit",
       label: "Edit the text in $EDITOR, on the server's machine",
-      keys: ["C-g"],
+      keys: ["C-c '"],
     },
     COMPLETE_WORD,
     COMPLETE_FILE,
@@ -1456,7 +1456,7 @@ export const CONVERSATION = [
         name: "view-block",
         label:
           "Open the block's text read-only, with config.yaml's conversation.block-viewer",
-        keys: ["C-g"],
+        keys: ["C-c '"],
       },
     ],
   },

@@ -2014,7 +2014,7 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
     await shows(null);
     await type("n");
     expect(await prompt()).toBe("Say one two uno doswn");
-    // C-g drops it too, and opens no editor.
+    // C-g drops it too.
     await type("x");
     await shows(" one two\nthree seen");
     await press("C-g");
@@ -2881,10 +2881,12 @@ test("w b lists the whole block and its code blocks and quotes, and RET copies t
   }
 });
 
-test("C-g opens the selected block's text read-only with block-viewer, and still closes the help", async () => {
+test("C-c ' opens the selected block's text read-only with block-viewer, and C-g opens nothing and closes the help", async () => {
   // An earlier check added entries after the reply.
   await selectBlock(LAST);
+  // C-g only cancels in the list.
   await press("C-g");
+  await press("C-c '");
   // The test dashboard's opener is a stand-in that writes down each path.
   const log = join(session.dir, "opened");
   let file = "";
@@ -2974,14 +2976,14 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   await press("C-o");
   expect(await js<string>(`${editor}.value`)).toBe(`${before}\n\n`);
   expect(await js<number>(`${editor}.selectionStart`)).toBe(before.length + 1);
-  // C-g opens the block's text in $EDITOR, and its answer comes back into
+  // C-c ' opens the block's text in $EDITOR, and its answer comes back into
   // the block editor. A stand-in answers for the editor.
   await js(`(() => {
     const field = ${editor};
     field.value = "a draft";
     field.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
-  await press("C-g");
+  await press("C-c '");
   await until(`${editor}.value === "a edited"`);
   expect(
     await js<string>(`document.querySelector("#dock textarea").value`),

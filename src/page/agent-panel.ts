@@ -6,7 +6,7 @@
 // on its way. The prompt box is OverType's editor, a textarea over a copy of
 // its text with the Markdown styled, so it keeps a textarea's typing, undo,
 // and keys. The page's panel keys, such as RET, send through send() (see
-// keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
+// keyboard.ts), and C-c ' opens the prompt in $EDITOR on the server's machine
 // through edit(). On the conversation page, C-c C-r and a button above Send
 // insert a recommended reply at the cursor, as a paste does, and select it
 // (recommendReply()). M-r lists the prompts sent before in the palette, and
