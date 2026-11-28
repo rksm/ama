@@ -15,6 +15,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { TIMERS, type TimerName } from "../src/page/timers.ts";
+import { cannedProxy } from "../src/server/fixtures/quota.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
 import { waitFor } from "./fake-session.ts";
@@ -63,6 +64,10 @@ export function startTestDashboard(
         },
       ],
     }),
+    // A stand-in, so that no check reaches CLIProxyAPI: the proxy's
+    // answers of 2026-11-28, moved to now. It reads no key, so a check that
+    // shows the quota sets quota.key-file to any path.
+    askQuota: cannedProxy(),
     // A stand-in, so that no check runs Claude. It names what it got.
     writeReply: async ({ text, draft }) =>
       `reply(${text ? "transcript" : "none"}: ${draft})`,
