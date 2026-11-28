@@ -743,6 +743,11 @@ export function openQuota(
     // -----------------------------------------------------------------------
     // Keys. keyboard.ts runs the shared ones and the selection.
 
+    const LINES = 60;
+    const screen = () =>
+      root.clientHeight -
+      (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
+
     const withRow = (run: (key: string) => void) => () => {
       const key = selectedItem()?.key;
       if (key) run(key);
@@ -754,8 +759,21 @@ export function openQuota(
       "previous-row": () => moveSelection("previous-row"),
       "first-row": () => moveSelection("first-row"),
       "last-row": () => moveSelection("last-row"),
-      "page-down": () => moveSelection("page-down"),
-      "page-up": () => moveSelection("page-up"),
+      // As the wheel does: the selection stays. A screen is the root's
+      // height under the sticky mode line, and a few lines as on the
+      // conversation page.
+      "page-down": () => {
+        root.scrollTop += screen();
+      },
+      "page-up": () => {
+        root.scrollTop -= screen();
+      },
+      "scroll-line-down": () => {
+        root.scrollTop += LINES;
+      },
+      "scroll-line-up": () => {
+        root.scrollTop -= LINES;
+      },
       recenter: () => recenter(),
       "toggle-fold": withRow((key) => toggle(key)),
       fold: withRow((key) => toggle(key, false)),

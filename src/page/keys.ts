@@ -1889,8 +1889,28 @@ export const QUOTA = [
       { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
       { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
       { name: "last-row", label: "Last row", keys: ["M->", "End"] },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      // The Ledger has few rows, and the windows and charts under it none,
+      // so these scroll the page and leave the selection.
+      {
+        name: "page-down",
+        label: "Scroll the page one screen down",
+        keys: ["C-v", "PgDn"],
+      },
+      {
+        name: "page-up",
+        label: "Scroll the page one screen up",
+        keys: ["M-v", "PgUp"],
+      },
+      {
+        name: "scroll-line-down",
+        label: "Scroll the page a few lines down",
+        keys: ["S-↓"],
+      },
+      {
+        name: "scroll-line-up",
+        label: "Scroll the page a few lines up",
+        keys: ["S-↑"],
+      },
       {
         name: "recenter",
         label: "Scroll the row to the center, top, or bottom, in turn",

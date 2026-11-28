@@ -21,6 +21,7 @@ import {
   keysOf,
   load,
   press,
+  SCROLLER,
   selected,
   startChrome,
   startTestDashboard,
@@ -157,6 +158,34 @@ test("the Ledger shows each pool's windows, and TAB opens one into its accounts"
   expect(
     await js<number>(`document.querySelectorAll("#rows .detail").length`),
   ).toBe(0);
+});
+
+test("PgDn, PgUp, S-down, and S-up scroll the page and keep the selection", async () => {
+  await quotaPage();
+  // Two windows' accounts make the page taller than the screen.
+  await press("n");
+  await press("TAB");
+  await press("n");
+  await press("TAB");
+  const scroll = () => js<number>(`${SCROLLER}.scrollTop`);
+  const room = await js<number>(
+    `${SCROLLER}.scrollHeight - ${SCROLLER}.clientHeight`,
+  );
+  expect(room).toBeGreaterThan(120);
+  await js(`${SCROLLER}.scrollTop = 0`);
+  const row = await selected();
+  await press("PgDn");
+  const screen = await scroll();
+  expect(screen).toBeGreaterThan(60);
+  expect(await selected()).toEqual(row);
+  await press("PgUp");
+  expect(await scroll()).toBe(0);
+  await press("S-<down>");
+  await press("S-<down>");
+  expect(await scroll()).toBe(Math.min(120, room));
+  await press("S-<up>");
+  expect(await scroll()).toBe(Math.min(60, room));
+  expect(await selected()).toEqual(row);
 });
 
 test("the windows lie on a time axis, weekly or 5 hours, and move", async () => {
