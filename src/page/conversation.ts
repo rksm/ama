@@ -2016,6 +2016,8 @@ export function openConversation(
         });
         return;
       }
+      /** Whether this render shows the first page of a session. */
+      let newSession = false;
       if (hint === "page") {
         // A new session: closing the list of subagents first gives the focus
         // back, and the block editor's entry goes with the old session. On a
@@ -2027,6 +2029,7 @@ export function openConversation(
           blockEditor?.text.destroy();
           blockEditor = null;
         }
+        newSession = session !== shownSession;
         shownSession = session;
         holdEditorFocus();
         container.replaceChildren();
@@ -2083,7 +2086,9 @@ export function openConversation(
       }
       if (hint === "page") startPage();
       fitBar();
-      if (hint === "page") focusEmpty();
+      // Not at a reconnect, which sends an empty page again: Robert may have
+      // gone to the list since.
+      if (newSession) focusEmpty();
     }
 
     /**
@@ -3083,8 +3088,8 @@ export function openConversation(
     /**
      * An empty conversation has nothing to read, as a new agent's and one
      * that New conversation cleared. So its prompt box takes the keys, also
-     * with conversation.focus-prompt false: when the empty page comes, or
-     * when the panel first shows after it. As there, not on a touch screen
+     * with conversation.focus-prompt false: when a session's empty page
+     * first comes, or when the panel first shows after it. As there, not on a touch screen
      * and only in the active window, and not while a dialog or another field
      * has the keys.
      */
