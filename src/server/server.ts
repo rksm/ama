@@ -520,6 +520,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/closed": framePage,
       "/closed/:id": framePage,
       "/stats": framePage,
+      "/quota": framePage,
       "/icon.svg": new Response(ICON, {
         headers: { "content-type": "image/svg+xml" },
       }),

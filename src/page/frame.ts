@@ -119,6 +119,7 @@ import {
   windows,
 } from "./layout.ts";
 import { openOverview } from "./main.ts";
+import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload } from "./reload.ts";
 import {
   refuseFrame,
@@ -190,6 +191,7 @@ const OPENS: Record<BufferKind, Open> = {
   overview: openOverview,
   "recently-closed": openClosed,
   stats: openStats,
+  quota: openQuota,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
