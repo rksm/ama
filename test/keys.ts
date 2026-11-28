@@ -1820,6 +1820,7 @@ test("ama's menu switches the theme and compact rows, the chip line's buttons op
     "Compact rows",
     "Recently closed",
     "Stats",
+    "Quota",
     "Keys",
   ]);
   await pick("Theme: dark");

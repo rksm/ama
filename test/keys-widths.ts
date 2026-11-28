@@ -12,7 +12,9 @@
 // that at full width the second agent's long refresh error leaves the work
 // column its share of the table. A third agent switched its harness twice,
 // with long model names, so its page shows the switches' dividers
-// (test/fake-chain.ts). It stops only its own units.
+// (test/fake-chain.ts). The quota is on, with the test dashboard's stand-in
+// for the proxy, so the quota page loads too, and the conversations' mode
+// lines hold their quota segment. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -160,7 +162,8 @@ beforeAll(async () => {
   // confirmation of a harness switch.
   await Bun.write(
     join(session.dir, "config.yaml"),
-    `profiles:\n  ${PROFILE}:\n    harness: fake\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(FAKE_HARNESS)}]\n`,
+    // The quota is on, with the stand-in for the proxy, which reads no key.
+    `profiles:\n  ${PROFILE}:\n    harness: fake\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(FAKE_HARNESS)}]\nquota:\n  key-file: /no/key/needed\n`,
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -247,6 +250,11 @@ const PAGES: [string, () => string, string][] = [
     "the closed agents",
     () => "/closed",
     `document.body.textContent.includes(${JSON.stringify(NAME)})`,
+  ],
+  [
+    "the quota page",
+    () => "/quota",
+    `document.querySelectorAll("#rows .stat").length > 0 && document.querySelectorAll("#windows .axis-row").length > 1`,
   ],
   [
     "the stats page",
