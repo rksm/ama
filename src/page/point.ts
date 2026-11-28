@@ -289,6 +289,19 @@ export function createPoint(options: {
       const [box] = range.getClientRects();
       if (box) return box;
     }
+    // A text's end is also the start of the next text. Where a line wraps
+    // before a link or code, Chrome puts the place at the end of the text
+    // before it, whose last space hangs at the end of the line above. So
+    // the next character of the paragraph says the line here too.
+    if (node instanceof Text) {
+      const [next] = texts(node, "forward");
+      if (next && paragraphOf(next) === paragraphOf(node)) {
+        range.setStart(next, 0);
+        range.setEnd(next, 1);
+        const [box] = range.getClientRects();
+        if (box) return box;
+      }
+    }
     if (node instanceof Text && offset > 0) {
       range.setStart(node, offset - 1);
       range.setEnd(node, offset);
@@ -583,11 +596,14 @@ export function createPoint(options: {
       return onward(down && options.block() === block);
     }
     const { focusNode, focusOffset, isCollapsed } = inText() ?? {};
-    // Only a plain move from inside the selected block can leave the blocks.
+    // Only a plain move from inside the last block with text can leave the blocks.
+    const ends = blockEnds();
+    const [after] = ends ? texts(ends.last, "forward") : [];
     const leaves =
       down &&
       !marked &&
       isCollapsed === true &&
+      after === undefined &&
       blockOf(focusNode ?? null) === options.block();
     const from = focusBox();
     const scrolled = view.scrollTop;

@@ -835,3 +835,49 @@ test("the page follows the bottom again once a move goes into the prompt box, or
   await until(inBox);
   await follows("four");
 });
+
+// It adds a reply, so it runs after the checks above.
+test("C-n goes down line by line through a paragraph whose lines start with code, and never jumps into the prompt box", async () => {
+  // Words and code of many lengths, so that some line wraps before code:
+  // Chrome then puts the cursor at the end of the text before the code.
+  const words = Array.from(
+    { length: 90 },
+    (_, i) => `${"w".repeat(1 + (i % 7))} \`${"c".repeat(2 + (i % 5))}\``,
+  ).join(" ");
+  appendFileSync(
+    join(CLAUDE_DIR, "projects", "-tmp", `${conversation}.jsonl`),
+    prompt("Wrap?") + reply(`${words}\n\nThe end of it.`),
+  );
+  await load(page);
+  await until(`!!${blockWith("The end of it.")}`);
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC M-> C-c C-p");
+  const step = () =>
+    js<{ box: boolean; top: number; text: string; atEnd: boolean }>(`(() => {
+      const s = getSelection();
+      const n = s.focusNode;
+      const view = ${SCROLLER};
+      return {
+        box: !!document.activeElement?.matches("#dock textarea"),
+        top: document.querySelector(".point").getBoundingClientRect().top + view.scrollTop,
+        text: n?.nodeValue ?? "",
+        atEnd: n?.nodeType === 3 && s.focusOffset === n.length,
+      };
+    })()`);
+  const steps = [await step()];
+  for (let i = 0; i < 40 && steps.at(-1)?.text !== "The end of it."; i++) {
+    await press("C-n");
+    steps.push(await step());
+  }
+  expect(steps.at(-1)?.text).toBe("The end of it.");
+  expect(steps.length).toBeGreaterThan(4);
+  expect(steps.some((s) => s.box)).toBe(false);
+  // Each step is a line lower, also in the cursor that the page draws.
+  for (let i = 1; i < steps.length; i++)
+    expect(steps[i]?.top).toBeGreaterThan((steps[i - 1]?.top ?? 0) + 5);
+  // The case under test came up: a line that starts with code.
+  expect(steps.some((s) => s.atEnd)).toBe(true);
+  // From the last line of the last block, C-n goes into the box.
+  await press("C-n");
+  await until(`document.activeElement?.matches("#dock textarea")`);
+});
