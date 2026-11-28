@@ -1056,7 +1056,7 @@ test("with config.yaml's conversation.focus-prompt false, the conversation opens
   await waitFor(async () => (await focusPrompt()) === true, "the setting back");
 });
 
-test("a prompt queued during a turn shows its sent mark only once the queue hands it to the agent, and none after M-↑ (Take out) or a stop moves it into the box", async () => {
+test("a prompt queued during a turn shows its sent mark only once the queue hands it to the agent, and none after C-c u (Take out) or a stop moves it into the box", async () => {
   const box = "#dock textarea";
   const queued = () =>
     js<string[]>(
@@ -1096,8 +1096,8 @@ test("a prompt queued during a turn shows its sent mark only once the queue hand
     };
   })()`);
   try {
-    // M-↑ takes the newest one out, as its Take out button does.
-    await press("M-<up>");
+    // C-c u takes the newest one out, as its Take out button does.
+    await press("C-c u");
     await waitFor(
       async () =>
         (await js<string>(`document.querySelector("${box}").value`)) ===
@@ -4408,23 +4408,23 @@ test("M-r lists the prompts of the agent's folder, TAB those of all folders, RET
   await js(`document.execCommand("undo")`);
   expect(await prompt()).toBe("draft");
 
-  // s-↑ steps back through the conversation's prompts, not those of the
-  // folder that M-r lists, s-↓ forward, and past the newest the draft comes
-  // back. Without a walk, s-↓ starts none.
-  await press("s-<down>");
+  // M-↑ steps back through the conversation's prompts, not those of the
+  // folder that M-r lists, M-↓ forward, and past the newest the draft comes
+  // back. Without a walk, M-↓ starts none.
+  await press("M-<down>");
   expect(await prompt()).toBe("draft");
-  await press("s-<up>");
+  await press("M-<up>");
   expect(await prompt()).toBe("Second prompt");
-  await press("s-<up>");
+  await press("M-<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  await press("s-<up>");
+  await press("M-<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  await press("s-<down>");
+  await press("M-<down>");
   expect(await prompt()).toBe("Second prompt");
-  await press("s-<down>");
+  await press("M-<down>");
   expect(await prompt()).toBe("draft");
-  // The walk ended, so s-↓ starts none.
-  await press("s-<down>");
+  // The walk ended, so M-↓ starts none.
+  await press("M-<down>");
   expect(await prompt()).toBe("draft");
 });
 

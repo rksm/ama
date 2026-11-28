@@ -2237,7 +2237,7 @@ export function createAgentPanel(options: {
   }
 
   /**
-   * The walk of s-↑ and s-↓ through the prompts of the agent's conversation
+   * The walk of M-↑ and M-↓ through the prompts of the agent's conversation
    * (stepSentPrompts): its agent, the prompts, newest first, the one that
    * the box shows, or -1 for the draft, the box's text when the walk began.
    * A send, the walk's way back to the draft, and another agent end it.

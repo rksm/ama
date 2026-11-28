@@ -373,9 +373,9 @@ const INSERT_CONVERSATION = {
 
 /**
  * Steps through the prompts of the agent's conversation in the prompt box,
- * as a shell's history: s-↑ puts the prompt sent before in place of the
- * box's text, and s-↓ the one sent after, and at last the text that the
- * box held before the first s-↑. The panel of the overview and of the
+ * as a shell's history: M-↑ puts the prompt sent before in place of the
+ * box's text, and M-↓ the one sent after, and at last the text that the
+ * box held before the first M-↑. The panel of the overview and of the
  * conversation page bind them. ↑ and ↓ move the cursor, on the conversation
  * page also up into the conversation's text.
  */
@@ -383,12 +383,12 @@ export const SENT_PROMPTS = [
   {
     name: "previous-sent-prompt",
     label: "The prompt sent before, in place of the prompt box's text",
-    keys: ["s-↑"],
+    keys: ["M-↑"],
   },
   {
     name: "next-sent-prompt",
     label: "The prompt sent after, or the draft",
-    keys: ["s-↓"],
+    keys: ["M-↓"],
   },
 ] as const;
 
@@ -413,14 +413,13 @@ export const STAGING = [
 
 /**
  * Takes the newest prompt of a runner's queue back into the prompt box, as
- * its Take out button does, so that M-RET can steer it. M-↑ edits the last
- * queued message in Codex's own screen too. The panel of the overview and
- * of the conversation page bind it.
+ * its Take out button does, so that M-RET can steer it. The panel of the
+ * overview and of the conversation page bind it.
  */
 export const TAKE_OUT = {
   name: "take-out-queued",
   label: "Take the newest queued prompt out of the queue, into the prompt box",
-  keys: ["M-↑"],
+  keys: ["C-c u"],
 } as const;
 
 /**
