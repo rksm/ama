@@ -253,11 +253,15 @@ const post = () =>
 
 describe("Quota", () => {
   const here: Target = { id: "local", label: "storm", ssh: null };
-  const config = (keyFile: string | null) => () => ({
-    machine: null,
-    url: "http://127.0.0.1:8317",
-    keyFile,
-  });
+  const config =
+    (keyFile: string | null, refreshMinutes = 5) =>
+    () => ({
+      machine: null,
+      url: "http://127.0.0.1:8317",
+      keyFile,
+      refreshMinutes,
+      autoRefresh: true,
+    });
   /** A proxy whose Google sandbox alone names the Gemini group, and whose first Claude account fails. */
   const proxy =
     (calls: string[]): AskProxy =>
@@ -338,6 +342,22 @@ describe("Quota", () => {
     expect(calls.length).toBe(2 * once);
   });
 
+  test("asks anew once the answer is older than refresh-minutes", async () => {
+    const calls: string[] = [];
+    let minutes = 5;
+    const quota = new Quota(
+      () => ({ ...config("/key")(), refreshMinutes: minutes }),
+      [here],
+      () => {},
+      proxy(calls),
+    );
+    const first = await quota.get();
+    expect(await quota.get()).toBe(first);
+    // A minute of 0 ms: config.yaml takes 1 at least, but the rule is the same.
+    minutes = 0;
+    expect(await quota.get()).not.toBe(first);
+  });
+
   test("answers 502 when the proxy cannot answer, and keeps the last answer for the pages", async () => {
     let fail = false;
     const published: [unknown, string | null][] = [];
@@ -369,7 +389,12 @@ describe("config.yaml's quota", () => {
       machine: "agent-1",
       url: "http://127.0.0.1:8317",
       keyFile: "~/key",
+      refreshMinutes: 5,
+      autoRefresh: true,
     });
+    expect(
+      parseConfig("quota: {refresh-minutes: 2.5, auto-refresh: false}").quota,
+    ).toMatchObject({ refreshMinutes: 2.5, autoRefresh: false });
   });
 
   test("refuses a machine that machines lacks, and a URL with a path", () => {
@@ -377,5 +402,11 @@ describe("config.yaml's quota", () => {
       "quota.machine",
     );
     expect(() => parseConfig("quota: {url: http://x/v0}")).toThrow("quota.url");
+    expect(() => parseConfig("quota: {refresh-minutes: 0.5}")).toThrow(
+      "quota.refresh-minutes",
+    );
+    expect(() => parseConfig("quota: {auto-refresh: 5}")).toThrow(
+      "quota.auto-refresh",
+    );
   });
 });

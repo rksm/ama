@@ -387,7 +387,10 @@ stats:
 # of machines that runs the proxy, or null for this machine, and url the
 # proxy's address there. key-file is a file on this machine that holds the
 # proxy's management key, in plain text: absolute or from ~/. Quota is off
-# while key-file is null. For example:
+# while key-file is null. An answer serves for refresh-minutes, from 1 on;
+# each fetch asks each provider once per account. While a page is open and
+# auto-refresh is true, the server fetches anew by itself once the answer is
+# older. For example:
 #   quota:
 #     machine: agent-1
 #     key-file: ~/configs/ai/cli-proxy-api/management-key
@@ -395,6 +398,8 @@ quota:
   machine: null
   url: http://127.0.0.1:8317
   key-file: null
+  refresh-minutes: 5
+  auto-refresh: true
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model

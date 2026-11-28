@@ -1417,6 +1417,8 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~quota.machine~ | a machine's label, or null | null | The machine of ~machines~ that runs CLIProxyAPI, or this machine for null ([[*Quota]]). |
 | ~quota.url~ | an address without a path | =http://127.0.0.1:8317= | The proxy's address on that machine. |
 | ~quota.key-file~ | an absolute path, or one from =~/=, or null | null | A file on the server's machine that holds the proxy's management key in plain text. Quota is off while it is null. |
+| ~quota.refresh-minutes~ | a number from 1 on | 5 | How long an answer of the quota serves before the server asks the providers again. |
+| ~quota.auto-refresh~ | ~true~ or ~false~ | ~true~ | Whether the server fetches the quota anew by itself while a page is open, once the answer is older than ~quota.refresh-minutes~. |
 | ~agent-models.<agent>.model~, ~agent-models.<agent>.effort~ | one word each, by the names that the agent's program takes on its command line | the program's own | The model and the effort that a new ~claude~, ~codex~, or ~pi~ agent starts with (see [[*Starting agents]]). Resume and Fork do not use them: they go on with the model and effort of their record. |
 | ~labels.rules~ | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
 | ~labels.ai~ | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
@@ -2454,7 +2456,7 @@ All of Robert's harnesses reach their models through CLIProxyAPI, a proxy on age
 - When a provider does not answer, the account keeps the windows of its last response's headers, with the error, and its age says how old they are. Each window comes from the newest response that named it. A window whose reset passed counts as unused.
 - An account in cooldown is one that the proxy rests after a limit, until the cooldown's ~retry_at~.
 - A pool is a provider's accounts, which its agents draw on alike. A pool's window is the mean use of the accounts that named it, each counted up to 100%, with the earliest reset among them and the number of accounts in the mean. A disabled account adds nothing. An account in cooldown counts with its use. Robert's example: one Claude account at 50% of its 7 days and one at 100% make 75%.
-- An answer serves for 5 minutes. While a page is open, the server fetches anew once it is older, and sends it to the pages as the change ~quota~ on =/api/events=, with the error of a failed fetch, which keeps the last answer. ~POST /api/quota~ fetches anew at once. Requests close together share one fetch.
+- An answer serves for ~quota.refresh-minutes~, 5 by default. While a page is open and ~quota.auto-refresh~ holds, the server fetches anew once it is older, and sends it to the pages as the change ~quota~ on =/api/events=, with the error of a failed fetch, which keeps the last answer. ~POST /api/quota~ fetches anew at once. Requests close together share one fetch.
 
 =src/view/quota.ts= holds the JSON of ~GET /api/quota~ and the rule of the pools, for the server, the pages, and the CLI.
 
@@ -2580,7 +2582,7 @@ The closed agents:
 | GET | ~/api/stats~ | the turns of every agent, as the last read left them: ~{agents, harnesses, models, efforts, turns, unpriced, prices, scan}~ ([[*Stats]]). With ~refresh~, the server also reads the transcripts again, and ~scan.running~ says until when |
 | GET | ~/api/stats/prices~ | the price of each model that the stats count: ~{source, fetchedAt, listed, models, unpriced}~, with ~models~ as ~{model, price, counted}~, where ~counted~ says that the harness counts the model's cost itself |
 | POST | ~/api/stats/prices~ | fetches the public price list anew, and answers as the GET. 502 when the fetch failed |
-| GET | ~/api/quota~ | the model accounts' quota: ~{fetchedAt, accounts, pools}~, at most 5 minutes old ([[*Quota]]). 404 while =config.yaml= names no key file, 502 when the proxy does not answer |
+| GET | ~/api/quota~ | the model accounts' quota: ~{fetchedAt, accounts, pools}~, at most ~quota.refresh-minutes~ old ([[*Quota]]). 404 while =config.yaml= names no key file, 502 when the proxy does not answer |
 | POST | ~/api/quota~ | fetches the quota anew, and answers as the GET |
 | POST | ~/api/closed/<id>/refresh~ | summarizes the agent again from its transcript and answers the entry. 409 when the dashboard reads no transcript of it or the summaries are off |
 | POST | ~/api/closed/<id>/forget~ | deletes the agent's folder on its machine and removes the entry |

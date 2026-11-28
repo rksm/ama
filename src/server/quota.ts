@@ -22,8 +22,6 @@ import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
 
-/** How long an answer serves before the server asks the providers again. */
-const MAX_AGE_MS = 5 * 60_000;
 /** How often the server looks whether a page is open and the answer old. */
 const TICK_MS = 60_000;
 
@@ -113,12 +111,15 @@ export class Quota {
   }
 
   /**
-   * Fetches anew every MAX_AGE_MS while a page is open, so the pages show
-   * recent numbers without asking the providers for nobody.
+   * Fetches anew once the answer is older than config.yaml's
+   * quota.refresh-minutes, while a page is open and quota.auto-refresh
+   * holds, so the pages show recent numbers without asking the providers
+   * for nobody.
    */
   start(pagesOpen: () => boolean): void {
     this.timer = setInterval(() => {
-      if (this.on && pagesOpen()) this.get().catch(() => {});
+      if (this.on && this.config().autoRefresh && pagesOpen())
+        this.get().catch(() => {});
     }, TICK_MS);
   }
 
@@ -126,9 +127,10 @@ export class Quota {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** The accounts and pools, at most MAX_AGE_MS old, or new with `force`. Throws when the proxy cannot answer. */
+  /** The accounts and pools, at most quota.refresh-minutes old, or new with `force`. Throws when the proxy cannot answer. */
   get(force = false): Promise<QuotaJson> {
-    if (!force && this.last && Date.now() - this.last.fetchedAt < MAX_AGE_MS)
+    const maxAge = this.config().refreshMinutes * 60_000;
+    if (!force && this.last && Date.now() - this.last.fetchedAt < maxAge)
       return Promise.resolve(this.last);
     this.running ??= this.fetch()
       .then(
@@ -199,7 +201,7 @@ export class Quota {
     return JSON.parse(text(answer.body));
   }
 
-  /** GET answers the last answer, or a new one when it is older than MAX_AGE_MS; POST fetches anew. */
+  /** GET answers the last answer, or a new one when it is older than quota.refresh-minutes; POST fetches anew. */
   async respond(req: Request): Promise<Response> {
     if (req.method === "POST") {
       const refused = checkAction(req);

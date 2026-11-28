@@ -237,9 +237,17 @@ export interface Config {
    * Where the server reads the model accounts' quota: CLIProxyAPI's
    * management API at url, on the machine of that label or on this one for
    * null, with the key that key-file on this machine holds. Off while
-   * keyFile is null (see src/server/quota.ts).
+   * keyFile is null. An answer serves for refreshMinutes, and while a
+   * page is open and autoRefresh holds, the server fetches anew by itself
+   * once it is older (see src/server/quota.ts).
    */
-  quota: { machine: string | null; url: string; keyFile: string | null };
+  quota: {
+    machine: string | null;
+    url: string;
+    keyFile: string | null;
+    refreshMinutes: number;
+    autoRefresh: boolean;
+  };
 }
 
 /** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
@@ -296,7 +304,13 @@ export const DEFAULT_CONFIG: Config = {
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
   stats: { prices: {} },
-  quota: { machine: null, url: "http://127.0.0.1:8317", keyFile: null },
+  quota: {
+    machine: null,
+    url: "http://127.0.0.1:8317",
+    keyFile: null,
+    refreshMinutes: 5,
+    autoRefresh: true,
+  },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -459,6 +473,16 @@ function parseQuota(value: unknown, problems: string[]): Config["quota"] {
         problems.push(
           `quota.key-file must be an absolute path or one from ~/, or null, not ${JSON.stringify(v)}`,
         );
+    } else if (key === "refresh-minutes") {
+      // Each fetch asks every provider once per account.
+      if (typeof v === "number" && v >= 1) quota.refreshMinutes = v;
+      else
+        problems.push(
+          `quota.refresh-minutes must be a number of minutes from 1 on, such as 5, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "auto-refresh") {
+      if (typeof v === "boolean") quota.autoRefresh = v;
+      else problems.push("quota.auto-refresh must be true or false");
     } else problems.push(`unknown key "quota.${key}"`);
   }
   return quota;
