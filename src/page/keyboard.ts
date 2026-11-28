@@ -30,7 +30,7 @@ import {
 } from "./cursors.ts";
 import { esc, iconButton } from "./html.ts";
 import type { Shift } from "./indent.ts";
-import { joinLines, joinLinesWith } from "./join.ts";
+import { joinLines, joinLinesWith, moveLines } from "./join.ts";
 import {
   type Commands,
   type Context,
@@ -2399,6 +2399,30 @@ function selectRegion(field: TextField, [start, end]: Region): void {
 const previousLine = onMove((at) => lineMove(at, "backward"));
 
 /**
+ * As move-text-up and move-text-down in Emacs (moveLines in join.ts): the
+ * selection, with its direction, and an active region move with the text.
+ */
+const moveText = (step: -1 | 1) =>
+  onCursor(({ field, value, start, end }) => {
+    const change = moveLines(value, start, end, step);
+    if (!change) return;
+    const caret = caretOf(field);
+    field.setSelectionRange(change.from, change.to);
+    document.execCommand("insertText", false, change.text);
+    const [anchor, point] =
+      caret.point < caret.anchor
+        ? [change.end, change.start]
+        : [change.start, change.end];
+    selectCaret(field, { ...caret, anchor, point });
+    // The edit turned the region off, and Emacs keeps it on.
+    const marks = marksOf(field);
+    if (caret.active && marks) {
+      marks.marks[0] = anchor;
+      marks.active = true;
+    }
+  });
+
+/**
  * The commands of EDITING, as in Emacs. Lines are the text's lines, not the
  * wrapped ones on screen, except for C-n and C-p in Chrome. The edits go
  * through execCommand, which keeps the field's undo history and sends the
@@ -2501,6 +2525,8 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     const point = end + 1 + at.start - start;
     at.field.setSelectionRange(point, point);
   }),
+  "move-text-up": moveText(-1),
+  "move-text-down": moveText(1),
   // The selected text is the region, as the page has no mark. A selection
   // comes between C-w and an earlier kill, so C-w starts a new kill, as in
   // Emacs.

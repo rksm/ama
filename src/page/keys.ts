@@ -948,6 +948,16 @@ export const EDITING = {
       label: "Copy the line below it, or the selected text before it",
       keys: ["s-D"],
     },
+    {
+      name: "move-text-up",
+      label: "Move the line, or the selected lines, up one line",
+      keys: ["C-s-p"],
+    },
+    {
+      name: "move-text-down",
+      label: "Move the line, or the selected lines, down one line",
+      keys: ["C-s-n"],
+    },
     { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
     {
       name: "kill-ring-save",

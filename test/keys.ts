@@ -1401,6 +1401,22 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await press("s-D");
   expect(await value()).toBe("abab\ncd\ncd\nef");
   expect(await selection()).toEqual([2, 2]);
+  // C-s-n and C-s-p move the line, or the lines of the selection, past the
+  // line below or above, and the cursor or the selection with them.
+  await press("C-s-n");
+  expect(await value()).toBe("cd\nabab\ncd\nef");
+  expect(await selection()).toEqual([5, 5]);
+  await js(
+    `document.querySelector("${PROMPT}").setSelectionRange(4, 9, "backward")`,
+  );
+  await press("C-s-p");
+  expect(await value()).toBe("abab\ncd\ncd\nef");
+  expect(await selection()).toEqual([1, 6]);
+  expect(
+    await js<string>(`document.querySelector("${PROMPT}").selectionDirection`),
+  ).toBe("backward");
+  await press("C-s-p");
+  expect(await value()).toBe("abab\ncd\ncd\nef");
   await js(
     `document.querySelector("${PROMPT}").setSelectionRange(1, 3, "backward")`,
   );
@@ -2451,6 +2467,17 @@ test("M-^ and C-c j join lines as Robert's rk/join-line, and with emacs-selectio
     await press("C-c j SPC");
     expect(await value()).toBe("a b");
     expect(await cursor()).toBe(0);
+    // The region stays on after C-s-n, as in Emacs, so C-f goes on selecting.
+    await write("a\nb\nc");
+    await js(`${box}.setSelectionRange(0, 0)`);
+    await press("C-SPC");
+    await press("C-f");
+    await press("C-s-n");
+    expect(await value()).toBe("b\na\nc");
+    await press("C-f");
+    expect(
+      await js<number[]>(`[${box}.selectionStart, ${box}.selectionEnd]`),
+    ).toEqual([2, 4]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }

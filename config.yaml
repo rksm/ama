@@ -583,6 +583,8 @@ keys:
     backward-kill-word: [M-Backspace]
     delete-backward-line: [s-Backspace]
     duplicate-line: [s-D]
+    move-text-up: [C-s-p]
+    move-text-down: [C-s-n]
     kill-region: [C-w]
     kill-ring-save: [M-w]
     yank: [C-y]
