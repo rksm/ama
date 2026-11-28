@@ -1795,12 +1795,13 @@ export async function runScript(
   ssh: Ssh,
   signal?: AbortSignal,
   what = "reading the transcript",
+  timeout = READ_TIMEOUT_MS,
 ): Promise<string | null> {
   // A stuck command would otherwise hold a refresh slot or a request for
   // good. Every wait races this deadline: after a kill, a child of `sh`, or
   // the shared SSH master of a remote machine, can keep the pipes open.
   const deadline = AbortSignal.any([
-    AbortSignal.timeout(READ_TIMEOUT_MS),
+    AbortSignal.timeout(timeout),
     ...(signal ? [signal] : []),
   ]);
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
@@ -1814,7 +1815,7 @@ export async function runScript(
     deadline.addEventListener("abort", () =>
       reject(
         new Error(
-          `${what} took more than ${READ_TIMEOUT_MS / 1000} s, or the server stopped`,
+          `${what} took more than ${timeout / 1000} s, or the server stopped`,
         ),
       ),
     ),

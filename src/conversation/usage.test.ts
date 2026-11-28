@@ -101,10 +101,12 @@ describe("the model calls of a machine's transcripts", () => {
             payload: {
               type: "token_count",
               info: {
-                total_token_usage: usage,
+                total_token_usage: { ...usage, input_tokens: 99_999 },
                 last_token_usage: usage,
                 model_context_window: 475_000,
               },
+              // The script cuts these off before the line leaves the machine.
+              rate_limits: { limit_id: "codex", primary: null },
             },
           },
         ]
@@ -117,7 +119,6 @@ describe("the model calls of a machine's transcripts", () => {
       });
       const claude = {
         harness: "claude",
-        conversation: SESSION,
         model: "claude-opus-5-5",
         input: 2,
         cacheRead: 4000,
@@ -135,7 +136,7 @@ describe("the model calls of a machine's transcripts", () => {
             at: Date.parse("2026-11-28T10:05:00.000Z"),
             output: 70,
           },
-          // A subagent's calls count for its session.
+          // A subagent's calls count too.
           {
             ...claude,
             at: Date.parse("2026-11-28T10:07:00.000Z"),
@@ -143,7 +144,6 @@ describe("the model calls of a machine's transcripts", () => {
           },
           {
             harness: "codex",
-            conversation: THREAD,
             at: Date.parse("2026-11-28T20:47:45.216Z"),
             model: "gpt-6.2-sol",
             input: 2239,

@@ -37,7 +37,12 @@ function answer(at: number, windows: [used: number, resetAt: number][]) {
   return { fetchedAt: at, accounts, pools: quotaPools(accounts, at) };
 }
 
-const empty = (): SavedHistory => ({ last: {}, samples: {}, estimated: {} });
+const empty = (): SavedHistory => ({
+  last: {},
+  samples: {},
+  estimated: {},
+  seed: 0,
+});
 
 describe("the quota's history", () => {
   test("adds the pool's mean and the use since the last answer, all of an account's use after its reset", () => {
@@ -77,6 +82,7 @@ describe("the quota's history", () => {
     const history = new QuotaHistory({
       last: {},
       estimated: {},
+      seed: 0,
       samples: {
         "claude 7d": [
           [start - 40 * DAY, 0.1, 0.01],
@@ -158,7 +164,7 @@ describe("the quota's history", () => {
       });
     let reads = 0;
     const history = new QuotaHistory(
-      { last: {}, estimated: {}, samples: {} },
+      { last: {}, estimated: {}, seed: 0, samples: {} },
       () => {},
       async () => {
         reads++;
@@ -191,11 +197,58 @@ describe("the quota's history", () => {
     expect(reads).toBe(1);
   });
 
+  test("drops an older seed's estimates, and seeds again", async () => {
+    const now = start + 10 * DAY;
+    const week = now + 120 * HOUR;
+    const measured = now - 2 * HOUR;
+    const history = new QuotaHistory(
+      {
+        last: {},
+        // The first seed's estimates, before the measured samples.
+        estimated: { "claude 7d": measured },
+        seed: 1,
+        samples: {
+          "claude 7d": [
+            [now - 3 * DAY, 0.9, null],
+            [now - 3 * DAY + HOUR, 0.9, 0.5],
+            [measured, 0.235, null],
+          ],
+        },
+      },
+      () => {},
+      async () => [
+        {
+          provider: "claude",
+          group: null,
+          model: "claude-opus-5-5",
+          at: now - HOUR,
+          weight: 100,
+        },
+      ],
+    );
+    const quota = answer(now, [
+      [0.2, week],
+      [0.28, week],
+    ]);
+    history.add(quota);
+    expect(await history.seed(quota)).toBe(true);
+    const { samples, estimated, seed } = history.saved();
+    // The new seed's spends begin after the measured samples, so it makes
+    // none, and the old estimates are gone.
+    expect(samples["claude 7d"]).toEqual([
+      [measured, 0.235, null],
+      [now, 0.24, null],
+    ]);
+    expect(estimated).toEqual({ "claude 7d": 0 });
+    expect(seed).toBe(2);
+  });
+
   test("seeds no window whose history holds a week", async () => {
     const history = new QuotaHistory(
       {
         last: {},
         estimated: {},
+        seed: 0,
         samples: { "claude 7d": [[start - 8 * DAY, 0.1, null]] },
       },
       () => {},
@@ -231,6 +284,7 @@ describe("the quota's history", () => {
         last: { "a 7d": [0.5, start] },
         samples: { "claude 7d": [[start, 0.5, null]] },
         estimated: {},
+        seed: 0,
       });
       expect(await loadQuotaHistory(join(dir, "none.json"))).toEqual(empty());
     } finally {

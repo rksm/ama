@@ -127,7 +127,6 @@ export function cannedCalls(): ReadCalls {
     for (let at = now - 8 * 86_400_000; at < now; at += 15 * 60_000)
       calls.push({
         harness: "claude",
-        conversation: "canned",
         at,
         model: "claude-opus-5-5",
         input: 10,

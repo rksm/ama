@@ -15,7 +15,7 @@ import {
   type WindowHistory,
   windowSpan,
 } from "../view/quota.ts";
-import { estimate, SEED_MS, type Spend } from "./quota-seed.ts";
+import { estimate, SEED_MS, SEED_VERSION, type Spend } from "./quota-seed.ts";
 import { loadJson } from "./saved.ts";
 
 const HOUR = 3_600_000;
@@ -35,6 +35,8 @@ export interface SavedHistory {
   samples: Record<string, Sample[]>;
   /** For each pool window that the seed reached: the time before which its samples are estimates, or 0 when it made none. */
   estimated: Record<string, number>;
+  /** The version of the seed that made the estimates (SEED_VERSION), 0 before any. */
+  seed: number;
 }
 
 export function quotaHistoryFile(stateDir: string): string {
@@ -48,7 +50,8 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 /** The saved history, without the entries of the wrong shape that a hand edit can leave. */
 export function loadQuotaHistory(file: string): Promise<SavedHistory> {
-  return loadJson(file, { last: {}, samples: {}, estimated: {} }, (data) => {
+  const empty = { last: {}, samples: {}, estimated: {}, seed: 0 };
+  return loadJson(file, empty, (data) => {
     if (!isObject(data) || !isObject(data.last) || !isObject(data.samples))
       throw new Error("not a quota history");
     const last = Object.entries(data.last).filter(
@@ -79,6 +82,8 @@ export function loadQuotaHistory(file: string): Promise<SavedHistory> {
       last: Object.fromEntries(last),
       samples: Object.fromEntries(samples),
       estimated: Object.fromEntries(estimated),
+      // The first seed wrote no version.
+      seed: isNumber(data.seed) ? data.seed : estimated.length ? 1 : 0,
     };
   });
 }
@@ -155,12 +160,14 @@ export class QuotaHistory {
     const keys = quota.pools.flatMap((pool) =>
       pool.windows.map((w) => `${pool.provider} ${w.name}`),
     );
+    if (this.seeded || !this.spends) return false;
+    if (this.data.seed < SEED_VERSION) this.dropEstimates();
     const short = keys.filter(
       (key) =>
         !(key in this.data.estimated) &&
         now - (this.data.samples[key]?.[0]?.[0] ?? now) < 7 * DAY,
     );
-    if (this.seeded || !this.spends || !short.length) return false;
+    if (!short.length) return false;
     this.seeded = true;
     const spends = await this.spends();
     // The samples may have grown while the spends were read.
@@ -175,6 +182,17 @@ export class QuotaHistory {
     }
     this.save();
     return true;
+  }
+
+  /** Drops the estimates of an older seed, so that the seed runs again, and keeps the measured samples. */
+  private dropEstimates(): void {
+    for (const [key, until] of Object.entries(this.data.estimated)) {
+      const kept = (this.data.samples[key] ?? []).filter(([t]) => t >= until);
+      if (kept.length) this.data.samples[key] = kept;
+      else delete this.data.samples[key];
+    }
+    this.data.estimated = {};
+    this.data.seed = SEED_VERSION;
   }
 
   /** What the history says of each window of the answer's pools, at its fetch. */

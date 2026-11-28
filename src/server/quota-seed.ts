@@ -28,6 +28,12 @@ const DAY = 24 * HOUR;
 export const SEED_MS = 35 * DAY;
 /** The buckets in which the seed sums the calls. */
 const BUCKET_MS = 5 * 60_000;
+/**
+ * The seed's version. A history whose estimates came from an older one
+ * drops them and seeds again, once. 2: reads the machines side by side,
+ * with time enough for agent-1 and the Macs, where 1 read only storm.
+ */
+export const SEED_VERSION = 2;
 
 /** A model call or a turn, for the pool that served it. */
 export interface Spend {
@@ -76,17 +82,19 @@ export async function readSpends(
     if (pool && weight > 0) spends.push({ ...pool, model, at, weight });
   };
   const readOn = new Set<string>();
-  for (const target of targets) {
-    try {
-      for (const call of await read(target.ssh, SEED_MS / DAY))
-        push(call.harness, call.model, call.at, weightOf(call));
-      readOn.add(target.id);
-    } catch (err) {
-      console.error(
-        `ama: the quota's seed could not read ${target.label}: ${errorMessage(err)}`,
-      );
-    }
-  }
+  await Promise.all(
+    targets.map(async (target) => {
+      try {
+        for (const call of await read(target.ssh, SEED_MS / DAY))
+          push(call.harness, call.model, call.at, weightOf(call));
+        readOn.add(target.id);
+      } catch (err) {
+        console.error(
+          `ama: the quota's seed could not read ${target.label}: ${errorMessage(err)}`,
+        );
+      }
+    }),
+  );
   for (const [key, scan] of Object.entries(stats.saved())) {
     const [machine = "", harness = ""] = key.split("|");
     if ((harness === "claude" || harness === "codex") && readOn.has(machine))

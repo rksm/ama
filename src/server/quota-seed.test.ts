@@ -96,7 +96,6 @@ describe("the seed's spends", () => {
   const target = (id: string): Target => ({ id, label: id, ssh: null });
   const call: Call = {
     harness: "claude",
-    conversation: "s1",
     at: now,
     model: "claude-opus-5-5",
     input: 10,
