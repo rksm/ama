@@ -29,12 +29,15 @@ import {
   textLine,
 } from "./cursors.ts";
 import { esc, iconButton } from "./html.ts";
+import type { Shift } from "./indent.ts";
+import { joinLines, joinLinesWith } from "./join.ts";
 import {
   type Commands,
   type Context,
   chordCommand,
   type EDITING,
   inChord,
+  type JOIN_LINES,
   type KeyConfig,
   keepSelection,
   keyName,
@@ -2909,6 +2912,37 @@ const cycleCursors = (step: 1 | -1) =>
     return scroll ? scroll(false) : PASS;
   });
 
+/**
+ * Changes the focused text field's text as `join` says (join.ts), through
+ * execCommand, as the editing commands do.
+ */
+function joinCommand(
+  join: (value: string, start: number, end: number) => Shift | undefined,
+): () => unknown {
+  return onCursor(({ field, value, start, end }) => {
+    const change = join(value, start, end);
+    if (!change) return;
+    field.setSelectionRange(change.from, change.to);
+    document.execCommand("insertText", false, change.text);
+    field.setSelectionRange(change.start, change.end);
+  });
+}
+
+const joinCommands: Record<Commands<[typeof JOIN_LINES]>, () => unknown> = {
+  "join-line": joinCommand((value, start, end) =>
+    joinLines(value, start, end, false),
+  ),
+  "join-next-line": joinCommand((value, start, end) =>
+    joinLines(value, start, end, true),
+  ),
+  "join-lines-comma-separated": joinCommand((value, start, end) =>
+    joinLinesWith(value, start, end, ","),
+  ),
+  "join-lines-space-separated": joinCommand((value, start, end) =>
+    joinLinesWith(value, start, end, " "),
+  ),
+};
+
 const cursorCommands: Record<
   Commands<[typeof MULTIPLE_CURSORS]>,
   () => unknown
@@ -3114,6 +3148,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   "prefix-argument": () => {},
   ...editing,
   ...cursorCommands,
+  ...joinCommands,
 };
 
 // A touch screen's keyboard has no M-x, so a button opens the palette
@@ -3288,8 +3323,11 @@ document.addEventListener("keydown", (e) => {
       return;
     }
     // C-c copies selected text. Only without a selection does it start
-    // C-c C-c. C-x is always a prefix, as in Emacs: C-w kills the text.
-    if (name === "C-c" && hasSelectedText()) return;
+    // C-c C-c. With emacs-selection, a text field's C-c is a prefix, as in
+    // Emacs, so C-c j , joins the region's lines, and M-w copies. C-x is
+    // always a prefix, as in Emacs: C-w kills the text.
+    const copies = !(text && savedEmacsSelection());
+    if (name === "C-c" && copies && hasSelectedText()) return;
     // With other cursors, a cancel key drops their regions or them first.
     if (quits(name) && dropCursors()) {
       e.preventDefault();

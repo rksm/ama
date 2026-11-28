@@ -2411,6 +2411,53 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
   await press("ESC");
 });
 
+test("M-^ and C-c j join lines as Robert's rk/join-line, and with emacs-selection C-c j , and C-c j SPC join the region's lines", async () => {
+  const setting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").emacsSelection`,
+    );
+  const box = `document.querySelector("${PROMPT}")`;
+  const value = () => js<string>(`${box}.value`);
+  const cursor = () => js<number>(`${box}.selectionStart`);
+  const write = (text: string) =>
+    js(
+      `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(text)})`,
+    );
+  await select(agentKey(pane.idle));
+  await press("C-RET");
+  await write("one  \n   two\nthree");
+  await js(`${box}.setSelectionRange(10, 10)`);
+  await press("M-^");
+  expect(await value()).toBe("one two\nthree");
+  expect(await cursor()).toBe(3);
+  await press("C-u M-^");
+  expect(await value()).toBe("one two three");
+  await write("f(\nx\n)");
+  await js(`${box}.setSelectionRange(0, 0)`);
+  await press("C-c j J");
+  expect(await value()).toBe("f(x\n)");
+  await press("C-c j j");
+  expect(await value()).toBe("f(x\n)");
+  await Bun.write(CONFIG_FILE, `${AGENT_COMMANDS}emacs-selection: true\n`);
+  try {
+    await waitFor(async () => (await setting()) === true, "emacs-selection");
+    await write(" a \n\n b\nc");
+    await js(`${box}.setSelectionRange(0, ${box}.value.length)`);
+    await press("C-c j ,");
+    expect(await value()).toBe("a,b,c");
+    await write("a\nb");
+    await js(`${box}.setSelectionRange(0, 3)`);
+    await press("C-c j SPC");
+    expect(await value()).toBe("a b");
+    expect(await cursor()).toBe(0);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+  }
+  await waitFor(async () => (await setting()) === false, "emacs-selection");
+  await js(`${box}.select(); document.execCommand("delete")`);
+  await press("ESC");
+});
+
 test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, C-v and M-v go round them, and keys, moves, undo, kills, C-y, and RET act at each until C-g", async () => {
   const setting = () =>
     js<unknown>(

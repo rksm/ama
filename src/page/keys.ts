@@ -151,7 +151,8 @@ export type SharedCommand =
   | WindowCommand
   | "prefix-argument"
   | Commands<[typeof EDITING]>
-  | Commands<[typeof MULTIPLE_CURSORS]>;
+  | Commands<[typeof MULTIPLE_CURSORS]>
+  | Commands<[typeof JOIN_LINES]>;
 
 export const HELP = {
   name: "help",
@@ -808,6 +809,39 @@ export const MULTIPLE_CURSORS = {
   ],
 } as const satisfies Section;
 
+/**
+ * Joins of lines in the prompt box and the block editor, as Robert's
+ * rk/join-line and rk/join-lines-with in Emacs (join.ts). keyboard.ts runs
+ * them.
+ */
+export const JOIN_LINES = {
+  title: "Joining lines",
+  context: "writing",
+  commands: [
+    {
+      name: "join-line",
+      label:
+        "Join the line to the one before it, or the selected lines into one",
+      keys: ["M-^", "C-c j j"],
+    },
+    {
+      name: "join-next-line",
+      label: "Join the next line to the line, or the selected lines into one",
+      keys: ["C-c j J", "C-u M-^", "C-u C-c j j"],
+    },
+    {
+      name: "join-lines-comma-separated",
+      label: "Join the selected lines with commas",
+      keys: ["C-c j ,"],
+    },
+    {
+      name: "join-lines-space-separated",
+      label: "Join the selected lines with spaces",
+      keys: ["C-c j SPC"],
+    },
+  ],
+} as const satisfies Section;
+
 export const EDITING = {
   title: "Editing text",
   context: "text",
@@ -1251,6 +1285,7 @@ export const OVERVIEW = [
   },
   WRITING,
   MULTIPLE_CURSORS,
+  JOIN_LINES,
   EDITING,
 ] as const satisfies Table;
 
@@ -1642,6 +1677,7 @@ export const CONVERSATION = [
   },
   WRITING,
   MULTIPLE_CURSORS,
+  JOIN_LINES,
   EDITING,
 ] as const satisfies Table;
 
