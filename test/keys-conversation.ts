@@ -1049,6 +1049,23 @@ test("with config.yaml's conversation.focus-prompt false, the conversation opens
     expect(await isFocused("#dock textarea")).toBe(true);
     expect(await js<string>("location.hash")).toBe("");
     await press("ESC");
+    // An empty conversation has nothing to read, so its box takes the focus
+    // too, without the hash.
+    await session.workspace("blank", "blank", "/tmp");
+    const blank = await session.agent("blank", "blank", { folder: "/tmp" });
+    await waitFor(async () => {
+      const res = await fetch(new URL("api/agents", base));
+      const view = (await res.json()) as AgentsJson;
+      const agents = view.groups.flatMap((g) => g.agents);
+      return agents.find((a) => a.agentId === blank)?.state === "idle";
+    }, "the blank agent");
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await cdp("Page.navigate", {
+      url: new URL(`agents/local/${encodeURIComponent(blank)}`, base).href,
+    });
+    await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+    expect(await blocks()).toEqual([]);
   } finally {
     await Bun.write(file, saved);
   }

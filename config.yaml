@@ -382,6 +382,25 @@ scratch-dir: ~/.cache/all-my-agents/scratch
 stats:
   prices: {}
 
+# The quota of the model accounts, which the server reads from CLIProxyAPI's
+# management API (BRIEF.org, "Quota"). machine is the label of the machine
+# of machines that runs the proxy, or null for this machine, and url the
+# proxy's address there. key-file is a file on this machine that holds the
+# proxy's management key, in plain text: absolute or from ~/. Quota is off
+# while key-file is null. An answer serves for refresh-minutes, from 1 on;
+# each fetch asks each provider once per account. While a page is open and
+# auto-refresh is true, the server fetches anew by itself once the answer is
+# older. For example:
+#   quota:
+#     machine: agent-1
+#     key-file: ~/configs/ai/cli-proxy-api/management-key
+quota:
+  machine: null
+  url: http://127.0.0.1:8317
+  key-file: null
+  refresh-minutes: 5
+  auto-refresh: true
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and
@@ -537,6 +556,10 @@ keys:
     mc/edit-lines: [C-x R]
     mc/cycle-forward: [C-v]
     mc/cycle-backward: [M-v]
+    join-line: [M-^, C-c j j]
+    join-next-line: [C-c j J, C-u M-^, C-u C-c j j]
+    join-lines-comma-separated: ["C-c j ,"]
+    join-lines-space-separated: [C-c j SPC]
     beginning-of-line: [C-a]
     end-of-line: [C-e]
     next-line: [C-n]
@@ -681,6 +704,8 @@ keys:
     previous-entry: [↑, C-p, M-p]
     next-page: [PgDn]
     previous-page: [PgUp]
+    next-section: [→]
+    previous-section: [←]
     first-entry: [M-<]
     last-entry: [M->]
     run-entry: [RET]

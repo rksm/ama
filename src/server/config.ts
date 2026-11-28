@@ -233,6 +233,21 @@ export interface Config {
   scratchDir: string;
   /** The stats page: Robert's own price of a model's tokens, which wins over the fetched one (see src/server/prices.ts). */
   stats: { prices: Record<string, Price> };
+  /**
+   * Where the server reads the model accounts' quota: CLIProxyAPI's
+   * management API at url, on the machine of that label or on this one for
+   * null, with the key that key-file on this machine holds. Off while
+   * keyFile is null. An answer serves for refreshMinutes, and while a
+   * page is open and autoRefresh holds, the server fetches anew by itself
+   * once it is older (see src/server/quota.ts).
+   */
+  quota: {
+    machine: string | null;
+    url: string;
+    keyFile: string | null;
+    refreshMinutes: number;
+    autoRefresh: boolean;
+  };
 }
 
 /** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
@@ -289,6 +304,13 @@ export const DEFAULT_CONFIG: Config = {
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
   stats: { prices: {} },
+  quota: {
+    machine: null,
+    url: "http://127.0.0.1:8317",
+    keyFile: null,
+    refreshMinutes: 5,
+    autoRefresh: true,
+  },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -388,6 +410,8 @@ export function parseConfig(text: string): Config {
         );
     } else if (key === "stats") {
       config.stats = parseStats(value, problems);
+    } else if (key === "quota") {
+      config.quota = parseQuota(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -412,8 +436,56 @@ export function parseConfig(text: string): Config {
     problems.push(
       "meta-repo needs a profile meta, such as profiles: {meta: {harness: claude}}",
     );
+  const quotaMachine = config.quota.machine;
+  if (
+    quotaMachine !== null &&
+    !config.machines.some((m) => m.label === quotaMachine)
+  )
+    problems.push(
+      `quota.machine must be null or the label of a machine of machines, not ${JSON.stringify(quotaMachine)}`,
+    );
   if (problems.length) throw new Error(problems.join("; "));
   return config;
+}
+
+/** The quota section. A missing key keeps its default. */
+function parseQuota(value: unknown, problems: string[]): Config["quota"] {
+  const quota = { ...DEFAULT_CONFIG.quota };
+  if (value === null) return quota;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("quota must hold keys, such as key-file: ~/proxy-key");
+    return quota;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "machine") {
+      if (v === null || typeof v === "string") quota.machine = v;
+      else problems.push("quota.machine must be a machine's label or null");
+    } else if (key === "url") {
+      if (typeof v === "string" && /^https?:\/\/[^/]+$/.test(v)) quota.url = v;
+      else
+        problems.push(
+          `quota.url must be the proxy's address without a path, such as http://127.0.0.1:8317, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "key-file") {
+      if (v === null || (typeof v === "string" && /^(\/|~\/)./.test(v)))
+        quota.keyFile = v;
+      else
+        problems.push(
+          `quota.key-file must be an absolute path or one from ~/, or null, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "refresh-minutes") {
+      // Each fetch asks every provider once per account.
+      if (typeof v === "number" && v >= 1) quota.refreshMinutes = v;
+      else
+        problems.push(
+          `quota.refresh-minutes must be a number of minutes from 1 on, such as 5, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "auto-refresh") {
+      if (typeof v === "boolean") quota.autoRefresh = v;
+      else problems.push("quota.auto-refresh must be true or false");
+    } else problems.push(`unknown key "quota.${key}"`);
+  }
+  return quota;
 }
 
 /** The max-width section: for each page, a whole number of pixels or none. A missing key keeps its default. */

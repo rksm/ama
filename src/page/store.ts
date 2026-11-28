@@ -13,6 +13,7 @@ import type {
   State,
   TargetInfo,
 } from "../server/state.ts";
+import type { QuotaJson } from "../view/quota.ts";
 import { findMachine } from "../view/view.ts";
 import {
   savedTheme,
@@ -43,6 +44,10 @@ export const store = {
   configError: null as string | null,
   /** The problem of each snippet file that the server skipped, as the server words it. */
   snippetProblems: [] as string[],
+  /** The model accounts' quota as the server fetched it last, or null (BRIEF.org, "Quota"). */
+  quota: null as QuotaJson | null,
+  /** Why the server's last fetch of the quota failed, or null. */
+  quotaError: null as string | null,
   /** The theme that the overview's menu picked. */
   theme: savedTheme(),
 };
@@ -106,6 +111,9 @@ export function apply(change: Change): void {
     store.clippy = change.clippy;
   } else if (change.type === "snippets") {
     store.snippetProblems = change.problems;
+  } else if (change.type === "quota") {
+    store.quota = change.quota;
+    store.quotaError = change.error;
   } else {
     const target = store.targets.get(change.target);
     if (!target) return;

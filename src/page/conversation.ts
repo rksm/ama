@@ -133,6 +133,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  copyToClipboard,
   fieldText,
   openLinks,
   type Run,
@@ -2015,6 +2016,8 @@ export function openConversation(
         });
         return;
       }
+      /** Whether this render shows the first page of a session. */
+      let newSession = false;
       if (hint === "page") {
         // A new session: closing the list of subagents first gives the focus
         // back, and the block editor's entry goes with the old session. On a
@@ -2026,6 +2029,7 @@ export function openConversation(
           blockEditor?.text.destroy();
           blockEditor = null;
         }
+        newSession = session !== shownSession;
         shownSession = session;
         holdEditorFocus();
         container.replaceChildren();
@@ -2082,6 +2086,9 @@ export function openConversation(
       }
       if (hint === "page") startPage();
       fitBar();
+      // Not at a reconnect, which sends an empty page again: Robert may have
+      // gone to the list since.
+      if (newSession) focusEmpty();
     }
 
     /**
@@ -3074,7 +3081,27 @@ export function openConversation(
         if ((started || savedFocusPrompt()) && inActiveWindow(root))
           agentPanel.focus();
         started = false;
+        focusEmpty();
       }
+    }
+
+    /**
+     * An empty conversation has nothing to read, as a new agent's and one
+     * that New conversation cleared. So its prompt box takes the keys, also
+     * with conversation.focus-prompt false: when a session's empty page
+     * first comes, or when the panel first shows after it. As there, not on a touch screen
+     * and only in the active window, and not while a dialog or another field
+     * has the keys.
+     */
+    function focusEmpty(): void {
+      if (transcript === undefined || entries.size > 0) return;
+      if (byId("dock").hidden || !inActiveWindow(root)) return;
+      if (matchMedia("(pointer: coarse)").matches) return;
+      const focus = document.activeElement;
+      const busy =
+        document.querySelector("dialog[open]") !== null ||
+        focus?.matches("input, textarea, select") === true;
+      if (!busy) agentPanel.focus();
     }
 
     /** The marks that the last render showed: their images load again only when the marks change. */
@@ -3576,7 +3603,7 @@ export function openConversation(
     /** Copies a text and says how long it was, or why the copy failed. */
     async function copyLong(text: string, what: string): Promise<boolean> {
       try {
-        await navigator.clipboard.writeText(text);
+        await copyToClipboard(text);
       } catch (err) {
         notice(`Could not copy the ${what}: ${errorMessage(err)}`);
         return false;
@@ -4002,7 +4029,7 @@ export function openConversation(
     /** Copies a short value, such as the agent's ID, and names it in the echo area. */
     async function copyValue(value: string, what: string): Promise<void> {
       try {
-        await navigator.clipboard.writeText(value);
+        await copyToClipboard(value);
       } catch (err) {
         return notice(`Could not copy the ${what}: ${errorMessage(err)}`);
       }

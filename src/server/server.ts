@@ -73,6 +73,7 @@ import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
+import { Quota } from "./quota.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -269,6 +270,12 @@ export async function startDashboard(options: DashboardOptions) {
   cleaner.restore(saved.cleanups ?? [], targets);
   const switcher = new Switcher(store, machines);
   const pages = new PageStreams();
+  const quota = new Quota(
+    () => store.getConfig().quota,
+    targets,
+    (json, error) => store.setQuota(json, error),
+  );
+  quota.start(() => pages.list().open.length > 0);
   await machinesKnown(store, READY_MS);
   const server = serve({
     port,
@@ -294,6 +301,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     stats,
+    quota,
     editor: options.editor,
     configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
@@ -331,6 +339,7 @@ export async function startDashboard(options: DashboardOptions) {
     async stop() {
       for (const machine of machines.values()) machine.stop();
       stopAuto();
+      quota.stop();
       refresher.stop();
       stopCopilot();
       cleaner.stop();
@@ -391,6 +400,8 @@ export interface ServeOptions {
   closed: ClosedList;
   /** The stats page's turns. Without it, the page's route answers 404. */
   stats?: Stats;
+  /** The model accounts' quota. Without it, the quota route answers 404. */
+  quota?: Quota;
   waitMs?: number;
   editor?: string;
   /** config.yaml, which edit-config opens (config.ts). */
@@ -705,6 +716,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/stats/prices": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.stats?.respondPrices(req, store.getConfig().stats.prices) ??
+        errorResponse(404, "Not found"),
+      "/api/quota": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.quota?.respond(req) ??
         errorResponse(404, "Not found"),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
@@ -1025,6 +1040,7 @@ function eventStream(
       send({ type: "state", state: store.state() });
       send(store.configChange());
       send(store.snippetsChange());
+      send(store.quotaChange());
       const stop = store.listen(send);
       unlisten = () => {
         stop();

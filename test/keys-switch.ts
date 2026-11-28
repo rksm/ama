@@ -465,6 +465,9 @@ test("an agent that holds nothing yet switches without the confirmation, and a f
     };
     return true;
   })()`);
+  // The new session is empty, so its prompt box took the keys.
+  await until(`document.activeElement.matches("#dock textarea")`);
+  await press("ESC");
   await pickSwitch("fake-b");
   await until(
     `document.getElementById("notice").textContent === "A new session started. The page shows it from here on."`,

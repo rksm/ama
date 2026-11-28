@@ -674,6 +674,22 @@ function markAllEntries(): void {
   showMarks();
 }
 
+/**
+ * Goes to the first entry of the next or the previous section, as Helm's
+ * helm-next-source does. Entries without a section before the first one
+ * count as a section. Returns false in a list without sections, which
+ * leaves the arrow keys to the field.
+ */
+function moveSection(step: 1 | -1): boolean {
+  if (!matching.some((entry) => entry.section !== undefined)) return false;
+  const starts = matching.flatMap((entry, i) =>
+    i === 0 || entry.section !== matching[i - 1]?.section ? [i] : [],
+  );
+  const to = starts[starts.findLastIndex((i) => i <= active) + step];
+  if (to !== undefined) activate(to);
+  return true;
+}
+
 /** C-g: takes the marks off, or without marks closes the palette. */
 function quit(): void {
   if (!shown.marked.size) closePalette();
@@ -681,11 +697,14 @@ function quit(): void {
   showMarks();
 }
 
-const RUN: Record<Commands<typeof PALETTE>, () => void> = {
+/** The palette's commands. One that returns false leaves its key to the field. */
+const RUN: Record<Commands<typeof PALETTE>, () => unknown> = {
   "next-entry": () => activate(active + 1),
   "previous-entry": () => activate(active - 1),
   "next-page": () => activate(active + page()),
   "previous-page": () => activate(active - page()),
+  "next-section": () => moveSection(1),
+  "previous-section": () => moveSection(-1),
   "first-entry": () => activate(0),
   "last-entry": () => activate(matching.length - 1),
   "run-entry": () => runAction(shown.actions[0]),
@@ -711,6 +730,7 @@ const RUN: Record<Commands<typeof PALETTE>, () => void> = {
 export function paletteKey(name: string): boolean {
   const found = lookup(table, pending, name, ["everywhere"]);
   pending = found.type === "prefix" ? [...pending, name] : [];
-  if (found.type === "run") RUN[found.command as Commands<typeof PALETTE>]();
+  if (found.type === "run")
+    return RUN[found.command as Commands<typeof PALETTE>]() !== false;
   return found.type !== "unbound";
 }
