@@ -656,6 +656,15 @@ export async function startAntigravity(
   /** Time limit for starting a replacement `agy acp` process during a rewind. */
   const REWIND_START_MS = 30_000;
 
+  const WHERE = { cwd: options.cwd, mcpServers: [] };
+  const NEW_SESSION = {
+    ...WHERE,
+    // Antigravity keeps it with the session, also for a resume (E1).
+    _meta: {
+      antigravity: { systemPrompt: { append: appended(options.dir) } },
+    },
+  };
+
   /** Spawns a fresh `agy acp`, initializes ACP, opens or resumes the session, and applies settings. */
   async function openProcess(
     mode: "new" | "resume",
@@ -665,19 +674,10 @@ export async function startAntigravity(
     active = proc;
     const run = async (): Promise<AgyProcess> => {
       await proc.call("initialize", INITIALIZE);
-      const where = { cwd: options.cwd, mcpServers: [] };
       const opened =
         mode === "resume"
-          ? await proc.call("session/resume", { sessionId, ...where })
-          : await proc.call("session/new", {
-              ...where,
-              // Antigravity keeps it with the session, also for a resume (E1).
-              _meta: {
-                antigravity: {
-                  systemPrompt: { append: appended(options.dir) },
-                },
-              },
-            });
+          ? await proc.call("session/resume", { sessionId, ...WHERE })
+          : await proc.call("session/new", NEW_SESSION);
       sessionId = String(opened.sessionId ?? sessionId);
       configOptions = opened.configOptions;
       await apply(proc, wanted);
@@ -998,6 +998,22 @@ export async function startAntigravity(
     rewind: (promptId, files) => {
       rewinding = doRewind(promptId, files);
       return rewinding;
+    },
+    // agy's /clear is its terminal's: ACP opens a new session in the same
+    // process, which takes the record's settings again.
+    clear: async () => {
+      await rewinding.catch(() => {});
+      const old = sessionId;
+      const opened = await live.call("session/new", NEW_SESSION);
+      sessionId = String(opened.sessionId);
+      configOptions = opened.configOptions;
+      rewound = null;
+      await apply(live, wanted);
+      onEvent({ type: "conversation", conversation: currentConversation() });
+      onEvent({ type: "settings", settings: settingsOf() });
+      // agy flushes the old session's SQLite WAL at its close.
+      if (old)
+        await live.call("session/close", { sessionId: old }).catch(() => {});
     },
     side: askSide,
     sessions: async () => {

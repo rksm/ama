@@ -686,6 +686,25 @@ export async function startCodex(
   } = { model: "", effort: null, approvalPolicy: null, sandboxPolicy: null };
   /** thread/revert takes only the threads that Codex writes since 0.147. */
   let paginated = false;
+  /** Starts a new thread. An undefined model leaves the field out: Codex keeps its own. */
+  const start = () =>
+    request("thread/start", {
+      cwd,
+      model: model ?? undefined,
+      developerInstructions: INSTRUCTIONS,
+    });
+  /** Goes on in the thread that Codex opened. */
+  // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
+  function take(opened: any): void {
+    threadId = opened.thread.id;
+    own = {
+      model: opened.model,
+      effort: opened.reasoningEffort,
+      approvalPolicy: opened.approvalPolicy,
+      sandboxPolicy: opened.sandbox,
+    };
+    paginated = opened.thread.historyMode === "paginated";
+  }
   try {
     // The app-server that runs already took the first logic's initialize,
     // and refuses another one (E-codex, F1).
@@ -704,15 +723,8 @@ export async function startCodex(
       extraRoots: [skillsDir(options.dir)],
     }).catch((err: Error) => log(`codex: no skills of ama: ${err.message}`));
     // The page reads the rollout itself, so a resume and a fork load no
-    // turns. An undefined model leaves the field out: Codex keeps its own.
-    // On the app-server that holds the thread, a resume changes nothing and
-    // sends each pending request again (E-codex, F5).
-    const start = () =>
-      request("thread/start", {
-        cwd,
-        model: model ?? undefined,
-        developerInstructions: INSTRUCTIONS,
-      });
+    // turns. On the app-server that holds the thread, a resume changes
+    // nothing and sends each pending request again (E-codex, F5).
     const opened = await (attach
       ? request("thread/resume", { threadId, excludeTurns: true })
       : from
@@ -737,14 +749,7 @@ export async function startCodex(
       }
       return start();
     });
-    threadId = opened.thread.id;
-    own = {
-      model: opened.model,
-      effort: opened.reasoningEffort,
-      approvalPolicy: opened.approvalPolicy,
-      sandboxPolicy: opened.sandbox,
-    };
-    paginated = opened.thread.historyMode === "paginated";
+    take(opened);
     if (history) {
       // A harness switch: the history goes in before anything else reaches
       // the new thread (HARNESS-SWITCH.org, "The door of each harness").
@@ -764,9 +769,7 @@ export async function startCodex(
     throw err;
   }
   started = true;
-  // The record knows these already at an attach, unless a new thread took
-  // the old one's place.
-  if (!attach || threadId !== from?.conversation.value) {
+  function nameThread(): void {
     onEvent({
       type: "conversation",
       conversation: {
@@ -779,6 +782,9 @@ export async function startCodex(
       },
     });
   }
+  // The record knows these already at an attach, unless a new thread took
+  // the old one's place.
+  if (!attach || threadId !== from?.conversation.value) nameThread();
   if (!attach) {
     // What the turns run with, so that a new agent shows it before its
     // first prompt.
@@ -956,6 +962,16 @@ export async function startCodex(
       await request("thread/revert", { threadId, beforeTurnId: promptId });
       // The turns that asked them are gone.
       dropItemRequests();
+    },
+    // Codex's /new is its terminal's: the app-server starts the thread.
+    async clear() {
+      const old = threadId;
+      take(await start());
+      // The turn that asked them stays in the old thread.
+      dropItemRequests();
+      nameThread();
+      // Codex unloads an idle thread that has no subscriber.
+      void request("thread/unsubscribe", { threadId: old }).catch(() => {});
     },
     async stop() {
       // First, so that an app-server that answers nothing ends too.

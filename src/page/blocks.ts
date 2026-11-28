@@ -246,7 +246,7 @@ export function countLabel(entries: Entry[]): string {
 }
 
 /**
- * The text that "w w" copies and C-g opens from a block's entries: a prompt's
+ * The text that "w w" copies and C-c ' opens from a block's entries: a prompt's
  * or a reply's markdown, the text of thinking, context, and a divider, a tool
  * call's tool and input, and a result's diff and output. Blank lines part
  * them.

@@ -127,6 +127,7 @@ import {
   showKeyHints,
   showTheme,
 } from "./start.ts";
+import { openStats } from "./stats.ts";
 import { apply, store } from "./store.ts";
 import { openStream, pageId } from "./stream.ts";
 
@@ -188,6 +189,7 @@ export type Open = (
 const OPENS: Record<BufferKind, Open> = {
   overview: openOverview,
   "recently-closed": openClosed,
+  stats: openStats,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
@@ -284,16 +286,22 @@ const linkWindow = (element: Element): string => {
 
 /**
  * Shows the page of the agent that an agent link names (agent-links.ts),
- * where a link in `element` shows its page, once the server said where the
- * agent is now. The echo area says why when it found none.
+ * where a link in `element` shows its page, or with `otherWindow` in the
+ * other window of that one, as displayOtherWindow does, once the server said
+ * where the agent is now. The echo area says why when it found none.
  */
 export async function followAgent(
   element: Element,
   name: string,
+  otherWindow = false,
 ): Promise<void> {
   try {
     const address = await agentAddress(name);
-    show(linkWindow(element), addressOf(new URL(address, location.href)));
+    const own = linkWindow(element);
+    show(
+      otherWindow ? otherWindowOf(own) : own,
+      addressOf(new URL(address, location.href)),
+    );
   } catch (err) {
     echo(`Cannot open ${name}: ${errorMessage(err)}`);
   }

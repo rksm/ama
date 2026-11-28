@@ -249,6 +249,11 @@ const PAGES: [string, () => string, string][] = [
     `document.body.textContent.includes(${JSON.stringify(NAME)})`,
   ],
   [
+    "the stats page",
+    () => "/stats?days=0",
+    `document.querySelectorAll("#rows .stat").length > 0 && document.getElementById("scan").textContent.includes("turns")`,
+  ],
+  [
     "a closed agent's page",
     () => `/closed/${CLOSED.id}`,
     `document.getElementById("title").textContent === ${JSON.stringify(NAME)}`,

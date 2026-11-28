@@ -716,6 +716,18 @@ test("Fork starts a new agent on a copy of the agent's conversation, in its work
   );
 }, 60_000);
 
+test("New conversation goes on in a new conversation of the agent's harness", async () => {
+  const before = (await agentView("again"))?.record.conversation?.value;
+  expect(before).toBeTruthy();
+  expect((await post("api/agents/box/again/clear", {})).status).toBe(200);
+  await waitFor(async () => {
+    const now = (await agentView("again"))?.record.conversation?.value;
+    return !!now && now !== before;
+  }, "the new conversation");
+  // A closed agent waits for its resume, unchanged.
+  expect((await post("api/agents/box/unread/clear", {})).status).toBe(404);
+}, 60_000);
+
 test("a harness switch moves a fake agent to another profile through the routes, and back after its compaction", async () => {
   const conversation = crypto.randomUUID();
   await claudeTranscript(root, "fake-a", conversation);

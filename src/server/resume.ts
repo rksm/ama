@@ -21,21 +21,22 @@ import { type Store, summaryKey } from "./state.ts";
 /** How long a resume waits for the watch to list the agent. */
 const LISTED_WAIT_MS = 10_000;
 /**
- * Starts the runner of the agent again: `resume` for a closed agent, and
- * `restart` for an open one, whose runner may hang or be too old. Answers
+ * Starts the runner of the agent again: `resume` for a closed agent,
+ * `restart` for an open one, whose runner may hang or be too old, and `cd`
+ * for an open one that moves to `folder` once its turn ended. Answers
  * where the agent runs, with its conversation page's path, or the reason
  * with the end of the runner's log. `summaryCurrent` says whether the
  * agent's summary was up to date.
  */
 export async function reopenRunner(
-  how: "resume" | "restart",
+  how: "resume" | "restart" | "cd",
   agent: RecordView,
   summaryCurrent: boolean,
   target: Target,
   machine: MachineClient,
   store: Store,
   save: () => void,
-  /** The agent's new folder, for a resume whose old one is gone. */
+  /** The agent's new folder: for a resume whose old one is gone, and for cd. */
   folder?: string,
 ): Promise<Response> {
   const id = agent.id;
@@ -52,7 +53,7 @@ export async function reopenRunner(
         how,
         id,
         ...(current ? ["--profile", "-"] : []),
-        ...(folder ? ["--folder", folder] : []),
+        ...(folder ? (how === "cd" ? [folder] : ["--folder", folder]) : []),
       ],
       current ? JSON.stringify(runnerProfile(name, current)) : "",
     );

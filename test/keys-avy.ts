@@ -177,7 +177,7 @@ test("after a pause the only match takes the cursor, more matches than keys get 
   await open();
   await press("C-'");
   await type("gam");
-  await until(`!document.querySelector(".point").hidden`);
+  await until(`getSelection().focusOffset === 11`);
   expect((await point()).at).toBe("alpha beta |gamma delta");
   // Backspace takes a character back.
   await press("C-'");
@@ -288,7 +288,8 @@ test("before a label, w copies the symbol at the match and m marks it, and a blo
   await press("k");
   await untilClipboard("line");
   expect(await text("#echo")).toBe("Copied: line");
-  expect((await point()).cursor).toBe(false);
+  // The copy leaves the cursor where it was.
+  expect((await point()).at).toBe("|alpha beta gamma delta");
   await avy("m j");
   expect(await point()).toEqual({ at: "line| one\nline two\n", cursor: true });
   expect(await js<string>("String(getSelection())")).toBe("line");

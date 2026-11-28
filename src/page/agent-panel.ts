@@ -6,7 +6,7 @@
 // on its way. The prompt box is OverType's editor, a textarea over a copy of
 // its text with the Markdown styled, so it keeps a textarea's typing, undo,
 // and keys. The page's panel keys, such as RET, send through send() (see
-// keyboard.ts), and C-g opens the prompt in $EDITOR on the server's machine
+// keyboard.ts), and C-c ' opens the prompt in $EDITOR on the server's machine
 // through edit(). On the conversation page, C-c C-r and a button above Send
 // insert a recommended reply at the cursor, as a paste does, and select it
 // (recommendReply()). M-r lists the prompts sent before in the palette, and
@@ -317,6 +317,11 @@ const stopping = new Map<string, ReturnType<typeof setTimeout>>();
 /** Agents whose rewind runs. Send and Stop wait meanwhile. */
 const rewinding = new Set<string>();
 /**
+ * Agents whose stop request is still in flight (for example waiting for an
+ * automatic rewind after the turn ended). Send and Rewind wait meanwhile.
+ */
+const stopPending = new Set<string>();
+/**
  * By agent: the ID and time of a prompt whose send got no answer, and its
  * text. It may have reached the runner, so a send of the same text goes
  * under them again, and the runner runs it once. A refusal ran nothing,
@@ -567,6 +572,36 @@ export class AnswerError extends Error {
 /** The text as a sentence: with a period at its end, unless it has one. */
 const sentence = (text: string) => text.replace(/\.?$/, ".");
 
+interface StopRewind {
+  at: number;
+  text: string;
+  images: string[];
+  missingImages: number;
+}
+
+function stopRewind(value: unknown): StopRewind | null {
+  if (!value || typeof value !== "object") return null;
+  const { at, text, images, missingImages } = value as Partial<StopRewind>;
+  if (
+    typeof at !== "number" ||
+    !Number.isSafeInteger(at) ||
+    typeof text !== "string"
+  ) {
+    return null;
+  }
+  return {
+    at,
+    text,
+    images: Array.isArray(images)
+      ? images.filter((u): u is string => typeof u === "string")
+      : [],
+    missingImages:
+      typeof missingImages === "number" && Number.isFinite(missingImages)
+        ? missingImages
+        : 0,
+  };
+}
+
 /** A string field of an answer, which the page checks as it would any input. */
 function stringField(
   reply: Record<string, unknown> | undefined,
@@ -679,10 +714,10 @@ export interface AgentPanel {
   quote(text: string): void;
   /**
    * Steps through the prompts of the agent's conversation that the page
-   * loaded, as a shell's ↑ and ↓ do: 1 to the one sent before, at the box's
-   * start, and -1 to the one sent after, at its end, and from the newest to
-   * the box's text before the first step. Returns PASS elsewhere, so the
-   * key moves the cursor.
+   * loaded, as a shell's history: 1 to the one sent before, and -1 to the
+   * one sent after, and from the newest to the box's text before the first
+   * step. Returns PASS outside the prompt box and without a walk to go
+   * forward in.
    */
   stepSentPrompts(step: 1 | -1): typeof PASS | undefined;
   /**
@@ -924,13 +959,21 @@ export function createTextEditor(options: {
     },
     files: (folder) => {
       const agent = options.agent();
-      return (
-        agent &&
-        getJson(
-          agentUrl(agent.machine, agent.pane, "files") +
-            (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
-        )
+      if (!agent) return null;
+      const listed = getJson<string[]>(
+        agentUrl(agent.machine, agent.pane, "files") +
+          (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
       );
+      if (!folder?.startsWith("~/")) return listed;
+      // A path from the home folder also matches the folders under it, as
+      // the Start dialog's folder field does, so "~/skillsh" finds
+      // "~/projects/ai/skillshare/".
+      const deep = getJson<{ folders: string[] }>(
+        `/api/folders/${encodeURIComponent(agent.machine)}`,
+      );
+      return Promise.all([listed, deep]).then(([own, { folders }]) => [
+        ...new Set([...own, ...folders]),
+      ]);
     },
     messages: () =>
       recentMessages(options.entries(), options.completion().messages),
@@ -1168,6 +1211,12 @@ export function createAgentPanel(options: {
    * that a take-out, a stop, or a rewind moved into the box.
    */
   onPrompt?: (prompt: Prompt, reached: Promise<boolean>) => void;
+  /**
+   * Learns when stopping an unanswered turn automatically rewound the
+   * agent's last prompt back into the box, so the conversation page can
+   * fold the prompt and clear any pending "sent" mark.
+   */
+  onStopRewind?: (rewound: { at: number; text: string }) => void;
   /**
    * Learns whether RET sends (immediate-send), at the start and at each
    * change, so a page can name RET's job next to the box.
@@ -1702,6 +1751,7 @@ export function createAgentPanel(options: {
   function showStop(): void {
     const shows = agent?.status === "working";
     const waits = stopping.has(agentKey());
+    const stopWait = stopPending.has(agentKey());
     const sends = sending.has(agentKey());
     const rewinds = rewinding.has(agentKey());
     // The text keeps clear of the button.
@@ -1710,12 +1760,12 @@ export function createAgentPanel(options: {
     // The browser takes the focus off a button that hides or is disabled,
     // and the keys would go to the list, where letters are commands. Not on
     // a touch screen, where the focus brings up the keyboard.
-    const leaves = !shows || waits || sends || rewinds;
+    const leaves = !shows || waits || stopWait || sends || rewinds;
     if (leaves && document.activeElement === stopButton && !touch)
       promptBox.focus();
     stopButton.hidden = !shows;
-    sendButton.disabled = sends || waits || rewinds;
-    stopButton.disabled = waits || sends || rewinds;
+    sendButton.disabled = sends || waits || stopWait || rewinds;
+    stopButton.disabled = waits || stopWait || sends || rewinds;
     stopButton.classList.toggle("waiting", waits);
     const label = waits ? "Stopping…" : "Stop the agent's turn";
     stopButton.title = label;
@@ -1758,7 +1808,7 @@ export function createAgentPanel(options: {
   async function stopTurn(): Promise<void> {
     if (!agent) return;
     const key = agentKey();
-    if (stopping.has(key)) return;
+    if (stopping.has(key) || stopPending.has(key)) return;
     if (sending.has(key)) {
       result.textContent = "A prompt is on its way. Stop once it arrives.";
       return;
@@ -1781,6 +1831,7 @@ export function createAgentPanel(options: {
       result.textContent = `The agent still works ${WAIT_MS / 1000} s after Stop.`;
     }, WAIT_MS);
     stopping.set(key, timer);
+    stopPending.add(key);
     sendingChanged(key);
     result.textContent = "Stopping…";
     let reply: Record<string, unknown> | undefined;
@@ -1795,15 +1846,52 @@ export function createAgentPanel(options: {
       if (stopping.get(key) === timer) endStop(key);
       error = errorMessage(err);
       if (err instanceof AnswerError) reply = err.reply;
+    } finally {
+      stopPending.delete(key);
+      sendingChanged(key);
     }
+    const rewound = stopRewind(reply?.rewound);
+    const rewindErr = stringField(reply, "rewindError");
     const moved = Array.isArray(reply?.prompts)
       ? queuedPrompt(reply.prompts)
       : null;
     takeOutEnds(key);
+    if (rewound) {
+      options.onStopRewind?.({ at: rewound.at, text: rewound.text });
+      await putPrompt(key, {
+        text: rewound.text,
+        images: rewound.images,
+        files: [],
+      });
+    }
     if (moved) await putPrompt(key, moved);
+    if ((rewound || moved) && agentKey() === key && !touch) {
+      selectDraft = false;
+      promptBox.focus();
+      promptBox.setSelectionRange(
+        promptBox.value.length,
+        promptBox.value.length,
+      );
+    }
     if (error === undefined) {
-      if (!late && agentKey() === key)
-        result.textContent = `Stopped.${moved ? " The queued prompts are in this box now." : ""}`;
+      if (!late && agentKey() === key) {
+        const missing = rewound?.missingImages
+          ? ` ${rewound.missingImages} of its images did not load, so they are not in the box.`
+          : "";
+        const back =
+          rewound && moved
+            ? " The prompt and queued prompts are in this box now."
+            : rewound
+              ? " The prompt is in this box now."
+              : moved
+                ? " The queued prompts are in this box now."
+                : "";
+        const failed =
+          !rewound && rewindErr
+            ? ` Could not rewind the prompt: ${sentence(rewindErr)}`
+            : "";
+        result.textContent = `Stopped.${back}${missing}${failed}`;
+      }
     } else if (agentKey() !== key) {
       options.notice(`Stopping ${pane} failed: ${sentence(error)}`);
     } else {
@@ -1906,7 +1994,8 @@ export function createAgentPanel(options: {
     const key = agentKey();
     if (sending.has(key))
       return "A prompt is on its way. Rewind once it arrives.";
-    if (stopping.has(key)) return "A stop runs. Rewind once it ends.";
+    if (stopping.has(key) || stopPending.has(key))
+      return "A stop runs. Rewind once it ends.";
     if (rewinding.has(key)) return "A rewind runs already.";
     return null;
   }
@@ -2148,7 +2237,7 @@ export function createAgentPanel(options: {
   }
 
   /**
-   * The walk of ↑ and ↓ through the prompts of the agent's conversation
+   * The walk of M-↑ and M-↓ through the prompts of the agent's conversation
    * (stepSentPrompts): its agent, the prompts, newest first, the one that
    * the box shows, or -1 for the draft, the box's text when the walk began.
    * A send, the walk's way back to the draft, and another agent end it.
@@ -2181,13 +2270,7 @@ export function createAgentPanel(options: {
       return;
     }
     walk.at = at;
-    // The cursor ends at the end, where the next ↓ goes on. The next ↑
-    // goes on from the start.
     replaceText(walk.prompts[at] ?? walk.draft);
-    if (step === 1) {
-      promptBox.setSelectionRange(0, 0);
-      promptBox.scrollTop = 0;
-    }
     if (at < 0) walk = null;
   }
 
@@ -2258,7 +2341,13 @@ export function createAgentPanel(options: {
     const mode = steering ? "steer" : "queue";
     const key = agentKey();
     if (editing.has(key)) return echo(EDITING, true);
-    if (!agent || sending.has(key) || stopping.has(key) || rewinding.has(key))
+    if (
+      !agent ||
+      sending.has(key) ||
+      stopping.has(key) ||
+      stopPending.has(key) ||
+      rewinding.has(key)
+    )
       return;
     const { machine, pane } = agent;
     const typed = promptBox.value;
@@ -2567,14 +2656,10 @@ export function createAgentPanel(options: {
         );
     },
     stepSentPrompts(step) {
-      const { value, selectionStart, selectionEnd } = promptBox;
-      const edge = step === 1 ? 0 : value.length;
-      const atEdge = selectionStart === edge && selectionEnd === edge;
       if (
         document.activeElement !== promptBox ||
         promptForm.hidden ||
         editing.has(agentKey()) ||
-        !atEdge ||
         (step === -1 && walk?.key !== agentKey())
       )
         return PASS;

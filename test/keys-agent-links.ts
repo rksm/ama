@@ -5,8 +5,9 @@
 // Claude conversation, which the check writes, links four agents, an open
 // one, a closed one, a sub-agent that the dashboard hides, and one that
 // never was. A click on a link shows the agent's page in the link's window,
-// o lists the links and opens one, and a link in Clippy's box opens in the
-// layout's window. It stops only its own units.
+// o lists the links and opens one, also in the other window, as M-RET on a
+// link at the cursor does, and a link in Clippy's box opens in the layout's
+// window. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, realpathSync } from "node:fs";
@@ -220,6 +221,58 @@ test("o lists the agent links first and opens the one picked here", async () => 
   await press("RET");
   await until(`location.pathname === "/agents/local/helper"`);
   expect(await isOpen("palette")).toBe(false);
+});
+
+/** The IDs of the layout's windows. */
+const windowIds = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".windows > .window")].map((w) => w.dataset.window)`,
+  );
+
+test("o's Open in other ama window splits a lone window and shows the agent beside", async () => {
+  await openTalker();
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  await press("<down> <down> <down>");
+  await press("TAB");
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.textContent)`,
+    ),
+  ).toEqual([
+    "Open",
+    "Open in other ama window",
+    "Open in the browser",
+    "Copy",
+  ]);
+  await press("<down>");
+  await press("RET");
+  await waitFor(async () => (await windowIds()).length === 2, "the split");
+  const other = (await windowIds()).find((id) => id !== "1") ?? "";
+  await waitFor(
+    async () => (await shown(other)) === "/agents/local/helper",
+    "the helper in the new window",
+  );
+  // The talker's window keeps the keys.
+  expect(await shown("1")).toBe(`/agents/local/${talker}`);
+  expect(await js<string>("location.pathname")).toBe(`/agents/local/${talker}`);
+});
+
+test("M-RET on an agent link at the cursor shows the agent in the other window", async () => {
+  await openTalker();
+  const other = await splitWindow();
+  await until(`!!${link("helper", other)}`);
+  await press("M->");
+  await js(
+    `getSelection().collapse(${link("the one that finished")}.firstChild, 2)`,
+  );
+  await press("M-RET");
+  await waitFor(
+    async () => (await shown(other)) === closedPage,
+    "the closed agent's page in the other window",
+  );
+  expect(await windowIds()).toHaveLength(2);
+  expect(await shown("1")).toBe(`/agents/local/${talker}`);
 });
 
 test("a link in Clippy's box shows the agent in the layout's window, and the box stays", async () => {

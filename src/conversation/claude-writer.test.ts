@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeLines, claudeProject } from "./claude-writer.ts";
-import { type Entry, image } from "./entries.ts";
+import { type Entry, image, isShown } from "./entries.ts";
 import { markerText, newMarkerId } from "./marker.ts";
 import { parseLines } from "./read.ts";
 import {
@@ -130,7 +130,7 @@ const records = lines.map((l) => JSON.parse(l));
 test("the parser reads back the items that went in", () => {
   const parsed = parseLines(lines.join("\n"), "claude");
   const entries = parsed.flatMap((item, n): Entry[] =>
-    item.kind === "usage" ? [] : [{ ...item, at: n, n: 0 }],
+    isShown(item) ? [{ ...item, at: n, n: 0 }] : [],
   );
   const back = receivedConversation([
     { harness: "claude", model: null, entries },

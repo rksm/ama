@@ -192,6 +192,14 @@ export interface Adapter {
   /** Goes back to before a prompt, given by its ID in the transcript. */
   rewind(promptId: string, files: boolean): Promise<void>;
   /**
+   * Goes on in a new conversation, with the harness's own command, as
+   * Claude's /clear, and the same model, effort, and mode. The old one stays
+   * in the harness's data folder. A "conversation" event names the new one,
+   * which may come after this resolves, as Claude names it at the end of its
+   * /clear's turn.
+   */
+  clear(): Promise<void>;
+  /**
    * Answers a side question from a copy of the conversation, after the
    * earlier questions and answers of its side chat, and drops the copy: the
    * conversation, its transcript, and a running turn stay as they are. It

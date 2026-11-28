@@ -646,7 +646,7 @@ test("the conversation page keeps its older pages, its open run, the block at th
     return fold.closest("[data-key]").dataset.key;
   })()`);
   // The last block is a reply, which the editor takes.
-  await press("End e");
+  await press("M-> e");
   await until(`document.activeElement?.matches(".block-editor textarea")`);
   await press("End");
   await type(" More");

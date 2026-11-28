@@ -38,7 +38,7 @@ conversation:
   # in percent of the window's height, from 1 to 100. It sizes the
   # overview's agent panel too.
   prompt-max-height: 50
-  # What opens a block for C-g, on the server's machine: desktop or a
+  # What opens a block for C-c ', on the server's machine: desktop or a
   # command line, as for file-opener. It gets a read-only .md file with the
   # block's text in $XDG_RUNTIME_DIR, which the server deletes after a day.
   block-viewer: desktop
@@ -368,6 +368,20 @@ meta-repo: null
 # its folder goes. An absolute path, or one from ~/.
 scratch-dir: ~/.cache/all-my-agents/scratch
 
+# The stats page. Its estimated cost counts each turn's tokens at its
+# model's price. The page's "Fetch prices" gets a public price list, and
+# prices holds your own price for a model, which wins over that list: in
+# dollars per million tokens read fresh (input), read from the cache
+# (cache-read), written to the cache (cache-write), and written (output). A
+# name also prices each model whose name starts with it, and the longest
+# such name wins. Pi records its own cost, which counts as it is. For
+# example:
+#   stats:
+#     prices:
+#       claude-opus-5-5: { input: 4, cache-read: 0.2, cache-write: 5, output: 20 }
+stats:
+  prices: {}
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and
@@ -431,6 +445,8 @@ keys:
     recenter: [C-l]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
+    fold: [←]
+    unfold: [→]
     refresh: [r]
     edit-labels: [l]
     sub-agents: [t a]
@@ -440,6 +456,8 @@ keys:
     resume: [R]
     fork: [F, C-c f]
     restart: []
+    new-conversation: [s-k]
+    change-folder: []
     rename-agent: []
     move-agent: []
     permission-mode: []
@@ -449,6 +467,10 @@ keys:
     open-link: [o]
     search: [/, C-s]
     recently-closed: []
+    stats: []
+    reset-filters: []
+    reload: [g]
+    overview: [q]
     help: ["?"]
     prefix-argument: [C-u]
     palette: [M-x]
@@ -482,14 +504,14 @@ keys:
     steer: [M-RET]
     answer-question: [RET]
     newline: [C-j, S-RET]
-    edit: [C-g]
+    edit: ["C-c '"]
     search-prompts: [M-r]
     insert-conversation: [C-x i]
-    previous-sent-prompt: [↑]
-    next-sent-prompt: [↓]
+    previous-sent-prompt: [M-↑]
+    next-sent-prompt: [M-↓]
     stage-prompt: [C-M-s]
     pop-staged-prompt: [C-M-S]
-    take-out-queued: [M-↑]
+    take-out-queued: [C-c u]
     immediate-send: []
     immediate-send-on: []
     immediate-send-off: []
@@ -563,8 +585,6 @@ keys:
     next-waiting: [N]
     previous-waiting: [P]
     jump: [M-j]
-    fold: [←]
-    unfold: [→]
     open: [C-RET]
     status-needs_you: [S y]
     status-in_progress: [S i]
@@ -599,33 +619,34 @@ keys:
     filter-label: [t l]
     group-by: [t g]
     sort-by: [t o]
-    reset-filters: []
     next-agent: [M-n]
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
-    next-block: [n, ↓]
-    previous-block: [p, ↑]
-    text-cursor: [SPC]
+    next-block: [n]
+    previous-block: [p]
+    backward-block: [C-c C-p]
+    forward-block: [C-c C-n]
     avy-goto-char-timer: ["C-'"]
     avy-goto-char-2-above: [C-;, "<key-chord> b f"]
     avy-goto-char-2-below: ["<key-chord> p n"]
     next-prompt: [M-n]
     previous-prompt: [M-p]
-    first-block: [M-<, Home]
-    last-block: [M->, End]
+    first-block: [M-<]
+    last-block: [M->]
     scroll-line-down: [S-↓]
     scroll-line-up: [S-↑]
     copy-block: [w w]
     copy-block-part: [w b]
     quote-into-prompt: [w >]
     copy-quote: [w <]
-    view-block: [C-g]
+    view-block: ["C-c '"]
     show-summary: [t s]
     show-context: [t c]
     show-tools: [t t]
     show-thinking: [t T]
     prompt: [RET]
+    agent-link-other-window: [M-RET]
     back: [q]
     subagents: [s]
     model: [m]
@@ -646,8 +667,13 @@ keys:
     show-log: []
     conversation: [v, RET]
     forget: [k y]
-    reload: [g]
-    overview: [q]
+  # The stats page at /stats.
+  stats:
+    conversation: [v, RET]
+    range: [t r]
+    add-filter: [f]
+    count-sub-agents: [t s]
+    fetch-prices: []
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

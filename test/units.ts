@@ -501,6 +501,25 @@ test("a restart moves a running agent and one whose runner hangs", async () => {
   }
 }, 30_000);
 
+test("a cd waits for the turn's end and restarts the agent in the folder", async () => {
+  const agent = await start();
+  const other = join(root, "other");
+  await mkdir(other);
+  await ama(["agent", "prompt", agent.id, "work 1500"]);
+  await until(agent.id, (r) => r.activity === "working");
+  const moved = await ama(["agent", "cd", agent.id, other]);
+  expect(moved.json()).toMatchObject({
+    activity: "idle",
+    closed: null,
+    cwd: other,
+    turns: 1,
+    workspace: { id: "w1" },
+  });
+  expect(moved.json().run.pid).not.toBe(agent.run?.pid);
+  const missing = await ama(["agent", "cd", agent.id, join(root, "gone")]);
+  expect(missing.code).not.toBe(0);
+}, 30_000);
+
 test("a conversation stays held while the holder's unit runs, also without its socket", async () => {
   const holder = await start();
   const conversation = holder.conversation?.value as string;

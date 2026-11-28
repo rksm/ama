@@ -193,6 +193,10 @@ export const USAGE = `Usage:
   ama agent restart ID [--profile NAME|-]
       Stops the agent's runner, also one that hangs, and resumes the agent
       with the code that ama has now.
+  ama agent cd ID DIR [--profile NAME|-]
+      Waits until the agent's turn ends and its queue is empty, then
+      restarts it in DIR, as restart does, and prints the record. The
+      agent keeps its conversation and its workspace.
   ama agent resume-after-boot [--force]
       Resumes each agent that the machine's last reboot closed and that is
       still closed, as resume does, and prints its record as one JSON line.
@@ -227,6 +231,8 @@ const SETTLE_MS = 1000;
 const START_WAIT_MS = 120_000;
 /** How long a restart lets the runner close the agent before it kills the unit. */
 const RESTART_WAIT_MS = 5_000;
+/** How often cd reads the record while it waits for the turn's end. */
+const CD_POLL_MS = 500;
 const LOG_LINES = 100;
 /** The folder in an agent's folder for the files of its prompts, which go with the agent. */
 const FILES = "files";
@@ -747,17 +753,36 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { session, paths } = sessionOf(values, env);
     const id = oneId(positionals);
     await recordOf(paths, id);
-    // A signal, not a request, so that a runner that hangs cannot stop the
-    // restart. One that closes the agent in time writes why.
-    await terminateRunner(session, id, env);
-    const deadline = Date.now() + RESTART_WAIT_MS;
-    while ((await unitRuns(session, id, env)) && Date.now() < deadline) {
-      await Bun.sleep(50);
+    const given = { profile: values.profile };
+    return printStarted(await restartAgent(paths, session, id, given, env));
+  },
+
+  async cd(args, env) {
+    const { values, positionals } = parse(args, {
+      profile: { type: "string" },
+    });
+    const { session, paths } = sessionOf(values, env);
+    const [id, dir, ...extra] = positionals;
+    if (id === undefined || dir === undefined) {
+      throw new UsageError("give the agent's ID and the folder");
     }
-    await killUnit(session, id, env);
-    return printStarted(
-      await resumeAgent(paths, session, id, { profile: values.profile }, env),
-    );
+    noPositionals(extra);
+    // Its own turn would wait for itself.
+    if (id === env.AMA_AGENT && session === env.AMA_SESSION) {
+      throw new UsageError("an agent cannot move itself to another folder");
+    }
+    const folder = resolve(dir);
+    await checkFolder(folder);
+    // lessismore: a prompt that comes between this check and the stop gets
+    // cut. Revisit when a move cuts a turn in real use.
+    for (;;) {
+      const record = await recordOf(paths, id);
+      if (record.closed) throw new Error(`the agent ${id} closed`);
+      if (record.activity === "idle" && record.queue.length === 0) break;
+      await Bun.sleep(CD_POLL_MS);
+    }
+    const given = { profile: values.profile, folder };
+    return printStarted(await restartAgent(paths, session, id, given, env));
   },
 
   async "resume-after-boot"(args, env) {
@@ -1170,6 +1195,28 @@ interface ResumeGiven {
  * Starts the runner of an agent whose unit is gone: hands the runner the
  * profile and the folder, when given, and waits for the first state.
  */
+/**
+ * Stops the agent's runner, also one that hangs, and resumes the agent as
+ * `given` says.
+ */
+async function restartAgent(
+  paths: SessionPaths,
+  session: string,
+  id: string,
+  given: ResumeGiven,
+  env: Env,
+): Promise<AgentRecord> {
+  // A signal, not a request, so that a runner that hangs cannot stop the
+  // restart. One that closes the agent in time writes why.
+  await terminateRunner(session, id, env);
+  const deadline = Date.now() + RESTART_WAIT_MS;
+  while ((await unitRuns(session, id, env)) && Date.now() < deadline) {
+    await Bun.sleep(50);
+  }
+  await killUnit(session, id, env);
+  return resumeAgent(paths, session, id, given, env);
+}
+
 async function resumeAgent(
   paths: SessionPaths,
   session: string,

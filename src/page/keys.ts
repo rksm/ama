@@ -373,22 +373,22 @@ const INSERT_CONVERSATION = {
 
 /**
  * Steps through the prompts of the agent's conversation in the prompt box,
- * as a shell's ↑ and ↓ do: ↑ at the box's start puts the prompt sent before in place of the
- * box's text, and ↓ at its end the one sent after, and at last the text
- * that the box held before the first ↑. Elsewhere in the box, the keys
- * move the cursor. The panel of the overview and of the conversation page
- * bind them.
+ * as a shell's history: M-↑ puts the prompt sent before in place of the
+ * box's text, and M-↓ the one sent after, and at last the text that the
+ * box held before the first M-↑. The panel of the overview and of the
+ * conversation page bind them. ↑ and ↓ move the cursor, on the conversation
+ * page also up into the conversation's text.
  */
 export const SENT_PROMPTS = [
   {
     name: "previous-sent-prompt",
-    label: "At the start of the prompt box: the prompt sent before",
-    keys: ["↑"],
+    label: "The prompt sent before, in place of the prompt box's text",
+    keys: ["M-↑"],
   },
   {
     name: "next-sent-prompt",
-    label: "At the end of the prompt box: the prompt sent after, or the draft",
-    keys: ["↓"],
+    label: "The prompt sent after, or the draft",
+    keys: ["M-↓"],
   },
 ] as const;
 
@@ -413,14 +413,13 @@ export const STAGING = [
 
 /**
  * Takes the newest prompt of a runner's queue back into the prompt box, as
- * its Take out button does, so that M-RET can steer it. M-↑ edits the last
- * queued message in Codex's own screen too. The panel of the overview and
- * of the conversation page bind it.
+ * its Take out button does, so that M-RET can steer it. The panel of the
+ * overview and of the conversation page bind it.
  */
 export const TAKE_OUT = {
   name: "take-out-queued",
   label: "Take the newest queued prompt out of the queue, into the prompt box",
-  keys: ["M-↑"],
+  keys: ["C-c u"],
 } as const;
 
 /**
@@ -616,6 +615,28 @@ export const RESTART = {
 } as const;
 
 /**
+ * Starts a new conversation for a runner's agent, with its harness's own
+ * command (runner-actions.ts). The overview and the conversation page bind
+ * it in the list and in the agent panel, as stop.
+ */
+export const NEW_CONVERSATION = {
+  name: "new-conversation",
+  label: "Start a new conversation, as /clear does",
+  keys: ["s-k"],
+} as const;
+
+/**
+ * Moves a runner's agent to another folder at the end of its turn, with a
+ * restart in that folder (runner-actions.ts). The overview and the
+ * conversation page bind it, without default keys.
+ */
+export const CHANGE_FOLDER = {
+  name: "change-folder",
+  label: "Change the agent's folder, at the end of its turn",
+  keys: [],
+} as const;
+
+/**
  * Rename a runner's agent and move it to another workspace, in the palette
  * (runner-actions.ts). The overview and the conversation page bind them,
  * without default keys.
@@ -657,6 +678,16 @@ export const SUB_AGENTS = {
 export const RECENTLY_CLOSED = {
   name: "recently-closed",
   label: "Open the Recently closed page",
+  keys: [],
+} as const;
+
+/**
+ * Opens the stats page. The other pages bind it, without default keys:
+ * config.yaml's keys section can give it some.
+ */
+export const STATS_PAGE = {
+  name: "stats",
+  label: "Open the stats page",
   keys: [],
 } as const;
 
@@ -711,7 +742,7 @@ export const WRITING = {
     {
       name: "edit",
       label: "Edit the text in $EDITOR, on the server's machine",
-      keys: ["C-g"],
+      keys: ["C-c '"],
     },
     COMPLETE_WORD,
     COMPLETE_FILE,
@@ -1071,6 +1102,8 @@ export const OVERVIEW = [
       RESUME,
       FORK,
       RESTART,
+      NEW_CONVERSATION,
+      CHANGE_FOLDER,
       RENAME_AGENT,
       MOVE_AGENT,
       PERMISSION_MODE,
@@ -1175,6 +1208,7 @@ export const OVERVIEW = [
       { name: "reset-filters", label: "Reset the filters", keys: [] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       RECENTLY_CLOSED,
+      STATS_PAGE,
     ],
   },
   {
@@ -1204,6 +1238,7 @@ export const OVERVIEW = [
       },
       STEER,
       STOP,
+      NEW_CONVERSATION,
       SEARCH_PROMPTS,
       INSERT_CONVERSATION,
       ...SENT_PROMPTS,
@@ -1245,6 +1280,8 @@ const POINT: readonly string[] = [
   "er/contract-region",
   "isearch-forward",
   "isearch-backward",
+  "iy-go-to-char",
+  "iy-go-up-to-char-backward",
   "set-mark-command",
 ];
 
@@ -1258,25 +1295,64 @@ const MARK_UNREAD = {
   keys: ["C-M-u"],
 } as const;
 
+/**
+ * The moves by blocks that also work in the prompt box, which stands below
+ * the last block: to the start of the block that holds the cursor and from
+ * there of the block before, and to the start of the next block. The
+ * conversation page binds them in the list and in the panel.
+ */
+const BLOCK_MOVES = [
+  {
+    name: "backward-block",
+    label:
+      "The start of the block at the cursor, or from there of the block before",
+    keys: ["C-c C-p"],
+  },
+  {
+    name: "forward-block",
+    label: "The start of the next block, or after the last one the prompt box",
+    keys: ["C-c C-n"],
+  },
+] as const;
+
+/**
+ * The moves from prompt to prompt, which also work in the prompt box: it
+ * holds the prompt after the last one. The conversation page binds them in
+ * the list and in the panel.
+ */
+const PROMPT_MOVES = [
+  {
+    name: "next-prompt",
+    label: "Next prompt, or after the last one the prompt box",
+    keys: ["M-n"],
+  },
+  {
+    name: "previous-prompt",
+    label: "Previous prompt. In the prompt box: the last prompt",
+    keys: ["M-p"],
+  },
+] as const;
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   {
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-block", label: "Next block", keys: ["n", "↓"] },
-      { name: "previous-block", label: "Previous block", keys: ["p", "↑"] },
-      { name: "next-prompt", label: "Next prompt", keys: ["M-n"] },
-      { name: "previous-prompt", label: "Previous prompt", keys: ["M-p"] },
+      { name: "next-block", label: "Next block", keys: ["n"] },
+      { name: "previous-block", label: "Previous block", keys: ["p"] },
+      ...BLOCK_MOVES,
+      ...PROMPT_MOVES,
       {
         name: "first-block",
         label: "First loaded block",
-        keys: ["M-<", "Home"],
+        keys: ["M-<"],
       },
       {
         name: "last-block",
-        label: "Last block, and follow new entries",
-        keys: ["M->", "End"],
+        label:
+          "The end of the last block, and follow new entries. From there: the end of the prompt box",
+        keys: ["M->"],
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
@@ -1288,17 +1364,10 @@ export const CONVERSATION = [
     ],
   },
   {
-    title: "The cursor in a block's text (C-n, C-p: by blocks until it shows)",
+    title:
+      "The cursor in the selected block's text (also the arrows, Home, and End; a move at the text's end goes on in the prompt box)",
     context: "list",
-    commands: [
-      {
-        name: "text-cursor",
-        label:
-          "Show the cursor in the selected block's text, to move in it and select text. ESC hides it",
-        keys: ["SPC"],
-      },
-      ...EDITING.commands.filter((c) => POINT.includes(c.name)),
-    ],
+    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },
   {
     title: "Avy: jump to text on screen, in the blocks and the text fields",
@@ -1387,7 +1456,7 @@ export const CONVERSATION = [
         name: "view-block",
         label:
           "Open the block's text read-only, with config.yaml's conversation.block-viewer",
-        keys: ["C-g"],
+        keys: ["C-c '"],
       },
     ],
   },
@@ -1422,6 +1491,12 @@ export const CONVERSATION = [
         keys: ["RET"],
       },
       {
+        name: "agent-link-other-window",
+        label:
+          "Show the agent of the agent link at the cursor in a block's text in the other window, or in a new one beside",
+        keys: ["M-RET"],
+      },
+      {
         name: "back",
         label:
           "Back to the overview, the Recently closed page, or the parent agent",
@@ -1433,6 +1508,7 @@ export const CONVERSATION = [
         keys: ["s"],
       },
       RECENTLY_CLOSED,
+      STATS_PAGE,
       {
         name: "open-link",
         label:
@@ -1470,6 +1546,8 @@ export const CONVERSATION = [
       RESUME,
       FORK,
       RESTART,
+      NEW_CONVERSATION,
+      CHANGE_FOLDER,
       RENAME_AGENT,
       MOVE_AGENT,
       PERMISSION_MODE,
@@ -1506,6 +1584,7 @@ export const CONVERSATION = [
       },
       STEER,
       STOP,
+      NEW_CONVERSATION,
       {
         name: "generate-recommended-reply",
         label: "Insert a recommended reply at the cursor",
@@ -1530,6 +1609,8 @@ export const CONVERSATION = [
         keys: ["C-c B"],
       },
       FORK,
+      ...BLOCK_MOVES,
+      ...PROMPT_MOVES,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -1629,7 +1710,84 @@ export const CLOSED = [
       { name: "reload", label: "Load the list again", keys: ["g"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
+      STATS_PAGE,
       SUB_AGENTS,
+      HELP,
+      PREFIX_ARGUMENT,
+    ],
+  },
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The stats page's bindings. See BRIEF.org, "Keyboard". The moves take the
+ * overview's names, so they are Moves too. The selected item is a stat's
+ * row, or an agent's row under "Agents in this span".
+ */
+export const STATS = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
+      { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
+      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the row to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The selected row",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "Open or close the stat's chart",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Close all charts, or open all when all are closed",
+        keys: ["S-TAB"],
+      },
+      { name: "fold", label: "Close the stat's chart", keys: ["←"] },
+      { name: "unfold", label: "Open the stat's chart", keys: ["→"] },
+      {
+        name: "conversation",
+        label: "Open the agent's conversation, or the stat's chart",
+        keys: ["v", "RET"],
+      },
+      DISPLAY_OTHER_WINDOW,
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read the transcripts again", keys: ["g"] },
+      { name: "range", label: "Pick the time range", keys: ["t r"] },
+      { name: "add-filter", label: "Add a filter", keys: ["f"] },
+      { name: "reset-filters", label: "Reset the filters", keys: [] },
+      {
+        name: "count-sub-agents",
+        label: "Count the turns of sub-agents, or leave them out",
+        keys: ["t s"],
+      },
+      {
+        name: "fetch-prices",
+        label: "Get the public price list anew",
+        keys: [],
+      },
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      RECENTLY_CLOSED,
       HELP,
       PREFIX_ARGUMENT,
     ],
@@ -1717,6 +1875,7 @@ export const TABLES = {
   overview: OVERVIEW,
   conversation: CONVERSATION,
   closed: CLOSED,
+  stats: STATS,
   palette: PALETTE,
 } as const;
 

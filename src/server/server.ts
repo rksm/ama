@@ -71,6 +71,7 @@ import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
+import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
@@ -105,6 +106,7 @@ import {
   Store,
   summaryKey,
 } from "./state.ts";
+import { loadStats, Stats, statsFile } from "./stats.ts";
 import { otherWords } from "./words.ts";
 import { workspaceRoute } from "./workspaces.ts";
 
@@ -129,7 +131,7 @@ export interface DashboardOptions {
   pollMs?: number;
   /** Accept requests that `tailscale serve` forwards from this tailnet user. */
   tailnet?: Tailnet;
-  /** The command that opens a prompt for C-g, as $EDITOR (see edit.ts). Without it, C-g fails. */
+  /** The command that opens a prompt for C-c ', as $EDITOR (see edit.ts). Without it, C-c ' fails. */
   editor?: string;
   /**
    * The desktop's opener for config.yaml's open-links: desktop,
@@ -156,6 +158,8 @@ export interface DashboardOptions {
   askCopilot?: CopilotAsker;
   /** Reads an agent and asks Codex whether its cleanup is done. Tests pass a stand-in, so no Codex runs. */
   cleanup?: CleanupClient;
+  /** Gets the public price list for the stats page's cost (prices.ts). Tests pass a stand-in, so no check reaches the network. */
+  fetchPrices?: () => Promise<unknown>;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -166,6 +170,23 @@ export async function startDashboard(options: DashboardOptions) {
   const closed = new ClosedList(await loadClosed(closedPath), closedSaver.save);
   const saved = await loadSaved(file);
   const store = new Store(targets, saved, closed);
+  const pricesPath = pricesFile(options.stateDir);
+  const pricesSaver = saver(pricesPath, () => prices.saved());
+  const prices = new Prices(
+    await loadPrices(pricesPath),
+    pricesSaver.save,
+    options.fetchPrices,
+  );
+  const statsPath = statsFile(options.stateDir);
+  const statsSaver = saver(statsPath, () => stats.saved());
+  const stats = new Stats(
+    await loadStats(statsPath),
+    statsSaver.save,
+    store,
+    closed,
+    targets,
+    prices,
+  );
   const { save, flushed } = saver(file, () => ({
     ...store.saved(),
     cleanups: cleaner.saved(),
@@ -272,6 +293,7 @@ export async function startDashboard(options: DashboardOptions) {
     },
     save,
     closed,
+    stats,
     editor: options.editor,
     configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
@@ -317,7 +339,12 @@ export async function startDashboard(options: DashboardOptions) {
       stopConfig();
       stopSnippets();
       server.stop(true);
-      await Promise.all([flushed(), closedSaver.flushed()]);
+      await Promise.all([
+        flushed(),
+        closedSaver.flushed(),
+        statsSaver.flushed(),
+        pricesSaver.flushed(),
+      ]);
     },
   };
 }
@@ -362,6 +389,8 @@ export interface ServeOptions {
   /** Saves the store's summaries and statuses set by hand. */
   save: () => void;
   closed: ClosedList;
+  /** The stats page's turns. Without it, the page's route answers 404. */
+  stats?: Stats;
   waitMs?: number;
   editor?: string;
   /** config.yaml, which edit-config opens (config.ts). */
@@ -476,6 +505,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/agents/:machine/:pane/subagents/:id": framePage,
       "/closed": framePage,
       "/closed/:id": framePage,
+      "/stats": framePage,
       "/icon.svg": new Response(ICON, {
         headers: { "content-type": "image/svg+xml" },
       }),
@@ -668,6 +698,14 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
+      "/api/stats": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.stats?.respond(req, store.getConfig().stats.prices) ??
+        errorResponse(404, "Not found"),
+      "/api/stats/prices": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.stats?.respondPrices(req, store.getConfig().stats.prices) ??
+        errorResponse(404, "Not found"),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??

@@ -234,6 +234,26 @@ test("injected text is context, labeled by its leading tag", () => {
   ]);
 });
 
+test("a command that Claude Code cannot run here is typed, and its output a failure", () => {
+  // Claude Code 2.1.332 writes such a command as typed, without its tags.
+  expect(items("typed-command")).toEqual([
+    {
+      kind: "context",
+      label: "command",
+      text: "/cd ~/projects/other",
+      time: "2026-11-01T09:05:10.000Z",
+    },
+  ]);
+  expect(items("command-unavailable")).toEqual([
+    {
+      kind: "divider",
+      label: "Command failed",
+      text: "/cd isn't available in this environment.",
+      time: "2026-11-01T09:05:10.000Z",
+    },
+  ]);
+});
+
 test("a shell command after ! is a call of !, and its output the result", () => {
   expect(items("shell-command")).toEqual([
     {
@@ -512,6 +532,16 @@ test("an assistant line's usage: the tokens it read and wrote, in a window of 1M
     tokens: 2_123,
     window: 1_000_000,
     model: null,
+    // What the stats count of the call.
+    spent: {
+      id: "msg_demo_1",
+      model: "claude-opus-5-5",
+      effort: "high",
+      input: 3,
+      cacheRead: 2000,
+      cacheWrite: 0,
+      output: 120,
+    },
     time: "2026-11-01T09:00:05.000Z",
   });
 });

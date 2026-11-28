@@ -47,8 +47,10 @@
 
 import { newestOffset } from "../conversation/chain.ts";
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
+import { rewindRanges } from "../conversation/entries.ts";
 import { PERMISSION_MODES, switchedMode } from "../runner/profiles.ts";
 import {
+  type AgentRecord,
   type Chain,
   type Conversation,
   chainOf,
@@ -65,6 +67,8 @@ import {
   type AgentPath,
   type ClosePlan,
   findAgent,
+  findFolder,
+  isFolder,
   isLabel,
   MAX_LABEL_LENGTH,
 } from "./actions.ts";
@@ -103,6 +107,8 @@ const ACTIONS = new Set([
   "close",
   "cleanup",
   "restart",
+  "cd",
+  "clear",
   "rename",
   "move",
   "rewind",
@@ -120,6 +126,9 @@ const ACTIONS = new Set([
 /** How long a rewind waits for a working agent to end its turn. */
 const STOP_WAIT_MS = 10_000;
 
+/** The harnesses whose runner supports rewind. */
+const REWINDS = new Set(["claude", "codex", "pi", "antigravity", "fake"]);
+
 /** Answers the route of an agent's action. The caller has checked the request's Host. */
 export async function runnerRoute(
   req: Request,
@@ -131,7 +140,7 @@ export async function runnerRoute(
   cleaner: Cleaner,
   switcher: Switcher,
   save: () => void,
-  reader: Pick<ConversationReader, "lineEntries">,
+  reader: Pick<ConversationReader, "lineEntries" | "newestPage">,
   list: SessionLister,
   ask: ProgramAsker,
 ): Promise<Response> {
@@ -343,8 +352,32 @@ export async function runnerRoute(
       // The runner answers after the harness's interrupt, which can take up
       // to its 10 s limit, as long as Bun waits for a request without traffic.
       server.timeout(req, 0);
-      // The answer holds the prompts that the queue held, for the box.
-      return call({ type: "interrupt", ...made });
+      const wasWorking = found.agent.record.status === "working";
+      const hasConversation = Boolean(found.agent.record.conversation);
+      const stopped = await call({ type: "interrupt", ...made });
+      if (!stopped.ok) return stopped;
+      const { prompts } = (await stopped.json()) as { prompts: QueuedPrompt[] };
+      if (!wasWorking || !hasConversation || !REWINDS.has(harness)) {
+        return Response.json({ ok: true, prompts });
+      }
+      // Wait for the turn to settle so the transcript and record reflect the
+      // interrupted turn before checking whether the agent replied.
+      const fresh = await turnEnded(machine, pane);
+      if (
+        !fresh?.conversation ||
+        fresh.conversation.rewind ||
+        fresh.requests.length > 0 ||
+        fresh.queue.length > 0
+      ) {
+        return Response.json({ ok: true, prompts });
+      }
+      const rewound = await rewindIfUnreplied(
+        fresh,
+        found.target.ssh,
+        reader,
+        call,
+      );
+      return Response.json({ ok: true, prompts, ...rewound });
     }
     case "dequeue": {
       const dequeued = await call({ type: "dequeue", prompt: body?.prompt });
@@ -700,6 +733,48 @@ export async function runnerRoute(
         store,
         save,
       );
+    case "clear": {
+      const conversation = found.agent.record.conversation?.value;
+      if (!conversation) {
+        return errorResponse(409, "the agent names no conversation yet");
+      }
+      // A start of a new conversation can take a few seconds.
+      server.timeout(req, 0);
+      return call({ type: "clear", conversation });
+    }
+    case "cd": {
+      const asked: unknown = body?.folder;
+      if (!isFolder(asked)) {
+        return errorResponse(
+          400,
+          "folder must be an absolute path, or ~ or a path that starts with ~/",
+        );
+      }
+      // The move waits for the agent's turn to end.
+      server.timeout(req, 0);
+      let folder: string | null;
+      try {
+        folder = await findFolder(found.target, asked);
+      } catch (err) {
+        return errorResponse(502, errorMessage(err));
+      }
+      if (folder === null) {
+        return errorResponse(
+          409,
+          `${found.target.label} has no folder ${asked}`,
+        );
+      }
+      return reopenRunner(
+        "cd",
+        found.agent.record,
+        found.agent.summary !== null && !found.agent.outdated,
+        found.target,
+        machine,
+        store,
+        save,
+        folder,
+      );
+    }
     case "side": {
       const { question, history } = body ?? {};
       const error = sideError(question, history);
@@ -869,13 +944,110 @@ async function harnessRequest(
 }
 
 /** Waits until the runner says that the agent's turn ended, for up to STOP_WAIT_MS. */
-async function turnEnded(machine: MachineClient, id: string): Promise<void> {
+async function turnEnded(
+  machine: MachineClient,
+  id: string,
+): Promise<AgentRecord | null> {
   for (const end = Date.now() + STOP_WAIT_MS; Date.now() < end; ) {
     const answer = await machine.call(id, { type: "get" }).catch(() => null);
-    const record = answer?.ok ? (answer.record as { activity?: string }) : null;
-    if (record?.activity !== "working") return;
+    const record = answer?.ok
+      ? (answer.record as AgentRecord | undefined)
+      : undefined;
+    if (record?.activity !== "working") return record ?? null;
     await Bun.sleep(100);
   }
+  return null;
+}
+
+/**
+ * Rewinds the last active prompt without restoring files if the agent has not
+ * produced a reply, tool call, result, large entry, or non-interrupt divider
+ * since that prompt.
+ */
+async function rewindIfUnreplied(
+  record: AgentRecord,
+  ssh: Target["ssh"],
+  reader: Pick<ConversationReader, "lineEntries" | "newestPage">,
+  call: (request: Record<string, unknown>) => Promise<Response>,
+): Promise<{
+  rewound?: {
+    at: number;
+    text: string;
+    images: string[];
+    missingImages: number;
+  };
+  rewindError?: string;
+}> {
+  const conversation = record.conversation;
+  if (!conversation) return {};
+  const page = await reader.newestPage({ conversation }, ssh).catch(() => null);
+  if (!page) return {};
+  const ranges = rewindRanges(page.entries);
+  const active = page.entries.filter(
+    (e) =>
+      e.kind !== "rewind" && !ranges.some((r) => r.after < e.at && e.at < r.at),
+  );
+  const promptAt = active.findLastIndex((e) => e.kind === "prompt");
+  if (promptAt === -1) return {};
+  const prompt = active[promptAt];
+  if (prompt?.kind !== "prompt" || !prompt.id || prompt.absorbed) return {};
+  // A steered Codex prompt shares its turn ID with the prompt that started
+  // the turn; rewinding to that ID would also drop the earlier prompt.
+  if (
+    active
+      .slice(0, promptAt)
+      .some((e) => e.kind === "prompt" && e.id === prompt.id)
+  ) {
+    return {};
+  }
+  const replied = active
+    .slice(promptAt + 1)
+    .some(
+      (e) =>
+        e.kind === "reply" ||
+        e.kind === "call" ||
+        e.kind === "result" ||
+        e.kind === "large" ||
+        (e.kind === "divider" && e.label !== "Interrupted"),
+    );
+  if (replied) return {};
+  let full = prompt;
+  if (prompt.imageLine) {
+    const loaded = await reader
+      .lineEntries(
+        { conversation },
+        ssh,
+        prompt.at,
+        undefined,
+        prompt.imageLine.at,
+      )
+      .catch(() => null);
+    const foundPrompt = loaded?.find((e) => e.kind === "prompt");
+    if (foundPrompt?.kind === "prompt") full = foundPrompt;
+  }
+  const images = full.images.flatMap((image) => image.data ?? []);
+  const expected = prompt.imageLine?.count ?? full.images.length;
+  const missingImages = Math.max(0, expected - images.length);
+  const rewound = await call({
+    type: "rewind",
+    conversation: conversation.value,
+    prompt: prompt.id,
+    files: false,
+  });
+  if (!rewound.ok) {
+    const { error } = (await rewound.json().catch(() => ({}))) as {
+      error?: string;
+    };
+    return { rewindError: error ?? "rewind failed" };
+  }
+  return {
+    rewound: {
+      at: prompt.at,
+      text: full.text.trim(),
+      images,
+      missingImages,
+    },
+  };
 }
 
 const CANCELLED = "a stop or a cancel ended the harness switch";

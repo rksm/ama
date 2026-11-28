@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { claudeItems } from "../conversation/claude.ts";
 import { codexItems } from "../conversation/codex.ts";
-import { clip, type Entry } from "../conversation/entries.ts";
+import { clip, type Entry, isShown } from "../conversation/entries.ts";
 import type { SentFile } from "../view/attachments.ts";
-import { addText, unrecorded } from "./sent.ts";
+import { addText, unrecorded, withoutSent } from "./sent.ts";
 
 /** A prompt that the page sent, with images as data URLs. */
 const sent = (text: string, images: string[] = [], files: SentFile[] = []) => ({
@@ -43,7 +43,7 @@ test("a shell command after ! takes its sent prompt away", () => {
     },
     undefined,
   )
-    .filter((item) => item.kind !== "usage")
+    .filter(isShown)
     .map((item, n) => clip({ ...item, at: 0, n }));
   expect(unrecorded([sent("! git pull")], entries)).toEqual([]);
   expect(unrecorded([sent("!git pull")], entries)).toEqual([]);
@@ -88,7 +88,7 @@ test("a long prompt with outer whitespace stays whole and takes its sent prompt 
   };
   for (const [parser, items] of Object.entries(lines)) {
     const entries = items
-      .filter((item) => item.kind !== "usage")
+      .filter(isShown)
       .map((item) => clip({ ...item, at: 0, n: 0 }));
     expect(entries.map((e) => [parser, e.kind, e.clipped])).toEqual([
       [parser, "prompt", undefined],
@@ -112,24 +112,26 @@ test("a pasted prompt that Claude wraps and whose tabs it turns into spaces take
     },
   };
   const entries = claudeItems(line, undefined)
-    .filter((item) => item.kind !== "usage")
+    .filter(isShown)
     .map((item, n) => clip({ ...item, at: 0, n }));
   expect(unrecorded([sent(text)], entries)).toEqual([]);
 });
 
 test("a built-in command that Claude Code runs itself takes its sent prompt away", () => {
-  // As /fork with a directive of two lines, in both forms Claude Code writes
-  // a command in: a system line, and in older versions a user line.
+  // As /fork with a directive of two lines, in the forms Claude Code writes
+  // a command in: a system line, in older versions a user line, and as typed.
   const typed = "/fork Look into the build.\nIt fails on NixOS.";
   const content =
     "<command-name>/fork</command-name>\n            <command-message>fork</command-message>\n            <command-args>Look into the build.\nIt fails on NixOS.</command-args>";
+  // Claude Code 2.1.332 writes a command that it cannot run as typed.
   const lines = [
     { type: "system", subtype: "local_command", content },
     { type: "user", message: { role: "user", content } },
+    { type: "system", subtype: "local_command", content: typed },
   ];
   for (const line of lines) {
     const entries = claudeItems(line, undefined)
-      .filter((item) => item.kind !== "usage")
+      .filter(isShown)
       .map((item, n) => clip({ ...item, at: 0, n }));
     expect(unrecorded([sent(typed)], entries)).toEqual([]);
   }
@@ -216,4 +218,18 @@ test("a prompt without images matches only its whole text, image paths too", () 
   const a = sent("Inspect /tmp/a.png");
   expect(unrecorded([a], [prompt("Inspect /tmp/b.png")])).toEqual([a]);
   expect(unrecorded([a], [prompt("Inspect  /tmp/a.png")])).toEqual([]);
+});
+
+test("withoutSent drops only the newest matching sent prompt", () => {
+  const first = sent("fix it");
+  const other = sent("check [Image #1]", [PNG]);
+  const second = sent("fix it");
+  expect(withoutSent([first, other, second], prompt("fix it"))).toEqual([
+    first,
+    other,
+  ]);
+  expect(withoutSent([first, other], prompt("check [Image #4]"))).toEqual([
+    first,
+  ]);
+  expect(withoutSent([first], prompt("else"))).toEqual([first]);
 });

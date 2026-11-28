@@ -70,6 +70,13 @@ test("a model step gives its reply and how full the context is", () => {
       model: "gemini-3.8-flash-low",
       tokens: 9306 + 4,
       window: null,
+      spent: {
+        model: "gemini-3.8-flash-low",
+        input: 9306,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 4,
+      },
       time: expect.any(String),
     },
   ]);

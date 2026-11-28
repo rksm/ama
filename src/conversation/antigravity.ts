@@ -406,6 +406,13 @@ function modelItems(
         (step.cache_read_tokens ?? 0) +
         (step.output_tokens ?? 0),
       window: null,
+      spent: {
+        ...(step.model && { model: step.model }),
+        input: step.input_tokens,
+        cacheRead: step.cache_read_tokens ?? 0,
+        cacheWrite: 0,
+        output: step.output_tokens ?? 0,
+      },
       time,
     });
   }

@@ -48,6 +48,21 @@ export function startTestDashboard(
       'printf "%s\\n" "$1" >>"$0"',
       join(session.dir, "browsed"),
     ],
+    // A stand-in, so that no check reaches the network for the stats page's
+    // prices: OpenRouter's answer, with a price for Claude's fixture model.
+    fetchPrices: async () => ({
+      data: [
+        {
+          id: "anthropic/claude-opus-5.5",
+          pricing: {
+            prompt: "0.000004",
+            completion: "0.00002",
+            input_cache_read: "0.0000002",
+            input_cache_write: "0.000005",
+          },
+        },
+      ],
+    }),
     // A stand-in, so that no check runs Claude. It names what it got.
     writeReply: async ({ text, draft }) =>
       `reply(${text ? "transcript" : "none"}: ${draft})`,

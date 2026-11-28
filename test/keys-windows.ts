@@ -1250,23 +1250,24 @@ test("a window that goes from a conversation to the overview, by q, C-x ←, and
   }
 });
 
-test("a window that goes from a conversation to an overview whose filters hide the agent keeps its place, and says so", async () => {
+test("a window that goes from a conversation to an overview whose filters hide the agent shows and selects its row, until another row is selected", async () => {
   await load(new URL("/?search=one", base).href);
-  await until(
-    `${win("1")}?.querySelectorAll("#rows tr[data-key^='agent ']").length === 1`,
-  );
+  const agentRows = `${win("1")}?.querySelectorAll("#rows tr[data-key^='agent ']")`;
+  await until(`${agentRows}.length === 1`);
   // Without a selection, the first key selects the first row.
   await press("n M->");
   const place = await selectedIn("1");
   expect(place[0]).toStartWith("agent ");
   await openConversationIn1();
   await press("q");
-  await until(
-    `${win("1")}.querySelector(".buffer.overview #rows tr.selected")`,
+  const chatRow = `[...${agentRows}].find((tr) => tr.textContent.includes("chat"))`;
+  await until(`${chatRow}?.classList.contains("selected")`);
+  expect(await js<number>(`${agentRows}.length`)).toBe(2);
+  // Another row's selection hides the agent again.
+  await clickRow(
+    `${win("1")}.querySelector('#rows tr[data-key="${place[0]}"]')`,
   );
-  await until(
-    `document.getElementById("echo").textContent.includes("The filters hide chat")`,
-  );
+  await until(`${agentRows}.length === 1 && !${chatRow}`);
   expect(await selectedIn("1")).toEqual(place);
 });
 

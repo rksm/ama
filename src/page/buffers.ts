@@ -12,6 +12,7 @@ import { conversationAddress } from "../view/view.ts";
 export type BufferKind =
   | "overview"
   | "recently-closed"
+  | "stats"
   | "agent"
   | "subagent"
   | "closed-agent";
@@ -19,6 +20,7 @@ export type BufferKind =
 const KINDS: [RegExp, BufferKind][] = [
   [/^\/$/, "overview"],
   [/^\/closed$/, "recently-closed"],
+  [/^\/stats$/, "stats"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
   [/^\/closed\/[^/]+$/, "closed-agent"],
@@ -291,7 +293,7 @@ export function rankBuffers({
   open,
   closed,
 }: MenuBuffers): string[] {
-  const listed = new Set(["/", "/closed", ...open, ...closed]);
+  const listed = new Set(["/", "/closed", "/stats", ...open, ...closed]);
   const isListed = (address: string) =>
     listed.has(address) ||
     (bufferKind(address) === "subagent" &&

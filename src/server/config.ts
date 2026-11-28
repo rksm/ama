@@ -141,7 +141,7 @@ export interface Config {
      * percent of the window's height.
      */
     promptHeight: PromptHeight;
-    /** What opens a conversation block's text for C-g, as fileOpener does (see files.ts). */
+    /** What opens a conversation block's text for C-c ', as fileOpener does (see files.ts). */
     blockViewer: string;
     /** Whether the prompt box takes the focus when a conversation opens. */
     focusPrompt: boolean;
@@ -231,6 +231,16 @@ export interface Config {
    * src/server/scratch.ts).
    */
   scratchDir: string;
+  /** The stats page: Robert's own price of a model's tokens, which wins over the fetched one (see src/server/prices.ts). */
+  stats: { prices: Record<string, Price> };
+}
+
+/** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
+export interface Price {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
 }
 
 /** The defaults. The repo's config.yaml says the same, and a unit test checks that. */
@@ -262,7 +272,7 @@ export const DEFAULT_CONFIG: Config = {
   avy: DEFAULT_AVY,
   autoSummaries: { onAtStart: false, delay: 30, lineQuiet: 300, lineMax: 1800 },
   completion: DEFAULT_COMPLETION,
-  keys: { overview: {}, conversation: {}, closed: {}, palette: {} },
+  keys: { overview: {}, conversation: {}, closed: {}, stats: {}, palette: {} },
   defaultAgent: "claude",
   clippyProfile: "claude",
   agentModels: {
@@ -278,6 +288,7 @@ export const DEFAULT_CONFIG: Config = {
   resumeAfterRestart: false,
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
+  stats: { prices: {} },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -375,6 +386,8 @@ export function parseConfig(text: string): Config {
         problems.push(
           `scratch-dir must be an absolute path or one from ~/, such as ~/scratch, not ${JSON.stringify(value)}`,
         );
+    } else if (key === "stats") {
+      config.stats = parseStats(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -558,6 +571,45 @@ function parseColumn(value: unknown, problems: string[]): Column {
       );
   }
   return column;
+}
+
+/** The stats section: a price for each model that the file names. */
+function parseStats(value: unknown, problems: string[]): Config["stats"] {
+  const prices = { ...DEFAULT_CONFIG.stats.prices };
+  const given: unknown =
+    typeof value === "object" && value !== null
+      ? (value as { prices?: unknown }).prices
+      : undefined;
+  if (value === null || given === null) return { prices };
+  if (
+    typeof given !== "object" ||
+    Array.isArray(given) ||
+    Object.keys(value as object).some((key) => key !== "prices")
+  ) {
+    problems.push("stats must hold prices, a price per model name");
+    return { prices };
+  }
+  const fields = ["input", "cache-read", "cache-write", "output"];
+  for (const [model, price] of Object.entries(given as object)) {
+    const p = (price ?? {}) as Record<string, unknown>;
+    const ok =
+      typeof price === "object" &&
+      Object.keys(p).every((key) => fields.includes(key)) &&
+      fields.every((key) => typeof p[key] === "number" && p[key] >= 0);
+    if (!ok) {
+      problems.push(
+        `stats.prices.${model} must hold input, cache-read, cache-write, and output in dollars per million tokens`,
+      );
+      continue;
+    }
+    prices[model] = {
+      input: p.input as number,
+      cacheRead: p["cache-read"] as number,
+      cacheWrite: p["cache-write"] as number,
+      output: p.output as number,
+    };
+  }
+  return { prices };
 }
 
 /** The summaries section. A missing key keeps its default. */

@@ -32,7 +32,14 @@ type Message = {
   errorMessage?: string;
   provider?: string;
   model?: string;
-  usage?: { totalTokens?: number };
+  usage?: {
+    totalTokens?: number;
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    cost?: { total?: number };
+  };
   // toolResult
   toolCallId?: string;
   isError?: boolean;
@@ -196,6 +203,16 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
           tokens: m.usage.totalTokens,
           window: null,
           model: `${m.provider}/${m.model}`,
+          spent: {
+            model: m.model,
+            input: m.usage.input ?? 0,
+            cacheRead: m.usage.cacheRead ?? 0,
+            cacheWrite: m.usage.cacheWrite ?? 0,
+            output: m.usage.output ?? 0,
+            ...(m.usage.cost?.total !== undefined && {
+              cost: m.usage.cost.total,
+            }),
+          },
           time,
         });
       }

@@ -6,7 +6,12 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closedMarkdown, markdown, parseCommand } from "./cli.ts";
+import {
+  closedMarkdown,
+  markdown,
+  parseCommand,
+  pricesMarkdown,
+} from "./cli.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
 import type { AgentJson, AgentsJson } from "./view/view.ts";
 
@@ -152,6 +157,58 @@ test("watch takes the agents' names", () => {
     "watch",
     ["storm:a", "agent-1:b"],
   ]);
+});
+
+test("prices takes --fetch, and prints each model's price and where it is from", () => {
+  expect(parseCommand(["prices"], {}).fetch).toBe(false);
+  expect(parseCommand(["prices", "--fetch"], {}).fetch).toBe(true);
+  expect(() => parseCommand(["prices", "--machine", "storm"], {})).toThrow(
+    "prices takes only --fetch, --format, and --url, not --machine",
+  );
+  expect(() => parseCommand(["agents", "--fetch"], {})).toThrow(
+    "--fetch belongs to prices",
+  );
+  const text = pricesMarkdown({
+    source: "https://openrouter.ai/api/v1/models",
+    fetchedAt: Date.UTC(2026, 10, 27, 12),
+    listed: 476,
+    models: [
+      {
+        model: "claude-opus-5-5",
+        price: {
+          input: 4,
+          cacheRead: 0.2,
+          cacheWrite: 5,
+          output: 20,
+          from: "anthropic/claude-opus-5.5",
+        },
+        counted: false,
+      },
+      { model: "xiaomi/mimo", price: null, counted: true },
+      { model: "gpt-7", price: null, counted: false },
+    ],
+    unpriced: ["gpt-7"],
+  });
+  expect(text).toContain("The prices of the 3 models that the stats count");
+  expect(text).toContain(
+    "https://openrouter.ai/api/v1/models, 476 models, fetched ",
+  );
+  expect(text).toContain(
+    "| `claude-opus-5-5` | 4 | 0.2 | 5 | 20 | anthropic/claude-opus-5.5 |",
+  );
+  expect(text).toContain(
+    "| `xiaomi/mimo` | – | – | – | – | the harness's own cost |",
+  );
+  expect(text).toContain("| `gpt-7` | – | – | – | – | no price |");
+  expect(
+    pricesMarkdown({
+      source: null,
+      fetchedAt: null,
+      listed: 0,
+      models: [],
+      unpriced: [],
+    }),
+  ).toContain("No price list fetched yet");
 });
 
 test("closed passes on the machine and the search", () => {

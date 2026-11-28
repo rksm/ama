@@ -1,0 +1,440 @@
+// The stats page's data (BRIEF.org, "Stats"): the turns of every open agent
+// and of every agent of the closed list, on every machine that is online.
+//
+// A read runs one script per transcript on the agent's machine, which
+// prints only the lines that the turns need, and the conversation page's
+// parsers make the turns of them (src/conversation/stats.ts). stats.json in
+// --state-dir keeps each transcript's turns and the byte that the read
+// reached, so the next read takes only what an agent wrote since, and
+// nothing at all for an agent that closed. GET /api/stats answers with what
+// the file holds, at once, and with `refresh` also starts a read: the page
+// asks again until the read ended.
+
+import { readChain } from "../conversation/chain.ts";
+import type { ConversationRef, Stint } from "../conversation/read.ts";
+import {
+  emptyFold,
+  foldTurns,
+  readsOn,
+  readTurnItems,
+  type Turn,
+  type TurnFold,
+} from "../conversation/stats.ts";
+import { listSubagents } from "../conversation/subagents.ts";
+import { errorMessage } from "../shared/errors.ts";
+import {
+  type PricesJson,
+  projectOf,
+  type StatsAgentJson,
+  type StatsJson,
+  type TurnRow,
+  toRow,
+} from "../view/stats.ts";
+import { conversationAddress } from "../view/view.ts";
+import { checkAction, errorResponse } from "./checks.ts";
+import type { ClosedList } from "./closed.ts";
+import type { Price } from "./config.ts";
+import type { Target } from "./machine.ts";
+import type { Priced, Prices } from "./prices.ts";
+import type { RecordView } from "./records.ts";
+import { loadJson } from "./saved.ts";
+import type { Store } from "./state.ts";
+
+/** What stats.json keeps of one transcript: its turns, and where the read of it ended. */
+interface Scan {
+  /** The byte of the transcript that the read reached. */
+  reached: number;
+  fold: TurnFold;
+  /** When its agent closed, once a read saw all of it: such a transcript needs no further read. */
+  closedAt?: number;
+  /** The IDs of the harness's own subagents that the transcript's agent started. Each has a scan of its own. */
+  subagents?: string[];
+  /** For a subagent's transcript: when it last changed, as the read found it. An unchanged one needs no read. */
+  written?: number | null;
+}
+
+/** An agent to read: its machine, its record, and what the dashboard knows about it. */
+interface Job {
+  target: Target;
+  record: RecordView;
+  conversation: ConversationRef;
+  labels: string[];
+  /** The path of the agent's page, or empty when it has none. */
+  page: string;
+  closedAt?: number;
+  /** A sub-agent: an agent that another agent started. */
+  sub: boolean;
+}
+
+/** How many transcripts a read reads at once. */
+const AT_ONCE = 4;
+
+export function statsFile(stateDir: string): string {
+  return `${stateDir}/stats.json`;
+}
+
+export function loadStats(file: string): Promise<Record<string, Scan>> {
+  return loadJson(file, {}, (data) => {
+    if (typeof data !== "object" || data === null || Array.isArray(data))
+      throw new Error("not an object");
+    // A hand edit that breaks an entry costs only a read of its transcript.
+    return Object.fromEntries(
+      Object.entries(data as Record<string, Scan>).filter(
+        ([, scan]) =>
+          typeof scan?.reached === "number" && Array.isArray(scan.fold?.turns),
+      ),
+    );
+  });
+}
+
+/** A transcript's key in stats.json: its machine, its harness, and the conversation's ID or path. */
+const keyOf = (target: Target, conversation: Stint["conversation"]) =>
+  `${target.id}|${conversation.agent}|${conversation.value}`;
+
+/** What the turn cost, in dollars: the harness's own count, or else its tokens at the model's price. */
+export function costOf(turn: Turn, price: Price | null): number | null {
+  if (turn.cost !== null) return turn.cost;
+  if (!price) return null;
+  return (
+    (turn.input * price.input +
+      turn.cacheRead * price.cacheRead +
+      turn.cacheWrite * price.cacheWrite +
+      turn.output * price.output) /
+    1e6
+  );
+}
+
+export class Stats {
+  private scans: Map<string, Scan>;
+  private running = false;
+  private done = 0;
+  private total = 0;
+  private errors: string[] = [];
+
+  constructor(
+    saved: Record<string, Scan>,
+    private readonly save: () => void,
+    private readonly store: Store,
+    private readonly closed: ClosedList,
+    private readonly targets: Target[],
+    private readonly prices: Prices,
+    /** Reads a transcript's new items. Tests pass a stand-in for each read. */
+    private readonly read = readTurnItems,
+    private readonly chain = readChain,
+    private readonly subagents = listSubagents,
+  ) {
+    this.scans = new Map(Object.entries(saved));
+  }
+
+  /** What stats.json holds. */
+  saved(): Record<string, Scan> {
+    return Object.fromEntries(this.scans);
+  }
+
+  /**
+   * The agents of the machines that are online: the open ones, those of the
+   * closed list, and the sub-agents, which the overview hides and the closed
+   * list leaves out.
+   */
+  private jobs(): Job[] {
+    const jobs: Job[] = [];
+    for (const view of this.store.state().targets) {
+      const target = this.targets.find((t) => t.id === view.id);
+      if (!target || view.status !== "online") continue;
+      // With "Show sub-agents" on, the open sub-agents are among the agents.
+      const listed = new Set<string>();
+      for (const agent of view.agents) {
+        const { conversation } = agent.record;
+        listed.add(agent.record.id);
+        if (!conversation) continue;
+        jobs.push({
+          target,
+          record: agent.record,
+          conversation,
+          labels: this.store.agentLabels(target.id, agent),
+          page: conversationAddress(target.label, agent.record.id),
+          sub: agent.record.runner.parent !== null,
+        });
+      }
+      for (const entry of this.closed.ofMachine(target.id)) {
+        const { conversation } = entry.record;
+        if (!conversation) continue;
+        jobs.push({
+          target,
+          record: entry.record,
+          conversation,
+          labels: entry.labels,
+          page: `/closed/${entry.id}`,
+          closedAt: entry.closedAt,
+          sub: false,
+        });
+      }
+      for (const record of this.store.subAgents(target.id)) {
+        const { conversation } = record;
+        if (!conversation || listed.has(record.id)) continue;
+        const closed = record.runner.closed;
+        jobs.push({
+          target,
+          record,
+          conversation,
+          labels: [],
+          page: closed ? "" : conversationAddress(target.label, record.id),
+          ...(closed && { closedAt: closed.at }),
+          sub: true,
+        });
+      }
+    }
+    return jobs;
+  }
+
+  /** Starts a read of every agent's transcript, unless one runs. Resolves when it ended. */
+  async refresh(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    const jobs = this.jobs();
+    this.done = 0;
+    this.total = jobs.length;
+    this.errors = [];
+    try {
+      const work = async () => {
+        for (let job = jobs.pop(); job; job = jobs.pop()) {
+          try {
+            await this.scan(job);
+          } catch (err) {
+            const error = `${job.target.label}:${job.record.id}: ${errorMessage(err)}`;
+            if (this.errors.length < 5) this.errors.push(error);
+          }
+          this.done++;
+        }
+      };
+      await Promise.all(Array.from({ length: AT_ONCE }, work));
+    } finally {
+      this.running = false;
+      this.save();
+    }
+  }
+
+  /**
+   * Reads what the agent's transcripts hold beyond the last read: of each
+   * stint, its own part, and the transcripts of the subagents that the stint
+   * started.
+   */
+  private async scan(job: Job): Promise<void> {
+    const { target, conversation } = job;
+    const newest = this.scans.get(keyOf(target, conversation));
+    // A closed agent is read once. A scan without a list of subagents is
+    // from before the stats counted them, and gets one.
+    if (
+      newest?.subagents &&
+      job.closedAt !== undefined &&
+      newest.closedAt === job.closedAt
+    )
+      return;
+    const parts = await this.chain(conversation, target.ssh);
+    for (const part of parts) {
+      const key = keyOf(target, part.conversation);
+      const on = readsOn(part.conversation.agent);
+      const had = on ? this.scans.get(key) : undefined;
+      const from = Math.max(had?.reached ?? 0, part.start);
+      if (!had || from < part.end) {
+        const read = await this.read(
+          { conversation: part.conversation, own: part },
+          from,
+          target.ssh,
+        );
+        if (!read) continue;
+        const scan = had ?? { reached: from, fold: emptyFold() };
+        foldTurns(scan.fold, read.items);
+        scan.reached = read.reached;
+        this.scans.set(key, scan);
+      } else if (part !== parts.at(-1)) {
+        // An earlier stint's harness ended, and so did its subagents.
+        continue;
+      }
+      await this.scanSubagents(target, part.conversation, key);
+    }
+    const read = this.scans.get(keyOf(target, conversation));
+    if (read && job.closedAt !== undefined) read.closedAt = job.closedAt;
+  }
+
+  /**
+   * Reads the transcripts of the harness's own subagents of a conversation,
+   * each as far as it changed since the last read. A subagent can write
+   * while its agent's transcript stands still.
+   */
+  private async scanSubagents(
+    target: Target,
+    conversation: Stint["conversation"],
+    key: string,
+  ): Promise<void> {
+    const scan = this.scans.get(key);
+    if (!scan) return;
+    const subagents = await this.subagents({ conversation }, target.ssh);
+    scan.subagents = subagents.map((s) => s.id);
+    for (const { id, lastWrite } of subagents) {
+      const subKey = `${key}|${id}`;
+      const had = this.scans.get(subKey);
+      if (had && had.written === lastWrite) continue;
+      const on = readsOn(conversation.agent) ? had : undefined;
+      const read = await this.read(
+        { conversation, subagent: id },
+        on?.reached ?? 0,
+        target.ssh,
+      );
+      if (!read) continue;
+      const next = on ?? { reached: 0, fold: emptyFold() };
+      foldTurns(next.fold, read.items, true);
+      next.reached = read.reached;
+      next.written = lastWrite;
+      this.scans.set(subKey, next);
+    }
+  }
+
+  /** The turns that stats.json holds, of the agents that the dashboard lists now. */
+  json(own: Record<string, Price>): StatsJson {
+    const jobs = this.jobs();
+    const folders = new Set(
+      jobs.map((j) => (j.record.cwd ?? "").replace(/\/+$/, "")),
+    );
+    const index = (list: string[], value: string) => {
+      const i = list.indexOf(value);
+      return i === -1 ? list.push(value) - 1 : i;
+    };
+    const agents: StatsAgentJson[] = [];
+    const harnesses: string[] = [];
+    const models: string[] = [];
+    const efforts: string[] = [];
+    const turns: TurnRow[] = [];
+    const unpriced = new Set<string>();
+    /** Each model's price, and the models whose turns bring the harness's own cost. */
+    const priced: Record<string, Priced> = {};
+    const harnessCost = new Set<string>();
+    // A fork's transcript holds its source's turns too, and a conversation
+    // that an agent resumed belongs to both agents: each turn counts once.
+    const seen = new Set<string>();
+    for (const job of jobs) {
+      const { target, record, conversation } = job;
+      const agent = agents.length;
+      let counted = 0;
+      const stints = [
+        ...(conversation.earlier ?? []).map((s) => s.conversation),
+        conversation,
+      ];
+      const count = (turn: Turn, harness: string, sub: 0 | 1 | 2) => {
+        const same = `${target.id}|${turn.at}|${turn.chars}`;
+        if (seen.has(same)) return;
+        seen.add(same);
+        const model = turn.model ?? "unknown";
+        const price = this.prices.of(model, own);
+        if (price) priced[model] = price;
+        if (turn.cost !== null) harnessCost.add(model);
+        const cost = costOf(turn, price);
+        if (cost === null && turn.model) unpriced.add(model);
+        turns.push(
+          toRow(
+            turn,
+            cost,
+            agent,
+            index(harnesses, harness),
+            index(models, model),
+            index(efforts, turn.effort ?? "default"),
+            sub,
+          ),
+        );
+        counted++;
+      };
+      for (const stint of stints) {
+        const key = keyOf(target, stint);
+        const scan = this.scans.get(key);
+        for (const turn of scan?.fold.turns ?? [])
+          count(turn, stint.agent, job.sub ? 1 : 0);
+        for (const id of scan?.subagents ?? []) {
+          for (const turn of this.scans.get(`${key}|${id}`)?.fold.turns ?? [])
+            count(turn, stint.agent, 2);
+        }
+      }
+      if (counted === 0) continue;
+      agents.push({
+        id: `${target.label}:${record.id}`,
+        machine: target.label,
+        name: record.name || record.id,
+        project: job.labels.includes("scratch")
+          ? "scratch"
+          : projectOf(record.cwd ?? "", folders),
+        kind: job.sub
+          ? "worker"
+          : record.runner.profile === "meta"
+            ? "meta"
+            : job.labels.includes("scratch")
+              ? "scratch"
+              : "agent",
+        page: job.page,
+      });
+    }
+    return {
+      agents,
+      harnesses,
+      models,
+      efforts,
+      turns,
+      unpriced: [...unpriced].sort(),
+      prices: {
+        source: this.prices.fetched?.source ?? null,
+        fetchedAt: this.prices.fetched?.fetchedAt ?? null,
+        of: priced,
+        counted: [...harnessCost].sort(),
+      },
+      scan: {
+        done: this.done,
+        total: this.total,
+        running: this.running,
+        errors: this.errors,
+      },
+    };
+  }
+
+  /** Answers GET /api/stats. With `refresh`, it also starts a read. */
+  respond(req: Request, own: Record<string, Price>): Response {
+    if (new URL(req.url).searchParams.has("refresh")) void this.refresh();
+    return Response.json(this.json(own));
+  }
+
+  /**
+   * Answers /api/stats/prices with the price of each model that the stats
+   * count. A POST fetches the public price list first.
+   */
+  async respondPrices(
+    req: Request,
+    own: Record<string, Price>,
+  ): Promise<Response> {
+    if (req.method === "POST") {
+      const refused = checkAction(req);
+      if (refused) return refused;
+      try {
+        await this.prices.fetch();
+      } catch (err) {
+        return errorResponse(
+          502,
+          `Could not fetch the prices: ${errorMessage(err)}`,
+        );
+      }
+    } else if (req.method !== "GET") {
+      return errorResponse(405, "Method not allowed");
+    }
+    const { models, prices, unpriced } = this.json(own);
+    const json: PricesJson = {
+      source: prices.source,
+      fetchedAt: prices.fetchedAt,
+      listed: Object.keys(this.prices.fetched?.prices ?? {}).length,
+      models: models
+        .filter((model) => model !== "unknown")
+        .map((model) => ({
+          model,
+          price: prices.of[model] ?? null,
+          counted: prices.counted.includes(model),
+        })),
+      unpriced,
+    };
+    return Response.json(json);
+  }
+}

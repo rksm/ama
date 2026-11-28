@@ -1,0 +1,232 @@
+import { expect, test } from "bun:test";
+import type { Item } from "../conversation/entries.ts";
+import type { ConversationRef } from "../conversation/read.ts";
+import { ClosedList } from "./closed.ts";
+import { Prices } from "./prices.ts";
+import type { RecordView } from "./records.ts";
+import type { Store } from "./state.ts";
+import { costOf, Stats } from "./stats.ts";
+
+const PRICES = {
+  claude: { input: 1, cacheRead: 0.1, cacheWrite: 2, output: 10 },
+  "claude-opus": { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 },
+};
+
+const record = (id: string, conversation: ConversationRef, cwd: string) =>
+  ({
+    id,
+    name: id,
+    cwd,
+    conversation,
+    runner: { profile: id === "m" ? "meta" : "claude", parent: null },
+  }) as unknown as RecordView;
+const claude = (value: string): ConversationRef => ({
+  agent: "claude",
+  kind: "id",
+  value,
+});
+const time = (s: number) =>
+  new Date(Date.UTC(2026, 10, 27, 9, 0, s)).toISOString();
+const turn = (s: number, text: string, output: number): Item[] => [
+  { kind: "prompt", text, absorbed: false, images: [], time: time(s) },
+  {
+    kind: "usage",
+    tokens: 0,
+    window: null,
+    model: null,
+    spent: {
+      model: "claude-opus-5-5",
+      input: 1_000_000,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output,
+    },
+    time: time(s + 5),
+  },
+];
+
+test("a read takes only what a transcript got since the last one, and nothing of a closed agent", async () => {
+  const target = { id: "local", label: "storm", ssh: null };
+  const open = { record: record("m", claude("one"), "/p/ama.meta-ama-x-1") };
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [open] }],
+    }),
+    agentLabels: () => ["ama"],
+    subAgents: () => [],
+  } as unknown as Store;
+  const closed = new ClosedList([]);
+  closed.add({
+    closedAt: 5,
+    target: "local",
+    machine: "storm",
+    record: record("c", claude("two"), "/p/ama"),
+    workspaceLabel: null,
+    labels: [],
+    summary: null,
+    manualStatus: null,
+    lastActivity: null,
+    outdated: false,
+  });
+  // Each transcript holds one turn per 100 bytes.
+  const sizes: Record<string, number> = { one: 100, two: 200 };
+  const reads: string[] = [];
+  const stats = new Stats(
+    {},
+    () => {},
+    store,
+    closed,
+    [target],
+    new Prices(null),
+    async (agent, from) => {
+      const id = agent.conversation?.value ?? "";
+      reads.push(`${id}@${from}`);
+      const size = sizes[id] ?? 0;
+      const items: Item[] = [];
+      for (let at = from; at < size; at += 100) {
+        // The closed agent's first turn is a copy of the open agent's, as after a fork.
+        items.push(
+          ...turn(
+            id === "two" && at === 0 ? 0 : at + (id === "two" ? 1000 : 0),
+            "hello",
+            1000,
+          ),
+        );
+      }
+      return { items, reached: size };
+    },
+    async (conversation) => [
+      { conversation, start: 0, end: sizes[conversation.value] ?? 0, at: 0 },
+    ],
+    async () => [],
+  );
+  await stats.refresh();
+  sizes.one = 300;
+  await stats.refresh();
+  expect(reads.sort()).toEqual(["one@0", "one@100", "two@0"]);
+
+  const json = stats.json(PRICES);
+  expect(json.scan).toEqual({ done: 2, total: 2, running: false, errors: [] });
+  expect(json.agents).toEqual([
+    {
+      id: "storm:m",
+      machine: "storm",
+      name: "m",
+      project: "ama",
+      kind: "meta",
+      page: "/agents/storm/m",
+    },
+    {
+      id: "storm:c",
+      machine: "storm",
+      name: "c",
+      project: "ama",
+      kind: "agent",
+      page: expect.stringMatching(/^\/closed\//),
+    },
+  ]);
+  // Three turns of the open agent, and the closed one's own turn: the copy counts once.
+  expect(json.turns.map((row) => row[0])).toEqual([0, 0, 0, 1]);
+  expect(json.turns[0]?.[12]).toBe(4.02);
+  expect(json.unpriced).toEqual([]);
+  // The price is Robert's own, and no harness counted a cost itself.
+  expect(json.prices).toEqual({
+    source: null,
+    fetchedAt: null,
+    of: {
+      "claude-opus-5-5": { ...PRICES["claude-opus"], from: "config.yaml" },
+    },
+    counted: [],
+  });
+  // What the file keeps reads back.
+  const again = new Stats(
+    stats.saved(),
+    () => {},
+    store,
+    closed,
+    [target],
+    new Prices(null),
+  );
+  expect(again.json(PRICES).turns).toEqual(json.turns);
+});
+
+test("a turn costs its tokens at the model's price, or what the harness counted", () => {
+  const base = {
+    input: 1_000_000,
+    cacheRead: 2_000_000,
+    cacheWrite: 0,
+    output: 100_000,
+  };
+  expect(costOf({ ...base, cost: null } as never, PRICES.claude)).toBeCloseTo(
+    2.2,
+  );
+  expect(costOf({ ...base, cost: 0.5 } as never, PRICES.claude)).toBe(0.5);
+  expect(costOf({ ...base, cost: null } as never, null)).toBeNull();
+});
+
+test("a sub-agent's turns and a harness's subagent's turns count, each marked", async () => {
+  const target = { id: "local", label: "storm", ssh: null };
+  const open = { record: record("m", claude("one"), "/p/ama") };
+  // A sub-agent that the overview hides, and one that closed.
+  const hidden = record("w", claude("two"), "/p/ama");
+  const gone = record("x", claude("three"), "/p/ama");
+  for (const r of [hidden, gone])
+    (r.runner as { parent: string | null }).parent = "m";
+  (gone.runner as { closed: unknown }).closed = { at: 9 };
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [open] }],
+    }),
+    agentLabels: () => [],
+    subAgents: () => [hidden, gone],
+  } as unknown as Store;
+  const reads: string[] = [];
+  let written = 5;
+  const stats = new Stats(
+    {},
+    () => {},
+    store,
+    new ClosedList([]),
+    [target],
+    new Prices(null),
+    async (agent, from) => {
+      const id = `${agent.conversation?.value}${agent.subagent ? `/${agent.subagent}` : ""}`;
+      reads.push(`${id}@${from}`);
+      const start = { one: 0, two: 100, three: 200, "one/task": 300 }[id] ?? 0;
+      // A subagent's transcript starts without a prompt.
+      const items = agent.subagent
+        ? turn(start, "", 7).slice(1)
+        : turn(start, "go", 7);
+      return { items: from ? [] : items, reached: 10 };
+    },
+    async (conversation) => [{ conversation, start: 0, end: 10, at: 0 }],
+    async (agent) =>
+      agent.conversation?.value === "one"
+        ? [{ id: "task", lastWrite: written } as never]
+        : [],
+  );
+  await stats.refresh();
+  expect(reads.sort()).toEqual(["one/task@0", "one@0", "three@0", "two@0"]);
+  const json = stats.json(PRICES);
+  expect(json.agents.map((a) => [a.name, a.kind, a.page])).toEqual([
+    ["m", "meta", "/agents/storm/m"],
+    ["w", "worker", "/agents/storm/w"],
+    ["x", "worker", ""],
+  ]);
+  // The agent's own turn, its subagent's turn under it, and the sub-agents' turns.
+  expect(json.turns.map((row) => [row[0], row[17]])).toEqual([
+    [0, 0],
+    [0, 2],
+    [1, 1],
+    [2, 1],
+  ]);
+  // A subagent's transcript that did not change is not read again, and one that did is.
+  reads.length = 0;
+  await stats.refresh();
+  expect(reads).not.toContain("one/task@10");
+  written = 6;
+  await stats.refresh();
+  expect(reads).toContain("one/task@10");
+  // The sub-agent that closed is read once.
+  expect(reads.filter((r) => r.startsWith("three"))).toEqual([]);
+});

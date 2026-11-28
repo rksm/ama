@@ -125,10 +125,41 @@ export type Item = { time: string | null } & (
   /**
    * How full the model's context was after a model call. `model` names the
    * model as Pi does, `<provider>/<id>`, since only Pi's catalog knows the
-   * window then. The page shows no such entry.
+   * window then. `spent` says what the call used. The page shows no such
+   * entry.
    */
-  | ({ kind: "usage"; model: string | null } & ContextUse)
+  | ({ kind: "usage"; model: string | null; spent?: Spent } & ContextUse)
+  /**
+   * The model and effort of the model calls that follow, where the harness
+   * names them in a line of their own, as Codex does for each turn. The
+   * stats read it (stats.ts). The page shows no such entry.
+   */
+  | { kind: "model"; model: string; effort: string | null }
 );
+
+/**
+ * What one model call spent, for the stats (stats.ts): the tokens that the
+ * model read fresh, read from the cache, and wrote to the cache, and the
+ * tokens that it wrote. `id` names the call where several lines repeat its
+ * counts, as Claude's lines of one message do: the last one counts. `cost`
+ * is the harness's own price of the call in dollars, which only Pi records.
+ */
+export type Spent = {
+  id?: string;
+  model?: string;
+  effort?: string;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  cost?: number;
+};
+
+/** Whether the page shows the item: all but those that only the server reads. */
+export function isShown(item: Item): item is Shown {
+  return item.kind !== "usage" && item.kind !== "model";
+}
+type Shown = Exclude<Item, { kind: "usage" | "model" }>;
 
 /**
  * The images of a prompt or tool result that were too large to come with
@@ -142,7 +173,7 @@ export type ImageLine = { at?: number; bytes: number; count: number };
 export type ContextUse = { tokens: number; window: number | null };
 
 /** An item that the page shows. */
-export type Entry = Exclude<Item, { kind: "usage" }> & {
+export type Entry = Shown & {
   /** The byte offset of the entry's transcript line. */
   at: number;
   /** The entry's place in its line: a Claude line can hold several blocks. */

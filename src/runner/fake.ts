@@ -204,6 +204,8 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
       await write({ type: "rewind", prompt: promptId });
       await until(done, "the rewind");
     },
+    // The fake's verb, which runs as a turn, as Claude's /clear does.
+    clear: () => send("prompt", { text: "clear", images: [] }),
     // The answer names the question and how many came before it.
     side: async (question, history) =>
       `Side answer ${history.length + 1}: ${question}`,

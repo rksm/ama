@@ -515,7 +515,8 @@ test("a rewind fold starts closed, selects, toggles with TAB, and copies with w 
   }
 });
 
-test("the selection starts at the last block, and n, p, C-p, and the arrows move it", async () => {
+// Each block here is one line, so a move by a line selects the next block.
+test("the selection starts at the last block, n and p move it, and C-p and the arrows take it along with the cursor", async () => {
   const keys = await blocks();
   expect(keys).toHaveLength(6);
   expect(await selected()).toEqual([keys[LAST]]);
@@ -1055,7 +1056,7 @@ test("with config.yaml's conversation.focus-prompt false, the conversation opens
   await waitFor(async () => (await focusPrompt()) === true, "the setting back");
 });
 
-test("a prompt queued during a turn shows its sent mark only once the queue hands it to the agent, and none after M-↑ (Take out) or a stop moves it into the box", async () => {
+test("a prompt queued during a turn shows its sent mark only once the queue hands it to the agent, and none after C-c u (Take out) or a stop moves it into the box", async () => {
   const box = "#dock textarea";
   const queued = () =>
     js<string[]>(
@@ -1095,8 +1096,8 @@ test("a prompt queued during a turn shows its sent mark only once the queue hand
     };
   })()`);
   try {
-    // M-↑ takes the newest one out, as its Take out button does.
-    await press("M-<up>");
+    // C-c u takes the newest one out, as its Take out button does.
+    await press("C-c u");
     await waitFor(
       async () =>
         (await js<string>(`document.querySelector("${box}").value`)) ===
@@ -1216,6 +1217,68 @@ test("a rewind of a working agent puts its queued prompts into the box, and mark
   await press("C-x h");
   await press("C-w");
   await press("ESC");
+});
+
+test("stopping a working agent before it replies rewinds the last prompt back into the box before queued prompts", async () => {
+  const saved = await Bun.file(transcript).text();
+  const box = "#dock textarea";
+  const queued = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#dock ul.queue li")].map((li) => li.firstChild.textContent)`,
+    );
+  try {
+    appendFileSync(
+      transcript,
+      user("Prompt with a typo.", {
+        uuid: "u-unreplied",
+        parentUuid: null,
+      }),
+    );
+    await waitFor(
+      async () =>
+        (await text("#entries"))?.includes("Prompt with a typo.") ?? false,
+      "the unreplied prompt in the transcript",
+    );
+    await session.prompt(pane, "work 20000");
+    await waitFor(
+      () => js<boolean>(`!document.querySelector("#dock button.stop").hidden`),
+      "the Stop button",
+    );
+    await press("RET");
+    await type("queued follow-up");
+    await press("C-c C-c");
+    await waitFor(
+      async () => (await queued()).includes("Queued: queued follow-up"),
+      "queued follow-up in the queue",
+    );
+    await press("C-c C-k");
+    await waitFor(
+      async () =>
+        (await js<string>(`document.querySelector("${box}").value`)) ===
+        "Prompt with a typo.\n\nqueued follow-up",
+      "both prompts in the box",
+      5_000,
+    );
+    expect(await isFocused(box)).toBe(true);
+    expect(
+      await js<string>(
+        `document.querySelector("#dock p.result").textContent ?? ""`,
+      ),
+    ).toBe("Stopped. The prompt and queued prompts are in this box now.");
+    expect(await session.log(pane)).toContain("rewound to: u-unreplied");
+    await waitFor(
+      () =>
+        js<boolean>(
+          `[...document.querySelectorAll("#entries .prompt")].find((p) => p.textContent.includes("Prompt with a typo."))?.classList.contains("rewound") ?? false`,
+        ),
+      "the rewound prompt folded",
+    );
+    await press("C-x h");
+    await press("C-w");
+    await press("ESC");
+  } finally {
+    await Bun.write(transcript, saved);
+  }
 });
 
 test("the reply shows while the agent writes it, and its transcript entry takes its place once, without a jump", async () => {
@@ -1751,6 +1814,22 @@ test("C-x C-f lists the files and folders in the agent's folder, and a folder go
     const list = await names();
     return list.length > 0 && list.every((n) => n.startsWith("$HOME/"));
   }, "what $HOME holds");
+  // A path from "~/" also matches the folders deeper under the home
+  // folder, as the Start dialog does. The home folder is the real one, so
+  // the check picks a folder of its list.
+  const res = await fetch(new URL("api/folders/local", base));
+  const { folders } = (await res.json()) as { folders: string[] };
+  const deep = folders.find((f) => /^~\/[^/]+\/[^/]+\/$/.test(f)) ?? "";
+  const name = deep.split("/").at(-2) ?? "";
+  await js(
+    `document.execCommand("insertText", false, ${JSON.stringify(` ~/${name}`)})`,
+  );
+  await press("C-x C-f");
+  await waitFor(
+    async () => (await names()).includes(deep),
+    `the folder ${deep}`,
+  );
+  await press("C-g");
   // A path after a backtick completes too, and a file closes the backtick.
   await js("document.execCommand('insertText', false, ' `main')");
   await press("C-x C-f");
@@ -1935,7 +2014,7 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
     await shows(null);
     await type("n");
     expect(await prompt()).toBe("Say one two uno doswn");
-    // C-g drops it too, and opens no editor.
+    // C-g drops it too.
     await type("x");
     await shows(" one two\nthree seen");
     await press("C-g");
@@ -2802,10 +2881,12 @@ test("w b lists the whole block and its code blocks and quotes, and RET copies t
   }
 });
 
-test("C-g opens the selected block's text read-only with block-viewer, and still closes the help", async () => {
+test("C-c ' opens the selected block's text read-only with block-viewer, and C-g opens nothing and closes the help", async () => {
   // An earlier check added entries after the reply.
   await selectBlock(LAST);
+  // C-g only cancels in the list.
   await press("C-g");
+  await press("C-c '");
   // The test dashboard's opener is a stand-in that writes down each path.
   const log = join(session.dir, "opened");
   let file = "";
@@ -2895,14 +2976,14 @@ test("e opens the selected prompt in the block editor, the prompt box's own edit
   await press("C-o");
   expect(await js<string>(`${editor}.value`)).toBe(`${before}\n\n`);
   expect(await js<number>(`${editor}.selectionStart`)).toBe(before.length + 1);
-  // C-g opens the block's text in $EDITOR, and its answer comes back into
+  // C-c ' opens the block's text in $EDITOR, and its answer comes back into
   // the block editor. A stand-in answers for the editor.
   await js(`(() => {
     const field = ${editor};
     field.value = "a draft";
     field.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
-  await press("C-g");
+  await press("C-c '");
   await until(`${editor}.value === "a edited"`);
   expect(
     await js<string>(`document.querySelector("#dock textarea").value`),
@@ -3796,7 +3877,7 @@ test("the conversation mounts again in the same document after a subagent's and 
 
   await expectViewStill();
   // At the bottom, the page follows a new entry.
-  await press("End");
+  await press("M->");
   const saved = await Bun.file(transcript).text();
   try {
     appendFileSync(transcript, reply(LONG));
@@ -3813,6 +3894,56 @@ test("the conversation mounts again in the same document after a subagent's and 
   } finally {
     await Bun.write(transcript, saved);
   }
+});
+
+test("s-k goes on in a new conversation, from the list and the prompt box, and refuses during a turn", async () => {
+  const clearer = await session.agent("clearer", workspace, { folder: "/tmp" });
+  const record = async () =>
+    JSON.parse(await session.ama(["agent", "get", clearer])) as {
+      activity: string;
+      conversation: { value: string } | null;
+    };
+  await waitFor(
+    async () => (await record()).activity === "idle",
+    "an idle agent",
+  );
+  const before = (await record()).conversation?.value;
+  await load(new URL(`agents/local/${encodeURIComponent(clearer)}`, base).href);
+  await leavePromptBox();
+  await press("s-k");
+  await waitFor(
+    async () => (await text("#echo")) === "Started a new conversation",
+    "the echo of the new conversation",
+  );
+  const after = (await record()).conversation?.value;
+  expect(after).toBeTruthy();
+  expect(after).not.toBe(before);
+  // The page shows the new conversation, as after any new session.
+  await waitFor(
+    async () =>
+      (await text("#notice")) ===
+      "A new session started. The page shows it from here on.",
+    "the notice of the new session",
+  );
+
+  // The runner refuses while a turn runs, and the notice says why.
+  await session.ama(["agent", "prompt", clearer, "work 20000"]);
+  await waitFor(
+    async () => (await record()).activity === "working",
+    "the working agent",
+  );
+  // In the prompt box too.
+  await press("RET");
+  await waitFor(() => isFocused("#dock textarea"), "the focus in the box");
+  await press("s-k");
+  await waitFor(
+    async () =>
+      (await text("#notice")) ===
+      "The new conversation failed: the agent is working",
+    "the notice of the refusal",
+  );
+  expect((await record()).conversation?.value).toBe(after);
+  await session.ama(["agent", "close", clearer]);
 });
 
 test("when the agent closes, the window goes back to the buffer before its conversation", async () => {
@@ -4279,40 +4410,23 @@ test("M-r lists the prompts of the agent's folder, TAB those of all folders, RET
   await js(`document.execCommand("undo")`);
   expect(await prompt()).toBe("draft");
 
-  // ↑ at the box's start steps back through the conversation's prompts,
-  // not those of the folder that M-r lists, ↓ at its end forward, and past
-  // the newest the draft comes back. Elsewhere in the box, the keys only
-  // move the cursor.
-  const cursorAt = (at: "start" | "end") =>
-    js(
-      `{ const b = document.querySelector("${box}"); const at = ${at === "start" ? 0 : "b.value.length"}; b.setSelectionRange(at, at) }`,
-    );
-  await cursorAt("end");
-  await press("<down>");
+  // M-↑ steps back through the conversation's prompts, not those of the
+  // folder that M-r lists, M-↓ forward, and past the newest the draft comes
+  // back. Without a walk, M-↓ starts none.
+  await press("M-<down>");
   expect(await prompt()).toBe("draft");
-  const cursor = () =>
-    js<number>(`document.querySelector("${box}").selectionStart`);
-  // A prompt that ↑ brings has the cursor at its start, so the next ↑ goes
-  // on at once, and one that ↓ brings at its end.
-  await cursorAt("start");
-  await press("<up>");
+  await press("M-<up>");
   expect(await prompt()).toBe("Second prompt");
-  expect(await cursor()).toBe(0);
-  await press("<up>");
+  await press("M-<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  await press("<up>");
+  await press("M-<up>");
   expect(await prompt()).toBe(`First prompt ${marker}`);
-  // Elsewhere in the box, ↓ only moves the cursor.
-  await press("<down>");
-  expect(await prompt()).toBe(`First prompt ${marker}`);
-  await cursorAt("end");
-  await press("<down>");
+  await press("M-<down>");
   expect(await prompt()).toBe("Second prompt");
-  expect(await cursor()).toBe("Second prompt".length);
-  await press("<down>");
+  await press("M-<down>");
   expect(await prompt()).toBe("draft");
-  // The walk ended, so ↓ starts none.
-  await press("<down>");
+  // The walk ended, so M-↓ starts none.
+  await press("M-<down>");
   expect(await prompt()).toBe("draft");
 });
 

@@ -156,12 +156,14 @@ import {
   resumeCommand,
 } from "./resume.ts";
 import {
+  changeFolder,
   moveAgent,
+  newConversation,
   renameAgent,
   restartAgent,
   switchMode,
 } from "./runner-actions.ts";
-import { unrecorded } from "./sent.ts";
+import { unrecorded, withoutSent } from "./sent.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -240,7 +242,7 @@ const MARKUP = `
     <button type="button" data-command="open-link">open a file <kbd data-key="open-link"></kbd></button>
   </nav>
 </main>
-<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as its key does without the cursor in a block's text. -->
+<!-- Shows while new entries came below and the page does not follow the bottom (conversation.ts). A click goes there (toBottom), as M-> does. -->
 <button type="button" id="new-below" hidden>↓ New below <kbd data-key="last-block"></kbd></button>
 <!-- The prompt form or the question form of agent-panel.ts. It shows while the agent lives. -->
 <div id="dock" class="dock" hidden>
@@ -381,6 +383,8 @@ export function openConversation(
     rewind: ReturnType<typeof localRewind>;
     /** The picked prompt's offset. The rewind can start before it (see localRewind). */
     picked: number;
+    /** True when the rewound prompt was not in `entries` yet when localRewind ran. */
+    waiting?: boolean;
   } | null = null;
 
   /**
@@ -400,6 +404,17 @@ export function openConversation(
         : null;
     const all = [...entries.values()];
     if (local && dropped(all, local.picked)) local = null;
+    else if (local?.waiting) {
+      const picked = local.picked;
+      if (all.some((e) => e.at >= picked)) {
+        // Once the rewound prompt (and any interrupt divider right after it)
+        // arrives from the live stream, widen the local fold to cover them.
+        local = {
+          rewind: localRewind(all, picked),
+          picked,
+        };
+      }
+    }
     if (kept && !local) {
       const prompt = pendingRewindPrompt(all, kept, keptBytes);
       if (prompt) {
@@ -1085,7 +1100,12 @@ export function openConversation(
    * came.
    */
   function markRewound(at: number): void {
-    local = { rewind: localRewind([...entries.values()], at), picked: at };
+    const all = [...entries.values()];
+    local = {
+      rewind: localRewind(all, at),
+      picked: at,
+      waiting: !all.some((e) => e.at === at),
+    };
     settleLocal();
     update();
   }
@@ -2248,6 +2268,7 @@ export function openConversation(
       renderSent();
       renderTop();
       updateSelection();
+      point.restore();
     }
 
     let cutOff: HTMLElement | null = null;
@@ -2977,6 +2998,18 @@ export function openConversation(
         glide = true;
         followBottom(true);
       },
+      onStopRewind: ({ at, text }) => {
+        sent = withoutSent(sent, {
+          kind: "prompt",
+          text,
+          absorbed: false,
+          images: [],
+          time: null,
+          at,
+          n: 0,
+        });
+        markRewound(at);
+      },
       height: savedPromptHeight(),
       completion: savedCompletion,
       entries: loaded,
@@ -3115,7 +3148,7 @@ export function openConversation(
     let glide = false;
     /** The marker of new entries below, which goes once the page follows the bottom again. */
     const newBelow = byId("new-below");
-    newBelow.addEventListener("click", toBottom, { signal });
+    newBelow.addEventListener("click", () => toBottom(), { signal });
     const atBottom = () =>
       view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
     view.addEventListener(
@@ -3129,6 +3162,16 @@ export function openConversation(
         else if (bottom) pinned = true;
       },
       { passive: true },
+    );
+    // A key's scroll to the bottom leaves `pinned` alone. Once the keys go
+    // into the panel there, Robert reads on no more, and the page follows
+    // the bottom again.
+    byId("dock").addEventListener(
+      "focusin",
+      () => {
+        if (atBottom()) pinned = true;
+      },
+      { signal },
     );
     // Robert scrolls up with the wheel, a finger, or the scrollbar. The panel
     // scrolls on its own, so a gesture there stops nothing.
@@ -3171,11 +3214,61 @@ export function openConversation(
       if (e.target === view && e.offsetX >= view.clientWidth) pinned = false;
     });
 
-    /** Selects the last block and follows new entries again. A cursor in a block's text goes along. */
-    function toBottom(): void {
+    /**
+     * Selects the last block and follows new entries again, with the cursor
+     * at the end of the block's text. Returns whether that moved the
+     * selection or the cursor.
+     */
+    function toBottom(): boolean {
+      const block = selectedBlock();
       moveSelection("last-row");
       followBottom(false);
-      point.follow();
+      return point.toEdge("forward") || selectedBlock() !== block;
+    }
+
+    /** The prompt box while it has the focus. */
+    function focusedBox(): HTMLTextAreaElement | null {
+      const focus = document.activeElement;
+      return focus instanceof HTMLTextAreaElement &&
+        byId("dock").contains(focus)
+        ? focus
+        : null;
+    }
+
+    /**
+     * C-c C-p and C-c C-n: to the start of the block before or after, as p
+     * and n, but C-c C-p first goes to the start of the block that holds the
+     * cursor. The prompt box stands below the last block, so they work there
+     * too: C-c C-n goes on into the box, and C-c C-p in the box goes to its
+     * text's start, and from there to the last block.
+     */
+    function blockMove(direction: "forward" | "backward"): void {
+      const box = focusedBox();
+      const back = direction === "backward";
+      if (box && !back) return;
+      if (box && (box.selectionStart > 0 || box.selectionEnd > 0)) {
+        box.setSelectionRange(0, 0);
+        return;
+      }
+      hold(() => {
+        if (box) {
+          moveSelection("last-row");
+          point.toEdge("backward");
+          return;
+        }
+        if (back && point.toEdge("backward")) return;
+        const block = selectedBlock();
+        moveSelection(back ? "previous-row" : "next-row");
+        if (selectedBlock() !== block) point.toEdge("backward");
+        else if (!back) {
+          agentPanel.focus();
+          const field = document.activeElement;
+          if (field instanceof HTMLTextAreaElement)
+            field.setSelectionRange(0, 0);
+        }
+      });
+      // In the box, the cursor is at the conversation's end.
+      if (focusedBox()) followBottom(false);
     }
 
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
@@ -3534,11 +3627,15 @@ export function openConversation(
         block = (
           start instanceof Element ? start : start.parentElement
         )?.closest<HTMLElement>(".buffer .entry[data-key]");
-        // A triple-click selects up to the start of the next block, which
-        // adds none of its text, so only text after the block refuses.
+        // A triple-click selects up to the start of the next block's text,
+        // past its head, which a selection leaves out (conversation.css). It
+        // adds none of that text, so only text after the block refuses.
         const after = range.cloneRange();
         if (block) after.setStartAfter(block);
-        if (!block || after.toString()) {
+        const beyond = after.cloneContents();
+        for (const skipped of beyond.querySelectorAll(".head, button"))
+          skipped.remove();
+        if (!block || beyond.textContent) {
           echo("Select text inside one block to quote it");
           return null;
         }
@@ -3868,8 +3965,8 @@ export function openConversation(
     }
 
     /**
-     * C-g in the block editor: opens its text in $EDITOR on the server's
-     * machine, as the prompt box's C-g does. The text stays read-only until the
+     * C-c ' in the block editor: opens its text in $EDITOR on the server's
+     * machine, as the prompt box's C-c ' does. The text stays read-only until the
      * editor exits, and then takes the edited text.
      */
     async function editInEditor(editor: NonNullable<typeof blockEditor>) {
@@ -3939,7 +4036,7 @@ export function openConversation(
 
     /**
      * Runs a key's move or fold. The view then stays with the selection: the
-     * page stops following new entries until M->, End, or a scroll to the
+     * page stops following new entries until M-> or a scroll to the
      * bottom.
      */
     function hold(action: () => void): void {
@@ -3962,7 +4059,7 @@ export function openConversation(
         .map(fieldText),
     ];
 
-    /** The cursor in a block's text, which the editing keys move while no text field has the focus (point.ts). */
+    /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
       container,
@@ -3970,6 +4067,8 @@ export function openConversation(
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
+      selectEdge: (edge) => moveSelection(`${edge}-row`),
+      below: () => followBottom(false),
       area: readingArea,
       hold,
       copy: (text) => void copyLong(text, "text"),
@@ -4621,28 +4720,52 @@ export function openConversation(
         fileMachine(),
         signal,
         "The loaded conversation has no link or file",
-        (name) => void followAgent(view, name),
+        (name, otherWindow) => void followAgent(view, name, otherWindow),
       );
       // After openLinks, whose echo would hide it.
       if (failed) echo(failed);
     }
 
+    /** The link at the cursor in a block's text, unless the cursor only rests where a move by blocks put it. */
+    const linkAtCursor = () =>
+      point.node()?.parentElement?.closest<HTMLAnchorElement>("a[href]");
+
     const RUN: Run<typeof CONVERSATION> = {
       "next-block": () => hold(() => moveSelection("next-row")),
       "previous-block": () => hold(() => moveSelection("previous-row")),
-      "next-prompt": () => hold(() => moveSelection("next-prompt")),
-      "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
-      // With the cursor in a block's text, they go to the start and the end of that text.
-      "first-block": () =>
-        point.shown()
-          ? point.commands["beginning-of-buffer"]?.()
-          : hold(() => moveSelection("first-row")),
-      "text-cursor": point.enter,
+      "backward-block": () => blockMove("backward"),
+      "forward-block": () => blockMove("forward"),
+      // The prompt box holds the prompt after the last one: M-n goes on into
+      // it, and M-p in the box goes to the last prompt.
+      "next-prompt": () => {
+        if (focusedBox()) return;
+        const block = selectedBlock();
+        hold(() => moveSelection("next-prompt"));
+        if (selectedBlock() !== block) return;
+        agentPanel.focus();
+        if (focusedBox()) followBottom(false);
+      },
+      "previous-prompt": () =>
+        hold(() => {
+          const box = focusedBox();
+          box?.blur();
+          if (box) moveSelection("last-row");
+          if (!box || selectedBlock()?.dataset.prompt === undefined)
+            moveSelection("previous-prompt");
+        }),
+      "first-block": () => hold(() => moveSelection("first-row")),
       "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
       "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
       "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
-      "last-block": () =>
-        point.shown() ? point.commands["end-of-buffer"]?.() : toBottom(),
+      // M->, as the end of the buffer: of the blocks, and from there of the
+      // prompt box, which stands below them.
+      "last-block": () => {
+        if (toBottom()) return;
+        agentPanel.focus();
+        const box = document.activeElement;
+        if (box instanceof HTMLTextAreaElement)
+          box.setSelectionRange(box.value.length, box.value.length);
+      },
       "page-down": () => hold(() => scrollScreen(1)),
       "page-up": () => hold(() => scrollScreen(-1)),
       recenter: () => hold(recenter),
@@ -4708,16 +4831,19 @@ export function openConversation(
       // click does. A closed or gone agent and a subagent have no panel, so
       // otherwise RET does nothing there.
       prompt: () => {
-        const at = point.shown()
-          ? document.getSelection()?.focusNode?.parentElement
-          : null;
-        const link = at?.closest<HTMLAnchorElement>("a[href]");
+        const link = linkAtCursor();
         if (link) link.click();
         else agentPanel.focus();
+      },
+      "agent-link-other-window": () => {
+        const name = linkAtCursor()?.dataset.agent;
+        if (name) void followAgent(view, name, true);
+        else echo("No agent link at the cursor");
       },
       back: goBack,
       "mark-unread": markUnread,
       "recently-closed": () => go(root, "/closed"),
+      stats: () => go(root, "/stats"),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
       subagents: () => {
@@ -4769,6 +4895,14 @@ export function openConversation(
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),
         ),
+      "new-conversation": () =>
+        withLiveAgent("clears", (a) =>
+          newConversation(lastingNotice, signal, machine, a),
+        ),
+      "change-folder": () =>
+        withLiveAgent("moves", (a) =>
+          changeFolder(lastingNotice, signal, machine, a),
+        ),
       // A closed agent cannot be renamed or moved: its record waits for a resume.
       "rename-agent": () =>
         withLiveAgent("renames", (a) => renameAgent(lastingNotice, machine, a)),
@@ -4789,7 +4923,7 @@ export function openConversation(
       // else on the prompt box.
       newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
       ...agentPanel.immediateSend,
-      // C-g opens the prompt in the editor, or cancels as elsewhere.
+      // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {
         const editor = focusedEditor();
         if (editor) void editInEditor(editor);
@@ -4856,6 +4990,15 @@ export function openConversation(
         },
         editor: ".block-editor",
         point,
+        // A search goes through the blocks and on into the prompt box.
+        texts: () => {
+          const box = [
+            ...byId("dock").querySelectorAll<HTMLTextAreaElement>(
+              "textarea.overtype-input",
+            ),
+          ].find((field) => field.checkVisibility());
+          return box ? [point.text(), fieldText(box)] : [point.text()];
+        },
         // In Clippy's box, cancel (ESC, C-g) minimizes the box once nothing
         // else is left to cancel, such as selected text or a completion
         // list, and the keys go back to the layout's window.

@@ -35,10 +35,22 @@ const PNG =
 test("bookkeeping, injected context, and the response items that repeat items make nothing", () => {
   for (const rollout of [paginated, legacy, child]) {
     rollout.forEach((line, i) => {
-      if (line.fixture) return;
+      if (line.fixture || line.type === "turn_context") return;
       expect(codexItems(line, rollout[i - 1])).toEqual([]);
     });
   }
+});
+
+test("a turn context names the model and effort of the turn's calls, for the stats", () => {
+  const context = paginated.find((line) => line.type === "turn_context");
+  expect(codexItems(context, undefined)).toEqual([
+    {
+      kind: "model",
+      model: "gpt-5.6",
+      effort: "low",
+      time: "2026-11-01T10:00:05.000Z",
+    },
+  ]);
 });
 
 test("paginated: a prompt, with the pasted image from the line before", () => {
@@ -539,7 +551,12 @@ test("a token count: the last call's tokens in the model's window, and none befo
   });
   const info = {
     total_token_usage: { total_tokens: 90_000 },
-    last_token_usage: { input_tokens: 42_687, total_tokens: 43_493 },
+    last_token_usage: {
+      input_tokens: 42_687,
+      cached_input_tokens: 40_000,
+      output_tokens: 806,
+      total_tokens: 43_493,
+    },
     model_context_window: 258_400,
   };
   expect(codexItems(count(info), undefined)).toEqual([
@@ -548,6 +565,8 @@ test("a token count: the last call's tokens in the model's window, and none befo
       tokens: 43_493,
       window: 258_400,
       model: null,
+      // What the stats count of the call: the input without the cached part.
+      spent: { input: 2_687, cacheRead: 40_000, cacheWrite: 0, output: 806 },
       time: "2026-11-01T10:00:16.000Z",
     },
   ]);

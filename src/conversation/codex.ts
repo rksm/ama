@@ -70,10 +70,20 @@ type Payload = {
   num_turns?: number;
   /** A token_count event's counts. Null before the first model call. */
   info?: {
-    last_token_usage?: { total_tokens?: number };
+    last_token_usage?: {
+      total_tokens?: number;
+      /** With the cached ones. */
+      input_tokens?: number;
+      cached_input_tokens?: number;
+      cache_write_input_tokens?: number;
+      output_tokens?: number;
+    };
     model_context_window?: number | null;
   } | null;
   item?: TurnItem;
+  /** A turn_context line's model and reasoning effort. */
+  model?: string;
+  effort?: string;
   // Response items:
   role?: string;
   /** An agent_message's sender and receiver, agent paths such as "/root/reviewer". */
@@ -163,6 +173,12 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
   }
   if (type === "event_msg") {
     return eventItems(p, previous as Line | undefined, time);
+  }
+  // Codex names a turn's model and effort only here, for the stats.
+  if (type === "turn_context") {
+    return p.model
+      ? [{ kind: "model", model: p.model, effort: p.effort ?? null, time }]
+      : [];
   }
   if (type !== "response_item") return [];
   // A message from another agent, such as a subagent's report. No other line
@@ -257,10 +273,18 @@ function eventItems(
     // The turns before it stay in the file, though Codex dropped them.
     // Codex writes one after each model call.
     case "token_count": {
-      const tokens = p.info?.last_token_usage?.total_tokens ?? 0;
+      const last = p.info?.last_token_usage;
+      const tokens = last?.total_tokens ?? 0;
       const window = p.info?.model_context_window ?? null;
+      const cacheRead = last?.cached_input_tokens ?? 0;
+      const spent = {
+        input: Math.max(0, (last?.input_tokens ?? 0) - cacheRead),
+        cacheRead,
+        cacheWrite: last?.cache_write_input_tokens ?? 0,
+        output: last?.output_tokens ?? 0,
+      };
       return tokens > 0
-        ? [{ kind: "usage", tokens, window, model: null, time }]
+        ? [{ kind: "usage", tokens, window, model: null, spent, time }]
         : [];
     }
     case "thread_rolled_back": {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Entry, type Item, image } from "./entries.ts";
+import { type Entry, type Item, image, isShown } from "./entries.ts";
 import { markerText } from "./marker.ts";
 import { modelSetting } from "./model.ts";
 import { piSessionLines } from "./pi-writer.ts";
@@ -79,7 +79,7 @@ function parsed(lines: string[]): Item[] {
 /** What the reader makes of the lines, as a received conversation again. */
 function readBack(lines: string[]): object[] {
   const entries = parsed(lines).flatMap((item, at): Entry[] =>
-    item.kind === "usage" ? [] : [{ ...item, at, n: 0 }],
+    isShown(item) ? [{ ...item, at, n: 0 }] : [],
   );
   // The times are checked apart, since the writer moves some of them.
   return receivedConversation([{ ...stint, entries }]).items.map((item) => {

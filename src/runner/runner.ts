@@ -1032,7 +1032,7 @@ export async function startRunner(
   }
 
   /**
-   * Why a switch or a rewind cannot run now, or null. Each needs the
+   * Why a switch, a rewind, or a clear cannot run now, or null. Each needs the
    * conversation that it was made for, an idle agent, and an empty queue.
    */
   function refuseChange(r: Request): Refusal | null {
@@ -1302,6 +1302,18 @@ export async function startRunner(
         } finally {
           naming = null;
         }
+        return accept(r);
+      },
+    },
+    clear: {
+      fields: ["conversation"],
+      run: async (r) => {
+        const refusal = refuseChange(r);
+        if (refusal) return refusal;
+        // The new conversation starts empty, so how full the old one was no
+        // longer holds. It has no chain, since naming stays null.
+        record.context = null;
+        await (adapter as Adapter).clear();
         return accept(r);
       },
     },

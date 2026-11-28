@@ -431,6 +431,22 @@ test("bad parameters give one error each and keep their defaults", () => {
   );
 });
 
+test("a kept agent shows though the filters hide it, by its machine's ID or label", () => {
+  const unread = { ...DEFAULT_FILTERS, unreadOnly: true };
+  const shown = (kept: { machine: string; id: string }) =>
+    buildView(state(), unread, NOW, kept).shown.map(
+      (r) => `${r.target.label}:${r.agent.record.id}`,
+    );
+  expect(shown({ machine: "storm", id: "w1:p1" })).toEqual([
+    "storm:w1:p1",
+    "storm:w2:p1",
+  ]);
+  expect(shown({ machine: "d8f90e", id: "w1:p1" })).toEqual([
+    "agent-1:w1:p1",
+    "storm:w2:p1",
+  ]);
+});
+
 test("Herdr's done is unread, and Unread only shows just those agents", () => {
   expect(ids({ unreadOnly: true })).toEqual(["storm:w2:p1"]);
   const json = viewJson(state(), { ...DEFAULT_FILTERS, group: "machine" }, NOW);
