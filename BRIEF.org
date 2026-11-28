@@ -2099,7 +2099,8 @@ The selected item is a window's row of the Ledger.
 | =n=, =C-n=, =↓= | next row |
 | =p=, =C-p=, =↑= | previous row |
 | =M-<=, =M->=, =Home=, =End= | first or last row |
-| =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
+| =C-v=, =M-v=, =PgDn=, =PgUp= | scroll the page one screen down or up, under the sticky mode line, and keep the selection: the Ledger has few rows, and the windows and charts under it none |
+| =S-↓=, =S-↑= | scroll the page a few lines down or up, as on the conversation page |
 | =C-l= | scroll the selected row to the center, then the top, then the bottom, as on the overview |
 | =TAB= | show or hide the accounts behind the selected window |
 | =S-TAB= | hide all accounts, or show all when all are hidden |
