@@ -3213,7 +3213,45 @@ export function openConversation(
       const block = selectedBlock();
       moveSelection("last-row");
       followBottom(false);
-      return point.toEnd() || selectedBlock() !== block;
+      return point.toEdge("forward") || selectedBlock() !== block;
+    }
+
+    /**
+     * C-c C-p and C-c C-n: to the start of the block before or after, as p
+     * and n, but C-c C-p first goes to the start of the block that holds the
+     * cursor. The prompt box stands below the last block, so they work there
+     * too: C-c C-n goes on into the box, and C-c C-p in the box goes to its
+     * text's start, and from there to the last block.
+     */
+    function blockMove(direction: "forward" | "backward"): void {
+      const focus = document.activeElement;
+      const box =
+        focus instanceof HTMLTextAreaElement && byId("dock").contains(focus)
+          ? focus
+          : null;
+      const back = direction === "backward";
+      if (box && !back) return;
+      if (box && (box.selectionStart > 0 || box.selectionEnd > 0)) {
+        box.setSelectionRange(0, 0);
+        return;
+      }
+      hold(() => {
+        if (box) {
+          moveSelection("last-row");
+          point.toEdge("backward");
+          return;
+        }
+        if (back && point.toEdge("backward")) return;
+        const block = selectedBlock();
+        moveSelection(back ? "previous-row" : "next-row");
+        if (selectedBlock() !== block) point.toEdge("backward");
+        else if (!back) {
+          agentPanel.focus();
+          const field = document.activeElement;
+          if (field instanceof HTMLTextAreaElement)
+            field.setSelectionRange(0, 0);
+        }
+      });
     }
 
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
@@ -4677,6 +4715,8 @@ export function openConversation(
     const RUN: Run<typeof CONVERSATION> = {
       "next-block": () => hold(() => moveSelection("next-row")),
       "previous-block": () => hold(() => moveSelection("previous-row")),
+      "backward-block": () => blockMove("backward"),
+      "forward-block": () => blockMove("forward"),
       "next-prompt": () => hold(() => moveSelection("next-prompt")),
       "previous-prompt": () => hold(() => moveSelection("previous-prompt")),
       "first-block": () => hold(() => moveSelection("first-row")),

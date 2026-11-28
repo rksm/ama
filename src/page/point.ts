@@ -62,10 +62,11 @@ export interface Point {
    */
   restore(): void;
   /**
-   * M->: puts the point at the end of the selected block's text, or with an
-   * active mark selects up to there. Returns whether that moved it.
+   * Puts the point at the start or the end of the selected block's text and
+   * brings it into view, or with an active mark selects up to there. Returns
+   * whether that moved it.
    */
-  toEnd(): boolean;
+  toEdge(direction: Direction): boolean;
   /**
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
@@ -1081,11 +1082,12 @@ export function createPoint(options: {
       draw();
     },
     restore,
-    toEnd() {
+    toEdge(direction) {
       const ends = blockEnds();
       const selection = document.getSelection();
       if (!ends || !selection) return false;
-      const [node, offset] = edgeOf(ends.last, "forward");
+      const text = direction === "forward" ? ends.last : ends.first;
+      const [node, offset] = edgeOf(text, direction);
       const there =
         selection.focusNode === node && selection.focusOffset === offset;
       goTo(selection, [node, offset]);

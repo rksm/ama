@@ -627,6 +627,39 @@ test("the chords h , and m h go to a character in the blocks' text, also in the 
   await press("C-x h Backspace");
 });
 
+test("C-c C-p goes to the start of the block and then of the block before, C-c C-n to the start of the next block, and both know the prompt box", async () => {
+  await open();
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  const last = await keyOf("The last answer.");
+  await press("C-f C-f");
+  expect((await point()).at).toBe("al|pha beta gamma delta");
+  await press("C-c C-p");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  expect(await selected()).toEqual([await keyOf("alpha beta")]);
+  await press("C-c C-p");
+  expect((await point()).at).toBe("|First question");
+  expect(await selected()).toEqual([await keyOf("First question")]);
+  await press("M-f C-c C-n");
+  expect((await point()).at).toBe("|alpha beta gamma delta");
+  await press("C-c C-n C-c C-n");
+  expect((await point()).at).toBe("|The last answer.");
+  expect(await selected()).toEqual([last]);
+  // After the last block comes the prompt box.
+  await press("C-c C-n");
+  await until(inBox);
+  await type("ab");
+  await press("C-c C-n");
+  expect(await js<number>("document.activeElement.selectionStart")).toBe(2);
+  await press("C-c C-p");
+  expect(await js<boolean>(inBox)).toBe(true);
+  expect(await js<number>("document.activeElement.selectionStart")).toBe(0);
+  await press("C-c C-p");
+  await until(`!${inBox}`);
+  expect((await point()).at).toBe("|The last answer.");
+  expect(await selected()).toEqual([last]);
+  await press("RET C-x h Backspace");
+});
+
 // It runs last, since its reply changes which blocks the others select.
 test("RET follows the link at the cursor, and goes to the prompt box elsewhere, also on a link where the cursor only rests", async () => {
   appendFileSync(

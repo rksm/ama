@@ -1785,6 +1785,8 @@ The selected item is a block, as the page groups the entries. A block is a promp
 |------+---------|
 | =n= | next block |
 | =p= | previous block |
+| =C-c C-p= | the start of the block at the cursor, and from there the start of the block before. In the prompt box: the start of its text, and from there the start of the last block |
+| =C-c C-n= | the start of the next block, and after the last block the start of the prompt box |
 | =C-n=, =C-p=, =↓=, =↑= | the next or previous line of the cursor in a block's text, also into the next block (see [[*The cursor in a block's text]]). In a block without text, the next or previous block |
 | =C-s=, =C-r= | search the text of all loaded blocks, forward or backward |
 | =M-n= | next prompt |

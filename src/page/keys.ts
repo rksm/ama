@@ -1296,6 +1296,26 @@ const MARK_UNREAD = {
   keys: ["C-M-u"],
 } as const;
 
+/**
+ * The moves by blocks that also work in the prompt box, which stands below
+ * the last block: to the start of the block that holds the cursor and from
+ * there of the block before, and to the start of the next block. The
+ * conversation page binds them in the list and in the panel.
+ */
+const BLOCK_MOVES = [
+  {
+    name: "backward-block",
+    label:
+      "The start of the block at the cursor, or from there of the block before",
+    keys: ["C-c C-p"],
+  },
+  {
+    name: "forward-block",
+    label: "The start of the next block, or after the last one the prompt box",
+    keys: ["C-c C-n"],
+  },
+] as const;
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   {
@@ -1304,6 +1324,7 @@ export const CONVERSATION = [
     commands: [
       { name: "next-block", label: "Next block", keys: ["n"] },
       { name: "previous-block", label: "Previous block", keys: ["p"] },
+      ...BLOCK_MOVES,
       { name: "next-prompt", label: "Next prompt", keys: ["M-n"] },
       { name: "previous-prompt", label: "Previous prompt", keys: ["M-p"] },
       {
@@ -1572,6 +1593,7 @@ export const CONVERSATION = [
         keys: ["C-c B"],
       },
       FORK,
+      ...BLOCK_MOVES,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
