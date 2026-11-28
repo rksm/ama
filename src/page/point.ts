@@ -70,6 +70,7 @@ export interface Point {
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
    * its last line, and a move by more than a character goes on from there.
+   * M-< goes to the start of the first block.
    */
   fromPanel(command: string): void;
 }
@@ -85,8 +86,8 @@ export function createPoint(options: {
   select: (key: string) => void;
   /** Moves the selection by one block, for C-n and C-p in a block without text. */
   moveBlock: (direction: Direction) => void;
-  /** Selects the last block. */
-  selectLast: () => void;
+  /** Selects the first block, or the last one. */
+  selectEdge: (edge: "first" | "last") => void;
   /** The part of the window that shows the blocks, as getBoundingClientRect measures. */
   area: () => { top: number; bottom: number };
   /** Runs a key's move, after which the view stops following its bottom. */
@@ -1093,7 +1094,10 @@ export function createPoint(options: {
     },
     fromPanel: (command) =>
       options.hold(() => {
-        options.selectLast();
+        // The hold then puts the point at the first block's start (follow).
+        if (command === "beginning-of-buffer")
+          return options.selectEdge("first");
+        options.selectEdge("last");
         const ends = blockEnds();
         const selection = document.getSelection();
         if (!ends || !selection) return;

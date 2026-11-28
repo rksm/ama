@@ -4012,7 +4012,7 @@ export function openConversation(
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
-      selectLast: () => moveSelection("last-row"),
+      selectEdge: (edge) => moveSelection(`${edge}-row`),
       area: readingArea,
       hold,
       copy: (text) => void copyLong(text, "text"),

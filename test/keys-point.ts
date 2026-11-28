@@ -338,7 +338,14 @@ test("the arrows move the cursor, M-> and M-< take it to the end of the last blo
   await press("ESC M-> M->");
   await until(`document.activeElement?.matches("#dock textarea")`);
   expect(await js<number>("document.activeElement.selectionStart")).toBe(3);
-  await press("C-x h Backspace ESC");
+  // M-< is the start of the box's text, and from there of the conversation.
+  await press("M-<");
+  expect(await js<number>("document.activeElement.selectionStart")).toBe(0);
+  await press("M-<");
+  await until(`!document.activeElement?.matches("#dock textarea")`);
+  expect(await selected()).toEqual([await keyOf("First question")]);
+  expect(await point()).toMatchObject({ at: "|First question", cursor: true });
+  await press("RET C-x h Backspace ESC");
   await press("M-<");
   expect(await selected()).toEqual([await keyOf("First question")]);
   expect(await point()).toMatchObject({ at: "|First question", cursor: true });
@@ -687,6 +694,15 @@ test("after a scroll that left the cursor behind, its next key starts at the fir
   expect(
     Math.abs((await js<number>(`${SCROLLER}.scrollTop`)) - top),
   ).toBeLessThan(100);
+  // M-v in the prompt box scrolls the conversation a screen up, and the box keeps the keys.
+  await press("RET");
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  const from = await js<number>(`${SCROLLER}.scrollTop`);
+  await press("M-v");
+  expect(await js<number>(`${SCROLLER}.scrollTop`)).toBeLessThan(from - 100);
+  expect(
+    await js<boolean>(`document.activeElement?.matches("#dock textarea")`),
+  ).toBe(true);
 });
 
 // After the checks above, whose replies it adds to.

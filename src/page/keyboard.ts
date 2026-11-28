@@ -652,12 +652,16 @@ function run(page: Registered, command: string, arg: boolean): unknown {
   return result;
 }
 
-/** The backward moves that go on from the start of a page's prompt box into the page's text above it. */
+/**
+ * The backward moves that go on from the start of a page's prompt box into
+ * the page's text above it. M-< goes on to that text's start.
+ */
 const UP = new Set([
   "backward-char",
   "backward-word",
   "backward-sentence",
   "backward-paragraph",
+  "beginning-of-buffer",
 ]);
 
 /**
@@ -2828,14 +2832,20 @@ const markAndCycle = (step: 1 | -1) =>
 
 /**
  * mc/cycle-forward and mc/cycle-backward, round from the last cursor to the
- * first and back. Without other cursors, the key keeps its browser meaning,
- * as C-v's paste.
+ * first and back. Without other cursors, M-v in a page's prompt box scrolls
+ * the page a screen up, as in Emacs and as PgUp does there (the page's
+ * scroll-up), and C-v keeps its browser meaning, the paste.
  */
 const cycleCursors = (step: 1 | -1) =>
   onCursor(({ field }) => {
     const cursors = cursorsOf(field);
-    if (!cursors) return PASS;
-    setCarets(cursors.field, cycle(cursors.carets, step, true));
+    if (cursors)
+      return setCarets(cursors.field, cycle(cursors.carets, step, true));
+    const scroll =
+      step === -1 && contexts()[0] === "panel"
+        ? active()?.commands["scroll-up"]
+        : undefined;
+    return scroll ? scroll(false) : PASS;
   });
 
 const cursorCommands: Record<
