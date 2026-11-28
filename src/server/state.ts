@@ -12,6 +12,7 @@ import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
+import type { QuotaJson } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { labelsOf } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
@@ -278,6 +279,8 @@ export type Change =
   | { type: "config"; config: Config; error: string | null }
   /** The problems of the snippet files that the server skipped (snippets.ts). The stream sends it after the config. */
   | { type: "snippets"; problems: string[] }
+  /** The model accounts' quota after each fetch (quota.ts), and why the last fetch failed. The stream sends it after the snippets. */
+  | { type: "quota"; quota: QuotaJson | null; error: string | null }
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
 interface TargetEntry {
@@ -310,6 +313,11 @@ export class Store {
   private config: Config = DEFAULT_CONFIG;
   private configError: string | null = null;
   private snippets: Snippets = { snippets: [], problems: [] };
+  private quota: Change & { type: "quota" } = {
+    type: "quota",
+    quota: null,
+    error: null,
+  };
   private readonly summaries: Map<string, StoredSummary>;
   private readonly lines: Map<string, StoredLine>;
   private readonly manualStatuses: Map<string, ManualStatus>;
@@ -790,6 +798,15 @@ export class Store {
   setSnippets(snippets: Snippets): void {
     this.snippets = snippets;
     this.emit(this.snippetsChange());
+  }
+
+  quotaChange(): Change {
+    return this.quota;
+  }
+
+  setQuota(quota: QuotaJson | null, error: string | null): void {
+    this.quota = { type: "quota", quota, error };
+    this.emit(this.quota);
   }
 
   getSettings(): Settings {

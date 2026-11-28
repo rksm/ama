@@ -33,8 +33,10 @@ export interface QuotaAccount {
   /** The proxy's status of the account, such as "active" or "error", and its message. */
   status: string;
   message: string;
-  /** When the newest response with quota came, in ms, or null when none did. */
+  /** When the numbers came: from the provider at the fetch, or else from the account's last response, in ms; null without numbers. */
   observedAt: number | null;
+  /** Why the provider gave no numbers at the fetch, so the windows are those of the last response, or null. */
+  error: string | null;
   /** Empty for a provider whose responses carry no quota, such as Antigravity and xai. */
   windows: QuotaWindow[];
   /** Codex's credits, which it spends once a window is used up. */
@@ -68,7 +70,7 @@ export interface QuotaPool {
 }
 
 export interface QuotaJson {
-  /** When the server asked the proxy, in ms. */
+  /** When the server asked the proxy and the providers, in ms. */
   fetchedAt: number;
   accounts: QuotaAccount[];
   pools: QuotaPool[];

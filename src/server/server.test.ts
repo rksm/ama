@@ -211,7 +211,7 @@ test("bad filters get a 400 that names them", async () => {
   expect(post.status).toBe(405);
 });
 
-test("the SSE stream sends the state, then the config and the snippets' problems, then each change", async () => {
+test("the SSE stream sends the state, then the config, the snippets' problems, and the quota, then each change", async () => {
   const { store, get } = setup();
   const res = await get("/api/events");
   if (!res.body) throw new Error("no body");
@@ -227,17 +227,18 @@ test("the SSE stream sends the state, then the config and the snippets' problems
       .slice(0, count)
       .map((m) => JSON.parse(m.slice("data: ".length)));
   };
-  expect((await messages(3)).map((m) => m.type)).toEqual([
+  expect((await messages(4)).map((m) => m.type)).toEqual([
     "state",
     "config",
     "snippets",
+    "quota",
   ]);
   const config = {
     ...DEFAULT_CONFIG,
     maxWidth: { overview: null },
   };
   store.setConfig(config, "config.yaml: unknown key");
-  expect((await messages(4))[3]).toEqual({
+  expect((await messages(5))[4]).toEqual({
     type: "config",
     config,
     error: "config.yaml: unknown key",

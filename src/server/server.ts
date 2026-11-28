@@ -270,6 +270,12 @@ export async function startDashboard(options: DashboardOptions) {
   cleaner.restore(saved.cleanups ?? [], targets);
   const switcher = new Switcher(store, machines);
   const pages = new PageStreams();
+  const quota = new Quota(
+    () => store.getConfig().quota,
+    targets,
+    (json, error) => store.setQuota(json, error),
+  );
+  quota.start(() => pages.list().open.length > 0);
   await machinesKnown(store, READY_MS);
   const server = serve({
     port,
@@ -295,7 +301,7 @@ export async function startDashboard(options: DashboardOptions) {
     save,
     closed,
     stats,
-    quota: new Quota(() => store.getConfig().quota, targets),
+    quota,
     editor: options.editor,
     configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
@@ -333,6 +339,7 @@ export async function startDashboard(options: DashboardOptions) {
     async stop() {
       for (const machine of machines.values()) machine.stop();
       stopAuto();
+      quota.stop();
       refresher.stop();
       stopCopilot();
       cleaner.stop();
@@ -1033,6 +1040,7 @@ function eventStream(
       send({ type: "state", state: store.state() });
       send(store.configChange());
       send(store.snippetsChange());
+      send(store.quotaChange());
       const stop = store.listen(send);
       unlisten = () => {
         stop();

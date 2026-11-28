@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { type QuotaAccount, quotaPools } from "../view/quota.ts";
 import { parseConfig } from "./config.ts";
 import type { Target } from "./machine.ts";
-import { Quota, readAccounts } from "./quota.ts";
+import {
+  type AskProxy,
+  antigravityWindows,
+  claudeWindows,
+  codexLive,
+  Quota,
+  readAccounts,
+} from "./quota.ts";
 
 // The proxy's answer of 2026-11-28 14:43 UTC, with made-up names.
 const answer = await Bun.file(
@@ -129,6 +136,7 @@ describe("quotaPools", () => {
       status: "active",
       message: "",
       observedAt: at,
+      error: null,
       windows: [
         { name: "7d", used, resetAt: null, status: null, observedAt: at },
       ],
@@ -144,6 +152,105 @@ describe("quotaPools", () => {
   });
 });
 
+// What the providers answered on 2026-11-28, cut to the parts that count.
+const claudeUsage = {
+  five_hour: null,
+  seven_day: { utilization: 4.0, resets_at: "2026-12-05T13:59:59.89+00:00" },
+  seven_day_opus: {
+    utilization: 12.0,
+    resets_at: "2026-12-05T13:59:59.89+00:00",
+  },
+  seven_day_sonnet: null,
+  extra_usage: { is_enabled: false, utilization: 0.0 },
+};
+const codexUsage = {
+  plan_type: "pro",
+  rate_limit: {
+    primary_window: {
+      used_percent: 100,
+      limit_window_seconds: 604800,
+      reset_at: 1796134299,
+    },
+    secondary_window: null,
+  },
+  additional_rate_limits: null,
+  credits: { has_credits: true, unlimited: false, balance: "43443.6786635000" },
+};
+const bucket = (
+  window: string,
+  remainingFraction: number,
+  resetTime: string | null,
+) => ({
+  window,
+  remainingFraction,
+  resetTime,
+});
+const claudeAndGpt = {
+  displayName: "Claude and GPT models",
+  buckets: [
+    bucket("weekly", 0.9986024, "2026-12-03T02:34:03Z"),
+    bucket("5h", 1, null),
+  ],
+};
+const gemini = {
+  displayName: "Gemini Models",
+  buckets: [
+    bucket("weekly", 0.75429845, "2026-12-03T10:16:55Z"),
+    bucket("5h", 0.9776493, "2026-11-28T23:52:28Z"),
+  ],
+};
+
+describe("the providers' answers", () => {
+  test("Claude names its windows in percent", () => {
+    expect(claudeWindows(claudeUsage, at).map((w) => [w.name, w.used])).toEqual(
+      [
+        ["7d", 0.04],
+        ["7d_opus", 0.12],
+      ],
+    );
+  });
+
+  test("Codex names its weekly window, its plan, and its credits", () => {
+    expect(codexLive(codexUsage, at)).toEqual({
+      windows: [
+        {
+          name: "7d",
+          used: 1,
+          resetAt: 1796134299_000,
+          status: null,
+          observedAt: at,
+        },
+      ],
+      plan: "pro",
+      credits: { balance: 43443.6786635, unlimited: false },
+    });
+  });
+
+  test("Antigravity names a group's windows by the share that remains", () => {
+    const windows = antigravityWindows({ groups: [gemini, claudeAndGpt] }, at);
+    expect(
+      windows.map((w) => [w.name, Math.round(w.used * 1000) / 1000]),
+    ).toEqual([
+      ["gemini 7d", 0.246],
+      ["gemini 5h", 0.022],
+      ["claude 7d", 0.001],
+      ["claude 5h", 0],
+    ]);
+  });
+});
+
+/** The page's POST that fetches anew. */
+const post = () =>
+  new Request("http://127.0.0.1:1/api/quota", {
+    method: "POST",
+    headers: {
+      host: "127.0.0.1:1",
+      origin: "http://127.0.0.1:1",
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+
 describe("Quota", () => {
   const here: Target = { id: "local", label: "storm", ssh: null };
   const config = (keyFile: string | null) => () => ({
@@ -151,35 +258,103 @@ describe("Quota", () => {
     url: "http://127.0.0.1:8317",
     keyFile,
   });
+  /** A proxy whose Google sandbox alone names the Gemini group, and whose first Claude account fails. */
+  const proxy =
+    (calls: string[]): AskProxy =>
+    async (_, target, request) => {
+      expect(target).toBe(here);
+      if (request.path === "auth-files") return answer;
+      const { url, auth_index } = request.body;
+      calls.push(new URL(url).host);
+      const ok = (body: unknown) => ({
+        status_code: 200,
+        body: JSON.stringify(body),
+      });
+      if (url.includes("anthropic"))
+        return auth_index === "d0ef6fed9a447567"
+          ? { status_code: 500, body: "" }
+          : ok(claudeUsage);
+      if (url.includes("chatgpt")) return ok(codexUsage);
+      if (url.includes("sandbox"))
+        return ok({ groups: [gemini, claudeAndGpt] });
+      return ok({ groups: [claudeAndGpt] });
+    };
 
   test("answers 404 while config.yaml names no key file", async () => {
-    const quota = new Quota(config(null), [here], () =>
-      Promise.reject(new Error("asked")),
+    const quota = new Quota(
+      config(null),
+      [here],
+      () => {},
+      () => Promise.reject(new Error("asked")),
     );
     expect(
       (await quota.respond(new Request("http://x/api/quota"))).status,
     ).toBe(404);
   });
 
-  test("asks the proxy once for requests close together", async () => {
-    let asked = 0;
-    const quota = new Quota(config("/key"), [here], async (_, target) => {
-      asked++;
-      expect(target).toBe(here);
-      return answer;
-    });
-    const [a, b] = await Promise.all([quota.get(), quota.get()]);
-    await quota.get();
-    expect(asked).toBe(1);
-    expect(a).toBe(b);
-    expect(a.accounts).toHaveLength(8);
+  test("takes each provider's numbers now, and keeps the last response's when the provider fails", async () => {
+    const calls: string[] = [];
+    const published: unknown[] = [];
+    const quota = new Quota(
+      config("/key"),
+      [here],
+      (json) => published.push(json),
+      proxy(calls),
+    );
+    const json = await quota.get();
+    const byId = (id: string) => json.accounts.find((a) => a.id === id);
+    expect(byId("claude-2.json")?.windows.map((w) => w.name)).toEqual([
+      "7d",
+      "7d_opus",
+    ]);
+    expect(byId("claude-2.json")?.observedAt).toBe(json.fetchedAt);
+    const failed = byId("claude-1.json");
+    expect(failed?.error).toBe("api.anthropic.com answered 500");
+    expect(failed?.windows.map((w) => w.name)).toEqual(["5h", "7d", "7d_oi"]);
+    expect(byId("codex-5.json")?.credits?.balance).toBe(43443.6786635);
+    // The daily endpoint named no Gemini group, so the sandbox's answer counts.
+    expect(byId("antigravity-0.json")?.windows.map((w) => w.name)).toEqual([
+      "claude 5h",
+      "claude 7d",
+      "gemini 5h",
+      "gemini 7d",
+    ]);
+    expect(calls.filter((host) => host.includes("cloudcode"))).toEqual([
+      "daily-cloudcode-pa.googleapis.com",
+      "daily-cloudcode-pa.sandbox.googleapis.com",
+    ]);
+    expect(byId("xai-7.json")?.windows).toEqual([]);
+    expect(published).toEqual([json]);
   });
 
-  test("answers 502 when the proxy cannot answer", async () => {
-    const quota = new Quota(config("/key"), [here], () =>
-      Promise.reject(new Error("refused")),
+  test("asks once for requests close together, and anew on a POST", async () => {
+    const calls: string[] = [];
+    const quota = new Quota(config("/key"), [here], () => {}, proxy(calls));
+    const [a, b] = await Promise.all([quota.get(), quota.get()]);
+    await quota.get();
+    expect(a).toBe(b);
+    const once = calls.length;
+    expect((await quota.respond(post())).status).toBe(200);
+    expect(calls.length).toBe(2 * once);
+  });
+
+  test("answers 502 when the proxy cannot answer, and keeps the last answer for the pages", async () => {
+    let fail = false;
+    const published: [unknown, string | null][] = [];
+    const quota = new Quota(
+      config("/key"),
+      [here],
+      (json, error) => published.push([json, error]),
+      async (...args) => {
+        if (fail) throw new Error("refused");
+        return proxy([])(...args);
+      },
     );
-    const res = await quota.respond(new Request("http://x/api/quota"));
+    const first = await quota.get();
+    fail = true;
+    await expect(quota.get(true)).rejects.toThrow("refused");
+    expect(published[1]).toEqual([first, "refused"]);
+    const res = await quota.respond(post());
     expect(res.status).toBe(502);
     expect((await res.json()).error).toContain("refused");
   });

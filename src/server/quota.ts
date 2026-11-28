@@ -1,7 +1,9 @@
 // The quota of Robert's model accounts (BRIEF.org, "Quota"). All his
-// harnesses reach their models through CLIProxyAPI, which keeps the
-// rate-limit headers of each account's last response. Its management API
-// lists them: GET /v0/management/auth-files. The proxy takes that route only
+// harnesses reach their models through CLIProxyAPI. Its management API
+// lists the accounts (GET /v0/management/auth-files), with their cooldowns
+// and the rate-limit headers of their last responses, and asks a provider
+// with an account's own token (POST /v0/management/api-call), as the
+// proxy's web UI does for its quota page. The proxy takes these routes only
 // from its own machine, so the server runs curl there, over SSH for another
 // machine, with the key on stdin and never on a command line.
 
@@ -16,22 +18,40 @@ import {
   type QuotaWindow,
   quotaPools,
 } from "../view/quota.ts";
-import { errorResponse } from "./checks.ts";
+import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
 
-/** How long an answer serves before the next request asks the proxy again. */
-const MAX_AGE_MS = 30_000;
+/** How long an answer serves before the server asks the providers again. */
+const MAX_AGE_MS = 5 * 60_000;
+/** How often the server looks whether a page is open and the answer old. */
+const TICK_MS = 60_000;
 
-/** Asks the proxy for its accounts and returns its JSON. */
+/** A request to the proxy's management API: the list of accounts, or a call to a provider. */
+export type ProxyRequest =
+  | { path: "auth-files" }
+  | { path: "api-call"; body: ApiCall };
+
+/** What api-call sends for an account. The proxy puts the account's token in place of $TOKEN$. */
+interface ApiCall {
+  auth_index: string;
+  method: "GET" | "POST";
+  url: string;
+  header: Record<string, string>;
+  data?: string;
+}
+
+/** Sends a request to the proxy and returns its JSON. */
 export type AskProxy = (
   config: Config["quota"],
   target: Target,
+  request: ProxyRequest,
 ) => Promise<unknown>;
 
 async function askProxy(
   config: Config["quota"],
   target: Target,
+  request: ProxyRequest,
 ): Promise<unknown> {
   const file = config.keyFile ?? "";
   const key = (
@@ -40,17 +60,28 @@ async function askProxy(
       "utf8",
     )
   ).trim();
-  // A key of one line cannot end the quoted here-document early.
+  // A key of one line cannot end the quoted here-document early, and
+  // neither can a body of one line of JSON.
   if (!key || key.includes("\n"))
     throw new Error(`${file} holds no key of one line`);
-  const script = [
-    `curl -sS --fail-with-body --max-time 20 -H @- ${shellQuote(`${config.url}/v0/management/auth-files`)} <<'AMA_KEY'`,
-    `Authorization: Bearer ${key}`,
-    "AMA_KEY",
-    "",
-  ].join("\n");
+  const url = shellQuote(`${config.url}/v0/management/${request.path}`);
+  const curl = "curl -sS --fail-with-body --max-time 30 -H @/dev/fd/3";
+  const script =
+    request.path === "auth-files"
+      ? [
+          `${curl} ${url} 3<<'AMA_KEY'`,
+          `Authorization: Bearer ${key}`,
+          "AMA_KEY",
+        ]
+      : [
+          `${curl} -H 'Content-Type: application/json' --data-binary @- ${url} 3<<'AMA_KEY' <<'AMA_BODY'`,
+          `Authorization: Bearer ${key}`,
+          "AMA_KEY",
+          JSON.stringify(request.body),
+          "AMA_BODY",
+        ];
   const text = await runScript(
-    script,
+    `${script.join("\n")}\n`,
     target.ssh,
     undefined,
     "asking CLIProxyAPI",
@@ -62,22 +93,58 @@ async function askProxy(
 export class Quota {
   private last: QuotaJson | null = null;
   private running: Promise<QuotaJson> | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly config: () => Config["quota"],
     /** The server's machines, which change in place with config.yaml. */
     private readonly targets: Target[],
+    /** Gets each new answer, or the error of a failed fetch, for the pages. */
+    private readonly publish: (
+      quota: QuotaJson | null,
+      error: string | null,
+    ) => void,
     /** Tests pass a stand-in, so no check reaches the proxy. */
     private readonly ask: AskProxy = askProxy,
   ) {}
 
-  /** The accounts and pools, from the proxy at most MAX_AGE_MS ago. Throws when the proxy cannot answer. */
-  get(): Promise<QuotaJson> {
-    if (this.last && Date.now() - this.last.fetchedAt < MAX_AGE_MS)
+  get on(): boolean {
+    return this.config().keyFile !== null;
+  }
+
+  /**
+   * Fetches anew every MAX_AGE_MS while a page is open, so the pages show
+   * recent numbers without asking the providers for nobody.
+   */
+  start(pagesOpen: () => boolean): void {
+    this.timer = setInterval(() => {
+      if (this.on && pagesOpen()) this.get().catch(() => {});
+    }, TICK_MS);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** The accounts and pools, at most MAX_AGE_MS old, or new with `force`. Throws when the proxy cannot answer. */
+  get(force = false): Promise<QuotaJson> {
+    if (!force && this.last && Date.now() - this.last.fetchedAt < MAX_AGE_MS)
       return Promise.resolve(this.last);
-    this.running ??= this.fetch().finally(() => {
-      this.running = null;
-    });
+    this.running ??= this.fetch()
+      .then(
+        (quota) => {
+          this.last = quota;
+          this.publish(quota, null);
+          return quota;
+        },
+        (err) => {
+          this.publish(this.last, errorMessage(err));
+          throw err;
+        },
+      )
+      .finally(() => {
+        this.running = null;
+      });
     return this.running;
   }
 
@@ -88,20 +155,64 @@ export class Quota {
     );
     if (!target) throw new Error(`no machine ${config.machine} to ask`);
     const fetchedAt = Date.now();
-    const accounts = readAccounts(await this.ask(config, target), fetchedAt);
-    this.last = { fetchedAt, accounts, pools: quotaPools(accounts, fetchedAt) };
-    return this.last;
+    const answer = await this.ask(config, target, { path: "auth-files" });
+    const accounts = readAccounts(answer, fetchedAt);
+    const files = (answer as { files: Record<string, unknown>[] }).files;
+    await Promise.all(
+      accounts.map(async (account, i) => {
+        const file = files[i] as Record<string, unknown>;
+        const ask = (call: Omit<ApiCall, "auth_index">) =>
+          this.askProvider(config, target, {
+            ...call,
+            auth_index: text(file.auth_index),
+          });
+        try {
+          const live = await askLive(account.provider, file, ask, fetchedAt);
+          if (live) Object.assign(account, live, { observedAt: fetchedAt });
+          account.windows.sort((a, b) => a.name.localeCompare(b.name));
+        } catch (err) {
+          account.error = errorMessage(err);
+        }
+      }),
+    );
+    return { fetchedAt, accounts, pools: quotaPools(accounts, fetchedAt) };
   }
 
+  /** Calls a provider with an account's token, and returns the JSON of its answer. */
+  private async askProvider(
+    config: Config["quota"],
+    target: Target,
+    body: ApiCall,
+  ): Promise<unknown> {
+    const answer = (await this.ask(config, target, {
+      path: "api-call",
+      body,
+    })) as {
+      status_code?: unknown;
+      body?: unknown;
+    };
+    const status = Number(answer?.status_code);
+    if (!(status >= 200 && status < 300))
+      throw new Error(
+        `${new URL(body.url).host} answered ${status || "nothing"}`,
+      );
+    return JSON.parse(text(answer.body));
+  }
+
+  /** GET answers the last answer, or a new one when it is older than MAX_AGE_MS; POST fetches anew. */
   async respond(req: Request): Promise<Response> {
-    if (req.method !== "GET") return errorResponse(405, "Method not allowed");
-    if (this.config().keyFile === null)
+    if (req.method === "POST") {
+      const refused = checkAction(req);
+      if (refused) return refused;
+    } else if (req.method !== "GET")
+      return errorResponse(405, "Method not allowed");
+    if (!this.on)
       return errorResponse(
         404,
         "Quota is off: config.yaml's quota names no key-file",
       );
     try {
-      return Response.json(await this.get());
+      return Response.json(await this.get(req.method === "POST"));
     } catch (err) {
       return errorResponse(
         502,
@@ -111,6 +222,180 @@ export class Quota {
   }
 }
 
+/** The live part of an account: its windows, and its plan and credits where the provider names them. */
+type Live = Pick<QuotaAccount, "windows" | "plan" | "credits">;
+
+/**
+ * Asks the account's provider for its quota now, with the requests of the
+ * proxy's web UI. Null for a provider without such a request, such as xai.
+ */
+async function askLive(
+  provider: string,
+  file: Record<string, unknown>,
+  ask: (call: Omit<ApiCall, "auth_index">) => Promise<unknown>,
+  now: number,
+): Promise<Live | null> {
+  const token = { Authorization: "Bearer $TOKEN$" };
+  if (provider === "claude") {
+    const usage = await ask({
+      method: "GET",
+      url: "https://api.anthropic.com/api/oauth/usage",
+      header: { ...token, "anthropic-beta": "oauth-2025-04-20" },
+    });
+    return { windows: claudeWindows(usage, now), plan: null, credits: null };
+  }
+  if (provider === "codex") {
+    const idToken = isObject(file.id_token) ? file.id_token : {};
+    const accountId = text(idToken.chatgpt_account_id);
+    const usage = await ask({
+      method: "GET",
+      url: "https://chatgpt.com/backend-api/wham/usage",
+      header: {
+        ...token,
+        "User-Agent": "codex-tui/0.149.1",
+        ...(accountId ? { "Chatgpt-Account-Id": accountId } : {}),
+      },
+    });
+    return codexLive(usage, now);
+  }
+  if (provider === "antigravity") {
+    // The three endpoints answer apart: on 2026-11-28 the daily one once
+    // left out the Gemini group, and the production one called every
+    // bucket unused. The web UI asks them in this order too.
+    let first: QuotaWindow[] | null = null;
+    let failure: unknown = null;
+    for (const host of [
+      "daily-cloudcode-pa.googleapis.com",
+      "daily-cloudcode-pa.sandbox.googleapis.com",
+      "cloudcode-pa.googleapis.com",
+    ]) {
+      try {
+        const summary = await ask({
+          method: "POST",
+          url: `https://${host}/v1internal:retrieveUserQuotaSummary`,
+          header: {
+            ...token,
+            "Content-Type": "application/json",
+            "User-Agent":
+              "antigravity/cli/1.5.18 (aidev_client; os_type=linux; arch=amd64)",
+          },
+          data: JSON.stringify({ project: text(file.project_id) }),
+        });
+        const windows = antigravityWindows(summary, now);
+        if (windows.some((w) => w.name.startsWith("gemini")))
+          return { windows, plan: null, credits: null };
+        if (windows.length) first ??= windows;
+      } catch (err) {
+        failure ??= err;
+      }
+    }
+    if (first) return { windows: first, plan: null, credits: null };
+    throw failure ?? new Error("Google named no quota");
+  }
+  return null;
+}
+
+/** Claude's usage: five_hour, seven_day, and a model's seven_day_opus and the like, in percent. */
+export function claudeWindows(usage: unknown, now: number): QuotaWindow[] {
+  if (!isObject(usage)) throw new Error("Anthropic's answer is no object");
+  return Object.entries(usage).flatMap(([key, value]) => {
+    const match = /^(five_hour|seven_day)(?:_(.+))?$/.exec(key);
+    if (!match || !isObject(value) || typeof value.utilization !== "number")
+      return [];
+    const span = match[1] === "five_hour" ? "5h" : "7d";
+    return [
+      window(
+        match[2] ? `${span}_${match[2]}` : span,
+        value.utilization / 100,
+        time(value.resets_at),
+        now,
+      ),
+    ];
+  });
+}
+
+/** Codex's usage: a primary and a secondary window, a limit of its own for some models, its plan, and its credits. */
+export function codexLive(usage: unknown, now: number): Live {
+  if (!isObject(usage)) throw new Error("OpenAI's answer is no object");
+  const windowsOfLimit = (limit: unknown, name: string): QuotaWindow[] =>
+    (isObject(limit) ? [limit.primary_window, limit.secondary_window] : [])
+      .filter(isObject)
+      .filter((w) => Number(w.limit_window_seconds) > 0)
+      .map((w) => {
+        const minutes = Number(w.limit_window_seconds) / 60;
+        return window(
+          name ? `${name} ${span(minutes)}` : span(minutes),
+          Number(w.used_percent) / 100,
+          seconds(w.reset_at),
+          now,
+        );
+      });
+  const additional = Array.isArray(usage.additional_rate_limits)
+    ? usage.additional_rate_limits.filter(isObject)
+    : [];
+  const credits = isObject(usage.credits) ? usage.credits : null;
+  const balance = Number(credits?.balance);
+  return {
+    windows: [
+      ...windowsOfLimit(usage.rate_limit, ""),
+      ...additional.flatMap((a) =>
+        windowsOfLimit(a.rate_limit, text(a.limit_name) || "limit"),
+      ),
+    ],
+    plan: text(usage.plan_type) || null,
+    credits: credits && {
+      balance: Number.isFinite(balance) ? balance : null,
+      unlimited: credits.unlimited === true,
+    },
+  };
+}
+
+/**
+ * Antigravity's quota summary: groups of models, such as "Gemini Models"
+ * and "Claude and GPT models", each with a 5h and a weekly bucket, as the
+ * share that remains. A window's name is its group's first word, in lower
+ * case, and its span, such as "gemini 5h".
+ */
+export function antigravityWindows(
+  summary: unknown,
+  now: number,
+): QuotaWindow[] {
+  const groups =
+    isObject(summary) && Array.isArray(summary.groups) ? summary.groups : [];
+  return groups.filter(isObject).flatMap((group) => {
+    const name =
+      text(group.displayName).split(" ")[0]?.toLowerCase() || "group";
+    const buckets = Array.isArray(group.buckets) ? group.buckets : [];
+    return buckets
+      .filter((b) => isObject(b) && typeof b.remainingFraction === "number")
+      .map((b: Record<string, unknown>) =>
+        window(
+          `${name} ${b.window === "weekly" ? "7d" : text(b.window)}`,
+          1 - (b.remainingFraction as number),
+          time(b.resetTime),
+          now,
+        ),
+      );
+  });
+}
+
+/** A window asked for at `now`. A window whose reset passed counts as unused. */
+function window(
+  name: string,
+  used: number,
+  resetAt: number | null,
+  now: number,
+): QuotaWindow {
+  const passed = resetAt !== null && resetAt <= now;
+  return {
+    name,
+    used: passed ? 0 : used,
+    resetAt,
+    status: null,
+    observedAt: now,
+  };
+}
+
 /** One response's rate-limit headers, as the proxy keeps them for an account and for each of its models. */
 interface Observation {
   observed_at?: unknown;
@@ -118,10 +403,11 @@ interface Observation {
 }
 
 /**
- * The accounts of the proxy's answer. Each window comes from the newest
- * response that named it, and a window whose reset passed counts as unused.
- * The proxy is trusted less than the server, so a field of the wrong type
- * counts as missing.
+ * The accounts of the proxy's list, with the windows of their last
+ * responses' headers, which the live calls replace. Each window comes from
+ * the newest response that named it, and a window whose reset passed counts
+ * as unused. The proxy is trusted less than the server, so a field of the
+ * wrong type counts as missing.
  */
 export function readAccounts(data: unknown, now: number): QuotaAccount[] {
   const files = (data as { files?: unknown } | null)?.files;
@@ -172,6 +458,7 @@ export function readAccounts(data: unknown, now: number): QuotaAccount[] {
       status: text(file.status),
       message: text(file.status_message),
       observedAt: observations[0]?.at ?? null,
+      error: null,
       windows: [...windows.values()].sort((a, b) =>
         a.name.localeCompare(b.name),
       ),
@@ -235,16 +522,10 @@ function windowsOf(
       const minutes = Number(signals[`${head}-Window-Minutes`]);
       if (!(minutes > 0)) continue;
       const after = Number(signals[`${head}-Reset-After-Seconds`]);
-      const span =
-        minutes % 1440 === 0
-          ? `${minutes / 1440}d`
-          : minutes % 60 === 0
-            ? `${minutes / 60}h`
-            : `${minutes}m`;
       const limitName =
         limit && (text(signals[`X-Codex-${limit}-Limit-Name`]) || limit);
       windows.push({
-        name: limitName ? `${limitName} ${span}` : span,
+        name: limitName ? `${limitName} ${span(minutes)}` : span(minutes),
         used: used / 100,
         resetAt:
           seconds(signals[`${head}-Reset-At`]) ??
@@ -257,6 +538,13 @@ function windowsOf(
   return windows;
 }
 
+/** A window's span from its minutes, such as "5h" for 300 and "7d" for 10080. */
+const span = (minutes: number) =>
+  minutes % 1440 === 0
+    ? `${minutes / 1440}d`
+    : minutes % 60 === 0
+      ? `${minutes / 60}h`
+      : `${minutes}m`;
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -266,10 +554,11 @@ function time(v: unknown): number | null {
   const at = typeof v === "string" ? Date.parse(v) : Number.NaN;
   return Number.isFinite(at) ? at : null;
 }
-/** A time in Unix seconds, in ms, or null. */
+/** A time in Unix seconds, as a number or a text, in ms, or null. */
 function seconds(v: unknown): number | null {
-  const s = Number(v);
-  return typeof v === "string" && v !== "" && Number.isFinite(s) && s > 0
-    ? s * 1000
-    : null;
+  const s =
+    typeof v === "number" || (typeof v === "string" && v !== "")
+      ? Number(v)
+      : 0;
+  return Number.isFinite(s) && s > 0 ? s * 1000 : null;
 }
