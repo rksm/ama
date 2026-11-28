@@ -1562,6 +1562,12 @@ export const CONVERSATION = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      { ...FETCH_QUOTA, keys: [] },
+      {
+        name: "quota-window",
+        label: "Pick the quota window that the mode line shows",
+        keys: [],
+      },
       {
         name: "open-link",
         label:

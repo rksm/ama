@@ -240,6 +240,16 @@ export function savedFiltersPerTab(): boolean {
   return savedView().filtersPerTab !== false;
 }
 
+/**
+ * The quota window that a conversation's mode line shows, by its short name,
+ * such as "5h", as Robert picked it in this browser, or null for the week
+ * (BRIEF.org, "Quota").
+ */
+export function savedQuotaWindow(): string | null {
+  const picked = savedView().quotaWindow;
+  return typeof picked === "string" ? picked : null;
+}
+
 /** Puts these fields into the saved view, and keeps its other fields. */
 export function saveView(fields: Record<string, unknown>): void {
   try {
@@ -263,6 +273,7 @@ function savedView(): {
   windmovePrompts?: unknown;
   avy?: unknown;
   filtersPerTab?: unknown;
+  quotaWindow?: unknown;
 } {
   try {
     return JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "{}") ?? {};

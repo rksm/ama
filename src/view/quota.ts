@@ -299,3 +299,20 @@ export function shownWindow(
     quota.windows.find((w) => windowShort(w.name, quota.provider) === picked);
   return own || quota.week || quota.windows[0] || null;
 }
+
+/** A reset's or a cooldown's time: 16:28 today, Fri 16:00 within six days, and Fri 11 Dec after. */
+export function quotaTime(ms: number, now: number): string {
+  const d = new Date(ms);
+  const hm = d.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (d.toDateString() === new Date(now).toDateString()) return hm;
+  const day = d.toLocaleDateString("en-GB", { weekday: "short" });
+  if (Math.abs(ms - now) < 6 * DAY) return `${day} ${hm}`;
+  return d.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+}

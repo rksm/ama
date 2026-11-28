@@ -685,6 +685,8 @@ keys:
     scroll-up: [PgUp]
     save-edit: [C-c C-c]
     cancel-edit: [ESC, C-c k, C-c C-k]
+    fetch-quota: []
+    quota-window: []
   # The Recently closed page at /closed.
   closed:
     copy-resume: [w r]

@@ -23,6 +23,7 @@ import {
   type QuotaAccount,
   type QuotaJson,
   type QuotaPool,
+  quotaTime,
   WARN_USED,
   windowLabel,
   windowShort,
@@ -110,23 +111,6 @@ interface SavedView {
 
 const pct = (used: number) => `${Math.round(used * 100)}%`;
 
-/** A time: 16:28 today, Fri 16:00 within a week, and Fri 11 Dec after it. */
-function at(ms: number, now: number): string {
-  const d = new Date(ms);
-  const hm = d.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  if (d.toDateString() === new Date(now).toDateString()) return hm;
-  const day = d.toLocaleDateString("en-GB", { weekday: "short" });
-  if (Math.abs(ms - now) < 6 * DAY) return `${day} ${hm}`;
-  return d.toLocaleDateString("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  });
-}
-
 /** A span of time, such as "2 h 25 min" or "3 d". */
 function duration(ms: number): string {
   const minutes = Math.max(1, Math.round(ms / MINUTE));
@@ -187,6 +171,28 @@ function spark(accounts: QuotaAccount[]): string {
   return `<svg class="spark" width="${count * (w + 1)}" height="${h}" aria-hidden="true">${bars.join("")}</svg>`;
 }
 
+/**
+ * Asks the server for the quota: GET answers its last answer, which it
+ * fetches anew when it is old, and POST has it ask the providers now.
+ * Throws with the server's error, such as that the quota is off.
+ */
+export async function requestQuota(
+  post: boolean,
+  signal: AbortSignal,
+): Promise<QuotaJson> {
+  const res = await fetch("/api/quota", {
+    signal,
+    ...(post && {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+  });
+  const reply = await res.json().catch(() => undefined);
+  if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  return reply as QuotaJson;
+}
+
 /** Opens the quota buffer (frame.ts, Open). */
 export function openQuota(
   _address: URL,
@@ -218,17 +224,7 @@ export function openQuota(
   /** Asks the server for the quota: GET answers the last answer, POST asks the providers now. */
   async function load(post: boolean): Promise<string> {
     try {
-      const res = await fetch("/api/quota", {
-        signal,
-        ...(post && {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        }),
-      });
-      const reply = await res.json().catch(() => undefined);
-      if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-      json = reply as QuotaJson;
+      json = await requestQuota(post, signal);
       notice = "";
     } catch (err) {
       if (signal.aborted) return "";
@@ -356,7 +352,7 @@ export function openQuota(
         .join("");
       const first = named.find(({ own }) => own.resetAt === w.resetAt);
       const reset = w.resetAt
-        ? `${at(w.resetAt, now)}${first ? ` <span class="dim">${esc(first.a.label)}</span>` : ""}`
+        ? `${quotaTime(w.resetAt, now)}${first ? ` <span class="dim">${esc(first.a.label)}</span>` : ""}`
         : `<span class="dim">—</span>`;
       // The age of the newest numbers, and of the oldest when they differ.
       const times = named.map(({ own }) => own.observedAt);
@@ -385,7 +381,7 @@ export function openQuota(
         const state = a.disabled
           ? `<span class="dim">disabled, not counted</span>`
           : resting
-            ? `<span class="out">cooldown to ${at(a.coolingUntil ?? 0, now)}</span>`
+            ? `<span class="out">cooldown to ${quotaTime(a.coolingUntil ?? 0, now)}</span>`
             : "usable";
         html += `<span class="who">${esc(a.label)}</span><span>${state}</span>`;
         if (!own) {
@@ -395,7 +391,7 @@ export function openQuota(
         if (!a.disabled) parts.push(pct(Math.min(own.used, 1)));
         const over = own.used >= 1 ? "out" : "";
         const when = own.resetAt
-          ? `${at(own.resetAt, now)} <span class="dim">in ${duration(own.resetAt - now)}</span>`
+          ? `${quotaTime(own.resetAt, now)} <span class="dim">in ${duration(own.resetAt - now)}</span>`
           : `<span class="dim">—</span>`;
         const seen = a.error
           ? `<span class="tight" title="${esc(a.error)}">${shortAge(own.observedAt, now)} old, no answer</span>`
@@ -438,12 +434,12 @@ export function openQuota(
         if (until > now)
           facts.push([
             "Cooldown",
-            `<span class="out" title="${esc(a.message)}">${esc(a.label)} until ${at(until, now)}</span>, in ${duration(until - now)}. It counts with its use.`,
+            `<span class="out" title="${esc(a.message)}">${esc(a.label)} until ${quotaTime(until, now)}</span>, in ${duration(until - now)}. It counts with its use.`,
           ]);
         if (a.error)
           facts.push([
             "No answer",
-            `<span class="tight">The provider did not answer for ${esc(a.label)}: ${esc(a.error)}.</span> ${a.observedAt ? `Its numbers are those of ${at(a.observedAt, now)}, ${shortAge(a.observedAt, now)} old.` : "It has no numbers."}`,
+            `<span class="tight">The provider did not answer for ${esc(a.label)}: ${esc(a.error)}.</span> ${a.observedAt ? `Its numbers are those of ${quotaTime(a.observedAt, now)}, ${shortAge(a.observedAt, now)} old.` : "It has no numbers."}`,
           ]);
       }
       const credits = accounts.filter((a) => a.credits);
@@ -500,7 +496,7 @@ export function openQuota(
       find("span-note").textContent =
         span === "7d"
           ? `${day(s.from)} to ${day(s.to - 1)}`
-          : `${at(s.from, now)} to ${at(s.to, now)}`;
+          : `${quotaTime(s.from, now)} to ${quotaTime(s.to, now)}`;
       const nowLine =
         now >= s.from && now < s.to
           ? `<span class="now" style="left:${x(now)}%"></span>`
@@ -568,7 +564,7 @@ export function openQuota(
                   ? ` · ${shortAge(w.observedAt, now)} old`
                   : "";
               if (current)
-                bars += `<span class="bar current ${w.used >= WARN_USED ? "tight" : ""}" style="${current};--used:${Math.min(100, w.used * 100)}%"><span class="use"></span><span class="label">${pct(w.used)} · ↺ ${at(w.resetAt, now)}${old}</span></span>`;
+                bars += `<span class="bar current ${w.used >= WARN_USED ? "tight" : ""}" style="${current};--used:${Math.min(100, w.used * 100)}%"><span class="use"></span><span class="label">${pct(w.used)} · ↺ ${quotaTime(w.resetAt, now)}${old}</span></span>`;
               // A 5-hour window starts with the next request, not at the reset.
               const next =
                 span === "7d" ? place(w.resetAt, w.resetAt + length) : null;
@@ -587,7 +583,7 @@ export function openQuota(
             const until = a.coolingUntil ?? 0;
             const cool = until > now ? place(now, until) : null;
             if (cool)
-              bars += `<span class="cool" style="${cool}" title="cooldown until ${at(until, now)}"></span>`;
+              bars += `<span class="cool" style="${cool}" title="cooldown until ${quotaTime(until, now)}"></span>`;
             const title = group
               ? `<span class="group">${esc(group.charAt(0).toUpperCase() + group.slice(1))} models</span>`
               : "";
