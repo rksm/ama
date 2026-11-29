@@ -4290,10 +4290,10 @@ export function openConversation(
      * page stops following new entries until M-> or a scroll to the
      * bottom.
      */
-    function hold(action: () => void): void {
+    function hold(action: () => void, follow = true): void {
       const top = view.scrollTop;
       action();
-      point.follow();
+      if (follow) point.follow();
       pinned = false;
       keyScrolled = view.scrollTop !== top;
     }

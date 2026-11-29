@@ -931,3 +931,63 @@ test("C-n goes down line by line through a paragraph whose lines start with code
   await press("C-n");
   await until(`document.activeElement?.matches("#dock textarea")`);
 });
+
+// Uses the long 80-paragraph reply added earlier, so it runs after it.
+test("C-l during isearch recenters the current match line through center, top, and bottom without ending the search", async () => {
+  await load(page);
+  await until(`!!${blockWith("para 79")}`);
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC M-<");
+  const place = () =>
+    js<string>(`(() => {
+      const box = getSelection().getRangeAt(0).getBoundingClientRect();
+      const view = ${SCROLLER};
+      const top = Math.max(
+        view.getBoundingClientRect().top,
+        document.querySelector("header").getBoundingClientRect().bottom,
+      );
+      const bottom =
+        view.getBoundingClientRect().top +
+        view.clientHeight -
+        document.getElementById("dock").offsetHeight;
+      const near = (a, b) => Math.abs(a - b) <= 2;
+      if (near((box.top + box.bottom) / 2, (top + bottom) / 2)) return "center";
+      if (near(box.top, top + 40)) return "top";
+      if (near(box.bottom, bottom - 40)) return "bottom";
+      return \`at \${box.top}..\${box.bottom} in \${top}..\${bottom}\`;
+    })()`);
+  await press("C-s");
+  await type("para 40");
+  expect(await point()).toMatchObject({ at: "para 40|", region: "para 40" });
+  expect(await text("#echo")).toBe("I-search: para 40");
+  // C-l cycles center -> top -> bottom -> center on the match line while keeping isearch active.
+  for (const want of ["center", "top", "bottom", "center"]) {
+    await press("C-l");
+    expect(await place()).toBe(want);
+    expect(await text("#echo")).toBe("I-search: para 40");
+    expect(await point()).toMatchObject({ at: "para 40|", region: "para 40" });
+  }
+  // Stepping to another match still works (isearch never stopped) and resets C-l to center.
+  await press("C-l");
+  expect(await place()).toBe("top");
+  await press("Backspace Backspace");
+  await type("50");
+  expect(await point()).toMatchObject({ at: "para 50|", region: "para 50" });
+  expect(await text("#echo")).toBe("I-search: para 50");
+  await press("C-l");
+  expect(await place()).toBe("center");
+  // Ending at bottom keeps the match where C-l placed it without jumping.
+  await press("C-l C-l");
+  expect(await place()).toBe("bottom");
+  const beforeRet = await js<number>(`${SCROLLER}.scrollTop`);
+  await press("RET");
+  expect(await text("#echo")).toBe("");
+  expect(await point()).toMatchObject({
+    at: "para 50|",
+    region: "",
+    cursor: true,
+  });
+  expect(
+    Math.abs((await js<number>(`${SCROLLER}.scrollTop`)) - beforeRet),
+  ).toBeLessThanOrEqual(2);
+});
