@@ -1291,6 +1291,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   // kill that M-y left.
   await press("C-x h");
   await press("C-d");
+  await js(`navigator.clipboard.writeText("")`);
   await js(`localStorage.removeItem("kill-ring")`);
   for (const kill of ["a", "b", "c"]) {
     await type(kill);
@@ -1368,7 +1369,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await js(`navigator.clipboard.writeText("quota")`);
   await js(`window.dispatchEvent(new FocusEvent("focus"))`);
   await until(
-    `JSON.parse(localStorage.getItem("kill-ring")).kills[0] === "quota"`,
+    `JSON.parse(localStorage.getItem("kill-ring")).kills[0].text === "quota"`,
   );
   await press("M-Backspace");
   await untilClipboard("word");
@@ -1386,7 +1387,7 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
     `(t => { t.select(); document.execCommand("copy"); t.setSelectionRange(6, 6); })(document.querySelector("${PROMPT}"))`,
   );
   await until(
-    `JSON.parse(localStorage.getItem("kill-ring")).kills[0] === "copied"`,
+    `JSON.parse(localStorage.getItem("kill-ring")).kills[0].text === "copied"`,
   );
   // s-D puts a copy of the line below it, with the cursor at the same
   // column, and a copy of the selected text before that text, with the
