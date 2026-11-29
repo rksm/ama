@@ -187,20 +187,31 @@ test("the server reads the turns of both harnesses from their transcripts", () =
   expect(turns.some((t) => t.harness === "claude" && t.output > 0)).toBe(true);
 });
 
-test("the ledger counts the turns, and the first stat's chart shows", async () => {
+test("the ledger counts the turns, alive agents, and the first stat's chart shows", async () => {
+  expect(await text('#rows .fact[data-fact="aliveNow"] .value')).toBe("0");
+  expect(await text('#rows .fact[data-fact="peakConcurrent"] .value')).toBe(
+    "2",
+  );
   expect(await text('#rows .stat[data-key="prompts"] .value')).toBe(
     String(mine.length),
   );
   expect(await text('#rows .stat[data-key="agents"] .value')).toBe("2");
+  expect(await text("#lede")).toContain("0 agents alive now");
   expect(await text("#lede")).toContain(
     `${mine.length} prompts to 2 agents, all time`,
   );
-  expect(await details()).toEqual(["prompts"]);
+  expect(await details()).toEqual(["alive"]);
   expect(
     await js<number>(
       `document.querySelectorAll("#rows .detail svg.chart").length`,
     ),
   ).toBe(1);
+  // Alive's chart draws both Alive and Actively working lines.
+  expect(
+    await js<number>(
+      `document.querySelectorAll('#rows .detail[data-detail="alive"] svg.chart path.line').length`,
+    ),
+  ).toBe(2);
   // The week holds every prompt once.
   expect(
     await js<number>(
@@ -211,15 +222,15 @@ test("the ledger counts the turns, and the first stat's chart shows", async () =
 
 test("n and p move over the stats, TAB folds one, and S-TAB all", async () => {
   await press("n");
-  expect(await selected()).toEqual(["prompts"]);
+  expect(await selected()).toEqual(["alive"]);
   await press("TAB");
   expect(await details()).toEqual([]);
   await press("n");
-  expect(await selected()).toEqual(["agents"]);
+  expect(await selected()).toEqual(["working"]);
   await press("RET");
-  expect(await details()).toEqual(["agents"]);
+  expect(await details()).toEqual(["working"]);
   await press("p");
-  expect(await selected()).toEqual(["prompts"]);
+  expect(await selected()).toEqual(["alive"]);
   await press("S-TAB");
   expect(await details()).toEqual(await stats());
   await press("S-TAB");
@@ -281,7 +292,7 @@ test("the agents of the span show by the share that the slider sets, up to all",
     ),
   ).toBe(mine.length);
   // The stat's chart stayed as it was: only the agents rendered again.
-  expect(await details()).toEqual(["prompts"]);
+  expect(await details()).toEqual(["alive"]);
 });
 
 test("RET on an agent's row opens the agent's page, and Back shows the stats page as it was", async () => {
@@ -299,7 +310,7 @@ test("RET on an agent's row opens the agent's page, and Back shows the stats pag
     details: await details(),
     scroll: await js<number>(`${SCROLLER}.scrollTop`),
   };
-  expect(before.address).toBe("/stats?days=0&agents=100&open=prompts%2Cagents");
+  expect(before.address).toBe("/stats?days=0&agents=100&open=alive%2Cworking");
   expect(before.scroll).toBeGreaterThan(0);
   await press("RET");
   await until(`location.pathname.startsWith("/closed/")`);
@@ -327,7 +338,7 @@ test("← and → close and open the selected stat's chart", async () => {
   expect(await details()).toEqual([]);
   await press("<right>");
   await press("<right>");
-  expect(await details()).toEqual(["prompts"]);
+  expect(await details()).toEqual(["alive"]);
 });
 
 test("Ctrl-click on a bar keeps only its value, and again shows all", async () => {

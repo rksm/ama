@@ -105,8 +105,19 @@ export class ClosedList {
     this.prune();
     const same = (e: ClosedEntry) =>
       e.target === entry.target && e.record.id === entry.record.id;
-    if (this.entries.some((e) => same(e) && e.closedAt === entry.closedAt))
+    const existing = this.entries.find(
+      (e) => same(e) && e.closedAt === entry.closedAt,
+    );
+    if (existing) {
+      if (
+        existing.record.createdAt === undefined &&
+        entry.record.createdAt !== undefined
+      ) {
+        existing.record.createdAt = entry.record.createdAt;
+        this.save();
+      }
       return;
+    }
     this.entries = this.entries.filter((e) => !same(e));
     this.entries.push({ id: crypto.randomUUID(), ...entry });
     this.save();

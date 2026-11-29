@@ -274,6 +274,9 @@
     stroke-linejoin: round;
     stroke-linecap: round;
   }
+  .chart .area {
+    opacity: 0.16;
+  }
   .chart .dot {
     stroke: var(--code);
     stroke-width: 2;

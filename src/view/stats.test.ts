@@ -1,15 +1,22 @@
 import { expect, test } from "bun:test";
 import {
   agentsOf,
+  aliveByDimension,
+  aliveIntervals,
+  aliveNow,
   buckets,
+  concurrencyOver,
   DEFAULT_FILTER,
   fmt,
+  intervalStats,
   MEASURES,
+  mergeIntervals,
   parseStatsQuery,
   projectOf,
   readTurns,
   type StatsJson,
   select,
+  selectAgents,
   series,
   solo,
   spanOf,
@@ -18,6 +25,9 @@ import {
   toggled,
   unitFor,
   week,
+  workingByDimension,
+  workingIntervals,
+  workingSeries,
 } from "./stats.ts";
 
 // Local times, so the buckets hold in any time zone.
@@ -62,6 +72,12 @@ function json(): StatsJson {
         project: "ama",
         kind: "meta",
         page: "/agents/storm/a",
+        harness: "claude",
+        model: "opus",
+        effort: "high",
+        createdAt: at(23, 9),
+        closedAt: null,
+        status: "working",
       },
       {
         id: "storm:b",
@@ -70,6 +86,12 @@ function json(): StatsJson {
         project: "infra",
         kind: "agent",
         page: "/closed/1",
+        harness: "codex",
+        model: "astra",
+        effort: "high",
+        createdAt: at(24, 14),
+        closedAt: at(24, 16),
+        status: null,
       },
     ],
     harnesses: ["claude", "codex"],
@@ -172,6 +194,12 @@ test("a sub-agent's turns count for the tokens and the tools, not as Robert's pr
     project: "ama",
     kind: "worker",
     page: "",
+    harness: "claude",
+    model: "opus",
+    effort: "high",
+    createdAt: at(24, 12),
+    closedAt: at(24, 13),
+    status: null,
   });
   const row = data.turns[0];
   if (!row) throw new Error("no row");
@@ -293,4 +321,124 @@ test("the formats", () => {
     "$54.3k",
   ]);
   expect([fmt.pct(0.021), fmt.pct(0.94)]).toEqual(["2.1%", "94%"]);
+  expect([
+    fmt.avg(null),
+    fmt.avg(0),
+    fmt.avg(0.02),
+    fmt.avg(0.42),
+    fmt.avg(6.44),
+    fmt.avg(3.01),
+    fmt.avg(83.4),
+  ]).toEqual(["–", "0", "<0.1", "0.4", "6.4", "3", "83"]);
+});
+
+test("alive now, concurrency averages, peaks, and dimension splits", () => {
+  const data = json();
+  data.agents.push({
+    id: "storm:w",
+    machine: "storm",
+    name: "w",
+    project: "ama",
+    kind: "worker",
+    page: "/agents/storm/w",
+    harness: "claude",
+    model: "opus",
+    effort: "high",
+    createdAt: at(24, 10),
+    closedAt: null,
+    status: "idle",
+  });
+  const now = at(24, 18);
+  expect(aliveNow(selectAgents(data.agents, DEFAULT_FILTER))).toEqual({
+    alive: 2,
+    working: 1,
+    blocked: 0,
+    idle: 1,
+  });
+  expect(
+    aliveNow(selectAgents(data.agents, { ...DEFAULT_FILTER, subs: false })),
+  ).toEqual({
+    alive: 1,
+    working: 1,
+    blocked: 0,
+    idle: 0,
+  });
+
+  // Half-open intervals touching at 200 do not peak at 2.
+  expect(
+    intervalStats(
+      [
+        [100, 200],
+        [200, 300],
+      ],
+      100,
+      300,
+    ),
+  ).toEqual({ avg: 1, peak: 1, count: 2 });
+  expect(
+    mergeIntervals([
+      [10, 30],
+      [20, 40],
+      [50, 60],
+    ]),
+  ).toEqual([
+    [10, 40],
+    [50, 60],
+  ]);
+
+  // Partial current day clamps to `now` so alive count does not dip.
+  const span: [number, number] = [at(24, 10), now];
+  const aliveIvs = aliveIntervals(
+    selectAgents(data.agents, { ...DEFAULT_FILTER, subs: false }),
+    now,
+  );
+  // Agent a is alive all 8h; agent b is alive 2h (14:30 to 16:30) -> avg = 1.25, peak = 2.
+  const stats = intervalStats(aliveIvs, span[0], span[1]);
+  expect(stats.avg).toBeCloseTo(1.25);
+  expect(stats.peak).toBe(2);
+  expect(stats.count).toBe(2);
+
+  const over = concurrencyOver(aliveIvs, span, "day", now);
+  expect(over.avg[0]).toBeCloseTo(1.25);
+  expect(over.peak[0]).toBe(2);
+
+  const byHarness = aliveByDimension(
+    data.agents,
+    { ...DEFAULT_FILTER, subs: false },
+    span,
+    now,
+    "harness",
+  );
+  expect(byHarness[0]?.key).toBe("claude");
+  expect(byHarness[0]?.value).toBeCloseTo(1);
+  expect(byHarness[1]?.key).toBe("codex");
+  expect(byHarness[1]?.value).toBeCloseTo(0.25);
+
+  // Actively working merges turns per agent and excludes sub===2.
+  const turns = readTurns(data);
+  const workSpan: [number, number] = [at(24, 11), at(24, 16)];
+  const workIvs = workingIntervals(turns, DEFAULT_FILTER, workSpan, now);
+  // Agent a worked 100s at 11:30, agent b worked 20s at 15:30 -> 120s over 5h (18000s).
+  const workStats = intervalStats(workIvs, workSpan[0], workSpan[1]);
+  expect(workStats.avg).toBeCloseTo(120 / 18_000);
+  expect(workStats.peak).toBe(1);
+
+  const workByHarness = workingByDimension(
+    turns,
+    DEFAULT_FILTER,
+    workSpan,
+    now,
+    "harness",
+  );
+  expect(workByHarness.map((g) => g.key)).toEqual(["claude", "codex"]);
+  const ws = workingSeries(
+    turns,
+    DEFAULT_FILTER,
+    workSpan,
+    "hour",
+    now,
+    "harness",
+  );
+  expect(ws.groups.map((g) => g.key)).toEqual(["claude", "codex"]);
+  expect(Math.max(...ws.peaks)).toBe(1);
 });

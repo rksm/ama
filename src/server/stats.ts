@@ -58,7 +58,7 @@ interface Scan {
 interface Job {
   target: Target;
   record: RecordView;
-  conversation: ConversationRef;
+  conversation: ConversationRef | null;
   labels: string[];
   /** The path of the agent's page, or empty when it has none. */
   page: string;
@@ -145,25 +145,22 @@ export class Stats {
       // With "Show sub-agents" on, the open sub-agents are among the agents.
       const listed = new Set<string>();
       for (const agent of view.agents) {
-        const { conversation } = agent.record;
         listed.add(agent.record.id);
-        if (!conversation) continue;
         jobs.push({
           target,
           record: agent.record,
-          conversation,
+          conversation: agent.record.conversation ?? null,
           labels: this.store.agentLabels(target.id, agent),
           page: conversationAddress(target.label, agent.record.id),
           sub: agent.record.runner.parent !== null,
         });
       }
       for (const entry of this.closed.ofMachine(target.id)) {
-        const { conversation } = entry.record;
-        if (!conversation) continue;
+        if (listed.has(entry.record.id)) continue;
         jobs.push({
           target,
           record: entry.record,
-          conversation,
+          conversation: entry.record.conversation ?? null,
           labels: entry.labels,
           page: `/closed/${entry.id}`,
           closedAt: entry.closedAt,
@@ -171,13 +168,12 @@ export class Stats {
         });
       }
       for (const record of this.store.subAgents(target.id)) {
-        const { conversation } = record;
-        if (!conversation || listed.has(record.id)) continue;
+        if (listed.has(record.id)) continue;
         const closed = record.runner.closed;
         jobs.push({
           target,
           record,
-          conversation,
+          conversation: record.conversation ?? null,
           labels: [],
           page: closed ? "" : conversationAddress(target.label, record.id),
           ...(closed && { closedAt: closed.at }),
@@ -192,7 +188,7 @@ export class Stats {
   async refresh(): Promise<void> {
     if (this.running) return;
     this.running = true;
-    const jobs = this.jobs();
+    const jobs = this.jobs().filter((j) => j.conversation !== null);
     this.done = 0;
     this.total = jobs.length;
     this.errors = [];
@@ -222,6 +218,7 @@ export class Stats {
    */
   private async scan(job: Job): Promise<void> {
     const { target, conversation } = job;
+    if (!conversation) return;
     const newest = this.scans.get(keyOf(target, conversation));
     // A closed agent is read once. A scan without a list of subagents is
     // from before the stats counted them, and gets one.
@@ -316,15 +313,29 @@ export class Stats {
     for (const job of jobs) {
       const { target, record, conversation } = job;
       const agent = agents.length;
-      let counted = 0;
-      const stints = [
-        ...(conversation.earlier ?? []).map((s) => s.conversation),
-        conversation,
-      ];
+      let earliestTurn: number | null = null;
+      let latestTurnAt = -1;
+      let lastModel: string | null = null;
+      let lastEffort: string | null = null;
+      const stints = conversation
+        ? [
+            ...(conversation.earlier ?? []).map((s) => s.conversation),
+            conversation,
+          ]
+        : [];
       const count = (turn: Turn, harness: string, sub: 0 | 1 | 2) => {
         const same = `${target.id}|${turn.at}|${turn.chars}`;
         if (seen.has(same)) return;
         seen.add(same);
+        if (sub !== 2) {
+          if (earliestTurn === null || turn.at < earliestTurn)
+            earliestTurn = turn.at;
+          if (turn.at >= latestTurnAt) {
+            latestTurnAt = turn.at;
+            if (turn.model) lastModel = turn.model;
+            if (turn.effort) lastEffort = turn.effort;
+          }
+        }
         const model = turn.model ?? "unknown";
         const price = this.prices.of(model, own);
         if (price) priced[model] = price;
@@ -342,7 +353,6 @@ export class Stats {
             sub,
           ),
         );
-        counted++;
       };
       for (const stint of stints) {
         const key = keyOf(target, stint);
@@ -354,7 +364,12 @@ export class Stats {
             count(turn, stint.agent, 2);
         }
       }
-      if (counted === 0) continue;
+      const knownStart = [record.createdAt, earliestTurn].filter(
+        (t): t is number => typeof t === "number" && t > 0,
+      );
+      const createdAt = knownStart.length
+        ? Math.min(...knownStart)
+        : (record.runner.run?.startedAt ?? null);
       agents.push({
         id: `${target.label}:${record.id}`,
         machine: target.label,
@@ -370,6 +385,12 @@ export class Stats {
               ? "scratch"
               : "agent",
         page: job.page,
+        harness: record.harness ?? conversation?.agent ?? "unknown",
+        model: lastModel ?? record.runner.model ?? "unknown",
+        effort: lastEffort ?? record.runner.effort ?? "default",
+        createdAt,
+        closedAt: job.closedAt ?? null,
+        status: job.closedAt !== undefined ? null : (record.status ?? "idle"),
       });
     }
     return {

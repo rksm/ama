@@ -6,7 +6,7 @@
 
 import type { Turn } from "../conversation/stats.ts";
 
-/** An agent whose turns the stats count: an open one, or one of the closed list. */
+/** An agent whose turns or lifespan the stats count: an open one, or one of the closed list. */
 export interface StatsAgentJson {
   /** `<machine>:<agent ID>`, as the view names an agent. */
   id: string;
@@ -18,6 +18,18 @@ export interface StatsAgentJson {
   kind: "agent" | "meta" | "scratch" | "worker";
   /** The path of its page: the conversation of an open agent, or the closed agent's. Empty for a sub-agent that closed, which has none. */
   page: string;
+  /** The agent's current or final harness. */
+  harness: string;
+  /** The agent's current or final model, or "unknown". */
+  model: string;
+  /** The agent's current or final effort, or "default". */
+  effort: string;
+  /** When the agent started, in ms since the epoch, or null when unknown. */
+  createdAt: number | null;
+  /** When the agent closed, in ms since the epoch, or null while open. */
+  closedAt: number | null;
+  /** Live status while open, or null when closed. */
+  status: "working" | "blocked" | "idle" | null;
 }
 
 /**
@@ -246,6 +258,18 @@ export const fmt = {
     if (a >= 1e6) return `${(n / 1e6).toFixed(a >= 1e7 ? 1 : 2)}M`;
     if (a >= 1e4) return `${(n / 1e3).toFixed(a >= 1e5 ? 0 : 1)}k`;
     return Math.round(n).toLocaleString("en-US");
+  },
+  /** A concurrent count, such as agents alive or working: 1 decimal below 10 unless whole. */
+  avg(n: number | null): string {
+    if (n === null) return "–";
+    const a = Math.abs(n);
+    if (a === 0) return "0";
+    if (a < 0.05) return "<0.1";
+    if (a < 10) {
+      const rounded = Math.round(n * 10) / 10;
+      return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+    }
+    return fmt.num(n);
   },
   /** A span of seconds: "45 s", "3 min 05 s", "2 h 10 min", "1.5 d". */
   span(seconds: number | null): string {
@@ -750,4 +774,303 @@ export function agentsOf(
       worked: sum(g.turns, (t) => t.took),
     }))
     .sort((a, b) => b.worked - a.worked);
+}
+
+// ---- alive and actively working agents over time ----
+
+const AGENT_DIMENSION: Record<Dimension, (a: StatsAgentJson) => string> = {
+  harness: (a) => a.harness,
+  model: (a) => a.model,
+  effort: (a) => a.effort,
+  project: (a) => a.project,
+  kind: (a) => a.kind,
+  machine: (a) => a.machine,
+};
+
+/** The agents that pass the filter, without the filter of the dimension `except`. */
+export function selectAgents(
+  agents: readonly StatsAgentJson[],
+  filter: StatsFilter,
+  except?: Dimension,
+): StatsAgentJson[] {
+  const only = DIMENSION_IDS.flatMap((id) => {
+    const values = id === except ? undefined : filter.only[id];
+    return values?.length ? [{ of: AGENT_DIMENSION[id], values }] : [];
+  });
+  return agents.filter(
+    (a) =>
+      (filter.subs || a.kind !== "worker") &&
+      only.every(({ of, values }) => values.includes(of(a))),
+  );
+}
+
+export interface AliveNowCounts {
+  alive: number;
+  working: number;
+  blocked: number;
+  idle: number;
+}
+
+/** How many of the given agents are open right now, by live status. */
+export function aliveNow(agents: readonly StatsAgentJson[]): AliveNowCounts {
+  let alive = 0;
+  let working = 0;
+  let blocked = 0;
+  let idle = 0;
+  for (const a of agents) {
+    if (a.closedAt !== null) continue;
+    alive++;
+    if (a.status === "working") working++;
+    else if (a.status === "blocked") blocked++;
+    else idle++;
+  }
+  return { alive, working, blocked, idle };
+}
+
+export type Interval = [from: number, to: number];
+
+export interface ConcurrencyStats {
+  /** Time-weighted average simultaneous count over the window, or null when empty. */
+  avg: number | null;
+  /** Maximum simultaneous count at any instant inside the window. */
+  peak: number;
+  /** How many intervals overlapped the window. */
+  count: number;
+}
+
+/** Merges overlapping or touching intervals, oldest first. */
+export function mergeIntervals(intervals: readonly Interval[]): Interval[] {
+  const sorted = intervals
+    .filter(([s, e]) => e > s)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out: Interval[] = [];
+  for (const [s, e] of sorted) {
+    const last = out.at(-1);
+    if (!last || s > last[1]) out.push([s, e]);
+    else if (e > last[1]) last[1] = e;
+  }
+  return out;
+}
+
+/** Time-weighted average, peak simultaneous count, and overlap count over `[from, to)`. */
+export function intervalStats(
+  intervals: readonly Interval[],
+  from: number,
+  to: number,
+): ConcurrencyStats {
+  const dt = to - from;
+  if (!(dt > 0)) return { avg: null, peak: 0, count: 0 };
+  let totalMs = 0;
+  let initial = 0;
+  let count = 0;
+  const events: [at: number, delta: number][] = [];
+  for (const [s, e] of intervals) {
+    if (e <= from || s >= to) continue;
+    count++;
+    const cs = Math.max(s, from);
+    const ce = Math.min(e, to);
+    totalMs += ce - cs;
+    if (cs === from) initial++;
+    else events.push([cs, 1]);
+    if (ce < to) events.push([ce, -1]);
+  }
+  // Ends (-1) sort before starts (+1) at the same timestamp for half-open intervals.
+  events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let cur = initial;
+  let peak = initial;
+  for (const [, delta] of events) {
+    cur += delta;
+    if (cur > peak) peak = cur;
+  }
+  return { avg: totalMs / dt, peak, count };
+}
+
+/** Each agent's alive lifespan `[createdAt, closedAt ?? now]`. */
+export function aliveIntervals(
+  agents: readonly StatsAgentJson[],
+  now: number,
+): Interval[] {
+  const out: Interval[] = [];
+  for (const a of agents) {
+    if (a.createdAt === null) continue;
+    const end = a.closedAt ?? now;
+    if (end > a.createdAt) out.push([a.createdAt, end]);
+  }
+  return out;
+}
+
+/**
+ * Turns that represent an ama agent actively working during `span` and passing
+ * the filter (without `except`). Excludes harness-internal subagents (`sub === 2`),
+ * whose work runs inside their parent agent's turn.
+ */
+function selectWorkingTurns(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  now: number,
+  except?: Dimension,
+): StatTurn[] {
+  const only = DIMENSION_IDS.flatMap((id) => {
+    const values = id === except ? undefined : filter.only[id];
+    return values?.length ? [{ of: DIMENSIONS[id].of, values }] : [];
+  });
+  return turns.filter((t) => {
+    if (t.sub === 2) return false;
+    if (!filter.subs && t.sub !== 0) return false;
+    const end = Math.min(t.at + t.took * 1000, t.agent.closedAt ?? now, now);
+    return (
+      end > t.at &&
+      t.at < span[1] &&
+      end > span[0] &&
+      only.every(({ of, values }) => values.includes(of(t)))
+    );
+  });
+}
+
+/** Merges turn intervals per agent so one agent never counts twice at any instant. */
+function mergedTurnIntervals(
+  turns: readonly StatTurn[],
+  now: number,
+): Interval[] {
+  const byAgent = new Map<StatsAgentJson, Interval[]>();
+  for (const t of turns) {
+    const end = Math.min(t.at + t.took * 1000, t.agent.closedAt ?? now, now);
+    if (end <= t.at) continue;
+    const list = byAgent.get(t.agent);
+    if (list) list.push([t.at, end]);
+    else byAgent.set(t.agent, [[t.at, end]]);
+  }
+  const out: Interval[] = [];
+  for (const list of byAgent.values()) out.push(...mergeIntervals(list));
+  return out;
+}
+
+/** Merged per-agent actively working intervals overlapping `span` that pass the filter. */
+export function workingIntervals(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  now: number,
+  except?: Dimension,
+): Interval[] {
+  return mergedTurnIntervals(
+    selectWorkingTurns(turns, filter, span, now, except),
+    now,
+  );
+}
+
+/** Average and peak concurrency in each bucket, clamped to `[span[0], min(span[1], now)]`. */
+export function concurrencyOver(
+  intervals: readonly Interval[],
+  span: Span,
+  unit: Unit,
+  now: number,
+): { buckets: Bucket[]; avg: (number | null)[]; peak: number[] } {
+  const all = buckets(span, unit);
+  const end = Math.min(span[1], now);
+  const avg: (number | null)[] = [];
+  const peak: number[] = [];
+  for (const b of all) {
+    const stats = intervalStats(
+      intervals,
+      Math.max(b.from, span[0]),
+      Math.min(b.to, end),
+    );
+    avg.push(stats.avg);
+    peak.push(stats.peak);
+  }
+  return { buckets: all, avg, peak };
+}
+
+/** Average concurrent alive agents per value of `dimension`, largest first. */
+export function aliveByDimension(
+  agents: readonly StatsAgentJson[],
+  filter: StatsFilter,
+  span: Span,
+  now: number,
+  dimension: Dimension,
+): { key: string; value: number }[] {
+  const end = Math.min(span[1], now);
+  const groups = new Map<string, StatsAgentJson[]>();
+  for (const a of selectAgents(agents, filter, dimension)) {
+    const key = AGENT_DIMENSION[dimension](a);
+    const list = groups.get(key);
+    if (list) list.push(a);
+    else groups.set(key, [a]);
+  }
+  const picked = new Set(filter.only[dimension] ?? []);
+  return [...groups]
+    .map(([key, list]) => ({
+      key,
+      value: intervalStats(aliveIntervals(list, now), span[0], end).avg ?? 0,
+    }))
+    .filter((g) => g.value > 0 || picked.has(g.key))
+    .sort((a, b) => b.value - a.value);
+}
+
+/** Average concurrent actively working agents per value of `dimension`, largest first. */
+export function workingByDimension(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  now: number,
+  dimension: Dimension,
+): { key: string; value: number }[] {
+  const end = Math.min(span[1], now);
+  const groups = groupBy(
+    selectWorkingTurns(turns, filter, span, now, dimension),
+    DIMENSIONS[dimension].of,
+  );
+  const picked = new Set(filter.only[dimension] ?? []);
+  return groups
+    .map((g) => ({
+      key: g.key,
+      value:
+        intervalStats(mergedTurnIntervals(g.turns, now), span[0], end).avg ?? 0,
+    }))
+    .filter((g) => g.value > 0 || picked.has(g.key))
+    .sort((a, b) => b.value - a.value);
+}
+
+/** Average concurrent actively working agents over the span's buckets, split by a dimension. */
+export function workingSeries(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  unit: Unit,
+  now: number,
+  dimension: Dimension,
+  top = 5,
+): Series & { peaks: number[] } {
+  const matching = selectWorkingTurns(turns, filter, span, now);
+  const total = concurrencyOver(
+    mergedTurnIntervals(matching, now),
+    span,
+    unit,
+    now,
+  );
+  const end = Math.min(span[1], now);
+  const grouped = groupBy(matching, DIMENSIONS[dimension].of)
+    .map((g) => {
+      const intervals = mergedTurnIntervals(g.turns, now);
+      return {
+        key: g.key,
+        intervals,
+        avg: intervalStats(intervals, span[0], end).avg ?? 0,
+      };
+    })
+    .filter((g) => g.avg > 0)
+    .sort((a, b) => b.avg - a.avg);
+  const rest = grouped.slice(top).flatMap((g) => g.intervals);
+  const seriesGroups = [
+    ...grouped.slice(0, top).map((g) => ({
+      key: g.key,
+      values: concurrencyOver(g.intervals, span, unit, now).avg,
+    })),
+    ...(rest.length
+      ? [{ key: OTHER, values: concurrencyOver(rest, span, unit, now).avg }]
+      : []),
+  ];
+  return { buckets: total.buckets, groups: seriesGroups, peaks: total.peak };
 }
