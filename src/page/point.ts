@@ -867,17 +867,24 @@ export function createPoint(options: {
     /** Each block's texts, as places in `nodes`. */
     const blocks: { block: Element; from: number; to: number }[] = [];
     let value = "";
+    const probe = document.createRange();
     for (const block of allBlocks()) {
       const from = nodes.length;
       const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (!rendered(node)) continue;
-        nodes.push({ node: node as Text, start: value.length });
         // Code keeps its line breaks, which part its lines (lineAt).
         const { data } = node as Text;
-        value += node.parentElement?.closest("pre")
-          ? data
-          : data.replace(/\s/g, " ");
+        const pre = !!node.parentElement?.closest("pre");
+        if (!pre && !data.trim()) {
+          probe.selectNodeContents(node);
+          if (!probe.getClientRects().length) {
+            value += " ";
+            continue;
+          }
+        }
+        nodes.push({ node: node as Text, start: value.length });
+        value += pre ? data : data.replace(/\s/g, " ");
       }
       blocks.push({ block, from, to: nodes.length });
       value += " ";
