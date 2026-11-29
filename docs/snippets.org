@@ -67,10 +67,7 @@ To pick from all snippets, run ~insert-snippet~ from =M-x=. Neither it nor ~new-
 
 #+BEGIN_EXAMPLE
 keys:
-  overview:
-    insert-snippet: [s-L y a]
-    new-snippet: [s-L y n]
-  conversation:
+  general:
     insert-snippet: [s-L y a]
     new-snippet: [s-L y n]
 #+END_EXAMPLE

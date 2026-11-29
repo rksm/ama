@@ -3,7 +3,7 @@
 
 This file is the spec of all-my-agents (~ama~). It says what the app is, what it does, and why. It starts with the goal, the terms, and the decisions. The features, the facts behind the design, and the design of the runners and of the live changes follow. The last sections describe each part of the app as it runs today. Read this file before you change behavior, and treat its decisions as settled.
 
-The record of how the app got here is in =docs/=. =docs/runtime/steps.org= holds the steps that made the app run agents itself. =docs/live/steps.org= holds the steps that let it change while it runs. Each lists at its top what is still open. Until 2026-11-23 the spec was three files: this one, =RUNTIME.org=, and =LIVE.org=. The harness switch is a change that still runs: =HARNESS-SWITCH.org= holds its research, its decisions, and its steps, and =docs/harness-switch/= its experiments.
+=docs/backlog.org= holds the open items carried over from completed change plans (the runners, the live changes, and the harness switch), and completed records and experiment captures live in git history. =CLIPPY.org= holds the plan for Clippy while that change is still in progress.
 
 The app began on 2026-11-02 as ~herdr-dashboard~, a page of the agents that ran in Herdr. Since 2026-11-19 it runs agents itself, one runner per agent, and since 2026-11-22 no agent runs in Herdr. Herdr's name stays in a few places of the code. A model run drops the ~HERDR_*~ variables of the server's environment. The pages keep their browser storage under keys that start with =herdr-dashboard=. A link may still name the sort ~herdr~.
 
@@ -65,16 +65,16 @@ What "without a restart" means for each component is a decision below. In short:
 
 * Decisions
 
-Robert made the decisions on the runners on 2026-11-18, in a question round. Before it, a Codex worker (~gpt-6-astra~) and a Claude worker (~opus~) had reviewed the first idea. After it, both reviewed the plan's draft. On 2026-11-19 Robert made this a project of its own, and made the decisions on the live changes in three question rounds, with the research of =docs/live/= at hand. A row with a date replaced an earlier row of its topic, or came later. The replaced rows, and the rows that only the plans needed, are in =docs/runtime/steps.org= and =docs/live/steps.org=.
+Robert made the decisions on the runners on 2026-11-18, in a question round. Before it, a Codex worker (~gpt-6-astra~) and a Claude worker (~opus~) had reviewed the first idea. After it, both reviewed the plan's draft. On 2026-11-19 Robert made this a project of its own, and made the decisions on the live changes in three question rounds. A row with a date replaced an earlier row of its topic, or came later.
 
-Robert made the decisions on the harness switch on 2026-11-25, after the research of =HARNESS-SWITCH.org=, which holds them as D1 to D20 with their reasons. The rows that start with "Harness switch" are those. D1 is his own words, "Let's don't use the proxy route." He took D2 to D12 as proposed, "go with your recommendations", and said "OK!" to the picks of D20. The orchestrator of the change picked D17, D18, and D19 under D14, by which the work stops for Robert only when a step breaks the design, when a decision would have to change, and for the page's mockups. D13 to D16 say how the work runs, and stay in =HARNESS-SWITCH.org=.
+Robert made the decisions on the harness switch on 2026-11-25 (recorded as D1 to D20, with D13 to D16 covering the execution process). The rows that start with "Harness switch" are those. D1 is his own words, "Let's don't use the proxy route." He took D2 to D12 as proposed, "go with your recommendations", and said "OK!" to the picks of D20. The orchestrator of the change picked D17, D18, and D19 under D14, by which the work stops for Robert only when a step breaks the design, when a decision would have to change, and for the page's mockups.
 
 | Topic | Decision |
 |-------+----------|
 | Transition | 2026-11-19: this project runs next to ~herdr-dashboard~, with its own service, port, config, and state. Robert moved his agents on 2026-11-22, and the old dashboard went on 2026-11-23. Herdr stays as his terminal. |
 | Work location | 2026-11-19: a repo of its own, =~/projects/ai/all-my-agents=, begun from the branch ~runtime~ with its whole history. |
 | herdr-dashboard meanwhile | 2026-11-19, later that day: the cherry-picks end before the work on the live changes starts. After that, a feature of ~herdr-dashboard~ gets ported by hand. |
-| Spec | 2026-11-23: this file is the one spec. The steps and the records of the two plans are in =docs/runtime/steps.org= and =docs/live/steps.org=. |
+| Spec | 2026-11-23: this file is the one spec. Open items carried over from completed plans live in =docs/backlog.org=. |
 | Name | ~all-my-agents~, CLI ~ama~. New things use the name from the start. |
 | Process model | One runner per agent, as its own systemd unit. No daemon per machine, and no parking of idle agents. |
 | Claude | The Agent SDK package inside the runner. |
@@ -83,7 +83,7 @@ Robert made the decisions on the harness switch on 2026-11-25, after the researc
 | Live state | One watch command per machine over SSH. Each action is one SSH command. |
 | Agent ID | A stable runner ID. The conversation is a field. |
 | Conversation page | Reads the transcript files, as today. |
-| Machines | Listed in =config.yaml=. Linux first, the Macs later (=docs/runtime/steps.org=, S8.1). |
+| Machines | Listed in =config.yaml=. Linux first, the Macs later. |
 | Shared state | The machine holds the agent's facts and its read mark. Summaries, labels, silences, and statuses set by hand stay in each dashboard. |
 | Sessions | A session name assigns agents to dashboards. Several dashboards may follow one session. |
 | Unread | A view in any dashboard marks the turn read for all of them. |
@@ -103,7 +103,7 @@ Robert made the decisions on the harness switch on 2026-11-25, after the researc
 | Streamed reply | 2026-11-20: the runner streams the reply that its harness writes now to the conversation page, under the harness's ID of its message, and the transcript's entry of that message takes its place. The record and the transcript stay as they are. See [[*The streamed reply]]. |
 | Server command | 2026-11-21: ~ama serve~ starts the dashboard server, and a bare ~ama~ starts nothing. A server fails on a port that another process holds. The service's unit runs ~ama serve~, and flags without a command still start the server, as the units from before ~ama serve~ do. |
 | Delegation | 2026-11-20: one skill ~spawn~ for every harness, which the app ships and each agent gets by itself, in place of a delegation skill per harness. It takes a model and an effort, and falls back to the caller's own. |
-| Herdr leftovers | 2026-11-22: the data model keeps only what a record says. The closed agents from before the move become closed records once, and =src/import-herdr/= goes, since no machine needs another import. The HTTP API, the pages' JSON, and the CLI take new names in place of "pane" and "tab" (=docs/runtime/steps.org=, Phase 9). |
+| Herdr leftovers | 2026-11-22: the data model keeps only what a record says. The closed agents from before the move become closed records once, and =src/import-herdr/= goes, since no machine needs another import. The HTTP API, the pages' JSON, and the CLI take new names in place of "pane" and "tab". |
 | Runner | A code change keeps everything alive, also in the middle of a turn: the harness process, the running turn, the pending requests, and the queue. |
 | Runner mechanism | A holder process and a logic process. Not a reload inside one process. |
 | Server | A fast automatic restart is fine. The server need not swap code in its process. |
@@ -121,7 +121,7 @@ Robert made the decisions on the harness switch on 2026-11-25, after the researc
 | NixOS | Later on 2026-11-19: a meta agent may merge into ~main~ and run a NixOS switch on storm from it, both by itself. The commit that the switch makes in =/etc/nixos= needs no push. |
 | No live way | When a change cannot go live into a running agent, the agent keeps its old code and shows "needs Restart". Robert decides. Nothing restarts an agent by itself. |
 | Artifacts | 2026-11-25: an artifact's page may load from remote URLs, such as a CDN's ([[*Artifacts]]). |
-| Live machines | storm first. The design covers other machines, and they keep the deploy of the Nix package until phase L6 (=docs/live/steps.org=). |
+| Live machines | storm first. The design covers other machines, and they keep the deploy of the Nix package until live changes on other machines are built (=docs/backlog.org=). |
 | Harness switch, the way | 2026-11-25 (D1): the app writes each harness a history of its own, for every pair of harnesses. No route through CLIProxyAPI, in which the agent stays in its harness and picks another provider's model. This replaced the proposal to try that route first and to build the switch only where it served badly. |
 | Harness switch, the agent | 2026-11-25 (D2): an agent may change its harness. It keeps its ID, and the record's ~harness~ and ~profile~ change. This replaced the term "Agent", which was "one harness conversation that a runner keeps going". |
 | Harness switch, what crosses | 2026-11-25 (D3, D19): the next model gets the newest compaction's summary, then what the old harness kept next to it, then everything after: prompts, replies, tool calls with their results, and images. D19 refined D3, which said "everything since the last compaction". |
@@ -157,7 +157,7 @@ Robert confirmed these calls of the live changes' plan:
 
 * Features
 
-Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.org= names the features that it delivers, and code comments name them too. The runners' IDs start with F, and those of the live changes with L.
+Each feature has an ID, which code comments also name. The runners' IDs start with F, and those of the live changes with L.
 
 ** Machines and sessions
 
@@ -255,7 +255,7 @@ Each feature has an ID. A step of =docs/runtime/steps.org= or =docs/live/steps.o
 
 ** Operation
 
-- F90 :: Linux machines with systemd user units, and Macs with launchd jobs (=docs/runtime/steps.org=, S8.1). The live changes run on Linux only.
+- F90 :: Linux machines with systemd user units, and Macs with launchd jobs. The live changes run on Linux only.
 - F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
 - F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
 - F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab. It ran on 2026-11-22 (S7.12), and its code went with S9.2.
@@ -303,7 +303,7 @@ Found on 2026-11-10 in the executables and the source (=src/server/sessions.ts=)
 
 - Claude Code :: a project's sessions are =<config folder>/projects/<name>/*.jsonl=, where the name is the folder's path with each character other than a letter or a digit as =-=. A name longer than 200 characters is cut and gets a hash. The ~custom-title~ line holds a title set with ~/rename~, and the ~ai-title~ line Claude's own title. Claude writes them again near the file's end, and its own list reads a file's head and tail.
 - Codex :: the app-server's ~thread/list~ with ~cwd~, ~sortKey: "updated_at"~, and ~useStateDbOnly: true~ lists a folder's interactive threads, newest first, each with ~name~ and ~preview~, the first prompt. It takes about 0.1 s on storm and reads Codex's state database without repairing it.
-- Antigravity :: the running agent's runner calls ~session/list~ on its ~agy acp~ process (=docs/antigravity/E11.org=). agy returns every non-empty top-level conversation in the agent's data folder (omitting empty and subagent sessions, and including edit copies), with ~sessionId~, ~cwd~, ~title~ (its generated title, or the first prompt for a copy), and ~updatedAt~. Because agy 1.5.17 ignores ~cwd~ in ~session/list~'s parameters, the server filters to the agent's folder client-side and sorts newest first. A pick switches the agent onto that conversation in the same data folder.
+- Antigravity :: the running agent's runner calls ~session/list~ on its ~agy acp~ process. agy returns every non-empty top-level conversation in the agent's data folder (omitting empty and subagent sessions, and including edit copies), with ~sessionId~, ~cwd~, ~title~ (its generated title, or the first prompt for a copy), and ~updatedAt~. Because agy 1.5.17 ignores ~cwd~ in ~session/list~'s parameters, the server filters to the agent's folder client-side and sorts newest first. A pick switches the agent onto that conversation in the same data folder.
 
 ** Transcripts
 
@@ -328,7 +328,7 @@ The record names the agent's conversation and the harness's config folder ([[*Th
 These hold for the summaries and the cleanup checks, which run ~codex exec~ (=src/ai/summary.ts=).
 
 - The default model is ~gpt-6-luna~. =config.yaml= can name another.
-- Reasoning effort ~none~ works, ~minimal~ is rejected, and ~low~ works. Trivial calls took 2.3 to 3.5 s with ~none~ and 3.2 to 3.7 s with ~low~.
+- Reasoning effort ~none~ works, ~minimal~ is rejected, and ~low~ works. Over 132 real agent summaries on 2026-11-02, ~low~ was faster (3.6 s vs 4.2 s mean), more consistent, and more accurate than ~none~, so ~low~ is the default.
 - Codex 0.166 takes ~-c service_tier=fast~ for fast mode. Its run header does not show the service tier.
 - Codex 0.166 has the features ~plugins~, ~skill_mcp_dependency_install~, ~tool_call_mcp_elicitation~, and ~enable_mcp_apps~. The first three are on by default. ~-c features.<name>=false~ turns one off, as ~codex features list~ shows. Codex ignores a feature name it does not know, so a typo goes unnoticed.
 - With Robert's config, every run loads his Codex hooks and his MCP servers. That costs about 15k tokens per run. ~--ignore-user-config~ avoids this and still works.
@@ -352,7 +352,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
 - ~AskUserQuestion~ comes through ~canUseTool~. The answer is ~allow~ with ~updatedInput: {questions, answers}~, with the answers keyed by the question's text. The capability ~ask_user_question_unanswered_v1~ lets a host answer ~replied_in_chat~, which is "Chat about this".
 - Without ~onElicitation~, the SDK declines an MCP form by itself.
 - The SDK's package has one optional dependency per platform with a ~claude~ binary, and the peer dependencies =@anthropic-ai/sdk=, =@modelcontextprotocol/sdk=, and ~zod~.
-- Checked on 2026-11-18 with the SDK 0.3.327 and Claude Code 2.1.327 (E1, =docs/runtime/E1.org=):
+- Checked on 2026-11-18 with the SDK 0.3.327 and Claude Code 2.1.327 (E1):
   - ~bun add --omit optional~ installs the SDK without the binaries, and Bun installs the peer dependencies by itself. Such an install fails at the start without ~pathToClaudeCodeExecutable~. The binary for Linux alone is 373 MB.
   - The SDK runs from a compiled Bun executable. ~pathToClaudeCodeExecutable~ takes Robert's wrapper script: the SDK runs any path directly that does not end in =.js=, =.mjs=, =.ts=, =.tsx=, or =.jsx=. The wrapper's login through the proxy works.
   - With ~settingSources: ["user", "project", "local"]~, which is also the default, =CLAUDE.md=, skills, hooks, and MCP servers load as in a terminal. Robert's config gave 117 commands, 15 hooks, and his MCP servers.
@@ -361,14 +361,14 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - Claude takes a model's effort from ~modelSettings.<model ID>.effortLevel~ of the settings and ignores the top-level ~effortLevel~. Without either, a turn uses ~medium~. The option ~effort~ wins.
   - ~getSettings().applied~ names the model and effort that the requests use. It and ~getHooksListing()~ are on the query object but not in the typings.
   - An SDK conversation's transcript marks its requests ~"querySource":"sdk"~, not ~repl_main_thread~, and its lines ~"entrypoint":"sdk-ts"~. =src/conversation/model.ts= read only ~repl_main_thread~ lines then, and reads the ~sdk~ lines too since.
-- Checked on 2026-11-18 with the same versions (E3, =docs/runtime/E3.org=):
+- Checked on 2026-11-18 with the same versions (E3):
   - The parsers of =src/conversation/= read an SDK conversation: prompts, replies, tool calls, diffs, images, background tasks, and sub-agent files have the shape of a terminal's.
   - A prompt has no ~origin~ unless the host sends ~origin: {kind: 'human'}~, and ~turnPosition.promptIndex~ counts only prompts with that origin. Without it, a message during a turn shows as context on the page, and the prompt after a terminal hand-off shows a false rewind.
   - The SDK writes nothing to Claude's =history.jsonl=, and no ~turn_duration~ lines.
   - A task notification starts a turn by itself, with a ~result~ at its end. A message with ~priority: 'next'~ reaches the model in the running turn, after its tool calls.
   - ~claude --resume <id>~ in a terminal continues an SDK conversation under the same ID and file, and the SDK's ~resume~ then continues the terminal's. Claude's own ~/resume~ list hides a conversation whose lines say ~sdk-ts~.
   - Claude 2.1.327 offers its task tools to a Claude 5 model only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, in the SDK and in the terminal alike. Robert's transcripts hold no ~TaskCreate~ since 2.1.318.
-- Checked on 2026-11-18 (E2, =docs/runtime/E2.org=, with the shapes of each request and answer in =docs/runtime/E2/=):
+- Checked on 2026-11-18 (E2):
   - ~AskUserQuestion~ and ~ExitPlanMode~ come through ~canUseTool~, also in the mode ~bypassPermissions~. Without ~canUseTool~, the session has neither tool and no plan mode at all.
   - ~ExitPlanMode~ reaches the host only in plan mode, with the plan's text and its file. Its ~allow~ returns to the mode from before, or to the mode of a ~setMode~ in ~updatedPermissions~.
   - "Chat about this" is an ~allow~ with empty answers and ~unanswered: 'replied_in_chat'~ for each question. Claude then asks in its reply and ends the turn.
@@ -378,7 +378,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - ~interrupt()~ aborts a pending request's ~signal~, and a late answer then does nothing.
   - A query that starts in ~bypassPermissions~ runs in it without ~allowDangerouslySkipPermissions~. The option is needed to switch into that mode later.
   - A ~PreToolUse~ hook in the SDK's options sees each call before ~canUseTool~. Its ~allow~ with ~updatedInput~ can carry the answers and then skips ~canUseTool~.
-- Checked on 2026-11-18 (E9, =docs/runtime/E9.org=, with the message shapes in =docs/runtime/E9/=):
+- Checked on 2026-11-18 (E9):
   - ~setModel()~, ~applyFlagSettings({effortLevel})~, and ~setPermissionMode()~ take effect at the next model request, also during a turn, and change no settings file.
   - Every turn starts with an ~init~ message that names the model and the permission mode. ~setPermissionMode()~ gives a ~status~ message with the mode. No message names the effort: ~getSettings().applied.effort~ does.
   - The ~uuid~ that a host sets on a prompt becomes the prompt line's ~uuid~ in the transcript. ~rewindFiles()~ and ~resumeDropsTurn~ take that ID.
@@ -395,14 +395,14 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
 - Found by the adapter's live pass on 2026-11-18: Claude refuses ~resumeDropsTurn~ when a turn from a task notification followed the prompt. A rewind writes nothing into the transcript until the next prompt. A prompt typed in the terminal also carries a human origin. Without a permission mode, an agent runs in ~default~, which asks. A question with several picks works.
 - Found by the adapter's live runs on 2026-11-18: an interrupt makes Claude cancel its pending request. Claude writes ~session_state_changed~ also after an answered request, so only ~init~ marks a new turn. Haiku 5.5 reports a window of 1,000,000 tokens.
 - Found by the adapter's live runs on 2026-11-18: Claude ignores a closed input during a turn, so a stop interrupts first. A refused resume exits with code 1 before it answers ~initialize~. After ~/clear~, the next ~init~ message names the new conversation. Claude was ready 0.4 s after its start.
-- Checked on 2026-11-18 (E8, =docs/runtime/E8.org=):
+- Checked on 2026-11-18 (E8):
   - A compiled Bun runner that holds the SDK and one idle Claude conversation uses about 53 MB, of which 20 MB are its own. The other 34 MB are the executable and its libraries, which all runners of one executable file share. Its heap did not grow in 16 idle minutes.
   - The SDK's import costs a runner about 16 MB. The dashboard's whole server code adds 1 to 2 MB, so a runner as a mode of the one executable costs about the same as a small one.
   - Forty runners need about 0.8 GB. Their Claudes need about 4 to 8 GB.
   - A Claude under the SDK, idle after one short turn, held 204 to 225 MB, of which 102 to 127 MB were its own. Robert's 92 to 97 terminal Claudes held 203 to 455 MB each.
 - The transcript of an SDK conversation is the same kind of file as a terminal's: =<config folder>/projects/<folder name>/<id>.jsonl=. The docs say that a conversation moves to another machine as that file plus its =<id>/= folder.
 - Claude's own background sessions (~claude --bg~, ~claude agents --json~, ~claude attach~) run under a daemon with an undocumented protocol. No call answers a background session's permission prompt, and an idle one stops after about an hour. Remote Control and the SDK's ~bridge~ need a claude.ai login. So none of them is a base for the runner.
-- Found by the live pass on 2026-11-18 (S7.4, =docs/runtime/live-pass.org=): for a shell command that makes a file, such as ~touch~, Claude 2.1.327 suggests the mode ~acceptEdits~ as the permission to remember, not a rule for the command. That mode then also runs ~rm~ in the agent's folder without a question. After it refused a bare ~sleep 30~, Haiku 5.5 also refused a Python sleep as a way around the block.
+- Found by the live pass on 2026-11-18: for a shell command that makes a file, such as ~touch~, Claude 2.1.327 suggests the mode ~acceptEdits~ as the permission to remember, not a rule for the command. That mode then also runs ~rm~ in the agent's folder without a question. After it refused a bare ~sleep 30~, Haiku 5.5 also refused a Python sleep as a way around the block.
 - A live test on 2026-11-10 of a ~PermissionRequest~ hook found that Claude does not follow the ~message~ of a ~PermissionRequest~ hook's ~deny~: it said the text "isn't from you". A ~deny~ with ~interrupt~ ended the turn as "No" does in the terminal. E2 found the same for ~canUseTool~.
 
 ** Codex's app-server
@@ -419,7 +419,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
 - Events: ~thread/status/changed~ with ~notLoaded~, ~idle~, ~active~, or ~systemError~, and for ~active~ the flags ~waitingOnApproval~ and ~waitingOnUserInput~. ~turn/started~, ~turn/completed~, ~item/started~, ~item/completed~, ~item/agentMessage/delta~, ~thread/tokenUsage/updated~ with ~modelContextWindow~, ~account/rateLimits/updated~.
 - ~approvalPolicy~ is ~untrusted~, ~on-request~, or ~never~. ~sandbox~ is ~read-only~, ~workspace-write~, or ~danger-full-access~.
 - A thread that no process holds resumes from disk in any app-server on the machine. Codex refuses a thread that another app-server holds, with "already has an active writer" (S4.5).
-- Checked on 2026-11-18 with Codex 0.169.1 and a scratch ~CODEX_HOME~ (E6, =docs/runtime/E6.org=, with the protocol lines of each case in =docs/runtime/E6/=):
+- Checked on 2026-11-18 with Codex 0.169.1 and a scratch ~CODEX_HOME~ (E6):
   - A turn with an image works, and =src/conversation/codex.ts= reads the rollout. ~thread/start~ answers with the rollout's path before any turn.
   - A command approval named the decisions ~accept~, ~acceptWithExecpolicyAmendment~, and ~cancel~. A file approval names none: its set is ~accept~, ~acceptForSession~, ~decline~, and ~cancel~, and the ~fileChange~ item before it holds the change. An approval waited 908 s and still took its answer.
   - After an interrupt, the server sends ~serverRequest/resolved~ for the pending request. A later answer gets no error and no event.
@@ -454,7 +454,7 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
 - RPC mode cannot show the folder trust prompt. Without ~--approve~ or ~--no-approve~, Pi uses a saved trust decision or its default.
 - Pi has no permission modes. Trusting a folder does not limit its tool calls.
 - Robert's questionnaire extension is Pi's example =questionnaire.ts=, which =/etc/nixos/shared/home/pi.nix= installs. It refuses every mode but the terminal and draws with ~custom()~.
-- Checked on 2026-11-18 with Pi 1.5.2 (E7, =docs/runtime/E7.org=, with the protocol lines of each case in =docs/runtime/E7/=):
+- Checked on 2026-11-18 with Pi 1.5.2 (E7):
   - A closed stdin or ~SIGTERM~ aborts a running turn and ends Pi within about 10 ms. The session file then ends with a tool result "Command aborted" and a reply with ~stopReason: "aborted"~. Pi does not wait for the turn.
   - A prompt with an image works, and =src/conversation/pi.ts= reads the session file. ~get_state~ names the session file, and ~get_session_stats~ gives ~contextUsage~ with tokens and window.
   - ~--session-id <id>~ names a new session. Pi writes the file only with the first prompt, and its name starts with the time, so the path comes from ~get_state~.
@@ -476,7 +476,7 @@ From Pi 1.5.2's docs in its package (=docs/rpc.md=, =rpc-commands.md=, =json.md=
 
 ** Antigravity's ACP mode
 
-From a scratch run with Antigravity CLI 1.5.16 on 2026-11-26 (E1, =docs/antigravity/E1.org=, with its protocol lines in =docs/antigravity/E1/=), and its changelog.
+From a scratch run with Antigravity CLI 1.5.16 on 2026-11-26 (E1), and its changelog.
 
 - ~agy acp~ speaks the Agent Client Protocol, version 1: JSON-RPC 2.0 as lines on stdin and stdout. Its flags, such as ~--gemini-dir~, belong to ~acp~: the top-level ~agy~ refuses them. Its help names no environment variable for its folder.
 - ~initialize~ names the session capabilities ~resume~, ~close~, ~load~, and ~list~, images in prompts, and ~_meta.antigravity.systemPrompt.append~. With no file system and no terminal from the client, agy runs its own tools. It signs in from the keyring, also in a systemd user unit, so a copied folder needs no sign-in.
@@ -485,38 +485,38 @@ From a scratch run with Antigravity CLI 1.5.16 on 2026-11-26 (E1, =docs/antigrav
 - ~session/cancel~ ends a turn within a second, also during a permission. ~session/resume~ during a turn cancels it. A resume in a new process comes back with the default model.
 - A permission is ~session/request_permission~, with options such as ~allow~ and ~deny~. A file write in a trusted workspace asked nothing in ~default~, and a shell command did.
 - The reply comes in ~agent_message_chunk~ updates without a message ID, and the context in ~usage_update~ with ~used~ and ~size~.
-- Through a model gateway, as Robert's wrapper =agy= sets one with ~AGY_LLM_GATEWAY_URL~ for CLIProxyAPI, the option ~model~ offers IDs that end in their effort, such as ~gemini-3.8-flash-high~, there is no ~thought_level~, and the modes lack ~auto~ (E2, =docs/antigravity/E2.org=, with agy 1.5.17). A failed model call shows only in the reply's chunks, and the transcript keeps the prompt alone.
-- An agy that starts takes each running ACP conversation of its data folder for one that a server restart interrupted: it cancels the running step, posts a notice, and runs the conversation itself, beside the agy that runs it (E4, =docs/antigravity/E4.org=). =agy acp= locks no conversation in =presence/=, as a terminal's agy does. ~agy models~ logs the same resume. Data folders of their own (~--app-data-dir~, a path inside the Gemini folder) keep agy processes apart. The top-level agy takes no data folder, also not from ~ANTIGRAVITY_APP_DATA_DIR~.
+- Through a model gateway, as Robert's wrapper =agy= sets one with ~AGY_LLM_GATEWAY_URL~ for CLIProxyAPI, the option ~model~ offers IDs that end in their effort, such as ~gemini-3.8-flash-high~, there is no ~thought_level~, and the modes lack ~auto~ (E2, with agy 1.5.17). A failed model call shows only in the reply's chunks, and the transcript keeps the prompt alone.
+- An agy that starts takes each running ACP conversation of its data folder for one that a server restart interrupted: it cancels the running step, posts a notice, and runs the conversation itself, beside the agy that runs it (E4, =docs/antigravity/SHORTCOMINGS.org=). =agy acp= locks no conversation in =presence/=, as a terminal's agy does. ~agy models~ logs the same resume. Data folders of their own (~--app-data-dir~, a path inside the Gemini folder) keep agy processes apart. The top-level agy takes no data folder, also not from ~ANTIGRAVITY_APP_DATA_DIR~.
 - In a folder that agy does not trust, a command asks for a permission as in a trusted one, and no prompt to trust the folder comes. ~--dangerously-skip-permissions~ approves every permission for the process's life, whatever the mode (E2).
 - The transcript, =<folder>/antigravity-cli/brain/<ID>/.system_generated/logs/transcript_full.jsonl=, starts with the first prompt, holds one line per step, and only grows, through a cancel, a resume, ~/compact~, and a close. A tool call names no ID, and its result is the next step.
 - After ~session/new~, ~available_commands_update~ lists agy's commands and the skills in the Gemini folder's =skills/=, including ~cleanup~, so close-and-cleanup's ~/cleanup~ prompt matches agy's command.
-- ~update_steps~ records the full step checklist in ~PLANNER_RESPONSE~ (~args.steps~ with ~title~ and ~status~ ~pending~, ~in_progress~, ~done~, ~skipped~, or ~failed~) with a ~GENERIC~ result ending in ~\nOK~ (E3, =docs/antigravity/E3.org=).
-- A ~run_command~ call that outlives ~WaitMsBeforeAsync~ becomes a background task: its ~GENERIC~ result names ~<session ID>/task-N~ and the log file =<data folder>/brain/<session ID>/.system_generated/tasks/task-N.log=. ~manage_task~ checks its status or kills it, and a ~SYSTEM_MESSAGE~ reports its exit code, cancellation, or a server restart that stopped it (E5, =docs/antigravity/E5.org=).
-- ~invoke_subagent~ starts a child conversation in the same =brain/= folder, =<data folder>/brain/<child ID>/.system_generated/logs/transcript_full.jsonl=, whose first line is a ~SYSTEM_MESSAGE~ with ~sender=<parent ID>~ and the child's prompt. The ~GENERIC~ result names the child's ~conversationId~, and the parent later receives ~SYSTEM_MESSAGE~ replies (~sender=<child ID>~) or error notices (E5, =docs/antigravity/E5.org=).
-- Checked on 2026-11-26 with agy 1.5.17 (E6, =docs/antigravity/E6.org=; E7, =docs/antigravity/E7.org=):
+- ~update_steps~ records the full step checklist in ~PLANNER_RESPONSE~ (~args.steps~ with ~title~ and ~status~ ~pending~, ~in_progress~, ~done~, ~skipped~, or ~failed~) with a ~GENERIC~ result ending in ~\nOK~ (E3).
+- A ~run_command~ call that outlives ~WaitMsBeforeAsync~ becomes a background task: its ~GENERIC~ result names ~<session ID>/task-N~ and the log file =<data folder>/brain/<session ID>/.system_generated/tasks/task-N.log=. ~manage_task~ checks its status or kills it, and a ~SYSTEM_MESSAGE~ reports its exit code, cancellation, or a server restart that stopped it (E5).
+- ~invoke_subagent~ starts a child conversation in the same =brain/= folder, =<data folder>/brain/<child ID>/.system_generated/logs/transcript_full.jsonl=, whose first line is a ~SYSTEM_MESSAGE~ with ~sender=<parent ID>~ and the child's prompt. The ~GENERIC~ result names the child's ~conversationId~, and the parent later receives ~SYSTEM_MESSAGE~ replies (~sender=<child ID>~) or error notices (E5).
+- Checked on 2026-11-26 with agy 1.5.17 (E6, E7):
   - When ~initialize~ advertises ~clientCapabilities.elicitation: { form: {} }~, ~ask_question~ sends a JSON-RPC ~elicitation/create~ request (~mode: "form"~, ~toolCallId~, and ~requestedSchema.properties~ with ~q<n>~ using ~oneOf~ for single-select or ~items.anyOf~ for multi-select, plus ~q<n>_other~ for write-in) and keeps the turn open until answered with ~{action: "accept", content: {...}}~ or cancelled (~session/cancel~ + ~{action: "cancel"}~, which records ~User Skipped~). Steering while ~elicitation/create~ waits fails with ~-32603~. Without that capability (as in E6), agy asks in chat: it emits ~tool_call_update~ (~status: "pending"~) with ~args.questions~, writes numbered options as plain text, ends the turn with ~end_turn~, and takes the next ~session/prompt~ as the answer (duplicating the prompt text across ~A1~, ~A2~, … when there are multiple questions).
   - In ~mode: "plan"~, even without ~--dangerously-skip-permissions~ and with ~elicitation.form~ advertised, writing a plan artifact (~ArtifactMetadata.RequestFeedback: true~) sends no approval request; agy asks for approval in plain text and ends the turn.
   - agy's MCP client advertises ~elicitation~ to MCP servers, but over ACP it answers ~elicitation/create~ itself with ~{"action":"cancel"}~ and forwards nothing to the ACP client, even when the client advertises ~elicitation: { form: {} }~.
   - ~/btw~ is not a side command over ACP: it runs as an ordinary prompt, writes ~USER_INPUT~ and ~PLANNER_RESPONSE~ into ~transcript_full.jsonl~, and steers a running turn (answering the earlier prompt at once with ~end_turn~). So ama answers a side question in an agy of its own (E14, below).
-- File edits (checked on 2026-11-26 with agy 1.5.17, E8, =docs/antigravity/E8.org=): over ACP, ~tool_call_update~ carries a full-file ~diff~ block (~oldText~, ~newText~), but =transcript_full.jsonl= keeps only the ~PLANNER_RESPONSE~ tool arguments and each result step at ~step_index + 1 + k~. ~edit_file~ reports ~Made N replacement(s) in <Path> starting at line <L>~ (where ~<L>~ is the 1-based start of ~Target~); ~write_file~ always prints ~Created file.~ whether creating, appending (~Append: true~), or overwriting (~Overwrite: true~); older ~replace_file_content~ writes a ~CODE_ACTION~ step with a ~[diff_block_start]~ ... ~[diff_block_end]~ unified diff. The parser pairs each succeeded edit result with its call to build unified diffs for ~edit_file~ (with exact line numbers for a single replacement), new ~write_file~ calls (~--- /dev/null~), ~write_file~ appends (added lines only), and ~replace_file_content~, while leaving ~write_file~ with ~Overwrite: true~ and failed edits with ~diff: null~ since the file's prior text is not in the transcript. ~branchReader~ keeps the latest ~PLANNER_RESPONSE~ across parallel result steps and looks back for it when a read starts after the call line.
-- Checked on 2026-11-26 with agy 1.5.17 (E9, =docs/antigravity/E9.org=, wire log in =docs/antigravity/E9/wire.jsonl=):
+- File edits (checked on 2026-11-26 with agy 1.5.17, E8): over ACP, ~tool_call_update~ carries a full-file ~diff~ block (~oldText~, ~newText~), but =transcript_full.jsonl= keeps only the ~PLANNER_RESPONSE~ tool arguments and each result step at ~step_index + 1 + k~. ~edit_file~ reports ~Made N replacement(s) in <Path> starting at line <L>~ (where ~<L>~ is the 1-based start of ~Target~); ~write_file~ always prints ~Created file.~ whether creating, appending (~Append: true~), or overwriting (~Overwrite: true~); older ~replace_file_content~ writes a ~CODE_ACTION~ step with a ~[diff_block_start]~ ... ~[diff_block_end]~ unified diff. The parser pairs each succeeded edit result with its call to build unified diffs for ~edit_file~ (with exact line numbers for a single replacement), new ~write_file~ calls (~--- /dev/null~), ~write_file~ appends (added lines only), and ~replace_file_content~, while leaving ~write_file~ with ~Overwrite: true~ and failed edits with ~diff: null~ since the file's prior text is not in the transcript. ~branchReader~ keeps the latest ~PLANNER_RESPONSE~ across parallel result steps and looks back for it when a read starts after the call line.
+- Checked on 2026-11-26 with agy 1.5.17 (E9):
   - ~session/prompt~ takes ACP ~image~ blocks (one, several, or with empty text) and saves them in =<data folder>/brain/<session ID>/.user_uploaded/=, naming them in the ~USER_INPUT~ step's ~media~ array (~mime_type~ and plain absolute path in ~uri~). Large prompt images are re-encoded as JPEG before saving.
   - ~read_file~ on an image copies (or re-encodes to JPEG) it to =.system_generated/logs/media/step_<N>_media_<K>.<ext>= and names it in the result step's ~media~ array with a ~file://~ URI. ~read_file~ on a PDF also adds an ~application/pdf~ entry to ~media~; an SVG is read as plain text.
   - MCP tool results returning images save them to =.system_generated/steps/<N>/media_<K>.<ext>= with ~[Resource offloaded to file://...]~ in ~content~; small images (and SVGs) also appear in ~media~, while a 1.27 MB PNG was omitted from ~media~ and kept only as an offloaded file.
   - =transcript_full.jsonl= holds no inline base64 data: if those brain-folder files are missing, no image bytes remain.
-- Rewind, fork, and edit (checked on 2026-11-26 with agy 1.5.17, E10, =docs/antigravity/E10.org=, logs in =docs/antigravity/E10/=):
+- Rewind, fork, and edit (checked on 2026-11-26 with agy 1.5.17, E10):
   - ~agy acp~ offers no ACP rewind or fork methods (each gets ~-32601~) and passes ~/rewind~ and ~/fork~ to the model as text. The model reads its history from =\u003cdata folder\u003e/conversations/\u003cID\u003e.db= (SQLite in WAL mode, with protobuf payloads in ~steps~, ~gen_metadata~, ~executor_metadata~, and ~trajectory_metadata_blob~), while =transcript_full.jsonl= only grows.
   - ~agy acp~ keeps the trajectory cached in memory across ~session/close~ and ~session/resume~ in the same process, so a rewind must stop the process (which flushes and removes the WAL), delete rows from the target ~USER_INPUT~ step (~step_type~ 14) on in place (including behind a ~CHECKPOINT~ compaction, ~step_type~ 23), and resume in a new process. Neither =transcript_full.jsonl= nor project files change until the next prompt, which appends reusing ~step_index~ from the cut on.
   - A live fork takes a consistent ~VACUUM INTO~ snapshot of the SQLite file (safe while the source runs a turn with WAL active), copies =transcript_full.jsonl= up to its last newline (plus brain media) first, rewrites ~cascade_id~ and ~trajectory_id~ in ~trajectory_meta~ and ~trajectory_metadata_blob~, and resumes the new ID in the new agent's own data folder.
   - Editing a prompt (~CortexStepUserInput~ field 19: ~user_response~ f2 and ~items~ f3[].f1) or a reply (~CortexStepPlannerResponse~ field 20: ~response~ f1 and ~modified_response~ f8, including replies with thinking and unsigned tool calls) in an uncut copy works while keeping all later turns. Replies carrying ~signature~ (f4), ~thinking_signature~ (f14), structured ~steps~ (f21), or signed tool calls (~ChatToolCall~ f6/f7) were not seen on the gateway and are refused.
-- Session listing (~session/list~, checked on 2026-11-26 with agy 1.5.17, E11, =docs/antigravity/E11.org=, logs in =docs/antigravity/E11/=): ~session/list~ answers in a few milliseconds (also during a running turn) with every non-empty top-level conversation in the data folder (omitting empty and subagent sessions, and picking up new edit copies immediately) as ~{sessionId, cwd, title, updatedAt}~. agy 1.5.17 ignores the ~cwd~ parameter on ~session/list~, so callers filter by each entry's ~cwd~ field.
-- Working folder on disk (checked on 2026-11-26 with agy 1.5.17, E13, =docs/antigravity/E13.org=, logs in =docs/antigravity/E13/=): =transcript_full.jsonl= does not record the working folder, but =<data folder>/conversations/<ID>.db= keeps it in ~trajectory_metadata_blob~ (~id = 'main'~, fields 1.1 and 7, first entry when several workspaces exist) as a percent-encoded ~file://~ URI, both for prompted and empty sessions. Opening the database read-only recovers the exact path (with ~fileURLToPath~, including spaces and quotes, which ~session/list~ leaves percent-encoded) without starting ~agy~ or disturbing an open session.
+- Session listing (~session/list~, checked on 2026-11-26 with agy 1.5.17, E11): ~session/list~ answers in a few milliseconds (also during a running turn) with every non-empty top-level conversation in the data folder (omitting empty and subagent sessions, and picking up new edit copies immediately) as ~{sessionId, cwd, title, updatedAt}~. agy 1.5.17 ignores the ~cwd~ parameter on ~session/list~, so callers filter by each entry's ~cwd~ field.
+- Working folder on disk (checked on 2026-11-26 with agy 1.5.17, E13): =transcript_full.jsonl= does not record the working folder, but =<data folder>/conversations/<ID>.db= keeps it in ~trajectory_metadata_blob~ (~id = 'main'~, fields 1.1 and 7, first entry when several workspaces exist) as a percent-encoded ~file://~ URI, both for prompted and empty sessions. Opening the database read-only recovers the exact path (with ~fileURLToPath~, including spaces and quotes, which ~session/list~ leaves percent-encoded) without starting ~agy~ or disturbing an open session.
 
-- Streamed replies and transcript timing (checked on 2026-11-26 with agy 1.5.17, E12, =docs/antigravity/E12.org=, logs in =docs/antigravity/E12/=):
+- Streamed replies and transcript timing (checked on 2026-11-26 with agy 1.5.17, E12):
   - agy writes every prior step (~USER_INPUT~, tool results, and ~SYSTEM_MESSAGE~) to =transcript_full.jsonl= before starting the next model call, and appends ~PLANNER_RESPONSE~ only when the step finishes, holding concurrent steers and background-task completions until that step lands. So every completed ~PLANNER_RESPONSE~ lands at the exact byte offset where =transcript_full.jsonl= ended when its first ~agent_message_chunk~ arrived.
   - Every completed ~PLANNER_RESPONSE~ ends with a ~usage_update~, including before a steer or background wakeup when no ~tool_call~ runs between replies. A background task's ~tool_call_update~ can arrive mid-reply, so only ~usage_update~, ~tool_call~, and the turn's end end a reply.
   - A second or later reply within one ACP turn starts its first chunk with ~\n\n~, while =transcript_full.jsonl= omits that prefix. Cancelling mid-reply drops the step without writing it to =transcript_full.jsonl=.
-- A side question on a copy (checked on 2026-11-26 with agy 1.5.17, E14, =docs/antigravity/E14.org=, logs in =docs/antigravity/E14/=):
+- A side question on a copy (checked on 2026-11-26 with agy 1.5.17, E14):
   - agy builds its system prompt in each process from its data folder: it names the skills under =<data folder>/builtin/skills/=, the data folder, the conversation's ID, and its brain folder. So a copy in another data folder or under another ID sends a request that differs from the agent's own within its system prompt, and its provider reads no token from the cache. A new agy on the same folder and ID sends the same system prompt and keeps the cache.
   - A side agy in a mount namespace of its own (~unshare --user --map-current-user --keep-caps --mount~, then ~mount --bind~), in which the copy under the same ID lies at the data folder's own path, sent the agent's own request with the side question at its end, and its provider read 10,069 of 12,448 input tokens from the cache. It needs no root. The answer to ~session/prompt~ names the cache in ~usage.cachedReadTokens~. A hit also needs the gateway to pick the same account.
   - Without ~--dangerously-skip-permissions~, in a data folder that trusts no folder, a file write asked for a permission and failed after the deny, and a command failed. The flag changes nothing in the request. Plan mode answers with a plan.
@@ -533,7 +533,7 @@ Checked on 2026-11-18 on storm, and by SSH on agent-1.
 - systemd kills every process of a unit when the unit stops. A process that a service starts stays in the service's group, also after a double fork.
 - A transient unit that failed stays loaded until ~reset-failed~, unless it started with ~--collect~ (=systemd-run(1)=). Until then its name cannot start again.
 - A unit's name is unique in the user's systemd. A second ~systemd-run~ with a running unit's name fails.
-- Checked on 2026-11-18 on storm with stand-in units (E5, =docs/runtime/E5.org=):
+- Checked on 2026-11-18 on storm with stand-in units (E5):
   - A unit that ~systemd-run --user~ starts sits directly under =app.slice=, whether a unit, an SSH command, or another such unit started it. It outlived a restart of its starter and the end of the SSH connection.
   - A transient unit gets the user manager's environment, never the caller's, and starts in the home folder. ~DISPLAY~ and ~SSH_AUTH_SOCK~ come from the graphical login, so they are missing before the first login after a boot.
   - After a ~SIGKILL~ of a unit without other processes, its name was free 4 ms later. While a unit stops leftover processes, its name stays taken for up to 90 s. ~systemctl --user kill -s KILL <unit>~ frees it within milliseconds.
@@ -546,7 +546,7 @@ Checked on 2026-11-18 on storm, and by SSH on agent-1.
 
 ** launchd and the Macs
 
-Checked on 2026-11-23 on airy, macOS 26.6.2, over SSH from storm (E11, =docs/runtime/E11.org=).
+Checked on 2026-11-23 on airy, macOS 26.6.2, over SSH from storm (E11).
 
 - A job of the user's Background domain, ~user/<uid>~, loads with ~launchctl bootstrap~ only when its definition says ~LimitLoadToSessionType = Background~. Without it, the load fails with error 5. It loads so from SSH, from a job of the GUI domain ~gui/<uid>~ (as the dashboard's launchd agent is), and from another job of ~user/<uid>~ (as an agent's runner is). Its parent is PID 1 each time.
 - A job outlives its starter and the SSH session that loaded it. launchctl(1) says that a user domain "may exist independently of a logged-in user", while a GUI domain exists for a GUI login. Nobody logged out to see it.
@@ -561,7 +561,7 @@ Checked on 2026-11-23 on airy, macOS 26.6.2, over SSH from storm (E11, =docs/run
 
 ** A harness that dies in a turn
 
-Checked on 2026-11-18 with ~SIGKILL~ on each harness (E4, =docs/runtime/E4.org=).
+Checked on 2026-11-18 with ~SIGKILL~ on each harness (E4).
 
 - A reply that was cut off is lost in all three harnesses: the transcript ends with the prompt.
 - A tool call that was cut off stays in Codex's rollout and in Pi's session file, without a result. Claude writes the call about 0.1 s after the model asks for it, so an earlier death loses the call too. No harness writes an end for the dead turn.
@@ -573,7 +573,7 @@ Checked on 2026-11-18 with ~SIGKILL~ on each harness (E4, =docs/runtime/E4.org=)
 
 ** direnv
 
-Checked on 2026-11-18 on storm (E10, =docs/runtime/E10.org=).
+Checked on 2026-11-18 on storm (E10).
 
 - With nix-direnv's cache in the folder, ~direnv exec~ takes 0.05 s. A new flake takes about 0.5 s when its packages are in the store, 2 s with small builds, and 23 s or more when nixpkgs must be fetched first.
 - ~direnv status --json~ in the folder tells the state: ~.state.foundRC.allowed~ is 0 for allowed, 1 for not allowed, and 2 for denied. ~foundRC~ is null without an =.envrc=. An =.envrc= in a parent folder counts. The exit code is always 0.
@@ -607,7 +607,7 @@ Found while S3.9 was built, on 2026-11-18.
 
 ** A history from another harness
 
-Found on 2026-11-25 for the harness switch, in the vendors' docs and sources and by experiments with cheap models, through Robert's wrappers for Claude Code and Codex and through OpenRouter for Pi, each in a scratch folder with its own config folder. =HARNESS-SWITCH.org='s "Facts" holds each fact with its source, and =docs/harness-switch/E-claude.org=, =E-codex.org=, and =E-pi.org= hold the evidence of the experiments, with their lines and files.
+Found on 2026-11-25 for the harness switch, in the vendors' docs and sources and by experiments with cheap models, through Robert's wrappers for Claude Code and Codex and through OpenRouter for Pi, each in a scratch folder with its own config folder (raw experiment captures live in git history).
 
 - Every harness :: no vendor lets another model's reasoning in. Anthropic and OpenAI sign or encrypt it, bind it to the model family, the account, and the conversation before it, and drop, without an error, a block that they cannot use. Anthropic can refuse a changed prefix with a 400, unless the request asks to drop such blocks. Pi drops it when it replays a session to another model, and since 1.3.0 no longer turns it into text, since the new model took that text for part of its visible reply. In all three harnesses, a model that got twenty tool calls of another harness, as real calls and as text, recalled their results, called only its own tools, and wrote no call as text, over three or four turns each.
 - Claude Code 2.1.331 and the SDK 0.3.331, with Haiku :: Claude Code has no documented way to start from a history that it did not write, and its docs call the transcript's format internal. Its input stream refuses an assistant message. It resumes a transcript that a program wrote from nothing, and the model knows the conversation: each line needs ~type~, ~uuid~, ~parentUuid~, and ~message.content~, and the page's parser also needs ~stop_reason: "tool_use"~ on a message with calls, and ~timestamp~. Without ~uuid~ or ~parentUuid~ the resume reports success and the model knows nothing, so only a question to the model checks a written transcript. A plain resume of a transcript that ends with the marker adds a ~<synthetic>~ line "No response requested." after it, and Claude refuses ~resumeSessionAt~ at that line, while a resume at the marker's line works. A fork, an edit's copy, a second resume, and ~claude --resume~ work on such a session. A written transcript over the window got compacted before the first request, without an error. A ~SessionStart~ command hook's ~additionalContext~ is a second door, for text only, and nothing uses it.
@@ -615,7 +615,7 @@ Found on 2026-11-25 for the harness switch, in the vendors' docs and sources and
 - Pi 1.6.0, through OpenRouter :: Pi's docs describe the session file of version 3, and Pi loads one without checking it. It loaded a file that a program wrote from nothing, with assistant messages of a provider and a model that it does not know, a call of a tool that it does not have, an image, and the marker as a ~custom_message~ with ~display: false~, and the models knew all of it. Every assistant message needs a ~usage~: without one the first prompt fails, and with zeros Pi estimates the size itself. Each entry needs ~type~, ~id~, and ~parentId~, and the page's parser takes a reply's ID from its ~timestamp~, so two messages need two times. Pi appends its own system message after the marker. Over the window, Pi compacted before the first prompt, after it cut each tool result to its first 2,000 characters. Pi takes a history only as a session file: ~--session~, ~--fork~, or the RPC's ~switch_session~.
 - Sizes :: neither Codex's ~model/list~ nor the SDK's model list names a model's window, and a record names it after the agent's first turn. A quarter of the characters, as the harnesses count, counted 19% too few for Pi and 31% too few for Claude Code. In Codex, a quarter of the injected JSON's bytes came out above the model's own count: 94% of the window against 72%. Three finished conversations on storm gave 2.95 to 3.33 characters per token, and about 2,170 tokens per screenshot.
 - Retention :: Claude Code deletes a transcript that is older than 30 days (~cleanupPeriodDays~), and Robert's settings do not change that.
-- The app's own switch :: checked on 2026-11-25 with Claude Code 2.1.331, Codex 0.171.0, and Pi 1.6.0, the versions that =flake.lock= pins, with Haiku, ~gpt-6-luna~, and Pi's GLM 5.3 Flash or Haiku through OpenRouter (step H2.3, =docs/harness-switch/E-live.org=, with the written histories and the answers in =docs/harness-switch/E-live/=). Each check ran once, through ~ama agent harness~, so the runner's request, the adapters' starts from a history, and the writers ran as in use.
+- The app's own switch :: checked on 2026-11-25 with Claude Code 2.1.331, Codex 0.171.0, and Pi 1.6.0, the versions that =flake.lock= pins, with Haiku, ~gpt-6-luna~, and Pi's GLM 5.3 Flash or Haiku through OpenRouter. Each check ran once, through ~ama agent harness~, so the runner's request, the adapters' starts from a history, and the writers ran as in use.
   - Three chains of two switches covered the six pairs of harnesses. After each switch, the next model named made-up words of each earlier stint and the number that a tool call printed, ran a shell command with its own tool, except after one switch, which ran a Restart and a rewind in its place, and named the words again after a close and a resume. Each model called only its own tools.
   - Codex writes the rollout when it gets the items of ~thread/inject_items~, before any user message. Each of the seven timed switches onto Codex found the marker in the rollout at once, and took 0.14 to 0.38 s, the stop of the old harness included.
   - An image of a tool result crossed onto each harness: onto Codex inside a ~function_call_output~ as ~input_text~ and ~input_image~ items, onto Pi in a ~toolResult~, and onto Claude Code in a ~tool_result~. In the check whose source model kept quiet about what it saw, each next model named the image's color and a number that only a tool result held. The check did not verify that the next model ran no tool, though each answered within 2.6 to 3.4 s.
@@ -634,7 +634,7 @@ Found on 2026-11-25 for the harness switch, in the vendors' docs and sources and
 
 Nobody has checked these yet.
 
-- The harness switch, after H2.3's one run per check (=docs/harness-switch/E-live.org=, "Not checked"): Claude Code's automatic compaction before a switch, and a switch after a compaction of Codex or of Pi, since only a manual ~/compact~ of Claude Code ran; a history near or over the next model's window, and the next harness's own compaction of it after a switch; strong models and other efforts; more than one image, and more than 20, and an image from a Codex stint, since Codex's ~view_image~ has no result entry.
+- The harness switch, after the 2026-11-25 one-run live checks: Claude Code's automatic compaction before a switch, and a switch after a compaction of Codex or of Pi, since only a manual ~/compact~ of Claude Code ran; a history near or over the next model's window, and the next harness's own compaction of it after a switch; strong models and other efforts; more than one image, and more than 20, and an image from a Codex stint, since Codex's ~view_image~ has no result entry.
 - A switch to a second profile of the same harness (D11), ~plan~ across a switch (D7), and a fork, an edit's copy, a hand-off to a terminal, and a rewind in Codex or Pi after a switch. A runner that dies between the steps of a switch, and a repeat of the request, with a real harness: the unit tests cover them with the fake harness. A switch on agent-1, tuxedo, or airy.
 - ~just live-harnesses~ shows at the switch back only the first stint's word, which the first harness's own stint holds, so it does not show that the second stint crossed back, and it runs no command and no resume after the switch back. Nobody counted the tokens of the gate's switches on their own.
 - How Codex estimates a history's size, and which of 10,000 and 12,000 tokens cuts an injected call's output. Whether an image of one harness passes the other vendor's size rules.
@@ -642,11 +642,11 @@ Nobody has checked these yet.
 - ~rewindFiles~ on a written Claude Code transcript. Whether the Responses API itself takes an assistant message without an ~id~: Codex takes one and gives it an ID of its own. Codex with a provider other than Robert's CLIProxyAPI, and a resume, a revert, or a fork after Codex's compaction. Pi with a provider other than OpenRouter.
 
 - A death while a request waits, during a file edit, and in a sub-agent. ~SIGTERM~ for Claude and Codex in a turn.
-- Whether a runner's unit survives a logout and a NixOS switch that changes systemd, and what a real reboot tells a runner (E5, not run: it needs a machine that Robert names).
+- Whether a runner's unit survives a NixOS switch that re-executes systemd, and what a real reboot tells a runner (the logout check passed on tuxedo on 2026-11-24).
 - On macOS: a logout, a reboot, and whether ~kern.willshutdown~ is 1 when the reboot's ~SIGTERM~ comes; a runner's job before the first GUI login after a boot; a job over days of sleep; an agent whose ~git~ needs ~SSH_AUTH_SOCK~ (E11).
 - Whether a running Pi keeps its package in the Nix store, since Pi runs as scripts under Node.
 - Codex: an approval for network access, and a secret question in a live run.
-- Pi: the start time with Robert's extensions and MCP servers, the real questionnaire under RPC, and images in a steer.
+- Pi: the start time with Robert's extensions and MCP servers, and images in a steer (the patched questionnaire ran under RPC in =docs/pi-questionnaire/=, not yet deployed).
 - Claude: whether ~rewindFiles()~ deletes a file that Claude made and follows changes made through Bash, and a rewind over a turn that took a steered prompt.
 - Whether ~SessionStart~ hooks run again at a resume, and what a resume does to the prompt cache.
 - Codex's hook trust under the app-server, with Robert's hooks.
@@ -658,7 +658,7 @@ Nobody has checked these yet.
 
 * Facts about the live changes
 
-The reports in =docs/live/= hold each fact with its evidence. Their findings have numbers, such as "server F5". The design rests on these, all of 2026-11-19, with Bun 1.4.2:
+The design rests on these findings of 2026-11-19, with Bun 1.4.2 (original research and experiment reports live in git history):
 
 ** The server's restart
 
@@ -800,7 +800,7 @@ The runner is a mode of the same executable. So one package brings the dashboard
 
 Only the runner writes the record. It writes to a temporary file and renames it, so a reader never sees half a record. A reader ignores a field that it does not know, and skips a record that it cannot read without stopping.
 
-A closed agent's record does not change until a runner opens it again. The move from Herdr wrote closed records for agents that never had a runner (=docs/runtime/steps.org=, S7.12 and S9.2), with the reason ~import~.
+A closed agent's record does not change until a runner opens it again. The move from Herdr wrote closed records for agents that never had a runner, with the reason ~import~.
 
 The chain belongs to the conversation, not to the agent, and the record checks its fields: a reader skips a record with a malformed marker or stint.
 
@@ -912,7 +912,7 @@ An adapter also turns a command or a skill at the start of a prompt into what it
 
 Every adapter gives its harness the app's instructions on top of the harness's own system prompt (~INSTRUCTIONS~ in =src/runner/skills.ts=): Claude Code appends them to its preset ~claude_code~, Codex takes them as ~developerInstructions~ of ~thread/start~, ~thread/resume~, and ~thread/fork~, Pi with ~--append-system-prompt~, and Antigravity as ~systemPrompt.append~ of ~session/new~, which the session keeps. They say how an agent links another agent ([[*Agent links]]). A harness reads them at its start, so a running agent takes a change with its next Restart. An Antigravity conversation keeps those of its own start, since a second append adds to the first. Robert's own instructions stay: Claude Code's =CLAUDE.md=, Codex's =AGENTS.md=, and Pi's files are other parts of the prompt. Codex's ~developer_instructions~ in a =config.toml= may give way to them, and Robert's sets none.
 
-A side question goes to the harness's own copy of the conversation, which the harness drops after its answer: the conversation, its transcript, and a running turn stay as they are, and the side question changes no files. The page sends the side chat's earlier questions and answers with each question, so nothing runs between them (docs/side-questions/experiments.org).
+A side question goes to the harness's own copy of the conversation, which the harness drops after its answer: the conversation, its transcript, and a running turn stay as they are, and the side question changes no files. The page sends the side chat's earlier questions and answers with each question, so nothing runs between them.
 
 An adapter reports the reply's text only for a message of the agent's own whose start it saw, under the harness's ID of that message, which the transcript line names too. So a logic that attaches in the middle of a message shows nothing of it.
 
@@ -1244,7 +1244,7 @@ The server builds each page from the snapshot at its start. In the first message
 - The script's hash differs :: the page waits for a pause, which is no key for a moment and no send in flight. Then it saves a snapshot of its state in ~sessionStorage~, reloads, and restores the snapshot.
 - Only the stylesheet's hash differs :: the page swaps the stylesheet's address. Nothing reloads.
 
-Since =WINDOWS.org='s phase 1 (2026-11-23), one page is left: the frame, the one document of a browser tab, whose buffers are the overview, the Recently closed page, and the conversations. Every page route serves it, and its stream, ~/api/events~, names the hashes. The snapshot holds the address, a part of each buffer that a window shows, and a part of each window's view of it. The next reload waits until every window restored its part.
+Since 2026-11-23, one page is left: the frame, the one document of a browser tab, whose buffers are the overview, the Recently closed page, the stats page, the quota page, and the conversations. Every page route serves it, and its stream, ~/api/events~, names the hashes. The snapshot holds the address, a part of each buffer that a window shows, and a part of each window's view of it. The next reload waits until every window restored its part.
 
 The snapshot has a version, and new code drops a snapshot that it does not know. It holds what a plain reload loses:
 
@@ -1329,7 +1329,7 @@ A scratch agent is a throwaway agent for a quick question, in a folder of its ow
 
 ** Live changes on other machines
 
-The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21 (=docs/runtime/steps.org=, S7.9). Phase L6 of =docs/live/steps.org= brings a commit to them. The dashboard then sends the snapshot over the SSH prefix that it already has, and each machine's pointer follows. The Macs run the installed build too, and ~ama live apply~ and ~undo~ refuse to run there, since no systemd service restarts on a new commit (S8.1).
+The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21. Bringing live commits to other machines stays on the backlog (=docs/backlog.org=). The dashboard would then send the snapshot over the SSH prefix that it already has, and each machine's pointer would follow. The Macs run the installed build too, and ~ama live apply~ and ~undo~ refuse to run there, since no systemd service restarts on a new commit.
 
 * The app
 
@@ -1438,7 +1438,7 @@ The server refuses an unknown section or command, a key that no keydown gets as 
 
 1. The last activity of each agent: the latest real message time from its transcript. Only when the transcript gives none, the time the server saw the agent's state change. The server reads the transcript when it first sees an agent and after each change of the record's ~seq~, not on every look of the watch (=src/server/activity.ts=).
 2. The same read greps the transcript for the model and effort that it names last (=src/conversation/model.ts=). The record's model and effort win over the transcript's, and so do its requests and its context.
-3. For a Claude or Antigravity agent, the same read also takes its task list (and Claude's background tasks) from the whole transcript: one grep on the agent's machine for Claude's ~TaskCreate~, ~TaskUpdate~, and ~TodoWrite~ calls, its background ~Bash~ and ~Monitor~ calls, ~TaskStop~, and the ~<task-notification>~ that ends a background task, or for Antigravity's ~update_steps~ calls and their ~OK~ results (=src/conversation/tasks.ts=, =docs/antigravity/E3.org=). A call changes the tasks only with a result that succeeded. Once every task of Claude's list is done, the next task starts a new list; each ~update_steps~ call replaces the whole list (~done~ and ~skipped~ count as ~completed~). A monitor past its timeout, at most an hour after its start, counts as expired: Claude records no end when it quit while the monitor ran. The agent's view carries them as ~tasks~, ~{list, background}~, or null for other agents. The state stays ~working~ through a whole turn, while the agent works through its list, so the server reads the tasks of each working Claude and Antigravity agent every 10 s too.
+3. For a Claude or Antigravity agent, the same read also takes its task list (and Claude's background tasks) from the whole transcript: one grep on the agent's machine for Claude's ~TaskCreate~, ~TaskUpdate~, and ~TodoWrite~ calls, its background ~Bash~ and ~Monitor~ calls, ~TaskStop~, and the ~<task-notification>~ that ends a background task, or for Antigravity's ~update_steps~ calls and their ~OK~ results (=src/conversation/tasks.ts=). A call changes the tasks only with a result that succeeded. Once every task of Claude's list is done, the next task starts a new list; each ~update_steps~ call replaces the whole list (~done~ and ~skipped~ count as ~completed~). A monitor past its timeout, at most an hour after its start, counts as expired: Claude records no end when it quit while the monitor ran. The agent's view carries them as ~tasks~, ~{list, background}~, or null for other agents. The state stays ~working~ through a whole turn, while the agent works through its list, so the server reads the tasks of each working Claude and Antigravity agent every 10 s too.
 4. The agent's view carries the oldest of the record's pending requests as ~question~, in the shape of ~PendingQuestion~ (=src/conversation/question.ts=), and how full the context is as ~context~, ~{tokens, window}~, or null ([[*The record]] and [[*The harness adapters]]).
 5. The server pushes the changes to the pages with Server-Sent Events. The pages never poll.
 6. A sub-agent is an agent that another agent started: its record names a parent ([[*Agents][F22]]). The page's "Show sub-agents" switch hides them, and while it shows them, each carries the label ~worker~ (see [[*Labels]]).
@@ -1455,7 +1455,7 @@ Every page reads like Emacs with =mixed-pitch-mode= on, a look that Robert picke
 
 ** Frame and buffers
 
-The pages are buffers of one document per browser tab, the frame, as in Emacs (=WINDOWS.org=). Every page route serves the frame, =src/page/frame.html=: =/=, =/closed=, =/agents/<machine>/<agent ID>=, =/agents/<machine>/<agent ID>/subagents/<id>=, and =/closed/<id>=. Its script splits the tab into windows, and each window shows a page: the overview, the Recently closed page, or a conversation. A query or a hash, such as the overview's filters or =#workspace==, is an argument of the page, not a part of its name.
+The pages are buffers of one document per browser tab, the frame, as in Emacs. Every page route serves the frame, =src/page/frame.html=: =/=, =/closed=, =/stats=, =/quota=, =/agents/<machine>/<agent ID>=, =/agents/<machine>/<agent ID>/subagents/<id>=, and =/closed/<id>=. Its script splits the tab into windows, and each window shows a page: the overview, the Recently closed page, the stats page, the quota page, or a conversation. A query or a hash, such as the overview's filters or =#workspace==, is an argument of the page, not a part of its name.
 - A link to another page, a command such as =q=, Back, and Forward switch the page without loading a document. The page that goes ends its streams, timers, and listeners, and drops its keys. The address bar names the page that the active window shows, so a reload, a bookmark, or a copied link opens it. A click with a modifier key, a link with a target, and a link to an address that is no page keep the browser's behavior.
 - The tab's title is the page's, such as the agent and its workspace on a conversation, unless ~rename-tab~ named the tab.
 - The frame owns what a tab has once: the theme, the echo area, the help, the command palette, and the one stream of ~/api/events~. It keeps the tab's copy of the server's state from that stream, applies =config.yaml= for every page (see [[*Config file]]), and passes each change to every page that shows. A conversation's own live stream carries only the agent's data.
@@ -2004,7 +2004,7 @@ The API and the CLI (see [[*HTTP API]] and [[*CLI]]):
 
 AI work runs on Robert's request: a refresh, from the page's "Refresh all" command or =r= key, or ~POST /api/refresh~ from the CLI's ~refresh~ command, the summary of a closed agent from the Recently closed page's =r= key, the checks of a close-and-cleanup that he confirmed, or a recommended reply (see [[*Agent actions]]). While the page's "auto" switch is on, the server also starts summaries by itself (=src/server/auto.ts=):
 - The switch is a server setting, like "Show sub-agents" (see [[*Live state]]). The page reads and changes it. The server keeps it as Robert left it, across a restart. A state folder that names no switch starts with it as ~auto-summaries.on-at-start~ says, off by default.
-- At its start, the server summarizes each agent whose summary is outdated when it first sees the agent, after the delay below, while the switch is on. So a restart loses no summary that waited for its delay, and the turns that ended while the server was down get theirs. A Resume and a Restart carry a summary that was up to date over to the resumed record, so they ask for no new one (=docs/runtime/steps.org=, S9.5).
+- At its start, the server summarizes each agent whose summary is outdated when it first sees the agent, after the delay below, while the switch is on. So a restart loses no summary that waited for its delay, and the turns that ended while the server was down get theirs. A Resume and a Restart carry a summary that was up to date over to the resumed record, so they ask for no new one.
 - An agent gets a summary when it starts or ends a turn: when its state changes from idle to working or blocked, or back. A change between working and blocked does not count.
 - The summary waits a delay after the first such change, 30 s by default (~auto-summaries.delay~), so that the transcript catches up. Further changes in that time join it. It then runs like the agent's refresh with =r=, but it skips an agent whose summary is current by then. While a summary of the agent runs, it waits another delay: that summary may have read the transcript before the change.
 - A workspace's line waits until no automatic summary of its agents has started for 5 minutes (~auto-summaries.line-quiet~), since a line costs about as much as a summary. So that a busy workspace gets its line too, the wait ends at the latest 30 minutes (~auto-summaries.line-max~) after the first summary that the line waits for. Each wait takes these times from [[*Config file]] as they are when it starts. Then the line runs as the line of a workspace refresh does: only when one of its agents' summaries is newer than the line.
@@ -2265,7 +2265,7 @@ The overview starts an agent in a workspace, or in a new workspace. The server r
 - Once the machine lists the new agent, the overview selects its row, unfolds its group, and opens the agent's conversation page (see [[*Agent conversation page]]). Back returns to the overview with the row selected. When the filters hide the agent, the selection stays. The overview waits a minute at most.
 - With =config.yaml='s ~meta-repo~, the palette's "Start meta agent", on every page, starts a meta agent on this machine, in a worktree of that repo ([[*Meta agents]], =src/server/meta.ts=).
 - The palette's "Start scratch agent", on every page, asks for the profile and starts a scratch agent on this machine, in a new folder under ~scratch-dir~ ([[*Scratch agents]], =src/server/scratch.ts=).
-- The palette's "Resume a session by its ID" asks for the ID of a Claude, Codex, Pi, or Antigravity session, such as one that a terminal started, or the path of a Pi session file. A new agent continues the session in a new workspace, placed as for "New workspace". The server looks for the session in the config folder of each profile, ~default-agent~ first, and takes the first profile whose folder holds it. For Antigravity, it looks read-only in =<Gemini folder>/antigravity-cli= and =<Gemini folder>/ama/<agent ID>= (using the profile's ~--gemini-dir~ or =~/.gemini=), reads the working folder from the conversation's SQLite store (=docs/antigravity/E13.org=), and starts the new agent on a copy in its own data folder (as a fork does) so the source stays untouched. The agent runs in the folder that the session names, and keeps the session's model. agy resumes a conversation in a new process with its default model, so for Antigravity the start names the model and effort that the transcript names last. The request is the new workspace's start with ~session~ in place of ~profile~ and ~folder~ (=src/server/start.ts=). A session that no profile's folder holds answers 400.
+- The palette's "Resume a session by its ID" asks for the ID of a Claude, Codex, Pi, or Antigravity session, such as one that a terminal started, or the path of a Pi session file. A new agent continues the session in a new workspace, placed as for "New workspace". The server looks for the session in the config folder of each profile, ~default-agent~ first, and takes the first profile whose folder holds it. For Antigravity, it looks read-only in =<Gemini folder>/antigravity-cli= and =<Gemini folder>/ama/<agent ID>= (using the profile's ~--gemini-dir~ or =~/.gemini=), reads the working folder from the conversation's SQLite store, and starts the new agent on a copy in its own data folder (as a fork does) so the source stays untouched. The agent runs in the folder that the session names, and keeps the session's model. agy resumes a conversation in a new process with its default model, so for Antigravity the start names the model and effort that the transcript names last. The request is the new workspace's start with ~session~ in place of ~profile~ and ~folder~ (=src/server/start.ts=). A session that no profile's folder holds answers 400.
 - The routes check the request as the agent actions do. The dashboard's CLI has no command for it: ~ama agent start~ starts an agent on its machine.
 
 ** Agent conversation page
@@ -2404,7 +2404,7 @@ What counts as closed:
 - A sub-agent never counts: an agent with a parent leaves no entry.
 - A change of an agent's conversation, as after Claude's ~/clear~, does not count. Neither do hiding sub-agents, a rename, and a machine going offline.
 - An agent has one entry. When the machine lists the agent open again, as after a Resume, its entry leaves the list. An agent whose folder went, after a Forget in any dashboard, leaves the list too.
-- The agents that closed before the move from Herdr are closed records too, since 2026-11-22 (=docs/runtime/steps.org=, S9.2).
+- The agents that closed before the move from Herdr are closed records too, since 2026-11-22.
 
 An entry, copied when the agent closes:
 - A random ID, the close time, and the agent's final record: its ID, harness, name, conversation, working directory, workspace, and why it closed.
@@ -2433,7 +2433,7 @@ The page:
   - Forget :: deletes the agent's folder (and an Antigravity agent's own data folder and conversation) and the entry.
 - =r= summarizes the selected entry again, as =r= on the overview does for a listed agent: the server reads the transcript, asks Codex, and stores the new summary in the entry, under the workspace name it had. An agent without a transcript gets no summary.
 - When the transcript is gone, the entry says "transcript deleted" in place of the Resume button and the resume command, and its work text is no link. Claude deletes transcripts after 30 days by default. For each answer, the server checks the entries' transcripts with one script per machine; the entries of a machine that does not answer keep their actions.
-- A turn that ran when the agent closed shows with the tool call that ran then, since a resume may run that call again (=docs/runtime/steps.org=, S6.9).
+- A turn that ran when the agent closed shows with the tool call that ran then, since a resume may run that call again.
 
 =src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
 
@@ -2729,10 +2729,6 @@ Robert opens the dashboard from his other machines at =https://storm.example.ts.
 - Actions from the tailnet come with the ~Origin~ ~https://<tailnet host>~.
 - The home-manager module passes both flags from its ~tailnet~ option, ~{ host, user }~. ~tailscale serve~ needs root, so the NixOS config runs it as a system service.
 
-** herdr-overview skill
-
-=~/projects/ai/skillshare/skills/herdr-overview/SKILL.md= runs ~ama refresh --wait~, which refreshes all agents and prints the Markdown view, and shows the table, the notes, and the page URL from the output.
-
 * Checks
 
 =AGENTS.md='s "Commands" lists the checks and when each runs. Tests use the fake harness, with a session, state folder, runtime folder, config, and port of their own, and never touch Robert's agents.
@@ -2753,5 +2749,5 @@ Robert opens the dashboard from his other machines at =https://storm.example.ts.
 - Commands that only a harness's terminal has, such as Claude's =/config= and =/mcp=, and Pi extensions that draw their own terminal widgets.
 - Claude's "session that a terminal attached to", and the folder trust checks. A headless program shows none.
 - Summaries and recommended replies for an agent without a transcript.
-- Of the harness switch, until it held in use (phase 5 of =HARNESS-SWITCH.org=, D15): the old model's reasoning at a switch back, in a copy of the harness's old transcript; a rewind to a prompt of an earlier stint; Resume of a closed agent in another harness; a fork into another harness; a Codex stint's summary and last activity from the stints before it; and a view of the imported part behind the divider of a switch, whose fold shows only the marker's note.
+- Of the harness switch, until it held in use (=docs/backlog.org=): the old model's reasoning at a switch back, in a copy of the harness's old transcript; a rewind to a prompt of an earlier stint; Resume of a closed agent in another harness; a fork into another harness; a Codex stint's summary and last activity from the stints before it; and a view of the imported part behind the divider of a switch, whose fold shows only the marker's note.
 - Changes to a closed agent. Rename and move work on open agents only.
