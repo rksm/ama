@@ -37,7 +37,6 @@
     padding: 0 0 48px;
   }
   .sub {
-    max-width: 80ch;
     margin: 10px 2ch 6px;
     font: 15px / 22px var(--prose);
     color: var(--dim);
