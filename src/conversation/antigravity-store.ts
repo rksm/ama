@@ -575,14 +575,73 @@ export function copyAntigravityConversation(options: {
   copyConversation(options);
 }
 
-/** Removes the SQLite file and brain folder created on a failed fork/edit. */
+/** Removes the SQLite file, annotation, summary row, and brain folder created on a failed fork/edit/switch. */
 export function removeAntigravityConversation(
   dataDir: string,
   sessionId: string,
 ): void {
-  const { db, brain } = storePaths(dataDir, sessionId);
+  const { dataDir: resolved, db, brain } = storePaths(dataDir, sessionId);
   for (const p of [db, `${db}-wal`, `${db}-shm`]) rmSync(p, { force: true });
+  rmSync(join(resolved, "annotations", `${sessionId}.pbtxt`), { force: true });
   rmSync(brain, { recursive: true, force: true });
+  const summaryPath = join(resolved, "conversation_summaries.db");
+  if (existsSync(summaryPath)) {
+    try {
+      const summaryDb = new Database(summaryPath);
+      try {
+        summaryDb.run(
+          "DELETE FROM conversation_summaries WHERE conversation_id = ?",
+          [sessionId],
+        );
+      } finally {
+        summaryDb.close();
+      }
+    } catch {
+      // Best-effort cleanup of OmniSession's summary row.
+    }
+  }
+}
+
+/**
+ * Writes the switch marker as the opening line of an OmniSession-materialized
+ * Antigravity session's `transcript_full.jsonl` at the SQLite store's newest
+ * `step_index`. `agy acp` appends new turns starting at `maxIdx + 1`, so the
+ * conversation page shows the switch divider immediately (even before the first
+ * prompt), keeps imported history out of this stint's own part, and avoids a
+ * false rewind in `antigravityActiveWalk`.
+ */
+export function writeAntigravitySwitchMarker(
+  dataDir: string,
+  sessionId: string,
+  markerText: string,
+): void {
+  const { db: dbPath, transcript } = storePaths(dataDir, sessionId, false);
+  if (!existsSync(dbPath)) {
+    throw new Error(`Antigravity conversation store not found: ${dbPath}`);
+  }
+  const db = new Database(dbPath, { readonly: true });
+  let maxIdx: number;
+  try {
+    assertSchema(db, { steps: ["idx"] });
+    const row = db.query("SELECT MAX(idx) AS maxIdx FROM steps").get() as {
+      maxIdx: number | null;
+    } | null;
+    maxIdx = typeof row?.maxIdx === "number" ? row.maxIdx : 0;
+  } finally {
+    db.close();
+  }
+  mkdirSync(dirname(transcript), { recursive: true, mode: 0o700 });
+  const line = JSON.stringify({
+    step_index: maxIdx,
+    source: "SYSTEM",
+    type: "SYSTEM_MESSAGE",
+    status: "DONE",
+    created_at: new Date().toISOString(),
+    content: markerText,
+  });
+  const part = `${transcript}.part-${crypto.randomUUID().slice(0, 8)}`;
+  writeFileSync(part, `${line}\n`, { mode: 0o600 });
+  renameSync(part, transcript);
 }
 
 // ---------------------------------------------------------------------------

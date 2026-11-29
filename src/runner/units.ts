@@ -194,7 +194,14 @@ export async function startUnit(
   env: Env,
 ): Promise<void> {
   const vars = Object.fromEntries(
-    ["AMA_STATE_DIR", "AMA_RUNTIME_DIR", "AMA_BOOT_ID", "AMA_BUILD", "AMA_BUN"]
+    [
+      "AMA_STATE_DIR",
+      "AMA_RUNTIME_DIR",
+      "AMA_BOOT_ID",
+      "AMA_BUILD",
+      "AMA_BUN",
+      "AMA_OMNI",
+    ]
       .filter((key) => env[key])
       .map((key) => [key, env[key] as string]),
   );

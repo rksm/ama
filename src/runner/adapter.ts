@@ -14,6 +14,7 @@ import type { HarnessSpec } from "./holder.ts";
 import type {
   Activity,
   Conversation,
+  Harness,
   RequestKind,
   RequestQuestion,
   ToolCall,
@@ -73,6 +74,8 @@ export interface AdapterOptions {
 export interface History {
   items: readonly Received[];
   marker: { id: string; text: string };
+  /** The source stint's harness and conversation ID, for route-specific converters such as OmniSession. */
+  source?: { harness: Harness; id: string };
 }
 
 export interface Attach {

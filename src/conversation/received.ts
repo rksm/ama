@@ -90,6 +90,7 @@ export const FIXED_TOKENS: Record<string, number> = {
   claude: 30_000,
   codex: 21_000,
   pi: 33_000,
+  antigravity: 20_000,
 };
 
 /** The estimate that the preview of a switch shows: the received conversation in the next harness. */

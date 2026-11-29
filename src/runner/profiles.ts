@@ -54,11 +54,26 @@ export const PERMISSION_MODES: Record<
 };
 
 /**
- * The harnesses whose adapter takes no history yet, so that no harness
- * switch goes onto them. The runner refuses such a switch before it stops
- * the old harness, and the model switch does not offer their profiles.
+ * Whether a harness switch can move an agent from `from` onto `to`.
+ * Antigravity accepts history from Claude Code and Codex through OmniSession;
+ * other sources onto Antigravity stay refused.
  */
-export const TAKES_NO_HISTORY: readonly Harness[] = ["antigravity"];
+export function canSwitchHarness(from: Harness, to: Harness): boolean {
+  if (to === "antigravity") return from === "claude" || from === "codex";
+  return true;
+}
+
+/**
+ * Whether a harness switch between `from` and `to` converts through
+ * OmniSession: the four directions between Antigravity and Claude Code or
+ * Codex. All other pairs keep ama's own writers.
+ */
+export function usesOmniSession(from: Harness, to: Harness): boolean {
+  return (
+    (to === "antigravity" && (from === "claude" || from === "codex")) ||
+    (from === "antigravity" && (to === "claude" || to === "codex"))
+  );
+}
 
 /**
  * The permission mode after a harness switch (D7): the next profile's, but

@@ -64,7 +64,7 @@ import {
   socketFile,
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
-import { META_PROFILE, switchedMode, TAKES_NO_HISTORY } from "./profiles.ts";
+import { canSwitchHarness, META_PROFILE, switchedMode } from "./profiles.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -1348,10 +1348,10 @@ export async function startRunner(
         if ("preview" in r && typeof r.preview !== "boolean") {
           return refuse("bad_request", "preview is true or false");
         }
-        if (TAKES_NO_HISTORY.includes(profile.harness as Harness)) {
+        if (!canSwitchHarness(record.harness, profile.harness as Harness)) {
           return refuse(
             "bad_request",
-            `no harness switch goes onto ${harnessName(profile.harness as string)} yet`,
+            `no harness switch goes from ${harnessName(record.harness)} onto ${harnessName(profile.harness as string)} yet`,
           );
         }
         if (profile.name === record.profile.name) {
@@ -1469,7 +1469,13 @@ export async function startRunner(
               { harness: record.harness, model: record.model },
               { harness: next.harness, model: next.model },
             );
-            from = { history: { items, marker: { id, text } } };
+            from = {
+              history: {
+                items,
+                marker: { id, text },
+                source: { harness: record.harness, id: own.value },
+              },
+            };
             chain = { marker: id, earlier: [...(own.earlier ?? []), stint] };
           }
           await startHarness(from, {

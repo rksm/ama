@@ -134,10 +134,24 @@ test("GET models names the other profiles, also one of the agent's own harness, 
   expect(answer.profiles).toEqual([
     { name: "codex", harness: "codex" },
     { name: "pi", harness: "pi" },
-    // No harness switch goes onto Antigravity yet.
+    { name: "antigravity", harness: "antigravity" },
     { name: "claude-work", harness: "claude" },
     { name: "pi-router", harness: "pi" },
   ]);
+  // A Pi agent does not get Antigravity in its switch targets.
+  const piAgent = agentOf(
+    record({
+      harness: "pi",
+      profile: { name: "pi", command: "pi", args: [], env: {} },
+      cwd: "/home/sample/project",
+    }),
+  );
+  const piOnly = setup([{ ...piAgent, id: "w1:pi" }]);
+  piOnly.store.setConfig({ ...DEFAULT_CONFIG, profiles: PROFILES }, null);
+  const piAnswer = await (await piOnly.get("w1:pi")).json();
+  expect(piAnswer.profiles.map((p: { name: string }) => p.name)).not.toContain(
+    "antigravity",
+  );
   // The record named "opus" with its window. No record named "plain".
   expect(
     answer.models.map((m: { id: string; window: number | null }) => [
@@ -195,7 +209,7 @@ test("GET models of the agent's own profile answers as without it, and of an unk
   const { get, listed } = withProfiles();
   const own = await (await get("w1:p1", "?profile=claude")).json();
   expect(own.program).toBe("claude");
-  expect(own.profiles).toHaveLength(4);
+  expect(own.profiles).toHaveLength(5);
   expect((await get("w1:p1", "?profile=gone")).status).toBe(400);
   expect((await get("w1:p1", "?profile=")).status).toBe(400);
   expect(listed).toEqual(["local claude /home/sample/project"]);

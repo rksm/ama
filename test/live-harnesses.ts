@@ -35,9 +35,10 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTranscript } from "../src/ai/transcript.ts";
+import { chainPage } from "../src/conversation/chain.ts";
 import { newestPage } from "../src/conversation/read.ts";
 import type { AgentRecord } from "../src/runner/record.ts";
-import { killUnit, SELF } from "../src/runner/units.ts";
+import { killUnit, runnerLives, SELF } from "../src/runner/units.ts";
 import { agentOf } from "../src/server/records.ts";
 
 type Env = Record<string, string>;
@@ -99,9 +100,11 @@ const profiles = {} as Record<Harness, object>;
  * its folder meanwhile.
  */
 const nextProfiles = {} as Record<Harness, object>;
-/** Antigravity's profile, with its own scratch --gemini-dir, and the Claude profile it switches onto. */
+/** Antigravity's profile, with its own scratch --gemini-dir, and the profiles it switches onto. */
 let agyProfile: object;
-let agyNextProfile: object;
+let agyClaudeProfile: object;
+let agyCodexProfile: object;
+let agyBackProfile: object;
 
 beforeAll(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "ama-live-")));
@@ -151,20 +154,41 @@ beforeAll(async () => {
   }
   const agyDir = join(root, "antigravity");
   const agyGemini = join(agyDir, "gemini");
-  const agyNextDir = join(agyDir, "next");
+  const agyBackGemini = join(agyDir, "gemini-back");
+  const agyClaudeDir = join(agyDir, "next-claude");
+  const agyCodexDir = join(agyDir, "next-codex");
   await mkdir(agyGemini, { recursive: true });
-  await mkdir(agyNextDir);
+  await mkdir(agyBackGemini, { recursive: true });
+  await mkdir(agyClaudeDir);
+  await mkdir(agyCodexDir);
+  const agyCmd = await command("antigravity-cli", "agy", agyDir);
   agyProfile = {
     harness: "antigravity",
     name: "antigravity",
-    command: await command("antigravity-cli", "agy", agyDir),
+    command: agyCmd,
     args: ["--gemini-dir", agyGemini, "--disable-telemetry"],
     env: {},
   };
-  agyNextProfile = {
-    ...profiles.claude,
-    env: await configFolder("claude", agyNextDir),
+  agyBackProfile = {
+    harness: "antigravity",
+    name: "antigravity-back",
+    command: agyCmd,
+    args: ["--gemini-dir", agyBackGemini, "--disable-telemetry"],
+    env: {},
   };
+  agyClaudeProfile = {
+    ...profiles.claude,
+    name: "agy-claude",
+    env: await configFolder("claude", agyClaudeDir),
+  };
+  agyCodexProfile = {
+    ...profiles.codex,
+    name: "agy-codex",
+    env: await configFolder("codex", agyCodexDir),
+  };
+  // Build the repo's pinned OmniSession package so systemd user units use it
+  // even before a NixOS switch puts `omni` on the user's PATH.
+  env.AMA_OMNI = join(await buildFlakePackage(".#omnisession"), "bin", "omni");
 }, 600_000);
 
 afterAll(async () => {
@@ -195,6 +219,21 @@ async function ama(args: string[], stdin = ""): Promise<string> {
 
 const record = async (id: string) =>
   JSON.parse(await ama(["agent", "get", id])) as AgentRecord;
+
+/** The path of a package from this repo's flake, such as `.#omnisession`. */
+async function buildFlakePackage(attr: string): Promise<string> {
+  const build = Bun.spawn(
+    ["nix", "build", "--no-link", "--print-out-paths", `${REPO}${attr}`],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [out, err, code] = await Promise.all([
+    new Response(build.stdout).text(),
+    new Response(build.stderr).text(),
+    build.exited,
+  ]);
+  if (code !== 0) throw new Error(`nix build ${attr}: ${err}`);
+  return out.trim();
+}
 
 /** The path of the binary that flake.lock pins for a harness. */
 async function pinned(pkg: string): Promise<string> {
@@ -286,6 +325,15 @@ async function reload(id: string): Promise<AgentRecord> {
   throw new Error(`no next logic took the agent ${id}`);
 }
 
+/** Closes an agent, waits for its runner unit to exit, and resumes it in a fresh process. */
+async function closeAndResume(id: string): Promise<void> {
+  await ama(["agent", "close", id]);
+  for (let i = 0; i < 100 && (await runnerLives(session, id, env)); i++) {
+    await Bun.sleep(50);
+  }
+  await ama(["agent", "resume", id]);
+}
+
 /**
  * Reloads the agent's logic and then closes and resumes it, both before its
  * first prompt, so that the harness has written no conversation yet. Codex
@@ -294,8 +342,7 @@ async function reload(id: string): Promise<AgentRecord> {
 async function beforeFirstPrompt(id: string): Promise<void> {
   expect((await settle(id)).activity).toBe("idle");
   expect((await reload(id)).closed).toBeNull();
-  await ama(["agent", "close", id]);
-  await ama(["agent", "resume", id]);
+  await closeAndResume(id);
 }
 
 /**
@@ -487,7 +534,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
   }, 600_000);
 }
 
-test.concurrent("antigravity: a reload and a resume before the first prompt, a reply and its transcript, a side question, a stop, a resume, a fork and its clear, a rewind, an edit, and a switch away onto claude", async () => {
+test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches with Claude Code and Codex", async () => {
   const id = "live-agy";
   const forkId = "live-agy-f";
   const folder = join(root, "antigravity", "folder");
@@ -670,18 +717,182 @@ test.concurrent("antigravity: a reload and a resume before the first prompt, a r
   expect(afterEditReply).toContain(EDIT_WORD);
   expect(afterEditReply).not.toContain(WORD);
 
-  // A harness switch away from Antigravity hands its active entries onto Claude.
+  // Run a shell command in Antigravity so the switch carries tool history too.
+  await writeFile(join(folder, "agy-tool.txt"), "TOOL_TOKEN_7419\n");
+  await ama(
+    ["agent", "prompt", id],
+    "Run the shell command `cat agy-tool.txt` in the current folder and reply with the token it prints only.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect(await ama(["agent", "read", id])).toContain("TOOL_TOKEN_7419");
+
+  // Preview has no side effects.
+  const beforePreview = await record(id);
+  const preview = JSON.parse(
+    await ama(
+      [
+        "agent",
+        "harness",
+        id,
+        "--profile",
+        "-",
+        "--preview",
+        ...HARNESSES.claude.model,
+      ],
+      JSON.stringify(agyClaudeProfile),
+    ),
+  ) as {
+    ok: boolean;
+    empty: boolean;
+    counts: { prompts: number; calls: number };
+  };
+  expect(preview.ok).toBe(true);
+  expect(preview.empty).toBe(false);
+  expect(preview.counts.prompts).toBeGreaterThanOrEqual(2);
+  expect(preview.counts.calls).toBeGreaterThanOrEqual(1);
+  expect((await record(id)).conversation?.value).toBe(
+    beforePreview.conversation?.value,
+  );
+
+  // Induced failure (non-existent target binary) rolls back cleanly and keeps source usable.
+  const badSwitch = Bun.spawn(
+    [
+      ...SELF,
+      "agent",
+      "harness",
+      id,
+      "--profile",
+      "-",
+      ...HARNESSES.claude.model,
+    ],
+    {
+      env,
+      stdin: new TextEncoder().encode(
+        JSON.stringify({
+          ...agyClaudeProfile,
+          name: "bad-claude",
+          command: "/nonexistent/claude-binary",
+        }),
+      ),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expect(await badSwitch.exited).not.toBe(0);
+  const afterFail = await record(id);
+  expect(afterFail.harness).toBe("antigravity");
+  expect(afterFail.conversation?.value).toBe(beforePreview.conversation?.value);
+
+  // 1) Antigravity -> Claude Code (via OmniSession).
   await ama(
     ["agent", "harness", id, "--profile", "-", ...HARNESSES.claude.model],
-    JSON.stringify(agyNextProfile),
+    JSON.stringify(agyClaudeProfile),
   );
   expect((await record(id)).harness).toBe("claude");
   await ama(
     ["agent", "prompt", id],
-    "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+    "Without running any tool: state the codeword from my first message and the token that `cat agy-tool.txt` printed.",
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
-  expect((await ama(["agent", "read", id])).toLowerCase()).toContain(EDIT_WORD);
+  const claudeReply = await ama(["agent", "read", id]);
+  expect(claudeReply.toLowerCase()).toContain(EDIT_WORD);
+  expect(claudeReply).toContain("TOOL_TOKEN_7419");
+  expect(claudeReply.toLowerCase()).not.toContain(REWIND_WORD);
+
+  // New tool work + resume in Claude Code.
+  await writeFile(join(folder, "claude-tool.txt"), "CLAUDE_TOKEN_8520\n");
+  await ama(
+    ["agent", "prompt", id],
+    "Run `cat claude-tool.txt` with your shell tool and reply with the token it prints only.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect(await ama(["agent", "read", id])).toContain("CLAUDE_TOKEN_8520");
+  await closeAndResume(id);
+
+  // 2) Claude Code -> Antigravity (via OmniSession, multi-stint switch back).
+  await ama(
+    ["agent", "harness", id, "--profile", "-", "--model", "gemini-3.8-flash"],
+    JSON.stringify(agyBackProfile),
+  );
+  const agyAfterClaude = await record(id);
+  expect(agyAfterClaude.harness).toBe("antigravity");
+  expect(agyAfterClaude.conversation?.earlier?.length).toBe(2);
+  await ama(
+    ["agent", "prompt", id],
+    "Without running any tool: state the codeword from the first message and the token from `cat claude-tool.txt`.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  const agyReply1 = await ama(["agent", "read", id]);
+  expect(agyReply1.toLowerCase()).toContain(EDIT_WORD);
+  expect(agyReply1).toContain("CLAUDE_TOKEN_8520");
+  // Resume Antigravity in a fresh process and verify it kept the reply + chain.
+  await closeAndResume(id);
+
+  // 3) Antigravity -> Codex (via OmniSession).
+  await ama(
+    ["agent", "harness", id, "--profile", "-", ...HARNESSES.codex.model],
+    JSON.stringify(agyCodexProfile),
+  );
+  expect((await record(id)).harness).toBe("codex");
+  await ama(
+    ["agent", "prompt", id],
+    "Without running any tool: state the codeword from the first message and the token from `cat claude-tool.txt`.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  const codexReply = await ama(["agent", "read", id]);
+  expect(codexReply.toLowerCase()).toContain(EDIT_WORD);
+  expect(codexReply).toContain("CLAUDE_TOKEN_8520");
+  await writeFile(join(folder, "codex-tool.txt"), "CODEX_TOKEN_9631\n");
+  await ama(
+    ["agent", "prompt", id],
+    "Run `cat codex-tool.txt` with your shell tool and reply with the token it prints only.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect(await ama(["agent", "read", id])).toContain("CODEX_TOKEN_9631");
+  await closeAndResume(id);
+
+  // 4) Codex -> Antigravity (via OmniSession).
+  await ama(
+    ["agent", "harness", id, "--profile", "-", "--model", "gemini-3.8-flash"],
+    JSON.stringify(agyProfile),
+  );
+  const agyAfterCodex = await record(id);
+  expect(agyAfterCodex.harness).toBe("antigravity");
+  expect(agyAfterCodex.conversation?.earlier?.length).toBe(4);
+  await ama(
+    ["agent", "prompt", id],
+    "Without running any tool: state the codeword from the first message and the token from `cat codex-tool.txt`.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  const agyReply2 = await ama(["agent", "read", id]);
+  expect(agyReply2.toLowerCase()).toContain(EDIT_WORD);
+  expect(agyReply2).toContain("CODEX_TOKEN_9631");
+
+  // Walk chainPage from newest to oldest and verify switch dividers appear and no prompt is duplicated.
+  const allEntries = [];
+  let cursor: number | null = null;
+  for (let i = 0; i < 20; i++) {
+    const page = await chainPage(agentOf(now), null, cursor);
+    if (!page) break;
+    allEntries.unshift(...page.entries);
+    if (page.before === null) break;
+    cursor = page.before;
+  }
+  const switchDividers = allEntries.filter(
+    (e) => e.kind === "divider" && e.label.startsWith("Switched from "),
+  );
+  expect(switchDividers).toHaveLength(4);
+  const promptsWithEditWord = allEntries.filter(
+    (e) => e.kind === "prompt" && e.text.includes(EDIT_WORD),
+  );
+  expect(promptsWithEditWord).toHaveLength(1);
+
   await ama(["agent", "close", id]);
-}, 600_000);
+}, 900_000);

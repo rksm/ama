@@ -3,6 +3,7 @@
 // and turns the thread's events into the adapter's events. BRIEF.org, "The
 // Codex adapter" and "Codex's app-server", hold the spec and protocol facts.
 
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
@@ -16,6 +17,8 @@ import type {
   Prompt,
 } from "./adapter.ts";
 import { formQuestions } from "./mcp-form.ts";
+import { materializeWithOmni } from "./omnisession.ts";
+import { usesOmniSession } from "./profiles.ts";
 import type { ToolCall } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
@@ -77,6 +80,22 @@ export async function startCodex(
     options.from && "conversation" in options.from ? options.from : null;
   let { permissionMode } = options;
   checkMode(permissionMode);
+  const codexHome =
+    options.env.CODEX_HOME || join(options.env.HOME || homedir(), ".codex");
+  const omniImport =
+    history?.source && usesOmniSession(history.source.harness, "codex")
+      ? await materializeWithOmni({
+          target: "codex",
+          history,
+          source: history.source,
+          cwd,
+          command: options.command,
+          args: options.args,
+          env: options.env,
+          targetConfigDir: codexHome,
+          log,
+        })
+      : null;
   const argv = [options.command, ...options.args, "app-server"];
   const child = options.spawn({ argv, cwd, env: options.env, fixed: argv });
 
@@ -744,21 +763,29 @@ export async function startCodex(
     // nothing and sends each pending request again (E-codex, F5).
     const opened = await (attach
       ? request("thread/resume", { threadId, excludeTurns: true })
-      : from
-        ? request(from.fork ? "thread/fork" : "thread/resume", {
-            threadId: from.conversation.value,
+      : omniImport
+        ? request("thread/resume", {
+            threadId: omniImport.sessionId,
             cwd,
             model: model ?? undefined,
             excludeTurns: true,
             developerInstructions: INSTRUCTIONS,
           })
-        : start()
+        : from
+          ? request(from.fork ? "thread/fork" : "thread/resume", {
+              threadId: from.conversation.value,
+              cwd,
+              model: model ?? undefined,
+              excludeTurns: true,
+              developerInstructions: INSTRUCTIONS,
+            })
+          : start()
     ).catch(async (err: Error) => {
       // Codex writes a thread's rollout only with its first turn, and
       // resumes or forks no thread without one, also on the app-server that
       // holds it (runner F7). Such a thread has no turn to lose, so a new
       // thread takes its place, as for a new agent.
-      if (!err.message.includes("no rollout found")) throw err;
+      if (omniImport || !err.message.includes("no rollout found")) throw err;
       log(`codex: the thread ${threadId} has no rollout, so a new one starts`);
       // Codex unloads an idle thread that has no subscriber.
       if (attach) {
@@ -767,7 +794,7 @@ export async function startCodex(
       return start();
     });
     take(opened);
-    if (history) {
+    if (history && !omniImport) {
       // A harness switch: the history goes in before anything else reaches
       // the new thread (BRIEF.org, "The harness switch").
       await request("thread/inject_items", {

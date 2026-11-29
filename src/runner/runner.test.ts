@@ -1703,8 +1703,8 @@ test("a harness switch refuses what it cannot switch", async () => {
       profile: { harness: "fake", ...claudeFake("fake-b"), name: "meta" },
     }),
   ).toBe("bad_request");
-  // No switch goes onto Antigravity yet, and it is refused before the old
-  // harness stops.
+  // No switch from the fake harness goes onto Antigravity, and it is refused
+  // before the old harness stops.
   const before = (await call(agent, { type: "get" })).record as AgentRecord;
   expect(
     await call(agent, {
@@ -1720,7 +1720,8 @@ test("a harness switch refuses what it cannot switch", async () => {
   ).toMatchObject({
     ok: false,
     error: "bad_request",
-    message: "no harness switch goes onto Antigravity yet",
+    message:
+      "no harness switch goes from the fake harness onto Antigravity yet",
   });
   expect((await call(agent, { type: "get" })).record?.rev).toBe(before.rev);
   await call(agent, { type: "prompt", text: "work 2000" });

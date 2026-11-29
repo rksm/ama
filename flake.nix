@@ -18,9 +18,21 @@
       ];
     in
     {
-      packages = forAllSystems (system: {
-        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
-      });
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          omnisession = pkgs.callPackage ./nix/omnisession.nix { };
+        in
+        {
+          default = pkgs.callPackage ./nix/package.nix { inherit omnisession; };
+          inherit omnisession;
+        }
+      );
+
+      overlays.default = final: _prev: {
+        omnisession = final.callPackage ./nix/omnisession.nix { };
+      };
 
       homeManagerModules.default = import ./nix/module.nix self;
 
@@ -28,6 +40,7 @@
       checks = forAllSystems (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/check.nix {
           all-my-agents = self.packages.${system}.default;
+          omnisession = self.packages.${system}.omnisession;
         };
       });
 
@@ -47,6 +60,7 @@
               pkgs.biome
               # For just install. macOS has no flock of its own.
               pkgs.flock
+              self.packages.${system}.omnisession
             ];
           };
         }

@@ -262,12 +262,18 @@ function eventItems(
     // items next to them carry injected context too.
     case "user_message": {
       const text = p.message ?? "";
+      // OmniSession materializes the harness-switch marker through Codex's
+      // externalAgentConfig/import, which records it as a user_message event.
+      const marker = markerDivider(text, time);
+      if (marker) return [marker];
       const images = (p.images ?? []).flatMap((url) => imageFromUrl(url) ?? []);
       return text || images.length > 0
         ? [{ kind: "prompt", text, absorbed: false, images, time }]
         : [];
     }
     case "agent_message":
+      // Codex's externalAgentConfig/import appends this sentinel after imported turns.
+      if (p.message === "<EXTERNAL SESSION IMPORTED>") return [];
       return reply(p.message ?? "", p.phase, time);
     case "agent_reasoning":
       return p.text ? [{ kind: "thinking", text: p.text, time }] : [];

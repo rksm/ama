@@ -19,6 +19,7 @@ systems=(x86_64-linux aarch64-darwin)
 version() { nix eval --raw --inputs-from . "llm-agents#$1.version"; }
 versions() { for p in "${packages[@]}"; do echo "$p $(version "$p")"; done; }
 sdk_version() { bun -e 'console.log((await Bun.file("package.json").json()).dependencies["@anthropic-ai/claude-agent-sdk"])'; }
+omni_version() { sed -n 's/^  version = "\([^"]*\)";/\1/p' nix/omnisession.nix | head -n 1; }
 give_up() {
   echo "$1"
   cd "$repo"
@@ -31,6 +32,7 @@ if [ ! -d "$dir" ]; then
   cd "$dir"
   before=$(versions)
   sdk_before=$(sdk_version)
+  omni_before=$(omni_version)
   nix flake update llm-agents
 
   # Every machine takes these packages from numtide's cache. A commit that
@@ -58,7 +60,11 @@ if [ ! -d "$dir" ]; then
   [ "$sdk" = "$sdk_before" ] ||
     bun add --exact --omit optional "@anthropic-ai/claude-agent-sdk@$sdk"
 
-  git diff --quiet -- flake.lock package.json bun.lock &&
+  # OmniSession: pinned in nix/omnisession.nix, used by ama and Robert's NixOS/macOS configs.
+  nix/update-omnisession.sh
+  omni=$(omni_version)
+
+  git diff --quiet -- flake.lock package.json bun.lock nix/omnisession.nix &&
     give_up "The harnesses are up to date."
 
   # A new bun.lock changes the hash of node_modules, which the build names.
@@ -72,14 +78,17 @@ if [ ! -d "$dir" ]; then
     awk '$2 != $3 { printf "- %s %s to %s\n", $1, $2, $3 }')
   [ "$sdk" = "$sdk_before" ] ||
     changes+=$'\n'"- the Claude Agent SDK $sdk_before to $sdk"
-  git add flake.lock package.json bun.lock nix/package.nix
+  [ "$omni" = "$omni_before" ] ||
+    changes+=$'\n'"- omnisession $omni_before to $omni"
+  git add flake.lock package.json bun.lock nix/package.nix nix/omnisession.nix
   git commit -q -F - <<EOF
 Update the harnesses
 
 $changes
 
 just update-harnesses moved llm-agents to its newest commit that numtide's
-cache holds, and the Agent SDK to the release made for its Claude Code.
+cache holds, the Agent SDK to the release made for its Claude Code, and
+omnisession to its newest GitHub release.
 EOF
 fi
 
@@ -96,7 +105,7 @@ fail() {
 }
 just check || fail "just check"
 just test || fail "just test"
-nix build --no-link .#default || fail "nix build"
+nix build --no-link .#default .#omnisession || fail "nix build"
 just live-harnesses || fail "just live-harnesses"
 
 # The merge carries all of live. Work of others on it that main lacks needs
