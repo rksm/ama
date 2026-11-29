@@ -332,10 +332,7 @@ test("every line has the keys of a line of its kind that Pi loaded in H0.4", () 
     ]);
   const loaded = new Set(
     readFileSync(
-      join(
-        import.meta.dir,
-        "../../docs/harness-switch/E-pi/e1-full-written.jsonl",
-      ),
+      join(import.meta.dir, "fixtures/pi/e1-full-written.jsonl"),
       "utf8",
     )
       .split("\n")
