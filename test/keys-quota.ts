@@ -265,6 +265,31 @@ test("the seed estimates the weeks before the history from the transcripts' call
   ).toContain("Usual week: needs a week of history");
 });
 
+test("the Ledger says how much of their weekly limits each pool and account use", async () => {
+  await quotaPage();
+  // The seed's estimates cover the last week of the stand-in's calls.
+  await until(
+    `[...document.querySelectorAll("#rows .weekly")].some((w) => w.textContent.includes("in the last 4 weeks"))`,
+  );
+  expect(await text("#rows .fact .name")).toBe("Weekly use");
+  expect(await text("#rows .weekly")).toContain("this week's windows end at");
+  // An open weekly row: where each account's window ends, and its past
+  // weeks, of which the history saw none yet.
+  await js(
+    `document.querySelector('#rows .stat[data-key="claude 7d"]').click()`,
+  );
+  await until(`document.querySelector("#rows .detail .col-end[title]")`);
+  const ends = await js<string[]>(
+    `[...document.querySelectorAll("#rows .detail .accounts .col-end[title]")].map((e) => e.textContent)`,
+  );
+  expect(ends).toHaveLength(4);
+  for (const end of ends) expect(end).toMatch(/^\d+(–\d+)?%$/);
+  expect(await text("#rows .detail .col-past:not(.head)")).toBe("—");
+  await js(
+    `document.querySelector('#rows .stat[data-key="claude 7d"]').click()`,
+  );
+});
+
 test("g asks the providers now, as the mode line's segment says", async () => {
   await quotaPage();
   const before = (await answer()).fetchedAt;

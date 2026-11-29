@@ -1481,12 +1481,13 @@ export const CONVERSATION = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Fold or unfold the block",
+        label: "Fold or unfold the block, or go to the next link",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Collapse all, or expand all when all blocks are folded",
+        label:
+          "Collapse all, or expand all when all are folded, or go to the previous link",
         keys: ["S-TAB"],
       },
     ],

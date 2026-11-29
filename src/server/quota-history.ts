@@ -4,7 +4,9 @@
 // last numbers. It keeps 5 weeks of samples in quota-history.json in the
 // state folder, every sample of the last 2 days and one an hour before
 // them, and derives from them what each answer carries: the pace of the
-// last 24 hours, the pace of a usual week, and the mean so far. While a
+// last 24 hours, the pace of a usual week, the mean so far, and for a
+// weekly window the use of the last 4 weeks and each account's use when
+// its window reset, which it keeps from each reset on. While a
 // window's history is shorter than a week, the seed (quota-seed.ts) puts
 // estimates from the transcripts before its first sample, once a run.
 
@@ -37,6 +39,8 @@ export interface SavedHistory {
   estimated: Record<string, number>;
   /** The version of the seed that made the estimates (SEED_VERSION), 0 before any. */
   seed: number;
+  /** Each weekly pool window's ends, by "<provider> <window>": when an account's window reset, the account, and its use, the last that the history saw. */
+  ends: Record<string, [at: number, account: string, used: number][]>;
 }
 
 export function quotaHistoryFile(stateDir: string): string {
@@ -50,7 +54,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 /** The saved history, without the entries of the wrong shape that a hand edit can leave. */
 export function loadQuotaHistory(file: string): Promise<SavedHistory> {
-  const empty = { last: {}, samples: {}, estimated: {}, seed: 0 };
+  const empty = { last: {}, samples: {}, estimated: {}, seed: 0, ends: {} };
   return loadJson(file, empty, (data) => {
     if (!isObject(data) || !isObject(data.last) || !isObject(data.samples))
       throw new Error("not a quota history");
@@ -78,10 +82,25 @@ export function loadQuotaHistory(file: string): Promise<SavedHistory> {
     const estimated = Object.entries(
       isObject(data.estimated) ? data.estimated : {},
     ).filter((e): e is [string, number] => isNumber(e[1]));
+    // A history from before the ends has none.
+    const ends = Object.entries(isObject(data.ends) ? data.ends : {}).map(
+      ([key, list]): [string, SavedHistory["ends"][string]] => [
+        key,
+        (Array.isArray(list) ? list : []).filter(
+          (e): e is [number, string, number] =>
+            Array.isArray(e) &&
+            e.length === 3 &&
+            isNumber(e[0]) &&
+            typeof e[1] === "string" &&
+            isNumber(e[2]),
+        ),
+      ],
+    );
     return {
       last: Object.fromEntries(last),
       samples: Object.fromEntries(samples),
       estimated: Object.fromEntries(estimated),
+      ends: Object.fromEntries(ends),
       // The first seed wrote no version.
       seed: isNumber(data.seed) ? data.seed : estimated.length ? 1 : 0,
     };
@@ -118,20 +137,28 @@ export class QuotaHistory {
           now,
         );
         if (!accounts.length) continue;
+        const key = `${pool.provider} ${w.name}`;
+        const weekly = (windowSpan(w.name) ?? 0) > DAY;
         // An account's use since its last numbers: all of it after a reset.
+        // A weekly window's reset ends it at the use that the history saw
+        // last.
         let gain: number | null = null;
         for (const a of accounts) {
-          const key = `${a.id} ${w.name}`;
-          const before = this.data.last[key];
-          if (before)
+          const before = this.data.last[`${a.id} ${w.name}`];
+          if (before) {
+            const reset = now >= before[1];
             gain =
-              (gain ?? 0) +
-              (now >= before[1] ? a.used : Math.max(0, a.used - before[0]));
-          last[key] = [a.used, a.resetAt];
+              (gain ?? 0) + (reset ? a.used : Math.max(0, a.used - before[0]));
+            if (reset && weekly)
+              this.data.ends[key] = [
+                ...(this.data.ends[key] ?? []),
+                [before[1], a.id, before[0]],
+              ];
+          }
+          last[`${a.id} ${w.name}`] = [a.used, a.resetAt];
         }
         const used =
           accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
-        const key = `${pool.provider} ${w.name}`;
         this.data.samples[key] = [
           ...(this.data.samples[key] ?? []),
           [now, round(used), gain === null ? null : round(gain)],
@@ -145,6 +172,11 @@ export class QuotaHistory {
         delete this.data.samples[key];
         delete this.data.estimated[key];
       }
+    }
+    for (const [key, ends] of Object.entries(this.data.ends)) {
+      const kept = ends.filter(([at]) => at >= now - KEEP_MS);
+      if (kept.length) this.data.ends[key] = kept;
+      else delete this.data.ends[key];
     }
     this.save();
     return this.summaries(quota);
@@ -205,7 +237,16 @@ export class QuotaHistory {
           w.name,
           this.data.samples[key] ?? [],
           quota.fetchedAt,
-          this.data.estimated[key] || null,
+          {
+            estimatedUntil: this.data.estimated[key] || null,
+            accounts: forecastAccounts(
+              quota.accounts,
+              pool.provider,
+              w.name,
+              quota.fetchedAt,
+            ).length,
+            ends: this.data.ends[key] ?? [],
+          },
         );
       }),
     );
@@ -243,7 +284,16 @@ export function summary(
   name: string,
   samples: Sample[],
   now: number,
-  estimatedUntil: number | null = null,
+  {
+    estimatedUntil = null,
+    accounts = 1,
+    ends = [],
+  }: {
+    estimatedUntil?: number | null;
+    /** The accounts that the pool counts now, whose limits the weeks' use shares. */
+    accounts?: number;
+    ends?: SavedHistory["ends"][string];
+  } = {},
 ): WindowHistory {
   const weekly = (windowSpan(name) ?? 0) > DAY;
   const spans: { from: number; to: number; gain: number }[] = [];
@@ -297,5 +347,33 @@ export function summary(
       continue;
     past.push([at, used]);
   }
-  return { provider, name, recent, usual, past, estimatedUntil };
+  // A weekly window's use in each of the last 4 seven-day spans, of the
+  // accounts' limits, where the history covers nearly all of the span.
+  const weeks: (number | null)[] = [];
+  if (weekly)
+    for (let k = 3; k >= 0; k--) {
+      const to = now - k * 7 * DAY;
+      const from = to - 7 * DAY;
+      let use = 0;
+      let covered = 0;
+      for (const s of spans) {
+        const part = Math.min(s.to, to) - Math.max(s.from, from);
+        if (part <= 0) continue;
+        use += (s.gain * part) / (s.to - s.from);
+        covered += part;
+      }
+      weeks.push(covered >= 6.5 * DAY ? round(use / accounts) : null);
+    }
+  return {
+    provider,
+    name,
+    recent,
+    usual,
+    past,
+    estimatedUntil,
+    weeks,
+    ends: weekly
+      ? ends.map(([at, account, used]) => ({ account, at, used }))
+      : [],
+  };
 }

@@ -1934,12 +1934,16 @@ export function openConversation(
             toggle("show-context", "Show context", showContext),
             toggle("show-tools", "Show tool calls", showTools),
             toggle("show-thinking", "Show thinking", showThinking),
-            command(
-              "toggle-fold-all",
-              container.querySelector(OPEN_BLOCK)
-                ? "Collapse all"
-                : "Expand all",
-            ),
+            {
+              ...command(
+                "toggle-fold-all",
+                container.querySelector(OPEN_BLOCK)
+                  ? "Collapse all"
+                  : "Expand all",
+              ),
+              // Away from a fold, S-TAB goes to a link instead.
+              run: toggleAll,
+            },
           ].map((item) => ({ ...item, section: "View" })),
         ],
         { note },
@@ -4933,6 +4937,14 @@ export function openConversation(
     const linkAtCursor = () =>
       point.node()?.parentElement?.closest<HTMLAnchorElement>("a[href]");
 
+    /** The selected block's fold toggle, which a click on the block's head would click. */
+    const foldToggle = () =>
+      selectedBlock()?.querySelector<HTMLElement>(
+        ":scope > summary, :scope > .run-toggle, :scope > details > summary",
+      );
+    /** Collapse all, or Expand all when nothing is open. */
+    const toggleAll = () => setAll(!container.querySelector(OPEN_BLOCK));
+
     const RUN: Run<typeof CONVERSATION> = {
       "next-block": () => hold(() => moveSelection("next-row")),
       "previous-block": () => hold(() => moveSelection("previous-row")),
@@ -4983,18 +4995,26 @@ export function openConversation(
         view.scrollTop -= LINES;
       },
 
-      // TAB clicks what a click would: the block's summary, or its run's toggle.
+      // At a block that folds, TAB clicks what a click would: the block's
+      // summary, or its run's toggle. With the cursor on a link, or in a
+      // block that does not fold, it goes to the next link, as in an Emacs
+      // help buffer, so a link in an open block does not stop the walk.
       "toggle-fold": () =>
         hold(() => {
-          const block = selectedBlock();
-          const toggle = block?.querySelector<HTMLElement>(
-            ":scope > summary, :scope > .run-toggle, :scope > details > summary",
-          );
+          const toggle = linkAtCursor() ? null : foldToggle();
           if (toggle) toggle.click();
-          else echo(block ? "This block does not fold" : "No block selected");
+          else if (!point.toLink("forward")) echo("No link after the cursor");
         }),
-      // As the header line's button does: Collapse all, or Expand all when nothing is open.
-      "toggle-fold-all": () => setAll(!container.querySelector(OPEN_BLOCK)),
+      // S-TAB as TAB: at a block that folds, as the header line's button
+      // does, Collapse all, or Expand all when nothing is open. Else the
+      // previous link.
+      "toggle-fold-all": () => {
+        if (!linkAtCursor() && foldToggle()) toggleAll();
+        else
+          hold(() => {
+            if (!point.toLink("backward")) echo("No link before the cursor");
+          });
+      },
 
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),

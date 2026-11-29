@@ -37,7 +37,6 @@
     padding: 0 0 48px;
   }
   .sub {
-    max-width: 80ch;
     margin: 10px 2ch 6px;
     font: 15px / 22px var(--prose);
     color: var(--dim);
@@ -237,6 +236,30 @@
     background: var(--blocked);
   }
 
+  /* Small bars of shares used: past weeks, and a lighter one for where the
+     current windows end. */
+  .bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+    vertical-align: -2px;
+  }
+  .bars i {
+    width: 5px;
+    background: var(--mark);
+  }
+  .bars i.next {
+    background: color-mix(in oklab, var(--mark) 40%, transparent);
+  }
+  .bars i.gap {
+    height: 2px;
+    background: var(--mark-soft);
+  }
+  .weekly {
+    white-space: nowrap;
+  }
+
   /* An open row: the accounts behind its mean, and the sum. */
   .detail {
     padding: 10px 2ch 14px 4ch;
@@ -247,7 +270,7 @@
     display: grid;
     grid-template-columns:
       minmax(12ch, 26ch) minmax(12ch, 20ch) 5ch minmax(100px, 1fr)
-      minmax(12ch, 20ch) minmax(12ch, 20ch);
+      8ch minmax(11ch, 15ch) minmax(12ch, 20ch) minmax(12ch, 20ch);
     gap: 4px 2ch;
     align-items: center;
   }
@@ -276,6 +299,12 @@
   .accounts .track i.out {
     background: var(--blocked);
   }
+  .accounts .track i.ahead {
+    background: color-mix(in oklab, var(--mark) 40%, transparent);
+  }
+  .accounts .col-end {
+    text-align: right;
+  }
   .accounts .track .mean {
     position: absolute;
     top: -3px;
@@ -283,7 +312,7 @@
     border-left: 2px dotted var(--text);
   }
   .accounts .unknown {
-    grid-column: span 2;
+    grid-column: span 4;
     font: 14px / 20px var(--prose);
     color: var(--dim);
   }
@@ -610,16 +639,18 @@
       display: none;
     }
     .accounts {
-      grid-template-columns: minmax(8ch, 1fr) minmax(10ch, 1fr) 5ch minmax(
-          60px,
-          1fr
-        );
+      grid-template-columns:
+        minmax(8ch, 1fr) minmax(10ch, 1fr) 5ch minmax(60px, 1fr)
+        8ch minmax(11ch, 14ch);
     }
     .accounts :is(.col-when, .col-seen) {
       display: none;
     }
     .accounts .unknown {
-      grid-column: span 1;
+      grid-column: span 3;
+    }
+    .weekly {
+      white-space: normal;
     }
   }
   /* Narrower still, a window's forecast takes a line of its own. */
@@ -665,9 +696,9 @@
       padding-left: 2ch;
     }
     .accounts {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5ch;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5ch 8ch;
     }
-    .accounts .col-bar {
+    .accounts :is(.col-bar, .col-past) {
       display: none;
     }
     .accounts .unknown {

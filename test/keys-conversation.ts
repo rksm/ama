@@ -566,14 +566,16 @@ test("TAB folds and unfolds the selected call and the selected run", async () =>
   expect(await open()).toBe(false);
 });
 
-test("S-TAB expands all when all blocks are folded, and else collapses all", async () => {
+test("S-TAB at a block that folds expands all when all blocks are folded, and else collapses all", async () => {
   const run = (await blocks())[RUN];
+  await selectBlock(RUN);
   await press("S-TAB");
   expect(await count("#entries details:not([open])")).toBe(0);
   expect(await count('.run-toggle[aria-expanded="false"]')).toBe(0);
-  // p goes from the last block to the run's last call. When the run folds,
-  // its header takes the selection.
-  await press("p");
+  // n goes from the run's header to its last call. When the run folds, its
+  // header takes the selection.
+  await press("n");
+  await press("n");
   await press("S-TAB");
   expect(await count("#entries details[open]")).toBe(0);
   expect(await selected()).toEqual([run]);
@@ -582,6 +584,31 @@ test("S-TAB expands all when all blocks are folded, and else collapses all", asy
   expect(await count("#entries details:not([open])")).toBe(0);
   await pickFromName("Collapse all");
   expect(await count("#entries details[open]")).toBe(0);
+});
+
+test("TAB and S-TAB away from a fold go to the next and the previous link", async () => {
+  const keys = await blocks();
+  const link = () =>
+    js<string | null>(
+      `getSelection().focusNode?.parentElement?.closest("a[href]")?.getAttribute("href") ?? null`,
+    );
+  await press("M->");
+  expect(await selected()).toEqual([keys[LAST]]);
+  await press("TAB");
+  expect(await text("#echo")).toBe("No link after the cursor");
+  // Back through the long reply's two links, and past the folded call to
+  // the first prompt's link.
+  await press("S-TAB");
+  expect([await link(), ...(await selected())]).toEqual([ONE, keys[REPLY]]);
+  await press("S-TAB");
+  expect([await link(), ...(await selected())]).toEqual([PR, keys[REPLY]]);
+  await press("S-TAB");
+  expect([await link(), ...(await selected())]).toEqual([ONE, keys[0]]);
+  await press("S-TAB");
+  expect(await text("#echo")).toBe("No link before the cursor");
+  // On a link, TAB goes on to the next link, even in a block that folds.
+  await press("TAB");
+  expect([await link(), ...(await selected())]).toEqual([PR, keys[REPLY]]);
 });
 
 test("t c shows the context, and the selection stays", async () => {
