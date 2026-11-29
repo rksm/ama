@@ -1812,8 +1812,8 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
 | =C-l= | scroll the selected block to the center, then the top, then the bottom, between the fade under the bar and the panel, as on the overview |
 | =S-↓=, =S-↑= | scroll the conversation a few lines down or up, as the wheel does: the focus and the selection stay. Also in the panel and the other text fields |
-| =TAB= | fold or unfold the selected block |
-| =S-TAB= | Collapse all, or Expand all when all blocks are folded |
+| =TAB= | fold or unfold the selected block. With the cursor on a link, or in a block that does not fold, go to the next link in the blocks' text, as in an Emacs help buffer; =RET= there follows it |
+| =S-TAB= | as =TAB=: at a block that folds, Collapse all, or Expand all when all blocks are folded; else the previous link |
 | =w= then =w=, =b=, =i=, =s=, or =d= | copy the selected block's text, a part of it, the agent's ID, the session ID, or the working directory. A closed agent's page has no =w i= |
 | =C-c '= | open the selected block's text read-only with ~conversation.block-viewer~, on the server's machine |
 | =w= then =>= | put the selected text, or else the selected block, as a quote with a link to the block into the agent's prompt box, and keep the focus and the selection here |

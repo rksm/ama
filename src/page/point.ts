@@ -74,6 +74,13 @@ export interface Point {
    * M-< goes to the start of the first block.
    */
   fromPanel(command: string): void;
+  /**
+   * TAB and S-TAB away from a fold, as in an Emacs help buffer: puts the
+   * point at the start of the next or previous link after the point, or
+   * after the selected block's start, and selects the link's block. Returns
+   * whether there was one.
+   */
+  toLink(direction: Direction): boolean;
 }
 
 export function createPoint(options: {
@@ -1120,6 +1127,27 @@ export function createPoint(options: {
       goTo(selection, [node, offset]);
       settle();
       return !there;
+    },
+    toLink(direction) {
+      const selection = document.getSelection();
+      const from = inText()?.focusNode ?? options.block();
+      if (!selection || !from) return false;
+      const linkOf = (node: Node) =>
+        (node instanceof Element ? node : node.parentElement)?.closest(
+          "a[href]",
+        ) ?? null;
+      const current = linkOf(from);
+      for (const text of texts(from, direction)) {
+        const link = linkOf(text);
+        if (!link || link === current || !container.contains(link)) continue;
+        const [first] = textsIn(link);
+        if (!first) continue;
+        goTo(selection, edgeOf(first, "backward"));
+        resting = null;
+        settle();
+        return true;
+      }
+      return false;
     },
     fromPanel: (command) =>
       options.hold(() => {
