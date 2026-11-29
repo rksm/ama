@@ -1,0 +1,46 @@
+#+TITLE: S5.3: the questionnaire without Pi's terminal
+#+DATE: [2026-11-18 Wed]
+
+* What changed
+
+Robert's questionnaire extension is Pi's example =questionnaire.ts=. =/etc/nixos/shared/home/pi.nix= installs it from the Pi package. It refuses every mode but the terminal, so an agent under the runner (~pi --mode rpc~) could not ask with it.
+
+The new version is =questionnaire.ts.txt=. The diff against Pi's example is =questionnaire.diff.txt=: 38 lines added and 4 removed. It changes three things:
+
+1. The guard checks ~ctx.hasUI~ instead of ~ctx.mode !== "tui"~. So the terminal and RPC mode pass, and the print and JSON modes still get "UI not available".
+2. Outside the terminal, the new function ~askWithDialogs~ asks each question with ~ctx.ui.select~. Its rows are ~1. Label (description)~, and ~Type something.~ when the question allows another answer. That row leads to ~ctx.ui.input~. A dialog without an answer cancels the whole questionnaire. The tool's abort signal ends an open dialog.
+3. In the terminal, the extension draws its widget with ~custom()~ as before. The tool's result text keeps its format: ~Q1: user wrote: mango~ and ~Q2: user selected: 2. large~.
+
+The runner's Pi adapter turns each ~select~ into a choice request and each ~input~ into a form request. So the page's form shows one question at a time, and its answer goes back to the extension.
+
+* Pi 1.6.0
+
+Pi 1.6.0's example is byte for byte the same file as 1.5.2's, so the diff applies unchanged and gives the same file. Nor does Pi 1.6.0 make the example work in RPC mode by itself: its =docs/rpc-extension-ui.md= says that ~custom()~ returns ~undefined~ in RPC mode, and that ~ctx.hasUI~ is true there. Its changelog names no change to the dialogs of RPC mode. So each part of the diff is still needed.
+
+* How it was tested
+
+On 2026-11-18 with Pi 1.5.2, and again on 2026-11-24 with Pi 1.6.0, each time in a scratch agent folder (copies of =auth.json= and =models-store.json=, a short =settings.json= without packages, and the new file in =extensions/=), in a scratch git folder, with the model ~openrouter/z-ai/glm-5.3-flash~. The results were the same on both versions.
+
+- Terminal :: Pi's terminal in a private tmux server. Two questions, answered with keys: "Type something." with "mango", then "large". The tab bar, the "Ready to submit" page, and the tool's result looked as before. The result was ~Q1: user wrote: mango\nQ2: user selected: 2. large~.
+- RPC mode :: a small driver over ~pi --mode rpc~. The questions came as ~select~ ~{"title":"Pick a fruit","options":["1. apple","2. pear","Type something."]}~, then ~input~, then ~select~ for the size. The model's reply was the tool's result text. A ~cancelled: true~ answer, and an ~abort~ while a dialog waited, each gave "User cancelled the questionnaire". The abort's run settled with ~aborted: true~.
+- JSON mode :: on 1.6.0, ~pi --mode json~ got "Error: UI not available (running in non-interactive mode)".
+- The adapter :: an agent under the runner as a real unit (~ama agent start~), answered with ~ama agent answer~: ~3~ (Type something.), ~mango~, ~2~. The record held one request at a time: a choice, a form, a choice. The model got the answers and replied with them. The recorded lines of 1.5.2 are the adapter test's fixture =src/runner/fixtures/pi/questionnaire.jsonl=. On 1.6.0, a wrapper recorded the lines again. Each kind of line had the same fields as in the fixture, so the fixture stays. The page's Pi parser read the session file of that turn: the prompt, the call, its result, and the reply.
+
+* What Robert has to do to install it
+
+The new file no longer comes from the Pi package, so it does not follow Pi's example when Pi updates. =pi.nix.diff= is the change to =/etc/nixos/shared/home/pi.nix=. It applies to the file of 7a53e36 in =/etc/nixos=.
+
+1. In =/etc/nixos=, copy the file and apply the patch, where =W= is this repo's folder:
+
+#+BEGIN_SRC sh
+cd /etc/nixos || exit 1
+mkdir -p shared/home/pi-extensions
+cp "$W/docs/pi-questionnaire/questionnaire.ts.txt" shared/home/pi-extensions/questionnaire.ts
+git apply "$W/docs/pi-questionnaire/pi.nix.diff"
+git add shared/home/pi-extensions/questionnaire.ts shared/home/pi.nix
+#+END_SRC
+
+   Nix sees only the files that git tracks, so the new file needs the ~git add~.
+2. Switch each machine that takes =shared/home/pi.nix=: storm and tuxedo through =shared/linux-home=, agent-1 through =agent-fleet/nix/home.nix=, and airy through =macos/hosts/airy/home=.
+
+Running Pi agents load the new file only after a restart. On 2026-11-24 no Pi agent ran under ama on any machine.

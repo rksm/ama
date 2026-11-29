@@ -1,2 +1,0 @@
-I1126 14:08:05.279534      58 server.go:5311] Resuming 1 conversation(s) interrupted by server restart
-I1126 14:04:46.046030     165 server.go:5311] Resuming 1 conversation(s) interrupted by server restart

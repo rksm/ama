@@ -1,7 +1,0 @@
-# SIGTERM handler of a stand-in: systemctl --user is-system-running, systemctl --user list-jobs, systemctl is-system-running
-# 1. explicit 'systemctl --user stop' of the unit
-2026-11-18T13:10:23.702Z 3356801 SIGTERM: user-state={"code":0,"out":"running","err":""} jobs={"code":0,"out":"27 ama-exp-E5-inner-a.service stop running","err":""} system-state={"code":0,"out":"running","err":""}
-# 2. 'systemctl --user exit' of the (nested, scratch) user manager
-2026-11-18T13:11:38.125Z 3423911 SIGTERM: user-state={"code":1,"out":"stopping","err":""} jobs={"code":0,"out":"29 basic.target               stop  waiting\n22 shutdown.target            start waiting\n27 sockets.target             stop  waiting\n30 app.slice                  stop  waiting\n24 ama-exp-E5-inner-d.service stop  running\n20 systemd-exit.service       start waiting\n26 paths.target               stop  waiting\n19 exit.target                start waiting\n23 ama-exp-E5-inner-e.service stop  running\n25 timers.target              stop  waiting","err":""} system-state={"code":0,"out":"running","err":""}
-# 3. the manager had already exited when the process got SIGTERM
-2026-11-18T13:10:23.765Z 3356807 SIGTERM: user-state={"code":1,"out":"","err":"Failed to connect to user scope bus via local transport: Connection refused"} jobs={"code":1,"out":"","err":"Failed to connect to user scope bus via local transport: Connection refused"} system-state={"code":0,"out":"running","err":""}
