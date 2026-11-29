@@ -519,6 +519,18 @@ test("the closed list holds the closed agents, also those that closed or went wh
     ["agent blocked", "the runner died"],
   ]);
   expect((await listed("started"))[0]?.labels).toEqual(["mine"]);
+
+  // A close with forget (C-u k) leaves no entry and no record.
+  await start("gone", "w1");
+  await waitFor(async () => Boolean(await agentView("gone")), "the start");
+  const gone = await post("api/agents/box/gone/close", { forget: true });
+  expect(gone.status, await gone.clone().text()).toBe(200);
+  await expect(ama(["agent", "get", "gone"])).rejects.toThrow("no agent gone");
+  await waitFor(async () => !(await agentView("gone")), "the forgotten agent");
+  await waitFor(
+    async () => !(await listed()).some((e) => e.name === "agent gone"),
+    "no entry of the forgotten agent",
+  );
 }, 60_000);
 
 test("Resume brings a closed agent back under its ID, with its labels and held prompts, and Restart starts a new runner", async () => {

@@ -2,7 +2,8 @@
 // agent ends its process, so a page only asks. The dialog names the agent
 // that goes. A close-and-cleanup confirms in the same dialog: the server
 // sends the agent "/cleanup" and closes it once the cleanup is done
-// (src/server/cleanup.ts).
+// (src/server/cleanup.ts). A close with `forget` (C-u k) also forgets the
+// agent, so Recently closed does not list it.
 // This module adds the dialog to the page, so no page holds its markup.
 
 import type { ClosePlan } from "../server/actions.ts";
@@ -38,6 +39,7 @@ let closing: {
   machine: string;
   pane: string;
   mode: CloseMode;
+  forget: boolean;
   notice: (text: string) => void;
   signal: AbortSignal;
 } | null = null;
@@ -49,7 +51,8 @@ let asks = 0;
  * closing takes with it. `machine` is the machine's ID or label, and
  * `machineLabel` the label that the dialog names. A failure shows in
  * `notice`, the calling buffer's. When the buffer's `signal` aborts, the
- * dialog does not open, or closes without closing the agent.
+ * dialog does not open, or closes without closing the agent. With `forget`,
+ * a close leaves no entry in Recently closed.
  */
 export async function askClose(
   notice: (text: string) => void,
@@ -58,6 +61,7 @@ export async function askClose(
   pane: string,
   mode: CloseMode,
   machineLabel: string,
+  forget = false,
 ): Promise<void> {
   const ask = ++asks;
   let plan: ClosePlan | undefined;
@@ -75,7 +79,7 @@ export async function askClose(
     notice(`Close failed: ${error}`);
     return;
   }
-  const asked = { machine, pane, mode, notice, signal };
+  const asked = { machine, pane, mode, forget, notice, signal };
   closing = asked;
   signal.addEventListener("abort", () => {
     if (closing !== asked) return;
@@ -85,13 +89,21 @@ export async function askClose(
   const cleanup = mode === "cleanup";
   byId("close-title").textContent = cleanup
     ? "Clean up and close this agent?"
-    : "Close this agent?";
+    : forget
+      ? "Close and forget this agent?"
+      : "Close this agent?";
   byId("close-intro").textContent = cleanup
     ? "It gets /cleanup first. Once its cleanup is done, its process ends with everything that it started."
-    : "Its process ends with everything that it started.";
+    : forget
+      ? "Its process ends with everything that it started. Recently closed does not list it, so it cannot be resumed."
+      : "Its process ends with everything that it started.";
   const confirm = byId("close-confirm") as HTMLButtonElement;
   confirm.value = mode;
-  confirm.textContent = cleanup ? "Clean up and close" : "Close";
+  confirm.textContent = cleanup
+    ? "Clean up and close"
+    : forget
+      ? "Close and forget"
+      : "Close";
   // On storm nearly every agent is "claude", so the dialog names the agent
   // by its work and its workspace, as the overview's row shows them.
   const who = `${plan.agent ?? "unknown"} agent${plan.name ? ` "${plan.name}"` : ""}`;
@@ -112,8 +124,8 @@ closeDialog.addEventListener("close", async () => {
   const asked = closing;
   closing = null;
   if (!asked || closeDialog.returnValue !== asked.mode) return;
-  const { machine, pane, mode, notice, signal } = asked;
-  const error = await act(machine, pane, mode);
+  const { machine, pane, mode, forget, notice, signal } = asked;
+  const error = await act(machine, pane, mode, forget ? { forget } : {});
   if (signal.aborted) return;
   if (error) {
     notice(

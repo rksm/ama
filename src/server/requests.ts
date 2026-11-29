@@ -410,7 +410,17 @@ export async function runnerRoute(
       }
       return call({ type: "read", turns: body.turns });
     case "close":
-      return call({ type: "close" });
+      if (body?.forget !== true) return call({ type: "close" });
+      // Forgotten, the agent leaves no entry in the closed list, on any
+      // dashboard (the watch's agent-gone). The close and the wait for the
+      // runner's end can outlast Bun's 10 s limit.
+      server.timeout(req, 0);
+      try {
+        await machine.run(["agent", "close", "--forget", pane]);
+      } catch (err) {
+        return errorResponse(502, errorMessage(err));
+      }
+      return Response.json({ ok: true });
     case "rename": {
       const name = nameOf(body?.name);
       if (!name) return errorResponse(400, NAME_ERROR);

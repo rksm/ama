@@ -4819,7 +4819,7 @@ export function openConversation(
       });
     }
 
-    function closeAgent(mode: CloseMode): void {
+    function closeAgent(mode: CloseMode, forget = false): void {
       const message = gone ? null : agentMessage;
       if (readOnly || !message?.agent)
         echo("Only a live agent's page closes its agent");
@@ -4834,6 +4834,7 @@ export function openConversation(
           pane,
           mode,
           message.machine,
+          forget,
         );
     }
 
@@ -5123,7 +5124,7 @@ export function openConversation(
         withLiveAgent("switches the permission mode of", (a) =>
           switchMode(lastingNotice, signal, machine, a),
         ),
-      close: () => closeAgent("close"),
+      close: (arg) => closeAgent("close", arg),
       "close-and-cleanup": () => closeAgent("cleanup"),
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

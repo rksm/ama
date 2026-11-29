@@ -152,9 +152,11 @@ export const USAGE = `Usage:
   ama agent answer ID [--request REQUEST] ANSWER...
       Answers the oldest request, or REQUEST, with one ANSWER per question:
       the numbers of options, counted from 1, as "2" or "1,3", or a text.
-  ama agent close ID
+  ama agent close ID [--forget]
       Closes the agent. An agent that closes itself, by its own AMA_AGENT,
-      closes at the end of its turn.
+      closes at the end of its turn. With --forget, it then waits for the
+      runner's end and forgets the agent, as forget does, so that it leaves
+      no closed agent behind.
   ama agent reload ID
       Ends the runner's logic, and its holder starts the logic again, while
       the agent's harness runs on. What the new code cannot change in the
@@ -578,17 +580,30 @@ const AGENT_COMMANDS: Record<string, Command> = {
   },
 
   async close(args, env) {
-    const { values, positionals } = parse(args, {});
+    const { values, positionals } = parse(args, {
+      forget: { type: "boolean" },
+    });
     const { session, paths } = sessionOf(values, env);
     const id = oneId(positionals);
     // An agent asks during its own turn, so its close waits for the turn's end.
     const atTurnEnd = id === env.AMA_AGENT && session === env.AMA_SESSION;
-    return printAnswer(
+    if (atTurnEnd && values.forget) {
+      throw new UsageError("an agent cannot forget itself");
+    }
+    const code = printAnswer(
       await send(paths, id, {
         type: "close",
         ...(atTurnEnd ? { atTurnEnd } : {}),
       }),
     );
+    if (code !== 0 || !values.forget) return code;
+    // The runner answers before its holder ends the unit.
+    const deadline = Date.now() + RESTART_WAIT_MS;
+    while ((await runnerLives(session, id, env)) && Date.now() < deadline) {
+      await Bun.sleep(50);
+    }
+    await forgetAgent(paths, session, id, env);
+    return 0;
   },
 
   async reload(args, env) {
@@ -823,22 +838,31 @@ const AGENT_COMMANDS: Record<string, Command> = {
   async forget(args, env) {
     const { values, positionals } = parse(args, {});
     const { session, paths } = sessionOf(values, env);
-    const id = oneId(positionals);
-    const dir = agentDir(paths, id);
-    if (!(await exists(dir))) throw new Error(`no agent ${id}`);
-    if (await runnerLives(session, id, env)) {
-      throw new Error(`the agent ${id} is open: close it first`);
-    }
-    const record = await readRecord(dir).catch(() => null);
-    for (const dataDir of record ? antigravityOwnDataDirs(record, env) : []) {
-      await rm(dataDir, { recursive: true, force: true });
-    }
-    await rm(dir, { recursive: true, force: true });
-    // A runner that died leaves its socket file.
-    await rm(socketFile(paths, id), { force: true });
+    await forgetAgent(paths, session, oneId(positionals), env);
     return 0;
   },
 };
+
+/** Deletes a closed agent's folder, and an Antigravity agent's own data folders. */
+async function forgetAgent(
+  paths: SessionPaths,
+  session: string,
+  id: string,
+  env: Env,
+): Promise<void> {
+  const dir = agentDir(paths, id);
+  if (!(await exists(dir))) throw new Error(`no agent ${id}`);
+  if (await runnerLives(session, id, env)) {
+    throw new Error(`the agent ${id} is open: close it first`);
+  }
+  const record = await readRecord(dir).catch(() => null);
+  for (const dataDir of record ? antigravityOwnDataDirs(record, env) : []) {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+  await rm(dir, { recursive: true, force: true });
+  // A runner that died leaves its socket file.
+  await rm(socketFile(paths, id), { force: true });
+}
 
 const WORKSPACE_COMMANDS: Record<string, Command> = {
   async create(args, env) {

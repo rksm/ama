@@ -577,7 +577,8 @@ export const INDENT = [
 /** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
 export const CLOSE = {
   name: "close",
-  label: "Close the agent",
+  label:
+    "Close the agent; with C-u, forget it, so Recently closed does not list it",
   keys: ["k"],
 } as const;
 
