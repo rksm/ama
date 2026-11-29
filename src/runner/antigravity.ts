@@ -22,6 +22,7 @@ import {
   copyAntigravityConversation,
   cutAntigravityDb,
   removeAntigravityConversation,
+  writeAntigravitySwitchMarker,
 } from "../conversation/antigravity-store.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -41,7 +42,9 @@ import type {
   Settings,
 } from "./adapter.ts";
 import { type HarnessProcess, holderHere } from "./held.ts";
+import { materializeWithOmni } from "./omnisession.ts";
 import { type Env, isName } from "./paths.ts";
+import { usesOmniSession } from "./profiles.ts";
 import { type AgentRecord, type Conversation, isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
@@ -115,18 +118,27 @@ type SideRun = { reply: string };
 export async function startAntigravity(
   options: AdapterOptions,
 ): Promise<Adapter> {
-  const { onEvent, log, attach, from } = options;
-  if (from && "history" in from) {
-    throw new Error("Antigravity takes no history from another harness yet");
+  const { onEvent, log, attach } = options;
+  const history =
+    options.from && "history" in options.from ? options.from.history : null;
+  const from =
+    options.from && "conversation" in options.from ? options.from : null;
+  if (
+    history &&
+    (!history.source || !usesOmniSession(history.source.harness, "antigravity"))
+  ) {
+    throw new Error(
+      `Antigravity takes history only from Claude Code and Codex, not from ${history.source?.harness ?? "an unknown harness"}`,
+    );
   }
   const geminiDir =
     geminiDirFlag(options.args) ??
     join(options.env.HOME || homedir(), ".gemini");
   // Each agent keeps its conversations in a data folder of its own, since
   // an agy that starts takes over the running conversations of its data
-  // folder as ones that a server restart interrupted (E4). A fork starts in
-  // the new agent's own data folder; a resume stays in the conversation's
-  // recorded folder (or agy's default folder for records from before).
+  // folder as ones that a server restart interrupted (E4). A fork or a harness
+  // switch starts in the new agent's own data folder; a resume stays in the
+  // conversation's recorded folder (or agy's default folder for records from before).
   const dataDir =
     from && !from.fork
       ? ownDataDir(geminiDir, from.conversation.configDir)
@@ -669,6 +681,7 @@ export async function startAntigravity(
   async function openProcess(
     mode: "new" | "resume",
     timeoutMs?: number,
+    appendSystemPrompt = false,
   ): Promise<AgyProcess> {
     const proc = spawnProcess();
     active = proc;
@@ -676,7 +689,10 @@ export async function startAntigravity(
       await proc.call("initialize", INITIALIZE);
       const opened =
         mode === "resume"
-          ? await proc.call("session/resume", { sessionId, ...WHERE })
+          ? await proc.call("session/resume", {
+              sessionId,
+              ...(appendSystemPrompt ? NEW_SESSION : WHERE),
+            })
           : await proc.call("session/new", NEW_SESSION);
       sessionId = String(opened.sessionId ?? sessionId);
       configOptions = opened.configOptions;
@@ -736,18 +752,44 @@ export async function startAntigravity(
     }
     // No state event: agy cannot say how it is, and the record holds it.
   } else {
-    if (from?.fork) {
+    let created = false;
+    if (history?.source) {
+      const materialized = await materializeWithOmni({
+        target: "antigravity",
+        history,
+        source: history.source,
+        cwd: options.cwd,
+        command: options.command,
+        args: options.args,
+        env: options.env,
+        targetConfigDir: configDir,
+        log,
+      });
+      sessionId = materialized.sessionId;
+      created = true;
+      try {
+        writeAntigravitySwitchMarker(configDir, sessionId, history.marker.text);
+      } catch (err) {
+        removeAntigravityConversation(configDir, sessionId);
+        throw err;
+      }
+    } else if (from?.fork) {
       copyAntigravityConversation({
         srcConfigDir: from.conversation.configDir || geminiDir,
         srcId: from.conversation.value,
         dstDataDir: configDir,
         dstId: sessionId,
       });
+      created = true;
     }
     try {
-      live = await openProcess(from ? "resume" : "new");
+      live = await openProcess(
+        from || history ? "resume" : "new",
+        undefined,
+        history !== null,
+      );
     } catch (err) {
-      if (from?.fork) removeAntigravityConversation(configDir, sessionId);
+      if (created) removeAntigravityConversation(configDir, sessionId);
       throw err;
     }
     owner = live;

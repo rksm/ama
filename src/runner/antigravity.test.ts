@@ -506,12 +506,95 @@ test("a prompt with an image sends an ACP image block alongside its text", async
   await agy.adapter.stop();
 });
 
-test("a history from another harness is refused", async () => {
+test("a history from an unsupported harness is refused", async () => {
   await expect(
     start(fixture("new-session"), {
-      from: { history: { items: [], marker: { id: "m", text: "marker" } } },
+      from: {
+        history: {
+          items: [],
+          marker: { id: "m", text: "marker" },
+          source: { harness: "pi", id: "pi-1" },
+        },
+      },
     }),
-  ).rejects.toThrow("no history");
+  ).rejects.toThrow("takes history only from Claude Code and Codex");
+});
+
+test("a history from Claude Code materializes via OmniSession, writes the switch marker, and resumes with appended instructions", async () => {
+  const gemini = join(root, "gemini-switch");
+  const agentDir = join(root, "switch-agent");
+  await mkdir(agentDir, { recursive: true });
+  const fakeOmni = join(root, "fake-omni-agy");
+  const markerId = "hs-22222222-2222-4222-8222-222222222222";
+  const markerText = `<harness-switch id="${markerId}" from="claude haiku" to="antigravity gemini-3.8-flash">\nSwitched.\n</harness-switch>`;
+
+  await writeFile(
+    fakeOmni,
+    `#!${process.execPath}
+import { Database } from "bun:sqlite";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2);
+if (args[0] === "import") {
+  const bundle = JSON.parse(readFileSync(args[1], "utf8"));
+  console.log(JSON.stringify({ bundle_id: bundle.manifest.bundle_id }));
+} else if (args[0] === "resume") {
+  const home = process.env.ANTIGRAVITY_CLI_HOME;
+  mkdirSync(join(home, "conversations"), { recursive: true });
+  const db = new Database(join(home, "conversations", "${SECOND}.db"));
+  db.run("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER)");
+  db.run("INSERT INTO steps VALUES (0, 14), (1, 15), (2, 14)");
+  db.close();
+  console.log("Created and verified antigravity:${SECOND}.");
+}
+`,
+  );
+  await chmod(fakeOmni, 0o755);
+
+  const agy = await start(fixture("resume"), {
+    dir: agentDir,
+    args: [fixture("resume"), "--gemini-dir", gemini],
+    env: { ...process.env, AMA_OMNI: fakeOmni } as Record<string, string>,
+    from: {
+      history: {
+        items: [
+          {
+            harness: "claude",
+            model: "haiku",
+            time: null,
+            kind: "prompt",
+            text: "hi",
+            images: [],
+          },
+        ],
+        marker: { id: markerId, text: markerText },
+        source: { harness: "claude", id: "claude-1" },
+      },
+    },
+  });
+
+  const conv = await agy.next("conversation");
+  expect(conv.conversation.value).toBe(SECOND);
+  const dstData = join(gemini, "ama", "switch-agent");
+  expect(conv.conversation.configDir).toBe(dstData);
+
+  // Switch marker was written into transcript_full.jsonl at step_index 2.
+  const line = JSON.parse(
+    (await readFile(agyTranscript(dstData, SECOND), "utf8")).trim(),
+  );
+  expect(line.step_index).toBe(2);
+  expect(line.source).toBe("SYSTEM");
+  expect(line.content).toBe(markerText);
+
+  // session/resume carried ama's appended instructions (cut at 500 chars in replay logs).
+  const resumeCall = await agy.sentLine((m) => m.method === "session/resume");
+  expect(
+    typeof resumeCall.text === "string"
+      ? resumeCall.text
+      : JSON.stringify(resumeCall.params),
+  ).toContain("all-my-agents");
+
+  await agy.adapter.stop();
 });
 
 test("fork copies the source DB and transcript into the new agent's own data folder and resumes under a new ID", async () => {

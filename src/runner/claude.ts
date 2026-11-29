@@ -11,6 +11,7 @@ import {
   readFile,
   realpath,
   rename,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -46,6 +47,8 @@ import type {
 } from "./adapter.ts";
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
+import { materializeWithOmni } from "./omnisession.ts";
+import { usesOmniSession } from "./profiles.ts";
 import type { Conversation, RequestQuestion } from "./record.ts";
 import { INSTRUCTIONS, pluginDir } from "./skills.ts";
 
@@ -590,6 +593,37 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
    */
   async function begin(): Promise<Run> {
     if (history) {
+      if (history.source && usesOmniSession(history.source.harness, "claude")) {
+        const { sessionId } = await materializeWithOmni({
+          target: "claude",
+          history,
+          source: history.source,
+          cwd: options.cwd,
+          command: options.command,
+          args: options.args,
+          env: options.env,
+          targetConfigDir: configDir,
+          log,
+        });
+        current = sessionId;
+        const file = await transcriptFile(configDir, current);
+        const marker = file
+          ? await markClaudeSwitchLine(file, history.marker.id)
+          : null;
+        const run = open(
+          marker
+            ? { resume: current, resumeSessionAt: marker }
+            : { resume: current },
+        );
+        owner = run;
+        try {
+          await run.ready;
+        } catch (err) {
+          if (file) await rm(file, { force: true }).catch(() => {});
+          throw err;
+        }
+        return run;
+      }
       // At the marker's line, Claude adds no <synthetic> line after it
       // (E-claude.org, finding 3).
       const marker = await writeHistory(
@@ -1089,6 +1123,50 @@ async function writeHistory(
   await writeFile(`${target}.part`, `${lines.join("\n")}\n`, { mode: 0o600 });
   await rename(`${target}.part`, target);
   return JSON.parse(lines.at(-1) ?? "{}").uuid;
+}
+
+/**
+ * Marks the trailing harness-switch line that OmniSession wrote into `file`
+ * with `isMeta: true` so `claudeItems` renders it as a switch divider (while
+ * keeping non-meta user prompts unchanged), and returns its `uuid` for
+ * `resumeSessionAt`.
+ */
+async function markClaudeSwitchLine(
+  file: string,
+  markerId: string,
+): Promise<string | null> {
+  const raw = await readFile(file, "utf8");
+  const lines = raw.trimEnd().split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]?.trim();
+    if (!line) continue;
+    try {
+      const parsed = JSON.parse(line) as {
+        uuid?: unknown;
+        isMeta?: unknown;
+        message?: { content?: unknown };
+      };
+      const content = parsed.message?.content;
+      if (
+        typeof content === "string" &&
+        readMarker(content)?.id === markerId &&
+        parsed.isMeta !== true
+      ) {
+        parsed.isMeta = true;
+        lines[i] = JSON.stringify(parsed);
+        await writeFile(`${file}.part`, `${lines.join("\n")}\n`, {
+          mode: 0o600,
+        });
+        await rename(`${file}.part`, file);
+      }
+      return typeof parsed.uuid === "string" && parsed.uuid
+        ? parsed.uuid
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /** The prompt as content blocks: its images, then its text. */

@@ -15,9 +15,9 @@
 
 import type { ModelSetting } from "../conversation/model.ts";
 import {
+  canSwitchHarness,
   META_PROFILE,
   type ProfileConfig,
-  TAKES_NO_HISTORY,
 } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -96,7 +96,7 @@ export async function answerModels(
           own !== META_PROFILE &&
           name !== own &&
           name !== META_PROFILE &&
-          !TAKES_NO_HISTORY.includes(harness),
+          canSwitchHarness(program, harness),
       )
       .map(([name, { harness }]) => ({ name, harness }));
     return Response.json({

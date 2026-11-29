@@ -7,6 +7,7 @@
 // right after the model step and in the calls' order.
 
 import type { Item } from "./entries.ts";
+import { markerDivider } from "./marker.ts";
 
 /**
  * The efforts that end agy's model IDs, weakest first, as its --effort names
@@ -255,6 +256,8 @@ export function antigravityItems(
         ];
       default: {
         if (!step.content) return [];
+        const marker = markerDivider(step.content, time);
+        if (marker) return [marker];
         const prompt =
           index === 0 && step.type === "SYSTEM_MESSAGE"
             ? step.content.match(SUBAGENT_PROMPT)?.[1]

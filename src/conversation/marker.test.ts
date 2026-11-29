@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { antigravityItems } from "./antigravity.ts";
 import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
 import type { Item } from "./entries.ts";
@@ -70,6 +71,35 @@ test("each parser makes a divider of its marker line, and nothing else", () => {
     display: false,
   };
   expect(piItems(pi, undefined)).toEqual([divider]);
+  const agy = {
+    step_index: 5,
+    source: "SYSTEM",
+    type: "SYSTEM_MESSAGE",
+    status: "DONE",
+    created_at: time,
+    content: text,
+  };
+  expect(antigravityItems(agy, undefined)).toEqual([divider]);
+  const codexEvent = {
+    timestamp: time,
+    type: "event_msg",
+    payload: { type: "user_message", message: text },
+  };
+  expect(codexItems(codexEvent, undefined)).toEqual([divider]);
+  // Codex's externalAgentConfig/import sentinel produces no reply entry.
+  expect(
+    codexItems(
+      {
+        timestamp: time,
+        type: "event_msg",
+        payload: {
+          type: "agent_message",
+          message: "<EXTERNAL SESSION IMPORTED>",
+        },
+      },
+      undefined,
+    ),
+  ).toEqual([]);
 });
 
 test("lines of the same kinds without a marker stay as they were", () => {
