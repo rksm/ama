@@ -56,6 +56,35 @@ export function conversationAgent(
   return undefined;
 }
 
+/** One end of a text selection in a block: its data-key, its text node index, and its offset. */
+export interface TextEnd {
+  key: string;
+  node: number;
+  offset: number;
+}
+
+/** A text selection or cursor in a conversation's blocks (point.ts). */
+export interface TextSelection {
+  anchor: TextEnd;
+  focus: TextEnd;
+  /** Whether the Emacs mark (C-SPC) was active. */
+  marked?: boolean;
+}
+
+/** Whether a saved block selection spans non-empty text rather than a collapsed cursor. */
+export const hasTextSelection = (text: TextSelection | undefined): boolean =>
+  text !== undefined &&
+  (text.anchor.key !== text.focus.key ||
+    text.anchor.node !== text.focus.node ||
+    text.anchor.offset !== text.focus.offset);
+
+/** A text field's cursor and selection, as HTMLTextAreaElement keeps them. */
+export interface FieldSelection {
+  start: number;
+  end: number;
+  direction?: "forward" | "backward" | "none";
+}
+
 /**
  * A buffer's selected item and the scroll position of its root, as
  * keyboard.ts keeps them.
@@ -70,6 +99,12 @@ export interface Place {
    * top it started, so a page of another width can start with it.
    */
   anchor?: { key: string; y: number };
+  /** The text selection or cursor in a conversation's blocks (point.ts). */
+  text?: TextSelection;
+  /** The cursor and selection in the page's prompt box (agent-panel.ts). */
+  prompt?: FieldSelection;
+  /** Where the keys were when the buffer was left, for a conversation with a saved block selection. */
+  focus?: "list" | "prompt";
 }
 
 /** What the tab keeps about its buffers, in sessionStorage. */
@@ -130,13 +165,49 @@ export function readTabBuffers(text: string | null): TabBuffers {
   ) {
     return NO_BUFFERS;
   }
+  const nonNegInt = (n: unknown): n is number =>
+    typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  const readEnd = (value: unknown): TextEnd | undefined => {
+    if (typeof value !== "object" || value === null) return undefined;
+    const { key, node, offset } = value as Record<string, unknown>;
+    if (typeof key !== "string" || !nonNegInt(node) || !nonNegInt(offset))
+      return undefined;
+    return { key, node, offset };
+  };
+  const readText = (value: unknown): TextSelection | null | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value !== "object" || value === null) return null;
+    const { anchor, focus, marked } = value as Record<string, unknown>;
+    const a = readEnd(anchor);
+    const f = readEnd(focus);
+    if (!a || !f || !(marked === undefined || typeof marked === "boolean"))
+      return null;
+    return { anchor: a, focus: f, ...(marked ? { marked } : {}) };
+  };
+  const readPrompt = (value: unknown): FieldSelection | null | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value !== "object" || value === null) return null;
+    const { start, end, direction } = value as Record<string, unknown>;
+    if (
+      !nonNegInt(start) ||
+      !nonNegInt(end) ||
+      !(
+        direction === undefined ||
+        direction === "forward" ||
+        direction === "backward" ||
+        direction === "none"
+      )
+    )
+      return null;
+    return { start, end, ...(direction ? { direction } : {}) };
+  };
   const checked: Record<string, Place> = {};
   for (const [address, place] of Object.entries(places)) {
-    const { selected, scrollY, bottom, anchor } = (place ?? {}) as Record<
-      string,
-      unknown
-    >;
+    const { selected, scrollY, bottom, anchor, text, prompt, focus } = (place ??
+      {}) as Record<string, unknown>;
     const { key, y } = (anchor ?? {}) as Record<string, unknown>;
+    const checkedText = readText(text);
+    const checkedPrompt = readPrompt(prompt);
     if (
       !isAddress(address) ||
       !(selected === undefined || typeof selected === "string") ||
@@ -146,7 +217,10 @@ export function readTabBuffers(text: string | null): TabBuffers {
       !(
         anchor === undefined ||
         (typeof key === "string" && typeof y === "number" && Number.isFinite(y))
-      )
+      ) ||
+      checkedText === null ||
+      checkedPrompt === null ||
+      !(focus === undefined || focus === "list" || focus === "prompt")
     ) {
       return NO_BUFFERS;
     }
@@ -155,6 +229,9 @@ export function readTabBuffers(text: string | null): TabBuffers {
       scrollY,
       ...(bottom ? { bottom } : {}),
       ...(anchor ? { anchor: { key: key as string, y: y as number } } : {}),
+      ...(checkedText ? { text: checkedText } : {}),
+      ...(checkedPrompt ? { prompt: checkedPrompt } : {}),
+      ...(focus ? { focus } : {}),
     };
   }
   return { recent, places: checked };

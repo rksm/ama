@@ -1516,17 +1516,28 @@ async function reload(): Promise<void> {
   );
 }
 
-test("the prompt box keeps its text over a reload and selects it, and a sent prompt leaves none", async () => {
+test("the prompt box keeps its text and selection over a reload without selecting all text, and a sent prompt leaves none", async () => {
   const box = "#dock textarea";
+  const range = () =>
+    js<[number, number, string]>(
+      `(() => { const t = document.querySelector("${box}"); return [t.selectionStart, t.selectionEnd, t.selectionDirection]; })()`,
+    );
   await press("RET");
   await type("keep me");
+  await press("C-b C-b");
+  expect((await range()).slice(0, 2)).toEqual([5, 5]);
   await reload();
-  expect(
-    await js<string>(
-      `(() => { const t = document.querySelector("${box}"); return t.value.slice(t.selectionStart, t.selectionEnd); })()`,
-    ),
-  ).toBe("keep me");
-  // C-c would copy the selected text, so RET sends.
+  expect(await js<string>(`document.querySelector("${box}").value`)).toBe(
+    "keep me",
+  );
+  // Without a prior selection, nothing is selected and the cursor stays at 5.
+  expect((await range()).slice(0, 2)).toEqual([5, 5]);
+  // A selection in the prompt box stays across a reload, with its direction.
+  await js(
+    `document.querySelector("${box}").setSelectionRange(1, 4, "backward")`,
+  );
+  await reload();
+  expect(await range()).toEqual([1, 4, "backward"]);
   await press("RET");
   await waitFor(
     () =>
@@ -1760,7 +1771,7 @@ test("C-M-s stages the prompt, C-M-S takes the newest back or swaps it with the 
   expect(await staged()).toBe("2 staged");
   await press("C-M-S");
   expect(await prompt()).toBe("third");
-  // The stack outlives a reload, which selects the draft.
+  // The stack outlives a reload.
   await reload();
   expect(await staged()).toBe("2 staged");
   // A send brings the newest staged prompt.
