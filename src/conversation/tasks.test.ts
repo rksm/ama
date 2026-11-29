@@ -275,7 +275,7 @@ test("Antigravity's update_steps calls fold into the task list, and its grep kee
 });
 
 test("Antigravity's update_steps replaces the list on each OK result, and its grep keeps every line needed", () => {
-  // Real transcript of a 3-step task in agy 1.5.17 (docs/antigravity/E3.org).
+  // Real transcript of a 3-step task in agy 1.5.17.
   const agyLines = readFileSync(
     join(import.meta.dir, "fixtures", "antigravity", "tasks.jsonl"),
     "utf8",
@@ -383,7 +383,7 @@ test("Antigravity's update_steps replaces the list on each OK result, and its gr
 });
 
 test("Antigravity's background tasks track run_command, manage_task, notifications, and restarts", () => {
-  // Real transcript of 3 background commands in agy 1.5.17 (docs/antigravity/E5.org).
+  // Real transcript of 3 background commands in agy 1.5.17.
   const bgLines = readFileSync(
     join(import.meta.dir, "fixtures", "antigravity", "background.jsonl"),
     "utf8",

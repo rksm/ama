@@ -322,7 +322,7 @@ done`;
   antigravity: {
     // Each invoke_subagent result names the child's conversationId, whose
     // transcript sits in the same brain/ folder with sender=<parent> on line 1
-    // (docs/antigravity/E5.org). The parent's transcript holds the call's Role,
+    // (BRIEF.org, "Antigravity's ACP mode"). The parent's transcript holds the call's Role,
     // TypeName, and Prompt, and records child messages, errors, follow-ups,
     // manage_subagents kills, and server restarts.
     script(_, each) {

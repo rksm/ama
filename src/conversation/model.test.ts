@@ -27,7 +27,7 @@ test("Claude's last request of the main thread names the model and effort", () =
 });
 
 test("An Agent SDK conversation's requests name the model and effort too", () => {
-  // As in docs/runtime/E9/transcript-switches.jsonl.
+  // Matches the SDK transcript lines written on a model switch.
   const text = lines(
     {
       type: "api-request",

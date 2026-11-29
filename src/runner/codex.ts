@@ -1,8 +1,7 @@
 // The adapter of Codex: one `codex app-server` per agent over stdio, with one
 // thread. It speaks the app-server's JSON-RPC, which has no "jsonrpc" field,
 // and turns the thread's events into the adapter's events. BRIEF.org, "The
-// Codex adapter", is the spec, and docs/runtime/E6.org holds
-// the protocol as Codex 0.169.1 speaks it.
+// Codex adapter" and "Codex's app-server", hold the spec and protocol facts.
 
 import { join, resolve } from "node:path";
 import { codexItems } from "../conversation/codex-writer.ts";
@@ -770,7 +769,7 @@ export async function startCodex(
     take(opened);
     if (history) {
       // A harness switch: the history goes in before anything else reaches
-      // the new thread (HARNESS-SWITCH.org, "The door of each harness").
+      // the new thread (BRIEF.org, "The harness switch").
       await request("thread/inject_items", {
         threadId,
         items: codexItems(history.items, history.marker.text),
@@ -935,7 +934,7 @@ export async function startCodex(
      */
     // An ephemeral fork of the thread, as Codex's own side chats, which
     // writes no rollout. Codex unloads it once it has no subscriber
-    // (docs/side-questions).
+    // (BRIEF.org, "Side question").
     async side(question, history) {
       const fork = await request("thread/fork", {
         threadId,
@@ -1013,7 +1012,7 @@ export async function startCodex(
  * `wait` ms with the reason. No answer or notification says when Codex has
  * written the injected items: thread/inject_items answers with an empty
  * result, and nothing follows it
- * (docs/harness-switch/E-codex/inject-and-turn.jsonl). In that run, the
+ * (src/conversation/fixtures/codex/inject-and-turn.jsonl). In that run, the
  * rollout's lines up to the marker carry times from during the call, but a
  * time does not prove that the bytes were on disk. The record names the
  * thread once the start is done, so a close right after it must find the
@@ -1021,7 +1020,7 @@ export async function startCodex(
  * marker.
  * lessismore: Codex 0.171.0's binary says that a thread "is not materialized
  * yet" before its first user message, but in H2.3 every start found the
- * marker at once (docs/harness-switch/E-live.org). Revisit when a start
+ * marker at once (BRIEF.org, "A history from another harness"). Revisit when a start
  * fails here.
  */
 export async function rolloutHolds(

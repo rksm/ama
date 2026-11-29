@@ -1,7 +1,7 @@
 // The harness's program and its environment: the unit's environment, then the
 // folder's direnv environment, then the profile's variables, then the
-// agent's own AMA_ variables. Later ones win. See BRIEF.org, "The runner",
-// step 4, and docs/runtime/E10.org.
+// agent's own AMA_ variables. Later ones win. See BRIEF.org, "The runner"
+// (step 4) and "direnv".
 
 import type { Env } from "./paths.ts";
 import type { Profile } from "./record.ts";

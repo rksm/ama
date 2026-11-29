@@ -1,8 +1,7 @@
-// The Pi writer of a harness switch (HARNESS-SWITCH.org, "The door of each
-// harness"): the received conversation as the lines of a Pi session file of
+// The Pi writer of a harness switch (BRIEF.org, "The harness switch"): the received conversation as the lines of a Pi session file of
 // version 3, which Pi opens with --session. The form is the one that Pi
-// 1.6.0 loaded in H0.4 (docs/harness-switch/E-pi.org, with the written
-// files in docs/harness-switch/E-pi/), with the fields that Pi's docs name
+// 1.6.0 loaded (fixtures/pi/e1-full-written.jsonl), with the fields that
+// Pi's docs name
 // (docs/session-format.md and docs/message-types.md of its package). The
 // adapter writes the file.
 //

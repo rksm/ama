@@ -2,7 +2,7 @@
 //
 // Antigravity CLI 1.5.16 writes transcript_full.jsonl in the conversation's
 // brain folder: one line per step, each written once, and only appended to
-// (docs/antigravity/E1.org). A model step holds the reply, the thinking, and
+// (BRIEF.org, "Antigravity's ACP mode"). A model step holds the reply, the thinking, and
 // the tool calls, which name no ID. Each call's result is a step of its own,
 // right after the model step and in the calls' order.
 
@@ -100,7 +100,7 @@ function brainMediaPath(uri: string): string | null {
  * The image files that a parsed Antigravity step names on disk, in order,
  * relative to the conversation's brain folder. Prompt steps name uploaded
  * images in `media`; tool-result steps name images in `media` and, for
- * oversized MCP images that agy omits from `media` (docs/antigravity/E9.org),
+ * oversized MCP images that agy omits from `media`,
  * in `[Resource offloaded to file://...]` lines of `content`. Non-image media
  * such as PDFs are left out.
  */
@@ -161,7 +161,7 @@ const TITLE_ARGS = [
 
 /**
  * A subagent's opening prompt arrives as step 0, a SYSTEM_MESSAGE whose
- * sender is the parent's conversation ID (docs/antigravity/E5.org).
+ * sender is the parent's conversation ID (BRIEF.org, "Antigravity's ACP mode").
  */
 const SUBAGENT_PROMPT =
   /^[\s\S]*?<SYSTEM_MESSAGE>\n\[Message\] [^\n]*sender=(?!system )[^\s/]+ priority=\S+ content=([\s\S]*)\n<\/SYSTEM_MESSAGE>$/;
@@ -182,7 +182,7 @@ export function antigravityStepIndexFromPrefix(
  * Walks Antigravity transcript lines in order and keeps only the active branch:
  * when a line's `step_index` is not above the previous line's, it starts a new
  * branch and drops back to the latest earlier line with at least that index
- * (docs/antigravity/E10.org). `rewound` holds the active lines that started a
+ * (docs/antigravity/SHORTCOMINGS.org). `rewound` holds the active lines that started a
  * new branch (those that `branchReader` prefixes with a `rewind` item at n=0).
  */
 export function antigravityActiveWalk<T extends { step_index?: unknown }>(
@@ -447,7 +447,7 @@ function resultText(text: string): string {
 }
 
 // edit_file reports "Made N replacement(s) in <Path> starting at line <L> (+A/-D lines)."
-// where <L> is the 1-based line where Target begins (docs/antigravity/E8.org).
+// where <L> is the 1-based line where Target begins.
 const EDIT_RESULT = /^Made (\d+) replacements? in .+? starting at line (\d+)\b/;
 const CODE_ACTION_PATH =
   /^The following changes were made by the \S+ tool to: (.+?)\.(?:\s|$)/;
@@ -456,7 +456,7 @@ const DIFF_BLOCK = /\[diff_block_start\]\n([\s\S]*?)\n\[diff_block_end\]/;
 /**
  * The unified diff for a succeeded file-edit result step, or null when the
  * call is not a file edit or its old text is not in the transcript (such as
- * write_file with Overwrite: true; docs/antigravity/E8.org).
+ * write_file with Overwrite: true).
  */
 function resultDiff(
   step: Step,

@@ -340,7 +340,7 @@ export async function hold(
 /**
  * A listening Unix socket that no event loop watches, from libc's socket,
  * bind, and listen. Bun's own listeners accept by themselves, and the holder
- * must leave each connection to the logic (docs/live/E-socket.org, F1).
+ * must leave each connection to the logic (BRIEF.org, "The runner's attach").
  */
 function listenFd(path: string): number {
   const darwin = process.platform === "darwin";

@@ -1,4 +1,4 @@
-// The frame: the one document of a browser tab (WINDOWS.org, "The frame").
+// The frame: the one document of a browser tab (BRIEF.org, "Frame and buffers").
 // It splits into windows, each of which shows a buffer, and goes from
 // buffer to buffer without loading a document. Its buffers are the
 // overview, the Recently closed page, and the conversations.
@@ -12,7 +12,7 @@
 // (buffers.ts, bufferOf). A buffer opens when the first window shows it,
 // and each window that shows it builds a view of it, which keeps its own
 // selection and scroll, as an Emacs window keeps its point. The buffer ends
-// with its last view, and the tab keeps its place (WINDOWS.org, "Shared
+// with its last view, and the tab keeps its place (BRIEF.org, "Frame and
 // buffers").
 //
 // Each window keeps its previous and next buffers, and the tab keeps the
@@ -811,7 +811,7 @@ function switchToBufferOtherWindow(): void {
   );
 }
 
-/** The window commands that change what a window shows (WINDOWS.org, "Keys"). */
+/** The window commands that change what a window shows (BRIEF.org, "Frame and buffers"). */
 const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "switch-to-buffer": switchToBuffer,
   "switch-to-buffer-other-window": switchToBufferOtherWindow,

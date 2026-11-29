@@ -1,5 +1,5 @@
-// Browser check of the frame's windows (src/page/frame.ts, WINDOWS.org,
-// W2.3) in headless Chrome: the splits, the closes, the balance, a divider's
+// Browser check of the frame's windows (src/page/frame.ts, BRIEF.org,
+// "Frame and buffers") in headless Chrome: the splits, the closes, the balance, a divider's
 // drag, the active window, the layout after a reload, and two windows on one
 // buffer side by side. `just keys` runs it with the other key checks. It
 // runs a session of fake agents of its own (test/fake-session.ts); one of
@@ -1275,7 +1275,7 @@ test("a window that goes from a conversation to an overview whose filters hide t
 // most six connections per host, and each event stream holds one: the
 // frame's /api/events and one live stream per conversation buffer, which
 // all windows on it share. Robert's browsers reach the server over HTTP/2 at
-// the tailnet address, without that limit (WINDOWS.org, "Facts"). So the
+// the tailnet address, without that limit. So the
 // checks keep to at most four conversations, five streams, which leave a
 // connection for every other request.
 test("four windows on four conversations hold five streams, and leave a connection for other requests", async () => {

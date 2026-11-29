@@ -333,7 +333,7 @@ async function listAntigravity(
 
 /**
  * The sessions in the runner's answer from Antigravity's `session/list`.
- * agy 1.5.17 ignores the `cwd` parameter on `session/list` (docs/antigravity/E11.org),
+ * agy 1.5.17 ignores the `cwd` parameter on `session/list` (docs/antigravity/SHORTCOMINGS.org),
  * so the server filters to the agent's folder here and caps at LIMIT, newest first.
  */
 export function antigravitySessions(sessions: unknown, cwd: string): Session[] {

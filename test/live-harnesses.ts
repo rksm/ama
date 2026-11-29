@@ -13,8 +13,7 @@
 // runs with --dangerously-skip-permissions, and refuses switches onto it. Only a real harness shows a change of its protocol or of its
 // transcript, and a switch writes a history in each harness's own format,
 // so `just update-harnesses` runs these before an update goes live
-// (AGENTS.md, "Updating the harnesses"). docs/harness-switch/E-live.org
-// holds the longer checks of the switch.
+// (AGENTS.md, "Updating the harnesses").
 //
 // Each harness runs through Robert's own wrapper of it, which holds his
 // proxy settings, with the pinned binary in place of the installed one, and

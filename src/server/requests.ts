@@ -21,7 +21,7 @@
 // (pickedProfile). GET harness answers what its confirmation names, through
 // the request's preview, which changes nothing. POST harness switches, or
 // with "Compact first" has the agent's own harness compact, and harness.ts
-// switches once that turn has ended (HARNESS-SWITCH.org, D4).
+// switches once that turn has ended (BRIEF.org, "The harness switch").
 //
 // Rewind sends the runner's rewind with the harness's ID of the prompt at
 // the page's byte offset, which the transcript's parsers give. A working

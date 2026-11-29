@@ -1,7 +1,6 @@
 // The adapter of Pi: one `pi --mode rpc` per agent, which takes commands as
 // JSON lines on stdin and writes responses and events on stdout. BRIEF.org,
-// "The Pi adapter", is the spec, and docs/runtime/E7.org
-// holds the protocol's facts.
+// "The Pi adapter" and "Pi's RPC mode", hold the spec and protocol facts.
 
 import { existsSync } from "node:fs";
 import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
@@ -544,7 +543,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       await readContext();
     },
     // The extension's /ama-side, which runs at once, also during a turn,
-    // and notifies its answer before the prompt's response (docs/side-questions).
+    // and notifies its answer before the prompt's response (BRIEF.org, "Side question").
     side: async (question, history) => {
       if (hasSide === undefined) {
         const { commands } = await call("get_commands");

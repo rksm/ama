@@ -1,5 +1,5 @@
 // The marker of a harness switch: the last line of a transcript's imported
-// part (HARNESS-SWITCH.org, "Terms"). One text form serves every harness:
+// part (BRIEF.org, "The harness switch"). One text form serves every harness:
 //
 //   <harness-switch id="hs-<UUID>" from="HARNESS MODEL" to="HARNESS MODEL">
 //   the note for the model

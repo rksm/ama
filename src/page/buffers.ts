@@ -1,5 +1,5 @@
 // The tab's buffers, as plain data and functions without DOM code
-// (WINDOWS.org, "Decisions"). A buffer is named by its address, the path
+// (BRIEF.org, "Frame and buffers"). A buffer is named by its address, the path
 // alone (bufferOf). The tab keeps the order in which its windows showed buffers and the
 // place of each buffer that no window shows. Each window keeps the buffers
 // that it showed before and after its own. The frame stores this data and

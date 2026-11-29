@@ -26,7 +26,7 @@
 // (mountView), with its own nodes, selection, scroll and follow of the
 // bottom, keys, prompt panel, block editor, and dialogs. The buffer's state
 // functions change its state and call update, which renders every view
-// (docs/windows/shared-buffers.org).
+// (see frame.ts and BRIEF.org, "Frame and buffers").
 
 import type { Link } from "../ai/summary.ts";
 import {

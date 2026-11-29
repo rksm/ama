@@ -3,7 +3,7 @@
 // The browser connects a stream again by itself, after the retry time that
 // the server names (src/server/page-streams.ts). But Chrome closes a stream
 // for good after one 502, and `tailscale serve` answers 502 while the server
-// is down (docs/live/E-page.org, F5). So a stream that the browser closed
+// is down (BRIEF.org, "The server's restart"). So a stream that the browser closed
 // opens again as a new EventSource. A new one cannot send the header
 // Last-Event-ID, so its address names the last event ID instead. Firefox
 // never closes such a stream and comes back by itself (F6).

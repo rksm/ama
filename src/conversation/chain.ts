@@ -1,6 +1,5 @@
 // The chain of a conversation that moved between harnesses: its stints in
-// order, each with its own part (HARNESS-SWITCH.org, "The conversation
-// page"). The page reads the chain as one transcript, in which each stint's
+// order, each with its own part (BRIEF.org, "The harness switch"). The page reads the chain as one transcript, in which each stint's
 // own part follows the one before. So the page's byte offset of an entry is
 // the sum of the own parts before its stint, plus its offset in its own
 // part. An earlier stint's range comes from the record, so these offsets
@@ -154,7 +153,7 @@ function isChain(conversation: ConversationRef): boolean {
 /**
  * The agent with the newest stint of its conversation alone, whole: what
  * the features read that stay with the newest transcript, such as the word
- * completion (HARNESS-SWITCH.org, "Other features across a switch").
+ * completion (BRIEF.org, "The harness switch").
  */
 export function newestStint<A extends Agent>(agent: A): A {
   if (!agent.conversation) return agent;

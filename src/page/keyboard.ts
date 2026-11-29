@@ -3676,7 +3676,7 @@ function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
  * The browser's scroll keys, where no command of the page binds them and no
  * text field has the focus: they scroll the active page's root, as they
  * scrolled the document before the root scrolled. Chrome gives them to an
- * inner scroller only after a real click inside it (WINDOWS.org, "Facts").
+ * inner scroller only after a real click inside it.
  * A screen is 87.5 % of the root's height, Chrome's own step.
  */
 const SCROLL_KEYS: Record<string, (root: HTMLElement) => void> = {

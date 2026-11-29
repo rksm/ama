@@ -1,7 +1,7 @@
 // The adapter of Antigravity: one `agy acp` per agent, which speaks the Agent
 // Client Protocol (ACP v1), JSON-RPC 2.0 as lines on stdin and stdout, with
-// one session. BRIEF.org, "The Antigravity adapter", is the spec, and
-// docs/antigravity/E1.org holds the protocol's facts.
+// one session. BRIEF.org, "The Antigravity adapter" and "Antigravity's ACP
+// mode", hold the spec and protocol facts.
 
 import { rmSync } from "node:fs";
 import { homedir } from "node:os";
@@ -164,7 +164,7 @@ export async function startAntigravity(
    * The byte offset in `transcript_full.jsonl` of the reply that agy writes
    * now, null between replies, or "skip" while waiting for a step boundary
    * (after an attach during a running turn, or when no transcript exists yet)
-   * so no reply shows from its middle on (docs/antigravity/E12.org).
+   * so no reply shows from its middle on (docs/antigravity/SHORTCOMINGS.org).
    */
   let writing: string | null | "skip" = attach?.working ? "skip" : null;
   /**
@@ -200,7 +200,7 @@ export async function startAntigravity(
 
   /**
    * The active process whose exit closes the agent. A rewind stops the old
-   * process while `owner` is null and starts a new one (docs/antigravity/E10.org).
+   * process while `owner` is null and starts a new one (docs/antigravity/SHORTCOMINGS.org).
    */
   let owner: AgyProcess | null = null;
   /** The process whose session updates and requests this adapter currently reads. */
@@ -310,7 +310,7 @@ export async function startAntigravity(
    * The byte offset where the current PLANNER_RESPONSE line will land in
    * `transcript_full.jsonl`. agy writes every earlier step before calling the
    * model and holds steers and background notices until this step finishes
-   * (docs/antigravity/E12.org). Null when no transcript exists yet.
+   * (docs/antigravity/SHORTCOMINGS.org). Null when no transcript exists yet.
    */
   function replyOffset(): string | null {
     if (!sessionId) return null;
@@ -391,7 +391,7 @@ export async function startAntigravity(
   /**
    * With clientCapabilities.elicitation.form advertised, agy asks
    * ask_question through an elicitation/create request (q1, q1_other, ...)
-   * while keeping the turn open (docs/antigravity/E7.org). Each
+   * while keeping the turn open (docs/antigravity/SHORTCOMINGS.org). Each
    * question's ID holds its field mapping so an attach can answer from the
    * record. Any unrecognized elicitation shape is declined with a note.
    */
@@ -810,7 +810,7 @@ export async function startAntigravity(
    * Rewinds the conversation to just before prompt `promptId` (its step index):
    * stops agy so SQLite flushes its WAL and drops in-memory state, deletes steps
    * and metadata from `promptId` on in place, and resumes in a new `agy acp`
-   * process (docs/antigravity/E10.org).
+   * process (docs/antigravity/SHORTCOMINGS.org).
    */
   async function doRewind(promptId: string, files: boolean): Promise<void> {
     if (files) {
@@ -868,7 +868,7 @@ export async function startAntigravity(
   /**
    * Answers a side question in an agy of its own, on a copy of the
    * conversation under the same ID, and then removes the copy
-   * (docs/antigravity/E14.org). That agy runs without
+   * (docs/antigravity/SHORTCOMINGS.org). That agy runs without
    * --dangerously-skip-permissions, and the side denies what it asks, so a
    * write or a command fails. On Linux, it runs in a mount namespace of its
    * own, in which the copy lies at the data folder's own path: agy writes
@@ -1048,7 +1048,7 @@ function isDone(status: unknown): boolean {
   return status === "completed" || status === "failed";
 }
 
-/** Parses the `sessions` array returned by ACP `session/list` (docs/antigravity/E11.org). */
+/** Parses the `sessions` array returned by ACP `session/list` (docs/antigravity/SHORTCOMINGS.org). */
 function parseAcpSessions(list: unknown): HarnessSession[] {
   if (!Array.isArray(list)) return [];
   const sessions: HarnessSession[] = [];

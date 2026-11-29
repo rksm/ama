@@ -2,7 +2,7 @@
 // and brain-folder transcript. Shared by rewind, fork, and edit so every path
 // uses the same schema checks, protobuf wire helpers, and file layout.
 //
-// Checked against Antigravity CLI 1.5.17 (docs/antigravity/E10.org).
+// Checked against Antigravity CLI 1.5.17 (BRIEF.org, "Antigravity's ACP mode").
 
 import { Database } from "bun:sqlite";
 import {
@@ -30,11 +30,11 @@ import { isShown } from "./entries.ts";
  * The folder, inside the Gemini folder, of the agents' own data folders,
  * one per agent ID. agy takes a data folder only as a path inside the
  * Gemini folder, and only in `agy acp`, so a terminal's agy cannot open an
- * agent's conversation (docs/antigravity/E4.org).
+ * agent's conversation (docs/antigravity/SHORTCOMINGS.org).
  */
 export const AGENT_FOLDERS = "ama";
 
-/** SQLite step_type values observed in agy 1.5.17 (docs/antigravity/E10.org). */
+/** SQLite step_type values observed in agy 1.5.17 (docs/antigravity/SHORTCOMINGS.org). */
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 
@@ -107,7 +107,7 @@ function uriToPath(raw: string): string | null {
  * Reads the working folder of an Antigravity conversation from its SQLite
  * `trajectory_metadata_blob` ('main'), opening the database strictly read-only.
  * Field 7 (repeated URI) and field 1.1 (workspace metadata URI) both record
- * the session's cwd first as a percent-encoded `file://` URI (docs/antigravity/E13.org).
+ * the session's cwd first as a percent-encoded `file://` URI (BRIEF.org, "Antigravity's ACP mode").
  * Returns null when the blob has no workspace URI.
  */
 export function readAntigravityCwd(dbPath: string): string | null {
@@ -564,7 +564,7 @@ function copyConversation(
 /**
  * Copies an Antigravity conversation (transcript up to its last newline, brain
  * media, and a `VACUUM INTO` SQLite snapshot) into `dstDataDir` under `dstId`.
- * Safe while the source `agy acp` runs a turn (docs/antigravity/E10.org).
+ * Safe while the source `agy acp` runs a turn (docs/antigravity/SHORTCOMINGS.org).
  */
 export function copyAntigravityConversation(options: {
   srcConfigDir: string;
@@ -606,7 +606,7 @@ function parseOrRefuse(buf: Uint8Array, what: string): PbField[] {
 /**
  * Replaces the prompt or reply text inside an Antigravity step's protobuf
  * payload, checking agy 1.5.17's field layout and refusing replies that carry
- * signatures or structured steps (docs/antigravity/E10.org).
+ * signatures or structured steps (docs/antigravity/SHORTCOMINGS.org).
  */
 export function editAntigravityStepPayload(
   stepType: number,

@@ -1,5 +1,5 @@
-// The buffer menu, as Emacs's switch-to-buffer with Helm (WINDOWS.org,
-// "Decisions"): the palette's list of the buffers that a window can show.
+// The buffer menu, as Emacs's switch-to-buffer with Helm (BRIEF.org,
+// "Frame and buffers"): the palette's list of the buffers that a window can show.
 // It lists the overview, the Recently closed page, every open agent, the
 // agents closed in the last 7 days, and each Claude subagent that a window
 // of the tab showed while its agent is open, in buffers.ts's rankBuffers

@@ -1,8 +1,7 @@
 // The adapter of Claude Code, through the Agent SDK. It runs one query() with
 // a stream of prompts that stays open for the agent's life, and turns the
 // SDK's messages into the adapter's events. BRIEF.org, "The Claude
-// adapter", is the spec, and docs/runtime/E1, E2, E3, and E9
-// hold the facts behind it.
+// adapter" and "Claude Code and the Agent SDK", hold the spec and facts.
 
 import { EventEmitter } from "node:events";
 import {
@@ -793,7 +792,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       return rewinding;
     },
     // Claude's /btw: one model call on the conversation, without tools,
-    // which writes nothing into the transcript (docs/side-questions).
+    // which writes nothing into the transcript (BRIEF.org, "Side question").
     side: async (question, history) => {
       const answer = await (live.q as unknown as SideQuery).askSideQuestion(
         question,
@@ -812,7 +811,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   };
 }
 
-/** Claude's side question, which the SDK's typings do not name (docs/side-questions). */
+/** Claude's side question, which the SDK's typings do not name (BRIEF.org, "Side question"). */
 interface SideQuery {
   askSideQuestion(
     question: string,

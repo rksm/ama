@@ -1,5 +1,5 @@
 // The Antigravity adapter against protocol lines that a live run recorded
-// (fixtures/antigravity/, docs/antigravity/E1.org), which replay-harness.ts
+// (fixtures/antigravity/), which replay-harness.ts
 // plays back, so no test starts agy.
 
 import { Database } from "bun:sqlite";

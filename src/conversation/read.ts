@@ -106,7 +106,7 @@ export type Agent = {
  * its profile, in which the harness keeps its files (configFolder). After a
  * harness switch, `marker` names the marker that ends the transcript's
  * imported part, and `earlier` the stints before, oldest first
- * (HARNESS-SWITCH.org, "The record"). A conversation without them is a chain
+ * (BRIEF.org, "The harness switch"). A conversation without them is a chain
  * of one stint.
  */
 export type ConversationRef = {

@@ -883,7 +883,7 @@ test("an async message without questions asks nothing", async () => {
 });
 
 // steer-after-end.jsonl joins two recorded turns with the refusal that Codex
-// gave a late steer in docs/runtime/E6/steer.jsonl: the turn ended just
+// gave a late steer in a live run: the turn ended just
 // before the steer came.
 test("a steer that finds no running turn starts one", async () => {
   const { adapter, events, sent, until } = await replay("steer-after-end");
@@ -1177,8 +1177,8 @@ test("a side question runs in an ephemeral fork, read-only, and leaves the threa
   await adapter.stop();
 });
 
-// inject-history.jsonl is the experiment's start, injection, and first turn
-// (docs/harness-switch/E-codex/inject-and-turn.jsonl), with the rollout's
+// inject-history.jsonl is a recorded start, injection, and first turn
+// (cf. src/conversation/fixtures/codex/inject-and-turn.jsonl), with the rollout's
 // path that thread/start names. The test puts a file of its own there.
 const ROLLOUT =
   "/scratch/codex-home/sessions/2026/11/25/rollout-2026-11-25T17-45-55-01a21399-7c88-7202-be87-263e08838d4f.jsonl";

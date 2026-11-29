@@ -1,5 +1,5 @@
 // Browser check of two windows on one conversation (src/page/conversation.ts,
-// WINDOWS.org, W3.6) in headless Chrome: the windows share the buffer, with
+// BRIEF.org, "Frame and buffers") in headless Chrome: the windows share the buffer, with
 // its stream, its entries, its older pages, and its folds, and each keeps its
 // own selection, scroll, follow of the bottom, and block editor. `just keys`
 // runs it with the other key checks. It runs a session of fake agents of its
