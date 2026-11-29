@@ -139,6 +139,9 @@ function rowHtml(
   const agent = [
     esc(e.agent ?? "—"),
     e.name ? `<span class="detail">${esc(e.name)}</span>` : "",
+    e.model
+      ? `<span class="detail" title="The model and effort when the agent closed.">${esc([e.model.model, e.model.effort].filter(Boolean).join(" "))}</span>`
+      : "",
     e.session
       ? `<span class="detail" title="${esc(`Session ${e.session.kind === "path" ? "file" : "ID"}: ${e.session.value}`)}">session ${esc(shortSession(e.session))}</span>`
       : "",

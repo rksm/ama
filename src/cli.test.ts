@@ -673,6 +673,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   summarizedAt: null,
   outdated: false,
   lastActivity: null,
+  model: null,
   resume: "cd '/tmp' && claude --resume 's1'",
   resumable: true,
   conversation: "/closed/c1",

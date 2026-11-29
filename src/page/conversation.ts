@@ -1714,8 +1714,13 @@ export function openConversation(
       );
 
       const model = byId<HTMLButtonElement>("model");
-      model.hidden = !agent;
-      const setting = agent?.model;
+      // A closed agent shows the model it closed with, which has no switch.
+      const setting = agent ? agent.model : closedEntry?.model;
+      model.hidden = !agent && !setting;
+      model.disabled = !agent;
+      model.title = agent
+        ? "Switch the model and the effort (m)"
+        : "The model and effort when the agent closed";
       // A narrow line drops the effort, and then shows the name short (fitBar).
       const modelName = setting?.model ?? "model";
       const modelText = el("span", "clip");
@@ -1727,7 +1732,10 @@ export function openConversation(
           ? [el("span", "effort", ` ${setting.effort}`)]
           : []),
       );
-      model.replaceChildren(modelText, el("span", "drop", "▾"));
+      model.replaceChildren(
+        modelText,
+        ...(agent ? [el("span", "drop", "▾")] : []),
+      );
 
       const context = byId("context");
       const use = agent?.context;

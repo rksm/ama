@@ -12,6 +12,7 @@
 
 import { basename, dirname, join } from "node:path";
 import type { Server } from "bun";
+import type { ModelSetting } from "../conversation/model.ts";
 import {
   CONFIG_VARIABLES,
   findTranscript,
@@ -65,6 +66,11 @@ export interface ClosedEntry {
   manualStatus: ManualStatus | null;
   lastActivity: number | null;
   outdated: boolean;
+  /**
+   * The model and effort that the agent showed when it closed. An entry
+   * from before 2026-11-29 lacks it, and shows its record's.
+   */
+  model?: ModelSetting | null;
 }
 
 export const KEEP_MS = 365 * 86_400_000;
@@ -630,6 +636,7 @@ async function entriesJson(
   );
   return entries.map((e) => {
     const { record, summary } = e;
+    const { model, effort } = record.runner;
     const target = targets.find((t) => t.id === e.target);
     const gone = deleted.has(e.id);
     return {
@@ -658,6 +665,7 @@ async function entriesJson(
       summarizedAt: iso(summary?.ranAt ?? null),
       outdated: e.outdated,
       lastActivity: iso(e.lastActivity),
+      model: e.model ?? (model || effort ? { model, effort } : null),
       resume: gone ? null : resumeCommand(record),
       resumable: !gone && target !== undefined && machines.has(target.id),
       // A record that the move from Herdr wrote never had a runner.

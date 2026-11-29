@@ -2409,6 +2409,7 @@ An entry, copied when the agent closes:
 - A random ID, the close time, and the agent's final record: its ID, harness, name, conversation, working directory, workspace, and why it closed.
 - The workspace's name, and the agent's labels then, its workspace's included (see [[*Labels]]).
 - The stored summary, the status set by hand (see [[*Statuses]]), the last activity, and the outdated mark. The page and the CLI show a status set by hand in place of the AI status, with its "set by hand" mark, as the overview does.
+- The model and effort that the agent showed then: its record's, with the transcript's filling in what the record does not name, as on the conversation page. An entry from before 2026-11-29 has only its record's.
 
 Storage:
 - =closed.json= in ~--state-dir~ holds the list. The server reads and writes it the same way as =summaries.json= (see [[*Storage]]).
@@ -2417,7 +2418,7 @@ Storage:
 
 The page:
 - Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct".
-- Each entry shows the close time and why the agent closed, such as "closed by the restart", the machine, the workspace, the agent program and name, the session reference, the cwd, and its labels. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
+- Each entry shows the close time and why the agent closed, such as "closed by the restart", the machine, the workspace, the agent program and name, the model and effort, the session reference, the cwd, and its labels. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
 - The table has the overview's column widths and alignment: the agent's column as wide as the overview's, the work in 27% of the table and the next step in the rest, and the last activity right-aligned before the actions. A close reason wraps under the close time, and a path breaks only after a slash. Below 1050 px each entry is a card, and the page never scrolls sideways.
 - The chrome of the overview: a mode line with =◀ All agents=, the page's name, and the machine segment, such as "all machines" or "agent-1 only", whose menu lists All machines and each machine; then a chip line with the search field and =Commands M-x= and =Keys ?=. On a phone, the search takes the chip line and the commands go under it.
 - The search field and the machine segment filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the name, the workspace, the cwd, and the labels.
@@ -2426,7 +2427,7 @@ The page:
 - Each entry has these actions:
   - Resume :: starts the agent's runner again under its ID, with its conversation, model, effort, and permission mode, and with its profile as =config.yaml= has it now ([[*Agents][F17]]). The agent comes back into its workspace, or into a new workspace under the old ID and name when its own is gone. The page then opens its conversation page. A failed start answers with the end of the runner's log.
   - Copy resume command :: a shell command that changes to the cwd and resumes the conversation in a terminal: ~claude --resume <id>~, ~codex resume <id>~, ~pi --session <path>~, or ~grok --resume <id>~, with the profile's config folder in its variable when the record names one. It runs on the entry's machine. An agent without a conversation, or of another program, has no resume command. This is the hand-off to a terminal ([[*Agents][F19]]).
-  - Conversation :: the work text under "What it worked on" links to =/closed/<id>=, as on the overview. It opens the page of [[*Agent conversation page]] read-only: the newest entries, older pages, and whole lines on request, but no live updates. Its header shows the entry and when the agent closed. For an agent whose transcript the dashboard does not read, the work text is no link.
+  - Conversation :: the work text under "What it worked on" links to =/closed/<id>=, as on the overview. It opens the page of [[*Agent conversation page]] read-only: the newest entries, older pages, and whole lines on request, but no live updates. Its header shows the entry and when the agent closed, and its mode line the model and effort, without the model switch. For an agent whose transcript the dashboard does not read, the work text is no link.
   - Log :: ~show-log~ shows the end of the runner's log, for an agent whose runner ran.
   - Forget :: deletes the agent's folder (and an Antigravity agent's own data folder and conversation) and the entry.
 - =r= summarizes the selected entry again, as =r= on the overview does for a listed agent: the server reads the transcript, asks Codex, and stores the new summary in the entry, under the workspace name it had. An agent without a transcript gets no summary.

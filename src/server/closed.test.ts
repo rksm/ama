@@ -205,6 +205,8 @@ test("the store records a runner's close with its view, or else with its saved s
   });
   store.changeLabels("local a1", ["mine"], []);
   store.setManualStatus("local a1", "done");
+  // The transcript names the model, which the record leaves to the profile.
+  store.setModel("local", open, { model: "claude-opus-5-5", effort: "high" });
   // The agent leaves the open agents. Only its final record makes an entry.
   store.applySnapshot("local", { workspaces: [], agents: [] });
   expect(closed.saved()).toEqual([]);
@@ -223,6 +225,7 @@ test("the store records a runner's close with its view, or else with its saved s
       manualStatus: "done",
       lastActivity: null,
       outdated: false,
+      model: { model: "claude-opus-5-5", effort: "high" },
     },
   ]);
 
@@ -683,6 +686,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
   const kept = entry(
     {
       labels: ["herdr"],
+      model: { model: "claude-opus-5-5", effort: "high" },
       lastActivity: Date.UTC(2026, 10, 2, 9),
       outdated: true,
       summary: {
@@ -738,6 +742,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     summarizedAt: "2026-11-02T08:00:00.000Z",
     outdated: true,
     lastActivity: "2026-11-02T09:00:00.000Z",
+    model: { model: "claude-opus-5-5", effort: "high" },
     resume: "cd '/home/sample/projects/demo' && claude --resume 'kept'",
     resumable: true,
     log: null,
