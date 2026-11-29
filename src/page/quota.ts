@@ -82,7 +82,7 @@ const MARKUP = `
         <button type="button" class="tool" id="span-5h" title="The 5-hour windows">5 hours</button>
       </span>
     </h2>
-    <div id="windows" class="windows"></div>
+    <div id="windows" class="time-axis"></div>
     <p class="legend"><span><i class="key current"></i>current window, filled to its use</span><span><i class="key elapsed"></i>elapsed</span><span><i class="key next"></i>next</span><span><i class="key cool"></i>cooldown</span><span><i class="key now"></i>now</span><span><i class="key dry"></i>forecast: the pool runs dry</span></p>
   </section>
 </main>`;

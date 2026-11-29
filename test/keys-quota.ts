@@ -196,6 +196,13 @@ test("the windows lie on a time axis, weekly or 5 hours, and move", async () => 
       `document.querySelectorAll("#windows .bar.current").length`,
     ),
   ).toBeGreaterThan(5);
+  // The time axis is as tall as its rows, so the legend follows the last
+  // one, without the screen's height of room that the frame's .windows
+  // class once gave it.
+  expect(
+    await js<number>(`Math.abs(document.querySelector(".quota .legend").getBoundingClientRect().top -
+      [...document.querySelectorAll("#windows > *")].at(-1).getBoundingClientRect().bottom)`),
+  ).toBeLessThan(20);
   // The first Claude account rests, so its row shows its cooldown.
   expect(
     await js<number>(`document.querySelectorAll("#windows .cool").length`),
