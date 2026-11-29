@@ -106,6 +106,19 @@ export function completionWord(
 }
 
 /**
+ * The folder that a typed path (without its leading "@") asks the server to
+ * list: "/…/" for an absolute path, "~/…/" for a home path (including bare
+ * "~"), "$" for an environment variable name, "$NAME/…/" under one, or "" for
+ * the agent's working directory.
+ */
+export function fileFolder(path: string): string {
+  if (path === "~") return "~/";
+  if (/^(?:\/|~\/|\$)/.test(path))
+    return path.slice(0, path.lastIndexOf("/") + 1) || "$";
+  return "";
+}
+
+/**
  * The path to complete around the cursor (complete-file): the text up to a
  * space or a backtick on either side, such as "src/ma", "@~/pro", or "" after
  * a space.
@@ -490,12 +503,10 @@ export function createCompletion(options: {
       if (from === files) {
         // A typed "@" stays in front of each file, for Claude Code.
         sigil = spot.word.startsWith("@") ? "@" : "";
-        // A path such as "/et", "~/pr", or "$HOME/pr" lists its folder, and
-        // "$HO" the variables, as the folder "$".
+        // A path such as "/et", "~", "~/pr", or "$HOME/pr" lists its folder,
+        // and "$HO" the variables, as the folder "$".
         const path = spot.word.slice(sigil.length);
-        const folder = /^(?:\/|~\/|\$)/.test(path)
-          ? path.slice(0, path.lastIndexOf("/") + 1) || "$"
-          : "";
+        const folder = fileFolder(path);
         if (folder !== filesFolder) forget(files);
         filesFolder = folder;
       }
@@ -509,7 +520,11 @@ export function createCompletion(options: {
         : [];
       // Until the entries arrive, the list says why it is empty.
       const waiting = !from.entries && (from.loading || from.failure);
-      note = waiting ? from.failure || `Loading the ${from.what}…` : "";
+      note = waiting
+        ? from.failure || `Loading the ${from.what}…`
+        : from === files && from.entries && !all.length
+          ? "No file fits"
+          : "";
     } else if (spot.source === "choices") {
       const values = options.fields.choice()?.values ?? [];
       const entries = values.map((name) => ({ name, description: "" }));
@@ -568,8 +583,12 @@ export function createCompletion(options: {
     const quoted = box.value[spot.start - 1] === "`";
     const text = pickText(spot.source, spot.word, entry.name, next, quoted);
     // The list of words closes after a pick, though the word goes on. The
-    // list of files goes on after a folder, and a file's space ends its path.
-    if (opened?.list === "words") opened = null;
+    // list of files goes on after a folder, and closes after a file.
+    if (
+      opened?.list === "words" ||
+      (opened?.list === "files" && !entry.name.endsWith("/"))
+    )
+      opened = null;
     box.setSelectionRange(spot.start, spot.end);
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on, and that updates the list.
@@ -644,6 +663,7 @@ export function createCompletion(options: {
     },
     listFiles() {
       if (document.activeElement !== box) return;
+      forget(files);
       opened = {
         list: "files",
         start: pathAt(box.value, box.selectionStart).start,

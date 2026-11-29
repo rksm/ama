@@ -1933,7 +1933,7 @@ test("C-x C-f lists the files and folders in the agent's folder, and a folder go
   // the check picks a folder of its list.
   const res = await fetch(new URL("api/folders/local", base));
   const { folders } = (await res.json()) as { folders: string[] };
-  const deep = folders.find((f) => /^~\/[^/]+\/[^/]+\/$/.test(f)) ?? "";
+  const deep = folders.find((f) => /^~\/[^\s/]+\/[^\s/]+\/$/.test(f)) ?? "";
   const name = deep.split("/").at(-2) ?? "";
   await js(
     `document.execCommand("insertText", false, ${JSON.stringify(` ~/${name}`)})`,
@@ -1951,6 +1951,73 @@ test("C-x C-f lists the files and folders in the agent's folder, and a folder go
   await press("TAB");
   expect((await prompt()).endsWith(" `src/main.ts`")).toBe(true);
   expect(await shown()).toBe(false);
+});
+
+test("C-x C-f in an empty folder falls back to the home folder and says when no file fits", async () => {
+  const empty = join(session.dir, "empty-scratch");
+  mkdirSync(empty, { recursive: true });
+  await session.workspace("scratch", "*scratch*", empty);
+  const scratch = await session.agent("scratch", "scratch 1", {
+    folder: empty,
+  });
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.some((g) => g.agents.some((a) => a.agentId === scratch));
+  }, "the scratch agent");
+  await load(new URL(`agents/local/${encodeURIComponent(scratch)}`, base).href);
+  const box = "#dock textarea";
+  await waitFor(() => isFocused(box), "the focus in the box");
+  const menu = "#dock .completion";
+  const shown = () => js<boolean>(`!document.querySelector("${menu}").hidden`);
+  const names = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("${menu} .name")].map((n) => n.textContent)`,
+    );
+  const notes = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("${menu} .description")].map((n) => n.textContent)`,
+    );
+  const prompt = () => js<string>(`document.querySelector("${box}").value`);
+
+  // The working directory has no files, so C-x C-f opens the home folder's list.
+  const res = await fetch(new URL("api/folders/local", base));
+  const { folders } = (await res.json()) as { folders: string[] };
+  const deep = folders.find((f) => /^~\/[^\s/]+\/[^\s/]+\/$/.test(f)) ?? "";
+  const name = deep.split("/").at(-2) ?? "";
+  await press("C-x C-f");
+  await waitFor(async () => {
+    const list = await names();
+    return (
+      list.length > 0 &&
+      list.every((n) => n.startsWith("~/") || n.startsWith('"~/'))
+    );
+  }, "the home folder fallback");
+  // Typing letters without "~/" still matches the folders under the home folder.
+  await js(
+    `document.execCommand("insertText", false, ${JSON.stringify(name)})`,
+  );
+  await waitFor(
+    async () => (await names()).includes(deep),
+    `the home folder ${deep}`,
+  );
+  // A non-matching path shows a note instead of hiding silently, and C-g closes it.
+  await js(`document.execCommand("insertText", false, "zzzznofilehere")`);
+  await waitFor(
+    async () => (await notes()).includes("No file fits"),
+    "the no-file-fits note",
+  );
+  await press("C-g");
+  expect(await shown()).toBe(false);
+  // Picking an entry replaces the typed path.
+  await js(`document.querySelector("${box}").select()`);
+  await js(`document.execCommand("delete")`);
+  await press("C-x C-f");
+  await waitFor(async () => (await names()).length > 0, "the list again");
+  const first = (await names())[0] ?? "";
+  await press("TAB");
+  expect((await prompt()).trim()).toBe(first);
+  await press("C-g");
 });
 
 test("C-M-i and M-/ list the words and the symbols of the conversation", async () => {

@@ -986,20 +986,26 @@ export function createTextEditor(options: {
     files: (folder) => {
       const agent = options.agent();
       if (!agent) return null;
-      const listed = getJson<string[]>(
-        agentUrl(agent.machine, agent.pane, "files") +
-          (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
-      );
-      if (!folder?.startsWith("~/")) return listed;
+      const list = (dir?: string) =>
+        getJson<string[]>(
+          agentUrl(agent.machine, agent.pane, "files") +
+            (dir ? `?folder=${encodeURIComponent(dir)}` : ""),
+        );
       // A path from the home folder also matches the folders under it, as
       // the Start dialog's folder field does, so "~/skillsh" finds
       // "~/projects/ai/skillshare/".
-      const deep = getJson<{ folders: string[] }>(
-        `/api/folders/${encodeURIComponent(agent.machine)}`,
-      );
-      return Promise.all([listed, deep]).then(([own, { folders }]) => [
-        ...new Set([...own, ...folders]),
-      ]);
+      const withHome = (dir: string) =>
+        Promise.all([
+          list(dir),
+          getJson<{ folders: string[] }>(
+            `/api/folders/${encodeURIComponent(agent.machine)}`,
+          ),
+        ]).then(([own, { folders }]) => [...new Set([...own, ...folders])]);
+      if (folder?.startsWith("~/")) return withHome(folder);
+      if (folder) return list(folder);
+      // An empty working directory, such as a scratch agent's, holds no
+      // files of its own, so complete from the home folder instead.
+      return list().then((own) => (own.length ? own : withHome("~/")));
     },
     messages: () =>
       recentMessages(options.entries(), options.completion().messages),
