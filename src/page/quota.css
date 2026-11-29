@@ -314,7 +314,9 @@
     background: var(--sel);
     box-shadow: inset 0 -2px 0 var(--text);
   }
-  .windows {
+  /* Not .windows: style.css gives the frame's box of windows that class,
+     with the screen's height. */
+  .time-axis {
     padding: 0 2ch 6px;
   }
   .axis-row {

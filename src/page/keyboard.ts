@@ -1409,16 +1409,34 @@ export function sentenceStart(value: string, index: number): number {
 let killed = { text: "", value: "", start: -1 };
 
 /**
+ * A kill: its text, and the images that another program put on the
+ * clipboard with it, such as a screenshot, by their IDs in the ring's
+ * IndexedDB (onImages).
+ */
+interface Kill {
+  text: string;
+  images: string[];
+}
+
+const textKill = (text: string): Kill => ({ text, images: [] });
+
+const sameKill = (a: Kill | undefined, b: Kill | undefined) =>
+  a?.text === b?.text && a?.images.join() === b?.images.join();
+
+/**
  * The kill ring, as in Emacs: the kills, newest first, and `at`, the one
  * that C-y inserts. A kill goes to the front and C-y then inserts it. M-y
  * right after a C-y puts the next older kill in place of the inserted text
- * and moves `at` there, so the next C-y inserts that one too. All tabs share
- * the ring through localStorage, as an Emacs's buffers share theirs, and it
- * lasts through a reload.
+ * and moves `at` there, so the next C-y inserts that one too. `seen` is
+ * what the clipboard held when a page last wrote or read it: content that
+ * differs came from another program. All tabs share the ring through
+ * localStorage, as an Emacs's buffers share theirs, and it lasts through a
+ * reload.
  */
 interface KillRing {
-  kills: string[];
+  kills: Kill[];
   at: number;
+  seen?: Kill;
 }
 
 const KILL_RING = "kill-ring";
@@ -1431,43 +1449,67 @@ const KILL_RING_MAX = 120;
  * crowds out a draft.
  */
 const KILL_RING_CHARS = 500_000;
+/**
+ * The most images that the ring keeps. A screenshot takes megabytes, more
+ * than localStorage holds, so the images live in IndexedDB. Older kills
+ * with images drop out of the ring.
+ */
+const KILL_RING_IMAGES = 10;
 let ring: KillRing = { kills: [], at: 0 };
 /** Whether the ring is in localStorage. After a failed write, the page keeps it to itself. */
 let shared = true;
 
+/** A kill as the ring saved it. Older pages saved its text alone. */
+function savedKill(value: unknown): Kill | undefined {
+  if (typeof value === "string") return textKill(value);
+  const { text, images } = (value ?? {}) as Partial<Kill>;
+  return typeof text === "string" &&
+    Array.isArray(images) &&
+    images.every((id) => typeof id === "string")
+    ? { text, images }
+    : undefined;
+}
+
 /** The ring as the tabs last saved it. */
 function killRing(): KillRing {
   if (!shared) return ring;
-  let saved: { kills?: unknown; at?: unknown } | null;
+  let saved: { kills?: unknown; at?: unknown; seen?: unknown } | null;
   try {
     saved = JSON.parse(localStorage.getItem(KILL_RING) ?? "null");
   } catch {
     // Storage is unavailable: the ring lives in this page only.
     return ring;
   }
-  const kills = saved?.kills;
+  const kills = Array.isArray(saved?.kills) ? saved.kills.map(savedKill) : [];
   const at = saved?.at;
-  const valid =
-    Array.isArray(kills) &&
-    kills.every((kill) => typeof kill === "string") &&
+  if (
+    kills.every((kill) => kill !== undefined) &&
     typeof at === "number" &&
     Number.isInteger(at) &&
     at >= 0 &&
-    at < Math.max(kills.length, 1);
-  ring = valid ? { kills, at } : { kills: [], at: 0 };
+    at < Math.max(kills.length, 1)
+  )
+    ring = { kills, at, seen: savedKill(saved?.seen) };
+  else ring = { kills: [], at: 0 };
   return ring;
 }
 
-/** Saves the newest kills that fit the limits, and `at`. */
-function saveKillRing(all: string[], at: number): void {
-  const kills: string[] = [];
+/** Saves the newest kills that fit the limits, `at`, and what the clipboard held. */
+function saveKillRing(all: Kill[], at: number, seen = ring.seen): void {
+  const kills: Kill[] = [];
   let chars = 0;
+  let images = 0;
   for (const kill of all.slice(0, KILL_RING_MAX)) {
-    chars += kill.length;
+    chars += kill.text.length;
     if (kills.length && chars > KILL_RING_CHARS) break;
+    images += kill.images.length;
+    if (kills.length && kill.images.length && images > KILL_RING_IMAGES)
+      continue;
     kills.push(kill);
   }
-  ring = { kills, at: Math.max(0, Math.min(at, kills.length - 1)) };
+  ring = { kills, at: Math.max(0, Math.min(at, kills.length - 1)), seen };
+  if (all.some((kill) => kill.images.length && !kills.includes(kill)))
+    void pruneImages();
   if (!shared) return;
   try {
     localStorage.setItem(KILL_RING, JSON.stringify(ring));
@@ -1476,11 +1518,138 @@ function saveKillRing(all: string[], at: number): void {
   }
 }
 
+let imageDb: Promise<IDBDatabase> | undefined;
+
+/** Runs `use` on the store of the ring's images, and resolves once its transaction is done. */
+async function onImages(
+  mode: IDBTransactionMode,
+  use: (images: IDBObjectStore) => void,
+): Promise<void> {
+  imageDb ??= new Promise((resolve, reject) => {
+    const open = indexedDB.open(KILL_RING, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("images");
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  const transaction = (await imageDb).transaction("images", mode);
+  use(transaction.objectStore("images"));
+  await new Promise((resolve, reject) => {
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+/** An image's ID: the SHA-256 of its bytes, so the same image is one kill. */
+async function imageId(blob: Blob): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  return Array.from(new Uint8Array(hash), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** A kill's images. Those that are gone, as after a failed store, are left out. */
+async function loadImages(kill: Kill): Promise<File[]> {
+  const files: File[] = [];
+  if (!kill.images.length) return files;
+  await onImages("readonly", (images) => {
+    for (const id of kill.images) {
+      const get = images.get(id);
+      get.onsuccess = () => {
+        const blob: unknown = get.result;
+        if (blob instanceof Blob)
+          files.push(new File([blob], "clipboard", { type: blob.type }));
+      };
+    }
+  }).catch(() => {});
+  return files;
+}
+
 /**
- * The last write of a kill to the clipboard. C-y waits for it, so that it
- * reads the kill. Writing needs no permission.
+ * Deletes the images that no kill holds. It reads the ring after the
+ * store's keys, and a page saves a kill before its images, so it keeps the
+ * images of a kill that another tab adds meanwhile.
+ */
+function pruneImages(): Promise<void> {
+  return onImages("readwrite", (images) => {
+    const ids = images.getAllKeys();
+    ids.onsuccess = () => {
+      const kept = new Set(killRing().kills.flatMap((kill) => kill.images));
+      for (const id of ids.result) if (!kept.has(String(id))) images.delete(id);
+    };
+  }).catch(() => {});
+}
+
+/**
+ * Reads the clipboard's text and images. Content that the page did not see
+ * there last, such as another program's or a C-c's, goes into the ring, as
+ * with Emacs's interprogram-paste-function: at the front, or with `behind`
+ * right behind the front kill, which the page is about to put on the
+ * clipboard. Chrome asks once for the permission to read the clipboard, and
+ * Firefox shows a Paste button for text that another program copied.
+ */
+async function takeClipboard(behind = false): Promise<void> {
+  const content = textKill("");
+  const blobs = new Map<string, Blob>();
+  for (const item of await navigator.clipboard.read())
+    for (const type of item.types) {
+      const blob = await item.getType(type);
+      if (type === "text/plain") content.text = await blob.text();
+      else if (type.startsWith("image/")) {
+        const id = await imageId(blob);
+        content.images.push(id);
+        blobs.set(id, blob);
+      }
+    }
+  const { kills, seen } = killRing();
+  if (!content.text && !blobs.size) return;
+  if (sameKill(content, seen) || sameKill(content, kills[0])) return;
+  const place = behind ? 1 : 0;
+  saveKillRing(
+    [...kills.slice(0, place), content, ...kills.slice(place)],
+    0,
+    content,
+  );
+  if (blobs.size)
+    await onImages("readwrite", (images) => {
+      for (const [id, blob] of blobs) images.put(blob, id);
+    });
+}
+
+/**
+ * Whether the page may read the clipboard without asking, as Chrome lets it
+ * after the first C-y. Firefox would show its Paste button each time.
+ */
+const mayReadClipboard = () =>
+  navigator.permissions
+    // TypeScript's DOM types lack Chrome's name, and Firefox refuses it.
+    .query({ name: "clipboard-read" as PermissionName })
+    .then((permission) => permission.state === "granted")
+    .catch(() => false);
+
+/**
+ * The page's writes of the clipboard, one after another. C-y waits for
+ * them, so that it reads the last one. Writing needs no permission.
  */
 let copying = Promise.resolve();
+
+/**
+ * Puts the front kill's text on the clipboard. Where the page may read the
+ * clipboard without asking, what another program put there first goes
+ * into the ring behind that kill, as with Emacs's
+ * save-interprogram-paste-before-kill. So a kill keeps a screenshot that
+ * came while the page had the focus. Rejects when the browser refuses the
+ * clipboard.
+ */
+function writeClipboard(text: string): Promise<void> {
+  const write = copying.then(async () => {
+    if (await mayReadClipboard()) await takeClipboard(true).catch(() => {});
+    await navigator.clipboard.writeText(text);
+    const { kills, at } = killRing();
+    saveKillRing(kills, at, textKill(text));
+  });
+  copying = write.catch(() => {});
+  return write;
+}
 
 /**
  * Puts a kill's text at the front of the ring, or with `append` in place of
@@ -1494,16 +1663,9 @@ function keepKill(kill: typeof killed, append: boolean): void {
     return;
   }
   killed = kill;
-  saveKillRing([kill.text, ...killRing().kills.slice(append ? 1 : 0)], 0);
-  copying = navigator.clipboard.writeText(kill.text).catch((err) => {
-    echo(`Could not copy: ${err}`);
-  });
-}
-
-/** Puts the clipboard's text at the front of the ring, unless it is there already. */
-function keepCopy(text: string): void {
-  const { kills } = killRing();
-  if (text && text !== kills[0]) saveKillRing([text, ...kills], 0);
+  const kills = killRing().kills.slice(append ? 1 : 0);
+  saveKillRing([textKill(kill.text), ...kills], 0);
+  writeClipboard(kill.text).catch((err) => echo(`Could not copy: ${err}`));
 }
 
 /**
@@ -1512,30 +1674,24 @@ function keepCopy(text: string): void {
  * of the kill ring, as M-w's does in Emacs. So C-y puts it in, and M-y the
  * copies before it. Rejects when the browser refuses the clipboard.
  */
-export async function copyToClipboard(text: string): Promise<void> {
-  await navigator.clipboard.writeText(text);
-  keepCopy(text);
+export function copyToClipboard(text: string): Promise<void> {
+  const { kills } = killRing();
+  if (!sameKill(textKill(text), kills[0]))
+    saveKillRing([textKill(text), ...kills], 0);
+  return writeClipboard(text);
 }
 
 /**
- * The clipboard's text goes to the front of the ring when it may come from
+ * The clipboard's content goes into the ring when it may come from
  * elsewhere: when the page gets the focus back, as after a copy in another
- * program, and after a copy or a cut in the page. So a kill, which replaces
- * the clipboard's text, does not lose it, as with Emacs's
- * save-interprogram-paste-before-kill. Only where the page may read the
- * clipboard without asking, as Chrome lets it after the first C-y: Firefox
- * would show its Paste button each time.
- * lessismore: text that a program copies while the page keeps the focus,
- * such as a clipboard manager's, is lost at the next kill. Revisit when
- * that shows up in use.
+ * program, after a copy or a cut in the page, and before the page writes
+ * the clipboard (writeClipboard).
+ * lessismore: a copy or a cut by the browser, as C-c's, replaces what
+ * another program copied while the page had the focus before the page can
+ * read it. Revisit when that shows up in use.
  */
 async function keepClipboard(): Promise<void> {
-  const allowed = await navigator.permissions
-    // TypeScript's DOM types lack Chrome's name, and Firefox refuses it.
-    .query({ name: "clipboard-read" as PermissionName })
-    .then((permission) => permission.state === "granted")
-    .catch(() => false);
-  if (allowed) keepCopy(await navigator.clipboard.readText().catch(() => ""));
+  if (await mayReadClipboard()) await takeClipboard().catch(() => {});
 }
 addEventListener("focus", () => void keepClipboard());
 // The browser writes the clipboard after the event.
@@ -1550,9 +1706,11 @@ for (const type of ["copy", "cut"])
 function kill(at: Cursor, start: number, end: number): void {
   if (start === end) return;
   const text = at.value.slice(start, end);
-  // Another tab's kill, or text from the clipboard, at the front of the
+  // Another tab's kill, or content from the clipboard, at the front of the
   // ring starts a new kill.
-  const same = at.value === killed.value && killRing().kills[0] === killed.text;
+  const same =
+    at.value === killed.value &&
+    sameKill(killRing().kills[0], textKill(killed.text));
   // During a run at each cursor, the cursor's own last kill.
   const last = replaying ? cursorKill : same ? killed : null;
   const after = last !== null && start === last.start;
@@ -1570,28 +1728,6 @@ function kill(at: Cursor, start: number, end: number): void {
 }
 
 /**
- * Reads the clipboard's text and images. Text that the page did not put
- * there itself, such as another program's or a C-c's, goes to the front of
- * the kill ring first, as with Emacs's interprogram-paste-function. Chrome
- * asks once for the permission to read the clipboard, and Firefox shows a
- * Paste button for text that another program copied.
- */
-async function readClipboard(): Promise<File[]> {
-  await copying;
-  let text = "";
-  const images: File[] = [];
-  for (const item of await navigator.clipboard.read())
-    for (const type of item.types) {
-      const blob = await item.getType(type);
-      if (type === "text/plain") text = await blob.text();
-      else if (type.startsWith("image/"))
-        images.push(new File([blob], "clipboard", { type }));
-    }
-  keepCopy(text);
-  return images;
-}
-
-/**
  * Counts the commands: the keys, also typed characters and so a chord's
  * first key, but not a key that starts a sequence, and the clicks. So M-y knows whether a yank came right
  * before it, as Emacs's last-command does.
@@ -1600,11 +1736,13 @@ let commandCount = 0;
 document.addEventListener("pointerdown", () => commandCount++, true);
 
 /**
- * The last yank: its field, the text that it inserted before the cursor,
- * and its command's count. M-y right after it replaces that text, while the
- * text still sits before the cursor.
+ * The last yank: its field, its kill, the text that went in before the
+ * cursor, and its command's count. M-y right after it replaces that text,
+ * while the text still sits before the cursor.
  */
-let yanked: { field: TextField; text: string; count: number } | undefined;
+let yanked:
+  | { field: TextField; kill: Kill; text: string; count: number }
+  | undefined;
 
 /** The C-y that waits for the clipboard. M-y waits for it in turn. */
 let yanking = Promise.resolve();
@@ -1613,9 +1751,10 @@ let yanking = Promise.resolve();
  * Inserts a kill as C-v does: it sends the field a paste event with the
  * text and the images, so that the prompt box takes an image as an
  * attachment, and inserts the text if no listener took the event. Returns
- * whether the text went in.
+ * the text that went in, as the prompt box's placeholder of an image.
  */
-function insertKill(field: TextField, text: string, images: File[]): boolean {
+function insertKill(field: TextField, text: string, images: File[]): string {
+  const start = field.selectionStart ?? 0;
   const data = new DataTransfer();
   data.setData("text/plain", text);
   for (const image of images) data.items.add(image);
@@ -1625,39 +1764,40 @@ function insertKill(field: TextField, text: string, images: File[]): boolean {
     bubbles: true,
     cancelable: true,
   });
-  if (!field.dispatchEvent(event)) return false;
-  document.execCommand("insertText", false, text);
-  return true;
+  if (field.dispatchEvent(event))
+    document.execCommand("insertText", false, text);
+  return field.value.slice(start, field.selectionEnd ?? start);
 }
 
 /**
- * C-y: inserts the kill at the ring's `at`, with the clipboard's images.
- * Without the clipboard, it inserts the kill alone.
+ * C-y: inserts the kill at the ring's `at`, with its images. Without the
+ * clipboard, it inserts the ring's kill all the same.
  */
 async function yank(field: TextField): Promise<void> {
   const count = commandCount;
-  let images: File[] = [];
   let failed: unknown;
+  await copying;
   try {
-    images = await readClipboard();
+    await takeClipboard();
   } catch (err) {
     failed = err;
   }
-  if (document.activeElement !== field) return;
   const { kills, at } = killRing();
-  const text = kills[at] ?? "";
-  if (!text && !images.length)
+  const kill = kills[at];
+  const images = kill ? await loadImages(kill) : [];
+  if (document.activeElement !== field) return;
+  if (!kill)
     return echo(
       failed ? `Could not read the clipboard: ${failed}` : "Kill ring is empty",
     );
-  if (insertKill(field, text, images)) yanked = { field, text, count };
+  yanked = { field, kill, text: insertKill(field, kill.text, images), count };
 }
 
 /**
  * M-y: right after a C-y or an M-y, puts the next older kill in place of
  * the inserted text, and after the oldest the newest, and moves the ring's
  * `at` there. Else it lists the kills in the palette, with the clipboard's
- * new text, and inserts the picked one and moves `at` to it, as Emacs's
+ * new content, and inserts the picked one and moves `at` to it, as Emacs's
  * yank-from-kill-ring does. As there, M-y after that pick lists again.
  */
 async function yankPop(field: TextField): Promise<void> {
@@ -1673,18 +1813,26 @@ async function yankPop(field: TextField): Promise<void> {
     last.count === count - 1 &&
     field.selectionStart === end &&
     field.value.slice(start, end) === last.text &&
-    kills[at] === last.text;
-  if (afterYank) {
-    const next = (at + 1) % kills.length;
-    const text = kills[next] ?? "";
+    sameKill(kills[at], last.kill);
+  const next = (at + 1) % kills.length;
+  const kill = kills[next];
+  if (afterYank && kill) {
+    const images = await loadImages(kill);
+    // A key may come while the images load.
+    if (document.activeElement !== field) return;
+    if (field.value.slice(start, end) !== last.text) return;
     saveKillRing(kills, next);
     field.setSelectionRange(start, end);
-    document.execCommand("insertText", false, text);
-    yanked = { field, text, count };
+    // A text kill replaces the text without a paste, which would push a mark.
+    let text = kill.text;
+    if (images.length) text = insertKill(field, kill.text, images);
+    else document.execCommand("insertText", false, text);
+    yanked = { field, kill, text, count };
     return;
   }
   try {
-    await readClipboard();
+    await copying;
+    await takeClipboard();
   } catch {
     // The list shows the ring without the clipboard.
   }
@@ -1692,16 +1840,17 @@ async function yankPop(field: TextField): Promise<void> {
   const ring = killRing();
   if (!ring.kills.length) return echo("Kill ring is empty");
   openPalette(
-    ring.kills.map((text) => ({
-      label: text,
-      run: () => {
+    ring.kills.map((kill) => ({
+      label: "[Image] ".repeat(kill.images.length) + kill.text,
+      run: async () => {
+        const images = await loadImages(kill);
         if (document.activeElement !== field) return;
         // Another tab may have changed the ring while the list was open.
         const { kills } = killRing();
-        const i = kills.indexOf(text);
-        if (i < 0) saveKillRing([text, ...kills], 0);
+        const i = kills.findIndex((other) => sameKill(other, kill));
+        if (i < 0) saveKillRing([kill, ...kills], 0);
         else saveKillRing(kills, i);
-        insertKill(field, text, []);
+        insertKill(field, kill.text, images);
       },
     })),
     "Yank from the kill ring",
@@ -2774,7 +2923,8 @@ function forEachCursor(
   let realMarks = fieldMarks.get(field);
   const kills = fieldCursors.get(field)?.kills;
   const inRow =
-    kills?.count === commandCount - 1 && killRing().kills[0] === kills.joined;
+    kills?.count === commandCount - 1 &&
+    sameKill(killRing().kills[0], textKill(kills.joined));
   const lastKilled = killed;
   const runs = [
     { caret: real, real: true, kill: undefined as string | undefined },

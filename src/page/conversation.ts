@@ -1714,8 +1714,13 @@ export function openConversation(
       );
 
       const model = byId<HTMLButtonElement>("model");
-      model.hidden = !agent;
-      const setting = agent?.model;
+      // A closed agent shows the model it closed with, which has no switch.
+      const setting = agent ? agent.model : closedEntry?.model;
+      model.hidden = !agent && !setting;
+      model.disabled = !agent;
+      model.title = agent
+        ? "Switch the model and the effort (m)"
+        : "The model and effort when the agent closed";
       // A narrow line drops the effort, and then shows the name short (fitBar).
       const modelName = setting?.model ?? "model";
       const modelText = el("span", "clip");
@@ -1727,7 +1732,10 @@ export function openConversation(
           ? [el("span", "effort", ` ${setting.effort}`)]
           : []),
       );
-      model.replaceChildren(modelText, el("span", "drop", "▾"));
+      model.replaceChildren(
+        modelText,
+        ...(agent ? [el("span", "drop", "▾")] : []),
+      );
 
       const context = byId("context");
       const use = agent?.context;
@@ -4811,7 +4819,7 @@ export function openConversation(
       });
     }
 
-    function closeAgent(mode: CloseMode): void {
+    function closeAgent(mode: CloseMode, forget = false): void {
       const message = gone ? null : agentMessage;
       if (readOnly || !message?.agent)
         echo("Only a live agent's page closes its agent");
@@ -4826,6 +4834,7 @@ export function openConversation(
           pane,
           mode,
           message.machine,
+          forget,
         );
     }
 
@@ -5115,7 +5124,7 @@ export function openConversation(
         withLiveAgent("switches the permission mode of", (a) =>
           switchMode(lastingNotice, signal, machine, a),
         ),
-      close: () => closeAgent("close"),
+      close: (arg) => closeAgent("close", arg),
       "close-and-cleanup": () => closeAgent("cleanup"),
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

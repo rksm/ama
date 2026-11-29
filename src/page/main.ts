@@ -2702,7 +2702,7 @@ export function openOverview(
         askNewAgent(row);
       },
       "new-workspace": () => askNewWorkspace(),
-      close: () =>
+      close: (arg) =>
         withAgent((r) =>
           askClose(
             notice,
@@ -2711,6 +2711,7 @@ export function openOverview(
             r.agent.record.id,
             "close",
             r.target.label,
+            arg,
           ),
         ),
       // The panel's agent while the focus is in the panel, else the selected one.

@@ -895,6 +895,7 @@ export class Store {
       manualStatus: view.manualStatus,
       lastActivity: view.lastActivity,
       outdated: view.outdated,
+      model: view.model,
     });
   }
 

@@ -2719,6 +2719,40 @@ test("an image pasted or dropped into the prompt box goes in as a placeholder, s
     "the yanked image",
   );
   expect(await box()).toMatch(/^\[Image #\d+\] $/);
+
+  // A kill keeps an image that another program put on the clipboard while
+  // the page had the focus, as a screenshot does: C-y inserts the kill, and
+  // M-y puts the image in its place.
+  await press("C-x h");
+  await press("C-d");
+  await waitFor(async () => (await count(thumbnails)) === 0, "no thumbnail");
+  await js(`(async () => {
+    const canvas = new OffscreenCanvas(3, 3);
+    canvas.getContext("2d").fillRect(0, 0, 2, 2);
+    const png = await canvas.convertToBlob();
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    window.screenshot = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(png);
+    });
+  })()`);
+  await js(`document.execCommand("insertText", false, "word")`);
+  await press("M-Backspace");
+  await untilClipboard("word");
+  await press("C-y");
+  await waitFor(async () => (await box()) === "word", "the yanked kill");
+  await press("M-y");
+  await waitFor(
+    async () => (await count(thumbnails)) === 1,
+    "the image in the kill's place",
+  );
+  expect(await box()).toMatch(/^\[Image #\d+\] $/);
+  expect(
+    await js<boolean>(
+      `document.querySelector("${thumbnails}").src === window.screenshot`,
+    ),
+  ).toBe(true);
 });
 
 test("a file other than an image, pasted or picked with the paperclip button, goes in as a file placeholder, shows by its name, and Send posts it", async () => {

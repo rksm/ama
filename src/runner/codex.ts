@@ -233,8 +233,14 @@ export async function startCodex(
         const item = params.item;
         fileChanges.delete(item.id);
         if (item.type === "plan") plan = { id: item.id, text: item.text };
-        if (item.type === "agentMessage" && item.delivery === "async") {
-          askAsync(item.id, item.questions ?? []);
+        // An async message without questions, such as one of Codex's
+        // send_message_to_user_async, only tells: the transcript shows it.
+        if (
+          item.type === "agentMessage" &&
+          item.delivery === "async" &&
+          item.questions?.length
+        ) {
+          askAsync(item.id, item.questions);
         }
         if (toolCall(item)) onEvent({ type: "call-end", harnessId: item.id });
         return;
@@ -615,7 +621,14 @@ export async function startCodex(
     for (const r of attach.requests) {
       if (r.kind === "plan") {
         requests.set(r.harnessId, { answer: answerPlan, fromItem: true });
-      } else if (r.question.tool === ASYNC_TOOL) {
+      } else if (
+        r.question.tool === ASYNC_TOOL &&
+        // An earlier logic took a message without questions for a request,
+        // whose empty form blocks the prompt box. It drops out here.
+        // lessismore: only records from before 4cfbff2 hold one. Revisit
+        // when none is left, after 2026-12.
+        r.question.questions.length
+      ) {
         const asked = r.question.questions;
         requests.set(r.harnessId, {
           answer: (answers) => answerAsync(r.harnessId, asked, answers),
@@ -632,7 +645,12 @@ export async function startCodex(
       requests: [
         ...new Set([
           ...requests.keys(),
-          ...(waits ? attach.requests.map((r) => r.harnessId) : []),
+          // The server requests: the item requests are in the map above.
+          ...(waits
+            ? attach.requests
+                .filter((r) => !r.endsWithPrompt)
+                .map((r) => r.harnessId)
+            : []),
         ]),
       ],
     });

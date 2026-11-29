@@ -451,6 +451,13 @@ test("a resume ends an old unit that still stops, and takes a new profile", asyn
   if (alive(pid)) process.kill(pid, "SIGKILL");
 });
 
+test("a close with --forget leaves no closed agent", async () => {
+  const agent = await start();
+  const closed = await ama(["agent", "close", "--forget", agent.id]);
+  expect(closed.code, closed.stderr).toBe(0);
+  expect(await recordOf(agent.id)).toBeNull();
+});
+
 test("a resume with --folder moves the agent into that folder", async () => {
   const agent = await start();
   await ama(["agent", "close", agent.id]);

@@ -862,6 +862,26 @@ test("an async question's text streams nothing: it shows as its question", async
   ]);
 });
 
+test("an async message without questions asks nothing", async () => {
+  // The question's item of async-question.jsonl, as Codex's
+  // send_message_to_user_async sends one: a message without questions.
+  const file = join(await mkdtemp(join(tmpdir(), "ama-codex-")), "tell.jsonl");
+  const lines = await readFile(
+    new URL("fixtures/codex/async-question.jsonl", import.meta.url),
+    "utf8",
+  );
+  const questions =
+    '"questions":[{"title":"Which fruit do you like?","options":["Apple","Pear"]}]';
+  expect(lines).toContain(questions);
+  await writeFile(file, lines.replaceAll(questions, '"questions":null'));
+  const { adapter, events, until } = await replay(file);
+  await adapter.prompt({ text: "Ask me for a fruit.", images: [] });
+  await until((e) => e.type === "call-start");
+  expect(events.filter((e) => e.type === "request")).toEqual([]);
+  await adapter.stop();
+  await rm(join(file, ".."), { recursive: true });
+});
+
 // steer-after-end.jsonl joins two recorded turns with the refusal that Codex
 // gave a late steer in docs/runtime/E6/steer.jsonl: the turn ended just
 // before the steer came.
@@ -997,7 +1017,25 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
       held = null;
       return taken ?? link.spawn(spec);
     },
-    attach: { requests: asked ? [asked] : [], working: true },
+    attach: {
+      // An empty async question of an earlier logic drops out.
+      requests: [
+        ...(asked ? [asked] : []),
+        {
+          kind: "choice",
+          harnessId: "call_empty",
+          question: {
+            agent: "codex",
+            tool: "request_user_input_async",
+            callId: "call_empty",
+            questions: [],
+          },
+          endsAt: null,
+          endsWithPrompt: true,
+        },
+      ],
+      working: true,
+    },
     from: {
       conversation: {
         source: "ama:codex",
