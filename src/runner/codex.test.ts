@@ -1017,7 +1017,25 @@ test("an attach skips initialize, and answers an approval that thread/resume sen
       held = null;
       return taken ?? link.spawn(spec);
     },
-    attach: { requests: asked ? [asked] : [], working: true },
+    attach: {
+      // An empty async question of an earlier logic drops out.
+      requests: [
+        ...(asked ? [asked] : []),
+        {
+          kind: "choice",
+          harnessId: "call_empty",
+          question: {
+            agent: "codex",
+            tool: "request_user_input_async",
+            callId: "call_empty",
+            questions: [],
+          },
+          endsAt: null,
+          endsWithPrompt: true,
+        },
+      ],
+      working: true,
+    },
     from: {
       conversation: {
         source: "ama:codex",
