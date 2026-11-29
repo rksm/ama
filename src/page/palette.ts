@@ -18,6 +18,7 @@
 // page holds its markup. Its keys are the PALETTE table of keys.ts, with
 // config.yaml's keys.
 
+import { labelHue } from "./html.ts";
 import {
   type Commands,
   type KeyConfig,
@@ -52,6 +53,12 @@ export interface ShownEntry {
   chip?: { text: string; status?: string };
   /** Muted text at the end of the label's line, such as a buffer's machine and age. Typed words match it too. */
   aside?: string;
+  /**
+   * Label chips after the label, as the overview shows an agent's labels, in
+   * each label's hue, and dashed for a label that only the AI summary gave.
+   * Typed words match them too.
+   */
+  labels?: { name: string; ai: boolean }[];
   /** Muted text under the aside, at the end of the detail's line, such as an agent's ID. Typed words match it too. */
   note?: string;
   /** A word in an outline after the label, such as "shown". */
@@ -443,7 +450,14 @@ function resume(record: Resumable): void {
 /** The text that typed words match in an entry: what it shows, or its `match`. */
 const matchText = (entry: ShownEntry) =>
   entry.match ??
-  [entry.chip?.text, entry.label, entry.note, entry.aside, entry.detail]
+  [
+    entry.chip?.text,
+    entry.label,
+    ...(entry.labels ?? []).map((l) => l.name),
+    entry.note,
+    entry.aside,
+    entry.detail,
+  ]
     .filter(Boolean)
     .join(" ");
 
@@ -535,6 +549,13 @@ function showMatching(): void {
       name.append(count);
     }
     label.append(name);
+    for (const { name, ai } of entry.labels ?? []) {
+      const chip = withMatches("span", name);
+      chip.className = ai ? "label-chip ai" : "label-chip";
+      chip.style.cssText = labelHue(name);
+      if (ai) chip.title = "The AI summary gave this label";
+      label.append(chip);
+    }
     if (entry.tag) {
       const tag = document.createElement("span");
       tag.className = "tag";
