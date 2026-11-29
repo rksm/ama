@@ -122,34 +122,37 @@ const LINKS = [
 ];
 /** Newest first. The first page holds the newest 100, so older-97 is on the second. */
 const ENTRIES = [
-  entry(
-    "resumable",
-    1,
-    {
-      harness: "pi",
-      profile: { name: "pi", command: "pi", args: [], env: {} },
-      conversation: {
-        source: "ama:pi",
-        agent: "pi",
-        kind: "path",
-        value: PI_SESSION,
-        configDir: "",
+  {
+    ...entry(
+      "resumable",
+      1,
+      {
+        harness: "pi",
+        profile: { name: "pi", command: "pi", args: [], env: {} },
+        conversation: {
+          source: "ama:pi",
+          agent: "pi",
+          kind: "path",
+          value: PI_SESSION,
+          configDir: "",
+        },
       },
-    },
-    {
-      summary: {
-        work: "Read a fixture",
-        status: "done",
-        next: "",
-        links: LINKS,
+      {
+        summary: {
+          work: "Read a fixture",
+          status: "done",
+          next: "",
+          links: LINKS,
+        },
+        ranAt: NOW,
+        lastActivity: null,
+        stateChangeSeq: 1,
+        effort: "low",
+        runMs: 1,
       },
-      ranAt: NOW,
-      lastActivity: null,
-      stateChangeSeq: 1,
-      effort: "low",
-      runMs: 1,
-    },
-  ),
+    ),
+    model: { model: "anthropic/claude-opus-5-5", effort: "high" },
+  },
   entry("plain", 2),
   entry("fake", 3, {
     conversation: {
@@ -245,11 +248,12 @@ test("C-l scrolls the selected entry to the center, then the top", async () => {
     js<number>(`(() => {
       const row = document.querySelector("#rows tr.selected").getBoundingClientRect();
       const view = ${SCROLLER}.getBoundingClientRect();
+      // A rounded -0.4 is -0, which the DevTools protocol sends as no value.
       return Math.round(${
         edge === "center"
           ? "(row.top + row.bottom - view.top - view.bottom) / 2"
           : "row.top - view.top"
-      });
+      }) || 0;
     })()`);
   await press("C-l");
   expect(await offset("center")).toBe(0);
@@ -556,14 +560,20 @@ test("keys act at once after C-g or ESC closes the palette, or RET runs an entry
 });
 
 test("RET opens the entry's conversation, read-only, and q there goes back to it", async () => {
+  // The entry names the model and effort that the agent closed with.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll('#rows tr[data-key="resumable"] .pane .detail')].map((d) => d.textContent)`,
+    ),
+  ).toContain("anthropic/claude-opus-5-5 high");
   await press("n");
   const entry = await selected();
   await press("RET");
   await until(`location.pathname === "/closed/resumable"`);
   // The conversation page, once it shows the transcript's entries.
   await until(`!!document.querySelector("#entries > [data-key]")`);
-  // The mode line says that the agent closed, and offers no status menu
-  // and no model.
+  // The mode line says that the agent closed, and offers no status menu.
+  // It shows the model it closed with, without the switch.
   expect(await js<string>(`document.getElementById("back").ariaLabel`)).toBe(
     "Recently closed",
   );
@@ -571,9 +581,11 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
     true,
   );
-  expect(await js<boolean>(`document.getElementById("model").hidden`)).toBe(
-    true,
-  );
+  expect(
+    await js<[boolean, boolean, string]>(
+      `(() => { const m = document.getElementById("model"); return [m.hidden, m.disabled, m.querySelector(".clip").title]; })()`,
+    ),
+  ).toEqual([false, true, "anthropic/claude-opus-5-5 high"]);
   // No panel: RET has nowhere to go.
   await press("RET");
   expect(await js<boolean>("document.activeElement === document.body")).toBe(
