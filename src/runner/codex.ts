@@ -233,8 +233,14 @@ export async function startCodex(
         const item = params.item;
         fileChanges.delete(item.id);
         if (item.type === "plan") plan = { id: item.id, text: item.text };
-        if (item.type === "agentMessage" && item.delivery === "async") {
-          askAsync(item.id, item.questions ?? []);
+        // An async message without questions, such as one of Codex's
+        // send_message_to_user_async, only tells: the transcript shows it.
+        if (
+          item.type === "agentMessage" &&
+          item.delivery === "async" &&
+          item.questions?.length
+        ) {
+          askAsync(item.id, item.questions);
         }
         if (toolCall(item)) onEvent({ type: "call-end", harnessId: item.id });
         return;

@@ -107,7 +107,10 @@ type TurnItem = {
   /** UserMessage and AgentMessage */
   content?: Block[];
   phase?: string;
-  /** AgentMessage: "async", with `questions`, for request_user_input_async */
+  /**
+   * AgentMessage: "async" for request_user_input_async, with `questions`,
+   * and for send_message_to_user_async, without
+   */
   delivery?: string;
   questions?: unknown[];
   /** Reasoning */
@@ -332,7 +335,9 @@ function turnItems(
       return [prompt];
     }
     case "AgentMessage":
-      return item.delivery === "async" && Array.isArray(item.questions)
+      return item.delivery === "async" &&
+        Array.isArray(item.questions) &&
+        item.questions.length
         ? asyncQuestions(id, item.questions, time)
         : reply(textOf(item.content), item.phase, time, item.id);
     // A plan that the agent proposes in plan mode.

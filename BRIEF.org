@@ -425,6 +425,7 @@ From the CLI's help, the schema that ~codex app-server generate-json-schema --ex
   - After an interrupt, the server sends ~serverRequest/resolved~ for the pending request. A later answer gets no error and no event.
   - The blocking tool ~request_user_input~ sent ~isBlocking: false~, and its turn still waited. The answer is ~{answers: {<question id>: {answers: [<text>]}}}~.
   - ~request_user_input_async~ sends no server request and sets no status flag. An ~agentMessage~ item with ~delivery: "async"~ and ~questions~ carries it. The answer is a prompt of the form ~<send_user_message_question_reply>[{answer, question, questionItemId}]</send_user_message_question_reply>~.
+  - ~send_message_to_user_async~, seen on 2026-11-29, sends the same item without ~questions~: a message that asks for no answer. It shows as a reply, and the runner asks nothing.
   - Codex has no request for a plan approval. Plan mode is ~collaborationMode: {mode: "plan", …}~ on ~turn/start~, and the turn ends with a ~plan~ item. The terminal then asks by itself, and its "Yes" sends "Implement the plan." in the mode ~default~.
   - ~turn/steer~ after the turn's end fails with "no active turn to steer".
   - ~thread/revert~ works on paginated threads only, which Codex writes since 0.147, and writes a new rollout =<thread>_<suffix>.jsonl=. On an older thread it fails.
