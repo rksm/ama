@@ -2,12 +2,12 @@
 // mode that asks nothing. `ama agent start --profile claude` takes them on a
 // machine without config.yaml, and config.yaml's profiles go over them.
 
+import { isMetaProfile, META_PROFILE } from "../shared/meta.ts";
 import { CLAUDE_MODE_ASKS_NOTHING, CLAUDE_MODES } from "./claude.ts";
 import { CODEX_ASKS_NOTHING, CODEX_MODES } from "./codex.ts";
 import type { Harness } from "./record.ts";
 
-/** The profile of every meta agent, which a harness switch leaves alone (D18). */
-export const META_PROFILE = "meta";
+export { isMetaProfile, META_PROFILE };
 
 /** A setup of a harness, which a new agent starts with. Its name is its key. */
 export interface ProfileConfig {

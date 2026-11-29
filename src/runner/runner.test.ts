@@ -1697,12 +1697,14 @@ test("a harness switch refuses what it cannot switch", async () => {
   ).toBe("bad_request");
   expect(await refused({ preview: "yes" })).toBe("bad_request");
   expect(await refused({ conversation: "other" })).toBe("conversation_changed");
-  // The profile meta is no target (D18).
-  expect(
-    await refused({
-      profile: { harness: "fake", ...claudeFake("fake-b"), name: "meta" },
-    }),
-  ).toBe("bad_request");
+  // A meta profile is no target of an agent of another profile (D18).
+  for (const name of ["meta", "meta-codex"]) {
+    expect(
+      await refused({
+        profile: { harness: "fake", ...claudeFake("fake-b"), name },
+      }),
+    ).toBe("bad_request");
+  }
   // No switch from the fake harness goes onto Antigravity, and it is refused
   // before the old harness stops.
   const before = (await call(agent, { type: "get" })).record as AgentRecord;
@@ -1729,6 +1731,22 @@ test("a harness switch refuses what it cannot switch", async () => {
   expect(await refused({})).toBe("busy");
   expect(await refused({ preview: true })).toBe("busy");
   await call(agent, { type: "interrupt" });
+});
+
+test("a meta agent switches onto another meta profile", async () => {
+  const conversation = claudeConversation("meta", crypto.randomUUID());
+  await claudeTranscript(root, "meta", conversation.value);
+  const { agent, record } = await idleAgent({
+    profile: claudeFake("meta"),
+    from: { conversation, fork: false },
+  });
+  expect(
+    (await call(agent, { ...toProfile(record, "fake-b"), preview: true }))
+      .error,
+  ).toBe("bad_request");
+  expect(
+    await call(agent, { ...toProfile(record, "meta-b"), preview: true }),
+  ).toMatchObject({ ok: true });
 });
 
 test("a harness switch of an agent that holds nothing yet starts the next harness new", async () => {

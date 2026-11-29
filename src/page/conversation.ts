@@ -57,6 +57,7 @@ import type {
 } from "../server/state.ts";
 import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
+import type { SideExchange } from "../shared/side.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
 import {
   modelQuota,
@@ -175,6 +176,7 @@ import {
   switchMode,
 } from "./runner-actions.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
+import { exchangeText, sideExchangeOf } from "./side.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -2286,10 +2288,13 @@ export function openConversation(
               `${BLOCKS}[data-key="${CSS.escape(key)}"]`,
             )
           : null;
+      // The conversation's last block, not one of the side chat's below it.
+      const lastBlock = [...root.querySelectorAll<HTMLElement>(BLOCKS)].at(-1)
+        ?.dataset.key;
       const anchor = byKey(from?.anchor?.key);
       if (from && anchor) {
         pinned = false;
-        if (!byKey(from.selected)) select(shownItems().at(-1)?.key);
+        if (!byKey(from.selected)) select(lastBlock);
         // The page reaches its height only as it renders, so the place comes
         // again two frames later, as the restore's does. The first scroll can
         // land at the bottom of the short page, and its scroll event then
@@ -2305,7 +2310,7 @@ export function openConversation(
         place();
         requestAnimationFrame(() => requestAnimationFrame(place));
       } else {
-        select(shownItems().at(-1)?.key);
+        select(lastBlock);
         followBottom(false);
       }
       watchTop();
@@ -3201,11 +3206,29 @@ export function openConversation(
       }),
       side: true,
       forkSide: () => forkAgent(),
+      // The side chat's blocks follow the conversation's in the selection.
+      // Before the first page, the page's render reads them with its blocks.
+      sideRendered: () => {
+        if (!keysRegistered || !container.querySelector(BLOCKS)) return;
+        updateSelection();
+        point.restore();
+      },
       resume: (machine, pane, program) =>
         openResume(lastingNotice, signal, machine, pane, program),
       signal,
     });
     byId("dock-line").after(agentPanel.node);
+    // A code block's button in a side answer copies its code, as in a reply.
+    byId("dock").addEventListener(
+      "click",
+      (e) => {
+        const code = (e.target as Element).closest<HTMLElement>(
+          "button[data-copy-code]",
+        );
+        if (code) void copyCode(code);
+      },
+      { signal },
+    );
 
     // A closed agent and a subagent take no prompts.
     agentPanel.open(readOnly ? null : { machine, pane });
@@ -3683,8 +3706,21 @@ export function openConversation(
     // keys and the selection, and this part runs the page's commands. The
     // selected item is a block: an entry, a call, or a run's header.
 
-    /** The blocks that show, which the selection moves over. */
+    /** The conversation's blocks that show. */
     const BLOCKS = "#entries > [data-key]:not([hidden])";
+    /** The side chat's blocks: its questions with their answers (side.ts). */
+    const SIDE_BLOCKS = "#dock .side-exchange";
+    /** The blocks that the selection and the cursor in a block's text move over: the side chat's follow the conversation's. */
+    const ITEMS = `${BLOCKS}, ${SIDE_BLOCKS}`;
+
+    /** The side chat's question and answer with the key `key`, if it is a block of the side chat. */
+    function sideBlock(key = selectedItem()?.key): SideExchange | undefined {
+      const node =
+        key === undefined
+          ? null
+          : root.querySelector(`${SIDE_BLOCKS}[data-key="${CSS.escape(key)}"]`);
+      return node ? sideExchangeOf(node) : undefined;
+    }
 
     /** The selected block's node, if it shows. */
     /**
@@ -3713,6 +3749,8 @@ export function openConversation(
     async function selectedText(
       key = selectedItem()?.key,
     ): Promise<string | null> {
+      const side = sideBlock(key);
+      if (side) return exchangeText(side);
       let shown = selectedEntries(key);
       if (!shown) {
         echo("No block selected");
@@ -3758,11 +3796,14 @@ export function openConversation(
       const key = selectedItem()?.key;
       const text = await selectedText(key);
       if (text === null) return;
-      const parts = (selectedEntries(key) ?? []).flatMap((entry) =>
-        entry.kind === "prompt" || entry.kind === "reply"
-          ? markdown.sections(entry.text)
-          : [],
-      );
+      const side = sideBlock(key);
+      const parts = side
+        ? markdown.sections(side.response)
+        : (selectedEntries(key) ?? []).flatMap((entry) =>
+            entry.kind === "prompt" || entry.kind === "reply"
+              ? markdown.sections(entry.text)
+              : [],
+          );
       const entries = [{ label: "Whole block", text }, ...parts].map(
         (part) => ({
           label: part.label,
@@ -3832,7 +3873,9 @@ export function openConversation(
         const start = range.startContainer;
         block = (
           start instanceof Element ? start : start.parentElement
-        )?.closest<HTMLElement>(".buffer .entry[data-key]");
+        )?.closest<HTMLElement>(
+          ".buffer :is(.entry, .side-exchange)[data-key]",
+        );
         // A triple-click selects up to the start of the next block's text,
         // past its head, which a selection leaves out (conversation.css). It
         // adds none of that text, so only text after the block refuses.
@@ -4235,8 +4278,10 @@ export function openConversation(
     function selectedBlock(): HTMLElement | null {
       const key = selectedItem()?.key;
       if (key === undefined) return null;
-      return container.querySelector(
-        `:scope > [data-key="${CSS.escape(key)}"]`,
+      return (
+        [...root.querySelectorAll<HTMLElement>(ITEMS)].find(
+          (block) => block.dataset.key === key,
+        ) ?? null
       );
     }
 
@@ -4245,10 +4290,10 @@ export function openConversation(
      * page stops following new entries until M-> or a scroll to the
      * bottom.
      */
-    function hold(action: () => void): void {
+    function hold(action: () => void, follow = true): void {
       const top = view.scrollTop;
       action();
-      point.follow();
+      if (follow) point.follow();
       pinned = false;
       keyScrolled = view.scrollTop !== top;
     }
@@ -4268,14 +4313,25 @@ export function openConversation(
     /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
-      container,
+      blocks: ITEMS,
       block: selectedBlock,
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
       selectEdge: (edge) => moveSelection(`${edge}-row`),
       below: () => followBottom(false),
-      area: readingArea,
+      // A side block shows in the side chat's box, which scrolls by itself
+      // below its sticky head.
+      area: (block) => {
+        const box = block?.closest<HTMLElement>(".side-box");
+        if (!box) return { ...readingArea(), scroller: view };
+        const head = box.querySelector(".side-head");
+        return {
+          top: (head ?? box).getBoundingClientRect()[head ? "bottom" : "top"],
+          bottom: box.getBoundingClientRect().bottom,
+          scroller: box,
+        };
+      },
       hold,
       copy: (text) => void copyLong(text, "text"),
       echo,
@@ -5199,7 +5255,6 @@ export function openConversation(
       select,
       selectedItem,
       showCommandKeys,
-      shownItems,
       updateSelection,
     } = registerKeys(
       view,
@@ -5208,7 +5263,7 @@ export function openConversation(
         place: start.place,
         followsBottom: () => pinned,
         run: RUN,
-        items: BLOCKS,
+        items: ITEMS,
         // Clippy's box shows only Clippy's conversation.
         paletteEntries: () =>
           boxed ? [] : agentStartEntries(view, lastingNotice, signal),

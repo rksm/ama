@@ -86,8 +86,8 @@ export interface Point {
 export function createPoint(options: {
   /** The view's root, which scrolls. */
   view: HTMLElement;
-  /** The element whose children are the blocks. */
-  container: HTMLElement;
+  /** The CSS selector of the blocks in the view, in the order of the page. */
+  blocks: string;
   /** The selected block. */
   block: () => HTMLElement | null;
   /** Selects the block with this data-key, without a scroll. */
@@ -98,15 +98,23 @@ export function createPoint(options: {
   selectEdge: (edge: "first" | "last") => void;
   /** A move went on below the last text (EDGE), into the prompt box: the view goes to the bottom and follows it again. */
   below: () => void;
-  /** The part of the window that shows the blocks, as getBoundingClientRect measures. */
-  area: () => { top: number; bottom: number };
-  /** Runs a key's move, after which the view stops following its bottom. */
-  hold: (action: () => void) => void;
+  /**
+   * The part of the window that shows the block, as getBoundingClientRect
+   * measures, and the element that scrolls it: the view's reading area, or
+   * the box of a block that scrolls in a box of its own.
+   */
+  area: (block: HTMLElement | null) => {
+    top: number;
+    bottom: number;
+    scroller: HTMLElement;
+  };
+  /** Runs a key's move, after which the view stops following its bottom. With `follow` false, the point stays as `action` left it. */
+  hold: (action: () => void, follow?: boolean) => void;
   copy: (text: string) => void;
   echo: (text: string) => void;
   signal: AbortSignal;
 }): Point {
-  const { view, container, signal } = options;
+  const { view, signal } = options;
   /** Whether the mark is active, so that a move selects from it, also while the selection is still empty. */
   let marked = false;
   /**
@@ -121,20 +129,45 @@ export function createPoint(options: {
   let resting: Place | null = null;
   /** Whether a pointer is down in the blocks: the mouse sets the point then, and no render takes it. */
   let pressed = false;
+  /**
+   * The last C-l on a match or the cursor: the scrolled box, the selection
+   * ends, the scroll position it left, and the step (0 center, 1 top, 2
+   * bottom). Any move or scroll in between starts the cycle at the center.
+   */
+  let recentered:
+    | {
+        scroller: HTMLElement;
+        anchorNode: Node | null;
+        anchorOffset: number;
+        focusNode: Node | null;
+        focusOffset: number;
+        scrollTop: number;
+        step: number;
+      }
+    | undefined;
 
-  // The cursor stands after the blocks' container, in its parent, so it
-  // scrolls with the text and no render of the blocks removes it.
+  // The cursor stands in the positioned element around the point's block,
+  // so it scrolls with the text (draw).
   const cursor = document.createElement("div");
   cursor.className = "point";
   cursor.hidden = true;
-  container.after(cursor);
+  /** Draws the cursor again when the text that holds it changes or wraps anew. */
+  const moved = new ResizeObserver(() => draw());
 
-  /** The block that holds the node: the child of the container. */
+  /** The block that holds the node. */
   function blockOf(node: Node | null): HTMLElement | null {
-    let at = node;
-    while (at && at.parentNode !== container) at = at.parentNode;
-    return at instanceof HTMLElement ? at : null;
+    const element = node instanceof Element ? node : node?.parentElement;
+    const block = element?.closest<HTMLElement>(options.blocks);
+    return block && view.contains(block) ? block : null;
   }
+
+  /** The blocks, in the order of the page. */
+  const allBlocks = () => [
+    ...view.querySelectorAll<HTMLElement>(options.blocks),
+  ];
+
+  /** The area that shows the block of a node (options.area). */
+  const areaOf = (node: Node | null) => options.area(blockOf(node));
 
   /** The document's selection while its focus is in one of this view's blocks. */
   function inText(): Selection | null {
@@ -160,18 +193,19 @@ export function createPoint(options: {
 
   /** The texts with words after or before a node, in the order of the page. */
   function* texts(from: Node, direction: Direction): Generator<Text> {
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
     walker.currentNode = from;
     const step = () =>
       direction === "forward" ? walker.nextNode() : walker.previousNode();
     for (let node = step(); node; node = step())
-      if (node.nodeValue?.trim() && rendered(node)) yield node as Text;
+      if (node.nodeValue?.trim() && rendered(node) && blockOf(node))
+        yield node as Text;
   }
 
   /** The paragraph of a node: the nearest element around it that is no part of a line, such as a p, an li, or a pre. */
   function paragraphOf(node: Node): Element | null {
     let at = node.parentElement;
-    while (at && at !== container && getComputedStyle(at).display === "inline")
+    while (at && at !== view && getComputedStyle(at).display === "inline")
       at = at.parentElement;
     return at;
   }
@@ -328,6 +362,60 @@ export function createPoint(options: {
       : null;
   }
 
+  /** The box of the current match (a non-empty selection), or else the point. */
+  function matchBox(): DOMRect | null {
+    const selection = inText();
+    if (!selection) return null;
+    if (!selection.isCollapsed && selection.rangeCount > 0) {
+      const box = selection.getRangeAt(0).getBoundingClientRect();
+      if (box.height > 0) return box;
+    }
+    return focusBox();
+  }
+
+  /**
+   * Scrolls the current match's or cursor's line to the center, top, or bottom
+   * of its reading area in turn, as C-l does in Emacs.
+   */
+  function recenter(): void {
+    const selection = inText();
+    const box = matchBox();
+    const block = blockOf(selection?.focusNode ?? null);
+    if (!selection || !box || !block) return;
+    const { top, bottom, scroller } = options.area(block);
+    const last = recentered;
+    const same =
+      last?.scroller === scroller &&
+      last.anchorNode === selection.anchorNode &&
+      last.anchorOffset === selection.anchorOffset &&
+      last.focusNode === selection.focusNode &&
+      last.focusOffset === selection.focusOffset &&
+      last.scrollTop === scroller.scrollTop;
+    const step = same ? (last.step + 1) % 3 : 0;
+    const margin = Math.min(
+      MARGIN,
+      Math.max(0, (bottom - top - box.height) / 2),
+    );
+    const delta = [
+      (box.top + box.bottom - top - bottom) / 2,
+      box.top - (top + margin),
+      box.bottom - (bottom - margin),
+    ][step] as number;
+    options.hold(() => {
+      scroller.scrollTop += delta;
+      draw();
+    }, false);
+    recentered = {
+      scroller,
+      anchorNode: selection.anchorNode,
+      anchorOffset: selection.anchorOffset,
+      focusNode: selection.focusNode,
+      focusOffset: selection.focusOffset,
+      scrollTop: scroller.scrollTop,
+      step,
+    };
+  }
+
   /** Puts the cursor where the point is, or hides it, and keeps the point's place for the time after the selection left the blocks, as when the prompt box took it. */
   function draw(): void {
     const { focusNode, focusOffset } = inText() ?? {};
@@ -335,6 +423,11 @@ export function createPoint(options: {
     const box = focusBox();
     cursor.hidden = box === null;
     if (!box) return;
+    const block = blockOf(focusNode ?? null);
+    const host = block?.offsetParent;
+    if (host && cursor.parentElement !== host) host.append(cursor);
+    // The text moves under the point when its blocks change or wrap anew.
+    if (block?.parentElement) moved.observe(block.parentElement);
     // An element measures from its offset parent only while it shows.
     const base = (cursor.offsetParent ?? view).getBoundingClientRect();
     cursor.style.left = `${box.left - base.left}px`;
@@ -345,13 +438,16 @@ export function createPoint(options: {
 
   /** After the selection's focus moved: selects its block, scrolls it into the reading area, and draws the cursor. */
   function settle(): void {
-    const key = blockOf(inText()?.focusNode ?? null)?.dataset.key;
+    recentered = undefined;
+    const block = blockOf(inText()?.focusNode ?? null);
+    const key = block?.dataset.key;
     if (key !== undefined) options.select(key);
     const box = focusBox();
-    const { top, bottom } = options.area();
-    if (box && box.top < top + MARGIN) view.scrollTop += box.top - top - MARGIN;
+    const { top, bottom, scroller } = options.area(block);
+    if (box && box.top < top + MARGIN)
+      scroller.scrollTop += box.top - top - MARGIN;
     else if (box && box.bottom > bottom - MARGIN)
-      view.scrollTop += box.bottom - bottom + MARGIN;
+      scroller.scrollTop += box.bottom - bottom + MARGIN;
     draw();
   }
 
@@ -384,7 +480,7 @@ export function createPoint(options: {
     if (!selection || !first || !text.contains(first)) return false;
     selection.collapse(...edgeOf(first, "backward"));
     marked = false;
-    const { top } = options.area();
+    const { top } = options.area(block);
     const box = text.getBoundingClientRect();
     if (box.top >= top || box.bottom <= top) return true;
     const at = document.caretPositionFromPoint(box.left + 1, top + MARGIN / 2);
@@ -403,12 +499,12 @@ export function createPoint(options: {
    */
   function comeAlong(): void {
     const box = focusBox();
-    const { top, bottom } = options.area();
+    const { top, bottom } = areaOf(inText()?.focusNode ?? null);
     const collapsed = !marked && inText()?.isCollapsed;
     if (!box || !collapsed || (box.bottom > top && box.top < bottom)) return;
-    for (const block of container.children) {
-      if (!(block instanceof HTMLElement) || block.dataset.key === undefined)
-        continue;
+    for (const block of allBlocks()) {
+      if (block.dataset.key === undefined) continue;
+      const { top, bottom } = options.area(block);
       const text = textOf(block).getBoundingClientRect();
       if (text.bottom <= top + MARGIN || text.top >= bottom) continue;
       options.select(block.dataset.key);
@@ -482,7 +578,7 @@ export function createPoint(options: {
 
   /** C-u C-SPC: the point goes to the newest mark, which goes to the ring's end. */
   function popMark(): void {
-    marks = marks.filter(([node]) => container.contains(node));
+    marks = marks.filter(([node]) => view.contains(node));
     const [mark, ...ring] = marks;
     const selection = document.getSelection();
     if (!mark || !selection) {
@@ -509,6 +605,7 @@ export function createPoint(options: {
    * from a summary's text it moves up nowhere. A move that did not land in
    * the conversation's text, or did not move, goes on to the nearest text
    * that way on another line, at its old column where that line is in view.
+   * A move that left the blocks goes there too.
    */
   function otherLine(
     selection: Selection,
@@ -517,7 +614,8 @@ export function createPoint(options: {
     direction: Direction,
   ): void {
     const { focusNode, focusOffset } = selection;
-    const landed = focusNode instanceof Text && rendered(focusNode);
+    const landed =
+      focusNode instanceof Text && rendered(focusNode) && !!blockOf(focusNode);
     if (landed && !(focusNode === old[0] && focusOffset === old[1])) return;
     const up = direction === "backward";
     for (const text of texts(old[0], direction)) {
@@ -553,9 +651,12 @@ export function createPoint(options: {
     const { focusNode, focusOffset } = selection;
     const extend = marked || !selection.isCollapsed;
     selection.modify(extend ? "extend" : "move", direction, "line");
-    if (!from || !inText()) return;
+    if (!from) return;
+    // Also a move that left the blocks' text, as into the text between the
+    // conversation's blocks and the side chat's below them.
     if (focusNode)
       otherLine(selection, [focusNode, focusOffset], from, direction);
+    if (!inText()) return;
     // The scroll brings the room between the two places into view.
     const before = view.scrollTop;
     settle();
@@ -566,7 +667,7 @@ export function createPoint(options: {
     const [start, end] = up
       ? [from.top - scrolled - 2, to.bottom + 2]
       : [from.bottom - scrolled + 2, to.top - 2];
-    const { top, bottom } = options.area();
+    const { top, bottom } = areaOf(selection.focusNode);
     for (let y = start; up ? y > end : y < end; y += up ? -4 : 4) {
       if (y < top || y > bottom) continue;
       const at = document.caretPositionFromPoint(from.left, y);
@@ -766,17 +867,24 @@ export function createPoint(options: {
     /** Each block's texts, as places in `nodes`. */
     const blocks: { block: Element; from: number; to: number }[] = [];
     let value = "";
-    for (const block of container.children) {
+    const probe = document.createRange();
+    for (const block of allBlocks()) {
       const from = nodes.length;
       const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (!rendered(node)) continue;
-        nodes.push({ node: node as Text, start: value.length });
         // Code keeps its line breaks, which part its lines (lineAt).
         const { data } = node as Text;
-        value += node.parentElement?.closest("pre")
-          ? data
-          : data.replace(/\s/g, " ");
+        const pre = !!node.parentElement?.closest("pre");
+        if (!pre && !data.trim()) {
+          probe.selectNodeContents(node);
+          if (!probe.getClientRects().length) {
+            value += " ";
+            continue;
+          }
+        }
+        nodes.push({ node: node as Text, start: value.length });
+        value += pre ? data : data.replace(/\s/g, " ");
       }
       blocks.push({ block, from, to: nodes.length });
       value += " ";
@@ -804,13 +912,13 @@ export function createPoint(options: {
       // The texts in the reading area, of the blocks there. Texts in a row
       // make one part, so a match can pass from one into the next.
       visible: () => {
-        const { top, bottom } = options.area();
-        const shows = (box: DOMRect) =>
-          box.height > 0 && box.bottom > top && box.top < bottom;
         const range = document.createRange();
         const parts: [number, number][] = [];
         let last = -2;
         for (const { block, from, to } of blocks) {
+          const { top, bottom } = options.area(block as HTMLElement);
+          const shows = (box: DOMRect) =>
+            box.height > 0 && box.bottom > top && box.top < bottom;
           if (!shows(block.getBoundingClientRect())) continue;
           for (let i = from; i < to; i++) {
             const text = nodes[i];
@@ -828,7 +936,7 @@ export function createPoint(options: {
       boxAt: (index) => {
         const place = placeOf(index);
         const box = place && boxAt(...place);
-        const { top, bottom } = options.area();
+        const { top, bottom } = areaOf(place?.[0] ?? null);
         return box && box.top >= top && box.bottom <= bottom ? box : null;
       },
       rangeOf: ([start, end]) => {
@@ -892,6 +1000,7 @@ export function createPoint(options: {
         marked = true;
         settle();
       },
+      recenter,
     };
   }
 
@@ -1046,9 +1155,10 @@ export function createPoint(options: {
   // Every change of the selection, also by a click: the cursor follows the point.
   document.addEventListener("selectionchange", draw, { signal });
   // A click turns the region off, as in a text field.
-  container.addEventListener(
+  view.addEventListener(
     "pointerdown",
-    () => {
+    (e) => {
+      if (!blockOf(e.target as Node)) return;
       marked = false;
       pressed = true;
     },
@@ -1056,9 +1166,6 @@ export function createPoint(options: {
   );
   for (const type of ["pointerup", "pointercancel"])
     document.addEventListener(type, () => (pressed = false), { signal });
-  // The text moves under the point when the blocks change or wrap anew.
-  const moved = new ResizeObserver(draw);
-  moved.observe(container);
   // The keys come back to the list when the focus leaves the panel or a
   // text field, and when the window becomes the active one. Both show as a
   // class, of the view (keyboard.ts) and of its window (frame.ts).
@@ -1109,7 +1216,7 @@ export function createPoint(options: {
       if (!here()) return;
       const block = options.block();
       const box = focusBox();
-      const { top, bottom } = options.area();
+      const { top, bottom } = options.area(block);
       const inView = box && box.top >= top && box.bottom <= bottom;
       const inBlock = block === blockOf(inText()?.focusNode ?? null);
       if (block && !(inBlock && inView)) place(block);
@@ -1139,7 +1246,7 @@ export function createPoint(options: {
       const current = linkOf(from);
       for (const text of texts(from, direction)) {
         const link = linkOf(text);
-        if (!link || link === current || !container.contains(link)) continue;
+        if (!link || link === current || !blockOf(link)) continue;
         const [first] = textsIn(link);
         if (!first) continue;
         goTo(selection, edgeOf(first, "backward"));

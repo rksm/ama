@@ -11,6 +11,7 @@ import type { ContextUse } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
+import { isMetaProfile } from "../runner/profiles.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
 import type { QuotaJson } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
@@ -1095,7 +1096,7 @@ export class Store {
     );
     // A worker that a meta agent started has its profile, and is none.
     if (record.runner.parent !== null) labels.push("worker");
-    else if (record.runner.profile === "meta") labels.push("ama");
+    else if (isMetaProfile(record.runner.profile)) labels.push("ama");
     return [...new Set(labels)].sort();
   }
 

@@ -79,6 +79,7 @@ import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
 import {
+  copyToClipboard,
   drawCursors,
   markInsertion,
   PASS,
@@ -1270,6 +1271,8 @@ export function createAgentPanel(options: {
   side?: boolean;
   /** Forks the agent, as the page's F does, for the side chat's Keep as fork. */
   forkSide?: () => void;
+  /** Learns of each render of the side chat's box, whose blocks the page selects. */
+  sideRendered?: () => void;
   /**
    * Opens the dashboard's list of the agent's conversations in place of
    * sending /resume alone (openResume in resume.ts). Returns false for a
@@ -1355,8 +1358,18 @@ export function createAgentPanel(options: {
   promptForm.before(questionForm.node);
   const sideBox = options.side
     ? createSideBox({
-        changed: showSideMode,
+        changed: () => {
+          showSideMode();
+          options.sideRendered?.();
+        },
         fork: options.forkSide,
+        copy: (text) =>
+          copyToClipboard(text).then(
+            () =>
+              echo(`Copied ${text.length.toLocaleString("en-US")} characters`),
+            (err) =>
+              echo(`Could not copy the side questions: ${errorMessage(err)}`),
+          ),
         signal: options.signal,
       })
     : null;

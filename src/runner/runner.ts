@@ -64,7 +64,7 @@ import {
   socketFile,
 } from "./paths.ts";
 import { startPi } from "./pi.ts";
-import { canSwitchHarness, META_PROFILE, switchedMode } from "./profiles.ts";
+import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
 import {
   type Activity,
   type AgentRecord,
@@ -1361,12 +1361,12 @@ export async function startRunner(
           );
         }
         if (
-          META_PROFILE === profile.name ||
-          META_PROFILE === record.profile.name
+          isMetaProfile(profile.name as string) !==
+          isMetaProfile(record.profile.name)
         ) {
           return refuse(
             "bad_request",
-            `a harness switch leaves the profile ${META_PROFILE} alone`,
+            "a harness switch moves a meta agent only onto a meta profile, and any other agent onto none",
           );
         }
         // Again before the stop: a turn or a request can come while the

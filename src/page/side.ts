@@ -9,8 +9,12 @@
 //
 // The chats live at module level, as the agent panel's per-agent state does,
 // so every panel of an agent in the document shows the same chat.
+//
+// Each question with its answer is a block, which the conversation page
+// selects and copies as it does the conversation's blocks (sideExchangeOf).
 
 import type { SideExchange } from "../shared/side.ts";
+import { ICONS } from "./html.ts";
 import * as markdown from "./markdown.ts";
 
 /** A side chat. */
@@ -27,6 +31,8 @@ interface SideChat {
 }
 
 const chats = new Map<string, SideChat>();
+/** The question and answer of each block that a box shows. */
+const exchanges = new WeakMap<Element, SideExchange>();
 /** The boxes of each agent, which show its chat. */
 const boxes = new Map<string, Set<() => void>>();
 
@@ -143,6 +149,16 @@ export function sideForkPrompt(key: string): string | null {
   return forkPrompt(chat.exchanges);
 }
 
+/** The question and answer of a block of a side box, if `node` is one. */
+export function sideExchangeOf(node: Element): SideExchange | undefined {
+  return exchanges.get(node);
+}
+
+/** The text of a question and its answer, as a copy and a quote take it. */
+export function exchangeText({ question, response }: SideExchange): string {
+  return `Question: ${question}\n\n${response}`;
+}
+
 /** The first prompt of a fork that keeps these side questions and answers. */
 export function forkPrompt(exchanges: SideExchange[]): string {
   const asked = exchanges.map(
@@ -172,6 +188,8 @@ export function createSideBox(options: {
   changed: () => void;
   /** Forks the agent with the open side chat, as the page's F does (Keep as fork). */
   fork?: () => void;
+  /** Copies the text of all questions and answers, for the copy icon. */
+  copy: (text: string) => void;
   signal?: AbortSignal;
 }): SideBox {
   const node = document.createElement("section");
@@ -243,12 +261,40 @@ export function createSideBox(options: {
             ),
           ]
         : [];
-    const parts: Node[] = [el("div", "side-head", "", [title, ...keep, close])];
+    const copy =
+      count > 0
+        ? [
+            button(
+              "icon side-copy",
+              "copy",
+              "",
+              "Copy the side questions and answers",
+            ),
+          ]
+        : [];
+    for (const icon of copy) {
+      icon.setAttribute("aria-label", icon.title);
+      icon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.copy}</svg>`;
+    }
+    const parts: Node[] = [
+      el("div", "side-head", "", [title, ...keep, ...copy, close]),
+    ];
     chat.exchanges.forEach((exchange, i) => {
       if (i > 0) parts.push(document.createElement("hr"));
-      const answer = el("div", "side-a markdown");
-      answer.innerHTML = markdown.reply(exchange.response);
-      parts.push(el("div", "side-q", exchange.question), answer);
+      // The Markdown sits inside the answer, so the cursor in a block's text
+      // takes the question and the answer as the block's text (point.ts).
+      const text = el("div", "markdown");
+      text.innerHTML = markdown.reply(exchange.response);
+      const answer = el("div", "side-a", "", [text]);
+      const block = el("div", "side-exchange", "", [
+        el("div", "side-q", exchange.question),
+        answer,
+      ]);
+      // The page's selection keys its blocks by data-key, and a quote names what it quotes by data-what.
+      block.dataset.key = `side-${i}`;
+      block.dataset.what = "side answer";
+      exchanges.set(block, exchange);
+      parts.push(block);
     });
     if (chat.asking !== null) {
       if (count > 0) parts.push(document.createElement("hr"));
@@ -288,6 +334,10 @@ export function createSideBox(options: {
       if (!key || !action) return;
       if (action === "close") closeSide(key);
       else if (action === "fork") options.fork?.();
+      else if (action === "copy")
+        options.copy(
+          (chatOf(key)?.exchanges ?? []).map(exchangeText).join("\n\n---\n\n"),
+        );
       else toggleSide(key, turns);
     },
     { signal: options.signal },
@@ -333,7 +383,7 @@ function el(
 /** A button of the box, which data-side names for the box's click. */
 function button(
   className: string,
-  action: "toggle" | "close" | "fork",
+  action: "toggle" | "close" | "fork" | "copy",
   text: string,
   title: string,
 ): HTMLButtonElement {

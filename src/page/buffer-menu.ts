@@ -18,6 +18,7 @@ import {
   conversationAddress,
   DEFAULT_FILTERS,
   isUnread,
+  type Row,
   STATUS,
   shortAge,
 } from "../view/view.ts";
@@ -33,7 +34,7 @@ import { openPalette, type ShownEntry, updatePalette } from "./palette.ts";
 import { storeState } from "./store.ts";
 
 /** An entry's line: what a "·" joins of `parts` that are there. */
-const line = (...parts: (string | false | null | undefined)[]) =>
+export const line = (...parts: (string | false | null | undefined)[]) =>
   parts.filter(Boolean).join(" · ");
 
 /** The sections in their order: Recent, and then one per kind of buffer. */
@@ -172,23 +173,27 @@ export function openAgentEntries(now: number): AgentEntry[] {
   );
   return view.groups
     .flatMap((group) => group.rows)
-    .map((row) => {
-      const { record } = row.agent;
-      return {
-        address: conversationAddress(row.target.label, record.id),
-        name: `${row.target.label}:${record.id}`,
-        entry: {
-          label: line(row.workspaceLabel, record.name || record.id),
-          chip: { text: STATUS[row.status].label, status: row.status },
-          unread: isUnread(row.agent),
-          aside: line(
-            row.target.label,
-            row.date !== null && shortAge(row.date, now),
-          ),
-          detail: row.agent.summary?.summary?.work,
-        },
-      };
-    });
+    .map((row) => ({
+      address: conversationAddress(row.target.label, row.agent.record.id),
+      name: `${row.target.label}:${row.agent.record.id}`,
+      entry: agentEntry(row, now),
+    }));
+}
+
+/**
+ * An open agent's entry, as the buffer menu, C-x i, and the overview's M-j
+ * show it: its status as the chip, its workspace and name, its machine and
+ * age, and under it the summary's work.
+ */
+export function agentEntry(row: Row, now: number): ShownEntry {
+  const { record } = row.agent;
+  return {
+    label: line(row.workspaceLabel, record.name || record.id),
+    chip: { text: STATUS[row.status].label, status: row.status },
+    unread: isUnread(row.agent),
+    aside: line(row.target.label, row.date !== null && shortAge(row.date, now)),
+    detail: row.agent.summary?.summary?.work,
+  };
 }
 
 /**

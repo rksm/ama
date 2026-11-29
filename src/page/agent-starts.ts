@@ -8,6 +8,7 @@
 import type { Config } from "../server/config.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import { isMetaProfile, META_PROFILE } from "../shared/meta.ts";
 import { postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
@@ -29,13 +30,30 @@ export function agentStartEntries(
   if (!config) return [];
   const start = (kind: string, url: string, body: object) =>
     void startAgent(root, notice, signal, kind, url, body);
+  const startMeta = (profile: string) =>
+    start("a meta agent", "/api/meta-agents", {
+      id: agentId("", { meta: true }),
+      workspaceId: randomId(),
+      profile,
+    });
+  const metas = metaProfileNames(config);
   const meta: PaletteEntry = {
     label: "Start meta agent",
-    run: () =>
-      start("a meta agent", "/api/meta-agents", {
-        id: agentId("", { meta: true }),
-        workspaceId: randomId(),
-      }),
+    run: () => {
+      if (metas.length <= 1) {
+        startMeta(metas[0] ?? META_PROFILE);
+        return;
+      }
+      openPalette(
+        metas.map((profile) => ({
+          label: profile,
+          aside: config.profiles[profile]?.harness,
+          run: () => startMeta(profile),
+        })),
+        "Start a meta agent with the profile",
+        { signal },
+      );
+    },
   };
   const scratch: PaletteEntry = {
     label: "Start scratch agent",
@@ -55,6 +73,13 @@ export function agentStartEntries(
       ),
   };
   return config.metaRepo ? [meta, scratch] : [scratch];
+}
+
+/** The meta profiles of config.yaml, `meta` first, then the others in config order. */
+function metaProfileNames({ profiles }: Config): string[] {
+  return Object.keys(profiles)
+    .filter(isMetaProfile)
+    .sort((a, b) => Number(b === META_PROFILE) - Number(a === META_PROFILE));
 }
 
 /** The profiles of config.yaml, default-agent first, as the Start dialog orders its buttons. */

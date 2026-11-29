@@ -2018,9 +2018,11 @@ function goToKey(
 // match's other end, as Emacs does, and after a failed search they search
 // that way. After a failed search in the same direction, they wrap around
 // the text. On an empty string, they search for the last string again.
-// Backspace takes back the last step. C-g first takes back the steps that
-// failed, then goes back to where the search started. RET ends the search,
-// a click ends it too, and every other key ends it and does what it does.
+// Backspace takes back the last step. C-l scrolls the match's line to the
+// center, top, or bottom in turn without ending the search. C-g first takes
+// back the steps that failed, then goes back to where the search started. RET
+// ends the search, a click ends it too, and every other key ends it and does
+// what it does.
 // With emacs-selection, the end sets the mark where the search started, so
 // C-x C-x goes back.
 
@@ -2066,6 +2068,8 @@ export interface CursorText {
   lineAt(index: number): Region;
   /** Selects a part as the region, with the mark at its start and the cursor at its end. */
   mark(part: Region): void;
+  /** Scrolls the current match or cursor line to the center, top, or bottom in turn (C-l during isearch). */
+  recenter?(): void;
   /** The texts that this one joins (joinTexts), which avy labels each on its own. */
   parts?: CursorText[];
   /** Changes the text, where it can change: in a text field that is not read-only. */
@@ -2089,9 +2093,14 @@ export const fieldText = (field: TextField): CursorText => {
     focus: () => field.focus(),
     ...measureField(field),
     point: () => pointOf(field),
-    select: (match, backward) =>
-      field.setSelectionRange(...match, backward ? "backward" : "forward"),
-    moveTo: (at) => setPoint(field, at),
+    select: (match, backward) => {
+      textRecentered = undefined;
+      field.setSelectionRange(...match, backward ? "backward" : "forward");
+    },
+    moveTo: (at) => {
+      textRecentered = undefined;
+      setPoint(field, at);
+    },
     collapse: () => {
       const point = pointOf(field);
       if (field.value === value) field.setSelectionRange(point, point);
@@ -2104,6 +2113,7 @@ export const fieldText = (field: TextField): CursorText => {
       if (savedEmacsSelection()) pushMark(field, start);
       field.setSelectionRange(start, end);
     },
+    recenter: () => recenterField(field),
     ...(field.readOnly
       ? {}
       : {
@@ -2216,6 +2226,7 @@ function joinTexts(texts: CursorText[]): CursorText {
       const { text, start } = at(from, true);
       text.mark([from - start, to - start]);
     },
+    recenter: () => own()?.text.recenter?.(),
   };
 }
 
@@ -2414,6 +2425,11 @@ function isearchKey(
   if (here && name === "Backspace") {
     state.step = before.pop() ?? step;
     showSearch(state);
+    return true;
+  }
+  if (here && (command === "recenter" || command === "recenter-top-bottom")) {
+    text.recenter?.();
+    highlightMatches(state);
     return true;
   }
   // Avy labels the search's matches on screen, as avy-isearch, and the
@@ -3126,6 +3142,28 @@ function joinCommand(
   });
 }
 
+function recenterField(field: TextField): void {
+  if (!(field instanceof HTMLTextAreaElement)) return;
+  const line = pointLine(field);
+  if (!line) return;
+  const last = textRecentered;
+  const point = pointOf(field);
+  const step =
+    last?.field === field &&
+    last.point === point &&
+    last.scrollTop === field.scrollTop
+      ? (last.step + 1) % 3
+      : 0;
+  const margin = Number.parseFloat(getComputedStyle(field).paddingTop);
+  const height = field.clientHeight;
+  field.scrollTop = [
+    (line.top + line.bottom - height) / 2,
+    line.top - margin,
+    line.bottom - height + margin,
+  ][step] as number;
+  textRecentered = { field, point, scrollTop: field.scrollTop, step };
+}
+
 const lineCommands: Record<Commands<[typeof LINES]>, () => unknown> = {
   "join-line": joinCommand((value, start, end) =>
     joinLines(value, start, end, false),
@@ -3139,27 +3177,7 @@ const lineCommands: Record<Commands<[typeof LINES]>, () => unknown> = {
   "join-lines-space-separated": joinCommand((value, start, end) =>
     joinLinesWith(value, start, end, " "),
   ),
-  "recenter-top-bottom": onCursor(({ field }) => {
-    if (!(field instanceof HTMLTextAreaElement)) return;
-    const line = pointLine(field);
-    if (!line) return;
-    const last = textRecentered;
-    const step =
-      last?.field === field &&
-      last.point === pointOf(field) &&
-      last.scrollTop === field.scrollTop
-        ? (last.step + 1) % 3
-        : 0;
-    const margin = Number.parseFloat(getComputedStyle(field).paddingTop);
-    const height = field.clientHeight;
-    field.scrollTop = [
-      (line.top + line.bottom - height) / 2,
-      line.top - margin,
-      line.bottom - height + margin,
-    ][step] as number;
-    const point = pointOf(field);
-    textRecentered = { field, point, scrollTop: field.scrollTop, step };
-  }),
+  "recenter-top-bottom": onCursor(({ field }) => recenterField(field)),
 };
 
 const cursorCommands: Record<

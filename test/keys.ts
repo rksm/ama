@@ -291,18 +291,37 @@ test("M-j lists the headers and agents from the selected row, words filter them,
     );
   // Both groups' headers and all four agents, also those of folded groups.
   expect(await entries()).toHaveLength(all.length);
-  // The header of the selected row's group, which S-TAB selected.
-  expect(
-    await js<number>(
+  const active = () =>
+    js<number>(
       `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
-    ),
-  ).toBe(0);
-  // The test types no ":", so the pane ID's parts go in as two words.
-  await type(last.replace(":", " "));
-  const found = await entries();
-  expect(found.length).toBeGreaterThan(0);
-  expect(found.length).toBeLessThan(all.length);
-  for (const entry of found) expect(entry).toContain(last);
+    );
+  // The header of the selected row's group, which S-TAB selected.
+  expect(await active()).toBe(0);
+  // The words match the agent, and its workspace's heading shows above it.
+  // The agent starts active, since the words do not match the heading.
+  const kinds = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.className)`,
+    );
+  await type(last);
+  expect(await kinds()).toEqual(["heading", ""]);
+  expect((await entries())[1]).toContain(last);
+  expect(await active()).toBe(1);
+  // The heading's name counts for its agents, which show without it.
+  const workspace = await js<string>(
+    `document.querySelector("#palette-list li.heading .label").firstChild.firstChild.textContent`,
+  );
+  await press("C-g");
+  await press("M-j");
+  await type(`${workspace} ${last}`);
+  expect(await kinds()).toEqual(["heading", ""]);
+  expect((await entries())[1]).not.toContain(workspace);
+  expect(await active()).toBe(1);
+  // Words that the heading matches keep it active.
+  await press("C-g");
+  await press("M-j");
+  await type(workspace);
+  expect(await active()).toBe(0);
   await press("C-g");
   await press("M-j");
   await press("M->");
@@ -2052,6 +2071,49 @@ test("with config.yaml's meta-repo, the palette's Start meta agent starts an age
     expect(agent?.record.runner?.profile).toBe("meta");
     // The other checks expect the four agents.
     await session.ama(["agent", "close", started]);
+    // With more than one meta profile, Start meta agent asks which one to use.
+    await Bun.write(
+      CONFIG_FILE,
+      `${AGENT_COMMANDS}  meta: ${fakeConfigProfile()}\n  meta-other: ${fakeConfigProfile()}\nmeta-repo: ${repo}\n`,
+    );
+    await waitFor(
+      async () =>
+        Object.hasOwn(
+          dashboard?.store.getConfig().profiles ?? {},
+          "meta-other",
+        ),
+      "the config with two meta profiles",
+    );
+    await load(base);
+    // M-x before the page loaded would go nowhere.
+    await until(`!!document.getElementById("palette")`);
+    await press("M-x");
+    await type("start meta agent");
+    await press("RET");
+    await waitFor(
+      async () =>
+        await js<boolean>(
+          `[...document.querySelectorAll("#palette-list li")].some((li) => li.checkVisibility() && li.textContent.includes("meta-other"))`,
+        ),
+      "the meta profile picker",
+    );
+    await type("meta-other");
+    await press("RET");
+    await waitFor(
+      async () =>
+        (await js<string>("location.pathname")).startsWith("/agents/"),
+      "the picked meta agent's conversation page",
+      25_000,
+    );
+    const picked = decodeURIComponent(
+      (await js<string>("location.pathname")).split("/").at(-1) ?? "",
+    );
+    const pickedAgent = (await targetState()).agents.find(
+      (a) => a.record.id === picked,
+    );
+    expect(pickedAgent?.record.cwd).toBe(`${repo}.meta-${picked}`);
+    expect(pickedAgent?.record.runner?.profile).toBe("meta-other");
+    await session.ama(["agent", "close", picked]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
     await load(base);

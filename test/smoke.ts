@@ -720,16 +720,20 @@ test("the dashboard starts an agent in a new workspace, after another one or at 
 test("the dashboard starts a meta agent in a worktree at the head of the repo's branch live", async () => {
   const base = dashboard?.url;
   if (!base) throw new Error("no dashboard");
-  const startMeta = (id: string) =>
+  const startMeta = (id: string, profile?: string) =>
     fetch(new URL("api/meta-agents", base), {
       method: "POST",
       headers: { Origin: base.origin, "Content-Type": "application/json" },
-      body: JSON.stringify({ id, workspaceId: `${id}-workspace` }),
+      body: JSON.stringify({
+        id,
+        workspaceId: `${id}-workspace`,
+        ...(profile !== undefined && { profile }),
+      }),
     });
   const configure = async (repo: string) => {
     await Bun.write(
       CONFIG_FILE,
-      `meta-repo: ${repo}\nprofiles:\n  pi: ${fakeConfigProfile()}\n  meta: ${fakeConfigProfile()}\n`,
+      `meta-repo: ${repo}\nprofiles:\n  pi: ${fakeConfigProfile()}\n  meta: ${fakeConfigProfile()}\n  meta-other: ${fakeConfigProfile()}\n`,
     );
     await waitFor(
       () => dashboard?.store.getConfig().metaRepo === repo,
@@ -811,14 +815,21 @@ test("the dashboard starts a meta agent in a worktree at the head of the repo's 
   expect(
     [...seen.agents.values()].filter((a) => a.record.cwd === folder),
   ).toHaveLength(1);
-  // The next meta agent joins the workspace, with the next number.
-  const next = await startMeta("meta2");
+  // Non-meta and unknown profiles are refused.
+  const badProfile = await startMeta("meta-bad", "pi");
+  expect(badProfile.status).toBe(400);
+  expect(await badProfile.text()).toContain("meta profile");
+  // The next meta agent joins the workspace, with the next number and picked profile.
+  const next = await startMeta("meta2", "meta-other");
   expect(next.status).toBe(200);
   const started = (await next.json()) as { workspace: string; agentId: string };
   expect(started.workspace).toBe(workspace);
   await waitFor(
     () => seen.agents.get(started.agentId)?.record.name === "meta 2",
     "the meta agent meta 2",
+  );
+  expect(seen.agents.get(started.agentId)?.record.runner.profile).toBe(
+    "meta-other",
   );
 }, 60_000);
 

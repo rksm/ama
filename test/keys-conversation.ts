@@ -1558,6 +1558,56 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   await waitFor(async () => (await answers()).length === 2, "the follow-up");
   expect((await answers())[1]).toBe("Side answer 2: And the reset?");
   expect(await text("#dock .side-box .side-head")).toContain("Side question");
+  // Each question with its answer is a block after the conversation's: the
+  // keys select it and copy it, and the head's icon copies the whole chat.
+  const selectedSide = () =>
+    js<string | undefined>(
+      `document.querySelector("#dock .side-exchange.selected")?.dataset.key`,
+    );
+  await press("ESC");
+  await press("M->");
+  expect(await selectedSide()).toBe("side-1");
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w w");
+  await untilClipboard(
+    "Question: And the reset?\n\nSide answer 2: And the reset?",
+  );
+  await press("p");
+  expect(await selectedSide()).toBe("side-0");
+  await press("w <");
+  await until(
+    `navigator.clipboard.readText().then((t) => /, side answer:/.test(t) && t.includes("Side answer 1: Why the cap?"))`,
+  );
+  await js(`document.querySelector("#dock .side-copy").click()`);
+  await untilClipboard(
+    "Question: Why the cap?\n\nSide answer 1: Why the cap?\n\n---\n\nQuestion: And the reset?\n\nSide answer 2: And the reset?",
+  );
+  // The cursor in a block's text goes on from the conversation's last line
+  // into the side chat, selects text there as in any block, and from the
+  // side chat's last line goes on into the prompt box.
+  const pointIn = () =>
+    js<string | undefined>(
+      `getSelection().focusNode?.parentElement?.closest(".side-exchange")?.dataset.key`,
+    );
+  await press("p");
+  expect(await selectedSide()).toBeUndefined();
+  for (let i = 0; i < 6 && (await selectedSide()) !== "side-0"; i++)
+    await press("<down>");
+  expect(await selectedSide()).toBe("side-0");
+  expect(await pointIn()).toBe("side-0");
+  await press("C-a");
+  await press("C-SPC");
+  await press("C-e");
+  await press("M-w");
+  await untilClipboard("Why the cap?");
+  // From the side chat's first line, it goes back up into the conversation.
+  await press("<up>");
+  expect(await selectedSide()).toBeUndefined();
+  expect(await pointIn()).toBeUndefined();
+  await press("M->");
+  expect(await pointIn()).toBe("side-1");
+  await press("<down>");
+  expect(await isFocused(box)).toBe(true);
   // Set aside: one line, and the box sends prompts again.
   await press("C-c b");
   expect(await aside()).toBe(true);
@@ -1567,18 +1617,27 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   );
   await reload();
   expect(await aside()).toBe(true);
-  await press("RET");
+  // C-c b works from the list too, and the chat that it opens takes the focus into the prompt box.
+  await js(`document.activeElement?.blur()`);
   await press("C-c b");
   expect(await aside()).toBe(false);
+  expect(await isFocused(box)).toBe(true);
   expect(await answers()).toHaveLength(2);
   // A /btw adds to the open chat, and the close button ends it.
   await type("/btw Third?");
   await press("RET");
   await waitFor(async () => (await answers()).length === 3, "the third");
   await js(`document.querySelector("#dock .side-close").click()`);
-  expect(
-    await js<boolean>(`document.querySelector("#dock .side-box").hidden`),
-  ).toBe(true);
+  const hidden = () =>
+    js<boolean>(`document.querySelector("#dock .side-box").hidden`);
+  expect(await hidden()).toBe(true);
+  // From the list, C-c b starts a new chat, and C-c B ends it.
+  await js(`document.activeElement?.blur()`);
+  await press("C-c b");
+  expect(await hidden()).toBe(false);
+  await js(`document.activeElement?.blur()`);
+  await press("C-c B");
+  expect(await hidden()).toBe(true);
 });
 
 test("C-c b in the question form opens the side chat, whose prompt box asks it while the agent is blocked", async () => {

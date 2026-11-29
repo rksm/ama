@@ -1,10 +1,10 @@
 // The action "Start meta agent" (BRIEF.org, "Meta agents"): POST
-// /api/meta-agents {id, workspaceId}. A meta agent changes this app while
-// it runs. It gets a git worktree of config.yaml's meta-repo at the head of
-// the branch live, the profile meta, and its instructions: the section
-// "Changing the running app" of the repo's AGENTS.md, which every harness
-// reads in the worktree, and the app's skill live, which that section has it
-// read through `ama skill live`.
+// /api/meta-agents {id, workspaceId, profile?}. A meta agent changes this app
+// while it runs. It gets a git worktree of config.yaml's meta-repo at the head
+// of the branch live, a meta profile (meta by default, or meta-<x>), and its
+// instructions: the section "Changing the running app" of the repo's AGENTS.md,
+// which every harness reads in the worktree, and the app's skill live, which
+// that section has it read through `ama skill live`.
 //
 // The worktree goes next to the repo, as <repo>.meta-<id>, on a new branch
 // meta-<id>, by the agent's ID. Every meta agent starts in the workspace
@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { LiveError, liveHead } from "../live/apply.ts";
 import { git, tryRun } from "../live/code.ts";
 import { type Env, isName } from "../runner/paths.ts";
+import { isMetaProfile, META_PROFILE } from "../runner/profiles.ts";
 import type { AgentRecord } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { errorResponse } from "./checks.ts";
@@ -52,11 +53,21 @@ export async function startMetaAgent(
     );
   }
   const body = await req.json().catch(() => undefined);
-  const { id, workspaceId } = body ?? {};
+  const { id, workspaceId, profile = META_PROFILE } = body ?? {};
   if (![id, workspaceId].every((v) => typeof v === "string" && isName(v))) {
     return errorResponse(
       400,
       "id and workspaceId must be 1 to 32 lowercase letters, digits, and -",
+    );
+  }
+  if (
+    typeof profile !== "string" ||
+    !isMetaProfile(profile) ||
+    !Object.hasOwn(profiles, profile)
+  ) {
+    return errorResponse(
+      400,
+      "profile must name a meta profile of config.yaml",
     );
   }
   // The worktree, the start, and the runner's first state can take longer
@@ -82,8 +93,8 @@ export async function startMetaAgent(
   const workspace = shared?.id ?? workspaceId;
   const answer = await startAgent(machine, store, {
     id,
-    name: "meta",
-    profile: profiles.meta,
+    name: profile,
+    profile: profiles[profile] as (typeof profiles)[string],
     cwd: folder,
     workspace,
     agentName: nextName("meta", target?.agents ?? []),

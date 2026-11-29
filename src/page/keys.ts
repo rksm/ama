@@ -1460,6 +1460,23 @@ export const CONVERSATION = [
     ],
   },
   {
+    title: "The side question, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "side-question",
+        label:
+          "Open the side question, whose answers stay out of the conversation, or set it aside",
+        keys: ["C-c b"],
+      },
+      {
+        name: "close-side-question",
+        label: "Close the side question, with its answers",
+        keys: ["C-c B"],
+      },
+    ],
+  },
+  {
     title: "Scrolling, also in text fields",
     context: "everywhere",
     commands: [
@@ -1673,17 +1690,6 @@ export const CONVERSATION = [
       ...STAGING,
       TAKE_OUT,
       ...IMMEDIATE_SEND,
-      {
-        name: "side-question",
-        label:
-          "Open the side question, whose answers stay out of the conversation, or set it aside",
-        keys: ["C-c b"],
-      },
-      {
-        name: "close-side-question",
-        label: "Close the side question, with its answers",
-        keys: ["C-c B"],
-      },
       FORK,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,
