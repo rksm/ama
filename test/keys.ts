@@ -2077,6 +2077,8 @@ test("with config.yaml's meta-repo, the palette's Start meta agent starts an age
       "the config with two meta profiles",
     );
     await load(base);
+    // M-x before the page loaded would go nowhere.
+    await until(`!!document.getElementById("palette")`);
     await press("M-x");
     await type("start meta agent");
     await press("RET");
