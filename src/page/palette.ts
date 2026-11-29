@@ -201,7 +201,14 @@ let closing: AbortController | undefined;
  * its field takes away. The close puts it back, so a command such as
  * quote-into-prompt acts on it, as its key does.
  */
-let pageSelection: Range | undefined;
+let pageSelection:
+  | {
+      anchorNode: Node;
+      anchorOffset: number;
+      focusNode: Node;
+      focusOffset: number;
+    }
+  | undefined;
 
 /** The list that openPalette opened, for updatePalette. */
 export type PaletteList = object;
@@ -309,8 +316,16 @@ function open(next: List, start: number): void {
   if (!paletteDialog.open) {
     const selection = document.getSelection();
     pageSelection =
-      selection?.rangeCount && !selection.isCollapsed
-        ? selection.getRangeAt(0).cloneRange()
+      selection?.rangeCount &&
+      !selection.isCollapsed &&
+      selection.anchorNode &&
+      selection.focusNode
+        ? {
+            anchorNode: selection.anchorNode,
+            anchorOffset: selection.anchorOffset,
+            focusNode: selection.focusNode,
+            focusOffset: selection.focusOffset,
+          }
         : undefined;
     paletteDialog.showModal();
   }
@@ -630,9 +645,19 @@ export function closePalette(only?: string): void {
   const field = document.activeElement?.matches(
     "input, textarea, [contenteditable]",
   );
-  if (pageSelection && selection && !field) {
-    selection.removeAllRanges();
-    selection.addRange(pageSelection);
+  if (
+    pageSelection &&
+    selection &&
+    !field &&
+    pageSelection.anchorNode.isConnected &&
+    pageSelection.focusNode.isConnected
+  ) {
+    selection.setBaseAndExtent(
+      pageSelection.anchorNode,
+      pageSelection.anchorOffset,
+      pageSelection.focusNode,
+      pageSelection.focusOffset,
+    );
   }
   pageSelection = undefined;
 }

@@ -113,6 +113,7 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
+import { hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
@@ -121,6 +122,7 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { copyLines } from "./copilot.ts";
+import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
@@ -2280,7 +2282,8 @@ export function openConversation(
      * comes back to the older part of a long conversation often.
      */
     function startPage(): void {
-      const from = startPlace?.bottom ? undefined : startPlace;
+      const saved = startPlace;
+      const from = saved?.bottom ? undefined : saved;
       startPlace = undefined;
       const byKey = (key: string | undefined) =>
         key
@@ -2310,9 +2313,11 @@ export function openConversation(
         place();
         requestAnimationFrame(() => requestAnimationFrame(place));
       } else {
-        select(lastBlock);
+        if (!hasTextSelection(saved?.text) || !byKey(saved?.selected))
+          select(lastBlock);
         followBottom(false);
       }
+      point.restore(true);
       watchTop();
     }
 
@@ -3134,6 +3139,7 @@ export function openConversation(
         // When the folder is gone, the palette asks for another one.
         if (answer.folderGone)
           void askResumeFolder(entry, signal, (f) => void resumeClosedAgent(f));
+        else if (answer.canceled) return;
         else if (answer.conversation) go(root, answer.conversation);
         // A runner's agent that closed again at once has no page.
         else
@@ -3231,7 +3237,7 @@ export function openConversation(
     );
 
     // A closed agent and a subagent take no prompts.
-    agentPanel.open(readOnly ? null : { machine, pane });
+    agentPanel.open(readOnly ? null : { machine, pane }, start.place?.prompt);
 
     /**
      * Whether the panel takes the focus when it first shows, so Robert can start
@@ -3278,12 +3284,19 @@ export function openConversation(
       );
       view.toggleAttribute("data-rewind", canRewind());
       // Only the active window takes the focus, so a split's copy leaves it.
+      // Keep the keys on the list when returning to a saved block text
+      // selection, since focusing the prompt box would clear it.
+      const keepSelection =
+        hasTextSelection(start.place?.text) && start.place?.focus !== "prompt";
       if (status !== null && focusPanel) {
         focusPanel = false;
-        if ((started || savedFocusPrompt()) && inActiveWindow(root))
+        if (
+          (started || (savedFocusPrompt() && !keepSelection)) &&
+          inActiveWindow(root)
+        )
           agentPanel.focus();
         started = false;
-        focusEmpty();
+        if (!keepSelection) focusEmpty();
       }
     }
 
@@ -4333,6 +4346,7 @@ export function openConversation(
         };
       },
       hold,
+      saved: start.place?.text,
       copy: (text) => void copyLong(text, "text"),
       echo,
       signal,
@@ -5262,6 +5276,16 @@ export function openConversation(
         table: CONVERSATION,
         place: start.place,
         followsBottom: () => pinned,
+        placeState: () => {
+          const text = point.save();
+          const prompt = agentPanel.selection();
+          const inPrompt = byId("dock").contains(document.activeElement);
+          return {
+            ...(text ? { text } : {}),
+            ...(prompt ? { prompt } : {}),
+            ...(inPrompt ? { focus: "prompt" as const } : {}),
+          };
+        },
         run: RUN,
         items: ITEMS,
         // Clippy's box shows only Clippy's conversation.
@@ -5298,6 +5322,7 @@ export function openConversation(
         dialogKey: (name) => {
           if (!rewindDialog.open)
             return (
+              envrcDialogKey(name) ||
               forkDialogKey(name) ||
               closeDialogKey(name) ||
               switchDialogKey(name)

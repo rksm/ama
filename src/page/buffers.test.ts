@@ -77,8 +77,19 @@ test("the tab's buffers survive a round trip through JSON", () => {
   let tab: TabBuffers = { recent: [A, "/", "/closed/c"], places: {} };
   tab = rememberPlace(tab, "/", { selected: "storm:a", scrollY: 120.5 });
   tab = rememberPlace(tab, "/closed/c", { selected: undefined, scrollY: 0 });
-  // A conversation that followed its bottom.
-  tab = rememberPlace(tab, A, { selected: "7", scrollY: 900, bottom: true });
+  // A conversation that followed its bottom, with block and prompt selections.
+  tab = rememberPlace(tab, A, {
+    selected: "7",
+    scrollY: 900,
+    bottom: true,
+    text: {
+      anchor: { key: "7", node: 0, offset: 2 },
+      focus: { key: "7", node: 0, offset: 8 },
+      marked: true,
+    },
+    prompt: { start: 1, end: 4, direction: "backward" },
+    focus: "prompt",
+  });
   // A place with the first item in view.
   tab = rememberPlace(tab, "/closed", {
     selected: "x",
@@ -112,6 +123,30 @@ test("saved buffers that do not fit read as none", () => {
     { recent: [], places: { [A]: { scrollY: 0, bottom: "yes" } } },
     { recent: [], places: { [A]: { scrollY: 0, anchor: { key: 1, y: 0 } } } },
     { recent: [], places: { [A]: { scrollY: 0, anchor: { key: "k" } } } },
+    { recent: [], places: { [A]: { scrollY: 0, text: "bad" } } },
+    {
+      recent: [],
+      places: {
+        [A]: {
+          scrollY: 0,
+          text: {
+            anchor: { key: "7", node: -1, offset: 0 },
+            focus: { key: "7", node: 0, offset: 0 },
+          },
+        },
+      },
+    },
+    {
+      recent: [],
+      places: { [A]: { scrollY: 0, prompt: { start: 0, end: -1 } } },
+    },
+    {
+      recent: [],
+      places: {
+        [A]: { scrollY: 0, prompt: { start: 0, end: 1, direction: "up" } },
+      },
+    },
+    { recent: [], places: { [A]: { scrollY: 0, focus: "elsewhere" } } },
   ];
   for (const data of bad) {
     expect(readTabBuffers(JSON.stringify(data))).toEqual(NO_BUFFERS);

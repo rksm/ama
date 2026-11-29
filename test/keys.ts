@@ -2265,6 +2265,79 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
   await until(`!document.querySelector('${rowOf(started)}')`);
 }, 40_000);
 
+test.if(Bun.which("direnv") !== null)(
+  "starting an agent in a folder with an unallowed .envrc prompts with its contents and starts after y",
+  async () => {
+    const prevXdg = process.env.XDG_DATA_HOME;
+    const xdg = join(session.dir, "xdg-data");
+    const envDir = join(session.dir, "envrc-project");
+    mkdirSync(xdg, { recursive: true });
+    mkdirSync(envDir, { recursive: true });
+    const envrcPath = join(envDir, ".envrc");
+    await Bun.write(envrcPath, "export AMA_ENVRC_PROMPT_TEST=1\n");
+    process.env.XDG_DATA_HOME = xdg;
+    try {
+      await select(agentKey(pane.idle));
+      await press("a");
+      await until(`document.getElementById("start-dialog").open`);
+      await js(
+        `document.getElementById("start-folder").value = ${JSON.stringify(envDir)}`,
+      );
+      await type("envrc-test");
+      await press("TAB");
+      await press("TAB");
+      await press("TAB");
+      await press("p");
+      await until(`document.getElementById("envrc-dialog").open`);
+      expect(await text("#envrc-where")).toContain(envrcPath);
+      expect(await text("#envrc-content")).toContain(
+        "export AMA_ENVRC_PROMPT_TEST=1",
+      );
+      expect(await text("#envrc-confirm")).toBe("Allow and start");
+      // n cancels without starting an agent or allowing .envrc.
+      await press("n");
+      await until(`!document.getElementById("envrc-dialog").open`);
+      expect(await js<string>("location.pathname")).toBe("/");
+
+      // Starting again still prompts, and y allows .envrc and starts the agent.
+      await press("a");
+      await until(`document.getElementById("start-dialog").open`);
+      await js(
+        `document.getElementById("start-folder").value = ${JSON.stringify(envDir)}`,
+      );
+      await type("envrc-test");
+      await press("TAB");
+      await press("TAB");
+      await press("TAB");
+      await press("p");
+      await until(`document.getElementById("envrc-dialog").open`);
+      await press("y");
+      await until(`!document.getElementById("envrc-dialog").open`);
+      const shownPane = async () => {
+        const path = await js<string>("location.pathname");
+        return path.startsWith("/agents/")
+          ? decodeURIComponent(path.split("/").at(-1) ?? "")
+          : "";
+      };
+      await waitFor(
+        async () => (await shownPane()) !== "",
+        "the agent started after allowing .envrc",
+        25_000,
+      );
+      const started = await shownPane();
+      expect(Object.values(pane)).not.toContain(started);
+      await js("history.back()");
+      await until(`location.pathname === "/"`);
+      await session.ama(["agent", "close", started]);
+      await until(`!document.querySelector('${rowOf(started)}')`);
+    } finally {
+      if (prevXdg === undefined) delete process.env.XDG_DATA_HOME;
+      else process.env.XDG_DATA_HOME = prevXdg;
+    }
+  },
+  40_000,
+);
+
 test("config.yaml's keys rebind the overview and the palette without a reload", async () => {
   // The dashboard reads this file. The server checks it each second, so
   // each step presses its key until it works.

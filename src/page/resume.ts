@@ -14,6 +14,7 @@ import { errorMessage } from "../shared/errors.ts";
 import type { ClosedAgentJson } from "../view/closed.ts";
 import { age } from "../view/view.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
+import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
 
@@ -128,19 +129,35 @@ export async function resumeClosed(
   entry: ClosedAgentJson,
   folder: string | undefined,
   signal: AbortSignal,
-): Promise<{ conversation: string | null; folderGone?: true }> {
+  allowEnvrc = false,
+): Promise<{
+  conversation: string | null;
+  folderGone?: true;
+  canceled?: true;
+}> {
   // A plain fetch, not postJson: a resend would resume the agent twice.
+  const body = {
+    ...(folder !== undefined ? { folder } : {}),
+    ...(allowEnvrc ? { allowEnvrc: true } : {}),
+  };
   const res = await fetch(
     `/api/closed/${encodeURIComponent(entry.id)}/resume`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(folder === undefined ? {} : { folder }),
+      body: JSON.stringify(body),
       signal,
     },
   );
   const reply = await res.json().catch(() => undefined);
   if (reply?.folderGone) return { conversation: null, folderGone: true };
+  const envrc = !allowEnvrc && !signal.aborted ? envrcOf(reply) : null;
+  if (envrc) {
+    echo("", false, signal);
+    if (await askAllowEnvrc(envrc, "resume", signal))
+      return resumeClosed(entry, folder, signal, true);
+    return { conversation: null, canceled: true };
+  }
   if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
   return { conversation: reply.conversation ?? null };
 }

@@ -7,6 +7,7 @@
 
 import type { RecordView } from "../server/records.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
+import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
 import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
 
@@ -94,25 +95,43 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const fork = forking;
   if (!fork || (e.submitter as HTMLButtonElement | null)?.value !== "fork")
     return;
-  echo("Forking the agent…");
   const { notice, signal } = fork;
-  try {
-    // The server answers once it lists the new agent.
-    const { conversation } = await postJson<{ conversation: string | null }>(
-      agentUrl(fork.machine, fork.pane, "fork"),
-      { name: tabField.value, ...(fork.side && { prompt: fork.side.prompt }) },
+  const body = {
+    name: tabField.value,
+    ...(fork.side && { prompt: fork.side.prompt }),
+  };
+  const url = agentUrl(fork.machine, fork.pane, "fork");
+  const send = async (allowEnvrc = false): Promise<void> => {
+    echo(
+      allowEnvrc
+        ? "Allowing .envrc and forking the agent…"
+        : "Forking the agent…",
     );
-    fork.side?.close();
-    if (signal.aborted) return;
-    // A runner's fork that closed at once has no page.
-    if (conversation) return go(fork.root, conversation);
-    echo("");
-    notice("The fork closed at once. Its runner's log says why.");
-  } catch (err) {
-    if (signal.aborted) return;
-    echo("");
-    notice(`Forking failed: ${err instanceof Error ? err.message : err}`);
-  }
+    try {
+      // The server answers once it lists the new agent.
+      const { conversation } = await postJson<{ conversation: string | null }>(
+        url,
+        allowEnvrc ? { ...body, allowEnvrc: true } : body,
+      );
+      fork.side?.close();
+      if (signal.aborted) return;
+      // A runner's fork that closed at once has no page.
+      if (conversation) return go(fork.root, conversation);
+      echo("");
+      notice("The fork closed at once. Its runner's log says why.");
+    } catch (err) {
+      if (signal.aborted) return;
+      const envrc = !allowEnvrc ? envrcOf(err) : null;
+      if (envrc) {
+        echo("");
+        if (await askAllowEnvrc(envrc, "fork", signal)) return send(true);
+        return;
+      }
+      echo("");
+      notice(`Forking failed: ${err instanceof Error ? err.message : err}`);
+    }
+  };
+  await send();
 });
 
 /** The dialog's key while it is open: C-g cancels, as ESC does. Returns whether it took the key. */

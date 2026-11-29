@@ -726,6 +726,135 @@ test("each M-w in a block's text goes to the kill ring, so C-y in the prompt box
   await press("C-x h Backspace");
 });
 
+test("leaving a conversation and returning preserves a block text selection and the prompt box selection without selecting all text", async () => {
+  await open();
+  const inBox = `document.activeElement?.matches("#dock textarea")`;
+  const boxRange = () =>
+    js<[string, number, number, string]>(
+      `(() => { const t = document.querySelector("#dock textarea"); return [t.value, t.selectionStart, t.selectionEnd, t.selectionDirection]; })()`,
+    );
+
+  // 1. Prompt box cursor (no selection) stays across buffer navigation without selecting all text.
+  await press("RET");
+  await until(inBox);
+  await type("hello world");
+  await press("C-b C-b C-b");
+  expect((await boxRange()).slice(0, 3)).toEqual(["hello world", 8, 8]);
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  await type("Overview");
+  await press("RET");
+  await until(`!!document.querySelector(".buffer.overview")`);
+  await press("C-x <left>");
+  await until(`!!${blockWith("alpha beta")}`);
+  await until(inBox);
+  expect((await boxRange()).slice(0, 3)).toEqual(["hello world", 8, 8]);
+
+  // 2. Prompt box selection (backward) stays across buffer navigation.
+  await js(
+    `document.querySelector("#dock textarea").setSelectionRange(2, 7, "backward")`,
+  );
+  await press("C-x <right>");
+  await until(`!!document.querySelector(".buffer.overview")`);
+  await press("C-x <left>");
+  await until(`!!${blockWith("alpha beta")}`);
+  await until(inBox);
+  expect(await boxRange()).toEqual(["hello world", 2, 7, "backward"]);
+
+  // 3. Selecting text in a conversation block stays when visiting the prompt box and coming back,
+  // and stays when navigating away to the overview (q) and returning (C-x <left>).
+  // s-p leaves the prompt box while keeping its selection.
+  await press("s-p");
+  await until(`!${inBox}`);
+  await press("M-< n");
+  expect(await selected()).toEqual([await keyOf("alpha beta")]);
+  await press("C-SPC M-f M-f");
+  expect(await point()).toEqual({
+    at: "alpha beta| gamma delta",
+    region: "alpha beta",
+    cursor: true,
+  });
+  // Going to the prompt box keeps the prompt selection, and s-p brings the block selection back.
+  await press("RET");
+  await until(inBox);
+  expect(await boxRange()).toEqual(["hello world", 2, 7, "backward"]);
+  await press("s-p");
+  await until(`!${inBox}`);
+  await until(`String(getSelection()) === "alpha beta"`);
+  expect(await point()).toEqual({
+    at: "alpha beta| gamma delta",
+    region: "alpha beta",
+    cursor: true,
+  });
+  // Leaving to the overview (q) and coming back (C-x <left>) preserves the block selection
+  // and does not steal focus into the prompt box; the prompt box also kept its own selection.
+  await press("q");
+  await until(`!!document.querySelector(".buffer.overview")`);
+  await press("C-x <left>");
+  await until(`!!${blockWith("alpha beta")}`);
+  await until(`String(getSelection()) === "alpha beta"`);
+  expect(await js<boolean>(inBox)).toBe(false);
+  expect(await point()).toEqual({
+    at: "alpha beta| gamma delta",
+    region: "alpha beta",
+    cursor: true,
+  });
+  // The mark stayed active too, so another move extends the restored selection.
+  await press("M-f");
+  expect(await point()).toEqual({
+    at: "alpha beta gamma| delta",
+    region: "alpha beta gamma",
+    cursor: true,
+  });
+  // Backward selection via C-x b (palette) also preserves direction.
+  await press("C-x C-x");
+  expect(await point()).toEqual({
+    at: "|alpha beta gamma delta",
+    region: "alpha beta gamma",
+    cursor: true,
+  });
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  await type("Overview");
+  await press("RET");
+  await until(`!!document.querySelector(".buffer.overview")`);
+  await press("C-x <left>");
+  await until(`!!${blockWith("alpha beta")}`);
+  await until(`String(getSelection()) === "alpha beta gamma"`);
+  expect(await point()).toEqual({
+    at: "|alpha beta gamma delta",
+    region: "alpha beta gamma",
+    cursor: true,
+  });
+  // Entering the prompt box still has its earlier selection, not the whole draft.
+  await press("RET");
+  await until(inBox);
+  expect(await boxRange()).toEqual(["hello world", 2, 7, "backward"]);
+  await press("C-x h Backspace");
+
+  // 4. A mouse-style selection (without active mark) while following the bottom
+  // also stays across leaving and returning.
+  await press("s-p");
+  await until(`!${inBox}`);
+  await press("M->");
+  await js(`(() => {
+    const p = ${blockWith("The last answer.")}.querySelector(".markdown p");
+    getSelection().setBaseAndExtent(p.firstChild, 4, p.firstChild, 15);
+  })()`);
+  expect((await point()).region).toBe("last answer");
+  await press("q");
+  await until(`!!document.querySelector(".buffer.overview")`);
+  await press("C-x <left>");
+  await until(`!!${blockWith("The last answer.")}`);
+  await until(`String(getSelection()) === "last answer"`);
+  expect(await js<boolean>(inBox)).toBe(false);
+  expect(await point()).toEqual({
+    at: "The last answer|.",
+    region: "last answer",
+    cursor: true,
+  });
+});
+
 // It runs last, since its reply changes which blocks the others select.
 test("RET follows the link at the cursor, and goes to the prompt box elsewhere, also on a link where the cursor only rests", async () => {
   appendFileSync(

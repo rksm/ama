@@ -39,6 +39,7 @@ import {
 import { findFolder, isFolder } from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
+import { checkEnvrc } from "./direnv.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
@@ -372,6 +373,11 @@ export async function resumeClosed(
       );
     }
   }
+  const allowEnvrc = body?.allowEnvrc === true;
+  if (cwd) {
+    const blocked = await checkEnvrc(target, cwd, allowEnvrc);
+    if (blocked) return blocked;
+  }
   // A record can name a workspace whose file is gone, as those of Herdr's
   // closed agents do. Then the agent resumes in a new workspace of the old
   // name. A create with the ID of a workspace that exists changes nothing.
@@ -398,6 +404,7 @@ export async function resumeClosed(
     store,
     save,
     cwd !== old ? cwd : undefined,
+    allowEnvrc,
   );
 }
 

@@ -13,6 +13,7 @@
 import type { AgentRecord, Conversation } from "../runner/record.ts";
 import { conversationAddress } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
+import { checkEnvrc } from "./direnv.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { currentProfile, failedStart, runnerProfile } from "./start.ts";
@@ -38,7 +39,14 @@ export async function reopenRunner(
   save: () => void,
   /** The agent's new folder: for a resume whose old one is gone, and for cd. */
   folder?: string,
+  /** Whether the user confirmed allowing an unallowed .envrc in the target folder. */
+  allowEnvrc = false,
 ): Promise<Response> {
+  const dir = folder ?? agent.cwd;
+  if (dir) {
+    const blocked = await checkEnvrc(target, dir, allowEnvrc);
+    if (blocked) return blocked;
+  }
   const id = agent.id;
   const key = summaryKey(target.id, agent);
   const silence = store.silenceOf(key);
@@ -86,11 +94,14 @@ export async function forkRunner(
   machine: MachineClient,
   store: Store,
   id: string,
+  allowEnvrc = false,
 ): Promise<Response> {
   const conversation = agent.conversation?.value;
   if (!conversation || !agent.cwd) {
     return errorResponse(409, "the agent names no conversation to fork yet");
   }
+  const blocked = await checkEnvrc(target, agent.cwd, allowEnvrc);
+  if (blocked) return blocked;
   const profileName = agent.runner.profile;
   const profile = currentProfile(agent, store.getConfig().profiles);
   if (!profile) {

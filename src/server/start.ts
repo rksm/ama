@@ -37,6 +37,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { findMachine, labelError } from "../view/view.ts";
 import { findFolder, isFolder, isLabel, MAX_LABEL_LENGTH } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { checkEnvrc } from "./direnv.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { lineKey, type Store } from "./state.ts";
@@ -133,6 +134,8 @@ export async function startRoute(
         : `${target.label} has no folder ${folder}`,
     );
   }
+  const blocked = await checkEnvrc(target, cwd, body?.allowEnvrc === true);
+  if (blocked) return blocked;
   const workspace: string = newWorkspace ? workspaceId : path.workspace;
   // The labels go on before the start: the watch can list the new agent,
   // and with it its workspace, before the start answers, and a quiet agent

@@ -120,6 +120,8 @@ export interface KeyPage<T extends Table> {
   place?: Place;
   /** Whether the page follows its bottom now, as a conversation can. Its place keeps it (Place.bottom). */
   followsBottom?: () => boolean;
+  /** Extra per-buffer state kept in Place across buffer switches and reloads, such as text and prompt selections. */
+  placeState?: () => Pick<Place, "text" | "prompt" | "focus">;
   /** The page's own commands. This module runs the shared ones. */
   run: Run<T>;
   /**
@@ -901,7 +903,19 @@ export function registerKeys<T extends Table>(
     commands: { ...page.run, ...sharedCommands },
     select,
     place: () => {
-      if (savedPlace) return savedPlace;
+      const extra = page.placeState?.();
+      if (savedPlace) {
+        const text = extra?.text ?? savedPlace.text;
+        return {
+          selected: savedPlace.selected,
+          scrollY: savedPlace.scrollY,
+          ...(savedPlace.bottom ? { bottom: true } : {}),
+          ...(savedPlace.anchor ? { anchor: savedPlace.anchor } : {}),
+          ...(text ? { text } : {}),
+          ...(extra?.prompt ? { prompt: extra.prompt } : {}),
+          ...(extra?.focus ? { focus: extra.focus } : {}),
+        };
+      }
       // The first item in view, from which a page of another width starts.
       const view = root.getBoundingClientRect();
       const first = itemElements().find(
@@ -915,6 +929,7 @@ export function registerKeys<T extends Table>(
         ...(first && key !== undefined
           ? { anchor: { key, y: first.getBoundingClientRect().top - view.top } }
           : {}),
+        ...extra,
       };
     },
     signal,

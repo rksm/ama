@@ -1696,6 +1696,19 @@ a.work:focus-visible {
 .confirm {
   overflow-wrap: anywhere;
 }
+.envrc-preview {
+  max-height: 240px;
+  overflow: auto;
+  margin: 8px 0;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
 .switch-large {
   color: var(--blocked);
 }

@@ -77,6 +77,7 @@ import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
 import { completeFolders } from "./completion.ts";
+import { askAllowEnvrc, envrcDialogKey, envrcOf } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
@@ -2174,18 +2175,34 @@ export function openOverview(
                   labels,
                 },
               ];
-        echo(`Starting ${agent}…`);
-        try {
-          const { agentId: pane } = await postJson<{ agentId: string }>(
-            url,
-            body,
+        const send = async (allowEnvrc = false): Promise<void> => {
+          echo(
+            allowEnvrc
+              ? `Allowing .envrc and starting ${agent}…`
+              : `Starting ${agent}…`,
           );
-          if (signal.aborted) return;
-          openWhenListed(start.machine, pane);
-          echo(`Started ${agent}. Its conversation opens once its row shows.`);
-        } catch (err) {
-          notice(`Starting ${agent} failed: ${(err as Error).message}`);
-        }
+          try {
+            const { agentId: pane } = await postJson<{ agentId: string }>(
+              url,
+              allowEnvrc ? { ...body, allowEnvrc: true } : body,
+            );
+            if (signal.aborted) return;
+            openWhenListed(start.machine, pane);
+            echo(
+              `Started ${agent}. Its conversation opens once its row shows.`,
+            );
+          } catch (err) {
+            const envrc = !allowEnvrc && !signal.aborted ? envrcOf(err) : null;
+            if (envrc) {
+              echo("");
+              if (await askAllowEnvrc(envrc, "start", signal))
+                return send(true);
+              return;
+            }
+            notice(`Starting ${agent} failed: ${(err as Error).message}`);
+          }
+        };
+        await send();
       },
       { signal },
     );
@@ -2235,24 +2252,40 @@ export function openOverview(
       session: string,
       after: string | null,
     ): Promise<void> {
-      echo(`Resuming ${session}…`);
-      try {
-        const body = {
-          session,
-          id: agentId(""),
-          workspaceId: randomId(),
-          after,
-        };
-        const { agentId: pane } = await postJson<{ agentId: string }>(
-          `/api/workspaces/${encodeURIComponent(machine)}`,
-          body,
+      const body = {
+        session,
+        id: agentId(""),
+        workspaceId: randomId(),
+        after,
+      };
+      const url = `/api/workspaces/${encodeURIComponent(machine)}`;
+      const send = async (allowEnvrc = false): Promise<void> => {
+        echo(
+          allowEnvrc
+            ? `Allowing .envrc and resuming ${session}…`
+            : `Resuming ${session}…`,
         );
-        if (signal.aborted) return;
-        openWhenListed(machine, pane);
-        echo(`Resumed ${session}. Its conversation opens once its row shows.`);
-      } catch (err) {
-        notice(`Resuming ${session} failed: ${(err as Error).message}`);
-      }
+        try {
+          const { agentId: pane } = await postJson<{ agentId: string }>(
+            url,
+            allowEnvrc ? { ...body, allowEnvrc: true } : body,
+          );
+          if (signal.aborted) return;
+          openWhenListed(machine, pane);
+          echo(
+            `Resumed ${session}. Its conversation opens once its row shows.`,
+          );
+        } catch (err) {
+          const envrc = !allowEnvrc && !signal.aborted ? envrcOf(err) : null;
+          if (envrc) {
+            echo("");
+            if (await askAllowEnvrc(envrc, "resume", signal)) return send(true);
+            return;
+          }
+          notice(`Resuming ${session} failed: ${(err as Error).message}`);
+        }
+      };
+      await send();
     }
 
     /**
@@ -3041,7 +3074,9 @@ export function openOverview(
             else if (name === "C-g") startDialog.close();
             return !!button || name === "C-g";
           }
-          return forkDialogKey(name) || closeDialogKey(name);
+          return (
+            envrcDialogKey(name) || forkDialogKey(name) || closeDialogKey(name)
+          );
         },
         paletteEntries,
         helpNote:

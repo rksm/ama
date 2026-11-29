@@ -3,6 +3,7 @@ import type { Entry } from "../conversation/entries.ts";
 import {
   completionWord,
   fileEntry,
+  fileFolder,
   matching,
   pathAt,
   pickText,
@@ -118,6 +119,21 @@ test("The path at the cursor runs up to a space or a backtick, and an @ starts n
   // After a backtick, the path ends before the closing one.
   expect(pathAt("see `src` now", 7)).toEqual({ start: 5, end: 8, word: "sr" });
   expect(completionWord("see @src/ma", 11)).toBeNull();
+});
+
+test("fileFolder names the folder to list for absolute, home, and variable paths", () => {
+  expect(fileFolder("")).toBe("");
+  expect(fileFolder("src/ma")).toBe("");
+  expect(fileFolder("~foo")).toBe("");
+  expect(fileFolder("~")).toBe("~/");
+  expect(fileFolder("~/")).toBe("~/");
+  expect(fileFolder("~/pro")).toBe("~/");
+  expect(fileFolder("~/projects/ai/")).toBe("~/projects/ai/");
+  expect(fileFolder("/")).toBe("/");
+  expect(fileFolder("/etc/hos")).toBe("/etc/");
+  expect(fileFolder("$")).toBe("$");
+  expect(fileFolder("$HO")).toBe("$");
+  expect(fileFolder("$HOME/pro")).toBe("$HOME/");
 });
 
 test("Files match by their own name first, then by their folders, then those in fewer folders", () => {

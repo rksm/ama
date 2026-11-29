@@ -9,6 +9,7 @@
 // draws none outside a text field.
 
 import { popAvy } from "./avy-ui.ts";
+import type { TextEnd, TextSelection } from "./buffers.ts";
 import {
   type CursorText,
   EDGE,
@@ -57,10 +58,13 @@ export interface Point {
    * Puts the point back into the selected block when the keys are here and
    * it is not there: after a render, which can build its block again or
    * select another one, and when the keys come back to the list. It goes
-   * where it last was in that block, or else to the block's start. Selected
-   * text stays, also elsewhere on the page, and so does the view's scroll.
+   * where it last was in that block, with any region, or else to the block's
+   * start. Selected text stays, also elsewhere on the page, and so does the
+   * view's scroll. Pass `loaded` once the first page's blocks are in the view.
    */
-  restore(): void;
+  restore(loaded?: boolean): void;
+  /** The current or last text selection in this view's blocks, as plain data for Place. */
+  save(): TextSelection | undefined;
   /**
    * Puts the point at the start or the end of the selected block's text and
    * brings it into view, or with an active mark selects up to there. Returns
@@ -110,6 +114,8 @@ export function createPoint(options: {
   };
   /** Runs a key's move, after which the view stops following its bottom. With `follow` false, the point stays as `action` left it. */
   hold: (action: () => void, follow?: boolean) => void;
+  /** The text selection or cursor that a previous view left in this buffer, if any. */
+  saved?: TextSelection;
   copy: (text: string) => void;
   echo: (text: string) => void;
   signal: AbortSignal;
@@ -123,8 +129,12 @@ export function createPoint(options: {
    * avy pick started. A mark whose node the page built again drops out.
    */
   let marks: Place[] = [];
-  /** Where the point last was in this view's text, which it comes back to when the keys do. */
-  let last: Place | null = null;
+  /** A saved selection from a previous view, until it restores or a move replaces it. */
+  let pending: TextSelection | undefined = options.saved;
+  /** Whether the view's first page rendered, so an unresolvable `pending` can give way to place(). */
+  let ready = false;
+  /** Where the point and any region last were in this view's text, which it comes back to when the keys do. */
+  let last: { anchor: Place; focus: Place; marked: boolean } | null = null;
   /** Where `place` last put the point. There it only rests, and RET follows no link (node). */
   let resting: Place | null = null;
   /** Whether a pointer is down in the blocks: the mouse sets the point then, and no render takes it. */
@@ -418,12 +428,25 @@ export function createPoint(options: {
 
   /** Puts the cursor where the point is, or hides it, and keeps the point's place for the time after the selection left the blocks, as when the prompt box took it. */
   function draw(): void {
-    const { focusNode, focusOffset } = inText() ?? {};
-    if (focusNode instanceof Text) last = [focusNode, focusOffset ?? 0];
+    const selection = inText();
+    if (selection?.anchorNode && selection.focusNode) {
+      const anchor = endPlace(selection.anchorNode, selection.anchorOffset);
+      const focus = endPlace(selection.focusNode, selection.focusOffset);
+      if (anchor && focus) last = { anchor, focus, marked };
+    } else if (
+      here() &&
+      !pressed &&
+      last &&
+      !samePlace(last.anchor, last.focus)
+    ) {
+      // The selection left the blocks while the list still has the keys (for
+      // example after a click in the margin): drop the old region.
+      last = { anchor: last.focus, focus: last.focus, marked: false };
+    }
     const box = focusBox();
     cursor.hidden = box === null;
     if (!box) return;
-    const block = blockOf(focusNode ?? null);
+    const block = blockOf(selection?.focusNode ?? null);
     const host = block?.offsetParent;
     if (host && cursor.parentElement !== host) host.append(cursor);
     // The text moves under the point when its blocks change or wrap anew.
@@ -1131,25 +1154,178 @@ export function createPoint(options: {
     Record<Commands<[typeof EDITING]>, (arg?: boolean) => unknown>
   >;
 
+  const samePlace = (a: Place, b: Place): boolean =>
+    a[0] === b[0] && a[1] === b[1];
+
+  /** The rendered text nodes of a block, in document order. */
+  function blockTexts(block: HTMLElement): Text[] {
+    const result: Text[] = [];
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode())
+      if (rendered(node)) result.push(node as Text);
+    return result;
+  }
+
+  /**
+   * Maps a DOM selection endpoint inside one of this view's blocks (a Text
+   * node or an Element, as after a double-click on inline code or a
+   * triple-click) to a Place in that block's rendered text.
+   */
+  function endPlace(node: Node, offset: number): Place | null {
+    const block = blockOf(node);
+    if (!block) return null;
+    if (node instanceof Text && rendered(node))
+      return [node, Math.min(offset, node.length)];
+    const list = blockTexts(block);
+    if (!list.length) return null;
+    const range = document.createRange();
+    try {
+      range.setStart(node, offset);
+      range.collapse(true);
+    } catch {
+      return null;
+    }
+    for (let i = 0; i < list.length; i++) {
+      const text = list[i] as Text;
+      if (range.comparePoint(text, text.length) <= 0) {
+        if (range.comparePoint(text, 0) >= 0) {
+          const before = i > 0 ? list[i - 1] : undefined;
+          const child =
+            node instanceof Element && offset < node.childNodes.length
+              ? node.childNodes[offset]
+              : null;
+          const atNext =
+            i === 0 ||
+            child?.contains(text) === true ||
+            (node instanceof Element && offset === 0 && node.contains(text));
+          return atNext ? [text, 0] : [before as Text, (before as Text).length];
+        }
+        return [text, 0];
+      }
+    }
+    const tail = list[list.length - 1] as Text;
+    return [tail, tail.length];
+  }
+
+  /** Turns a Place into plain data for Place.text. */
+  function saveEnd([node, offset]: Place): TextEnd | null {
+    const block = blockOf(node);
+    const key = block?.dataset.key;
+    if (!block || key === undefined) return null;
+    const index = blockTexts(block).indexOf(node);
+    if (index === -1) return null;
+    return { key, node: index, offset: Math.min(offset, node.length) };
+  }
+
+  /** Turns saved Place.text data back into a live Place, or null when the block or text node is not shown. */
+  function resolveEnd(end: TextEnd): Place | null {
+    const block = allBlocks().find((b) => b.dataset.key === end.key);
+    if (!block) return null;
+    const text = blockTexts(block)[end.node];
+    return text ? [text, Math.min(end.offset, text.length)] : null;
+  }
+
   /** Whether the place is in the block's text as the page shows it. */
   const isIn = (place: Place | null, block: HTMLElement): place is Place =>
     place !== null && blockOf(place[0]) === block && rendered(place[0]);
 
-  function restore(): void {
+  /** Whether the place is in a rendered block of this view. */
+  const isRendered = (place: Place | null): place is Place =>
+    place !== null && blockOf(place[0]) !== null && rendered(place[0]);
+
+  function restore(loaded = false): void {
+    if (loaded) ready = true;
     if (pressed || !here()) return;
     const block = options.block();
     const selection = document.getSelection();
     if (!block || !selection) return;
+    if (pending) {
+      const anchor = resolveEnd(pending.anchor);
+      const focus = resolveEnd(pending.focus);
+      if (anchor && focus) {
+        const saved = pending;
+        pending = undefined;
+        if (selection.isCollapsed) {
+          selection.setBaseAndExtent(...anchor, ...focus);
+          marked = !!saved.marked;
+          resting = null;
+          // Keep the selection on the anchor's block for a triple-click whose
+          // focus sits at the start of the next block; otherwise select focus's.
+          if (
+            samePlace(anchor, focus) ||
+            blockOf(focus[0]) === block ||
+            blockOf(anchor[0]) !== block
+          ) {
+            const key = blockOf(focus[0])?.dataset.key;
+            if (key !== undefined && key !== block.dataset.key)
+              options.select(key);
+          }
+        }
+        draw();
+        return;
+      }
+      if (!ready) return;
+      pending = undefined;
+    }
     const { focusNode, focusOffset } = selection;
     const inBlock =
       focusNode instanceof Text && isIn([focusNode, focusOffset], block);
     if (!inBlock && selection.isCollapsed) {
-      marked = false;
-      if (isIn(last, block))
-        selection.collapse(last[0], Math.min(last[1], last[0].length));
-      else place(block);
+      const saved = last;
+      if (
+        saved !== null &&
+        !samePlace(saved.anchor, saved.focus) &&
+        isRendered(saved.anchor) &&
+        isRendered(saved.focus) &&
+        (isIn(saved.focus, block) || isIn(saved.anchor, block))
+      ) {
+        selection.setBaseAndExtent(
+          saved.anchor[0],
+          Math.min(saved.anchor[1], saved.anchor[0].length),
+          saved.focus[0],
+          Math.min(saved.focus[1], saved.focus[0].length),
+        );
+        marked = saved.marked;
+      } else {
+        marked = false;
+        if (saved && isIn(saved.focus, block))
+          selection.collapse(
+            saved.focus[0],
+            Math.min(saved.focus[1], saved.focus[0].length),
+          );
+        else place(block);
+      }
     }
     draw();
+  }
+
+  function save(): TextSelection | undefined {
+    const serialize = (
+      anchor: Place,
+      focus: Place,
+      isMarked: boolean,
+    ): TextSelection | undefined => {
+      const rests =
+        !isMarked &&
+        samePlace(anchor, focus) &&
+        resting !== null &&
+        samePlace(focus, resting);
+      if (rests) return undefined;
+      const a = saveEnd(anchor);
+      const f = saveEnd(focus);
+      return a && f
+        ? { anchor: a, focus: f, ...(isMarked ? { marked: true } : {}) }
+        : undefined;
+    };
+    const live = inText();
+    if (live?.anchorNode && live.focusNode) {
+      const anchor = endPlace(live.anchorNode, live.anchorOffset);
+      const focus = endPlace(live.focusNode, live.focusOffset);
+      if (anchor && focus) return serialize(anchor, focus, marked);
+    }
+    if (last && isRendered(last.anchor) && isRendered(last.focus))
+      return serialize(last.anchor, last.focus, last.marked);
+    return pending;
   }
 
   // Every change of the selection, also by a click: the cursor follows the point.
@@ -1160,6 +1336,7 @@ export function createPoint(options: {
     (e) => {
       if (!blockOf(e.target as Node)) return;
       marked = false;
+      pending = undefined;
       pressed = true;
     },
     { signal },
@@ -1169,7 +1346,7 @@ export function createPoint(options: {
   // The keys come back to the list when the focus leaves the panel or a
   // text field, and when the window becomes the active one. Both show as a
   // class, of the view (keyboard.ts) and of its window (frame.ts).
-  const keys = new MutationObserver(restore);
+  const keys = new MutationObserver(() => restore());
   const classes = { attributes: true, attributeFilter: ["class"] };
   keys.observe(view, classes);
   const owner = view.closest(".window");
@@ -1184,6 +1361,7 @@ export function createPoint(options: {
       Object.entries(commands).map(([name, run]) => [
         name,
         (arg?: boolean) => {
+          pending = undefined;
           let result: unknown;
           options.hold(() => {
             result = run(arg);
@@ -1204,14 +1382,17 @@ export function createPoint(options: {
       return rests ? null : (focusNode ?? null);
     },
     drop() {
+      pending = undefined;
       const selection = inText();
       const region = marked || selection?.isCollapsed === false;
       if (selection?.focusNode)
         selection.collapse(selection.focusNode, selection.focusOffset);
       marked = false;
+      draw();
       return region;
     },
     follow() {
+      pending = undefined;
       // A text field that took the keys keeps the selection.
       if (!here()) return;
       const block = options.block();
@@ -1223,7 +1404,9 @@ export function createPoint(options: {
       draw();
     },
     restore,
+    save,
     toEdge(direction) {
+      pending = undefined;
       const ends = blockEnds();
       const selection = document.getSelection();
       if (!ends || !selection) return false;
@@ -1236,6 +1419,7 @@ export function createPoint(options: {
       return !there;
     },
     toLink(direction) {
+      pending = undefined;
       const selection = document.getSelection();
       const from = inText()?.focusNode ?? options.block();
       if (!selection || !from) return false;
@@ -1258,6 +1442,7 @@ export function createPoint(options: {
     },
     fromPanel: (command) =>
       options.hold(() => {
+        pending = undefined;
         // The hold then puts the point at the first block's start (follow).
         if (command === "beginning-of-buffer")
           return options.selectEdge("first");

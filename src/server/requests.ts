@@ -709,6 +709,7 @@ export async function runnerRoute(
         machine,
         store,
         id,
+        body?.allowEnvrc === true,
       );
       if (!forked.ok || prompt === undefined) return forked;
       // Under an ID of the request, so that a fork sent twice sends it once.
@@ -742,6 +743,8 @@ export async function runnerRoute(
         machine,
         store,
         save,
+        undefined,
+        body?.allowEnvrc === true,
       );
     case "clear": {
       const conversation = found.agent.record.conversation?.value;
@@ -783,6 +786,7 @@ export async function runnerRoute(
         store,
         save,
         folder,
+        body?.allowEnvrc === true,
       );
     }
     case "side": {

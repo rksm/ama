@@ -69,6 +69,7 @@ import {
   closedAgentEntries,
   openAgentEntries,
 } from "./buffer-menu.ts";
+import type { FieldSelection } from "./buffers.ts";
 import {
   type Completion,
   type CompletionSettings,
@@ -636,8 +637,14 @@ export interface AgentPanel {
   /**
    * Switches to an agent, or to none. Loads the agent's draft and clears the
    * rest. Both pages name the machine by its label, so they share drafts.
+   * Restores `selection`, or the selection this panel last had for the agent.
    */
-  open(agent: { machine: string; pane: string } | null): void;
+  open(
+    agent: { machine: string; pane: string } | null,
+    selection?: FieldSelection,
+  ): void;
+  /** The prompt box's cursor and selection, or undefined when the box is empty. */
+  selection(): FieldSelection | undefined;
   /**
    * Shows the agent's status and the question it waits on: the question
    * form while it is blocked, the prompt form while it lives otherwise, and
@@ -979,20 +986,26 @@ export function createTextEditor(options: {
     files: (folder) => {
       const agent = options.agent();
       if (!agent) return null;
-      const listed = getJson<string[]>(
-        agentUrl(agent.machine, agent.pane, "files") +
-          (folder ? `?folder=${encodeURIComponent(folder)}` : ""),
-      );
-      if (!folder?.startsWith("~/")) return listed;
+      const list = (dir?: string) =>
+        getJson<string[]>(
+          agentUrl(agent.machine, agent.pane, "files") +
+            (dir ? `?folder=${encodeURIComponent(dir)}` : ""),
+        );
       // A path from the home folder also matches the folders under it, as
       // the Start dialog's folder field does, so "~/skillsh" finds
       // "~/projects/ai/skillshare/".
-      const deep = getJson<{ folders: string[] }>(
-        `/api/folders/${encodeURIComponent(agent.machine)}`,
-      );
-      return Promise.all([listed, deep]).then(([own, { folders }]) => [
-        ...new Set([...own, ...folders]),
-      ]);
+      const withHome = (dir: string) =>
+        Promise.all([
+          list(dir),
+          getJson<{ folders: string[] }>(
+            `/api/folders/${encodeURIComponent(agent.machine)}`,
+          ),
+        ]).then(([own, { folders }]) => [...new Set([...own, ...folders])]);
+      if (folder?.startsWith("~/")) return withHome(folder);
+      if (folder) return list(folder);
+      // An empty working directory, such as a scratch agent's, holds no
+      // files of its own, so complete from the home folder instead.
+      return list().then((own) => (own.length ? own : withHome("~/")));
     },
     messages: () =>
       recentMessages(options.entries(), options.completion().messages),
@@ -1388,8 +1401,8 @@ export function createAgentPanel(options: {
   let asked: PendingQuestion | RequestView | null = null;
   /** The call ID of the question whose form hid while it had the focus. */
   let refocus: string | null = null;
-  /** The box shows a draft that open() loaded. Its next focus selects it, so typing replaces it. */
-  let selectDraft = false;
+  /** Each agent's last prompt box cursor and selection in this panel. */
+  const selections = new Map<string, FieldSelection>();
   /** The draft attachments of the agent that the panel shows, as stored. */
   let attachments: Attachment[] = [];
   /** The attachments that show above the box, in the order of their placeholders. */
@@ -1487,12 +1500,15 @@ export function createAgentPanel(options: {
       questionForm.focus();
   }
   part("div.prompt-box").before(text.completion.node);
-  // A click places the caret after this, so only a focus by key or by the
-  // page selects the draft.
-  promptBox.addEventListener("focus", () => {
-    if (selectDraft) promptBox.select();
-    selectDraft = false;
-  });
+  const readSelection = (): FieldSelection | undefined => {
+    if (!promptBox.value) return undefined;
+    const direction = promptBox.selectionDirection;
+    return {
+      start: promptBox.selectionStart,
+      end: promptBox.selectionEnd,
+      ...(direction && direction !== "none" ? { direction } : {}),
+    };
+  };
   // Another panel of this document or of another tab changed what this one
   // shows (CHANGES_CHANNEL). The box follows its agent's draft, so a prompt
   // sent in the other panel leaves no copy here to send again.
@@ -1672,9 +1688,6 @@ export function createAgentPanel(options: {
       editor.setValue(value.slice(0, start) + text + value.slice(end));
       return;
     }
-    // A drop or the button can come while the box has no focus, and its
-    // first focus would select a loaded draft, which the text would replace.
-    selectDraft = false;
     promptBox.focus();
     promptBox.setSelectionRange(start, end);
     // insertText keeps the box's undo history and sends the input event
@@ -1753,7 +1766,6 @@ export function createAgentPanel(options: {
     if (!button) return;
     const text = withoutPlaceholder(promptBox.value, Number(button.dataset.n));
     if (touch) return editor.setValue(text);
-    selectDraft = false;
     promptBox.focus();
     promptBox.select();
     // As in insertPlaceholders. An empty text inserts nothing, so it deletes.
@@ -1897,7 +1909,6 @@ export function createAgentPanel(options: {
     }
     if (moved) await putPrompt(key, moved);
     if ((rewound || moved) && agentKey() === key && !touch) {
-      selectDraft = false;
       promptBox.focus();
       promptBox.setSelectionRange(
         promptBox.value.length,
@@ -2069,7 +2080,6 @@ export function createAgentPanel(options: {
     if (text !== null) await putPrompt(key, { text, images, files: [] });
     if (moved) await putPrompt(key, moved);
     if ((text !== null || moved) && agentKey() === key) {
-      selectDraft = false;
       promptBox.focus();
       promptBox.setSelectionRange(
         promptBox.value.length,
@@ -2197,12 +2207,10 @@ export function createAgentPanel(options: {
       result.textContent = `The prompt box closed before the reply came: ${reply.text}`;
     } else {
       result.textContent = "";
-      // The box keeps its cursor over the focus, and a draft that open()
-      // loaded stays unselected, so the reply replaces only text that Robert
-      // selected. insertText keeps the undo history and sends the input
-      // event that OverType redraws and saves the draft on. The reply ends
-      // up selected, so typing or a new reply replaces it.
-      selectDraft = false;
+      // The box keeps its cursor over the focus, so the reply replaces only
+      // text that Robert selected. insertText keeps the undo history and sends
+      // the input event that OverType redraws and saves the draft on. The reply
+      // ends up selected, so typing or a new reply replaces it.
       promptBox.focus();
       const start = promptBox.selectionStart;
       document.execCommand("insertText", false, reply.text);
@@ -2312,7 +2320,6 @@ export function createAgentPanel(options: {
       editor.setValue(text);
       return;
     }
-    selectDraft = false;
     promptBox.focus();
     promptBox.select();
     // As in the attachment row's click: insertText keeps the undo history.
@@ -2516,7 +2523,12 @@ export function createAgentPanel(options: {
 
   return {
     node,
-    open(next) {
+    open(next, selection) {
+      if (agent) {
+        const current = readSelection();
+        if (current) selections.set(agentKey(), current);
+        else selections.delete(agentKey());
+      }
       agent = next && {
         ...next,
         status: null,
@@ -2529,7 +2541,15 @@ export function createAgentPanel(options: {
       questionForm.clear();
       const draft = agent ? loadDraft(agentKey()) : "";
       editor.setValue(draft);
-      selectDraft = draft !== "";
+      const saved =
+        selection ?? (agent ? selections.get(agentKey()) : undefined);
+      if (saved && draft) {
+        const start = Math.min(saved.start, draft.length);
+        const end = Math.min(saved.end, draft.length);
+        promptBox.setSelectionRange(start, end, saved.direction);
+      } else {
+        promptBox.setSelectionRange(draft.length, draft.length);
+      }
       attachments = [];
       given = 0;
       showAttachments(promptBox.value);
@@ -2546,6 +2566,7 @@ export function createAgentPanel(options: {
       markSent(false);
       showStop();
     },
+    selection: readSelection,
     update(status, question, program, runner) {
       if (!agent) return;
       queueRev = runner?.rev ?? 0;
@@ -2642,7 +2663,6 @@ export function createAgentPanel(options: {
         name,
       });
       const open = openAgentEntries(now).map((a) => entry("Agents", a));
-      selectDraft = false;
       const menu = openActions(
         open,
         "Insert agent links",
@@ -2698,11 +2718,7 @@ export function createAgentPanel(options: {
       return undefined;
     },
     insertSnippet: () => void text.insertSnippet(),
-    insertDate() {
-      // A draft that open() loaded stays unselected, as in recommendReply.
-      selectDraft = false;
-      text.insertDate();
-    },
+    insertDate: () => text.insertDate(),
     shiftLines: text.shiftLines,
     newSnippet: text.newSnippet,
     completeWord: text.completeWord,
