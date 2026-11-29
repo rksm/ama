@@ -3219,7 +3219,7 @@ test("an agent's ⋯ menu silences it, and Unsilence all brings it back", async 
   await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
 });
 
-test("l labels an agent and a workspace, the label chip's menu and t l filter by label, and the palette renames and removes a label", async () => {
+test("l labels an agent and a workspace, M-j shows the labels, the label chip's menu and t l filter by label, and the palette renames and removes a label", async () => {
   const entries = () =>
     js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => ("excluded" in li.dataset ? "− " : li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
@@ -3275,6 +3275,17 @@ test("l labels an agent and a workspace, the label chip's menu and t l filter by
   expect(await echoed()).toContain("The workspace gives");
   expect(await entries()).toEqual(["✓ frontfrom the workspace", "✓ urgent"]);
   await press("ESC");
+
+  // M-j shows them as chips: the workspace's on its heading, and the
+  // agent's own on its entry.
+  await press("M-j");
+  const listed = await js<string[][]>(
+    `[...document.querySelectorAll("#palette-list li")].map((li) => [...li.querySelectorAll(".label-chip")].map((chip) => chip.textContent))`,
+  );
+  expect(listed).toContainEqual(["front"]);
+  expect(listed).toContainEqual(["urgent"]);
+  expect(listed).not.toContainEqual(["urgent", "front"]);
+  await press("C-g");
 
   // + filter adds the label chip and opens its menu. A click on a label
   // shows only its agents, and the URL names the filter. The menu stays.

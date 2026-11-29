@@ -2077,6 +2077,11 @@ a.work:focus-visible {
   font-style: italic;
   outline: 0;
 }
+/* A label's chip in a palette entry (palette.ts), after its name. */
+#palette-list .label .label-chip {
+  margin-left: 1ch;
+  font-weight: 400;
+}
 @media (max-width: 480px) {
   /* Each page has its own Commands on a phone. */
   #palette-button {

@@ -14,6 +14,7 @@ import { errorMessage } from "../shared/errors.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
 import {
   ALL_STATUSES,
+  aiOnly,
   buildView,
   conversationAddress,
   DEFAULT_FILTERS,
@@ -182,8 +183,8 @@ export function openAgentEntries(now: number): AgentEntry[] {
 
 /**
  * An open agent's entry, as the buffer menu, C-x i, and the overview's M-j
- * show it: its status as the chip, its workspace and name, its machine and
- * age, and under it the summary's work.
+ * show it: its status as the chip, its workspace and name, its labels, its
+ * machine and age, and under it the summary's work.
  */
 export function agentEntry(row: Row, now: number): ShownEntry {
   const { record } = row.agent;
@@ -191,6 +192,10 @@ export function agentEntry(row: Row, now: number): ShownEntry {
     label: line(row.workspaceLabel, record.name || record.id),
     chip: { text: STATUS[row.status].label, status: row.status },
     unread: isUnread(row.agent),
+    labels: row.labels.map((name) => ({
+      name,
+      ai: aiOnly(row.agent, row.workspace).includes(name),
+    })),
     aside: line(row.target.label, row.date !== null && shortAge(row.date, now)),
     detail: row.agent.summary?.summary?.work,
   };
@@ -228,6 +233,7 @@ export async function closedAgentEntries(
             entry: {
               label: line(agent.workspaceLabel, agent.name || agent.id),
               chip: { text: "Closed" },
+              labels: agent.labels.map((name) => ({ name, ai: false })),
               aside: line(
                 agent.machine,
                 shortAge(Date.parse(agent.closedAt), now),

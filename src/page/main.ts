@@ -2637,6 +2637,7 @@ export function openOverview(
           workspace?.target.label,
           group.date !== null && shortAge(group.date, now),
         ),
+        labels: workspace?.workspaceLabels.map((name) => ({ name, ai: false })),
         heading: { folded: view.collapsed.includes(group.key), counts },
       };
     }
@@ -2652,6 +2653,10 @@ export function openOverview(
           return {
             ...entry,
             label: byWorkspace ? record.name || record.id : entry.label,
+            // A workspace's heading shows the labels that all its agents have.
+            labels: entry.labels?.filter(
+              (l) => !byWorkspace || !row.workspaceLabels.includes(l.name),
+            ),
             note:
               record.name && record.name !== record.id ? record.id : undefined,
             key: agentKey(row),
