@@ -72,6 +72,7 @@ import {
   postJson,
 } from "./agent-panel.ts";
 import { agentStartEntries } from "./agent-starts.ts";
+import { agentEntry, line } from "./buffer-menu.ts";
 import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
 import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
@@ -2578,28 +2579,47 @@ export function openOverview(
 
     /**
      * M-j: lists the group headers and agents that the filters show in the
-     * palette, as Emacs's imenu does, and selects the picked one. The list holds
-     * the agents of folded groups too, and picking one unfolds its group. The
-     * palette starts on the selected row.
+     * palette, as Emacs's imenu does, and selects the picked one. A group is a
+     * heading, as its header on the page, and its agents show as in the buffer
+     * menu, under a workspace without its name. The list holds the agents of
+     * folded groups too, and picking one unfolds its group. The palette starts
+     * on the selected row.
      */
+    function groupTarget(group: RowGroup, now: number) {
+      const workspace = view.group === "workspace" ? group.rows[0] : undefined;
+      const counts = Object.entries(countStatuses(group.rows))
+        .filter(([, n]) => n)
+        .map(([s, n]) => ({
+          text: `${n} ${STATUS[s as Status].label.toLowerCase()}`,
+          mark: s,
+        }));
+      const unread = countUnread(group.rows);
+      if (unread) counts.push({ text: `${unread} unread`, mark: "unread" });
+      return {
+        key: `group ${group.key}`,
+        group: null,
+        label: workspace?.workspaceLabel ?? group.label ?? "",
+        detail: workspace?.workspace?.line?.line,
+        aside: line(
+          workspace?.target.label,
+          group.date !== null && shortAge(group.date, now),
+        ),
+        heading: { folded: view.collapsed.includes(group.key), counts },
+      };
+    }
+
     function jump(): void {
+      const now = Date.now();
+      const byWorkspace = view.group === "workspace";
       const targets = shownGroups.flatMap((group) => [
-        ...(group.label === null
-          ? []
-          : [{ key: `group ${group.key}`, label: group.label, group: null }]),
+        ...(group.label === null ? [] : [groupTarget(group, now)]),
         ...group.rows.map((row) => {
-          const { record, summary } = row.agent;
-          const where = [
-            STATUS[row.status].label,
-            row.target.label,
-            row.workspaceLabel,
-            record.name,
-            record.id,
-          ];
+          const entry = agentEntry(row, now);
+          const { record } = row.agent;
           return {
+            ...entry,
+            label: byWorkspace ? record.name || record.id : entry.label,
             key: agentKey(row),
-            label: summary?.summary.work || record.name || record.id,
-            detail: where.filter(Boolean).join(" · "),
             group: group.key,
           };
         }),

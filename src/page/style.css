@@ -1990,6 +1990,56 @@ a.work:focus-visible {
   color: var(--dim);
   font-size: 12px;
 }
+/* A heading (palette.ts), as the overview's group header: a row in the mode
+   line's colors, with its status counts, and its entries indented under it. */
+#palette-list li.heading {
+  align-items: baseline;
+  gap: 1ch;
+  background: var(--ml);
+  color: var(--ml-text);
+}
+#palette-list li.heading:not(:first-child) {
+  margin-top: 6px;
+}
+#palette-list li.heading[aria-selected="true"] {
+  background: var(--sel);
+  color: var(--text);
+  box-shadow: inset 3px 0 0 var(--selected-bar);
+}
+#palette-list li.heading .fold-mark {
+  flex: none;
+  width: 2ch;
+}
+#palette-list li.heading .label {
+  display: block;
+  flex: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+#palette-list li.heading .label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 400;
+  color: inherit;
+  opacity: 0.75;
+}
+#palette-list li.heading .count {
+  margin-left: 2ch;
+}
+#palette-list li.heading .count > :first-child {
+  margin-right: 0.5ch;
+}
+#palette-list li.heading .aside {
+  color: inherit;
+  opacity: 0.8;
+}
+#palette-list li.heading ~ li:not(.heading) {
+  padding-left: calc(8px + 3ch);
+}
 #palette-more {
   margin: 6px 8px 0;
 }

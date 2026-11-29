@@ -297,12 +297,23 @@ test("M-j lists the headers and agents from the selected row, words filter them,
       `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
     ),
   ).toBe(0);
-  // The test types no ":", so the pane ID's parts go in as two words.
-  await type(last.replace(":", " "));
-  const found = await entries();
-  expect(found.length).toBeGreaterThan(0);
-  expect(found.length).toBeLessThan(all.length);
-  for (const entry of found) expect(entry).toContain(last);
+  // The words match the agent, and its workspace's heading shows above it.
+  const kinds = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.className)`,
+    );
+  await type(last);
+  expect(await kinds()).toEqual(["heading", ""]);
+  expect((await entries())[1]).toContain(last);
+  // The heading's name counts for its agents, which show without it.
+  const workspace = await js<string>(
+    `document.querySelector("#palette-list li.heading .label").firstChild.firstChild.textContent`,
+  );
+  await press("C-g");
+  await press("M-j");
+  await type(`${workspace} ${last}`);
+  expect(await kinds()).toEqual(["heading", ""]);
+  expect((await entries())[1]).not.toContain(workspace);
   await press("C-g");
   await press("M-j");
   await press("M->");

@@ -63,6 +63,18 @@ export interface ShownEntry {
   checked?: boolean | "excluded";
   /** What typed words match, in place of the label and the detail. */
   match?: string;
+  /**
+   * Makes the entry the heading of the entries after it, up to the next
+   * heading, as the overview's group header: a row in the mode line's
+   * colors, with the fold mark ▼ or, when `folded`, ▶, and `counts` after
+   * the label, each with a square in its status's color, or the unread dot.
+   * It shows whenever one of its entries matches, and the words of its label
+   * count for its entries too.
+   */
+  heading?: {
+    folded: boolean;
+    counts: { text: string; mark: string | "unread" }[];
+  };
 }
 
 /** An entry of openPalette, which runs on its own. */
@@ -436,9 +448,26 @@ function withMatches<K extends keyof HTMLElementTagNameMap>(
 }
 
 function showMatching(): void {
-  const all = shown.entries.filter((entry) =>
-    matchesWords(matchText(entry), input.value),
+  // The heading of each entry under one, whose label its entry matches too.
+  const headingOf = new Map<ShownEntry, ShownEntry>();
+  let heading: ShownEntry | undefined;
+  for (const entry of shown.entries) {
+    if (entry.heading) heading = entry;
+    else if (heading) headingOf.set(entry, heading);
+  }
+  const hits = new Set(
+    shown.entries.filter((entry) =>
+      matchesWords(
+        `${matchText(entry)} ${headingOf.get(entry)?.label ?? ""}`,
+        input.value,
+      ),
+    ),
   );
+  for (const hit of hits) {
+    const heading = headingOf.get(hit);
+    if (heading) hits.add(heading);
+  }
+  const all = shown.entries.filter((entry) => hits.has(entry));
   const typed = shown.forTyped?.(input.value);
   matching = [...all.slice(0, SHOWN), ...(typed ? [typed] : [])];
   more.hidden = all.length <= SHOWN;
@@ -450,6 +479,14 @@ function showMatching(): void {
     if (entry.checked !== undefined)
       li.setAttribute("aria-checked", String(entry.checked !== false));
     if (entry.checked === "excluded") li.dataset.excluded = "";
+    if (entry.heading) {
+      li.className = "heading";
+      const fold = document.createElement("span");
+      fold.className = "fold-mark";
+      fold.ariaHidden = "true";
+      fold.textContent = entry.heading.folded ? "▶" : "▼";
+      li.append(fold);
+    }
     if (entry.chip) {
       const chip = document.createElement("span");
       chip.className = entry.chip.status
@@ -466,6 +503,14 @@ function showMatching(): void {
       dot.className = "unread-dot";
       dot.title = "unread";
       name.prepend(dot);
+    }
+    for (const { text, mark } of entry.heading?.counts ?? []) {
+      const count = document.createElement("span");
+      count.className = "count";
+      const square = document.createElement("span");
+      square.className = mark === "unread" ? "unread-dot" : `square s-${mark}`;
+      count.append(square, text);
+      name.append(count);
     }
     label.append(name);
     if (entry.tag) {
@@ -676,14 +721,18 @@ function markAllEntries(): void {
 
 /**
  * Goes to the first entry of the next or the previous section, as Helm's
- * helm-next-source does. Entries without a section before the first one
- * count as a section. Returns false in a list without sections, which
+ * helm-next-source does, or to the next or the previous heading. Entries
+ * without a section before the first one count as a section. Returns false
+ * in a list without sections or headings, which
  * leaves the arrow keys to the field.
  */
 function moveSection(step: 1 | -1): boolean {
-  if (!matching.some((entry) => entry.section !== undefined)) return false;
+  if (!matching.some((entry) => entry.section !== undefined || entry.heading))
+    return false;
   const starts = matching.flatMap((entry, i) =>
-    i === 0 || entry.section !== matching[i - 1]?.section ? [i] : [],
+    i === 0 || entry.heading || entry.section !== matching[i - 1]?.section
+      ? [i]
+      : [],
   );
   const to = starts[starts.findLastIndex((i) => i <= active) + step];
   if (to !== undefined) activate(to);

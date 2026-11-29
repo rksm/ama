@@ -1578,7 +1578,7 @@ In the list:
 | =M-<=, =M->=, =Home=, =End= | first or last row |
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
 | =C-l= | scroll the selected row to the center, then the top, then the bottom. A move or scroll in between restarts the cycle |
-| =M-j= | pick a group header or an agent of the list in the palette and jump to it, as Emacs's imenu does. Unfolds its group |
+| =M-j= | pick a group header or an agent of the list in the palette and jump to it, as Emacs's imenu does. Unfolds its group. Each group is a heading with its fold mark, its status counts and unread agents, a workspace's machine and AI line, and its last activity. Each agent shows as in the buffer menu, under a workspace without the workspace's name |
 | =TAB= | fold or unfold the selected group. On an agent row, fold its group and select the header |
 | =S-TAB= | fold all groups, or unfold all when all are folded |
 | =←=, =→= | fold or unfold. On an agent row, =←= selects its group header |
@@ -1753,10 +1753,10 @@ The command palette lists every command with its keys. It also lists these setti
 
 The command ~recently-closed~ opens the Recently closed page in the same tab, on the overview and on the conversation page. It has no default keys, so the palette is its way in, unless =config.yaml='s keys section binds it. So does ~quota~ for the quota page, on every other page ([[*Quota]]). The overview's command ~reset-filters~ ("Reset the filters") has no default keys either. It sets every filter, the search, the sort, and the grouping back to their defaults.
 
-Typed words filter the list. An entry stays when what it shows contains every word, in any case, and the list marks each place of each word in its label and the lines with it, as Helm does. A list can put its entries in sections, as the buffer menu does: a heading in the mode line's colors leads each section and stays at the top while its entries scroll, and a section whose entries the words hide hides. The palette is 1000 px wide, or the window's width less 32 px, and its list up to 76% of the window's height. The palette's own commands have these default keys:
+Typed words filter the list. An entry stays when what it shows contains every word, in any case, and the list marks each place of each word in its label and the lines with it, as Helm does. A list can put its entries in sections, as the buffer menu does: a heading in the mode line's colors leads each section and stays at the top while its entries scroll, and a section whose entries the words hide hides. A list can also make an entry a heading of the entries after it, as =M-j= does with a group: it is a row of its own in the mode line's colors, as the overview's group header, and its entries sit indented under it. A heading shows whenever one of its entries stays, and the words of its name count for its entries too, so =M-j='s =native tauri= finds the agent tauri of the workspace native app. The palette is 1000 px wide, or the window's width less 32 px, and its list up to 76% of the window's height. The palette's own commands have these default keys:
 - =↑=, =↓=, =C-p=, =C-n=, =M-p=, and =M-n= move in the list.
 - =PgUp= and =PgDn= move by one page.
-- In a list with sections, such as the buffer menu, =→= and =←= go to the first entry of the next and the previous section, as Helm's =helm-next-source= does. In a list without sections, they move the cursor in the field.
+- In a list with sections, such as the buffer menu, =→= and =←= go to the first entry of the next and the previous section, as Helm's =helm-next-source= does, and in a list with headings to the next and the previous heading. In a list without either, they move the cursor in the field.
 - =M-<= and =M->= go to the first and the last entry.
 - =RET= runs the entry.
 - =C-g= or =ESC= closes the palette.
