@@ -2063,6 +2063,47 @@ test("with config.yaml's meta-repo, the palette's Start meta agent starts an age
     expect(agent?.record.runner?.profile).toBe("meta");
     // The other checks expect the four agents.
     await session.ama(["agent", "close", started]);
+    // With more than one meta profile, Start meta agent asks which one to use.
+    await Bun.write(
+      CONFIG_FILE,
+      `${AGENT_COMMANDS}  meta: ${fakeConfigProfile()}\n  meta-other: ${fakeConfigProfile()}\nmeta-repo: ${repo}\n`,
+    );
+    await waitFor(
+      async () =>
+        Object.hasOwn(
+          dashboard?.store.getConfig().profiles ?? {},
+          "meta-other",
+        ),
+      "the config with two meta profiles",
+    );
+    await load(base);
+    await press("M-x");
+    await type("start meta agent");
+    await press("RET");
+    await waitFor(
+      async () =>
+        await js<boolean>(
+          `[...document.querySelectorAll("#palette-list li")].some((li) => li.checkVisibility() && li.textContent.includes("meta-other"))`,
+        ),
+      "the meta profile picker",
+    );
+    await type("meta-other");
+    await press("RET");
+    await waitFor(
+      async () =>
+        (await js<string>("location.pathname")).startsWith("/agents/"),
+      "the picked meta agent's conversation page",
+      25_000,
+    );
+    const picked = decodeURIComponent(
+      (await js<string>("location.pathname")).split("/").at(-1) ?? "",
+    );
+    const pickedAgent = (await targetState()).agents.find(
+      (a) => a.record.id === picked,
+    );
+    expect(pickedAgent?.record.cwd).toBe(`${repo}.meta-${picked}`);
+    expect(pickedAgent?.record.runner?.profile).toBe("meta-other");
+    await session.ama(["agent", "close", picked]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
     await load(base);
