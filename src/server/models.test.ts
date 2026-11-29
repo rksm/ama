@@ -62,7 +62,7 @@ function setup(agents: Partial<RecordView>[]) {
   return { get, listed, runs, store, ask };
 }
 
-/** config.yaml's default profiles, and three of its own after them. */
+/** config.yaml's default profiles, and four of its own after them. */
 const PROFILES: Record<string, ProfileConfig> = {
   ...DEFAULT_PROFILES,
   "claude-work": {
@@ -80,6 +80,7 @@ const PROFILES: Record<string, ProfileConfig> = {
     permissionMode: null,
   },
   meta: { ...(DEFAULT_PROFILES.claude as ProfileConfig) },
+  "meta-codex": { ...(DEFAULT_PROFILES.codex as ProfileConfig) },
 };
 
 /** A runner's Claude agent with the profile `profile`, in a store with PROFILES. */
@@ -257,7 +258,7 @@ test("pickedProfile answers the profile, the model, and the effort that its prog
     await pick({ profile: "claude", model: "opus", effort: "high" }),
   ).toMatchObject({ name: "claude" });
   expect(await pick({ profile: "gone", model: "opus" })).toBe(
-    "400 profile must be one of claude, codex, pi, antigravity, claude-work, pi-router, meta",
+    "400 profile must be one of claude, codex, pi, antigravity, claude-work, pi-router, meta, meta-codex",
   );
   expect(await pick({ profile: "codex" })).toBe(
     "400 model must be the ID of a model",
@@ -289,48 +290,50 @@ test("GET models of another profile answers 502 when its program fails", async (
   expect((await res.json()).error).toBe("codex ended without its answer");
 });
 
-test("A harness switch leaves the profile meta alone: no agent moves onto it, and a meta agent keeps it", async () => {
-  const plain = withProfiles();
+test("A harness switch stays on its side: a meta agent moves only onto a meta profile, and any other agent onto none", async () => {
   const listedNames = async (found: ReturnType<typeof withProfiles>) =>
     (await (await found.get("w1:p1")).json()).profiles.map(
       (p: { name: string }) => p.name,
     );
-  expect(await listedNames(plain)).not.toContain("meta");
-  const onto = await plain.get("w1:p1", "?profile=meta");
+  const pickError = async (
+    found: ReturnType<typeof withProfiles>,
+    profile: string,
+  ) => {
+    const agent = found.store.agent("local", "w1:p1");
+    if (!agent) throw new Error("no agent");
+    const picked = await pickedProfile(
+      { profile, model: "opus", effort: "high" },
+      local,
+      agent,
+      found.store,
+      found.ask,
+    );
+    return (await (picked as Response).json()).error;
+  };
+
+  const plain = withProfiles();
+  expect(await listedNames(plain)).toEqual([
+    "codex",
+    "pi",
+    "antigravity",
+    "claude-work",
+    "pi-router",
+  ]);
+  const onto = await plain.get("w1:p1", "?profile=meta-codex");
   expect(onto.status).toBe(400);
   expect((await onto.json()).error).toBe(
-    "a harness switch does not move an agent onto the profile meta",
+    "a harness switch moves no agent onto the meta profile meta-codex",
   );
-  const agent = plain.store.agent("local", "w1:p1");
-  if (!agent) throw new Error("no agent");
-  const picked = await pickedProfile(
-    { profile: "meta", model: "opus", effort: "high" },
-    local,
-    agent,
-    plain.store,
-    plain.ask,
-  );
-  expect(picked).toBeInstanceOf(Response);
-  expect((await (picked as Response).json()).error).toBe(
-    "a harness switch does not move an agent onto the profile meta",
+  expect(await pickError(plain, "meta")).toBe(
+    "a harness switch moves no agent onto the meta profile meta",
   );
 
   const meta = withProfiles("meta");
-  expect(await listedNames(meta)).toEqual([]);
-  // Its own profile still lists its own program's models.
-  expect((await meta.get("w1:p1", "?profile=meta")).status).toBe(200);
-  const metaAgent = meta.store.agent("local", "w1:p1");
-  if (!metaAgent) throw new Error("no agent");
-  for (const profile of ["claude", "codex", "meta"]) {
-    const away = await pickedProfile(
-      { profile, model: "opus", effort: "high" },
-      local,
-      metaAgent,
-      meta.store,
-      meta.ask,
-    );
-    expect((await (away as Response).json()).error).toBe(
-      "a meta agent keeps its profile meta: a harness switch does not move it",
+  expect(await listedNames(meta)).toEqual(["meta-codex"]);
+  expect((await meta.get("w1:p1", "?profile=meta-codex")).status).toBe(200);
+  for (const profile of ["claude", "codex"]) {
+    expect(await pickError(meta, profile)).toBe(
+      `a meta agent switches only onto a meta profile, such as meta-codex, not ${profile}`,
     );
   }
   // No program was asked for a switch that cannot happen.

@@ -16,7 +16,7 @@
 import type { ModelSetting } from "../conversation/model.ts";
 import {
   canSwitchHarness,
-  META_PROFILE,
+  isMetaProfile,
   type ProfileConfig,
 } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
@@ -45,10 +45,11 @@ export interface ProfileModels {
 export interface ModelsAnswer extends ProfileModels {
   current: ModelSetting;
   /**
-   * Each profile of config.yaml but the agent's own and meta, in the order
-   * of the config's profiles: the default ones first, also those that
-   * config.yaml replaces, then config.yaml's others in its order
-   * (parseProfiles in config.ts). None for a meta agent.
+   * Each profile of config.yaml but the agent's own on its side of D18:
+   * the meta profiles for a meta agent, the others for any other agent
+   * (isMetaProfile). In the order of the config's profiles: the default
+   * ones first, also those that config.yaml replaces, then config.yaml's
+   * others in its order (parseProfiles in config.ts).
    */
   profiles: { name: string; harness: Harness }[];
 }
@@ -68,7 +69,7 @@ export async function answerModels(
   const { target, agent, program } = found;
   const own = agent.record.runner.profile;
   const name = new URL(req.url).searchParams.get("profile") ?? own;
-  const other = name === own ? null : profileNamed(name, store);
+  const other = name === own ? null : profileNamed(name, own, store);
   if (other instanceof Response) return other;
   const windows = (harness: Harness, models: ModelChoice[]): ListedModel[] =>
     models.map((m) => ({ ...m, window: store.modelWindow(harness, m) }));
@@ -93,9 +94,8 @@ export async function answerModels(
     const profiles = Object.entries(store.getConfig().profiles)
       .filter(
         ([name, { harness }]) =>
-          own !== META_PROFILE &&
           name !== own &&
-          name !== META_PROFILE &&
+          isMetaProfile(name) === isMetaProfile(own) &&
           canSwitchHarness(program, harness),
       )
       .map(([name, { harness }]) => ({ name, harness }));
@@ -138,7 +138,8 @@ export async function pickedModel(
 /**
  * The profile of config.yaml, the model, and the effort that a harness
  * switch's body names, when its program offers the model with the effort,
- * or the error answer. A meta agent keeps its profile. The runner refuses
+ * or the error answer. A meta agent moves only onto a meta profile, and
+ * any other agent onto none (profileNamed). The runner refuses
  * the agent's own profile, after it answered a resend of a switch to it as
  * the first time. The model's window is the store's, or null.
  */
@@ -158,13 +159,7 @@ export async function pickedProfile(
     }
   | Response
 > {
-  if (agent.record.runner.profile === META_PROFILE) {
-    return errorResponse(
-      400,
-      `a meta agent keeps its profile ${META_PROFILE}: a harness switch does not move it`,
-    );
-  }
-  const other = profileNamed(body?.profile, store);
+  const other = profileNamed(body?.profile, agent.record.runner.profile, store);
   if (other instanceof Response) return other;
   if (typeof body?.model !== "string") {
     return errorResponse(400, "model must be the ID of a model");
@@ -183,24 +178,27 @@ export async function pickedProfile(
 }
 
 /**
- * The profile of config.yaml that `name` names, or the error answer. A
- * harness switch moves no agent onto the profile of the meta agents.
+ * The profile of config.yaml that `name` names, on the side of D18 of the
+ * agent's own profile `own`, or the error answer.
  */
 function profileNamed(
   name: unknown,
+  own: string,
   store: Store,
 ): { name: string; profile: ProfileConfig } | Response {
-  if (name === META_PROFILE) {
-    return errorResponse(
-      400,
-      `a harness switch does not move an agent onto the profile ${META_PROFILE}`,
-    );
-  }
   const { profiles } = store.getConfig();
   if (typeof name !== "string" || !Object.hasOwn(profiles, name)) {
     return errorResponse(
       400,
       `profile must be one of ${Object.keys(profiles).join(", ")}`,
+    );
+  }
+  if (isMetaProfile(name) !== isMetaProfile(own)) {
+    return errorResponse(
+      400,
+      isMetaProfile(own)
+        ? `a meta agent switches only onto a meta profile, such as meta-codex, not ${name}`
+        : `a harness switch moves no agent onto the meta profile ${name}`,
     );
   }
   return { name, profile: profiles[name] as ProfileConfig };

@@ -21,6 +21,7 @@ import {
   type TurnFold,
 } from "../conversation/stats.ts";
 import { listSubagents } from "../conversation/subagents.ts";
+import { isMetaProfile } from "../runner/profiles.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type PricesJson,
@@ -363,7 +364,7 @@ export class Stats {
           : projectOf(record.cwd ?? "", folders),
         kind: job.sub
           ? "worker"
-          : record.runner.profile === "meta"
+          : isMetaProfile(record.runner.profile)
             ? "meta"
             : job.labels.includes("scratch")
               ? "scratch"
