@@ -203,6 +203,8 @@ describe("the forecast", () => {
           usual: null,
           past: [],
           estimatedUntil: null,
+          weeks: [],
+          ends: [],
           ...history,
         },
       ],
@@ -254,6 +256,10 @@ describe("the forecast", () => {
       expect.closeTo(0.465, 6),
     ]);
     expect(forecast(quota, "claude", "7d", now)?.end).toBe(now + 30 * HOUR);
+    // Each account's use at its reset: the second takes the rest of the
+    // pace after the first reset, and fills up.
+    expect(recent?.atReset[0]).toBeCloseTo(0.93, 6);
+    expect(recent?.atReset[1]).toBe(1);
   });
 
   test("walks a usual week by the hour of the week", () => {

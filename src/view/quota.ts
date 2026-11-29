@@ -94,6 +94,10 @@ export interface WindowHistory {
   past: [number, number][];
   /** The time before which the samples are the seed's estimates from the transcripts, or null. */
   estimatedUntil: number | null;
+  /** For a weekly window: the pool's use in each of the last 4 seven-day spans, oldest first, as a share of its accounts' limits, or null for a span that the history does not cover. */
+  weeks: (number | null)[];
+  /** For a weekly window: each account's use when one of its windows reset, the last that the history saw, oldest first. */
+  ends: { account: string; at: number; used: number }[];
 }
 
 /**
@@ -385,10 +389,14 @@ export interface PaceForecast {
   dry: { from: number; until: number } | null;
   /** The pool's mean at each step from now to the end: [ms, share used]. */
   series: [number, number][];
+  /** Each account's use when its current window resets, in the order of Forecast.accounts; empty without a pace. */
+  atReset: number[];
 }
 
 export interface Forecast {
-  /** The pool's mean now, over the accounts that the forecast counts. */
+  /** The accounts that the forecast counts (forecastAccounts). */
+  accounts: { id: string; used: number; resetAt: number }[];
+  /** The pool's mean now, over these accounts. */
   used: number;
   /** When each account has reset once, where the forecast ends. */
   end: number;
@@ -433,6 +441,7 @@ export function forecast(
   const used = accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
   const end = Math.max(...accounts.map((a) => a.resetAt));
   return {
+    accounts,
     used,
     end,
     credits: quota.accounts.some(
@@ -451,6 +460,7 @@ export function forecast(
             peakAt: now,
             dry: null,
             series: [],
+            atReset: [],
           },
     ),
   };
@@ -462,9 +472,10 @@ function walk(
   rate: (t: number) => number,
   span: number,
   now: number,
-): Pick<PaceForecast, "peak" | "peakAt" | "dry" | "series"> {
+): Pick<PaceForecast, "peak" | "peakAt" | "dry" | "series" | "atReset"> {
   const step = span > DAY ? HOUR : 5 * 60_000;
   const accounts = start.map((a) => ({ ...a }));
+  const atReset: number[] = start.map(() => Number.NaN);
   const mean = () =>
     accounts.reduce((sum, a) => sum + a.used, 0) / accounts.length;
   const end = Math.max(...accounts.map((a) => a.resetAt));
@@ -501,12 +512,14 @@ function walk(
     // The mean before a reset and after it, so that a chart drops there.
     const resetting = accounts.filter((a) => a.resetAt <= next);
     for (const a of resetting) {
+      const i = accounts.indexOf(a);
+      if (Number.isNaN(atReset[i])) atReset[i] = a.used;
       a.used = 0;
       a.resetAt += span;
     }
     if (resetting.length) series.push([next, mean()]);
   }
   return dry
-    ? { peak: 1, peakAt: dry.from, dry, series }
-    : { peak, peakAt, dry, series };
+    ? { peak: 1, peakAt: dry.from, dry, series, atReset }
+    : { peak, peakAt, dry, series, atReset };
 }

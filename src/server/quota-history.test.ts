@@ -42,6 +42,7 @@ const empty = (): SavedHistory => ({
   samples: {},
   estimated: {},
   seed: 0,
+  ends: {},
 });
 
 describe("the quota's history", () => {
@@ -76,6 +77,10 @@ describe("the quota's history", () => {
       "claude-0.json 7d": [0.1, reset + 7 * DAY],
       "claude-1.json 7d": [0.25, start + 5 * DAY],
     });
+    // The first account's week ended at the use that the history saw last.
+    expect(history.saved().ends).toEqual({
+      "claude 7d": [[reset, "claude-0.json", 0.6]],
+    });
   });
 
   test("keeps 5 weeks, and one sample an hour before the last 2 days, with the use of the samples it merges", () => {
@@ -83,6 +88,7 @@ describe("the quota's history", () => {
       last: {},
       estimated: {},
       seed: 0,
+      ends: {},
       samples: {
         "claude 7d": [
           [start - 40 * DAY, 0.1, 0.01],
@@ -138,6 +144,18 @@ describe("the quota's history", () => {
     expect(usual[hourOfWeek(start + 11 * HOUR)]).toBe(0);
   });
 
+  test("gives a weekly window's use of each of the last 4 weeks that it covers", () => {
+    // 15 days of 0.01 an hour, for two accounts: each week 1.68 accounts'
+    // use, 84% of their limits.
+    const samples: [number, number, number | null][] = [[start, 0, null]];
+    for (let h = 1; h <= 15 * 24; h++)
+      samples.push([start + h * HOUR, 0, 0.01]);
+    const now = start + 15 * DAY;
+    const { weeks } = summary("claude", "7d", samples, now, { accounts: 2 });
+    expect(weeks).toEqual([null, null, 0.84, 0.84]);
+    expect(summary("claude", "5h", samples, now).weeks).toEqual([]);
+  });
+
   test("gives the mean so far, one an hour for a weekly window", () => {
     const samples: [number, number, number | null][] = [];
     for (let m = 0; m < 180; m += 20)
@@ -164,7 +182,7 @@ describe("the quota's history", () => {
       });
     let reads = 0;
     const history = new QuotaHistory(
-      { last: {}, estimated: {}, seed: 0, samples: {} },
+      { last: {}, estimated: {}, seed: 0, ends: {}, samples: {} },
       () => {},
       async () => {
         reads++;
@@ -207,6 +225,7 @@ describe("the quota's history", () => {
         // The first seed's estimates, before the measured samples.
         estimated: { "claude 7d": measured },
         seed: 1,
+        ends: {},
         samples: {
           "claude 7d": [
             [now - 3 * DAY, 0.9, null],
@@ -249,6 +268,7 @@ describe("the quota's history", () => {
         last: {},
         estimated: {},
         seed: 0,
+        ends: {},
         samples: { "claude 7d": [[start - 8 * DAY, 0.1, null]] },
       },
       () => {},
@@ -285,6 +305,7 @@ describe("the quota's history", () => {
         samples: { "claude 7d": [[start, 0.5, null]] },
         estimated: {},
         seed: 0,
+        ends: {},
       });
       expect(await loadQuotaHistory(join(dir, "none.json"))).toEqual(empty());
     } finally {
