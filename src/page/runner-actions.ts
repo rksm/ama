@@ -10,6 +10,7 @@
 import type { AgentView, TargetInfo, WorkspaceView } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentUrl, post, postJson } from "./agent-panel.ts";
+import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
 import { askFolder } from "./resume.ts";
@@ -32,11 +33,34 @@ export async function restartAgent(
   const key = `${machine}/${pane}`;
   if (restarting.has(key)) return echo("The restart runs already");
   restarting.add(key);
-  echo(`Restarting ${agent.record.name ?? pane}…`, true, signal);
-  const error = await post(agentUrl(machine, pane, "restart"), {});
-  restarting.delete(key);
-  echo(error ? "" : "Restarted", false, signal);
-  if (error) notice(`Restart failed: ${error}`);
+  const url = agentUrl(machine, pane, "restart");
+  const send = async (allowEnvrc = false): Promise<void> => {
+    echo(
+      allowEnvrc
+        ? `Allowing .envrc and restarting ${agent.record.name ?? pane}…`
+        : `Restarting ${agent.record.name ?? pane}…`,
+      true,
+      signal,
+    );
+    try {
+      await postJson(url, allowEnvrc ? { allowEnvrc: true } : {});
+      echo("Restarted", false, signal);
+    } catch (err) {
+      const envrc = !allowEnvrc && !signal.aborted ? envrcOf(err) : null;
+      if (envrc) {
+        echo("", false, signal);
+        if (await askAllowEnvrc(envrc, "restart", signal)) return send(true);
+        return;
+      }
+      echo("", false, signal);
+      notice(`Restart failed: ${errorMessage(err)}`);
+    }
+  };
+  try {
+    await send();
+  } finally {
+    restarting.delete(key);
+  }
 }
 
 /**
@@ -75,11 +99,37 @@ export function changeFolder(
     const key = `${machine}/${pane}`;
     if (restarting.has(key)) return echo("A restart of the agent runs already");
     restarting.add(key);
-    echo(`${name} moves to ${folder} once its turn ended`, false, signal);
-    const error = await post(agentUrl(machine, pane, "cd"), { folder });
-    restarting.delete(key);
-    echo(error ? "" : `Moved ${name} to ${folder}`, false, signal);
-    if (error) notice(`The move to ${folder} failed: ${error}`);
+    const url = agentUrl(machine, pane, "cd");
+    const send = async (allowEnvrc = false): Promise<void> => {
+      echo(
+        allowEnvrc
+          ? `Allowing .envrc and moving ${name} to ${folder}…`
+          : `${name} moves to ${folder} once its turn ended`,
+        false,
+        signal,
+      );
+      try {
+        await postJson(
+          url,
+          allowEnvrc ? { folder, allowEnvrc: true } : { folder },
+        );
+        echo(`Moved ${name} to ${folder}`, false, signal);
+      } catch (err) {
+        const envrc = !allowEnvrc && !signal.aborted ? envrcOf(err) : null;
+        if (envrc) {
+          echo("", false, signal);
+          if (await askAllowEnvrc(envrc, "move", signal)) return send(true);
+          return;
+        }
+        echo("", false, signal);
+        notice(`The move to ${folder} failed: ${errorMessage(err)}`);
+      }
+    };
+    try {
+      await send();
+    } finally {
+      restarting.delete(key);
+    }
   });
 }
 

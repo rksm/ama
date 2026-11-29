@@ -464,3 +464,57 @@ test("a start with an Antigravity session ID keeps the model and effort that the
     rmSync(configDir, { recursive: true, force: true });
   }
 });
+
+test.if(Bun.which("direnv") !== null)(
+  "a start in a folder with an unallowed .envrc returns 409 with its details before creating anything, and proceeds with allowEnvrc",
+  async () => {
+    const prevXdg = process.env.XDG_DATA_HOME;
+    const base = mkdtempSync(join(tmpdir(), "ama-start-envrc-"));
+    const xdg = join(base, "xdg");
+    const work = join(base, "work");
+    mkdirSync(xdg, { recursive: true });
+    mkdirSync(work, { recursive: true });
+    const rc = join(work, ".envrc");
+    writeFileSync(rc, "export START_ENVRC_TEST=1\n");
+    process.env.XDG_DATA_HOME = xdg;
+    try {
+      const { store, runs, route, saves } = setup();
+      const body = {
+        profile: "work",
+        id: "a9",
+        workspaceId: "w9",
+        folder: work,
+        after: "w1",
+        workspaceLabel: "nine",
+        name: "envrc",
+        labels: ["demo"],
+      };
+      const blocked = await route(body);
+      expect(blocked?.status).toBe(409);
+      const reply = (await blocked?.json()) as {
+        error: string;
+        envrc: { cwd: string; path: string; machine: string; content: string };
+      };
+      expect(reply.error).toContain("the folder's .envrc is not allowed");
+      expect(reply.envrc).toEqual({
+        cwd: work,
+        path: rc,
+        machine: "box",
+        content: "export START_ENVRC_TEST=1\n",
+      });
+      // Nothing was created or labeled yet.
+      expect(runs).toEqual([]);
+      expect(saves()).toBe(0);
+      expect(store.saved().labels).toEqual({});
+
+      // Retrying with allowEnvrc allows the file and starts the agent.
+      const ok = await route({ ...body, allowEnvrc: true });
+      expect(ok?.status).toBe(200);
+      expect(runs.map((r) => r.args[1])).toEqual(["create", "start"]);
+    } finally {
+      if (prevXdg === undefined) delete process.env.XDG_DATA_HOME;
+      else process.env.XDG_DATA_HOME = prevXdg;
+      rmSync(base, { recursive: true, force: true });
+    }
+  },
+);

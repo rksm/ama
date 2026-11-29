@@ -122,6 +122,7 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { copyLines } from "./copilot.ts";
+import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
@@ -3138,6 +3139,7 @@ export function openConversation(
         // When the folder is gone, the palette asks for another one.
         if (answer.folderGone)
           void askResumeFolder(entry, signal, (f) => void resumeClosedAgent(f));
+        else if (answer.canceled) return;
         else if (answer.conversation) go(root, answer.conversation);
         // A runner's agent that closed again at once has no page.
         else
@@ -5320,6 +5322,7 @@ export function openConversation(
         dialogKey: (name) => {
           if (!rewindDialog.open)
             return (
+              envrcDialogKey(name) ||
               forkDialogKey(name) ||
               closeDialogKey(name) ||
               switchDialogKey(name)

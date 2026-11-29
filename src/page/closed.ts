@@ -22,6 +22,7 @@ import {
 } from "../view/closed.ts";
 import { age, shortSession, when } from "../view/view.ts";
 import { agentStartEntries } from "./agent-starts.ts";
+import { envrcDialogKey } from "./envrc-dialog.ts";
 import {
   type BufferHandle,
   displayOtherWindow,
@@ -337,7 +338,7 @@ export function openClosed(
       const answer = await resumeClosed(entry, folder, signal);
       echo("");
       // A runner's agent that closed again at once has no page.
-      if (!answer.conversation && !answer.folderGone) {
+      if (!answer.conversation && !answer.folderGone && !answer.canceled) {
         notice = "The agent closed again at once. Its runner's log says why.";
         void load(false);
       }
@@ -755,6 +756,7 @@ export function openClosed(
         place: start.place,
         run: RUN,
         items: "#rows tr[data-key]",
+        dialogKey: envrcDialogKey,
         paletteEntries,
         helpNote:
           "A move down from the last loaded entry loads older entries, as Load older does.",
