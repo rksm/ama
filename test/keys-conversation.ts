@@ -1582,7 +1582,32 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   await untilClipboard(
     "Question: Why the cap?\n\nSide answer 1: Why the cap?\n\n---\n\nQuestion: And the reset?\n\nSide answer 2: And the reset?",
   );
-  await press("RET");
+  // The cursor in a block's text goes on from the conversation's last line
+  // into the side chat, selects text there as in any block, and from the
+  // side chat's last line goes on into the prompt box.
+  const pointIn = () =>
+    js<string | undefined>(
+      `getSelection().focusNode?.parentElement?.closest(".side-exchange")?.dataset.key`,
+    );
+  await press("p");
+  expect(await selectedSide()).toBeUndefined();
+  for (let i = 0; i < 6 && (await selectedSide()) !== "side-0"; i++)
+    await press("<down>");
+  expect(await selectedSide()).toBe("side-0");
+  expect(await pointIn()).toBe("side-0");
+  await press("C-a");
+  await press("C-SPC");
+  await press("C-e");
+  await press("M-w");
+  await untilClipboard("Why the cap?");
+  // From the side chat's first line, it goes back up into the conversation.
+  await press("<up>");
+  expect(await selectedSide()).toBeUndefined();
+  expect(await pointIn()).toBeUndefined();
+  await press("M->");
+  expect(await pointIn()).toBe("side-1");
+  await press("<down>");
+  expect(await isFocused(box)).toBe(true);
   // Set aside: one line, and the box sends prompts again.
   await press("C-c b");
   expect(await aside()).toBe(true);

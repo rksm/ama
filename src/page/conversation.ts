@@ -3209,24 +3209,23 @@ export function openConversation(
       // The side chat's blocks follow the conversation's in the selection.
       // Before the first page, the page's render reads them with its blocks.
       sideRendered: () => {
-        if (keysRegistered && container.querySelector(BLOCKS))
-          updateSelection();
+        if (!keysRegistered || !container.querySelector(BLOCKS)) return;
+        updateSelection();
+        point.restore();
       },
       resume: (machine, pane, program) =>
         openResume(lastingNotice, signal, machine, pane, program),
       signal,
     });
     byId("dock-line").after(agentPanel.node);
-    // A click selects a block of the side chat, as one selects the
-    // conversation's blocks, and a code block's button copies its code.
+    // A code block's button in a side answer copies its code, as in a reply.
     byId("dock").addEventListener(
       "click",
       (e) => {
-        const target = e.target as Element;
-        const code = target.closest<HTMLElement>("button[data-copy-code]");
-        if (code) return void copyCode(code);
-        const block = target.closest<HTMLElement>(SIDE_BLOCKS);
-        if (block) select(block.dataset.key);
+        const code = (e.target as Element).closest<HTMLElement>(
+          "button[data-copy-code]",
+        );
+        if (code) void copyCode(code);
       },
       { signal },
     );
@@ -3711,6 +3710,8 @@ export function openConversation(
     const BLOCKS = "#entries > [data-key]:not([hidden])";
     /** The side chat's blocks: its questions with their answers (side.ts). */
     const SIDE_BLOCKS = "#dock .side-exchange";
+    /** The blocks that the selection and the cursor in a block's text move over: the side chat's follow the conversation's. */
+    const ITEMS = `${BLOCKS}, ${SIDE_BLOCKS}`;
 
     /** The side chat's question and answer with the key `key`, if it is a block of the side chat. */
     function sideBlock(key = selectedItem()?.key): SideExchange | undefined {
@@ -3889,11 +3890,7 @@ export function openConversation(
         }
         what = block.dataset.what;
       } else {
-        block =
-          selectedBlock() ??
-          (sideBlock()
-            ? root.querySelector<HTMLElement>(`${SIDE_BLOCKS}.selected`)
-            : null);
+        block = selectedBlock();
         // The selection can move while a clipped text loads.
         from = block?.dataset.key;
         if (!block) {
@@ -4281,8 +4278,10 @@ export function openConversation(
     function selectedBlock(): HTMLElement | null {
       const key = selectedItem()?.key;
       if (key === undefined) return null;
-      return container.querySelector(
-        `:scope > [data-key="${CSS.escape(key)}"]`,
+      return (
+        [...root.querySelectorAll<HTMLElement>(ITEMS)].find(
+          (block) => block.dataset.key === key,
+        ) ?? null
       );
     }
 
@@ -4314,14 +4313,25 @@ export function openConversation(
     /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
-      container,
+      blocks: ITEMS,
       block: selectedBlock,
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
       selectEdge: (edge) => moveSelection(`${edge}-row`),
       below: () => followBottom(false),
-      area: readingArea,
+      // A side block shows in the side chat's box, which scrolls by itself
+      // below its sticky head.
+      area: (block) => {
+        const box = block?.closest<HTMLElement>(".side-box");
+        if (!box) return { ...readingArea(), scroller: view };
+        const head = box.querySelector(".side-head");
+        return {
+          top: (head ?? box).getBoundingClientRect()[head ? "bottom" : "top"],
+          bottom: box.getBoundingClientRect().bottom,
+          scroller: box,
+        };
+      },
       hold,
       copy: (text) => void copyLong(text, "text"),
       echo,
@@ -5253,7 +5263,7 @@ export function openConversation(
         place: start.place,
         followsBottom: () => pinned,
         run: RUN,
-        items: `${BLOCKS}, ${SIDE_BLOCKS}`,
+        items: ITEMS,
         // Clippy's box shows only Clippy's conversation.
         paletteEntries: () =>
           boxed ? [] : agentStartEntries(view, lastingNotice, signal),

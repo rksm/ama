@@ -281,8 +281,11 @@ export function createSideBox(options: {
     ];
     chat.exchanges.forEach((exchange, i) => {
       if (i > 0) parts.push(document.createElement("hr"));
-      const answer = el("div", "side-a markdown");
-      answer.innerHTML = markdown.reply(exchange.response);
+      // The Markdown sits inside the answer, so the cursor in a block's text
+      // takes the question and the answer as the block's text (point.ts).
+      const text = el("div", "markdown");
+      text.innerHTML = markdown.reply(exchange.response);
+      const answer = el("div", "side-a", "", [text]);
       const block = el("div", "side-exchange", "", [
         el("div", "side-q", exchange.question),
         answer,
