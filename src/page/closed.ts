@@ -11,7 +11,7 @@
 // run. Each window that shows the buffer builds a view of it, which holds
 // the DOM, the selection and the scroll, the keys, the search box, and the
 // menus, and renders from the buffer's state whenever it changes
-// (docs/windows/shared-buffers.org).
+// (see frame.ts and BRIEF.org, "Frame and buffers").
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";

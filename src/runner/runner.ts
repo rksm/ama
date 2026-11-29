@@ -346,7 +346,7 @@ export async function startRunner(
   let harnessProcess: HarnessProcess | null = null;
   /**
    * What a conversation that the harness names now gets besides its own
-   * fields (HARNESS-SWITCH.org, "The record"). During a start on a
+   * fields (BRIEF.org, "The harness switch"). During a start on a
    * conversation, a fork, and a rewind: the chain of the conversation that
    * it goes on from, so a copy keeps the chain. During a harness switch: the
    * new chain, the next harness's setup, and the switch's request, whose
@@ -1317,7 +1317,7 @@ export async function startRunner(
         return accept(r);
       },
     },
-    // HARNESS-SWITCH.org, "The runner's request". With preview, it changes
+    // BRIEF.org, "The harness switch". With preview, it changes
     // nothing, and answers what the next model would get.
     harness: {
       fields: [

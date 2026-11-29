@@ -130,7 +130,7 @@ export interface ClosedAgentJson {
 /**
  * What the conversation page says at its end about a turn that the agent's
  * close cut off: what may have happened, and what the harness tells its
- * model about the call at a resume (docs/runtime/E4.org). `shown` says
+ * model about the call at a resume (BRIEF.org, "A harness that dies in a turn"). `shown` says
  * whether the transcript holds the call: Claude writes it about 0.1 s late.
  */
 export function cutOffText(

@@ -9,7 +9,7 @@ import type { Item } from "./entries.ts";
 import { newestPage, parseLines } from "./read.ts";
 
 // The transcript of a scratch session of Antigravity CLI 1.5.16
-// (docs/antigravity/E1.org): a reply, a file write, a cancelled command, a
+// (BRIEF.org, "Antigravity's ACP mode"): a reply, a file write, a cancelled command, a
 // background command and a steer, a cancel, /compact, and a resumed turn.
 const text = readFileSync(
   join(import.meta.dir, "fixtures", "antigravity", "transcript_full.jsonl"),

@@ -1,6 +1,6 @@
 // The confirmation of a harness switch, on the conversation page: the model
 // switch's pick of another profile, a model, and an effort comes here
-// (HARNESS-SWITCH.org, "The server and the pages", D20). The server says
+// (BRIEF.org, "The harness switch"). The server says
 // what the next model gets (GET harness), and the dialog names it, as
 // Rewind's and Close's dialogs do. An agent that holds nothing yet
 // switches without it (D21). Over 90% of the next model's window it

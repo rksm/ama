@@ -4,9 +4,8 @@
 // macOS. Each runner runs as the unit ama-agent-<session>_<id>, which exists
 // once for the user. An agent's ID is unique only in its session, so the
 // name holds both, joined by "_", which neither can hold. This file is the
-// only one that knows systemd or launchd. BRIEF.org, "The runner", says who
-// lives, docs/runtime/E5.org holds the facts about systemd's units, and
-// docs/runtime/E11.org those about launchd's jobs.
+// only one that knows systemd or launchd. BRIEF.org, "The runner", "systemd
+// and the machines", and "launchd and the Macs" hold the spec and facts.
 
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";

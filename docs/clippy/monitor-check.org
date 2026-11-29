@@ -3,7 +3,7 @@
 
 * What I ran
 
-On storm, 2026-11-25, Robert allowed one live check with a real Claude Code for the group watch ([[file:../../CLIPPY.org][CLIPPY.org]], "The group watch"). The script, as it ran, is [[file:monitor-check/check.ts.txt]]. It ran from the worktree of the branch ~rksm/clippy-group-watch~ at 370b6a7, with the skill ~clippy~'s new section "Watch" not yet committed, through ~env -i~ with only ~HOME~, ~USER~, ~PATH~, ~XDG_RUNTIME_DIR~, and ~DBUS_SESSION_BUS_ADDRESS~, so that no ~AMA_~ variable of my own reached it.
+On storm, 2026-11-25, Robert allowed one live check with a real Claude Code for the group watch ([[file:../../CLIPPY.org][CLIPPY.org]], "The group watch"). It ran from the worktree of the branch ~rksm/clippy-group-watch~ at 370b6a7, with the skill ~clippy~'s new section "Watch" not yet committed, through ~env -i~ with only ~HOME~, ~USER~, ~PATH~, ~XDG_RUNTIME_DIR~, and ~DBUS_SESSION_BUS_ADDRESS~, so that no ~AMA_~ variable of my own reached it.
 
 - A test session ~ama-test-<pid>-1~ of fake agents (=test/fake-session.ts=), with one fake agent ~slow~, prompted with ~work 75000; ask choice~.
 - A test dashboard on port 4791, with a state folder, a runtime folder, and a =config.yaml= of its own, all under a scratch folder in ~$XDG_RUNTIME_DIR~.
@@ -11,7 +11,7 @@ On storm, 2026-11-25, Robert allowed one live check with a real Claude Code for 
 - The prompt to Clippy: "Watch the agent local:slow for me, as your instructions say, and tell me when it needs me or when it is done. Also tell me in one line: does your Monitor tool take a ~persistent~ parameter, and what is the largest timeout_ms that it allows?"
 - After the fake agent asked, the script answered it with ~ama agent answer slow 1~.
 
-At the end, the script closed Clippy, stopped the dashboard and the session's units, and removed the scratch folder. No unit of the session was left. [[file:monitor-check/run.log]] holds its output, and [[file:monitor-check/transcript.jsonl]] the prompts, replies, and tool calls of Clippy's transcript, without the thinking.
+At the end, the script closed Clippy, stopped the dashboard and the session's units, and removed the scratch folder. No unit of the session was left. (The raw check script, run log, and transcript capture are preserved in git history.)
 
 * Findings
 

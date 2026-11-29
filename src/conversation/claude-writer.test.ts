@@ -218,7 +218,7 @@ test("each assistant message names its stint's model and an ID of its own", () =
 test("the lines have the fields of the experiment's full form", () => {
   const file = join(
     import.meta.dir,
-    "../../docs/harness-switch/E-claude/written-tools-full.jsonl",
+    "fixtures/claude/written-tools-full.jsonl",
   );
   const full = readFileSync(file, "utf8")
     .trim()

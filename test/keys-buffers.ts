@@ -1,5 +1,5 @@
 // Browser check of the buffers of the frame's windows (src/page/frame.ts,
-// buffers.ts, buffer-menu.ts, WINDOWS.org, W2.5) in headless Chrome: the
+// buffers.ts, buffer-menu.ts, BRIEF.org, "Frame and buffers") in headless Chrome: the
 // buffer menu and its order, the other window, each window's previous and
 // next buffers with Back and Forward, the places, a reload, and kill.
 // `just keys` runs it with the other key checks. It runs a session of fake

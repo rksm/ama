@@ -38,7 +38,7 @@ export async function gate(
   const steps: [string, string[]][] = [
     ["just check", ["just", "check"]],
     // In production mode, a page that does not build serves an empty body
-    // and logs nothing (docs/live/deployment.org, F4).
+    // and logs nothing (BRIEF.org, "The source and the snapshots").
     ["the build of the pages", [bun, "build", ...pages, "--outdir", out]],
     // It also fails on a throw at load time, which a build misses (F10).
     ["the load check", [bun, "src/main.ts", "--help"]],

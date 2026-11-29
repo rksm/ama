@@ -1,0 +1,51 @@
+#+TITLE: all-my-agents: open backlog
+#+DATE: [2026-11-29 Sun]
+#+STARTUP: overview
+
+Open items carried over from completed change plans (the runners, the live changes, and the harness switch). Active changes in progress still keep a plan of their own at the root, as =CLIPPY.org= does. Completed records live in git history.
+
+* Harness switch
+
+Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope"):
+
+- [ ] *Transcript retention (D9 / H4.3):* decide what to do about transcripts that Claude Code deletes after 30 days.
+- [ ] *Keep reasoning at a switch back (H5.1):* have a harness that returns to a conversation of its own go on in a copy of its old transcript, with the stints since then at its end. First check whether the old reasoning stays valid.
+- [ ] *Rewind behind a switch (H5.2):* rewind to a prompt of an earlier stint as a switch from the chain cut at that prompt.
+- [ ] *Resume a closed agent in another harness (H5.3):* offer it on the Recently closed page, also for a conversation that its own harness cannot resume.
+- [ ] *Fork into another harness (H5.4):* let the Fork dialog pick a profile.
+- [ ] *Earlier stints in summaries (H5.5):* read earlier stints for a Codex stint's summary and last activity.
+- [ ] *View the imported part (H5.6):* open what the next model got behind a switch divider, read-only. For Codex, this needs a reader of a rollout's ~response_item~ messages.
+
+* Runners and machines
+
+- [ ] *systemd re-exec check:* test a NixOS switch that re-executes systemd while a runner runs (the logout check passed on tuxedo on 2026-11-24).
+- [ ] *Remaining machine cutovers:* switch tuxedo and the Intel Mac once online, and remove Herdr hooks on tuxedo. The Intel Mac gets no ~ama~ (the package builds for Apple silicon only).
+- [ ] *macOS logout and reboot:* test a logout and a reboot on a Mac with a running agent.
+- [ ] *Pi questionnaire patch:* install =docs/pi-questionnaire/= into =/etc/nixos/shared/home/pi.nix= if still wanted.
+- [ ] *Rate limits and suggested prompts:* record the harness's rate-limit state and show a limited agent in its row; offer Claude's suggested next prompt in the prompt box.
+- [ ] *Prune old closed agents:* add ~ama agent prune~ to remove folders and prompt files of agents closed long ago, and run it daily per machine (decide retention period; the closed list keeps 365 days).
+
+** Open design questions
+
+- Whether closing a parent agent should also close its sub-agents.
+- Passing the caller as parent to a worker started on another machine.
+- One-off flags at agent start (such as Codex's ~--search~) without a separate profile in =config.yaml=.
+- Default session name in shells outside any agent (~AMA_SESSION~ vs ~default~).
+- Having a shared =config.linux.yaml= skip the ~machines~ entry that names its own machine.
+- Whether a queued prompt should wait while a Codex async question is open.
+- Whether to insert a notice before the next prompt after resuming from a death inside a tool call.
+
+* Live changes
+
+- [ ] *Week-of-use check:* count runner reloads and fallbacks from the runners' logs after a week of real use.
+- [ ] *Meta-agent drill:* run a meta agent end-to-end across page, server, and runner applies while other agents work, a purposeful broken commit that rolls back, and two meta agents applying at once.
+- [ ] *Live changes on other machines:* plan and build pushing live commits to remote machines.
+
+** Open design questions
+
+- Whether a commit that passes its health check and keeps crashing afterwards should roll back automatically.
+- Distinguishing in ~ama live status~ between a runner left alone (logic unchanged) and one that missed an apply.
+- Printing ~ama live log~ timestamps in local time instead of UTC.
+- Retention count and age for snapshots under =code/=.
+- Detecting direnv environment changes across a runner attach to flag "needs Restart".
+- Preventing duplicate execution across a server restart for rewind, block edit, restart, and editor openers.

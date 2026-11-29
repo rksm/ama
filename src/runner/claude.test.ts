@@ -224,8 +224,7 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
 });
 
 test("a new agent names its model, its effort, and its context before the first prompt", async () => {
-  // Claude's answers in E1's run without a prompt
-  // (docs/runtime/E1/sdk-calls-without-prompt.jsonl), cut to the fields that
+  // Recorded Claude SDK answers without a prompt, cut to the fields that
   // the adapter reads.
   const answer = (response: object) => ({
     type: "control_response",
@@ -1583,8 +1582,7 @@ async function historyLines(id: string): Promise<Record<string, unknown>[]> {
 }
 
 // The lines of fixtures/claude/history.jsonl are the SDK's messages of the
-// resume of a written transcript (docs/harness-switch/E-claude/
-// sdk-resume-written.jsonl), after Claude's answer to the initialize.
+// resume of a written transcript, after Claude's answer to the initialize.
 test("a start from a history writes the transcript, and resumes it at the marker", async () => {
   const { adapter, events } = await start(join(FIXTURES, "history.jsonl"), {
     history: switched,

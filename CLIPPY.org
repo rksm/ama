@@ -18,7 +18,7 @@ To track progress:
 
 * Where it stands
 
-Planned on 2026-11-25 by the meta agent ~ama-noble-lynx-as39n~. The mockups are in =/tmp/clippy-mockups/index.html=. Robert approved the mockups and the plan the same day, picked the pill and ~C-c c~, and asked for steps 1 to 3 first. Steps 1 to 3 are live since 2026-11-25, as f4872bc on ~live~, not merged into ~main~. Step 4 is next. The group watch of step 7 came ahead of it on 2026-11-25, on Robert's word, in a pull request of its own.
+Planned on 2026-11-25 by the meta agent ~ama-noble-lynx-as39n~. Robert approved the mockups and the plan the same day, picked the pill and ~C-c c~, and asked for steps 1 to 3 first. Steps 1 to 3 and the group watch of step 7 are live and merged into ~main~. Step 4 is next.
 
 * Goal
 
@@ -43,7 +43,7 @@ Meta agents change the app's code. Clippy changes nothing in the code: it reads 
 
 - Clippy :: the one agent per dashboard that answers Robert about the app and acts in it for him. An ama agent like any other: a runner, a harness, a transcript.
 - Box :: the floating window that shows Clippy's conversation on top of the frame's windows.
-- Tab :: one browser tab of the dashboard, the frame (=WINDOWS.org=). It has an ID that lasts across its reloads.
+- Tab :: one browser tab of the dashboard, the frame (=BRIEF.org=, "Frame and buffers"). It has an ID that lasts across its reloads.
 - View block :: the text that the box puts before each of Robert's prompts. It names the tab and says what the tab's windows show.
 - UI command :: an order from ~ama ui~ to one tab, such as "show these windows". The tab runs it and answers with its view.
 
@@ -91,7 +91,7 @@ Clippy is an ordinary agent in a floating window, and each prompt carries the ta
 
 ** The box
 
-The box is a floating window of the frame (=src/page/frame.ts=), with the window ID ~clippy~. It is not a leaf of the layout, so the window commands, the layout's =sessionStorage=, and the browser's history do not see it. It shows the buffer of Clippy's conversation, =/agents/<machine>/<Clippy's ID>=, with a view of its own, as a second window on one buffer does (=docs/windows/shared-buffers.org=).
+The box is a floating window of the frame (=src/page/frame.ts=), with the window ID ~clippy~. It is not a leaf of the layout, so the window commands, the layout's =sessionStorage=, and the browser's history do not see it. It shows the buffer of Clippy's conversation, =/agents/<machine>/<Clippy's ID>=, with a view of its own, as a second window on one buffer does (=BRIEF.org=, "Frame and buffers").
 
 - Its view starts compact (~ViewStart.compact~). The conversation's mode line becomes the box's one bar: the paperclip and "Clippy", the state, the model switch, how full the context is, minimize (=–=), and close (=✕=). The header line with the summary, the key hints under the prompt box, the back arrow, and the folder segment go. Tool calls start folded, as ~conversation.show-tools: false~ does, and =t t= still shows them.
 - The model segment stays in the view's own markup, as on the conversation page. The view finds its segments by ID in its root. In the mockups, a segment that moved out of the root broke the view's render.

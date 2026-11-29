@@ -1,6 +1,5 @@
 // The received conversation: what the next model gets at a harness switch
-// (HARNESS-SWITCH.org, "The entries as the common form" and "The size of the
-// received conversation"). It turns the active entries of a chain
+// (BRIEF.org, "The harness switch"). It turns the active entries of a chain
 // (activeEntries in chain.ts) into one flat list in the conversation's
 // order, which each harness's writer maps to its format, and counts it for
 // the dialog. The rules that every writer shares live here.

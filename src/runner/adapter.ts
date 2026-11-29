@@ -66,8 +66,8 @@ export interface AdapterOptions {
 }
 
 /**
- * What a harness switch hands to the next harness (HARNESS-SWITCH.org, "The
- * door of each harness"): the received conversation, and the marker that
+ * What a harness switch hands to the next harness (BRIEF.org, "The harness
+ * switch"): the received conversation, and the marker that
  * ends the imported part.
  */
 export interface History {

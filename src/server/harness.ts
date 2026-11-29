@@ -1,4 +1,4 @@
-// "Compact first" of a harness switch (HARNESS-SWITCH.org, D4): the agent's
+// "Compact first" of a harness switch (BRIEF.org, "The harness switch"): the agent's
 // own harness compacts in a turn of its own, from the prompt "/compact", and
 // the server sends the runner's request harness once that turn has ended.
 // The route in requests.ts sends the prompt, and the Switcher waits.

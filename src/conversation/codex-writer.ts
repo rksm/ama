@@ -1,9 +1,7 @@
-// The Codex writer of a harness switch (HARNESS-SWITCH.org, "The door of
-// each harness"): the received conversation as the raw Responses API items
+// The Codex writer of a harness switch (BRIEF.org, "The harness switch"): the received conversation as the raw Responses API items
 // that Codex's thread/inject_items takes. The shapes are those that Codex
-// 0.171.0 took in H0.3 (docs/harness-switch/E-codex.org, with the protocol
-// lines in docs/harness-switch/E-codex/inject-and-turn.jsonl and
-// tools-as-calls.jsonl). The adapter speaks the protocol.
+// 0.171.0 took (fixtures/codex/inject-and-turn.jsonl and
+// fixtures/codex/tools-as-calls.jsonl). The adapter speaks the protocol.
 //
 // Codex drops an item of an unknown type without a word, and refuses a
 // remote image address, so each item here is one of the kinds that H0.3

@@ -213,7 +213,7 @@ export const EVERYWHERE = {
 } as const satisfies Section;
 
 /**
- * The frame's window commands, as in Emacs (WINDOWS.org, "Keys"), and those
+ * The frame's window commands, as in Emacs (BRIEF.org, "Frame and buffers"), and those
  * of Clippy's box (CLIPPY.org). The frame runs them (frame.ts), on every page
  * and also in text fields.
  */

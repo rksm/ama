@@ -12,7 +12,7 @@ export interface SideExchange {
 
 /**
  * What a side question tells a model that answers it in a fork that keeps
- * its tools, after Codex's own side chats (docs/side-questions): Codex's
+ * its tools, after Codex's own side chats (BRIEF.org, "Side question"): Codex's
  * thread takes it as developer instructions, and Antigravity's copy at the
  * start of the prompt.
  */

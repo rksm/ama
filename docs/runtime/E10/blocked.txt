@@ -1,3 +1,0 @@
-# direnv exec a1 true, after an edit (blocked); exit code and raw stderr
-^[[31mdirenv: error /tmp/ama-exp/E10/a1/.envrc is blocked. Run `direnv allow` to approve its content^[[0m
-rc=1

@@ -1,3 +1,0 @@
-I1126 15:15:10.156376     696 conversation_manager.go:2239] Forking conversation 56e6be42-c118-403b-af64-5631f3354960 (targetProjectID="")
-I1126 15:15:10.156400     696 server.go:2745] Forking conversation from 56e6be42-c118-403b-af64-5631f3354960 (agentOverride=false)
-I1126 15:15:10.169592     696 server.go:2807] Forked conversation 56e6be42-c118-403b-af64-5631f3354960 -> bb59608e-9c1b-4d15-8b68-7e89e12421d4

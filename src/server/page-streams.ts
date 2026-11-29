@@ -10,7 +10,7 @@
 // script and of its stylesheet, and a page whose own hashes differ takes the
 // new code (src/page/reload.ts). The hashes go over the files' bytes, since
 // Bun's address of a script changes with the server's working directory
-// (docs/live/E-page.org, F4). The server reads its own pages at its start,
+// (BRIEF.org, "The pages' reload"). The server reads its own pages at its start,
 // as a browser does, since Bun names a page's files only in its HTML.
 //
 // A page names the hash of the script that it runs in its stream's query,

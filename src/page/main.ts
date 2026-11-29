@@ -314,7 +314,7 @@ export function openOverview(
 
   /**
    * The notice, which every view shows, such as a failed action of any
-   * window (WINDOWS.org, "Phase 3's open questions").
+   * window (BRIEF.org, "Frame and buffers").
    */
   let noticeText = "";
   function notice(text: string): void {

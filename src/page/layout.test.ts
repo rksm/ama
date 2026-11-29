@@ -43,7 +43,7 @@ function shape(layout: Layout): unknown {
   };
 }
 
-// A | (B over (C | D)), the example of WINDOWS.org's balance.
+// A | (B over (C | D)), a nested split balance check.
 const nested = split(
   "row",
   [0.5, win("1")],

@@ -23,7 +23,7 @@ export interface CodexOptions {
   fast: boolean;
 }
 
-// The effort after docs/effort.org.
+// The effort after BRIEF.org, "Facts about Codex".
 export const DEFAULT_CODEX: CodexOptions = {
   model: "gpt-6-luna",
   effort: "low",

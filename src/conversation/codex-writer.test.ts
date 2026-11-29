@@ -234,11 +234,7 @@ test("every item has a shape that Codex took in H0.3", () => {
   // that its turns showed to work.
   const sent = new Set<string>();
   for (const name of ["inject-and-turn.jsonl", "tools-as-calls.jsonl"]) {
-    const path = join(
-      import.meta.dir,
-      "../../docs/harness-switch/E-codex",
-      name,
-    );
+    const path = join(import.meta.dir, "fixtures/codex", name);
     for (const line of readFileSync(path, "utf8").split("\n")) {
       if (!line) continue;
       const { msg } = JSON.parse(line);

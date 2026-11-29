@@ -1,4 +1,4 @@
-// The window layout of a browser tab (WINDOWS.org, "Windows"): a tree whose
+// The window layout of a browser tab (BRIEF.org, "Frame and buffers"): a tree whose
 // inner nodes split their box in one direction and whose leaves are windows.
 // All functions here are pure: they take a layout and return a new one.
 //

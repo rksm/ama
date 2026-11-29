@@ -273,7 +273,7 @@ test("n on the last loaded entry loads older entries, and the next n goes on", a
 });
 
 // ---------------------------------------------------------------------------
-// Two windows on the buffer (WINDOWS.org, "Shared buffers"). It runs before
+// Two windows on the buffer (BRIEF.org, "Frame and buffers"). It runs before
 // the tests that resume or forget entries, so that a second page remains.
 
 test("two windows on the page share its filters, entries, forgets, and summaries, fetch once per change, and keep their own selection and scroll", async () => {
@@ -689,7 +689,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
   expect(await js<boolean>("window.sameDocument")).toBe(true);
   // The filter is an argument of the same buffer, so Back does not step
-  // back to the page without it (WINDOWS.org, "Address and history").
+  // back to the page without it (BRIEF.org, "Frame and buffers").
   expect(await js<number>("history.length")).toBe(length);
   expect(await js<string>(`document.getElementById("q").value`)).toBe(
     "fixture",

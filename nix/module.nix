@@ -88,7 +88,7 @@ in
     # systemd stops them all at the user's last logout. Home-manager cannot
     # turn lingering on, so the module warns when NixOS leaves it off. On
     # macOS a runner is a launchd job of the user's Background domain, which
-    # needs nothing here (docs/runtime/E11.org).
+    # needs nothing here (BRIEF.org, "launchd and the Macs").
     warnings =
       let
         user = config.home.username;
@@ -115,8 +115,8 @@ in
         StartLimitIntervalSec = 0;
       };
       # The launcher runs the live commit from source, whose pages Bun serves
-      # to the tailnet only in production mode (docs/live/deployment.org,
-      # F3). After a failed run, the rollback script turns the live commit
+      # to the tailnet only in production mode (BRIEF.org, "The source and
+      # the snapshots"). After a failed run, the rollback script turns the live commit
       # back to the last good one before the restart (BRIEF.org, "The server
       # across an apply").
       Service = {

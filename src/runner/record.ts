@@ -247,7 +247,7 @@ export interface Closed {
   /**
    * The tool call that ran then, or null, also when the turn waited on
    * Robert. Only the record can name it: Claude's transcript can miss it,
-   * and Codex's page does not show it (docs/runtime/E4.org).
+   * and Codex's page does not show it (BRIEF.org, "A harness that dies in a turn").
    */
   call: ToolCall | null;
 }

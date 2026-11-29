@@ -1,8 +1,8 @@
-// The Claude Code writer of a harness switch (HARNESS-SWITCH.org, "The door
-// of each harness"): the received conversation as the lines of a Claude Code
+// The Claude Code writer of a harness switch (BRIEF.org, "The harness
+// switch"): the received conversation as the lines of a Claude Code
 // transcript, which Claude Code resumes and which claude.ts reads back. Each
-// line has the fields that Claude Code itself writes, as the experiment's
-// full form has them (docs/harness-switch/E-claude.org). The model needs
+// line has the fields that Claude Code itself writes (see
+// fixtures/claude/written-tools-full.jsonl). The model needs
 // `type`, `uuid`, `parentUuid`, and `message.content`, and the page's parser
 // `timestamp` and a call's `stop_reason`.
 //

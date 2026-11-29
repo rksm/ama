@@ -323,8 +323,7 @@ test("paginated: a script and its output are calls that the items repeat, so tha
     { kind: "result", id: "call_s1", repeated: true, images: [] },
   ]);
   // The call that a SIGKILL cut off: the rollout has its script and no
-  // output, and no item. The lines of docs/runtime/E4/codex-tool.jsonl at
-  // the kill, without the instructions.
+  // output, and no item. Recorded lines at the kill, without instructions.
   const rollout = lines("cut-off.jsonl");
   const shown = rollout.flatMap((line, i) => codexItems(line, rollout[i - 1]));
   expect(shown.map((item) => item.kind)).toEqual(["prompt", "call"]);

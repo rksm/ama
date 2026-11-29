@@ -12,7 +12,7 @@
 //   completed for the task list, failed stays open so the list stays visible).
 //   Its background tasks are `run_command` calls that outlive WaitMsBeforeAsync,
 //   checked or killed with `manage_task`, and ended by a system message
-//   (docs/antigravity/E5.org).
+//   (BRIEF.org, "Antigravity's ACP mode").
 //
 // The fold reads the parser's items, so a call's result applies the call:
 // a failed call changes nothing. A monitor ends at its timeout, at most an
@@ -108,8 +108,8 @@ export const TASK_LINES = [
 /**
  * Text that each Antigravity transcript line the fold needs holds:
  * `update_steps`, `run_command`, and `manage_task` calls, their results,
- * and the system messages that end background tasks (docs/antigravity/E3.org,
- * docs/antigravity/E5.org).
+ * and the system messages that end background tasks (BRIEF.org,
+ * "Antigravity's ACP mode").
  */
 export const ANTIGRAVITY_TASK_LINES = [
   '"type":"USER_INPUT"',

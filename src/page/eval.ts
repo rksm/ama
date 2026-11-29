@@ -1,7 +1,7 @@
 // ama live eval page/<id> in a page (BRIEF.org, "Evaluation"). The server
 // names an evaluation on the page's stream with the event "eval" and a
 // token. The page imports the module from the server's own origin, which
-// the pages' CSP allows (docs/live/E-page.org, F1), calls its default
+// the pages' CSP allows (BRIEF.org, "The pages' reload"), calls its default
 // export with the page's live object, and posts the answer back.
 
 import { answerOf } from "../live/answer.ts";

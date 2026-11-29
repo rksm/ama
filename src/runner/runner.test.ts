@@ -1546,7 +1546,7 @@ test("eval runs a module against the logic's live object, and logs it", async ()
   expect(log[1].source).toContain("no luck");
 });
 
-// The harness switch (HARNESS-SWITCH.org, "The runner's request"), between
+// The harness switch (BRIEF.org, "The harness switch"), between
 // fake profiles whose transcripts are Claude Code's, so that the runner
 // reads the old conversation and the fake writes the history.
 
