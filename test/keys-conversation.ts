@@ -1617,18 +1617,27 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
   );
   await reload();
   expect(await aside()).toBe(true);
-  await press("RET");
+  // C-c b works from the list too, and the chat that it opens takes the focus into the prompt box.
+  await js(`document.activeElement?.blur()`);
   await press("C-c b");
   expect(await aside()).toBe(false);
+  expect(await isFocused(box)).toBe(true);
   expect(await answers()).toHaveLength(2);
   // A /btw adds to the open chat, and the close button ends it.
   await type("/btw Third?");
   await press("RET");
   await waitFor(async () => (await answers()).length === 3, "the third");
   await js(`document.querySelector("#dock .side-close").click()`);
-  expect(
-    await js<boolean>(`document.querySelector("#dock .side-box").hidden`),
-  ).toBe(true);
+  const hidden = () =>
+    js<boolean>(`document.querySelector("#dock .side-box").hidden`);
+  expect(await hidden()).toBe(true);
+  // From the list, C-c b starts a new chat, and C-c B ends it.
+  await js(`document.activeElement?.blur()`);
+  await press("C-c b");
+  expect(await hidden()).toBe(false);
+  await js(`document.activeElement?.blur()`);
+  await press("C-c B");
+  expect(await hidden()).toBe(true);
 });
 
 test("C-c b in the question form opens the side chat, whose prompt box asks it while the agent is blocked", async () => {
