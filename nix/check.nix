@@ -6,6 +6,7 @@
   runCommand,
   curl,
   all-my-agents,
+  omnisession,
 }:
 runCommand "all-my-agents-check"
   {
@@ -16,6 +17,10 @@ runCommand "all-my-agents-check"
   }
   ''
     export HOME=$TMPDIR
+    OMNI_NO_UPDATE_CHECK=1 ${omnisession}/bin/omni --version | grep -F "${omnisession.version}"
+    # Both the launcher and the runner executable carry omni on a clean PATH.
+    grep -F "${omnisession}/bin" ${all-my-agents}/bin/ama
+    grep -F "${omnisession}/bin" ${all-my-agents}/libexec/all-my-agents/ama
     ama serve --port 4791 &
     url=http://127.0.0.1:4791
     curl -sSf --retry 30 --retry-connrefused --retry-delay 1 $url/ > page.html
