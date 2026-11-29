@@ -51,6 +51,8 @@ export interface RecordView {
   unread: boolean;
   conversation?: ConversationRef;
   cwd?: string;
+  /** When the agent was created, in ms since the epoch. Absent in closed.json entries from before 2026-11-29. */
+  createdAt?: number;
   seq: number;
   /** The record's own fields. */
   runner: RunnerFields;
@@ -314,6 +316,7 @@ export function agentOf(record: AgentRecord): RecordView {
     unread: status === "idle" && record.turns > record.readTurns,
     ...(record.conversation && { conversation: record.conversation }),
     cwd: record.cwd,
+    createdAt: record.createdAt,
     seq: record.seq,
     runner: {
       activity: record.activity,

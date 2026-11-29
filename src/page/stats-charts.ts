@@ -10,10 +10,12 @@ export interface ChartGroup {
   label: string;
   color: string;
   values: (number | null)[];
+  /** Fill the area under the line (for line charts). */
+  area?: boolean;
 }
 
 /** A row of a tooltip: a value, the name of what it counts, and the color of its mark. */
-interface TipRow {
+export interface TipRow {
   name: string;
   value: string;
   color?: string;
@@ -91,6 +93,8 @@ interface TimeChartOptions {
   /** The chart's name for a screen reader. */
   name: string;
   tip?: Tooltip;
+  /** Custom tooltip rows for bucket `i`, replacing the default per-series list. */
+  tipRows?: (i: number) => TipRow[];
   /** A drag over the chart picked the span from the first bucket to the last. */
   onBrush?: (from: number, to: number) => void;
 }
@@ -142,23 +146,44 @@ export function timeChart(
     )
     .join("");
   if (lines) {
+    const baseY = y(0).toFixed(1);
     for (const g of groups) {
       let path = "";
+      let areas = "";
+      let seg = "";
+      let segStart = "";
+      let segEnd = "";
+      let segCount = 0;
       let dots = "";
       let pen = false;
+      const flushArea = () => {
+        if (g.area && segCount > 1) {
+          areas += `<path class="area" d="M${segStart} ${baseY}L${seg}L${segEnd} ${baseY}Z" fill="${g.color}" pointer-events="none"/>`;
+        }
+        seg = "";
+        segStart = "";
+        segEnd = "";
+        segCount = 0;
+      };
       g.values.forEach((v, i) => {
         if (v === null) {
           pen = false;
+          flushArea();
           return;
         }
         const x = (left + (i + 0.5) * band).toFixed(1);
         const at = y(Math.min(v, max)).toFixed(1);
         path += `${pen ? "L" : "M"}${x} ${at}`;
+        if (!segCount) segStart = x;
+        seg += `${segCount ? "L" : ""}${x} ${at}`;
+        segEnd = x;
+        segCount++;
         pen = true;
         if (n <= 45)
           dots += `<circle class="dot" cx="${x}" cy="${at}" r="${n <= 20 ? 4 : 3}" fill="${g.color}"/>`;
       });
-      svg += `<path class="line" d="${path}" stroke="${g.color}"/>${dots}`;
+      flushArea();
+      svg += `${areas}<path class="line" d="${path}" stroke="${g.color}"/>${dots}`;
     }
   } else {
     const w = Math.max(1, Math.min(24, band - (band > 6 ? 2 : 0.5)));
@@ -231,20 +256,27 @@ export function timeChart(
         brush?.setAttribute("width", String((Math.abs(from - i) + 1) * band));
       }
       setHover(i);
-      const rows = groups
-        .filter((g) => {
-          const v = g.values[i];
-          return (
-            v !== null && v !== undefined && (groups.length === 1 || v !== 0)
-          );
-        })
-        .map((g) => ({
-          name: g.label,
-          value: format(g.values[i] ?? null),
-          ...(groups.length > 1 && { color: g.color }),
-        }));
-      if (!lines && groups.length > 1)
-        rows.push({ name: "total", value: format(totals[i] ?? 0) });
+      const rows = options.tipRows
+        ? options.tipRows(i)
+        : (() => {
+            const list = groups
+              .filter((g) => {
+                const v = g.values[i];
+                return (
+                  v !== null &&
+                  v !== undefined &&
+                  (groups.length === 1 || v !== 0)
+                );
+              })
+              .map((g) => ({
+                name: g.label,
+                value: format(g.values[i] ?? null),
+                ...(groups.length > 1 && { color: g.color }),
+              }));
+            if (!lines && groups.length > 1)
+              list.push({ name: "total", value: format(totals[i] ?? 0) });
+            return list;
+          })();
       options.tip?.show(
         event,
         buckets[i]?.label ?? "",
@@ -317,19 +349,35 @@ export function spark(
   values: readonly (number | null)[],
   line: boolean,
   color = "var(--mark)",
+  overlay?: { values: readonly (number | null)[]; color: string },
 ): string {
   const w = 300;
   const h = 20;
-  const max = Math.max(...values.map((v) => v ?? 0), 1e-9);
+  const max = Math.max(
+    ...values.map((v) => v ?? 0),
+    ...(overlay ? overlay.values.map((v) => v ?? 0) : []),
+    1e-9,
+  );
   const band = w / Math.max(1, values.length);
+  const linePath = (xs: readonly (number | null)[]) => {
+    let path = "";
+    let pen = false;
+    xs.forEach((v, i) => {
+      if (v === null) {
+        pen = false;
+        return;
+      }
+      path += `${pen ? "L" : "M"}${((i + 0.5) * band).toFixed(1)} ${(h - 2 - (v / max) * (h - 4)).toFixed(1)}`;
+      pen = true;
+    });
+    return path;
+  };
   let body = "";
   if (line) {
-    let path = "";
-    values.forEach((v, i) => {
-      if (v === null) return;
-      path += `${path ? "L" : "M"}${((i + 0.5) * band).toFixed(1)} ${(h - 2 - (v / max) * (h - 4)).toFixed(1)}`;
-    });
-    body = `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+    body = `<path d="${linePath(values)}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+    if (overlay) {
+      body += `<path d="${linePath(overlay.values)}" fill="none" stroke="${overlay.color}" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+    }
   } else {
     body = values
       .map((v, i) => {

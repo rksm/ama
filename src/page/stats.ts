@@ -19,13 +19,18 @@ import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   agentsOf,
+  aliveByDimension,
+  aliveIntervals,
+  aliveNow,
   buckets,
+  concurrencyOver,
   DEFAULT_FILTER,
   DIMENSION_IDS,
   DIMENSIONS,
   type Dimension,
   fmt,
   groupBy,
+  intervalStats,
   MEASURES,
   type Measure,
   type MeasureId,
@@ -35,10 +40,12 @@ import {
   RANGES,
   readTurns,
   type Span,
+  type StatsAgentJson,
   type StatsFilter,
   type StatsJson,
   type StatTurn,
   select,
+  selectAgents,
   series,
   solo,
   spanLabel,
@@ -48,6 +55,9 @@ import {
   unitFor,
   week,
   weekdayName,
+  workingByDimension,
+  workingIntervals,
+  workingSeries,
 } from "../view/stats.ts";
 import { agentStartEntries } from "./agent-starts.ts";
 import {
@@ -63,7 +73,13 @@ import { STATS } from "./keys.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
-import { barsHtml, spark, timeChart, tooltip } from "./stats-charts.ts";
+import {
+  barsHtml,
+  spark,
+  type TipRow,
+  timeChart,
+  tooltip,
+} from "./stats-charts.ts";
 
 const MARKUP = `
 <header class="top">
@@ -217,8 +233,14 @@ const FACTS = {
   },
 } satisfies Record<string, Fact>;
 
-/** The ledger: each section's rows, a measure or a fact. */
-const LEDGER: [string, (MeasureId | keyof typeof FACTS)[]][] = [
+type ConcurrencyId = "alive" | "working";
+type StatId = MeasureId | ConcurrencyId;
+type AgentFactId = "aliveNow" | "peakConcurrent";
+type RowId = StatId | keyof typeof FACTS | AgentFactId;
+
+/** The ledger: each section's rows, a stat or a fact. */
+const LEDGER: [string, RowId[]][] = [
+  ["Agents", ["aliveNow", "alive", "working", "peakConcurrent"]],
   [
     "Your prompts",
     [
@@ -240,7 +262,10 @@ const LEDGER: [string, (MeasureId | keyof typeof FACTS)[]][] = [
   ["Tools", ["calls", "callsPerPrompt", "tools"]],
 ];
 const isMeasure = (id: string): id is MeasureId => Object.hasOwn(MEASURES, id);
-const STATS_IDS = LEDGER.flatMap(([, rows]) => rows).filter(isMeasure);
+const isConcurrency = (id: string): id is ConcurrencyId =>
+  id === "alive" || id === "working";
+const isStat = (id: string): id is StatId => isMeasure(id) || isConcurrency(id);
+const STATS_IDS = LEDGER.flatMap(([, rows]) => rows).filter(isStat);
 
 /** Each harness's name and the color of its marks, in a fixed order. */
 const HARNESSES: Record<string, [name: string, color: string]> = {
@@ -256,7 +281,7 @@ const valueName = (dimension: Dimension, value: string) =>
   dimension === "harness" ? harnessName(value) : value;
 
 /** The stats whose chart shows when the page opens. */
-const OPEN_AT_FIRST: MeasureId[] = ["prompts"];
+const OPEN_AT_FIRST: StatId[] = ["alive"];
 
 /** What a reload keeps of the buffer: the stats that are open. */
 interface SavedBuffer {
@@ -292,18 +317,23 @@ export function openStats(
   /** When the turns loaded: the end of a range such as "last 30 days". */
   let now = Date.now();
   /** The stats whose chart shows. */
-  const open = new Set<MeasureId>(
+  const open = new Set<StatId>(
     (
       address.searchParams.get("open")?.split(",") ??
       (saved as SavedBuffer | undefined)?.open ??
       OPEN_AT_FIRST
-    ).filter(isMeasure),
+    ).filter(isStat),
   );
   let notice = "";
   /** A fetch of the price list runs. */
   let fetching = false;
   /** Counts loads. An answer that arrives after a newer load is dropped. */
   let loads = 0;
+  /** Debounces lightweight live reloads when agents open, close, or change status. */
+  let liveTimer: ReturnType<typeof setTimeout> | null = null;
+  signal.addEventListener("abort", () => {
+    if (liveTimer) clearTimeout(liveTimer);
+  });
 
   const views = new Set<{
     render(part?: "agents"): void;
@@ -384,8 +414,18 @@ export function openStats(
     update("agents");
   }
 
-  /** The span that the filter names, and the turns in it that pass the filter. */
-  const span = (): Span => spanOf(filter, now, turns[0]?.at ?? now);
+  /** The span that the filter names, anchored on the oldest turn or agent for all time. */
+  const span = (): Span => {
+    const firstTurn = turns[0]?.at;
+    const firstAgent = (json?.agents ?? []).reduce<number | undefined>(
+      (min, a) =>
+        a.createdAt !== null && (min === undefined || a.createdAt < min)
+          ? a.createdAt
+          : min,
+      undefined,
+    );
+    return spanOf(filter, now, firstTurn ?? firstAgent ?? now);
+  };
 
   /**
    * The address's query: the filter, and the agents' share and the open stats
@@ -471,15 +511,36 @@ export function openStats(
           return chip(DIMENSIONS[id].label, text, id);
         }).join("") +
         `<span class="filter-chip add"><button type="button" data-chip="add" aria-haspopup="menu" aria-expanded="false">+ filter</button></span>`;
-      find("lede").textContent = !json
-        ? "Loading the stats…"
-        : `${fmt.num(MEASURES.prompts.of(shown))} prompts to ${fmt.num(MEASURES.agents.of(shown))} agents, ${spanLabel(filter)}.${filter.span || filter.days ? " Change compares with the same span before." : ""}`;
+      const live = json ? aliveNow(selectAgents(json.agents, filter)) : null;
+      find("lede").textContent =
+        !json || !live
+          ? "Loading the stats…"
+          : `${fmt.num(live.alive)} ${live.alive === 1 ? "agent" : "agents"} alive now${live.alive ? ` (${fmt.num(live.working)} working)` : ""} · ${fmt.num(MEASURES.prompts.of(shown))} prompts to ${fmt.num(MEASURES.agents.of(shown))} agents, ${spanLabel(filter)}.${filter.span || filter.days ? " Change compares with the same span before." : ""}`;
       find("notice").textContent = notice;
+    }
+
+    /** A thin proportional bar of harness shares, with a tooltip listing each harness's value. */
+    function byHarnessParts(
+      groups: readonly { key: string; value: number }[],
+      format: (n: number | null) => string,
+    ): string {
+      const title = esc(
+        groups
+          .map((g) => `${harnessName(g.key)} ${format(g.value)}`)
+          .join(", "),
+      );
+      return `<span class="parts" title="${title}">${groups.map((g) => `<i style="--c:${harnessColor(g.key)};flex:${Math.max(g.value, 0)}"></i>`).join("")}</span>`;
     }
 
     /** A stat's cell "By harness": the shares as one thin bar, or each harness's value. */
     function byHarness(measure: Measure, shown: readonly StatTurn[]): string {
       const by = groupBy(shown, (t) => t.harness);
+      if (measure.adds) {
+        return byHarnessParts(
+          by.map((g) => ({ key: g.key, value: measure.of(g.turns) ?? 0 })),
+          measure.format,
+        );
+      }
       const title = esc(
         by
           .map(
@@ -488,8 +549,6 @@ export function openStats(
           )
           .join(", "),
       );
-      if (measure.adds)
-        return `<span class="parts" title="${title}">${by.map((g) => `<i style="--c:${harnessColor(g.key)};flex:${Math.max(measure.of(g.turns) ?? 0, 0)}"></i>`).join("")}</span>`;
       const short = (n: number | null) =>
         measure.format === fmt.span ? fmt.short(n) : measure.format(n);
       return `<span class="each" title="${title}">${by
@@ -501,17 +560,128 @@ export function openStats(
         .join("")}</span>`;
     }
 
+    /** Formats a live count's breakdown: working/blocked/idle and harness counts. */
+    function aliveNowNote(filteredAgents: readonly StatsAgentJson[]): string {
+      const openAgents = filteredAgents.filter((a) => a.closedAt === null);
+      if (!openAgents.length) return "none";
+      const live = aliveNow(openAgents);
+      const status = [
+        `${fmt.num(live.working)} actively working`,
+        ...(live.blocked ? [`${fmt.num(live.blocked)} blocked`] : []),
+        `${fmt.num(live.idle)} idle`,
+      ].join(", ");
+      const by = new Map<string, number>();
+      for (const a of openAgents)
+        by.set(a.harness, (by.get(a.harness) ?? 0) + 1);
+      const harnesses = [...by]
+        .sort((a, b) => b[1] - a[1])
+        .map(([h, n]) => `${harnessName(h)} ${fmt.num(n)}`)
+        .join(", ");
+      return `${status} · ${harnesses}`;
+    }
+
+    function statRowHtml(
+      id: StatId,
+      label: string,
+      value: string,
+      change: number | null,
+      tone: string,
+      sparkHtml: string,
+      byHtml: string,
+    ): string {
+      let html = `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(label)}</span><span class="value">${esc(value)}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${sparkHtml}</span><span class="by">${byHtml}</span></div>`;
+      if (open.has(id))
+        html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+      return html;
+    }
+
     function renderLedger(range: Span, shown: readonly StatTurn[]): void {
+      if (!json) return;
       const unit = unitFor(range);
+      const hasBefore = Boolean(filter.span || filter.days);
+      const beforeRange: Span = [range[0] - (range[1] - range[0]), range[0]];
       // The same span right before, for the change. All time has none.
-      const before =
-        filter.span || filter.days
-          ? select(turns, filter, [range[0] - (range[1] - range[0]), range[0]])
-          : [];
+      const before = hasBefore ? select(turns, filter, beforeRange) : [];
+      const rangeEnd = Math.min(range[1], now);
+      const beforeEnd = Math.min(beforeRange[1], now);
+
+      const filteredAgents = selectAgents(json.agents, filter);
+      const live = aliveNow(filteredAgents);
+      const aliveIvs = aliveIntervals(filteredAgents, now);
+      const aliveSpan = intervalStats(aliveIvs, range[0], rangeEnd);
+      const aliveBefore = hasBefore
+        ? intervalStats(aliveIvs, beforeRange[0], beforeEnd).avg
+        : null;
+      const aliveOver = concurrencyOver(aliveIvs, range, unit, now);
+
+      const workingIvs = workingIntervals(turns, filter, range, now);
+      const workingSpan = intervalStats(workingIvs, range[0], rangeEnd);
+      const workingBefore = hasBefore
+        ? intervalStats(
+            workingIntervals(turns, filter, beforeRange, now),
+            beforeRange[0],
+            beforeEnd,
+          ).avg
+        : null;
+      const workingOver = concurrencyOver(workingIvs, range, unit, now);
+
       let html = "";
       for (const [title, ids] of LEDGER) {
         html += `<h2 class="section">${esc(title)}</h2>`;
         for (const id of ids) {
+          if (id === "aliveNow") {
+            const note = aliveNowNote(filteredAgents);
+            html += `<div class="fact" data-fact="aliveNow"><span class="name">Agents alive now</span><span class="value">${esc(fmt.num(live.alive))}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            continue;
+          }
+          if (id === "peakConcurrent") {
+            const note = `peak ${fmt.num(workingSpan.peak)} actively working · ${fmt.num(aliveSpan.count)} ${aliveSpan.count === 1 ? "agent" : "agents"} existed in this span`;
+            html += `<div class="fact" data-fact="peakConcurrent"><span class="name">Peak concurrent agents</span><span class="value">${esc(fmt.num(aliveSpan.peak))}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            continue;
+          }
+          if (id === "alive") {
+            const value = aliveSpan.avg;
+            const change =
+              value !== null && aliveBefore
+                ? (value - aliveBefore) / aliveBefore
+                : null;
+            html += statRowHtml(
+              "alive",
+              "Agents alive",
+              fmt.avg(value),
+              change,
+              "",
+              spark(aliveOver.avg, true, "var(--mark)", {
+                values: workingOver.avg,
+                color: "var(--working)",
+              }),
+              byHarnessParts(
+                aliveByDimension(json.agents, filter, range, now, "harness"),
+                fmt.avg,
+              ),
+            );
+            continue;
+          }
+          if (id === "working") {
+            const value = workingSpan.avg;
+            const change =
+              value !== null && workingBefore
+                ? (value - workingBefore) / workingBefore
+                : null;
+            html += statRowHtml(
+              "working",
+              "Agents actively working",
+              fmt.avg(value),
+              change,
+              "",
+              spark(workingOver.avg, false, "var(--working)"),
+              byHarnessParts(
+                workingByDimension(turns, filter, range, now, "harness"),
+                fmt.avg,
+              ),
+            );
+            continue;
+          }
           if (!isMeasure(id)) {
             const fact: Fact = FACTS[id];
             const [value, note] = fact.of(shown);
@@ -531,27 +701,188 @@ export function openStats(
                 ? " worse"
                 : " better";
           const over = series(shown, range, unit, id).groups[0]?.values ?? [];
-          html += `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(measure.label)}</span><span class="value">${esc(measure.format(value))}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${spark(over, !measure.adds)}</span><span class="by">${byHarness(measure, shown)}</span></div>`;
-          if (open.has(id))
-            html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+          html += statRowHtml(
+            id,
+            measure.label,
+            measure.format(value),
+            change,
+            tone,
+            spark(over, !measure.adds),
+            byHarness(measure, shown),
+          );
         }
       }
-      if (json?.unpriced.length)
+      if (json.unpriced.length)
         html += `<div class="fact"><span class="name">Models without a price</span><span class="value">${json.unpriced.length}</span><span class="note" title="${esc(json.unpriced.join(", "))}">${esc(json.unpriced.join(", "))}. Fetch prices, under Prices, gets a list.</span></div>`;
       rows.innerHTML = html;
       for (const detail of rows.querySelectorAll<HTMLElement>("[data-detail]"))
-        drawDetail(detail, range, shown);
+        drawDetail(detail, range, shown, aliveOver, workingOver);
     }
 
-    /** Draws an open stat: its chart over time by harness, and its split by each dimension. */
+    /** Draws an open stat: its chart over time, and its split by each dimension. */
     function drawDetail(
       detail: HTMLElement,
       range: Span,
       shown: readonly StatTurn[],
+      aliveOver: ReturnType<typeof concurrencyOver>,
+      workingOver: ReturnType<typeof concurrencyOver>,
     ): void {
-      const id = detail.dataset.detail as MeasureId;
-      const measure: Measure = MEASURES[id];
+      if (!json) return;
+      const id = detail.dataset.detail as StatId;
       const unit = unitFor(range);
+      const legend = detail.querySelector(".legend") as HTMLElement;
+      const chartBox = detail.querySelector(".time") as HTMLElement;
+      const onBrush = (from: number, to: number) =>
+        setFilter({ ...filter, span: [from, to] });
+
+      if (id === "alive") {
+        const marks = [
+          {
+            label: "Alive",
+            color: "var(--mark)",
+            values: aliveOver.avg,
+            area: true,
+          },
+          {
+            label: "Actively working",
+            color: "var(--working)",
+            values: workingOver.avg,
+            area: true,
+          },
+        ];
+        legend.innerHTML = `${marks.map((g) => `<span><i class="key stroke" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">Average concurrent agents per ${unit}. Drag over the chart to pick a span.</span>`;
+        timeChart(
+          chartBox,
+          aliveOver.buckets,
+          marks,
+          {
+            format: fmt.avg,
+            height: 170,
+            lines: true,
+            name: `Agents alive and actively working per ${unit}`,
+            tip,
+            tipRows: (i): TipRow[] => {
+              const a = aliveOver.avg[i];
+              const w = workingOver.avg[i];
+              if (a === null && w === null) return [];
+              const list: TipRow[] = [
+                {
+                  name: "Alive",
+                  value: `${fmt.avg(a ?? 0)} (peak ${fmt.num(aliveOver.peak[i] ?? 0)})`,
+                  color: "var(--mark)",
+                },
+                {
+                  name: "Actively working",
+                  value: `${fmt.avg(w ?? 0)} (peak ${fmt.num(workingOver.peak[i] ?? 0)})`,
+                  color: "var(--working)",
+                },
+              ];
+              if (a && a > 0) {
+                list.push({
+                  name: "Working share",
+                  value: fmt.pct(Math.min(1, (w ?? 0) / a)),
+                });
+              }
+              return list;
+            },
+            onBrush,
+          },
+          drawn.signal,
+        );
+        for (const box of detail.querySelectorAll<HTMLElement>(
+          "[data-dimension]",
+        )) {
+          const dimension = box.dataset.dimension as Dimension;
+          const only = filter.only[dimension] ?? [];
+          const by = aliveByDimension(
+            json.agents,
+            filter,
+            range,
+            now,
+            dimension,
+          );
+          box.innerHTML = barsHtml(
+            by.slice(0, 6).map((g) => ({
+              key: g.key,
+              label: valueName(dimension, g.key),
+              value: g.value,
+              off: only.length > 0 && !only.includes(g.key),
+              ...(dimension === "harness" && { color: harnessColor(g.key) }),
+            })),
+            fmt.avg,
+          );
+        }
+        return;
+      }
+
+      if (id === "working") {
+        const {
+          buckets: all,
+          groups,
+          peaks,
+        } = workingSeries(turns, filter, range, unit, now, "harness");
+        const marks = groups.map((g) => ({
+          label: g.key === OTHER ? "other" : harnessName(g.key),
+          color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
+          values: g.values,
+        }));
+        legend.innerHTML = `${marks.map((g) => `<span><i class="key" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">Average concurrent working agents per ${unit}. Drag over the chart to pick a span.</span>`;
+        timeChart(
+          chartBox,
+          all,
+          marks,
+          {
+            format: fmt.avg,
+            height: 170,
+            lines: false,
+            name: `Agents actively working per ${unit}, by harness`,
+            tip,
+            tipRows: (i): TipRow[] => {
+              const list: TipRow[] = marks
+                .filter((g) => (g.values[i] ?? 0) > 0)
+                .map((g) => ({
+                  name: g.label,
+                  value: fmt.avg(g.values[i] ?? null),
+                  ...(marks.length > 1 && { color: g.color }),
+                }));
+              const total = workingOver.avg[i];
+              if (
+                total !== null &&
+                total !== undefined &&
+                (total > 0 || list.length)
+              ) {
+                list.push({
+                  name: "total",
+                  value: `${fmt.avg(total)} (peak ${fmt.num(peaks[i] ?? 0)})`,
+                });
+              }
+              return list;
+            },
+            onBrush,
+          },
+          drawn.signal,
+        );
+        for (const box of detail.querySelectorAll<HTMLElement>(
+          "[data-dimension]",
+        )) {
+          const dimension = box.dataset.dimension as Dimension;
+          const only = filter.only[dimension] ?? [];
+          const by = workingByDimension(turns, filter, range, now, dimension);
+          box.innerHTML = barsHtml(
+            by.slice(0, 6).map((g) => ({
+              key: g.key,
+              label: valueName(dimension, g.key),
+              value: g.value,
+              off: only.length > 0 && !only.includes(g.key),
+              ...(dimension === "harness" && { color: harnessColor(g.key) }),
+            })),
+            fmt.avg,
+          );
+        }
+        return;
+      }
+
+      const measure: Measure = MEASURES[id];
       const { buckets: all, groups } = series(
         shown,
         range,
@@ -564,10 +895,9 @@ export function openStats(
         color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
         values: g.values,
       }));
-      const legend = detail.querySelector(".legend") as HTMLElement;
       legend.innerHTML = `${marks.map((g) => `<span><i class="key${measure.adds ? "" : " stroke"}" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">${esc(measure.label)} per ${unit}. Drag over the chart to pick a span.</span>`;
       timeChart(
-        detail.querySelector(".time") as HTMLElement,
+        chartBox,
         all,
         marks,
         {
@@ -576,7 +906,7 @@ export function openStats(
           lines: !measure.adds,
           name: `${measure.label} per ${unit}, by harness`,
           tip,
-          onBrush: (from, to) => setFilter({ ...filter, span: [from, to] }),
+          onBrush,
         },
         drawn.signal,
       );
@@ -791,14 +1121,14 @@ export function openStats(
     });
 
     /** Opens or closes a stat's chart: as `show` says, or the other way than it is. */
-    function toggle(id: MeasureId, show = !open.has(id)): void {
+    function toggle(id: StatId, show = !open.has(id)): void {
       if (show === open.has(id)) return;
       if (show) open.add(id);
       else open.delete(id);
       update();
     }
     /** Runs `action` on the selected stat, or says that none is selected. */
-    function withStat(action: (id: MeasureId) => void): void {
+    function withStat(action: (id: StatId) => void): void {
       const { stat } = selected();
       if (stat) action(stat);
       else echo("No stat selected");
@@ -818,7 +1148,7 @@ export function openStats(
           return;
         }
         const stat = target.closest<HTMLElement>(".stat")?.dataset.key;
-        if (!stat || !isMeasure(stat)) return;
+        if (!stat || !isStat(stat)) return;
         selectItem(stat);
         toggle(stat);
       },
@@ -862,9 +1192,9 @@ export function openStats(
     // Keys. keyboard.ts runs the shared ones and the selection.
 
     /** The selected row's stat, or the page of its agent. */
-    function selected(): { stat?: MeasureId; page?: string } {
+    function selected(): { stat?: StatId; page?: string } {
       const key = selectedItem()?.key ?? "";
-      if (isMeasure(key)) return { stat: key };
+      if (isStat(key)) return { stat: key };
       const row = [...root.querySelectorAll<HTMLElement>(".agent-row")].find(
         (r) => r.dataset.key === key,
       );
@@ -976,6 +1306,17 @@ export function openStats(
     snapshot: (): SavedBuffer => ({ open: [...open] }),
     changed: (change) => {
       for (const view of views) view.changed(change);
+      if (
+        change?.type === "agents" &&
+        json &&
+        !json.scan.running &&
+        !liveTimer
+      ) {
+        liveTimer = setTimeout(() => {
+          liveTimer = null;
+          if (!signal.aborted && !json?.scan.running) void load(false);
+        }, 2000);
+      }
     },
   };
 }

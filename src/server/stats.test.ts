@@ -115,6 +115,12 @@ test("a read takes only what a transcript got since the last one, and nothing of
       project: "ama",
       kind: "meta",
       page: "/agents/storm/m",
+      harness: "claude",
+      model: "claude-opus-5-5",
+      effort: "default",
+      createdAt: Date.UTC(2026, 10, 27, 9, 0, 0),
+      closedAt: null,
+      status: "idle",
     },
     {
       id: "storm:c",
@@ -123,6 +129,12 @@ test("a read takes only what a transcript got since the last one, and nothing of
       project: "ama",
       kind: "agent",
       page: expect.stringMatching(/^\/closed\//),
+      harness: "claude",
+      model: "claude-opus-5-5",
+      effort: "default",
+      createdAt: Date.UTC(2026, 10, 27, 9, 18, 20),
+      closedAt: 5,
+      status: null,
     },
   ]);
   // Three turns of the open agent, and the closed one's own turn: the copy counts once.
@@ -229,4 +241,57 @@ test("a sub-agent's turns and a harness's subagent's turns count, each marked", 
   expect(reads).toContain("one/task@10");
   // The sub-agent that closed is read once.
   expect(reads.filter((r) => r.startsWith("three"))).toEqual([]);
+});
+
+test("open agents without turns or a conversation still appear with their lifecycle and live status", () => {
+  const target = { id: "local", label: "storm", ssh: null };
+  const fresh = {
+    record: {
+      id: "fresh",
+      name: "fresh",
+      cwd: "/p/ama",
+      harness: "codex",
+      status: "working",
+      createdAt: 1_700_000_000_000,
+      runner: {
+        profile: "codex",
+        parent: null,
+        model: "gpt-5.4",
+        effort: "high",
+      },
+    } as unknown as RecordView,
+  };
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [fresh] }],
+    }),
+    agentLabels: () => [],
+    subAgents: () => [],
+  } as unknown as Store;
+  const stats = new Stats(
+    {},
+    () => {},
+    store,
+    new ClosedList([]),
+    [target],
+    new Prices(null),
+  );
+  const json = stats.json(PRICES);
+  expect(json.agents).toEqual([
+    {
+      id: "storm:fresh",
+      machine: "storm",
+      name: "fresh",
+      project: "ama",
+      kind: "agent",
+      page: "/agents/storm/fresh",
+      harness: "codex",
+      model: "gpt-5.4",
+      effort: "high",
+      createdAt: 1_700_000_000_000,
+      closedAt: null,
+      status: "working",
+    },
+  ]);
+  expect(json.turns).toEqual([]);
 });
