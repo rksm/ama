@@ -1011,12 +1011,17 @@
     text-align: left;
   }
   .side-box .muted,
-  .side-box .side-close {
+  .side-box .side-close,
+  .side-box .side-copy {
     color: var(--dim);
   }
   .side-box .side-close:hover,
-  .side-box .side-fork:hover {
+  .side-box .side-fork:hover,
+  .side-box .side-copy:hover {
     color: var(--text);
+  }
+  .side-head .side-copy {
+    align-self: center;
   }
   .side-box .side-fork {
     color: var(--focus);
