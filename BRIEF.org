@@ -1578,7 +1578,7 @@ In the list:
 | =M-<=, =M->=, =Home=, =End= | first or last row |
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
 | =C-l= | scroll the selected row to the center, then the top, then the bottom. A move or scroll in between restarts the cycle |
-| =M-j= | pick a group header or an agent of the list in the palette and jump to it, as Emacs's imenu does. Unfolds its group. Each group is a heading with its fold mark, its status counts and unread agents, a workspace's machine and AI line, and its last activity. Each agent shows as in the buffer menu, under a workspace without the workspace's name |
+| =M-j= | pick a group header or an agent of the list in the palette and jump to it, as Emacs's imenu does. Unfolds its group. Each group is a heading with its fold mark, its status counts and unread agents, a workspace's machine and AI line, and its last activity. Each agent shows as in the buffer menu, under a workspace without the workspace's name, and with its ID in light text after its name when the two differ |
 | =TAB= | fold or unfold the selected group. On an agent row, fold its group and select the header |
 | =S-TAB= | fold all groups, or unfold all when all are folded |
 | =←=, =→= | fold or unfold. On an agent row, =←= selects its group header |

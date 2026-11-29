@@ -2581,7 +2581,7 @@ export function openOverview(
      * M-j: lists the group headers and agents that the filters show in the
      * palette, as Emacs's imenu does, and selects the picked one. A group is a
      * heading, as its header on the page, and its agents show as in the buffer
-     * menu, under a workspace without its name. The list holds the agents of
+     * menu, under a workspace without its name, and with their ID. The list holds the agents of
      * folded groups too, and picking one unfolds its group. The palette starts
      * on the selected row.
      */
@@ -2619,6 +2619,8 @@ export function openOverview(
           return {
             ...entry,
             label: byWorkspace ? record.name || record.id : entry.label,
+            note:
+              record.name && record.name !== record.id ? record.id : undefined,
             key: agentKey(row),
             group: group.key,
           };

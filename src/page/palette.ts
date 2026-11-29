@@ -52,6 +52,8 @@ export interface ShownEntry {
   chip?: { text: string; status?: string };
   /** Muted text at the end of the label's line, such as a buffer's machine and age. Typed words match it too. */
   aside?: string;
+  /** Light text right after the label, such as an agent's ID. Typed words match it too. */
+  note?: string;
   /** A word in an outline after the label, such as "shown". */
   tag?: string;
   /** The label starts with a blue dot, as an unread agent's name does. */
@@ -426,7 +428,7 @@ function resume(record: Resumable): void {
 /** The text that typed words match in an entry: what it shows, or its `match`. */
 const matchText = (entry: ShownEntry) =>
   entry.match ??
-  [entry.chip?.text, entry.label, entry.aside, entry.detail]
+  [entry.chip?.text, entry.label, entry.note, entry.aside, entry.detail]
     .filter(Boolean)
     .join(" ");
 
@@ -513,6 +515,11 @@ function showMatching(): void {
       name.append(count);
     }
     label.append(name);
+    if (entry.note) {
+      const note = withMatches("span", entry.note);
+      note.className = "note";
+      label.append(note);
+    }
     if (entry.tag) {
       const tag = document.createElement("span");
       tag.className = "tag";

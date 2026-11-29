@@ -1982,6 +1982,11 @@ a.work:focus-visible {
   background: var(--unread);
   vertical-align: 1px;
 }
+#palette-list .note {
+  margin-left: 1ch;
+  color: var(--dim);
+  font-weight: 400;
+}
 #palette-list .tag {
   margin-left: 1ch;
   padding: 0 0.5ch;
