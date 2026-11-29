@@ -3626,6 +3626,17 @@ test("K asks before it cleans up and closes an agent, and n cancels", async () =
   expect(await isOpen("close-dialog")).toBe(false);
 });
 
+test("C-u k asks before it closes and forgets an agent, and n cancels", async () => {
+  await select(agentKey(pane.closable));
+  await press("C-u");
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Close and forget this agent?");
+  expect(await text("#close-confirm")).toBe("Close and forget");
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+});
+
 // Runs last: the other tests expect all four stand-ins.
 test("k asks before it closes an agent: n cancels, y closes", async () => {
   const key = agentKey(pane.closable);
