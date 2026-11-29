@@ -291,13 +291,14 @@ test("M-j lists the headers and agents from the selected row, words filter them,
     );
   // Both groups' headers and all four agents, also those of folded groups.
   expect(await entries()).toHaveLength(all.length);
-  // The header of the selected row's group, which S-TAB selected.
-  expect(
-    await js<number>(
+  const active = () =>
+    js<number>(
       `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
-    ),
-  ).toBe(0);
+    );
+  // The header of the selected row's group, which S-TAB selected.
+  expect(await active()).toBe(0);
   // The words match the agent, and its workspace's heading shows above it.
+  // The agent starts active, since the words do not match the heading.
   const kinds = () =>
     js<string[]>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => li.className)`,
@@ -305,6 +306,7 @@ test("M-j lists the headers and agents from the selected row, words filter them,
   await type(last);
   expect(await kinds()).toEqual(["heading", ""]);
   expect((await entries())[1]).toContain(last);
+  expect(await active()).toBe(1);
   // The heading's name counts for its agents, which show without it.
   const workspace = await js<string>(
     `document.querySelector("#palette-list li.heading .label").firstChild.firstChild.textContent`,
@@ -314,6 +316,12 @@ test("M-j lists the headers and agents from the selected row, words filter them,
   await type(`${workspace} ${last}`);
   expect(await kinds()).toEqual(["heading", ""]);
   expect((await entries())[1]).not.toContain(workspace);
+  expect(await active()).toBe(1);
+  // Words that the heading matches keep it active.
+  await press("C-g");
+  await press("M-j");
+  await type(workspace);
+  expect(await active()).toBe(0);
   await press("C-g");
   await press("M-j");
   await press("M->");

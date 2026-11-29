@@ -1898,6 +1898,11 @@ a.work:focus-visible {
   display: block;
   color: var(--dim);
 }
+/* A note under the aside, such as M-j's agent ID. */
+#palette-list .aside small {
+  display: block;
+  font-size: 13px;
+}
 /* What the typed words match, as Helm marks it. */
 #palette-list mark {
   color: inherit;
@@ -1970,6 +1975,7 @@ a.work:focus-visible {
   flex: none;
   color: var(--dim);
   white-space: nowrap;
+  text-align: right;
 }
 /* An unread agent's mark, before its name or its count (UNREAD_DOT). */
 .unread-dot {
@@ -1981,11 +1987,6 @@ a.work:focus-visible {
   border-radius: 50%;
   background: var(--unread);
   vertical-align: 1px;
-}
-#palette-list .note {
-  margin-left: 1ch;
-  color: var(--dim);
-  font-weight: 400;
 }
 #palette-list .tag {
   margin-left: 1ch;

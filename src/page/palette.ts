@@ -52,7 +52,7 @@ export interface ShownEntry {
   chip?: { text: string; status?: string };
   /** Muted text at the end of the label's line, such as a buffer's machine and age. Typed words match it too. */
   aside?: string;
-  /** Light text right after the label, such as an agent's ID. Typed words match it too. */
+  /** Muted text under the aside, at the end of the detail's line, such as an agent's ID. Typed words match it too. */
   note?: string;
   /** A word in an outline after the label, such as "shown". */
   tag?: string;
@@ -465,11 +465,16 @@ function showMatching(): void {
       ),
     ),
   );
+  // A heading that the words do not match shows for its entries that they
+  // do, and the first entry that they match starts active.
+  const context = new Set<ShownEntry>();
   for (const hit of hits) {
     const heading = headingOf.get(hit);
-    if (heading) hits.add(heading);
+    if (heading && !hits.has(heading)) context.add(heading);
   }
-  const all = shown.entries.filter((entry) => hits.has(entry));
+  const all = shown.entries.filter(
+    (entry) => hits.has(entry) || context.has(entry),
+  );
   const typed = shown.forTyped?.(input.value);
   matching = [...all.slice(0, SHOWN), ...(typed ? [typed] : [])];
   more.hidden = all.length <= SHOWN;
@@ -515,11 +520,6 @@ function showMatching(): void {
       name.append(count);
     }
     label.append(name);
-    if (entry.note) {
-      const note = withMatches("span", entry.note);
-      note.className = "note";
-      label.append(note);
-    }
     if (entry.tag) {
       const tag = document.createElement("span");
       tag.className = "tag";
@@ -528,9 +528,10 @@ function showMatching(): void {
     }
     if (entry.detail) label.append(withMatches("small", entry.detail));
     li.append(label);
-    if (entry.aside) {
-      const aside = withMatches("span", entry.aside);
+    if (entry.aside || entry.note) {
+      const aside = withMatches("span", entry.aside ?? "");
       aside.className = "aside";
+      if (entry.note) aside.append(withMatches("small", entry.note));
       li.append(aside);
     }
     if (entry.keys) {
@@ -573,7 +574,7 @@ function showMatching(): void {
   list.replaceChildren(...children);
   showMarks();
   if (current) current.typed = input.value;
-  activate(0);
+  activate(matching.findIndex((entry) => !context.has(entry)));
 }
 input.addEventListener("input", showMatching);
 
