@@ -1957,7 +1957,7 @@ test("C-x C-f in an empty folder falls back to the home folder and says when no 
   const empty = join(session.dir, "empty-scratch");
   mkdirSync(empty, { recursive: true });
   await session.workspace("scratch", "*scratch*", empty);
-  const scratch = await session.agent("scratch", "scratch 1", {
+  const scratch = await session.agent("scratch", "scratch", {
     folder: empty,
   });
   await waitFor(async () => {
