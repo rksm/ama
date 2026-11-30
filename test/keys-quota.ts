@@ -303,6 +303,54 @@ test("g asks the providers now, as the mode line's segment says", async () => {
   );
 });
 
+test("the Routing section below Windows shows the pace plane, toggles per-pool priority routing, and keeps The rules open", async () => {
+  await quotaPage();
+  await until(`!document.getElementById("routing-section").hidden`);
+  // Routing sits below Windows.
+  expect(
+    await js<boolean>(
+      `document.getElementById("windows").getBoundingClientRect().bottom <= document.getElementById("routing-section").getBoundingClientRect().top + 80`,
+    ),
+  ).toBe(true);
+  // Both multi-account pools render toggles (off by default) and dots on the pace plane.
+  expect(
+    await js<string | null>(
+      `document.querySelector('#routing [data-toggle="claude"]')?.getAttribute("aria-pressed")`,
+    ),
+  ).toBe("false");
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#routing .plane .acc").length`,
+    ),
+  ).toBeGreaterThanOrEqual(4);
+  // Open "The rules" and toggle Claude routing on; rules stays open across the re-render.
+  await js(`document.querySelector("#routing-rules summary").click()`);
+  expect(
+    await js<boolean>(`document.getElementById("routing-rules").open`),
+  ).toBe(true);
+  await js(`document.querySelector('#routing [data-toggle="claude"]').click()`);
+  await until(
+    `document.querySelector('#routing [data-toggle="claude"]')?.getAttribute("aria-pressed") === "true"`,
+  );
+  expect(
+    await js<boolean>(`document.getElementById("routing-rules").open`),
+  ).toBe(true);
+  // Picking an account row opens its trace readout.
+  await js(`document.querySelector('#routing .crow[data-id]').click()`);
+  await until(`document.querySelector("#routing .readout .trace li")`);
+  // Look-ahead control switches cleanly without errors and returns to now.
+  await js(
+    `document.querySelector('#routing [data-ahead="86400000"]').click()`,
+  );
+  await until(`document.querySelector("#routing .ahead-note")`);
+  await js(`document.querySelector('#routing [data-ahead="0"]').click()`);
+  // Turn Claude routing back off (resets priorities to 0).
+  await js(`document.querySelector('#routing [data-toggle="claude"]').click()`);
+  await until(
+    `document.querySelector('#routing [data-toggle="claude"]')?.getAttribute("aria-pressed") === "false"`,
+  );
+});
+
 test("the quota command opens the page from another page", async () => {
   await load(base);
   await until(`document.querySelector("#mode-line")`);

@@ -115,6 +115,12 @@ export interface PolicyConstraintInfo {
 /** Key operational constraints reflected in the policy, for UI explanation. */
 export const POLICY_CONSTRAINTS: readonly PolicyConstraintInfo[] = [
   {
+    id: "pace-vs-earliest",
+    title: "Why pace, not earliest reset",
+    detail:
+      "An account resetting soonest can already be nearly full (nothing left to waste), and ranking accounts strictly 1-2-3-4 disables burst balancing. Measuring time elapsed minus quota used targets only accounts at risk of expiring unused.",
+  },
+  {
     id: "caching",
     title: "Prompt caching stays intact",
     detail:
@@ -177,6 +183,8 @@ export interface AccountPolicyDecision {
   weekly: PolicyWindowSummary | null;
   short: ShortWindowSummary | null;
   warnings: string[];
+  /** Error from the last priority patch attempt for this account, or null. */
+  lastError?: string | null;
 }
 
 export interface PoolPolicyRuntime {
@@ -184,6 +192,8 @@ export interface PoolPolicyRuntime {
   resetPending: boolean;
   lastAppliedAt: number | null;
   lastError: string | null;
+  /** Per-account patch errors from the last apply attempt, by account id. */
+  accountErrors?: Record<string, string>;
 }
 
 export interface PoolPolicyView {
@@ -526,6 +536,8 @@ export function evaluateAccountPolicy(
     reason = `Behind ${weekly.name} pace, held at normal while ${short.name} is at ${pct(short.used)}`;
   } else if (weekly.used >= POLICY_RULES.nearWeekly) {
     reason = `At ${pct(weekly.used)} in final ${formatDuration(weekly.timeLeftMs ?? 0)} before reset`;
+  } else if (weekly.deficit !== null && weekly.deficit <= -0.05) {
+    reason = `Ahead of pace by ${pts(-weekly.deficit)} (${pct(weekly.used)} used vs ${pct(weekly.elapsed ?? 0)} elapsed)`;
   } else {
     reason = `On pace (${pct(weekly.used)} used vs ${pct(weekly.elapsed ?? 0)} elapsed)`;
   }
@@ -614,8 +626,9 @@ export function evaluateQuotaPolicy(
 
     const decisions: AccountPolicyDecision[] = poolAccounts.map((a) => {
       const base = evaluateAccountPolicy(a, now);
+      const lastError = rt.accountErrors?.[a.id] ?? null;
       if (base.disabled) {
-        return { ...base, targetPriority: null, action: "skip" };
+        return { ...base, targetPriority: null, action: "skip", lastError };
       }
       if (rt.enabled && eligible) {
         if (base.tier === "hold") {
@@ -623,6 +636,7 @@ export function evaluateQuotaPolicy(
             ...base,
             targetPriority: base.currentPriority,
             action: "hold",
+            lastError,
           };
         }
         const target = base.recommendedPriority ?? 0;
@@ -630,6 +644,7 @@ export function evaluateQuotaPolicy(
           ...base,
           targetPriority: target,
           action: target === base.currentPriority ? "keep" : "set",
+          lastError,
         };
       }
       if (!rt.enabled && rt.resetPending) {
@@ -637,14 +652,15 @@ export function evaluateQuotaPolicy(
           ...base,
           targetPriority: 0,
           action: base.currentPriority === 0 ? "keep" : "reset",
+          lastError,
         };
       }
       // Policy is off and neutral: show preview of what enabling would do.
       if (!eligible) {
-        return { ...base, targetPriority: null, action: "skip" };
+        return { ...base, targetPriority: null, action: "skip", lastError };
       }
       if (base.tier === "hold") {
-        return { ...base, targetPriority: null, action: "hold" };
+        return { ...base, targetPriority: null, action: "hold", lastError };
       }
       return {
         ...base,
@@ -654,6 +670,7 @@ export function evaluateQuotaPolicy(
           base.recommendedPriority !== base.currentPriority
             ? "would-set"
             : "keep",
+        lastError,
       };
     });
 

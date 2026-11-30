@@ -1,0 +1,991 @@
+// The Routing (Pace plane) section on the /quota page: renders the 2D
+// used-vs-elapsed map of the week, the per-pool toggles and account consoles,
+// and the collapsible rules explainer. Mounted inside quota.ts below Windows.
+
+import { errorMessage } from "../shared/errors.ts";
+import {
+  poolName,
+  type QuotaAccount,
+  type QuotaJson,
+  quotaTime,
+} from "../view/quota.ts";
+import {
+  type AccountPolicyDecision,
+  evaluateQuotaPolicy,
+  POLICY_CONSTRAINTS,
+  POLICY_RULES,
+  POLICY_TIERS,
+  type PoolPolicyRuntime,
+  type PoolPolicyView,
+  type QuotaPolicyView,
+} from "../view/quota-policy.ts";
+import { esc } from "./html.ts";
+import { echo } from "./keyboard.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+const AHEAD_STEPS: readonly [number, string][] = [
+  [0, "now"],
+  [6 * HOUR, "+6 h"],
+  [12 * HOUR, "+12 h"],
+  [24 * HOUR, "+1 d"],
+  [48 * HOUR, "+2 d"],
+];
+
+const X = (e: number) => e * 100;
+const Y = (u: number) => 100 - Math.min(1, u) * 100;
+/** Row of the -2 band, above 100%. */
+const BAND_Y = -5.5;
+/** Width of one character of the map's labels, in SVG units. */
+const CH = 1.38;
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const sign = (p: number | null | undefined): string =>
+  p === null || p === undefined
+    ? "—"
+    : p > 0
+      ? `+${p}`
+      : p < 0
+        ? `−${-p}`
+        : "0";
+const shortName = (label: string): string =>
+  label.includes("@") ? label.replace(/@.*?(\s|$)/, "$1").trim() : label;
+const tierOf = (priority: number | null) =>
+  POLICY_TIERS.find((t) => t.priority === priority) ?? null;
+
+function dur(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / MINUTE));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24)
+    return minutes % 60 && hours < 10
+      ? `${hours} h ${minutes % 60} min`
+      : `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 && days < 3 ? `${days} d ${hours % 24} h` : `${days} d`;
+}
+
+function ago(ms: number, now: number): string {
+  const d = Math.max(0, now - ms);
+  return d < 45_000 ? "just now" : `${dur(d)} ago`;
+}
+
+interface PoolStateSummary {
+  key:
+    | "quiet"
+    | "busy"
+    | "error"
+    | "pending"
+    | "live"
+    | "resetting"
+    | "preview";
+  label: string;
+  word: string;
+  line: string;
+}
+
+function poolState(
+  pool: PoolPolicyView,
+  busy: string | null,
+): PoolStateSummary {
+  const label = pool.enabled
+    ? "Live"
+    : pool.resetPending
+      ? "Turning off"
+      : "Preview";
+  const r = poolStateOf(pool, busy);
+  return {
+    ...r,
+    label:
+      r.key === "busy"
+        ? "Applying"
+        : r.key === "error"
+          ? "Apply failed"
+          : label,
+  };
+}
+
+function poolStateOf(
+  pool: PoolPolicyView,
+  busy: string | null,
+): Omit<PoolStateSummary, "label"> {
+  if (!pool.eligible)
+    return {
+      key: "quiet",
+      word: "nothing to route",
+      line: pool.ineligibleReason ?? "Not eligible",
+    };
+  const n = pool.pendingChanges;
+  if (busy === pool.provider || busy === "all")
+    return {
+      key: "busy",
+      word: "applying",
+      line: "Asking the providers and setting priorities…",
+    };
+  if (pool.enabled && pool.lastError)
+    return {
+      key: "error",
+      word: "apply failed",
+      line: `The last apply failed: ${pool.lastError}.`,
+    };
+  if (pool.enabled)
+    return n
+      ? {
+          key: "pending",
+          word: `${n} to set`,
+          line: `${n} ${n === 1 ? "priority waits" : "priorities wait"} for the next apply.`,
+        }
+      : {
+          key: "live",
+          word: "in sync",
+          line: "Every account has its tier's priority.",
+        };
+  if (pool.resetPending)
+    return {
+      key: "resetting",
+      word: `${n} to reset`,
+      line: `Turning off: ${n} ${n === 1 ? "account goes" : "accounts go"} back to 0 at the next apply.`,
+    };
+  return n
+    ? {
+        key: "preview",
+        word: `${n} would change`,
+        line: `Turning on would set ${n} of ${pool.accounts.length} accounts.`,
+      }
+    : {
+        key: "preview",
+        word: "would change nothing",
+        line: "Turning on would change no priority now.",
+      };
+}
+
+function nextPriority(d: AccountPolicyDecision): number | null {
+  if (d.action === "set" || d.action === "reset") return d.targetPriority;
+  if (d.action === "would-set") return d.recommendedPriority;
+  return null;
+}
+
+function shortWarning(d: AccountPolicyDecision, acc?: QuotaAccount): string {
+  if (acc?.credits && d.tier === "over")
+    return "On credits: its bound chats stay, new sessions go elsewhere.";
+  if (acc && acc.weight !== null && acc.weight !== undefined && acc.weight <= 0)
+    return `Weight ${acc.weight} in the proxy keeps all sessions away; ama leaves weight alone.`;
+  return d.warnings[0] ?? "";
+}
+
+function wakeCause(
+  pool: PoolPolicyView,
+  byId: Map<string, QuotaAccount>,
+): string | null {
+  if (!pool.nextWakeAt) return null;
+  const at = pool.nextWakeAt - POLICY_RULES.wakeAfterResetMs;
+  for (const d of pool.accounts) {
+    const acc = byId.get(d.id);
+    const who = shortName(d.label);
+    if (acc?.coolingUntil === at) return `${who}'s cooldown ends`;
+    if (d.weekly?.resetAt === at) return `${who}'s week resets`;
+    if (d.short?.resetAt === at)
+      return `${who}'s ${d.short.name} window resets`;
+  }
+  return null;
+}
+
+interface TraceStep {
+  hit: boolean;
+  text: string;
+  result: string | null;
+}
+
+function trace(
+  d: AccountPolicyDecision,
+  acc: QuotaAccount | undefined,
+  t: number,
+): TraceStep[] {
+  const R = POLICY_RULES;
+  const w = d.weekly;
+  const s = d.short;
+  const steps: TraceStep[] = [];
+  const add = (hit: boolean, text: string, result: string | null) =>
+    steps.push({ hit, text, result });
+
+  if (d.tier === "disabled") {
+    add(true, "Disabled in CLIProxyAPI", "skip");
+    return steps;
+  }
+  const cooling = Boolean(acc?.coolingUntil && acc.coolingUntil > t);
+  add(
+    cooling,
+    cooling && acc?.coolingUntil
+      ? `In cooldown until ${quotaTime(acc.coolingUntil, t)}`
+      : "Not in cooldown",
+    cooling ? "−2" : null,
+  );
+  if (cooling) return steps;
+
+  if (d.tier === "hold") {
+    add(
+      true,
+      acc?.error && acc.observedAt !== null
+        ? `No answer for ${dur(t - acc.observedAt)}: ${acc.error}, older than ${dur(R.staleErrorMs)}`
+        : "No numbers yet",
+      `hold ${sign(d.currentPriority)}`,
+    );
+    return steps;
+  }
+  add(
+    false,
+    acc?.error && acc.observedAt !== null
+      ? `Numbers ${dur(t - acc.observedAt)} old, fresh enough`
+      : "Fresh numbers",
+    null,
+  );
+
+  const over = Boolean((w && w.used >= 1) || (s && s.used >= 1));
+  add(
+    over,
+    w && w.used >= 1
+      ? `Week at ${pct(w.used)}`
+      : s && s.used >= 1
+        ? `${s.name} at ${pct(s.used)}`
+        : "Under 100% in every window",
+    over ? "−2" : null,
+  );
+  if (over) return steps;
+
+  const nearW = Boolean(
+    w &&
+      w.used >= R.nearWeekly &&
+      w.elapsed !== null &&
+      w.elapsed < R.nearWeekly,
+  );
+  add(
+    nearW,
+    w
+      ? `Week ${pct(w.used)} used at ${pct(w.elapsed ?? 0)} elapsed: ${nearW ? "past" : "under"} the ${pct(R.nearWeekly)} cut`
+      : "No weekly window",
+    nearW ? "−1" : null,
+  );
+  if (nearW) return steps;
+
+  const nearS = Boolean(
+    s &&
+      s.used >= R.shortNear &&
+      s.timeLeftMs !== null &&
+      s.timeLeftMs > R.shortNearMinLeftMs,
+  );
+  add(
+    nearS,
+    s
+      ? s.resetAt && s.timeLeftMs !== null
+        ? `${s.name} at ${pct(s.used)} with ${dur(s.timeLeftMs)} left (guard: ${pct(R.shortNear)}, > ${dur(R.shortNearMinLeftMs)})`
+        : `${s.name} idle`
+      : "No short window",
+    nearS ? "−1" : null,
+  );
+  if (nearS) return steps;
+
+  const promoted = d.currentPriority > 0;
+  const need = promoted ? R.behindExit : R.behindEnter;
+  const behind = Boolean(
+    w && w.deficit !== null && w.resetAt !== null && w.deficit >= need,
+  );
+  add(
+    behind,
+    w && w.deficit !== null
+      ? `${Math.abs(Math.round(w.deficit * 100))} pts ${w.deficit >= 0 ? "behind" : "ahead of"} pace; ${promoted ? "stays" : "enters"} at ${Math.round(need * 100)} pts behind${promoted ? " (already promoted)" : ""}`
+      : "No pace yet",
+    null,
+  );
+  if (behind && w) {
+    const allows = !s || s.used < R.shortPromoteMax;
+    add(
+      !allows,
+      `${s ? `${s.name} at ${pct(s.used)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromoteMax)}${allows ? ", may promote" : ", holds the promotion"}`,
+      allows ? null : "0",
+    );
+    if (allows) {
+      const expiring = w.timeLeftMs !== null && w.timeLeftMs <= R.expiringMs;
+      add(
+        true,
+        `Week resets in ${dur(w.timeLeftMs ?? 0)}: ${expiring ? "within" : "more than"} ${dur(R.expiringMs)}`,
+        expiring ? "+2" : "+1",
+      );
+      return steps;
+    }
+    return steps;
+  }
+  add(true, "Nothing urgent", "0");
+  return steps;
+}
+
+interface Box {
+  l: number;
+  r: number;
+  t: number;
+  b: number;
+}
+
+interface Pos {
+  x: number;
+  y: number;
+  cool: boolean;
+  fresh: boolean;
+}
+
+function position(
+  d: AccountPolicyDecision,
+  acc: QuotaAccount | undefined,
+  t: number,
+): Pos {
+  const w = d.weekly;
+  const cool = Boolean(acc?.coolingUntil && acc.coolingUntil > t);
+  if (!w || w.elapsed === null) return { x: 1.5, y: 98.5, fresh: true, cool };
+  const out = cool || w.used >= 1;
+  return { x: X(w.elapsed), y: out ? BAND_Y : Y(w.used), cool, fresh: false };
+}
+
+function place(
+  pos: Pos,
+  width: number,
+  obstacles: Box[],
+): { x: number; y: number; box: Box } {
+  const band = pos.y < 0;
+  const at = (x: number, y: number) => ({
+    x,
+    y,
+    box: { l: x, r: x + width, t: y - 2.3, b: y + 0.7 },
+  });
+  const tries = band
+    ? [
+        at(pos.x + 4.2, pos.y + 1),
+        at(pos.x - 4.2 - width, pos.y + 1),
+        at(pos.x + 3.4, pos.y - 2.2),
+        at(pos.x - 3.4 - width, pos.y - 2.2),
+        at(pos.x + 3.4, pos.y + 4),
+        at(pos.x - 3.4 - width, pos.y + 4),
+      ]
+    : [
+        at(pos.x + 4.4, pos.y + 1),
+        at(pos.x - 4.4 - width, pos.y + 1),
+        at(pos.x + 3.4, pos.y - 3.6),
+        at(pos.x + 3.4, pos.y + 5.4),
+        at(pos.x - 3.4 - width, pos.y - 3.6),
+        at(pos.x - 3.4 - width, pos.y + 5.4),
+      ];
+  const area: Box = band
+    ? { l: 0.3, r: 99.7, t: -10.8, b: -0.3 }
+    : { l: 0.3, r: 103, t: 0.5, b: 101 };
+  const cost = (c: { box: Box }) => {
+    const o = c.box;
+    if (o.l < area.l || o.r > area.r || o.t < area.t || o.b > area.b)
+      return 1e6;
+    let sum = 0;
+    for (const b of obstacles) {
+      const w = Math.min(o.r, b.r) - Math.max(o.l, b.l);
+      const h = Math.min(o.b, b.b) - Math.max(o.t, b.t);
+      if (w > 0 && h > 0) sum += w * h;
+    }
+    return sum;
+  };
+  let best = tries[0] as { x: number; y: number; box: Box };
+  let bestCost = Number.POSITIVE_INFINITY;
+  for (const c of tries) {
+    const k = cost(c);
+    if (k === 0) return c;
+    if (k < bestCost) {
+      best = c;
+      bestCost = k;
+    }
+  }
+  return best;
+}
+
+/** Static HTML for "The rules" disclosure; mounted once so periodic renders never collapse it. */
+export function routingRulesMarkup(): string {
+  const pretty = (x: string) => x.replaceAll(">=", "≥").replaceAll("<=", "≤");
+  const swatch: Record<string, string> = {
+    expiring: "color-mix(in oklab, var(--done) 30%, transparent)",
+    behind: "color-mix(in oklab, var(--done) 14%, transparent)",
+    normal: "color-mix(in oklab, var(--mark-soft) 60%, transparent)",
+    near: "color-mix(in oklab, var(--needs) 20%, transparent)",
+    over: "color-mix(in oklab, var(--blocked) 18%, transparent)",
+  };
+  return `<details class="rules" id="routing-rules"><summary>The rules <span>five tiers on the map, and why it is safe to leave on</span></summary>
+    <div class="rules-body">
+      <div><h5>A new session goes to the highest tier with room</h5>${POLICY_TIERS.map(
+        (t) =>
+          `<div class="rr t-${t.tier}"><span class="sw" style="background:${swatch[t.tier] ?? ""}"></span><span class="n">${sign(t.priority)}</span><b>${esc(t.label)}</b><p>${esc(pretty(t.condition))}</p></div>`,
+      ).join("")}</div>
+      <div><h5>What it never does — and why</h5>${POLICY_CONSTRAINTS.map(
+        (c) =>
+          `<div class="rr con-rule"><b>${esc(c.title)}</b><p>${esc(pretty(c.detail))}</p></div>`,
+      ).join("")}</div>
+    </div></details>`;
+}
+
+/** Evaluates a QuotaPolicyView at `now + aheadMs`, preserving live runtime flags from `json.policy`. */
+function policyAt(
+  json: QuotaJson,
+  now: number,
+  aheadMs: number,
+): QuotaPolicyView {
+  if (aheadMs === 0 && json.policy) return json.policy;
+  const runtime: Record<string, PoolPolicyRuntime> = {};
+  for (const p of json.policy?.pools ?? []) {
+    const accountErrors: Record<string, string> = {};
+    for (const d of p.accounts) {
+      if (d.lastError) accountErrors[d.id] = d.lastError;
+    }
+    runtime[p.provider] = {
+      enabled: p.enabled,
+      resetPending: p.resetPending,
+      lastAppliedAt: p.lastAppliedAt,
+      lastError: p.lastError,
+      accountErrors,
+    };
+  }
+  return evaluateQuotaPolicy(json.accounts, runtime, now + aheadMs);
+}
+
+/** Sends a toggle or apply action to POST /api/quota/policy. */
+export async function postQuotaPolicy(
+  body: { provider: string; enabled: boolean } | { action: "apply" },
+  signal: AbortSignal,
+): Promise<QuotaPolicyView> {
+  const res = await fetch("/api/quota/policy", {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const reply = (await res.json().catch(() => undefined)) as
+    | { ok?: boolean; policy?: QuotaPolicyView; error?: string }
+    | undefined;
+  if (!res.ok || !reply?.policy) {
+    throw new Error(reply?.error ?? `HTTP ${res.status}`);
+  }
+  return reply.policy;
+}
+
+export interface RoutingViewHandle {
+  render(json: QuotaJson | null, now: number): void;
+}
+
+/**
+ * Mounts the Routing (Pace plane) section into `section` inside a quota view.
+ * Keeps filter, look-ahead, selection, and in-flight POST state local to the
+ * view, while "The rules" lives in a sibling element that never re-renders.
+ */
+export function mountRoutingSection(
+  root: HTMLElement,
+  section: HTMLElement,
+  container: HTMLElement,
+  signal: AbortSignal,
+  onApplied: () => void,
+): RoutingViewHandle {
+  let latest: QuotaJson | null = null;
+  let filter = "all";
+  let ahead = 0;
+  let selectedId: string | null = null;
+  let hoverId: string | null = null;
+  let busy: string | null = null;
+  let byKeys = false;
+
+  const header = root.querySelector<HTMLElement>(".top");
+  const measure = () => {
+    if (header) root.style.setProperty("--top-h", `${header.offsetHeight}px`);
+  };
+  if (header && typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(measure);
+    ro.observe(header);
+    signal.addEventListener("abort", () => ro.disconnect());
+  }
+
+  function render(json: QuotaJson | null, now: number): void {
+    latest = json;
+    if (!json?.accounts.length) {
+      section.hidden = true;
+      container.innerHTML = "";
+      return;
+    }
+    section.hidden = false;
+
+    const activeFocus = byKeys
+      ? (document.activeElement as HTMLElement | null)?.dataset?.focus
+      : undefined;
+
+    const view = policyAt(json, now, ahead);
+    const nowView = ahead ? policyAt(json, now, 0) : view;
+    const byId = new Map(json.accounts.map((a) => [a.id, a]));
+    const eligible = view.pools.filter((p) => p.eligible);
+    const quiet = view.pools.filter((p) => !p.eligible);
+
+    if (filter !== "all" && !eligible.some((p) => p.provider === filter)) {
+      filter = "all";
+    }
+    const decisions = eligible.flatMap((p) =>
+      p.accounts.map((d) => ({ p, d })),
+    );
+    if (
+      selectedId &&
+      !decisions.some(
+        (x) =>
+          x.d.id === selectedId &&
+          (filter === "all" || x.p.provider === filter),
+      )
+    ) {
+      selectedId = null;
+    }
+
+    const states = eligible.length
+      ? eligible
+          .map(
+            (p) =>
+              `${poolName(p.provider)} ${poolState(p, busy).label.toLowerCase()}`,
+          )
+          .join(", ")
+      : "no multi-account pools";
+
+    const hasActiveWork = eligible.some((p) => p.enabled || p.resetPending);
+
+    container.innerHTML = `
+      <h2 class="section">Routing <span class="what">${esc(states)}${view.nextWakeAt ? `, next check ${esc(quotaTime(view.nextWakeAt, now))}` : ""}</span>
+        <span class="end"><button type="button" class="tool" data-act="apply" data-focus="apply" ${busy || ahead || !hasActiveWork ? "disabled" : ""} title="${hasActiveWork ? "Fetch fresh quota and apply priorities to CLIProxyAPI now" : "Enable routing on at least one pool first"}">${busy === "all" ? `<span class="spin"></span> applying` : "Apply now"}</button></span></h2>
+      <div class="deck">
+        <div class="plane-col">
+          <div class="ctl-bar">
+            <span class="ctl" role="group" aria-label="Pools on the map and in the list"><span class="lab">show</span>${[
+              "all",
+              ...eligible.map((p) => p.provider),
+            ]
+              .map(
+                (k) =>
+                  `<button type="button" class="tool" data-filter="${esc(k)}" data-focus="f-${esc(k)}" aria-pressed="${filter === k}">${k === "all" ? "all" : esc(poolName(k))}</button>`,
+              )
+              .join("")}</span>
+            <span class="ctl" role="group" aria-label="Look ahead"><span class="lab">look ahead</span>${AHEAD_STEPS.map(
+              ([ms, w]) =>
+                `<button type="button" class="tool" data-ahead="${ms}" data-focus="a-${ms}" aria-pressed="${ahead === ms}">${esc(w)}</button>`,
+            ).join("")}</span>
+          </div>
+          ${ahead ? `<p class="ahead-note">In ${esc(dur(ahead))}, at ${esc(quotaTime(now + ahead, now))}, if no account were used from now on. <button type="button" data-ahead="0" data-focus="back">Back to now</button></p>` : ""}
+          ${plane(decisions, nowView, byId, now)}
+          <div class="key"><span><i class="k-ring"></i>ring: 5-hour window</span><span><i class="k-gate"></i>holds a promotion, 50%</span><span><i class="k-hot"></i>parks at −1, 85%</span><span><i class="k-band"></i>top band: 100% used or cooling down</span></div>
+          ${selectedId ? "" : `<p class="hint">Pick a dot or a row: its row opens with the checks the policy ran.</p>`}
+        </div>
+        <div class="console-col">
+          ${eligible.map((p) => consoleOf(p, byId, now)).join("")}
+          ${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}
+        </div>
+      </div>`;
+    measure();
+    if (activeFocus) {
+      container
+        .querySelector<HTMLElement>(`[data-focus="${CSS.escape(activeFocus)}"]`)
+        ?.focus();
+    }
+  }
+
+  function plane(
+    decisions: { p: PoolPolicyView; d: AccountPolicyDecision }[],
+    nowView: QuotaPolicyView,
+    byId: Map<string, QuotaAccount>,
+    now: number,
+  ): string {
+    const R = POLICY_RULES;
+    const expX = X(1 - R.expiringMs / (7 * DAY));
+    const near = R.nearWeekly;
+    const enter = R.behindEnter * 100;
+    const stay = R.behindExit * 100;
+    const words = [
+      { x: 1.5, y: -6.7, t: "−2 over limit", cls: "rl over" },
+      { x: 1.5, y: 4.6, t: "−1 near limit", cls: "rl near" },
+      {
+        x: 21.5,
+        y: 4.6,
+        t: `${pct(near)} used before ${pct(near)} gone`,
+        cls: "",
+      },
+      { x: 4, y: 30, t: "0 normal", cls: "rl zero" },
+      { x: 4, y: 33.6, t: "on pace or ahead: shared by weight", cls: "" },
+      { x: 25, y: 97.2, t: "+1 use first", cls: "rl up" },
+      {
+        x: 25,
+        y: 93.6,
+        t: `${Math.round(enter)} pts behind; stays to ${Math.round(stay)}`,
+        cls: "",
+      },
+    ];
+    const boxes: Box[] = words.map((w) => ({
+      l: w.x,
+      r: w.x + w.t.length * CH * (w.cls ? 1.07 : 1),
+      t: w.y - 2.4,
+      b: w.y + 0.7,
+    }));
+    boxes.push({
+      l: expX + 0.2,
+      r: expX + 3,
+      t: 96.5 - 22 * CH * 1.07,
+      b: 96.5,
+    });
+
+    const uid = `qp-${Math.random().toString(36).slice(2, 7)}`;
+    let html = `<svg class="plane" viewBox="-9 -13 113 126" role="group" aria-label="Each account by the share of its week gone and used">
+      <defs>
+        <pattern id="${uid}-stay" width="2" height="2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="0.5" height="2" style="fill:color-mix(in oklab, var(--done) 35%, transparent)"/></pattern>
+        <pattern id="${uid}-cool" width="1.6" height="1.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.6" height="1.6" style="fill:var(--bg)"/><rect width="0.7" height="1.6" style="fill:var(--blocked)"/></pattern>
+      </defs>
+      <rect class="bg" x="0" y="0" width="100" height="100"/>
+      ${[25, 50, 75].map((v) => `<line class="grid" x1="${v}" y1="0" x2="${v}" y2="100"/><line class="grid" x1="0" y1="${v}" x2="100" y2="${v}"/>`).join("")}
+      <polygon class="reg-stay" points="${stay},100 ${enter},100 100,${enter} 100,${stay}" style="fill:url(#${uid}-stay)"/>
+      <polygon class="reg-behind" points="${enter},100 100,100 100,${enter}"/>
+      <polygon class="reg-expiring" points="${expX},100 100,100 100,${enter} ${expX},${100 - (expX - enter)}"/>
+      <rect class="reg-near" x="0" y="0" width="${near * 100}" height="${(1 - near) * 100}"/>
+      <rect class="reg-over" x="0" y="-11" width="100" height="11"/>
+      <line class="over-edge" x1="0" y1="0" x2="100" y2="0"/>
+      <line class="pace" x1="0" y1="100" x2="100" y2="0"/>
+      <line class="cut" x1="0" y1="${(1 - near) * 100}" x2="${near * 100}" y2="${(1 - near) * 100}"/>
+      <line class="cut" x1="${near * 100}" y1="0" x2="${near * 100}" y2="${(1 - near) * 100}"/>
+      <line class="cut green" x1="${expX}" y1="${100 - (expX - enter)}" x2="${expX}" y2="100"/>
+      ${words.map((w) => `<text class="${w.cls}" x="${w.x}" y="${w.y}">${esc(w.t)}</text>`).join("")}
+      <text class="rl zero" x="13" y="84" transform="rotate(-45 13 84)" style="font-weight:400">pace</text>
+      <text class="rl up" x="${expX + 2.2}" y="96.5" transform="rotate(-90 ${expX + 2.2} 96.5)">+2 use now, last ${Math.round(R.expiringMs / HOUR)} h</text>
+      ${[0, 25, 50, 75, 100].map((v) => `<text class="ax" x="${v}" y="104.5" text-anchor="middle">${v}%</text>`).join("")}
+      <text class="ax" x="100" y="109" text-anchor="end">of the week gone →</text>
+      ${[0, 50, 100].map((v) => `<text class="ax" x="-1.5" y="${100 - v + 0.9}" text-anchor="end">${v}%</text>`).join("")}
+      <text class="ax" x="-6.5" y="50" transform="rotate(-90 -6.5 50)" text-anchor="middle">used ↑</text>`;
+
+    const nowById = new Map<string, AccountPolicyDecision>();
+    if (ahead) {
+      for (const p of nowView.pools)
+        for (const d of p.accounts) nowById.set(d.id, d);
+    }
+
+    const shown = decisions
+      .filter(({ d }) => !d.disabled)
+      .map((x) => ({
+        ...x,
+        pos: position(x.d, byId.get(x.d.id), now + ahead),
+      }));
+
+    const dotBoxes: Box[] = shown.map(({ pos }) => ({
+      l: pos.x - 3.6,
+      r: pos.x + 3.6,
+      t: pos.y - 3.6,
+      b: pos.y + 3.6,
+    }));
+    const labels: { x: number; y: number; box: Box }[] = [];
+    const order = [...shown.keys()].sort(
+      (a, b) => (shown[a]?.pos.y ?? 0) - (shown[b]?.pos.y ?? 0),
+    );
+    for (const i of order) {
+      const entry = shown[i];
+      if (!entry) continue;
+      const { d, pos } = entry;
+      const s = d.short;
+      const by5h = Boolean(s && d.reason.includes(s.name));
+      const width = shortName(d.label).length * CH + (by5h ? 3.6 : 0);
+      const placed = place(pos, width, [
+        ...boxes,
+        ...dotBoxes.filter((_, j) => j !== i),
+      ]);
+      labels[i] = placed;
+      boxes.push(placed.box);
+    }
+
+    shown.forEach(({ p, d, pos }, i) => {
+      const off = filter !== "all" && filter !== p.provider;
+      const cls = [
+        `acc p-${esc(p.provider)}`,
+        d.tier === "hold" ? "hold" : "",
+        pos.cool ? "cool" : "",
+        pos.fresh ? "fresh" : "",
+        off ? "dim" : "",
+        d.id === selectedId ? "sel" : "",
+        d.id === hoverId ? "hl" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      let trail = "";
+      const prev = nowById.get(d.id);
+      if (ahead && prev) {
+        const was = position(prev, byId.get(d.id), now);
+        if (Math.hypot(was.x - pos.x, was.y - pos.y) > 1.5) {
+          trail = `<g class="p-${esc(p.provider)} ${off ? "dim" : ""}"><line class="trail" x1="${was.x}" y1="${was.y}" x2="${pos.x}" y2="${pos.y}"/><circle class="ghostdot" cx="${was.x}" cy="${was.y}" r="1.4"/></g>`;
+        }
+      }
+
+      const s = d.short;
+      const circ = 2 * Math.PI * 3.4;
+      const ring = s?.resetAt
+        ? `<circle class="ring-bg" cx="${pos.x}" cy="${pos.y}" r="3.4"/><circle class="ring ${s.used >= R.shortNear ? "hot" : s.used >= R.shortPromoteMax ? "gate" : ""}" cx="${pos.x}" cy="${pos.y}" r="3.4" stroke-dasharray="${Math.min(1, s.used) * circ} ${circ}" transform="rotate(-90 ${pos.x} ${pos.y})"/>`
+        : "";
+      const by5h = Boolean(s && d.reason.includes(s.name));
+      const flag = by5h
+        ? `<tspan class="flag ${d.tier === "near" ? "hot" : ""}" dx="0.8">5h</tspan>`
+        : "";
+      const spot = labels[i] ?? { x: pos.x + 4.4, y: pos.y + 1 };
+      const dotStyle = pos.cool ? ` style="fill:url(#${uid}-cool)"` : "";
+
+      html += `${trail}<g class="${cls}" data-id="${esc(d.id)}" data-focus="dot-${esc(d.id)}" tabindex="${off ? -1 : 0}" role="button" aria-pressed="${d.id === selectedId}" aria-label="${esc(d.label)}: ${esc(d.reason)}"><title>${esc(d.label)}: ${esc(d.reason)}</title>
+        <circle class="hit" cx="${pos.x}" cy="${pos.y}" r="5"/>
+        <circle class="kb" cx="${pos.x}" cy="${pos.y}" r="6.3"/><circle class="halo" cx="${pos.x}" cy="${pos.y}" r="5.1"/>${ring}
+        <circle class="dotc"${dotStyle} cx="${pos.x}" cy="${pos.y}" r="2.1"/>
+        <text x="${spot.x}" y="${spot.y}">${esc(shortName(d.label))}${flag}</text></g>`;
+    });
+
+    return `${html}</svg>`;
+  }
+
+  function consoleOf(
+    p: PoolPolicyView,
+    byId: Map<string, QuotaAccount>,
+    now: number,
+  ): string {
+    const s = poolState(p, busy);
+    const isBusy = s.key === "busy";
+    const cause = wakeCause(p, byId);
+    const hidden = filter !== "all" && filter !== p.provider;
+
+    let line: string;
+    if (hidden) {
+      line = `${p.accounts.length} accounts hidden by the filter. <button type="button" class="linkish" data-filter="all" data-focus="all-${esc(p.provider)}">Show all pools</button>`;
+    } else if (p.enabled) {
+      line = `${s.key === "live" ? "Every account has its tier's priority." : s.key === "pending" ? esc(s.line) : ""} ${p.lastAppliedAt ? `Applied <b>${esc(ago(p.lastAppliedAt, now))}</b>.` : ""} ${p.nextWakeAt ? `Next check <b>${esc(quotaTime(p.nextWakeAt, now))}</b>${cause ? `, a minute after ${esc(cause)}` : ""}.` : ""}`;
+    } else if (p.resetPending) {
+      line = "The proxy keeps these priorities until the reset runs.";
+    } else {
+      line = `${esc(s.line)} Dashed numbers are what it would set. Turning off sets every account back to 0.`;
+    }
+
+    let alert = "";
+    if (!hidden) {
+      if (isBusy)
+        alert = `<div class="con-alert busy"><span class="spin"></span> ${esc(s.line)}</div>`;
+      else if (s.key === "error")
+        alert = `<div class="con-alert error"><span>${esc(s.line)}</span><button type="button" class="tool retry" data-act="apply" data-focus="retry-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Retry now</button></div>`;
+      else if (s.key === "resetting")
+        alert = `<div class="con-alert resetting"><span>${esc(s.line)}</span><button type="button" class="tool retry" data-act="apply" data-focus="reset-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Reset now</button></div>`;
+    }
+
+    return `<div class="con p-${esc(p.provider)}">
+      <div class="mode-line heading con-head">
+        <span class="segment"><span class="dot"></span><span class="title">${esc(poolName(p.provider))}</span><span class="what">${p.accounts.length} accounts</span></span>
+        <button type="button" class="segment toggle" data-toggle="${esc(p.provider)}" data-focus="t-${esc(p.provider)}" aria-pressed="${p.enabled}" ${isBusy ? "disabled" : ""} title="${p.enabled ? "Turn routing off: every account goes back to 0" : "Turn routing on: set each account's tier"}"><span class="square ${p.enabled ? "" : "off"}"></span>routing ${p.enabled ? "on" : "off"}</button>
+        <span class="spacer"></span>
+        <span class="segment"><span class="state s-${s.key}">${isBusy ? `<span class="spin"></span> ` : ""}${esc(s.label.toLowerCase())}</span>${s.key === "preview" || s.key === "pending" || s.key === "resetting" ? `<span class="what">${esc(s.word)}</span>` : ""}</span>
+      </div>
+      <p class="con-line">${line}</p>
+      ${alert}
+      ${
+        hidden
+          ? ""
+          : `<ol class="con-list">
+        <li class="crow head" aria-hidden="true"><span>tier</span><span>account</span><span>priority</span><span class="wk">used/gone</span><span class="sh">5 h</span><span class="rs">resets</span></li>
+        ${p.accounts.map((d) => crow(p, d, byId, now)).join("")}
+      </ol>
+      ${p.notes.map((n) => `<p class="con-line">${esc(n)}</p>`).join("")}`
+      }
+    </div>`;
+  }
+
+  function crow(
+    p: PoolPolicyView,
+    d: AccountPolicyDecision,
+    byId: Map<string, QuotaAccount>,
+    now: number,
+  ): string {
+    const t = d.tier === "hold" ? null : tierOf(d.recommendedPriority);
+    const next = nextPriority(d);
+    const failed = Boolean(d.lastError);
+    let pv: string;
+    if (d.action === "hold") {
+      pv = `${sign(d.currentPriority)} <span class="held">held</span>`;
+    } else if (next === null || next === d.currentPriority) {
+      pv = `${sign(d.currentPriority)} ${p.enabled ? `<span class="ok">✓</span>` : ""}`;
+    } else {
+      pv = `<span class="was">${sign(d.currentPriority)}</span> → <span class="to ${d.action === "would-set" ? "would" : ""}">${sign(next)}</span>${failed ? ` <span class="bad" title="${esc(d.lastError ?? "")}">!</span>` : ""}`;
+    }
+
+    const w = d.weekly;
+    const s = d.short;
+    const sCls = s?.resetAt
+      ? s.used >= POLICY_RULES.shortNear
+        ? "hot"
+        : s.used >= POLICY_RULES.shortPromoteMax
+          ? "gate"
+          : ""
+      : "";
+    const sel = d.id === selectedId;
+    const acc = byId.get(d.id);
+    const note =
+      d.warnings.length && !sel
+        ? `<span class="note">${esc(shortWarning(d, acc))}</span>`
+        : "";
+
+    const row = `<li class="crow t-${d.tier} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
+      <span class="g">${t ? sign(t.priority) : "="}</span>
+      <span class="nm"><span class="dot"></span>${esc(d.label)}</span>
+      <span class="pv">${pv}</span>
+      <span class="wk">${w && w.elapsed !== null ? `${Math.round(w.used * 100)}/${Math.round(w.elapsed * 100)}` : "—"}</span>
+      <span class="sh ${sCls}">${s?.resetAt ? pct(s.used) : "—"}</span>
+      <span class="rs">${w?.resetAt ? esc(quotaTime(w.resetAt, now + ahead)) : "—"}</span>
+      ${note}
+    </li>`;
+
+    return sel ? row + readout(d, acc, now) : row;
+  }
+
+  function readout(
+    d: AccountPolicyDecision,
+    acc: QuotaAccount | undefined,
+    now: number,
+  ): string {
+    const steps = trace(d, acc, now + ahead);
+    return `<li class="readout">
+      <p>${esc(d.reason)}.${d.weekly?.resetAt && d.weekly.timeLeftMs !== null ? ` <span class="dim">Week resets ${esc(quotaTime(d.weekly.resetAt, now + ahead))}, in ${esc(dur(d.weekly.timeLeftMs))}.</span>` : ""}</p>
+      ${d.lastError ? `<p class="err">Last patch failed: ${esc(d.lastError)}</p>` : ""}
+      ${d.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
+      <ol class="trace">${steps.map((s) => `<li class="${s.hit ? "hit" : ""}"><span class="mk"></span><span>${esc(s.text)}</span><span class="res">${esc(s.result ?? "")}</span></li>`).join("")}</ol>
+    </li>`;
+  }
+
+  function pick(id: string, fromMap: boolean): void {
+    selectedId = selectedId === id ? null : id;
+    if (latest) render(latest, Date.now());
+    if (fromMap && selectedId) {
+      container
+        .querySelector<HTMLElement>(`.crow[data-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }
+
+  async function mutate(
+    which: string,
+    body: { provider: string; enabled: boolean } | { action: "apply" },
+    label: string,
+  ): Promise<void> {
+    if (busy) return;
+    busy = which;
+    if (latest) render(latest, Date.now());
+    try {
+      await postQuotaPolicy(body, signal);
+      if (signal.aborted) return;
+      echo(label);
+      onApplied();
+    } catch (err) {
+      if (signal.aborted) return;
+      echo(`Quota routing failed: ${errorMessage(err)}`);
+    } finally {
+      if (!signal.aborted) {
+        busy = null;
+        if (latest) render(latest, Date.now());
+      }
+    }
+  }
+
+  container.addEventListener(
+    "click",
+    (e) => {
+      const el = (e.target as Element).closest<HTMLElement>(
+        "button, [data-id]",
+      );
+      if (!el) return;
+      if (el.dataset.toggle && latest) {
+        const provider = el.dataset.toggle;
+        const p = policyAt(latest, Date.now(), 0).pools.find(
+          (x) => x.provider === provider,
+        );
+        const next = !(p?.enabled ?? false);
+        void mutate(
+          provider,
+          { provider, enabled: next },
+          `${poolName(provider)} routing ${next ? "enabled" : "disabled (priorities reset to 0)"}`,
+        );
+        return;
+      }
+      if (el.dataset.act === "apply") {
+        void mutate("all", { action: "apply" }, "Applied quota routing policy");
+        return;
+      }
+      if (el.dataset.filter) {
+        filter = el.dataset.filter;
+        if (latest) render(latest, Date.now());
+        return;
+      }
+      if (el.dataset.ahead !== undefined) {
+        ahead = Number(el.dataset.ahead) || 0;
+        if (latest) render(latest, Date.now());
+        return;
+      }
+      if (el.dataset.id) {
+        pick(el.dataset.id, el.matches(".acc"));
+      }
+    },
+    { signal },
+  );
+
+  container.addEventListener(
+    "keydown",
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      if ((e.key === "Enter" || e.key === " ") && target?.dataset?.id) {
+        e.preventDefault();
+        pick(target.dataset.id, target.matches(".acc"));
+      }
+    },
+    { signal },
+  );
+
+  document.addEventListener(
+    "keydown",
+    () => {
+      byKeys = true;
+    },
+    { capture: true, signal },
+  );
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      byKeys = false;
+    },
+    { capture: true, signal },
+  );
+
+  container.addEventListener(
+    "pointerover",
+    (e) => {
+      const id =
+        (e.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id ??
+        null;
+      if (id === hoverId) return;
+      hoverId = id;
+      for (const el of container.querySelectorAll(".hl"))
+        el.classList.remove("hl");
+      if (id) {
+        for (const el of container.querySelectorAll(
+          `[data-id="${CSS.escape(id)}"]`,
+        )) {
+          el.classList.add("hl");
+        }
+      }
+    },
+    { signal },
+  );
+
+  container.addEventListener(
+    "pointerleave",
+    () => {
+      if (!hoverId) return;
+      hoverId = null;
+      for (const el of container.querySelectorAll(".hl"))
+        el.classList.remove("hl");
+    },
+    { signal },
+  );
+
+  return { render };
+}

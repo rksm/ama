@@ -46,6 +46,7 @@ import { bindReferences, esc } from "./html.ts";
 import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { QUOTA } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
+import { mountRoutingSection, routingRulesMarkup } from "./quota-routing.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -85,6 +86,10 @@ const MARKUP = `
     </h2>
     <div id="windows" class="time-axis"></div>
     <p class="legend"><span><i class="key current"></i>current window, filled to its use</span><span><i class="key elapsed"></i>elapsed</span><span><i class="key next"></i>next</span><span><i class="key cool"></i>cooldown</span><span><i class="key now"></i>now</span><span><i class="key dry"></i>forecast: the pool runs dry</span></p>
+  </section>
+  <section class="routing" id="routing-section" hidden>
+    <div id="routing"></div>
+    ${routingRulesMarkup()}
   </section>
 </main>`;
 
@@ -380,6 +385,15 @@ export function openQuota(
     const find = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const rows = find("rows");
+    const routing = mountRoutingSection(
+      root,
+      find("routing-section"),
+      find("routing"),
+      signal,
+      () => {
+        void load(false).then(update);
+      },
+    );
 
     function render(): void {
       const now = Date.now();
@@ -391,6 +405,7 @@ export function openQuota(
       find("windows").innerHTML = json ? windows(json, now) : "";
       find("span-7d").ariaPressed = String(span === "7d");
       find("span-5h").ariaPressed = String(span === "5h");
+      routing.render(json, now);
       updateSelection();
     }
 

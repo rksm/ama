@@ -2552,6 +2552,21 @@ Robert asked on 2026-11-28 whether a pool runs out before its accounts reset. Of
   - The history keeps each weekly window's ends: at an account's reset, the use that it saw last before it.
 - On the time axis, a chart under each pool's accounts, and per Antigravity group: the pool's mean so far as a solid line, lighter where it is the seed's estimate, a line per pace from now on, solid, dashed, and dotted, which drop at the resets, a dotted line at 100%, and the time that the pool runs dry shaded in red, or in amber for credits.
 
+*** Automatic routing policy
+
+Below the Windows time axis on =/quota=, a Routing section visualizes and optionally applies a cache-aware, priority-only routing policy to CLIProxyAPI (=src/view/quota-policy.ts=, =src/server/quota-policy.ts=, =src/page/quota-routing.ts=).
+
+- *Priority-only, tied tiers centered on 0:* the policy adjusts only CLIProxyAPI's integer ~priority~ via ~PATCH /v0/management/auth-files/fields~ and never writes ~weight~ or ~disabled~. Because CLIProxyAPI's 24-hour session affinity outranks priority, active conversations stay pinned to their cached account while new sessions follow the highest tier with an available account. Tied accounts share a tier so ~weighted-round-robin~ still spreads bursts and post-restart rebinds.
+- *Tiers (account-wide weekly and short windows only, evaluated in order):*
+  - ~-2~ (Over limit): account in cooldown, or weekly / short window at >= 100% (keeps new Codex sessions off accounts spending paid credits).
+  - ~-1~ (Near limit): weekly >= 92% before 92% of the week has elapsed (> 13.4 h left; monotonic, relaxing in the final 8%), or short window >= 85% with > 30 min left.
+  - ~+2~ (Use now) / ~+1~ (Use first): weekly pace deficit (~elapsed - used~) >= 10% (stays promoted until < 3% using CLIProxyAPI's current priority > 0 as hysteresis memory) and short window < 50% (or unnamed); ~+2~ when <= 24 h remain before weekly reset, ~+1~ otherwise.
+  - ~0~ (Normal): everything else (on pace, ahead of pace under 92%, or idle), and the proxy's default when off.
+  - ~hold~: if a live provider fetch errored and the last observation is older than 15 minutes (or never observed), that account's priority is left untouched.
+- *Persistence, reset, and scheduling:* per-pool toggles (~enabled~ and ~resetPending~, default off) persist in =quota-policy.json= in ~--state-dir~. Turning a pool off sets ~resetPending~ and actively patches its enabled accounts back to priority ~0~ (retrying on future fetches until all are confirmed at ~0~). When enabled, updates run on every quota refresh (5 min while active) plus a one-shot wake-up 60 s after the earliest upcoming reset or cooldown end across enabled pools.
+- *API:* ~GET /api/quota~ includes ~policy~ (pushed over =/api/events= too). ~GET /api/quota/policy~ returns the evaluated ~QuotaPolicyView~ (rules, tiers, constraints, per-pool state, and per-account recommendations). ~POST /api/quota/policy~ accepts ~{provider, enabled}~ to toggle a pool or ~{action: "apply"}~ to fetch and apply immediately.
+- *Visualization:* a sticky 2D Pace plane (~used~ vs. ~elapsed~, with the 5 tiers drawn as geometric regions, 5-hour progress rings, pool filter, and a look-ahead control from now to +2 d) beside per-pool consoles with mode-line switches, compact account rows that expand into the ordered rule trace, and a static "The rules" disclosure underneath.
+
 ** MCP servers
 
 Each harness keeps its MCP servers in config files of its own. The dashboard and ~ama mcp~ read and change those files on the agent's machine, and ask a running agent's harness how its servers are. The files stay the one source of truth (Robert's decisions of 2026-11-30, in [[*Decisions]]). =src/shared/mcp.ts= holds what the pages, the server, the runner, and ~ama mcp~ share: the types, the checks of a server's name and spec, the scopes of each harness, the apply modes, and the merge of the configured servers with the live ones.

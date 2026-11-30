@@ -57,6 +57,7 @@ export class QuotaPolicyManager {
   private readonly resetPending: Record<string, boolean>;
   private readonly lastAppliedAt = new Map<string, number>();
   private readonly lastError = new Map<string, string>();
+  private readonly accountErrors = new Map<string, Record<string, string>>();
 
   constructor(
     initial: SavedQuotaPolicy = { enabled: {}, resetPending: {} },
@@ -94,6 +95,7 @@ export class QuotaPolicyManager {
       this.resetPending[provider] = true;
     }
     this.lastError.delete(provider);
+    this.accountErrors.delete(provider);
     this.onSave();
   }
 
@@ -112,6 +114,7 @@ export class QuotaPolicyManager {
         resetPending: this.resetPending[provider] === true,
         lastAppliedAt: this.lastAppliedAt.get(provider) ?? null,
         lastError: this.lastError.get(provider) ?? null,
+        accountErrors: this.accountErrors.get(provider),
       };
     }
     return out;
@@ -151,6 +154,7 @@ export class QuotaPolicyManager {
       );
 
       let poolError: string | null = null;
+      const failedAccounts: Record<string, string> = {};
       for (const decision of patches) {
         const target = pool.enabled ? (decision.targetPriority as number) : 0;
         try {
@@ -158,14 +162,18 @@ export class QuotaPolicyManager {
           const acct = byId.get(decision.id);
           if (acct) acct.priority = target;
         } catch (err) {
-          poolError = errorMessage(err);
+          const msg = errorMessage(err);
+          failedAccounts[decision.id] = msg;
+          poolError ??= `${decision.label}: ${msg}`;
         }
       }
 
       if (poolError) {
         this.lastError.set(pool.provider, poolError);
+        this.accountErrors.set(pool.provider, failedAccounts);
       } else {
         this.lastError.delete(pool.provider);
+        this.accountErrors.delete(pool.provider);
         this.lastAppliedAt.set(pool.provider, now);
         if (!pool.enabled && this.resetPending[pool.provider]) {
           const allZero = accounts
