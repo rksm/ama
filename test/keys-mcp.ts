@@ -257,7 +257,7 @@ test("the agent's dialog lists the servers with their state, tools, and errors",
       `[...${card("search")}.querySelectorAll(".mcp-line .mcp-badge")].map((b) => b.textContent)`,
     ),
   ).toEqual(["unknown", "2 tools", "read-only"]);
-  expect(await buttonsIn(card("docs"))).toEqual(["Sign in"]);
+  expect(await buttonsIn(card("docs"))).toEqual(["Sign in", "Reset auth"]);
 
   // The tools unfold.
   const tools = `${card("search")}.querySelector("details")`;
