@@ -15,6 +15,7 @@ import {
   forecastAccounts,
   modelPool,
   type QuotaJson,
+  weightOf,
   windowBinds,
   windowSpan,
 } from "../view/quota.ts";
@@ -49,13 +50,7 @@ export interface Spend {
 /** Reads a machine's model calls, as readCalls does. Tests pass a stand-in, so that no check reads Robert's transcripts. */
 export type ReadCalls = (ssh: Target["ssh"], days: number) => Promise<Call[]>;
 
-/** A call's tokens, weighed by the ratios of the API prices: a cache read is a tenth of a fresh input token, a cache write 1.25 of one, and an output token 5. */
-export const weightOf = (t: {
-  input: number;
-  cacheRead: number;
-  cacheWrite: number;
-  output: number;
-}) => t.input + 0.1 * t.cacheRead + 1.25 * t.cacheWrite + 5 * t.output;
+export { weightOf };
 
 /**
  * The spends of the last weeks: each machine's calls, and the stats' turns
@@ -129,6 +124,55 @@ function cumulative(
 const round = (n: number) => Math.round(n * 10_000) / 10_000;
 
 /**
+ * Calibrates each pool window's conversion rate from token weight (weightOf)
+ * to account-window share (in accounts per unit weight), using the spends in
+ * the accounts' current windows. Keys are "<provider> <window>".
+ */
+export function calibrateRates(
+  quota: Omit<QuotaJson, "history">,
+  spends: Spend[],
+  now: number,
+): Record<string, number> {
+  const since = now - SEED_MS;
+  const rates: Record<string, number> = {};
+  for (const pool of quota.pools)
+    for (const w of pool.windows) {
+      const fit = fitWindow(quota, pool.provider, w.name, spends, since, now);
+      if (fit) rates[`${pool.provider} ${w.name}`] = fit.rate;
+    }
+  return rates;
+}
+
+function fitWindow(
+  quota: Omit<QuotaJson, "history">,
+  provider: string,
+  name: string,
+  spends: Spend[],
+  since: number,
+  now: number,
+) {
+  const span = windowSpan(name);
+  const accounts = forecastAccounts(quota.accounts, provider, name, now);
+  const own = spends.filter(
+    (s) =>
+      s.provider === provider &&
+      s.at >= since &&
+      windowBinds(name, s.model, s.group),
+  );
+  if (!span || !accounts.length || !own.length) return null;
+  const n = accounts.length;
+  const sum = cumulative(own, since, now);
+  const spent = (from: number, to: number) => sum(to) - sum(from);
+  // The rate, in accounts per weight, at which the spends of the
+  // accounts' current windows come to their use now.
+  const used = accounts.reduce((total, a) => total + a.used, 0);
+  const current =
+    accounts.reduce((total, a) => total + spent(a.resetAt - span, now), 0) / n;
+  if (used < 0.005 || current <= 0) return null;
+  return { span, accounts, own, spent, rate: used / current };
+}
+
+/**
  * The estimated samples of each pool window, one an hour from its first
  * spend up to `ends[key]`, its first measured sample. A window whose
  * accounts used nothing, or whose current windows hold no spend, gets none.
@@ -146,31 +190,10 @@ export function estimate(
   for (const pool of quota.pools)
     for (const w of pool.windows) {
       const key = `${pool.provider} ${w.name}`;
-      const span = windowSpan(w.name);
-      const accounts = forecastAccounts(
-        quota.accounts,
-        pool.provider,
-        w.name,
-        now,
-      );
-      const own = spends.filter(
-        (s) =>
-          s.provider === pool.provider &&
-          s.at >= since &&
-          windowBinds(w.name, s.model, s.group),
-      );
-      if (!span || !accounts.length || !own.length) continue;
+      const fit = fitWindow(quota, pool.provider, w.name, spends, since, now);
+      if (!fit) continue;
+      const { span, accounts, own, spent, rate } = fit;
       const n = accounts.length;
-      const sum = cumulative(own, since, now);
-      const spent = (from: number, to: number) => sum(to) - sum(from);
-      // The rate, in accounts per weight, at which the spends of the
-      // accounts' current windows come to their use now.
-      const used = accounts.reduce((total, a) => total + a.used, 0);
-      const current =
-        accounts.reduce((total, a) => total + spent(a.resetAt - span, now), 0) /
-        n;
-      if (used < 0.005 || current <= 0) continue;
-      const rate = used / current;
       const samples: Sample[] = [];
       const first = Math.min(...own.map((s) => s.at));
       const end = ends[key] ?? now;

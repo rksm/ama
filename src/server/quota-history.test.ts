@@ -312,4 +312,47 @@ describe("the quota's history", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  test("calibrates and persists token-weight rates even when history already holds a week", async () => {
+    const now = start + 10 * DAY;
+    const week = now + 120 * HOUR;
+    const spends: Spend[] = [];
+    for (let at = now - 48 * HOUR + HOUR / 2; at < now; at += HOUR)
+      spends.push({
+        provider: "claude",
+        group: null,
+        model: "claude-opus-5-5",
+        at,
+        weight: 100,
+      });
+    const history = new QuotaHistory(
+      {
+        last: {},
+        estimated: {},
+        seed: 2,
+        ends: {},
+        samples: { "claude 7d": [[now - 8 * DAY, 0.1, null]] },
+      },
+      () => {},
+      async () => spends,
+    );
+    const quota = answer(now, [
+      [0.2, week],
+      [0.28, week],
+    ]);
+    expect(await history.seed(quota)).toBe(true);
+    expect(history.rates()["claude 7d"]).toBeCloseTo(0.0001, 8);
+    expect(history.saved().ratesAt).toBe(now);
+
+    const dir = await mkdtemp(join(tmpdir(), "quota-history-rates-"));
+    try {
+      const file = join(dir, "quota-history.json");
+      await Bun.write(file, JSON.stringify(history.saved()));
+      const loaded = await loadQuotaHistory(file);
+      expect(loaded.rates?.["claude 7d"]).toBeCloseTo(0.0001, 8);
+      expect(loaded.ratesAt).toBe(now);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

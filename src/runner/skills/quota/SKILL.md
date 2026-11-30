@@ -7,18 +7,20 @@ description: Check the quota and forecasts of Robert's model account pools with 
 
 You run as an agent of all-my-agents (`ama`). Robert's harnesses reach their models through a shared proxy with pools of subscription accounts. Each pool has rate-limit windows (such as 5 hours and 7 days). The dashboard server pushes the latest quota snapshot to every online machine's runtime folder, so `ama quota` reads it locally without calling the dashboard over the network.
 
-## Check the pools
+## Check the pools and your spend
 
 ```bash
 ama quota
+ama quota --me
 ama quota --model claude-fable-5-2
 ama quota --format json
 ```
 
 - `ama quota` leads with your own model's pool and binding windows (from `$AMA_AGENT`), then lists every pool with its usable accounts, windows, next resets, cooldowns, credits, and three forecast paces (`24h`/`1h`, `week`/`window`, and `usual`).
+- `ama quota --me` also reads your own and your local workers' transcripts (open and closed) to show turns, tokens, notional API cost, and your task's estimated share of the current quota windows. Use it mid-task to gauge how fast a task or fan-out is burning quota.
 - `ama quota --model MODEL` checks a specific model's pool before starting workers on it.
 - `ama agent start` also prints a one-line quota summary for the worker's model to stderr when a snapshot is available.
-- Always check the snapshot age in the first line. If the last fetch failed, `ama quota` warns and shows the previous snapshot.
+- Always check the snapshot age in the first line. If the last fetch failed, `ama quota` warns and shows the previous snapshot. Note that window shares are estimates (calibrated from recent transcript weights against pool usage; for Codex they are rougher when accounts take uneven shares), and in-progress turns appear only once flushed to the transcript.
 
 ## How pools work
 

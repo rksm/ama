@@ -114,6 +114,7 @@ test("a read takes only what a transcript got since the last one, and nothing of
       name: "m",
       project: "ama",
       kind: "meta",
+      parent: null,
       page: "/agents/storm/m",
       harness: "claude",
       model: "claude-opus-5-5",
@@ -128,6 +129,7 @@ test("a read takes only what a transcript got since the last one, and nothing of
       name: "c",
       project: "ama",
       kind: "agent",
+      parent: null,
       page: expect.stringMatching(/^\/closed\//),
       harness: "claude",
       model: "claude-opus-5-5",
@@ -220,10 +222,10 @@ test("a sub-agent's turns and a harness's subagent's turns count, each marked", 
   await stats.refresh();
   expect(reads.sort()).toEqual(["one/task@0", "one@0", "three@0", "two@0"]);
   const json = stats.json(PRICES);
-  expect(json.agents.map((a) => [a.name, a.kind, a.page])).toEqual([
-    ["m", "meta", "/agents/storm/m"],
-    ["w", "worker", "/agents/storm/w"],
-    ["x", "worker", ""],
+  expect(json.agents.map((a) => [a.name, a.kind, a.parent, a.page])).toEqual([
+    ["m", "meta", null, "/agents/storm/m"],
+    ["w", "worker", "storm:m", "/agents/storm/w"],
+    ["x", "worker", "storm:m", ""],
   ]);
   // The agent's own turn, its subagent's turn under it, and the sub-agents' turns.
   expect(json.turns.map((row) => [row[0], row[17]])).toEqual([
@@ -284,6 +286,7 @@ test("open agents without turns or a conversation still appear with their lifecy
       name: "fresh",
       project: "ama",
       kind: "agent",
+      parent: null,
       page: "/agents/storm/fresh",
       harness: "codex",
       model: "gpt-5.4",

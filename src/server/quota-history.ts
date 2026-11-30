@@ -17,7 +17,13 @@ import {
   type WindowHistory,
   windowSpan,
 } from "../view/quota.ts";
-import { estimate, SEED_MS, SEED_VERSION, type Spend } from "./quota-seed.ts";
+import {
+  calibrateRates,
+  estimate,
+  SEED_MS,
+  SEED_VERSION,
+  type Spend,
+} from "./quota-seed.ts";
 import { loadJson } from "./saved.ts";
 
 const HOUR = 3_600_000;
@@ -41,6 +47,10 @@ export interface SavedHistory {
   seed: number;
   /** Each weekly pool window's ends, by "<provider> <window>": when an account's window reset, the account, and its use, the last that the history saw. */
   ends: Record<string, [at: number, account: string, used: number][]>;
+  /** Calibrated accounts used per unit token weight (weightOf), by "<provider> <window>". */
+  rates?: Record<string, number>;
+  /** When `rates` was last calibrated, in ms. */
+  ratesAt?: number;
 }
 
 export function quotaHistoryFile(stateDir: string): string {
@@ -96,6 +106,11 @@ export function loadQuotaHistory(file: string): Promise<SavedHistory> {
         ),
       ],
     );
+    const rates = Object.entries(isObject(data.rates) ? data.rates : {}).filter(
+      (e): e is [string, number] => isNumber(e[1]) && e[1] > 0,
+    );
+    const ratesAt =
+      isNumber(data.ratesAt) && data.ratesAt > 0 ? data.ratesAt : undefined;
     return {
       last: Object.fromEntries(last),
       samples: Object.fromEntries(samples),
@@ -103,6 +118,8 @@ export function loadQuotaHistory(file: string): Promise<SavedHistory> {
       ends: Object.fromEntries(ends),
       // The first seed wrote no version.
       seed: isNumber(data.seed) ? data.seed : estimated.length ? 1 : 0,
+      ...(rates.length > 0 && { rates: Object.fromEntries(rates) }),
+      ...(ratesAt !== undefined && { ratesAt }),
     };
   });
 }
@@ -122,6 +139,11 @@ export class QuotaHistory {
 
   saved(): SavedHistory {
     return this.data;
+  }
+
+  /** Calibrated accounts per unit token weight (weightOf), by "<provider> <window>". */
+  rates(): Record<string, number> {
+    return { ...(this.data.rates ?? {}) };
   }
 
   /** Adds a sample of each window of the answer's pools, and returns what the history says of each then. */
@@ -185,7 +207,8 @@ export class QuotaHistory {
   /**
    * Puts the seed's estimates before the first sample of each window of the
    * answer whose history is shorter than a week and that no seed reached,
-   * once a run. Resolves to whether it ran.
+   * and calibrates token-weight-to-window-share rates when missing or older
+   * than a day, once a run. Resolves to whether it changed anything.
    */
   async seed(quota: Omit<QuotaJson, "history">): Promise<boolean> {
     const now = quota.fetchedAt;
@@ -199,21 +222,35 @@ export class QuotaHistory {
         !(key in this.data.estimated) &&
         now - (this.data.samples[key]?.[0]?.[0] ?? now) < 7 * DAY,
     );
-    if (!short.length) return false;
+    const needRates =
+      keys.length > 0 &&
+      (Object.keys(this.data.rates ?? {}).length === 0 ||
+        now - (this.data.ratesAt ?? 0) > DAY);
+    if (!short.length && !needRates) return false;
     this.seeded = true;
     const spends = await this.spends();
-    // The samples may have grown while the spends were read.
-    const ends = Object.fromEntries(
-      short.map((key) => [key, this.data.samples[key]?.[0]?.[0] ?? now]),
-    );
-    const estimates = estimate(quota, spends, now, ends);
-    for (const key of short) {
-      const made = estimates[key] ?? [];
-      this.data.samples[key] = [...made, ...(this.data.samples[key] ?? [])];
-      this.data.estimated[key] = made.length ? (ends[key] ?? now) : 0;
+    let changed = false;
+    if (short.length > 0) {
+      // The samples may have grown while the spends were read.
+      const ends = Object.fromEntries(
+        short.map((key) => [key, this.data.samples[key]?.[0]?.[0] ?? now]),
+      );
+      const estimates = estimate(quota, spends, now, ends);
+      for (const key of short) {
+        const made = estimates[key] ?? [];
+        this.data.samples[key] = [...made, ...(this.data.samples[key] ?? [])];
+        this.data.estimated[key] = made.length ? (ends[key] ?? now) : 0;
+      }
+      changed = true;
     }
-    this.save();
-    return true;
+    const calibrated = calibrateRates(quota, spends, now);
+    if (Object.keys(calibrated).length > 0) {
+      this.data.rates = { ...(this.data.rates ?? {}), ...calibrated };
+      this.data.ratesAt = now;
+      changed = true;
+    }
+    if (changed) this.save();
+    return changed;
   }
 
   /** Drops the estimates of an older seed, so that the seed runs again, and keeps the measured samples. */

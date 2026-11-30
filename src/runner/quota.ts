@@ -18,6 +18,7 @@ import {
   type QuotaAccount,
   type QuotaJson,
   type QuotaPool,
+  type QuotaPrice,
   type QuotaSnapshot,
   quotaTime,
   WARN_USED,
@@ -34,6 +35,7 @@ import {
   sessionPaths,
 } from "./paths.ts";
 import { isObject, readRecord } from "./record.ts";
+import { readTaskSpend, spendMarkdown, type TaskSpend } from "./spend.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -50,13 +52,15 @@ const MODELS: Record<string, string> = {
 };
 
 export const QUOTA_USAGE = `Usage:
-  ama quota [--model MODEL] [--session NAME] [--format md|json]
+  ama quota [--me | --agent ID] [--model MODEL] [--session NAME] [--format md|json]
 
 Prints the model accounts' quota and forecasts from the latest snapshot
 that the dashboard server pushed to this machine's runtime folder.
 Inside an ama agent ($AMA_AGENT), it leads with that agent's model and
 binding windows, then lists all pools. --model leads with MODEL instead.
---format defaults to md (or json for structured output with forecasts).`;
+--me (or --agent ID) also reads the agent's and its local workers'
+transcripts to show turns, tokens, notional cost, and estimated quota
+window share. --format defaults to md (or json for structured output).`;
 
 /** Reads the pushed quota snapshot from this machine's runtime folder, or null if absent. */
 export async function readQuotaSnapshot(
@@ -76,7 +80,36 @@ export async function readQuotaSnapshot(
     ? (parsed.quota as unknown as QuotaJson)
     : null;
   const error = typeof parsed.error === "string" ? parsed.error : null;
-  return { quota, error };
+  const rates = isObject(parsed.rates)
+    ? Object.fromEntries(
+        Object.entries(parsed.rates).filter(
+          (e): e is [string, number] =>
+            typeof e[1] === "number" && Number.isFinite(e[1]) && e[1] > 0,
+        ),
+      )
+    : undefined;
+  const readPriceMap = (raw: unknown) =>
+    isObject(raw)
+      ? Object.fromEntries(
+          Object.entries(raw).filter(
+            (e): e is [string, QuotaPrice] =>
+              isObject(e[1]) &&
+              typeof e[1].input === "number" &&
+              typeof e[1].cacheRead === "number" &&
+              typeof e[1].cacheWrite === "number" &&
+              typeof e[1].output === "number",
+          ),
+        )
+      : undefined;
+  const ownPrices = readPriceMap(parsed.ownPrices);
+  const prices = readPriceMap(parsed.prices);
+  return {
+    quota,
+    error,
+    ...(rates && Object.keys(rates).length > 0 && { rates }),
+    ...(ownPrices && Object.keys(ownPrices).length > 0 && { ownPrices }),
+    ...(prices && Object.keys(prices).length > 0 && { prices }),
+  };
 }
 
 /** Runs `ama quota` and returns its exit code. */
@@ -86,6 +119,8 @@ export async function quotaCommand(
   now = Date.now(),
 ): Promise<number> {
   let values: {
+    me?: boolean;
+    agent?: string;
     model?: string;
     session?: string;
     format?: string;
@@ -97,6 +132,8 @@ export async function quotaCommand(
       args,
       allowPositionals: true,
       options: {
+        me: { type: "boolean" },
+        agent: { type: "string" },
         model: { type: "string" },
         session: { type: "string" },
         format: { type: "string" },
@@ -115,10 +152,25 @@ export async function quotaCommand(
     console.error(`ama quota: unexpected "${positionals[0]}"\n${QUOTA_USAGE}`);
     return 2;
   }
+  if (values.me && values.agent !== undefined) {
+    console.error("ama quota: give --me or --agent, not both");
+    return 2;
+  }
   const format = values.format ?? "md";
   if (format !== "md" && format !== "json") {
     console.error(`ama quota: --format must be md or json, not "${format}"`);
     return 2;
+  }
+
+  let spendTarget: string | null = null;
+  if (values.me) {
+    if (!env.AMA_AGENT) {
+      console.error("ama quota: --me needs $AMA_AGENT, or pass --agent ID");
+      return 2;
+    }
+    spendTarget = env.AMA_AGENT;
+  } else if (values.agent !== undefined) {
+    spendTarget = values.agent;
   }
 
   let snapshot: QuotaSnapshot | null;
@@ -129,16 +181,39 @@ export async function quotaCommand(
     return 1;
   }
 
-  const model = values.model ?? (await callerModel(values.session, env));
+  let spend: TaskSpend | null = null;
+  if (spendTarget !== null) {
+    try {
+      const session = sessionName(values.session, env);
+      spend = await readTaskSpend(spendTarget, session, env, snapshot, now);
+    } catch (err) {
+      console.error(`ama quota: ${errorMessage(err)}`);
+      return 1;
+    }
+  }
+
+  const model =
+    values.model ??
+    (await agentModel(
+      spendTarget ?? env.AMA_AGENT ?? null,
+      values.session,
+      env,
+    ));
   if (!snapshot) {
     if (format === "json") {
       console.log(
-        JSON.stringify({ available: false, model, error: null }, null, 2),
+        JSON.stringify(
+          { available: false, model, error: null, ...(spend && { spend }) },
+          null,
+          2,
+        ),
       );
     } else {
-      console.log(
+      const lines = [
         "Quota unavailable: no snapshot has been pushed to this machine yet (quota may be off in config.yaml, or the dashboard has not fetched yet).",
-      );
+      ];
+      if (spend) lines.push("", ...spendMarkdown(spend));
+      console.log(lines.join("\n"));
     }
     return 0;
   }
@@ -146,33 +221,42 @@ export async function quotaCommand(
     if (format === "json") {
       console.log(
         JSON.stringify(
-          { available: false, model, error: snapshot.error },
+          {
+            available: false,
+            model,
+            error: snapshot.error,
+            ...(spend && { spend }),
+          },
           null,
           2,
         ),
       );
     } else {
-      console.log(
+      const lines = [
         `Quota unavailable: last fetch failed (${snapshot.error ?? "unknown error"}).`,
-      );
+      ];
+      if (spend) lines.push("", ...spendMarkdown(spend));
+      console.log(lines.join("\n"));
     }
     return 0;
   }
 
   if (format === "json") {
-    console.log(JSON.stringify(quotaCliJson(snapshot, model, now), null, 2));
+    console.log(
+      JSON.stringify(quotaCliJson(snapshot, model, now, spend), null, 2),
+    );
   } else {
-    console.log(quotaMarkdown(snapshot, model, now));
+    console.log(quotaMarkdown(snapshot, model, now, spend));
   }
   return 0;
 }
 
-/** Looks up the calling agent's model from its local record when $AMA_AGENT is set. */
-async function callerModel(
+/** Looks up an agent's model from its local record. */
+async function agentModel(
+  id: string | null,
   sessionFlag: string | undefined,
   env: Env,
 ): Promise<string | null> {
-  const id = env.AMA_AGENT;
   if (!id) return null;
   try {
     const paths = sessionPaths(sessionName(sessionFlag, env), env);
@@ -270,6 +354,7 @@ export function quotaMarkdown(
   snapshot: QuotaSnapshot,
   model: string | null,
   now: number,
+  spend: TaskSpend | null = null,
 ): string {
   const quota = snapshot.quota as QuotaJson;
   const stale = now - quota.fetchedAt > STALE_MS;
@@ -293,6 +378,10 @@ export function quotaMarkdown(
     } else {
       lines.push("", `Model \`${model}\`: no quota pool tracks this model.`);
     }
+  }
+
+  if (spend) {
+    lines.push("", ...spendMarkdown(spend));
   }
 
   lines.push("", "## Pools");
@@ -378,6 +467,7 @@ export function quotaCliJson(
   snapshot: QuotaSnapshot,
   model: string | null,
   now: number,
+  spend: TaskSpend | null = null,
 ) {
   const quota = snapshot.quota as QuotaJson;
   const mq = model ? modelQuota(quota, model, now) : null;
@@ -389,6 +479,7 @@ export function quotaCliJson(
     error: snapshot.error,
     model,
     modelQuota: mq,
+    ...(spend && { spend }),
     pools: sortedPools(quota.pools).map((pool) => {
       const live = poolLive(quota.accounts, pool.provider, now);
       return {

@@ -16,6 +16,8 @@ export interface StatsAgentJson {
   project: string;
   /** "worker" is a sub-agent: an agent that another agent started. */
   kind: "agent" | "meta" | "scratch" | "worker";
+  /** For a worker, its parent's ID (`<machine>:<agent ID>`), or null. */
+  parent: string | null;
   /** The path of its page: the conversation of an open agent, or the closed agent's. Empty for a sub-agent that closed, which has none. */
   page: string;
   /** The agent's current or final harness. */

@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import type { Call } from "../conversation/usage.ts";
 import { type QuotaAccount, quotaPools } from "../view/quota.ts";
 import type { Target } from "./machine.ts";
-import { estimate, readSpends, type Spend, weightOf } from "./quota-seed.ts";
+import {
+  calibrateRates,
+  estimate,
+  readSpends,
+  type Spend,
+  weightOf,
+} from "./quota-seed.ts";
 import type { Stats } from "./stats.ts";
 
 const HOUR = 3_600_000;
@@ -89,6 +95,16 @@ describe("the seed's estimates", () => {
     // The spends ended before the current week began.
     const old = hourly(10, 100).filter((s) => s.at < now - 3 * DAY);
     expect(estimate(answer([[0.3, 120]]), old, now, {})).toEqual({});
+  });
+
+  test("calibrateRates returns accounts per unit token weight per window", () => {
+    const quota = answer([
+      [0.2, 120],
+      [0.28, 120],
+    ]);
+    // 48h of 100 weight/h = 4800 weight -> 0.48 accounts => rate = 0.0001 accounts/weight.
+    const rates = calibrateRates(quota, hourly(10, 100), now);
+    expect(rates["claude 7d"]).toBeCloseTo(0.0001, 8);
   });
 });
 

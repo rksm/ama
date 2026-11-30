@@ -78,11 +78,33 @@ export interface QuotaJson {
   history: WindowHistory[];
 }
 
+/** A model's price in dollars per million tokens, as pushed in quota.json for notional cost estimates. */
+export interface QuotaPrice {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
 /** What the server pushes to each machine's runtime folder (quota.json) and sends on /api/events. */
 export interface QuotaSnapshot {
   quota: QuotaJson | null;
   error: string | null;
+  /** Accounts used per unit token weight (weightOf), by "<provider> <window>" (from quota-seed calibration). */
+  rates?: Record<string, number>;
+  /** config.yaml's stats.prices overrides (checked before `prices`, matching Prices.of). */
+  ownPrices?: Record<string, QuotaPrice>;
+  /** Fetched model prices for main providers (dollars per million tokens) for local notional cost estimates. */
+  prices?: Record<string, QuotaPrice>;
 }
+
+/** A call's or turn's tokens, weighed by API price ratios: cache read 0.1, cache write 1.25, output 5. */
+export const weightOf = (t: {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}): number => t.input + 0.1 * t.cacheRead + 1.25 * t.cacheWrite + 5 * t.output;
 
 /**
  * What the server's saved answers say of a pool's window

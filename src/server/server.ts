@@ -315,7 +315,21 @@ export async function startDashboard(options: DashboardOptions) {
     targets,
     (json, error) => {
       store.setQuota(json, error);
-      quotaPusher.update({ quota: json, error }, onlineTargets());
+      const rates = quotaHistory.rates();
+      const ownPrices = store.getConfig().stats.prices;
+      const snapshotPrices = prices.forSnapshot();
+      quotaPusher.update(
+        {
+          quota: json,
+          error,
+          ...(Object.keys(rates).length > 0 && { rates }),
+          ...(Object.keys(ownPrices).length > 0 && { ownPrices }),
+          ...(Object.keys(snapshotPrices).length > 0 && {
+            prices: snapshotPrices,
+          }),
+        },
+        onlineTargets(),
+      );
     },
     options.askQuota,
     quotaHistory,

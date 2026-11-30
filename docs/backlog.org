@@ -35,12 +35,6 @@ Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope")
 - Whether a queued prompt should wait while a Codex async question is open.
 - Whether to insert a notice before the next prompt after resuming from a death inside a tool call.
 
-* Quota and stats for agents
-
-Follow-up after Phase 1 (~ama quota~, pushed runtime snapshots, ~ama agent start~ quota line, and bundled ~quota~ skill):
-
-- [ ] *Own-task spend (Phase 2):* add ~parent~ to ~StatsAgentJson~ (from ~runner.parent~) so a caller can sum its own and its workers' spend, and expose an agent's estimated share of the weekly quota window (via ~weightOf~ / seed rates in =src/server/quota-seed.ts=) plus tokens and notional cost in ~ama quota --me~ (or a compact ~ama stats --me~).
-
 * Live changes
 
 - [ ] *Week-of-use check:* count runner reloads and fallbacks from the runners' logs after a week of real use.

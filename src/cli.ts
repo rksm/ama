@@ -110,11 +110,13 @@ export const USAGE = `Usage:
       https URLs, but no http URL. Only an agent that ama runs can show
       one: ama skill show says more.
 
-  ama quota [--model MODEL] [--session NAME] [--format md|json]
+  ama quota [--me | --agent ID] [--model MODEL] [--session NAME] [--format md|json]
       Prints the model accounts' quota and forecasts from the latest
       snapshot that the dashboard server pushed to this machine's runtime
       folder. Inside an ama agent ($AMA_AGENT), it leads with that agent's
-      model and binding windows, then lists all pools.
+      model and binding windows, then lists all pools. --me (or --agent ID)
+      also summarizes that agent's and its local workers' turns, tokens,
+      notional cost, and estimated share of the current quota windows.
 
   ama skill NAME
       Prints the text of one of the app's own skills, as the code that runs
