@@ -127,13 +127,13 @@ describe("QuotaPolicyManager", () => {
     expect(saves).toBe(1);
     const applied = await manager.apply(accounts, patch, NOW);
     expect(patches).toEqual([
-      ["codex-b.json", 1],
+      ["codex-b.json", 2],
       ["codex-a.json", -2],
     ]);
     expect(applied.pools[0]?.pendingChanges).toBe(0);
     expect(applied.pools[0]?.lastAppliedAt).toBe(NOW);
     expect(applied.pools[0]?.lastError).toBeNull();
-    expect(accounts.map((a) => a.priority)).toEqual([-2, 1]);
+    expect(accounts.map((a) => a.priority)).toEqual([-2, 2]);
 
     // Second apply with unchanged state sends no patches.
     patches.length = 0;

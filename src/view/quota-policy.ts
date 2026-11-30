@@ -22,20 +22,32 @@ const DAY = 24 * HOUR;
  * and UI explainer.
  */
 export const POLICY_RULES = {
-  /** Minimum weekly pace deficit (elapsed - used) to enter +1 or +2. */
-  behindEnter: 0.1,
-  /** Minimum weekly pace deficit to stay promoted (hysteresis via proxy priority). */
-  behindExit: 0.03,
-  /** Final time before weekly reset that promotes a behind-pace account from +1 to +2. */
-  expiringMs: 24 * HOUR,
+  /** Required drain rate ((1 - used) / (1 - elapsed)) to enter +1. */
+  urgency1Enter: 1.25,
+  /** Required drain rate to stay at +1 (hysteresis via currentPriority >= 1). */
+  urgency1Exit: 1.08,
+  /** Required drain rate to enter +2. */
+  urgency2Enter: 1.75,
+  /** Required drain rate to stay at +2 (hysteresis via currentPriority >= 2). */
+  urgency2Exit: 1.35,
+  /** Floor on (1 - elapsed) when computing urgency, avoiding spikes in the final ~5h. */
+  urgencyMinRem: 0.03,
   /** Weekly utilization AND elapsed cut for -1 near-limit protection (monotonic). */
-  nearWeekly: 0.92,
-  /** Short-window (e.g. 5h) utilization ceiling above which +1/+2 promotion is withheld. */
-  shortPromoteMax: 0.5,
+  nearWeekly: 0.95,
+  /** Short-window (e.g. 5h) utilization ceiling above which +1 promotion is withheld. */
+  shortPromote1Max: 0.35,
+  /** Short-window utilization ceiling above which +2 promotion is withheld. */
+  shortPromote2Max: 0.5,
   /** Short-window utilization that demotes an account to -1 near-limit. */
-  shortNear: 0.85,
-  /** Minimum time left on the short window for shortNear demotion to apply. */
+  shortNear: 0.65,
+  /** Minimum time left on the short window for shortNear / pressure-valve demotion to apply. */
   shortNearMinLeftMs: 30 * MINUTE,
+  /** Relative 5h pressure valve: minimum 5h utilization before comparing against coolest live peer. */
+  shortValveMin: 0.4,
+  /** Relative 5h pressure valve: demote to -1 when this far ahead of the pool's coolest live peer. */
+  shortValveGap: 0.25,
+  /** Minimum circular separation between weekly resets before waking an idle account (on-use clocks). */
+  declusterSepMs: 18 * HOUR,
   /** Maximum observation age when a live fetch errored before holding current priority. */
   staleErrorMs: 15 * MINUTE,
   /** Delay after an account's reset or cooldown end before waking up to re-apply. */
@@ -73,24 +85,25 @@ export const POLICY_TIERS: readonly PolicyTierInfo[] = [
     priority: 2,
     tier: "expiring",
     label: "Use now",
-    summary: "Expiring within 24h with unused weekly quota",
+    summary: "Needs >= 1.75x normal pace to finish before weekly reset",
     condition:
-      "Weekly reset <= 24h away, behind pace (10%+ below elapsed; stays until < 3%), and 5h < 50%",
+      "Required weekly drain rate >= 1.75x (stays until < 1.35x), and 5h < 50%",
   },
   {
     priority: 1,
     tier: "behind",
     label: "Use first",
-    summary: "Behind weekly pace; drain before quota expires",
+    summary: "Needs >= 1.25x normal pace; drain before quota expires",
     condition:
-      "Weekly use >= 10% below elapsed time (stays until < 3%), and 5h < 50%",
+      "Required weekly drain rate >= 1.25x (stays until < 1.08x), and 5h < 35%",
   },
   {
     priority: 0,
     tier: "normal",
     label: "Normal",
     summary: "Balanced across tied accounts via weighted round-robin",
-    condition: "On pace, ahead of pace under 92%, or idle; also default / off",
+    condition:
+      "On pace, ahead of pace under 95%, or idle without reset clustering; also default / off",
   },
   {
     priority: -1,
@@ -98,7 +111,7 @@ export const POLICY_TIERS: readonly PolicyTierInfo[] = [
     label: "Near limit",
     summary: "Protected from new sessions so bound chats finish cleanly",
     condition:
-      "Weekly >= 92% before 92% of week elapsed (> 13.4h left), or 5h >= 85% with > 30m left",
+      "Weekly >= 95% before 95% elapsed (> 8.4h left), 5h >= 65% (or >= 40% and +25 pts hotter than coolest peer) with > 30m left, or idle within 18h of another reset",
   },
   {
     priority: -2,
@@ -119,9 +132,9 @@ export interface PolicyConstraintInfo {
 export const POLICY_CONSTRAINTS: readonly PolicyConstraintInfo[] = [
   {
     id: "pace-vs-earliest",
-    title: "Why pace, not earliest reset",
+    title: "Why required drain rate, not earliest reset",
     detail:
-      "An account resetting soonest can already be nearly full (nothing left to waste), and ranking accounts strictly 1-2-3-4 disables burst balancing. Measuring time elapsed minus quota used targets only accounts at risk of expiring unused.",
+      "An account resetting soonest may already be nearly full, while a parallel elapsed-minus-used gap misses late-week waste and over-triggers on Day 1. Measuring required burn rate (remaining quota / remaining week) radiates cleanly from (100%, 100%) and targets genuine expiry risk.",
   },
   {
     id: "caching",
@@ -137,9 +150,15 @@ export const POLICY_CONSTRAINTS: readonly PolicyConstraintInfo[] = [
   },
   {
     id: "short-guard",
-    title: "5h window is a guard, not a budget",
+    title: "5h window is a pressure valve, not a budget",
     detail:
-      "Every token in a 5h window still counts against the weekly cap, so unused 5h headroom is not lost at reset. The 5h window only gates promotion (>= 50%) and protects against mid-session rate limits (>= 85% with > 30m left).",
+      "A 5h window is only ~8% of a weekly cap and bound sessions carry momentum. Keeping promotions below 35%/50% and stepping away at 65% (or +25 pts above the coolest live peer) avoids mid-session 429 failovers.",
+  },
+  {
+    id: "decluster",
+    title: "One-time 18h de-clustering on reset",
+    detail:
+      "For on-use weekly clocks, if waking an idle account would land its next reset within 18h of an active peer's reset, it waits at -1 while peers have room — cutting multi-day blackouts without stretching active cycles.",
   },
   {
     id: "codex-credits",
@@ -155,6 +174,9 @@ export interface PolicyWindowSummary {
   elapsed: number | null;
   /** elapsed - used (positive means behind pace / unused quota at risk). */
   deficit: number | null;
+  /** Required drain rate relative to normal full-week pace: (1 - used) / max(0.03, 1 - elapsed). */
+  urgency: number | null;
+  spanMs: number;
   resetAt: number | null;
   timeLeftMs: number | null;
 }
@@ -212,6 +234,10 @@ export interface PoolPolicyView {
   lastError: string | null;
   /** Earliest wake-up (60s after an account's reset or cooldown end), or null. */
   nextWakeAt: number | null;
+  /** Coolest live account's 5h utilization in this pool (0 when a live account omits 5h), or null. */
+  minLive5h: number | null;
+  /** Whether idle accounts are being held back at -1 to avoid clustering within 18h of another reset. */
+  declusterActive: boolean;
   notes: string[];
 }
 
@@ -271,7 +297,21 @@ export function accountPolicyWindows(
         ? Math.min(1, Math.max(0, 1 - timeLeftMs / span))
         : null;
     const deficit = elapsed !== null ? elapsed - used : null;
-    weekly = { name: w.name, used, elapsed, deficit, resetAt, timeLeftMs };
+    const urgency =
+      elapsed !== null
+        ? Math.max(0, 1 - used) /
+          Math.max(POLICY_RULES.urgencyMinRem, 1 - elapsed)
+        : null;
+    weekly = {
+      name: w.name,
+      used,
+      elapsed,
+      deficit,
+      urgency,
+      spanMs: span,
+      resetAt,
+      timeLeftMs,
+    };
   }
 
   let short: ShortWindowSummary | null = null;
@@ -311,10 +351,76 @@ function formatDuration(ms: number): string {
   return `${mins}m`;
 }
 
+export interface PoolPolicyContext {
+  /** Lowest 5h utilization among live accounts in the pool (omitted 5h counts as 0), or null. */
+  minLive5h: number | null;
+  /** True when waking an idle account now would cluster within declusterSepMs of an active reset while a peer has room. */
+  declusterActive: boolean;
+}
+
+function isHoldAccount(account: QuotaAccount, now: number): boolean {
+  const staleError =
+    account.error !== null &&
+    (account.observedAt === null ||
+      now - account.observedAt > POLICY_RULES.staleErrorMs);
+  const neverObserved =
+    account.observedAt === null && account.windows.length === 0;
+  return staleError || neverObserved;
+}
+
+/** Precomputes pool-wide 5h pressure valve and reset de-clustering context for enabled accounts. */
+export function computePoolContext(
+  enabledAccounts: QuotaAccount[],
+  now: number,
+): PoolPolicyContext {
+  let minLive5h: number | null = null;
+  let hasActivePeerWithRoom = false;
+  const activeResets: { resetAt: number; spanMs: number }[] = [];
+
+  for (const a of enabledAccounts) {
+    const { weekly, short } = accountPolicyWindows(a, now);
+    if (weekly?.resetAt && weekly.resetAt > now) {
+      activeResets.push({ resetAt: weekly.resetAt, spanMs: weekly.spanMs });
+    }
+    const cooling = a.coolingUntil !== null && a.coolingUntil > now;
+    if (cooling || isHoldAccount(a, now)) continue;
+    if (
+      (weekly !== null && weekly.used >= 1) ||
+      (short !== null && short.used >= 1)
+    )
+      continue;
+    const sUsed = short?.resetAt ? short.used : 0;
+    minLive5h = minLive5h === null ? sUsed : Math.min(minLive5h, sUsed);
+    if (
+      weekly?.resetAt &&
+      weekly.resetAt > now &&
+      weekly.used < POLICY_RULES.nearWeekly &&
+      sUsed < POLICY_RULES.shortNear
+    ) {
+      hasActivePeerWithRoom = true;
+    }
+  }
+
+  let declusterActive = false;
+  if (hasActivePeerWithRoom) {
+    for (const { resetAt, spanMs } of activeResets) {
+      const diff = Math.abs((now + spanMs - resetAt) % spanMs);
+      const circ = Math.min(diff, spanMs - diff);
+      if (circ < POLICY_RULES.declusterSepMs) {
+        declusterActive = true;
+        break;
+      }
+    }
+  }
+
+  return { minLive5h, declusterActive };
+}
+
 /** Evaluates one account's recommended tier and priority under the policy. */
 export function evaluateAccountPolicy(
   account: QuotaAccount,
   now: number,
+  poolCtx?: PoolPolicyContext,
 ): Omit<AccountPolicyDecision, "targetPriority" | "action"> {
   const currentPriority = account.priority ?? 0;
   const currentWeight = account.weight ?? null;
@@ -328,6 +434,7 @@ export function evaluateAccountPolicy(
 
   const { weekly, short } = accountPolicyWindows(account, now);
 
+  // 1. Disabled -> skip
   if (account.disabled) {
     return {
       id: account.id,
@@ -345,7 +452,7 @@ export function evaluateAccountPolicy(
     };
   }
 
-  // 1a. Active credential cooldown from CLIProxyAPI itself always demotes to -2,
+  // 2. Active credential cooldown from CLIProxyAPI itself always demotes to -2,
   // even if the provider's live /usage endpoint failed to answer.
   if (account.coolingUntil !== null && account.coolingUntil > now) {
     return {
@@ -364,7 +471,7 @@ export function evaluateAccountPolicy(
     };
   }
 
-  // Hold priority unchanged if live fetch failed and last observation is stale,
+  // 3. Hold priority unchanged if live fetch failed and last observation is stale,
   // or if no quota observation has ever been seen for this account.
   const staleError =
     account.error !== null &&
@@ -391,7 +498,7 @@ export function evaluateAccountPolicy(
     };
   }
 
-  // 1b. Over limit -> -2
+  // 4. Over limit -> -2
   if (weekly !== null && weekly.used >= 1) {
     const credits = hasCredits(account);
     if (credits) {
@@ -433,7 +540,7 @@ export function evaluateAccountPolicy(
     };
   }
 
-  // 2. Near limit -> -1 (monotonic weekly cut or hot 5h guard)
+  // 5. Monotonic weekly near-limit cut -> -1
   if (
     weekly !== null &&
     weekly.used >= POLICY_RULES.nearWeekly &&
@@ -455,6 +562,8 @@ export function evaluateAccountPolicy(
       warnings,
     };
   }
+
+  // 6. Absolute 5h near-limit guard -> -1
   if (
     short !== null &&
     short.used >= POLICY_RULES.shortNear &&
@@ -477,29 +586,50 @@ export function evaluateAccountPolicy(
     };
   }
 
-  // 3. Behind weekly pace -> +2 (expiring <= 24h) or +1 (behind pace)
-  // Uses current proxy priority > 0 as hysteresis memory (10% enter, 3% stay).
-  const behindThreshold =
-    currentPriority > 0 ? POLICY_RULES.behindExit : POLICY_RULES.behindEnter;
-  const isBehind =
-    weekly !== null &&
-    weekly.resetAt !== null &&
-    weekly.elapsed !== null &&
-    weekly.deficit !== null &&
-    weekly.deficit >= behindThreshold;
-  const shortAllowsPromote =
-    short === null || short.used < POLICY_RULES.shortPromoteMax;
-
+  // 7. Relative 5h pressure valve -> -1
   if (
-    isBehind &&
-    weekly !== null &&
-    weekly.deficit !== null &&
-    shortAllowsPromote
+    poolCtx?.minLive5h !== null &&
+    poolCtx?.minLive5h !== undefined &&
+    short !== null &&
+    short.resetAt !== null &&
+    short.used >= POLICY_RULES.shortValveMin &&
+    short.used - poolCtx.minLive5h >= POLICY_RULES.shortValveGap &&
+    short.timeLeftMs !== null &&
+    short.timeLeftMs > POLICY_RULES.shortNearMinLeftMs
   ) {
-    if (
-      weekly.timeLeftMs !== null &&
-      weekly.timeLeftMs <= POLICY_RULES.expiringMs
-    ) {
+    return {
+      id: account.id,
+      label: account.label,
+      provider: account.provider,
+      disabled: false,
+      currentPriority,
+      currentWeight,
+      recommendedPriority: -1,
+      tier: "near",
+      reason: `${short.name} at ${pct(short.used)} (${pts(short.used - poolCtx.minLive5h)} hotter than coolest peer) with ${formatDuration(short.timeLeftMs)} left`,
+      weekly,
+      short,
+      warnings,
+    };
+  }
+
+  // 8. Urgency Wedge -> +2 (urgent) or +1 (behind pace)
+  const u2Thresh =
+    currentPriority >= 2
+      ? POLICY_RULES.urgency2Exit
+      : POLICY_RULES.urgency2Enter;
+  const u1Thresh =
+    currentPriority >= 1
+      ? POLICY_RULES.urgency1Exit
+      : POLICY_RULES.urgency1Enter;
+  const shortUsed = short?.resetAt ? short.used : 0;
+  const activeWeekly =
+    weekly !== null && weekly.resetAt !== null && weekly.urgency !== null;
+  const wants2 = activeWeekly && (weekly.urgency as number) >= u2Thresh;
+  const wants1 = activeWeekly && (weekly.urgency as number) >= u1Thresh;
+
+  if (wants2 && weekly !== null && weekly.urgency !== null) {
+    if (shortUsed < POLICY_RULES.shortPromote2Max) {
       return {
         id: account.id,
         label: account.label,
@@ -509,12 +639,34 @@ export function evaluateAccountPolicy(
         currentWeight,
         recommendedPriority: 2,
         tier: "expiring",
-        reason: `Resets in ${formatDuration(weekly.timeLeftMs)} with ${pct(Math.max(0, 1 - weekly.used))} unused (${pts(weekly.deficit)} behind pace)`,
+        reason: `Needs ${weekly.urgency.toFixed(2)}× pace (${pct(Math.max(0, 1 - weekly.used))} left in ${formatDuration(weekly.timeLeftMs ?? 0)})`,
         weekly,
         short,
         warnings,
       };
     }
+  } else if (wants1 && weekly !== null && weekly.urgency !== null) {
+    if (shortUsed < POLICY_RULES.shortPromote1Max) {
+      return {
+        id: account.id,
+        label: account.label,
+        provider: account.provider,
+        disabled: false,
+        currentPriority,
+        currentWeight,
+        recommendedPriority: 1,
+        tier: "behind",
+        reason: `Needs ${weekly.urgency.toFixed(2)}× pace (${pct(weekly.used)} used vs ${pct(weekly.elapsed ?? 0)} elapsed)`,
+        weekly,
+        short,
+        warnings,
+      };
+    }
+  }
+
+  // 9. One-time 18h de-clustering for idle accounts (on-use clocks) -> -1
+  const isIdle = !weekly || (weekly.resetAt === null && weekly.used === 0);
+  if (poolCtx?.declusterActive && isIdle) {
     return {
       id: account.id,
       label: account.label,
@@ -522,21 +674,24 @@ export function evaluateAccountPolicy(
       disabled: false,
       currentPriority,
       currentWeight,
-      recommendedPriority: 1,
-      tier: "behind",
-      reason: `Behind ${weekly.name} pace by ${pts(weekly.deficit)} (${pct(weekly.used)} used vs ${pct(weekly.elapsed ?? 0)} elapsed)`,
+      recommendedPriority: -1,
+      tier: "near",
+      reason:
+        "Idle — holding back so its next week does not cluster within 18h of another reset",
       weekly,
       short,
       warnings,
     };
   }
 
-  // 4. Normal -> 0
+  // 10. Normal -> 0
   let reason: string;
   if (!weekly || weekly.resetAt === null) {
     reason = "Idle — no active weekly window";
-  } else if (isBehind && short !== null && !shortAllowsPromote) {
-    reason = `Behind ${weekly.name} pace, held at normal while ${short.name} is at ${pct(short.used)}`;
+  } else if (wants2 && short !== null) {
+    reason = `Urgent (${weekly.urgency?.toFixed(2)}× pace), held at normal while ${short.name} is at ${pct(shortUsed)}`;
+  } else if (wants1 && short !== null) {
+    reason = `Behind ${weekly.name} pace (${weekly.urgency?.toFixed(2)}×), held at normal while ${short.name} is at ${pct(shortUsed)}`;
   } else if (weekly.used >= POLICY_RULES.nearWeekly) {
     reason = `At ${pct(weekly.used)} in final ${formatDuration(weekly.timeLeftMs ?? 0)} before reset`;
   } else if (weekly.deficit !== null && weekly.deficit <= -0.05) {
@@ -627,8 +782,16 @@ export function evaluateQuotaPolicy(
       lastError: null,
     };
 
+    const poolCtx: PoolPolicyContext = eligible
+      ? computePoolContext(enabledAccounts, now)
+      : { minLive5h: null, declusterActive: false };
+
     const decisions: AccountPolicyDecision[] = poolAccounts.map((a) => {
-      const base = evaluateAccountPolicy(a, now);
+      const base = evaluateAccountPolicy(
+        a,
+        now,
+        eligible ? poolCtx : undefined,
+      );
       const lastError = rt.accountErrors?.[a.id] ?? null;
       if (base.disabled) {
         return { ...base, targetPriority: null, action: "skip", lastError };
@@ -717,6 +880,8 @@ export function evaluateQuotaPolicy(
       lastAppliedAt: rt.lastAppliedAt,
       lastError: rt.lastError,
       nextWakeAt: eligible ? poolNextWake(poolAccounts, now) : null,
+      minLive5h: poolCtx.minLive5h,
+      declusterActive: poolCtx.declusterActive,
       notes,
     };
   });
@@ -940,10 +1105,11 @@ export function simulateQuotaPolicy(
         }
       }
 
-      // Apply the policy's recommended priority tiers at time t (with hysteresis).
+      // Apply the policy's recommended priority tiers at time t (with hysteresis + pool context).
+      const poolCtx = computePoolContext(enabled, t);
       const prio = new Map<string, number>();
       for (const a of enabled) {
-        const d = evaluateAccountPolicy(a, t);
+        const d = evaluateAccountPolicy(a, t, poolCtx);
         const p = d.recommendedPriority ?? 0;
         prio.set(a.id, p);
         a.priority = p;

@@ -28,8 +28,7 @@ import { echo } from "./keyboard.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-const MAX_AHEAD_HOURS = 168;
+const MAX_AHEAD_HOURS = 240;
 const PLANE_WIDTH_KEY = "ama-quota-plane-width";
 const MIN_PLANE_PX = 280;
 const MIN_CONSOLE_PX = 280;
@@ -228,6 +227,7 @@ interface TraceStep {
 
 function trace(
   d: AccountPolicyDecision,
+  p: PoolPolicyView,
   acc: QuotaAccount | undefined,
   t: number,
 ): TraceStep[] {
@@ -314,36 +314,69 @@ function trace(
   );
   if (nearS) return steps;
 
-  const promoted = d.currentPriority > 0;
-  const need = promoted ? R.behindExit : R.behindEnter;
-  const behind = Boolean(
-    w && w.deficit !== null && w.resetAt !== null && w.deficit >= need,
+  const min5h = p.minLive5h;
+  const valveGap = min5h !== null && s?.resetAt ? s.used - min5h : null;
+  const valveHit = Boolean(
+    min5h !== null &&
+      s?.resetAt &&
+      s.used >= R.shortValveMin &&
+      valveGap !== null &&
+      valveGap >= R.shortValveGap &&
+      s.timeLeftMs !== null &&
+      s.timeLeftMs > R.shortNearMinLeftMs,
   );
+  if (min5h !== null && s?.resetAt) {
+    add(
+      valveHit,
+      `${s.name} pressure valve: ${pct(s.used)} vs ${pct(min5h)} coolest peer (triggers ≥ ${pct(R.shortValveMin)} and +${Math.round(R.shortValveGap * 100)} pts)`,
+      valveHit ? "−1" : null,
+    );
+    if (valveHit) return steps;
+  }
+
+  const u2Need = d.currentPriority >= 2 ? R.urgency2Exit : R.urgency2Enter;
+  const u1Need = d.currentPriority >= 1 ? R.urgency1Exit : R.urgency1Enter;
+  const shortUsed = s?.resetAt ? s.used : 0;
+  const activeW = Boolean(w && w.resetAt !== null && w.urgency !== null);
+  const wants2 = activeW && (w?.urgency ?? 0) >= u2Need;
+  const wants1 = activeW && (w?.urgency ?? 0) >= u1Need;
+
   add(
-    behind,
-    w && w.deficit !== null
-      ? `${Math.abs(Math.round(w.deficit * 100))} pts ${w.deficit >= 0 ? "behind" : "ahead of"} pace; ${promoted ? "stays" : "enters"} at ${Math.round(need * 100)} pts behind${promoted ? " (already promoted)" : ""}`
-      : "No pace yet",
+    wants2 || wants1,
+    activeW && w !== null && w.urgency !== null
+      ? `Required pace ${w.urgency.toFixed(2)}× (+2 at ${u2Need}×${d.currentPriority >= 2 ? " stay" : ""}, +1 at ${u1Need}×${d.currentPriority >= 1 ? " stay" : ""})`
+      : "No active weekly pace",
     null,
   );
-  if (behind && w) {
-    const allows = !s || s.used < R.shortPromoteMax;
+  if (wants2 && w) {
+    const allows = shortUsed < R.shortPromote2Max;
     add(
-      !allows,
-      `${s ? `${s.name} at ${pct(s.used)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromoteMax)}${allows ? ", may promote" : ", holds the promotion"}`,
-      allows ? null : "0",
+      true,
+      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromote2Max)}${allows ? ", promotes to +2" : ", holds promotion at 0"}`,
+      allows ? "+2" : "0",
     );
-    if (allows) {
-      const expiring = w.timeLeftMs !== null && w.timeLeftMs <= R.expiringMs;
-      add(
-        true,
-        `Week resets in ${dur(w.timeLeftMs ?? 0)}: ${expiring ? "within" : "more than"} ${dur(R.expiringMs)}`,
-        expiring ? "+2" : "+1",
-      );
-      return steps;
-    }
     return steps;
   }
+  if (wants1 && w) {
+    const allows = shortUsed < R.shortPromote1Max;
+    add(
+      true,
+      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromote1Max)}${allows ? ", promotes to +1" : ", holds promotion at 0"}`,
+      allows ? "+1" : "0",
+    );
+    return steps;
+  }
+
+  const isIdle = !w || (w.resetAt === null && w.used === 0);
+  if (isIdle && p.declusterActive) {
+    add(
+      true,
+      `Idle account would cluster within ${Math.round(R.declusterSepMs / HOUR)} h of another reset while peers have room`,
+      "−1",
+    );
+    return steps;
+  }
+
   add(true, "Nothing urgent", "0");
   return steps;
 }
@@ -603,13 +636,13 @@ export function mountRoutingSection(
           <span class="ctl" role="group" aria-label="Look-ahead pace" data-slot="pace"></span>
           <span class="ctl ahead-ctl">
             <label class="lab" for="${uid}-ahead">look ahead</label>
-            <input type="range" class="ahead-range" id="${uid}-ahead" min="0" max="${MAX_AHEAD_HOURS}" step="1" value="0" title="Scrub forward up to 7 days under the chosen pace; double-click to reset to now">
+            <input type="range" class="ahead-range" id="${uid}-ahead" min="0" max="${MAX_AHEAD_HOURS}" step="1" value="0" title="Scrub forward up to 10 days under the chosen pace; double-click to reset to now">
             <span class="ahead-val" data-slot="ahead-val">now</span>
           </span>
         </div>
         <p class="ahead-note" data-slot="ahead-note" hidden></p>
         <div data-slot="plane"></div>
-        <div class="key"><span><i class="k-ring"></i>ring: 5-hour window</span><span><i class="k-gate"></i>holds a promotion, 50%</span><span><i class="k-hot"></i>parks at −1, 85%</span><span><i class="k-band"></i>top band: 100% used or cooling down</span></div>
+        <div class="key"><span><i class="k-ring"></i>ring: 5-hour window</span><span><i class="k-gate"></i>holds promotion, 35%/50%</span><span><i class="k-hot"></i>parks at −1, 65% or +25 pts</span><span><i class="k-band"></i>top band: 100% used or cooling down</span></div>
         <p class="hint" data-slot="hint">Pick a dot or a row: its row opens with the checks the policy ran.</p>
       </div>
       <div class="deck-split" role="separator" aria-orientation="vertical" aria-label="Resize pace plane and account list" tabindex="0" title="Drag to resize; double-click to reset"></div>
@@ -738,26 +771,30 @@ export function mountRoutingSection(
     now: number,
   ): string {
     const R = POLICY_RULES;
-    const expX = X(1 - R.expiringMs / (7 * DAY));
+    const rayX = (u: number) => 100 * (1 - 1 / u);
+    const stay1X = rayX(R.urgency1Exit);
+    const u1X = rayX(R.urgency1Enter);
+    const stay2X = rayX(R.urgency2Exit);
+    const u2X = rayX(R.urgency2Enter);
     const near = R.nearWeekly;
-    const enter = R.behindEnter * 100;
-    const stay = R.behindExit * 100;
     const words = [
       { x: 1.5, y: -6.7, t: "−2 over limit", cls: "rl over" },
-      { x: 1.5, y: 4.6, t: "−1 near limit", cls: "rl near" },
+      { x: 1.5, y: 3.7, t: "−1 near limit", cls: "rl near" },
       {
         x: 21.5,
-        y: 4.6,
+        y: 3.7,
         t: `${pct(near)} used before ${pct(near)} gone`,
         cls: "",
       },
       { x: 4, y: 30, t: "0 normal", cls: "rl zero" },
       { x: 4, y: 33.6, t: "on pace or ahead: shared by weight", cls: "" },
-      { x: 25, y: 97.2, t: "+1 use first", cls: "rl up" },
+      { x: 22.5, y: 97.2, t: "+1 use first", cls: "rl up" },
+      { x: 27.5, y: 93.4, t: `≥${R.urgency1Enter}×`, cls: "" },
+      { x: 56, y: 97.2, t: "+2 use now", cls: "rl up" },
       {
-        x: 25,
-        y: 93.6,
-        t: `${Math.round(enter)} pts behind; stays to ${Math.round(stay)}`,
+        x: 56,
+        y: 93.4,
+        t: `≥${R.urgency2Enter}× pace (stays ${R.urgency2Exit}×)`,
         cls: "",
       },
     ];
@@ -767,12 +804,6 @@ export function mountRoutingSection(
       t: w.y - 2.4,
       b: w.y + 0.7,
     }));
-    boxes.push({
-      l: expX + 0.2,
-      r: expX + 3,
-      t: 96.5 - 22 * CH * 1.07,
-      b: 96.5,
-    });
 
     const uid = `qp-${Math.random().toString(36).slice(2, 7)}`;
     let html = `<svg class="plane" viewBox="-9 -13 113 126" role="group" aria-label="Each account by the share of its week gone and used">
@@ -782,19 +813,20 @@ export function mountRoutingSection(
       </defs>
       <rect class="bg" x="0" y="0" width="100" height="100"/>
       ${[25, 50, 75].map((v) => `<line class="grid" x1="${v}" y1="0" x2="${v}" y2="100"/><line class="grid" x1="0" y1="${v}" x2="100" y2="${v}"/>`).join("")}
-      <polygon class="reg-stay" points="${stay},100 ${enter},100 100,${enter} 100,${stay}" style="fill:url(#${uid}-stay)"/>
-      <polygon class="reg-behind" points="${enter},100 100,100 100,${enter}"/>
-      <polygon class="reg-expiring" points="${expX},100 100,100 100,${enter} ${expX},${100 - (expX - enter)}"/>
+      <polygon class="reg-stay" points="${stay1X.toFixed(2)},100 ${u1X.toFixed(2)},100 100,0" style="fill:url(#${uid}-stay)"/>
+      <polygon class="reg-behind" points="${u1X.toFixed(2)},100 100,100 100,0"/>
+      <polygon class="reg-expiring" points="${u2X.toFixed(2)},100 100,100 100,0"/>
       <rect class="reg-near" x="0" y="0" width="${near * 100}" height="${(1 - near) * 100}"/>
       <rect class="reg-over" x="0" y="-11" width="100" height="11"/>
       <line class="over-edge" x1="0" y1="0" x2="100" y2="0"/>
       <line class="pace" x1="0" y1="100" x2="100" y2="0"/>
       <line class="cut" x1="0" y1="${(1 - near) * 100}" x2="${near * 100}" y2="${(1 - near) * 100}"/>
       <line class="cut" x1="${near * 100}" y1="0" x2="${near * 100}" y2="${(1 - near) * 100}"/>
-      <line class="cut green" x1="${expX}" y1="${100 - (expX - enter)}" x2="${expX}" y2="100"/>
+      <line class="cut green" x1="${u1X.toFixed(2)}" y1="100" x2="100" y2="0"/>
+      <line class="cut green" x1="${stay2X.toFixed(2)}" y1="100" x2="100" y2="0" style="opacity:0.4"/>
+      <line class="cut green" x1="${u2X.toFixed(2)}" y1="100" x2="100" y2="0"/>
       ${words.map((w) => `<text class="${w.cls}" x="${w.x}" y="${w.y}">${esc(w.t)}</text>`).join("")}
-      <text class="rl zero" x="13" y="84" transform="rotate(-45 13 84)" style="font-weight:400">pace</text>
-      <text class="rl up" x="${expX + 2.2}" y="96.5" transform="rotate(-90 ${expX + 2.2} 96.5)">+2 use now, last ${Math.round(R.expiringMs / HOUR)} h</text>
+      <text class="rl zero" x="13" y="84" transform="rotate(-45 13 84)" style="font-weight:400">1× pace</text>
       ${[0, 25, 50, 75, 100].map((v) => `<text class="ax" x="${v}" y="104.5" text-anchor="middle">${v}%</text>`).join("")}
       <text class="ax" x="100" y="109" text-anchor="end">of the week gone →</text>
       ${[0, 50, 100].map((v) => `<text class="ax" x="-1.5" y="${100 - v + 0.9}" text-anchor="end">${v}%</text>`).join("")}
@@ -872,8 +904,15 @@ export function mountRoutingSection(
 
       const s = d.short;
       const circ = 2 * Math.PI * 3.4;
+      const hot5h = Boolean(
+        s?.resetAt &&
+          (s.used >= R.shortNear ||
+            (p.minLive5h !== null &&
+              s.used >= R.shortValveMin &&
+              s.used - p.minLive5h >= R.shortValveGap)),
+      );
       const ring = s?.resetAt
-        ? `<circle class="ring-bg" cx="${pos.x}" cy="${pos.y}" r="3.4"/><circle class="ring ${s.used >= R.shortNear ? "hot" : s.used >= R.shortPromoteMax ? "gate" : ""}" cx="${pos.x}" cy="${pos.y}" r="3.4" stroke-dasharray="${Math.min(1, s.used) * circ} ${circ}" transform="rotate(-90 ${pos.x} ${pos.y})"/>`
+        ? `<circle class="ring-bg" cx="${pos.x}" cy="${pos.y}" r="3.4"/><circle class="ring ${hot5h ? "hot" : s.used >= R.shortPromote1Max ? "gate" : ""}" cx="${pos.x}" cy="${pos.y}" r="3.4" stroke-dasharray="${Math.min(1, s.used) * circ} ${circ}" transform="rotate(-90 ${pos.x} ${pos.y})"/>`
         : "";
       const by5h = Boolean(s && d.reason.includes(s.name));
       const flag = by5h
@@ -964,10 +1003,17 @@ export function mountRoutingSection(
 
     const w = d.weekly;
     const s = d.short;
+    const hot5h = Boolean(
+      s?.resetAt &&
+        (s.used >= POLICY_RULES.shortNear ||
+          (p.minLive5h !== null &&
+            s.used >= POLICY_RULES.shortValveMin &&
+            s.used - p.minLive5h >= POLICY_RULES.shortValveGap)),
+    );
     const sCls = s?.resetAt
-      ? s.used >= POLICY_RULES.shortNear
+      ? hot5h
         ? "hot"
-        : s.used >= POLICY_RULES.shortPromoteMax
+        : s.used >= POLICY_RULES.shortPromote1Max
           ? "gate"
           : ""
       : "";
@@ -988,15 +1034,16 @@ export function mountRoutingSection(
       ${note}
     </li>`;
 
-    return sel ? row + readout(d, acc, now) : row;
+    return sel ? row + readout(d, p, acc, now) : row;
   }
 
   function readout(
     d: AccountPolicyDecision,
+    p: PoolPolicyView,
     acc: QuotaAccount | undefined,
     now: number,
   ): string {
-    const steps = trace(d, acc, now + ahead);
+    const steps = trace(d, p, acc, now + ahead);
     return `<li class="readout">
       <p>${esc(d.reason)}.${d.weekly?.resetAt && d.weekly.timeLeftMs !== null ? ` <span class="dim">Week resets ${esc(quotaTime(d.weekly.resetAt, now + ahead))}, in ${esc(dur(d.weekly.timeLeftMs))}.</span>` : ""}</p>
       ${d.lastError ? `<p class="err">Last patch failed: ${esc(d.lastError)}</p>` : ""}
