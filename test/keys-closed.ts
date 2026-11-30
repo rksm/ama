@@ -879,7 +879,7 @@ test("group by workspace switches via chip menu and t g, hides the Workspace col
   expect(
     await js<boolean>(`!document.querySelector('#rows tr[data-key="ws-one"]')`),
   ).toBe(true);
-  await press("→");
+  await press("<right>");
   expect(
     await js<boolean>(
       `!!document.querySelector('#rows tr[data-key="ws-one"]')`,

@@ -459,6 +459,9 @@ keys:
   general:
     next-row: [n, C-n, ↓]
     previous-row: [p, C-p, ↑]
+    next-group: [M-n, C-↓]
+    previous-group: [M-p, C-↑]
+    group-header: [u]
     first-row: [M-<, Home]
     last-row: [M->, End]
     page-down: [C-v, PgDn]
@@ -489,6 +492,7 @@ keys:
     copy-session: [w s]
     copy-folder: [w d]
     open-link: [o]
+    group-by: [t g]
     search: [/, C-s]
     recently-closed: []
     stats: []
@@ -612,9 +616,6 @@ keys:
     undo: [C-z, s-z]
   # The overview at /.
   overview:
-    next-group: [M-n, C-↓]
-    previous-group: [M-p, C-↑]
-    group-header: [u]
     next-waiting: [N]
     previous-waiting: [P]
     jump: [M-j]
@@ -650,7 +651,6 @@ keys:
     hide-stale: [t s]
     compact: [t c]
     filter-label: [t l]
-    group-by: [t g]
     sort-by: [t o]
     next-agent: [M-n]
     previous-agent: [M-p]
