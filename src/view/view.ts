@@ -105,6 +105,8 @@ export const stateLabel = (state: string, unread: boolean) =>
 export const SORTS = [
   "date-desc",
   "date-asc",
+  "age-desc",
+  "age-asc",
   "status",
   "workspace",
   "workspace-order",
@@ -537,6 +539,12 @@ const COMPARE: Record<
   "date-desc": byDateDesc,
   "date-asc": (a, b) =>
     (a.date ?? Infinity) - (b.date ?? Infinity) || byPane(a, b),
+  "age-desc": (a, b) =>
+    (a.agent.record.createdAt ?? Infinity) -
+      (b.agent.record.createdAt ?? Infinity) || byPane(a, b),
+  "age-asc": (a, b) =>
+    (b.agent.record.createdAt ?? -Infinity) -
+      (a.agent.record.createdAt ?? -Infinity) || byPane(a, b),
   status: (a, b) =>
     STATUS[a.status].order - STATUS[b.status].order || byDateDesc(a, b),
   workspace: (a, b) =>

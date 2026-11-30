@@ -214,7 +214,7 @@ test("bad filters get a 400 that names them", async () => {
     return ((await res.json()) as { error: string }).error;
   };
   expect(await error("sort=newest")).toBe(
-    'sort must be one of date-desc, date-asc, status, workspace, workspace-order, workspace-activity, not "newest"',
+    'sort must be one of date-desc, date-asc, age-desc, age-asc, status, workspace, workspace-order, workspace-activity, not "newest"',
   );
   expect(await error("machine=tuxedo&statuss=done")).toBe(
     'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, unread, label, sort, group; no machine "tuxedo"; the machines are storm, agent-1',

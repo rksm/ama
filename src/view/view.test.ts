@@ -416,7 +416,7 @@ test("bad parameters give one error each and keep their defaults", () => {
     'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
     'unread must be one of all, only, not "yes"',
-    'sort must be one of date-desc, date-asc, status, workspace, workspace-order, workspace-activity, not "new"',
+    'sort must be one of date-desc, date-asc, age-desc, age-asc, status, workspace, workspace-order, workspace-activity, not "new"',
     'group must be one of workspace, status, machine, none, not "x"',
   ]);
   // "status" still applies, since "show" was invalid.
@@ -670,6 +670,8 @@ test("rows with equal keys come out in the same order from any input order", () 
   for (const sort of [
     "date-desc",
     "date-asc",
+    "age-desc",
+    "age-asc",
     "status",
     "workspace",
   ] as const) {
@@ -865,4 +867,21 @@ test("agentAge formats elapsed time since creation", () => {
   expect(agentAge(NOW - 5 * 60_000, NOW)).toBe("5 min");
   expect(agentAge(NOW - 3 * HOUR, NOW)).toBe("3 h");
   expect(agentAge(NOW - 48 * HOUR, NOW)).toBe("2 d");
+});
+
+test("age-desc and age-asc sort by creation time, with unknown createdAt last", () => {
+  const s = state();
+  const list = [
+    agent("w1:mid", { createdAt: NOW - 5 * HOUR }),
+    agent("w1:old", { createdAt: NOW - 24 * HOUR }),
+    agent("w1:new", { createdAt: NOW - HOUR }),
+    agent("w1:none", { createdAt: undefined }),
+  ];
+  s.targets = [target("local", "storm", list)];
+  const ids = (sort: Filters["sort"]) =>
+    buildView(s, { ...DEFAULT_FILTERS, sort }, NOW).shown.map(
+      (r) => r.agent.record.id,
+    );
+  expect(ids("age-desc")).toEqual(["w1:old", "w1:mid", "w1:new", "w1:none"]);
+  expect(ids("age-asc")).toEqual(["w1:new", "w1:mid", "w1:old", "w1:none"]);
 });

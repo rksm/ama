@@ -146,7 +146,7 @@ Filters, as on the page and in GET /api/agents:
                                'herdr,!urgent' (quote it for the shell)
   --stale show|hide
   --unread all|only            "only": the unread agents
-  --sort date-desc|date-asc|status|workspace|workspace-order|workspace-activity
+  --sort date-desc|date-asc|age-desc|age-asc|status|workspace|workspace-order|workspace-activity
   --group workspace|status|machine|none
 
 --url defaults to $AMA_URL, else ${DEFAULT_URL}.

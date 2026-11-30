@@ -1500,7 +1500,7 @@ The overview at =/= lists the open agents of every machine. Plain shells and oth
 - The show presets: All, Not done, Your turn, Done, and Needs attention, which holds Blocked and Needs you. "Your turn" holds Blocked, Needs you, and Done: the agents that stopped for Robert, to answer them, or to review and close them.
 - The status counts.
 - Group by workspace, status, machine, or none.
-- Sort by newest or oldest activity, status, workspace, workspace order, or workspace activity.
+- Sort by newest or oldest activity, oldest or newest agent (age), status, workspace, workspace order, or workspace activity.
 - The machine filter, the workspace filter, "Hide stale", the label filter, and the text search.
 - Light and dark themes, a layout that works on a phone, and settings kept in ~localStorage~.
 - A "Refresh all" command. It refreshes the agents that the filters show, and their workspaces' lines. Agents and workspaces have no Refresh button of their own: the auto summaries and the =r= key cover them.
@@ -2794,7 +2794,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 | ~label~ | labels, comma-separated: the agents with all of them. ~none~: the agents without a label. A =!= before a label: the agents without it, and ~!none~ those with a label. See [[*Labels]] | none |
 | ~stale~ | ~show~ or ~hide~ | ~show~ |
 | ~unread~ | ~all~, or ~only~ for the unread agents | ~all~ |
-| ~sort~ | ~date-desc~, ~date-asc~, ~status~, ~workspace~, ~workspace-order~, ~workspace-activity~. ~workspace-order~ was ~herdr~ until 2026-11-22, and the old name still reads | ~date-desc~ |
+| ~sort~ | ~date-desc~, ~date-asc~, ~age-desc~, ~age-asc~, ~status~, ~workspace~, ~workspace-order~, ~workspace-activity~. ~workspace-order~ was ~herdr~ until 2026-11-22, and the old name still reads | ~date-desc~ |
 | ~group~ | ~workspace~, ~status~, ~machine~, ~none~ | ~workspace~ |
 
 ~show~ and ~status~ exclude each other. An unknown parameter, a repeated one, a bad value, or a machine or workspace that the server does not list gets a 400 that names each problem. While a machine lists no workspaces, as before its first snapshot, any workspace on it passes. The page drops a filter for a machine or workspace that is gone by the same rule.

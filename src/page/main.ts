@@ -948,6 +948,8 @@ export function openOverview(
     const SORT_NAMES: Record<Sort, [short: string, long: string]> = {
       "date-desc": ["newest", "Newest activity first"],
       "date-asc": ["oldest", "Oldest activity first"],
+      "age-desc": ["oldest agent", "Oldest agent first"],
+      "age-asc": ["newest agent", "Newest agent first"],
       status: ["status", "Status"],
       workspace: ["workspace", "Workspace"],
       "workspace-order": ["workspace order", "Workspace order"],
