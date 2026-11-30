@@ -215,24 +215,31 @@ function serverCard(
       (result) => result && place.changed(result, true),
     );
 
+  const unauthenticated =
+    status === "needs-auth" || server.authStatus === "not-logged-in";
   const actions: Child[] = [
     server.canAuth &&
       button("Sign in", () => place.signIn(server), {
         className: status === "needs-auth" ? "primary" : "",
       }),
     server.canAuth &&
-      status !== "needs-auth" &&
-      server.authStatus !== "not-logged-in" &&
       button(
-        "Sign out",
+        unauthenticated ? "Reset auth" : "Sign out",
         () =>
           void mutate(
             place,
             "logout",
             { name, scope: scope ?? undefined },
             harness,
-            `Signing out of ${name}`,
+            unauthenticated
+              ? `Clearing saved auth for ${name}`
+              : `Signing out of ${name}`,
           ).then((result) => result && place.changed(result, false)),
+        {
+          title: unauthenticated
+            ? "Clear cached OAuth credentials and client registration"
+            : undefined,
+        },
       ),
     server.canReconnect &&
       button(

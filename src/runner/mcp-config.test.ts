@@ -1058,6 +1058,35 @@ echo "Authenticated."
       "http://localhost:55281/callback?code=ok&state=st1",
     );
   });
+
+  test("a login failure after the URL reports the error without repeating the URL", async () => {
+    const redirect = encodeURIComponent("http://localhost:55281/callback");
+    const url = `https://auth.example.com/oauth/authorize?redirect_uri=${redirect}&state=s`;
+    const { spawn } = fakeSpawn(
+      [
+        'Starting authentication for "ramp"…\n',
+        `Visit this URL to authorize:\n  \x1b]8;;${url}\x07${url}\x1b]8;;\x07\n`,
+        "Waiting for authorization… (^C to cancel)\n",
+        'Or paste the redirect URL here: Couldn\'t complete authentication for "ramp": client_secret_basic authentication requires a client_secret\n',
+      ],
+      async () => 1,
+    );
+    const done = await runMcpLoginBridge({
+      harness: "claude",
+      name: "ramp",
+      cwd,
+      env,
+      spawn,
+      input: (async function* () {})(),
+      onEvent: () => {},
+    });
+    expect(done).toEqual({
+      type: "done",
+      ok: false,
+      error:
+        'Couldn\'t complete authentication for "ramp": client_secret_basic authentication requires a client_secret',
+    });
+  });
 });
 
 describe("safety", () => {

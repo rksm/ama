@@ -1330,6 +1330,23 @@ export type McpLoginEvent =
   | { type: "url"; url: string; callbackPort?: number }
   | { type: "done"; ok: boolean; error?: string };
 
+/** Strips OSC-8 hyperlinks and VT escape codes from one line of PTY output. */
+function cleanTerminalLine(raw: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: OSC-8 hyperlink escape sequence
+  const noOsc8 = raw.replace(/\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/g, "");
+  return stripVTControlCharacters(noOsc8).trim();
+}
+
+/** Strips interactive paste prompts that sit on the same line as an error. */
+function cleanPostUrlLine(line: string): string {
+  return line
+    .replace(
+      /^(?:Or paste the redirect URL here:|Callback URL(?: \([^)]*\))?:)\s*/i,
+      "",
+    )
+    .trim();
+}
+
 /** The first authorization link in a line of a login's output. */
 export function authUrlIn(line: string): string | null {
   for (const [found] of line.matchAll(
@@ -1388,14 +1405,23 @@ export async function runMcpLoginBridge(
   let ended = false;
   let sent = false;
   const said: string[] = [];
+  const afterUrl: string[] = [];
   const read = async (stream: ReadableStream<Uint8Array>) => {
     for await (const raw of lines(stream)) {
       if (ended) return;
-      const line = stripVTControlCharacters(raw).trim();
+      const line = cleanTerminalLine(raw);
       if (!line) continue;
       said.push(line);
       if (said.length > 20) said.shift();
-      const url = sent ? null : authUrlIn(line);
+      if (sent) {
+        const cleaned = cleanPostUrlLine(line);
+        if (cleaned && !/^Waiting for authorization/i.test(cleaned)) {
+          afterUrl.push(cleaned);
+          if (afterUrl.length > 10) afterUrl.shift();
+        }
+        continue;
+      }
+      const url = authUrlIn(line);
       if (!url) continue;
       sent = true;
       const port = extractCallbackPort(url);
@@ -1433,8 +1459,9 @@ export async function runMcpLoginBridge(
   }
   if (cancelled) return finish(false, "the login was cancelled");
   if (code === 0) return finish(true);
+  const errorLines = afterUrl.length > 0 ? afterUrl : said;
   return finish(
     false,
-    said.slice(-5).join("\n") || `the login exited with ${code}`,
+    errorLines.slice(-5).join("\n") || `the login exited with ${code}`,
   );
 }
