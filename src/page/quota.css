@@ -634,6 +634,31 @@
 
   /* -------------------------------------------------------------------------
      Routing (Pace plane) section below Windows (quota-routing.ts). */
+  .routing .tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 1ch;
+    height: 26px;
+    padding: 0 1ch;
+    color: inherit;
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .routing .tool:hover:not(:disabled) {
+    background: var(--sel);
+  }
+  .routing .tool[aria-pressed="true"] {
+    font-weight: 600;
+    background: var(--sel);
+    box-shadow: inset 0 -2px 0 var(--text);
+  }
+  .routing .tool:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
   .routing .section .end {
     display: flex;
     flex-wrap: wrap;
@@ -755,9 +780,16 @@
   }
   .routing .deck {
     display: grid;
-    grid-template-columns: minmax(330px, 500px) minmax(0, 1fr);
+    grid-template-columns: var(--plane-w, minmax(330px, 500px)) 7px minmax(
+        0,
+        1fr
+      );
     align-items: start;
     border-bottom: 1px solid var(--rule);
+  }
+  .routing .deck.resizing {
+    user-select: none;
+    cursor: col-resize;
   }
   .routing .plane-col {
     position: sticky;
@@ -765,12 +797,32 @@
     min-width: 0;
     padding: 10px 2ch 12px;
   }
+  .routing .deck-split {
+    position: relative;
+    align-self: stretch;
+    width: 7px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .routing .deck-split::after {
+    content: "";
+    position: absolute;
+    inset: 0 3px;
+    background: var(--rule);
+  }
+  .routing .deck-split:hover::after,
+  .routing .deck-split:focus-visible::after {
+    background: var(--edge);
+  }
+  .routing .deck.resizing .deck-split::after {
+    inset: 0 2px;
+    background: var(--focus);
+  }
   .routing .console-col {
     container: list / inline-size;
     min-width: 0;
     min-height: 100%;
     align-self: stretch;
-    border-left: 1px solid var(--rule);
   }
   .routing .ctl-bar {
     display: flex;
@@ -1354,8 +1406,10 @@
       position: static;
       max-width: 560px;
     }
+    .routing .deck-split {
+      display: none;
+    }
     .routing .console-col {
-      border-left: 0;
       border-top: 1px solid var(--rule);
     }
   }

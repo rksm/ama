@@ -344,6 +344,25 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   );
   await until(`document.querySelector("#routing .ahead-note")`);
   await js(`document.querySelector('#routing [data-ahead="0"]').click()`);
+  // Splitter resizes the pace plane via keyboard and resets on double-click.
+  await js(`(() => {
+    const s = document.querySelector("#routing .deck-split");
+    s.focus();
+    s.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  })()`);
+  expect(
+    await js<string>(
+      `document.getElementById("routing-section").style.getPropertyValue("--plane-w")`,
+    ),
+  ).toMatch(/^\d+px$/);
+  await js(
+    `document.querySelector("#routing .deck-split").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`,
+  );
+  expect(
+    await js<string>(
+      `document.getElementById("routing-section").style.getPropertyValue("--plane-w")`,
+    ),
+  ).toBe("");
   // Turn Claude routing back off (resets priorities to 0).
   await js(`document.querySelector('#routing [data-toggle="claude"]').click()`);
   await until(

@@ -25,6 +25,9 @@ import { echo } from "./keyboard.ts";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const PLANE_WIDTH_KEY = "ama-quota-plane-width";
+const MIN_PLANE_PX = 280;
+const MIN_CONSOLE_PX = 280;
 
 const AHEAD_STEPS: readonly [number, string][] = [
   [0, "now"],
@@ -492,6 +495,38 @@ export function mountRoutingSection(
   let hoverId: string | null = null;
   let busy: string | null = null;
   let byKeys = false;
+  let planeWidth: number | null = (() => {
+    try {
+      const raw = localStorage.getItem(PLANE_WIDTH_KEY);
+      const n = raw ? Number(raw) : Number.NaN;
+      return Number.isFinite(n) && n >= MIN_PLANE_PX ? Math.round(n) : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const applyPlaneWidth = (px: number | null, persist = false) => {
+    planeWidth = px;
+    if (px === null) section.style.removeProperty("--plane-w");
+    else section.style.setProperty("--plane-w", `${px}px`);
+    if (persist) {
+      try {
+        if (px === null) localStorage.removeItem(PLANE_WIDTH_KEY);
+        else localStorage.setItem(PLANE_WIDTH_KEY, String(px));
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+    }
+  };
+  applyPlaneWidth(planeWidth);
+
+  const clampPlaneWidth = (px: number): number => {
+    const deck = container.querySelector<HTMLElement>(".deck");
+    const max = deck
+      ? Math.max(MIN_PLANE_PX, deck.clientWidth - MIN_CONSOLE_PX - 7)
+      : 900;
+    return Math.round(Math.min(max, Math.max(MIN_PLANE_PX, px)));
+  };
 
   const header = root.querySelector<HTMLElement>(".top");
   const measure = () => {
@@ -575,6 +610,7 @@ export function mountRoutingSection(
           <div class="key"><span><i class="k-ring"></i>ring: 5-hour window</span><span><i class="k-gate"></i>holds a promotion, 50%</span><span><i class="k-hot"></i>parks at −1, 85%</span><span><i class="k-band"></i>top band: 100% used or cooling down</span></div>
           ${selectedId ? "" : `<p class="hint">Pick a dot or a row: its row opens with the checks the policy ran.</p>`}
         </div>
+        <div class="deck-split" role="separator" aria-orientation="vertical" aria-label="Resize pace plane and account list" tabindex="0" title="Drag to resize; double-click to reset"></div>
         <div class="console-col">
           ${eligible.map((p) => consoleOf(p, byId, now)).join("")}
           ${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}
@@ -932,9 +968,66 @@ export function mountRoutingSection(
     "keydown",
     (e) => {
       const target = e.target as HTMLElement | null;
+      if (target?.classList.contains("deck-split")) {
+        const planeCol = container.querySelector<HTMLElement>(".plane-col");
+        const cur =
+          planeWidth ?? planeCol?.getBoundingClientRect().width ?? 420;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          const step = e.shiftKey ? 64 : 24;
+          applyPlaneWidth(
+            clampPlaneWidth(cur + (e.key === "ArrowRight" ? step : -step)),
+            true,
+          );
+          return;
+        }
+        if (e.key === "Home" || e.key === "0") {
+          e.preventDefault();
+          applyPlaneWidth(null, true);
+          return;
+        }
+      }
       if ((e.key === "Enter" || e.key === " ") && target?.dataset?.id) {
         e.preventDefault();
         pick(target.dataset.id, target.matches(".acc"));
+      }
+    },
+    { signal },
+  );
+
+  container.addEventListener(
+    "pointerdown",
+    (e) => {
+      const split = (e.target as Element).closest<HTMLElement>(".deck-split");
+      if (!split || e.button !== 0) return;
+      const deck = container.querySelector<HTMLElement>(".deck");
+      if (!deck) return;
+      e.preventDefault();
+      const left = deck.getBoundingClientRect().left;
+      deck.classList.add("resizing");
+      split.setPointerCapture(e.pointerId);
+      const move = (ev: PointerEvent) => {
+        applyPlaneWidth(clampPlaneWidth(ev.clientX - left));
+      };
+      const end = () => {
+        deck.classList.remove("resizing");
+        split.removeEventListener("pointermove", move);
+        split.removeEventListener("pointerup", end);
+        split.removeEventListener("pointercancel", end);
+        if (planeWidth !== null) applyPlaneWidth(planeWidth, true);
+      };
+      split.addEventListener("pointermove", move, { signal });
+      split.addEventListener("pointerup", end, { signal });
+      split.addEventListener("pointercancel", end, { signal });
+    },
+    { signal },
+  );
+
+  container.addEventListener(
+    "dblclick",
+    (e) => {
+      if ((e.target as Element).closest(".deck-split")) {
+        applyPlaneWidth(null, true);
       }
     },
     { signal },
