@@ -39,13 +39,15 @@ export const SKILLS: Record<string, string> = {
 /**
  * What every agent's harness gets on top of its own system prompt, since an
  * agent needs it without a skill that it would have to pick: how it links
- * another agent of ama (src/page/agent-links.ts) and how it checks model pool
- * quota (`ama quota`, `quota` skill). Claude Code appends it to its system
- * prompt, Codex takes it as developer instructions, and Pi with
- * --append-system-prompt. A harness reads it at its start, so a running
- * agent gets a change with its next Restart.
+ * another agent of ama (src/page/agent-links.ts), how it checks model pool
+ * quota (`ama quota`, `quota` skill), and how it asks another agent a
+ * read-only side question (`ama agent side`). Claude Code appends it to its
+ * system prompt, Codex takes it as developer instructions, Pi with
+ * --append-system-prompt, and Antigravity as systemPrompt.append. A harness
+ * reads it at its start, so a running agent gets a change with its next
+ * Restart.
  */
-export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent that \`ama agents\` lists, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). A name that \`ama agents\` prints with its machine stays whole, as in [the reviewer](ama:storm:quiet-otter-k7m2x). A click on the link shows that agent's conversation. Run \`ama quota\` (see the \`quota\` skill) to check model account limits and forecasts when pacing work or before spawning multiple workers.`;
+export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent that \`ama agents\` lists, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). A name that \`ama agents\` prints with its machine stays whole, as in [the reviewer](ama:storm:quiet-otter-k7m2x). A click on the link shows that agent's conversation. Run \`ama quota\` (see the \`quota\` skill) to check model account limits and forecasts when pacing work or before spawning multiple workers. Run \`ama agent side ID QUESTION\` (with \`--machine LABEL\` for another machine, and \`--history FILE\` for follow-ups) to ask another agent a read-only side question (\`/btw\`) about its conversation without touching its transcript, files, running turn, or last activity.`;
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
 const PLUGIN = "ama";

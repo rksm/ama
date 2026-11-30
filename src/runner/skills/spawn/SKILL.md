@@ -91,6 +91,7 @@ ama agent read 'ID'
 - `read` prints the newest turn's final reply. `--turns 3` adds the turns before it.
 - A request shows after the reply in `read`, with its options numbered. Answer it with `ama agent answer 'ID' 2`, or with a text. Answer from what you know and may decide. Ask the user for the rest.
 - `ama agent prompt --steer 'ID'` corrects a running turn. A prompt without `--steer` waits until the turn ends. `ama agent stop 'ID'` ends the turn.
+- `ama agent side 'ID' QUESTION` asks a read-only side question (`/btw`) about the worker's conversation, also during a turn, without changing its transcript, files, or last activity. Add `--history FILE` (JSON `[{"question": Q, "response": A}]`) for follow-ups.
 
 ## 6. Follow up, check, and close
 

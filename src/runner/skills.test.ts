@@ -49,6 +49,7 @@ test("the skill names only commands and options that ama has", async () => {
     "prompt",
     "read",
     "resume",
+    "side",
     "start",
     "stop",
     "wait",
