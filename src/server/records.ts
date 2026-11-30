@@ -154,8 +154,8 @@ export function followMachine(
   };
   // A workspace's rename writes only its own file, so the record may name
   // the workspace as it was when the agent started.
-  // A meta agent's worktree is on this machine, where the repo is, and so is
-  // a scratch agent's folder.
+  // A meta agent's worktree is on this machine, where the repo is; a scratch
+  // agent's folder lives on the agent's machine.
   const recordClosed = (record: AgentRecord) => {
     store.recordClosedRunner(
       target.id,
@@ -163,9 +163,9 @@ export function followMachine(
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
     );
     const { metaRepo, scratchDir } = store.getConfig();
-    if (target.ssh !== null) return;
-    if (metaRepo) void removeMetaWorktree(metaRepo, record, process.env);
-    void removeScratchFolder(scratchDir, record);
+    if (target.ssh === null && metaRepo)
+      void removeMetaWorktree(metaRepo, record, process.env);
+    void removeScratchFolder(scratchDir, record, target.ssh);
   };
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */

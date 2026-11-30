@@ -112,8 +112,8 @@ interface ListOptions {
   start?: number;
   /** Runs on show-actions in a list without actions: the prompt search's switch between the agent's folder and all folders. */
   toggle?: () => void;
-  /** Makes an entry from the typed text, such as "Create <name>". It goes after the matching entries. */
-  forTyped?: (typed: string) => PaletteEntry | undefined;
+  /** Makes one or more entries from the typed text, such as "Create <name>". They go after the matching entries. */
+  forTyped?: (typed: string) => PaletteEntry | PaletteEntry[] | undefined;
   /**
    * Opens the list again, as the call that opened it did, for resume-list.
    * Only a list with it can be resumed.
@@ -505,7 +505,8 @@ function showMatching(): void {
     (entry) => hits.has(entry) || context.has(entry),
   );
   const typed = shown.forTyped?.(input.value);
-  matching = [...all.slice(0, SHOWN), ...(typed ? [typed] : [])];
+  const extras = Array.isArray(typed) ? typed : typed ? [typed] : [];
+  matching = [...all.slice(0, SHOWN), ...extras];
   more.hidden = all.length <= SHOWN;
   more.textContent = `${all.length - SHOWN} more entries. Type more words to find them.`;
   items = matching.map((entry, i) => {

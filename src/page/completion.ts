@@ -696,6 +696,7 @@ interface Folders {
  */
 export function completeFolders(field: HTMLInputElement): {
   load(machine: string): void;
+  abort(): void;
 } {
   const node = document.createElement("div");
   node.className = "completion";
@@ -707,6 +708,7 @@ export function completeFolders(field: HTMLInputElement): {
   /** Why the folders are not there yet. */
   let note = "";
   let loading: Promise<void> | null = null;
+  let controller: AbortController | null = null;
   /** Whether Robert typed in the field since the dialog opened or the list closed. */
   let typed = false;
   let shown: Entry[] = [];
@@ -795,10 +797,13 @@ export function completeFolders(field: HTMLInputElement): {
   return {
     load(machine) {
       close();
+      controller?.abort();
+      controller = new AbortController();
       folders = null;
       note = "Loading the folders…";
       const request: Promise<void> = fetch(
         `/api/folders/${encodeURIComponent(machine)}`,
+        { signal: controller.signal },
       )
         .then(async (res) => {
           const reply = await res.json().catch(() => undefined);
@@ -816,6 +821,12 @@ export function completeFolders(field: HTMLInputElement): {
           if (loading === request) update();
         });
       loading = request;
+    },
+    abort() {
+      close();
+      controller?.abort();
+      controller = null;
+      loading = null;
     },
   };
 }

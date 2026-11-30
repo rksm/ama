@@ -1,19 +1,21 @@
 // The action "Start scratch agent" (BRIEF.org, "Scratch agents"): POST
-// /api/scratch-agents {id, workspaceId, profile}. A scratch agent is a
-// throwaway agent for a quick question. It starts on this machine, with the
-// profile that Robert picks, in a new folder <scratch-dir>/<id>, in the
-// workspace "*scratch*", named "scratch <n>" with the next number. The
-// first one makes the workspace, at the end, with scratch-dir as its
-// folder. The store labels each agent whose folder is under scratch-dir
-// scratch (Store.ruleLabels). When a scratch agent closes on request, its
-// folder goes (removeScratchFolder).
+// /api/scratch-agents {id, workspaceId, profile, machine?}. A scratch agent is
+// a throwaway agent for a quick question. It starts on the named machine (or
+// this machine when omitted), with the profile that Robert picks, in a new
+// folder <scratch-dir>/<id>, in the workspace "*scratch*", named "scratch <n>"
+// with the next number. The first one makes the workspace, at the end, with
+// scratch-dir as its folder. The store labels each agent whose folder is under
+// scratch-dir scratch (Store.ruleLabels). When a scratch agent closes on
+// request, its folder goes (removeScratchFolder).
 
 import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { runScript, shellQuote } from "../conversation/read.ts";
 import { isName } from "../runner/paths.ts";
 import type { AgentRecord } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { nextName } from "./meta.ts";
@@ -28,6 +30,43 @@ const WORKSPACE = "*scratch*";
 export const scratchFolder = (dir: string) =>
   dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir;
 
+/** A shell expression for config.yaml's scratch-dir on a remote machine. */
+function remoteScratchBase(dir: string): string {
+  const trimmed = dir.replace(/\/+$/, "");
+  if (trimmed === "~") return '"$HOME"';
+  if (trimmed.startsWith("~/"))
+    return `"$HOME"/${shellQuote(trimmed.slice(2))}`;
+  return shellQuote(trimmed);
+}
+
+/** Creates the scratch folder on `target`, returning the resolved base and folder paths. */
+async function makeScratchFolder(
+  scratchDir: string,
+  id: string,
+  target: Target,
+): Promise<{ base: string; folder: string }> {
+  if (target.ssh === null) {
+    const base = scratchFolder(scratchDir);
+    const folder = join(base, id);
+    // A start that is sent again finds its folder.
+    await mkdir(folder, { recursive: true });
+    return { base, folder };
+  }
+  const baseExpr = remoteScratchBase(scratchDir);
+  const script = `base=${baseExpr}\nfolder="$base"/${shellQuote(id)}\nmkdir -p -- "$folder" || exit 1\nprintf '%s\\n%s\\n' "$base" "$folder"\n`;
+  const output = await runScript(
+    script,
+    target.ssh,
+    undefined,
+    `creating scratch folder on ${target.label}`,
+  );
+  const [base = "", folder = ""] = (output ?? "").split("\n");
+  if (!base || !folder) {
+    throw new Error(`could not create scratch folder on ${target.label}`);
+  }
+  return { base, folder };
+}
+
 /** Answers a start of a scratch agent. The caller has checked the request. */
 export async function startScratchAgent(
   req: Request,
@@ -37,11 +76,18 @@ export async function startScratchAgent(
   machines: Map<string, MachineClient>,
 ): Promise<Response> {
   const { scratchDir, profiles } = store.getConfig();
-  const here = targets.find((t) => t.ssh === null);
-  const machine = here && machines.get(here.id);
-  if (!machine) return errorResponse(502, "this machine has no client");
   const body = await req.json().catch(() => undefined);
-  const { id, workspaceId, profile } = body ?? {};
+  const { id, workspaceId, profile, machine: machineName } = body ?? {};
+  if (machineName !== undefined && typeof machineName !== "string") {
+    return errorResponse(400, "machine must be a machine's ID or label");
+  }
+  const target =
+    machineName !== undefined
+      ? findMachine(targets, machineName)
+      : targets.find((t) => t.ssh === null);
+  const machine = target && machines.get(target.id);
+  if (!target) return errorResponse(404, "no such machine");
+  if (!machine) return errorResponse(502, `${target.label} has no client`);
   if (![id, workspaceId].every((v) => typeof v === "string" && isName(v))) {
     return errorResponse(
       400,
@@ -54,16 +100,15 @@ export async function startScratchAgent(
   // The start and the runner's first state can take longer than Bun's 10 s
   // limit for a request without traffic.
   server.timeout(req, 0);
-  const base = scratchFolder(scratchDir);
-  const folder = join(base, id);
-  // A start that is sent again finds its folder.
+  let base: string;
+  let folder: string;
   try {
-    await mkdir(folder, { recursive: true });
+    ({ base, folder } = await makeScratchFolder(scratchDir, id, target));
   } catch (err) {
-    return errorResponse(502, `${folder}: ${errorMessage(err)}`);
+    return errorResponse(502, `${scratchDir}: ${errorMessage(err)}`);
   }
-  const target = store.state().targets.find((t) => t.id === here.id);
-  const shared = target?.workspaces.find((w) => w.label === WORKSPACE);
+  const targetState = store.state().targets.find((t) => t.id === target.id);
+  const shared = targetState?.workspaces.find((w) => w.label === WORKSPACE);
   const workspace = shared?.id ?? workspaceId;
   const answer = await startAgent(machine, store, {
     id,
@@ -71,11 +116,11 @@ export async function startScratchAgent(
     profile: profiles[profile] as (typeof profiles)[string],
     cwd: folder,
     workspace,
-    agentName: nextName("scratch", target?.agents ?? []),
+    agentName: nextName("scratch", targetState?.agents ?? []),
     ...(!shared && { create: { name: WORKSPACE, folder: base } }),
   });
   // Every page opens the conversation from the answer (src/page/agent-starts.ts).
-  return answer.ok ? started(store, here, workspace, id) : answer;
+  return answer.ok ? started(store, target, workspace, id) : answer;
 }
 
 /**
@@ -87,10 +132,27 @@ export async function startScratchAgent(
 export async function removeScratchFolder(
   scratchDir: string,
   record: Pick<AgentRecord, "id" | "cwd" | "closed">,
+  ssh: string[] | null = null,
 ): Promise<void> {
-  const folder = join(scratchFolder(scratchDir), record.id);
-  if (record.closed?.by !== "request" || record.cwd !== folder) return;
-  await rm(folder, { recursive: true, force: true }).catch((err) =>
-    console.error(`removing ${folder}: ${errorMessage(err)}`),
+  if (record.closed?.by !== "request" || !record.cwd) return;
+  if (ssh === null) {
+    const folder = join(scratchFolder(scratchDir), record.id);
+    if (record.cwd !== folder) return;
+    await rm(folder, { recursive: true, force: true }).catch((err) =>
+      console.error(`removing ${folder}: ${errorMessage(err)}`),
+    );
+    return;
+  }
+  const trimmed = scratchDir.replace(/\/+$/, "");
+  const matches =
+    trimmed === "~"
+      ? record.cwd.endsWith(`/${record.id}`)
+      : trimmed.startsWith("~/")
+        ? record.cwd.endsWith(`/${trimmed.slice(2)}/${record.id}`)
+        : record.cwd === `${trimmed}/${record.id}`;
+  if (!matches || !isName(record.id)) return;
+  const script = `folder=${remoteScratchBase(scratchDir)}/${shellQuote(record.id)}\n[ "$folder" = ${shellQuote(record.cwd)} ] && rm -rf -- "$folder"\n`;
+  await runScript(script, ssh, undefined, `removing ${record.cwd}`).catch(
+    (err) => console.error(`removing ${record.cwd}: ${errorMessage(err)}`),
   );
 }
