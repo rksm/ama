@@ -12,6 +12,7 @@
 
 import type { PendingQuestion } from "../conversation/question.ts";
 import type {
+  AgentView,
   Change,
   ManualStatus,
   Progress,
@@ -24,6 +25,7 @@ import { agentId, randomId } from "../shared/ids.ts";
 import {
   ALL_STATUSES,
   age,
+  agentAge,
   aiOnly,
   buildView,
   canMarkUnread,
@@ -75,7 +77,13 @@ import { agentStartEntries } from "./agent-starts.ts";
 import { agentEntry, line } from "./buffer-menu.ts";
 import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
-import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
+import {
+  askClose,
+  askCloseWorkspace,
+  cancelCleanup,
+  cancelWorkspaceCleanup,
+  closeDialogKey,
+} from "./close-dialog.ts";
 import { completeFolders } from "./completion.ts";
 import { askAllowEnvrc, envrcDialogKey, envrcOf } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
@@ -567,10 +575,15 @@ export function openOverview(
         ? `<span class="tag" title="${CLEANUP_TITLE}">${cleanupLabel(cleanup)}</span>`
         : "";
       // A narrow window shows the age without "ago".
+      const now = Date.now();
       const date =
         row.date === null
           ? `<span class="muted">—</span>`
-          : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, Date.now()).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
+          : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, now).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
+      const created =
+        record.createdAt !== undefined
+          ? `<span class="meta created" title="Created ${esc(when(record.createdAt))}">age ${esc(agentAge(record.createdAt, now))}</span>`
+          : "";
       const id = `${row.target.id}/${record.id}`;
       const ids = `data-id="${esc(id)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
       // A runner that was too old for an action, or did not answer.
@@ -665,7 +678,7 @@ export function openOverview(
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
-      <td data-label="Last activity" class="when">${date}${stale ? `<span class="meta">stale</span>` : ""}</td>
+      <td data-label="Last activity" class="when">${date}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
     }
@@ -2763,6 +2776,13 @@ export function openOverview(
       return shownGroups.find((g) => g.key === row.group)?.rows[0];
     }
 
+    /** All listed agents in the workspace of `row`, on its machine. */
+    function workspaceAgents(row: Row): AgentView[] {
+      return [...(targets.get(row.target.id)?.agents.values() ?? [])].filter(
+        (a) => a.record.workspaceId === row.agent.record.workspaceId,
+      );
+    }
+
     /**
      * Runs an action on the workspace of the selected agent or workspace
      * header, with its machine's workspaces in their order, or says why not.
@@ -3028,18 +3048,41 @@ export function openOverview(
         if (place) askNewAgent(undefined, place.machine);
       },
       "new-workspace": () => askNewWorkspace(),
-      close: (arg) =>
-        withAgent((r) =>
-          askClose(
+      close: (arg) => {
+        const agent = selectedAgent();
+        const workspace = selectedWorkspaceHeader();
+        if (agent) {
+          void askClose(
             notice,
             signal,
-            r.target.id,
-            r.agent.record.id,
+            agent.target.id,
+            agent.agent.record.id,
             "close",
-            r.target.label,
+            agent.target.label,
             arg,
-          ),
-        ),
+          );
+        } else if (workspace) {
+          const agents = workspaceAgents(workspace);
+          if (!agents.length) return echo("No agents in this workspace");
+          askCloseWorkspace(
+            notice,
+            signal,
+            workspace.target.id,
+            workspace.workspaceLabel,
+            agents.map((a) => ({
+              id: a.record.id,
+              name: a.record.name ?? null,
+              agent: a.record.harness ?? null,
+              work: a.summary?.summary.work ?? null,
+            })),
+            "close",
+            workspace.target.label,
+            arg,
+          );
+        } else if (selectedItem())
+          echo("Only agents and workspace headers close");
+        else echo("No row selected");
+      },
       // The panel's agent while the focus is in the panel, else the selected one.
       stop: () => {
         if (byId("panel").contains(document.activeElement)) agentPanel.stop();
@@ -3091,19 +3134,56 @@ export function openOverview(
       "restart-all": () =>
         restartAllThatNeedIt(notice, signal, targets.values()),
       "resume-after-restart": () => resumeAfterRestart(notice),
-      "close-and-cleanup": () =>
-        withAgent((r) =>
-          r.agent.cleanup
-            ? cancelCleanup(notice, r.target.id, r.agent.record.id)
-            : askClose(
-                notice,
-                signal,
-                r.target.id,
-                r.agent.record.id,
-                "cleanup",
-                r.target.label,
-              ),
-        ),
+      "close-and-cleanup": () => {
+        const agent = selectedAgent();
+        const workspace = selectedWorkspaceHeader();
+        if (agent) {
+          if (agent.agent.cleanup) {
+            void cancelCleanup(notice, agent.target.id, agent.agent.record.id);
+          } else {
+            void askClose(
+              notice,
+              signal,
+              agent.target.id,
+              agent.agent.record.id,
+              "cleanup",
+              agent.target.label,
+            );
+          }
+        } else if (workspace) {
+          const agents = workspaceAgents(workspace);
+          if (!agents.length) return echo("No agents in this workspace");
+          const toClean = agents.filter((a) => !a.cleanup);
+          if (!toClean.length) {
+            void cancelWorkspaceCleanup(
+              notice,
+              signal,
+              workspace.target.id,
+              workspace.workspaceLabel,
+              agents.map((a) => a.record.id),
+            );
+            return;
+          }
+          askCloseWorkspace(
+            notice,
+            signal,
+            workspace.target.id,
+            workspace.workspaceLabel,
+            toClean.map((a) => ({
+              id: a.record.id,
+              name: a.record.name ?? null,
+              agent: a.record.harness ?? null,
+              work: a.summary?.summary.work ?? null,
+            })),
+            "cleanup",
+            workspace.target.label,
+            false,
+            agents.length - toClean.length,
+          );
+        } else if (selectedItem())
+          echo("Only agents and workspace headers clean up and close");
+        else echo("No row selected");
+      },
       "copy-agent-id": () =>
         withAgent((r) =>
           copy(r.agent.record.id, copyButtonOf("copy-agent-id")),

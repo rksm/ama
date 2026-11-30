@@ -23,6 +23,7 @@ closeDialog.innerHTML = `
     <strong id="close-title"></strong>
     <p id="close-work" class="close-work"></p>
     <p id="close-where" class="muted"></p>
+    <ul id="close-list" hidden></ul>
     <p id="close-intro"></p>
     <div class="panel-row">
       <button type="submit" value="cancel" autofocus>Cancel</button>
@@ -34,10 +35,21 @@ document.body.append(closeDialog);
 const byId = (id: string) => document.getElementById(id) as HTMLElement;
 
 export type CloseMode = "close" | "cleanup";
-/** The agent the open dialog asks about, and the notice and the signal of the buffer that asked. */
+
+/** One agent listed in a workspace close confirmation. */
+export interface WorkspaceCloseAgent {
+  id: string;
+  name: string | null;
+  agent: string | null;
+  work: string | null;
+}
+
+/** The agent or workspace the open dialog asks about, and the notice and the signal of the buffer that asked. */
 let closing: {
   machine: string;
-  pane: string;
+  panes: string[];
+  /** For a workspace close, its label; null for a single agent. */
+  workspace: string | null;
   mode: CloseMode;
   forget: boolean;
   notice: (text: string) => void;
@@ -79,7 +91,15 @@ export async function askClose(
     notice(`Close failed: ${error}`);
     return;
   }
-  const asked = { machine, pane, mode, forget, notice, signal };
+  const asked = {
+    machine,
+    panes: [pane],
+    workspace: null,
+    mode,
+    forget,
+    notice,
+    signal,
+  };
   closing = asked;
   signal.addEventListener("abort", () => {
     if (closing !== asked) return;
@@ -110,6 +130,97 @@ export async function askClose(
   byId("close-work").textContent = plan.work ?? "";
   byId("close-where").textContent =
     `The ${who} in workspace "${plan.workspaceLabel ?? "?"}", ID ${plan.agentId} on ${machineLabel}.`;
+  const list = byId("close-list");
+  list.replaceChildren();
+  list.hidden = true;
+  closeDialog.returnValue = "";
+  closeDialog.showModal();
+}
+
+/**
+ * Opens the Close dialog for all agents in a workspace. Lists every agent that
+ * will be closed or cleaned up, and runs the action on each once confirmed.
+ */
+export function askCloseWorkspace(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  machine: string,
+  workspaceLabel: string,
+  agents: WorkspaceCloseAgent[],
+  mode: CloseMode,
+  machineLabel: string,
+  forget = false,
+  alreadyCleaning = 0,
+): void {
+  if (signal.aborted || closeDialog.open || !agents.length) return;
+  ++asks;
+  const asked = {
+    machine,
+    panes: agents.map((a) => a.id),
+    workspace: workspaceLabel,
+    mode,
+    forget,
+    notice,
+    signal,
+  };
+  closing = asked;
+  signal.addEventListener("abort", () => {
+    if (closing !== asked) return;
+    closing = null;
+    closeDialog.close();
+  });
+  const cleanup = mode === "cleanup";
+  const count = agents.length;
+  const one = count === 1;
+  const which = one
+    ? "1 agent"
+    : alreadyCleaning > 0
+      ? `${count} agents`
+      : `all ${count} agents`;
+  byId("close-title").textContent = cleanup
+    ? `Clean up and close ${which} in "${workspaceLabel}"?`
+    : forget
+      ? `Close and forget ${which} in "${workspaceLabel}"?`
+      : `Close ${which} in "${workspaceLabel}"?`;
+  byId("close-work").textContent = "";
+  const extra =
+    alreadyCleaning > 0
+      ? ` ${alreadyCleaning} ${alreadyCleaning === 1 ? "agent already cleans up" : "agents already clean up"}.`
+      : "";
+  byId("close-where").textContent =
+    `In workspace "${workspaceLabel}" on ${machineLabel}.${extra}`;
+  const list = byId("close-list");
+  list.replaceChildren(
+    ...agents.map((a) => {
+      const item = document.createElement("li");
+      const name = a.name || a.id;
+      item.textContent = a.work
+        ? `${name}: ${a.work}`
+        : a.agent
+          ? `${name} (${a.agent})`
+          : name;
+      return item;
+    }),
+  );
+  list.hidden = false;
+  byId("close-intro").textContent = cleanup
+    ? one
+      ? "It gets /cleanup first. Once its cleanup is done, its process ends with everything that it started."
+      : "Each gets /cleanup first. Once its cleanup is done, its process ends with everything that it started."
+    : forget
+      ? one
+        ? "Its process ends with everything that it started. Recently closed does not list it, so it cannot be resumed."
+        : "Their processes end with everything that they started. Recently closed does not list them, so they cannot be resumed."
+      : one
+        ? "Its process ends with everything that it started."
+        : "Their processes end with everything that they started.";
+  const confirm = byId("close-confirm") as HTMLButtonElement;
+  confirm.value = mode;
+  confirm.textContent = cleanup
+    ? "Clean up and close"
+    : forget
+      ? "Close and forget"
+      : "Close";
   closeDialog.returnValue = "";
   closeDialog.showModal();
 }
@@ -124,17 +235,48 @@ closeDialog.addEventListener("close", async () => {
   const asked = closing;
   closing = null;
   if (!asked || closeDialog.returnValue !== asked.mode) return;
-  const { machine, pane, mode, forget, notice, signal } = asked;
-  const error = await act(machine, pane, mode, forget ? { forget } : {});
-  if (signal.aborted) return;
-  if (error) {
-    notice(
-      `${mode === "cleanup" ? "Cleaning up" : "Closing"} ${pane} failed: ${error}`,
-    );
+  const { machine, panes, workspace, mode, forget, notice, signal } = asked;
+  if (workspace === null) {
+    const [pane = ""] = panes;
+    const error = await act(machine, pane, mode, forget ? { forget } : {});
+    if (signal.aborted) return;
+    if (error) {
+      notice(
+        `${mode === "cleanup" ? "Cleaning up" : "Closing"} ${pane} failed: ${error}`,
+      );
+      return;
+    }
+    if (mode === "cleanup")
+      echo(`Sent /cleanup to ${pane}. It closes once its cleanup is done.`);
     return;
   }
-  if (mode === "cleanup")
-    echo(`Sent /cleanup to ${pane}. It closes once its cleanup is done.`);
+  const results = await Promise.all(
+    panes.map(async (pane) => ({
+      pane,
+      error: await act(machine, pane, mode, forget ? { forget } : {}),
+    })),
+  );
+  if (signal.aborted) return;
+  const failed = results.filter((r) => r.error);
+  const ok = results.length - failed.length;
+  if (failed.length) {
+    const verb = mode === "cleanup" ? "Cleaning up" : "Closing";
+    notice(
+      `${verb} ${failed.length} of ${results.length} agents in "${workspace}" failed: ${failed.map((r) => `${r.pane}: ${r.error}`).join("; ")}`,
+    );
+  }
+  if (ok) {
+    const noun = ok === 1 ? "agent" : "agents";
+    if (mode === "cleanup") {
+      echo(
+        `Sent /cleanup to ${ok} ${noun} in "${workspace}". ${ok === 1 ? "It closes once its cleanup is done." : "They close once their cleanup is done."}`,
+      );
+    } else {
+      echo(
+        `${forget ? "Closed and forgot" : "Closed"} ${ok} ${noun} in "${workspace}"`,
+      );
+    }
+  }
 });
 
 /** The dialog's keys while it is open: y confirms, n and C-g cancel, as ESC does. Returns whether it took the key. */
@@ -159,4 +301,33 @@ export async function cancelCleanup(
   const error = await act(machine, pane, "cancel-cleanup");
   if (error) notice(`Cancelling failed: ${error}`);
   else echo(`${pane} stays open`);
+}
+
+/** Ends the wait of close-and-cleanup for every cleaning agent in a workspace. */
+export async function cancelWorkspaceCleanup(
+  notice: (text: string) => void,
+  signal: AbortSignal,
+  machine: string,
+  workspace: string,
+  panes: string[],
+): Promise<void> {
+  const results = await Promise.all(
+    panes.map(async (pane) => ({
+      pane,
+      error: await act(machine, pane, "cancel-cleanup"),
+    })),
+  );
+  if (signal.aborted) return;
+  const failed = results.filter((r) => r.error);
+  const ok = results.length - failed.length;
+  if (failed.length) {
+    notice(
+      `Cancelling ${failed.length} of ${results.length} agents in "${workspace}" failed: ${failed.map((r) => `${r.pane}: ${r.error}`).join("; ")}`,
+    );
+  }
+  if (ok) {
+    echo(
+      `${ok} ${ok === 1 ? "agent" : "agents"} in "${workspace}" ${ok === 1 ? "stays" : "stay"} open`,
+    );
+  }
 }

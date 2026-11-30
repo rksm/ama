@@ -6,6 +6,7 @@ import { agentOf, type RecordView } from "../server/records.ts";
 import type { AgentView, State, TargetView } from "../server/state.ts";
 import {
   ALL_STATUSES,
+  agentAge,
   buildView,
   contextLabel,
   contextTitle,
@@ -856,4 +857,12 @@ test("shortModel drops a model's provider, its date, and the word of its vendor"
   expect(shortModel("gpt-5.1-codex-max")).toBe("5.1-codex-max");
   expect(shortModel("gpt-5")).toBe("gpt-5");
   expect(shortModel("o3")).toBe("o3");
+});
+
+test("agentAge formats elapsed time since creation", () => {
+  expect(agentAge(NOW - 10_000, NOW)).toBe("<1 min");
+  expect(agentAge(NOW + 5_000, NOW)).toBe("<1 min");
+  expect(agentAge(NOW - 5 * 60_000, NOW)).toBe("5 min");
+  expect(agentAge(NOW - 3 * HOUR, NOW)).toBe("3 h");
+  expect(agentAge(NOW - 48 * HOUR, NOW)).toBe("2 d");
 });

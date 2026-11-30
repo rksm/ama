@@ -1182,8 +1182,16 @@ export const OVERVIEW = [
         label: "Start an agent in a new workspace after the row's workspace",
         keys: ["A"],
       },
-      CLOSE,
-      CLOSE_AND_CLEANUP,
+      {
+        ...CLOSE,
+        label:
+          "Close the agent or the workspace's agents, or with C-u close and forget them",
+      },
+      {
+        ...CLOSE_AND_CLEANUP,
+        label:
+          "Clean up the agent or the workspace's agents, then close them, or cancel that",
+      },
       STOP,
       RESUME,
       FORK,

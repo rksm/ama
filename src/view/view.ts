@@ -1073,3 +1073,12 @@ export function age(ms: number, now: number): string {
 /** An age without "ago", such as "3 h" or "now", for the compact view and the buffer menu. */
 export const shortAge = (ms: number, now: number): string =>
   age(ms, now).replace(" ago", "").replace("just now", "now");
+
+/** How long an agent has existed, such as "<1 min", "12 min", "3 h", or "2 d". */
+export function agentAge(ms: number, now: number): string {
+  const minutes = (now - ms) / 60_000;
+  if (minutes < 1) return "<1 min";
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h`;
+  return `${Math.round(minutes / (24 * 60))} d`;
+}
