@@ -59,6 +59,11 @@ const PACES: readonly {
 
 const X = (e: number) => e * 100;
 const Y = (u: number) => 100 - Math.min(1, u) * 100;
+/** Inset so dot centers (r = 2.1 + stroke) never cross the 0..100 plot edges. */
+const DOT_PAD = 3;
+const clampDot = (v: number) => Math.min(100 - DOT_PAD, Math.max(DOT_PAD, v));
+const dotX = (e: number) => clampDot(X(e));
+const dotY = (u: number) => clampDot(Y(u));
 /** Row of the -2 band, above 100%. */
 const BAND_Y = -5.5;
 /** Width of one character of the map's labels, in SVG units. */
@@ -364,9 +369,15 @@ function position(
 ): Pos {
   const w = d.weekly;
   const cool = Boolean(acc?.coolingUntil && acc.coolingUntil > t);
-  if (!w || w.elapsed === null) return { x: 1.5, y: 98.5, fresh: true, cool };
+  if (!w || w.elapsed === null)
+    return { x: DOT_PAD, y: 100 - DOT_PAD, fresh: true, cool };
   const out = cool || w.used >= 1;
-  return { x: X(w.elapsed), y: out ? BAND_Y : Y(w.used), cool, fresh: false };
+  return {
+    x: dotX(w.elapsed),
+    y: out ? BAND_Y : dotY(w.used),
+    cool,
+    fresh: false,
+  };
 }
 
 function place(
@@ -375,6 +386,9 @@ function place(
   obstacles: Box[],
 ): { x: number; y: number; box: Box } {
   const band = pos.y < 0;
+  const area: Box = band
+    ? { l: 1, r: 99, t: -10.5, b: -0.5 }
+    : { l: 1, r: 99, t: 1, b: 99 };
   const at = (x: number, y: number) => ({
     x,
     y,
@@ -397,9 +411,6 @@ function place(
         at(pos.x - 3.4 - width, pos.y - 3.6),
         at(pos.x - 3.4 - width, pos.y + 5.4),
       ];
-  const area: Box = band
-    ? { l: 0.3, r: 99.7, t: -10.8, b: -0.3 }
-    : { l: 0.3, r: 103, t: 0.5, b: 101 };
   const cost = (c: { box: Box }) => {
     const o = c.box;
     if (o.l < area.l || o.r > area.r || o.t < area.t || o.b > area.b)
@@ -421,6 +432,14 @@ function place(
       best = c;
       bestCost = k;
     }
+  }
+  if (bestCost >= 1e6) {
+    const cx = Math.min(
+      Math.max(best.x, area.l),
+      Math.max(area.l, area.r - width),
+    );
+    const cy = Math.min(Math.max(best.y, area.t + 2.3), area.b - 0.7);
+    return at(cx, cy);
   }
   return best;
 }
@@ -829,29 +848,25 @@ export function mountRoutingSection(
 
       let trail = "";
       const segs = ahead ? trails[d.id] : undefined;
-      if (segs?.length) {
+      const curSeg = segs?.at(-1);
+      if (curSeg && curSeg.length >= 2) {
         const ptXY = (pt: PolicyTrailPoint): [number, number] =>
           pt.elapsed === null
-            ? [1.5, 98.5]
-            : [X(pt.elapsed), pt.out ? BAND_Y : Y(pt.used)];
-        const startPt = segs[0]?.[0];
-        let paths = "";
-        for (const seg of segs) {
-          if (seg.length < 2) continue;
-          const pts = seg.map(ptXY);
-          const first = pts[0];
-          const last = pts[pts.length - 1];
-          if (
-            first &&
-            last &&
-            Math.hypot(last[0] - first[0], last[1] - first[1]) > 1.2
-          ) {
-            paths += `<polyline class="trail" fill="none" points="${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>`;
-          }
-        }
-        if (startPt && (paths || segs.length > 1)) {
-          const [sx, sy] = ptXY(startPt);
-          trail = `<g class="p-${esc(p.provider)} ${off ? "dim" : ""}">${paths}<circle class="ghostdot" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="1.4"/></g>`;
+            ? [DOT_PAD, 100 - DOT_PAD]
+            : [dotX(pt.elapsed), pt.out ? BAND_Y : dotY(pt.used)];
+        const pts = curSeg.map(ptXY);
+        const first = pts[0];
+        const last = pts[pts.length - 1];
+        if (
+          first &&
+          last &&
+          Math.hypot(last[0] - first[0], last[1] - first[1]) > 1.2
+        ) {
+          const ghost =
+            segs && segs.length === 1
+              ? `<circle class="ghostdot" cx="${first[0].toFixed(1)}" cy="${first[1].toFixed(1)}" r="1.4"/>`
+              : "";
+          trail = `<g class="p-${esc(p.provider)} ${off ? "dim" : ""}"><polyline class="trail" fill="none" points="${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>${ghost}</g>`;
         }
       }
 
