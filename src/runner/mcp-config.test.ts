@@ -918,6 +918,52 @@ describe("login and logout", () => {
     expect(result).toEqual({ ok: false, error: "bye" });
   });
 
+  test("Claude's login and logout of a .mcp.json server approve it for that call", async () => {
+    writeFileSync(
+      join(cwd, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          sentry: { type: "http", url: "https://mcp.sentry.dev/mcp" },
+        },
+      }),
+    );
+    const { spawn, calls } = fakeSpawn([], async () => 0);
+    await logoutMcpServer({
+      harness: "claude",
+      name: "sentry",
+      cwd,
+      env,
+      spawn,
+    });
+    expect(calls[0]?.argv).toEqual([
+      "claude",
+      "--settings",
+      JSON.stringify({ enabledMcpjsonServers: ["sentry"] }),
+      "mcp",
+      "logout",
+      "sentry",
+    ]);
+    await runMcpLoginBridge({
+      harness: "claude",
+      name: "sentry",
+      scope: "project",
+      cwd,
+      env,
+      spawn,
+      input: (async function* () {})(),
+      onEvent: () => {},
+    });
+    expect(calls[1]?.argv).toEqual([
+      "claude",
+      "--settings",
+      JSON.stringify({ enabledMcpjsonServers: ["sentry"] }),
+      "mcp",
+      "login",
+      "--no-browser",
+      "sentry",
+    ]);
+  });
+
   test("Antigravity has no logout", async () => {
     const result = await logoutMcpServer({
       harness: "antigravity",

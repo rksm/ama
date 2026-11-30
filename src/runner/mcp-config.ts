@@ -1283,8 +1283,16 @@ function authArgv(o: McpAuthOptions, action: "login" | "logout"): string[] {
       ...(scope === "project" ? ["-l"] : []),
     ];
   }
+  const claudeSettings =
+    o.harness === "claude" &&
+    (o.scope === "project" ||
+      (!o.scope && Boolean(o.cwd) && holds(placeOf(o, "project"), o.name)))
+      ? // Project .mcp.json servers otherwise fail CLI login/logout as
+        // "awaiting approval" when the folder was never opened in terminal claude.
+        ["--settings", JSON.stringify({ enabledMcpjsonServers: [o.name] })]
+      : [];
   const noBrowser = action === "login" ? ["--no-browser"] : [];
-  return [command, "mcp", action, ...noBrowser, o.name];
+  return [command, ...claudeSettings, "mcp", action, ...noBrowser, o.name];
 }
 
 /** The harness's environment, with its config folder, for its commands. */
