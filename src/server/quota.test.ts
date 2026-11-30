@@ -234,6 +234,7 @@ describe("Quota", () => {
     async (_, target, request) => {
       expect(target).toBe(here);
       if (request.path === "auth-files") return answer;
+      if (request.path === "auth-files/fields") return { status: "ok" };
       const { url, auth_index } = request.body;
       calls.push(new URL(url).host);
       const ok = (body: unknown) => ({

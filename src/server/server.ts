@@ -80,6 +80,11 @@ import {
   QuotaHistory,
   quotaHistoryFile,
 } from "./quota-history.ts";
+import {
+  loadQuotaPolicy,
+  QuotaPolicyManager,
+  quotaPolicyFile,
+} from "./quota-policy.ts";
 import { type ReadCalls, readSpends } from "./quota-seed.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
@@ -291,6 +296,12 @@ export async function startDashboard(options: DashboardOptions) {
     quotaHistorySaver.save,
     () => readSpends(stats, targets, options.readCalls),
   );
+  const quotaPolicyPath = quotaPolicyFile(options.stateDir);
+  const quotaPolicySaver = saver(quotaPolicyPath, () => quotaPolicy.saved());
+  const quotaPolicy = new QuotaPolicyManager(
+    await loadQuotaPolicy(quotaPolicyPath),
+    quotaPolicySaver.save,
+  );
   const quotaPusher = new QuotaPusher();
   const onlineTargets = () => {
     const online = new Set(
@@ -337,6 +348,7 @@ export async function startDashboard(options: DashboardOptions) {
     },
     options.askQuota,
     quotaHistory,
+    quotaPolicy,
   );
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
@@ -423,6 +435,7 @@ export async function startDashboard(options: DashboardOptions) {
         statsSaver.flushed(),
         pricesSaver.flushed(),
         quotaHistorySaver.flushed(),
+        quotaPolicySaver.flushed(),
         quotaPusher.flushed(),
       ]);
     },
@@ -805,6 +818,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/quota": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.quota?.respond(req) ??
+        errorResponse(404, "Not found"),
+      "/api/quota/policy": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.quota?.respondPolicy(req) ??
         errorResponse(404, "Not found"),
       "/api/mcp": (req, server) =>
         checkHost(req, server.port, tailnet) ??

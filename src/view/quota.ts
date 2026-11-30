@@ -4,6 +4,8 @@
 // CLIProxyAPI (src/server/quota.ts). The pages and the CLI share this file,
 // so it uses no Bun or DOM API.
 
+import type { QuotaPolicyView } from "./quota-policy.ts";
+
 /** A limit window of an account, as the account's newest response that named it said. */
 export interface QuotaWindow {
   /** The window's name: Claude's own, such as "5h", "7d", or a model's "7d_oi", and for Codex its span, such as "7d", with a limit's name before it for a limit of its own. */
@@ -47,6 +49,10 @@ export interface QuotaAccount {
     failed: number;
     recent: { time: string; success: number; failed: number }[];
   };
+  /** The proxy's routing priority for this account (higher wins for new sessions; 0 is default). */
+  priority?: number;
+  /** The proxy's explicit routing weight for this account, or null when unset/default. */
+  weight?: number | null;
 }
 
 /** A window of a pool: the mean of its accounts' use. */
@@ -76,6 +82,8 @@ export interface QuotaJson {
   pools: QuotaPool[];
   /** What the server's saved answers say of each pool's windows, for the forecast. */
   history: WindowHistory[];
+  /** Evaluation and live state of the per-pool quota routing policy. */
+  policy?: QuotaPolicyView;
 }
 
 /** A model's price in dollars per million tokens, as pushed in quota.json for notional cost estimates. */
@@ -213,7 +221,7 @@ export function poolName(provider: string): string {
  * "gemini 7d" and Codex's "<limit> 7d", the span, and the model after it, as
  * Claude's "7d_opus".
  */
-function parseWindow(name: string): {
+export function parseWindow(name: string): {
   before: string | null;
   count: number;
   unit: string;
