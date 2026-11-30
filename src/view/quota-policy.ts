@@ -3,8 +3,11 @@
 // (visualization + explanation), so it uses no Bun, Node, or DOM API.
 
 import {
+  forecastAccounts,
+  hourOfWeek,
   parseWindow,
   type QuotaAccount,
+  type QuotaJson,
   type QuotaWindow,
   quotaTime,
   windowSpan,
@@ -729,5 +732,297 @@ export function evaluateQuotaPolicy(
     constraints: POLICY_CONSTRAINTS,
     pools,
     nextWakeAt: nextWakes.length ? Math.min(...nextWakes) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Policy look-ahead simulation (idle clock, or forecast paces routed by tier)
+
+export type PolicyLookaheadPace = "idle" | "recent" | "window" | "usual";
+
+export interface PolicyTrailPoint {
+  elapsed: number | null;
+  used: number;
+  out: boolean;
+}
+
+export interface PolicySimulation {
+  at: number;
+  pace: PolicyLookaheadPace;
+  view: QuotaPolicyView;
+  accounts: QuotaAccount[];
+  /** Polyline segments per account id (split on weekly resets so lines don't snap backward). */
+  trails: Record<string, PolicyTrailPoint[][]>;
+  /** Eligible providers that lacked history for the chosen pace (simulated as idle). */
+  missingPacePools: string[];
+}
+
+/** Whether at least one eligible pool has rate data for `pace`. */
+export function paceAvailable(
+  json: QuotaJson,
+  pace: PolicyLookaheadPace,
+  now: number,
+): boolean {
+  if (pace === "idle" || pace === "window") return true;
+  const providers = [...new Set(json.accounts.map((a) => a.provider))];
+  for (const provider of providers) {
+    const enabled = json.accounts.filter(
+      (a) => a.provider === provider && !a.disabled,
+    );
+    if (enabled.length < 2) continue;
+    const wName = poolWeeklyWindowName(enabled, now);
+    if (!wName) continue;
+    const h = json.history.find(
+      (x) => x.provider === provider && x.name === wName,
+    );
+    if (pace === "recent" && h?.recent !== null && h?.recent !== undefined)
+      return true;
+    if (pace === "usual" && h?.usual !== null && h?.usual !== undefined)
+      return true;
+  }
+  return false;
+}
+
+function poolWeeklyWindowName(
+  accounts: QuotaAccount[],
+  now: number,
+): string | null {
+  for (const a of accounts) {
+    const w = accountPolicyWindows(a, now).weekly;
+    if (w) return w.name;
+  }
+  return null;
+}
+
+function poolPaceRate(
+  json: QuotaJson,
+  provider: string,
+  weeklyName: string,
+  pace: Exclude<PolicyLookaheadPace, "idle">,
+  now: number,
+): ((t: number) => number) | null {
+  const span = windowSpan(weeklyName);
+  if (!span) return null;
+  if (pace === "window") {
+    const accts = forecastAccounts(json.accounts, provider, weeklyName, now);
+    if (!accts.length) return null;
+    const sinceStart = accts.reduce(
+      (sum, a) =>
+        sum + a.used / (Math.max(span / 20, now - (a.resetAt - span)) / HOUR),
+      0,
+    );
+    return () => sinceStart;
+  }
+  const h = json.history.find(
+    (x) => x.provider === provider && x.name === weeklyName,
+  );
+  if (pace === "recent") {
+    return h?.recent !== null && h?.recent !== undefined
+      ? () => h.recent as number
+      : null;
+  }
+  const usual = h?.usual ?? null;
+  return usual ? (t: number) => usual[hourOfWeek(t)] ?? 0 : null;
+}
+
+function trailPoint(account: QuotaAccount, t: number): PolicyTrailPoint {
+  const w = accountPolicyWindows(account, t).weekly;
+  const cool = account.coolingUntil !== null && account.coolingUntil > t;
+  if (!w || w.elapsed === null) return { elapsed: null, used: 0, out: cool };
+  return {
+    elapsed: w.elapsed,
+    used: Math.min(1, w.used),
+    out: cool || w.used >= 1,
+  };
+}
+
+/**
+ * Simulates where the routing policy takes each pool `aheadMs` into the future
+ * under `pace` ("idle" = clock only; "recent" | "window" | "usual" = hourly
+ * forecast spend routed to the highest priority tier first and shared evenly
+ * across tied accounts in that tier).
+ */
+export function simulateQuotaPolicy(
+  json: QuotaJson,
+  runtimeByProvider: Record<string, PoolPolicyRuntime>,
+  now: number,
+  aheadMs: number,
+  pace: PolicyLookaheadPace,
+): PolicySimulation {
+  const end = now + Math.max(0, aheadMs);
+  if (aheadMs <= 0 || pace === "idle") {
+    const view = evaluateQuotaPolicy(json.accounts, runtimeByProvider, end);
+    const trails: Record<string, PolicyTrailPoint[][]> = {};
+    if (aheadMs > 0) {
+      for (const a of json.accounts) {
+        if (a.disabled) continue;
+        const p0 = trailPoint(a, now);
+        const p1 = trailPoint(a, end);
+        const w0 = accountPolicyWindows(a, now).weekly;
+        const resetCrossed = Boolean(w0?.resetAt && w0.resetAt <= end);
+        trails[a.id] = resetCrossed ? [[p0], [p1]] : [[p0, p1]];
+      }
+    }
+    return {
+      at: end,
+      pace,
+      view,
+      accounts: json.accounts,
+      trails,
+      missingPacePools: [],
+    };
+  }
+
+  // Deep-clone accounts and windows so simulation never mutates live state.
+  const simAccounts: QuotaAccount[] = json.accounts.map((a) => ({
+    ...a,
+    windows: a.windows.map((w) => ({ ...w })),
+  }));
+
+  const providers = [...new Set(simAccounts.map((a) => a.provider))];
+  const poolRates = new Map<
+    string,
+    { weeklyName: string; span: number; rate: (t: number) => number }
+  >();
+  const missingPacePools: string[] = [];
+
+  for (const provider of providers) {
+    const enabled = simAccounts.filter(
+      (a) => a.provider === provider && !a.disabled,
+    );
+    if (enabled.length < 2) continue;
+    const weeklyName = poolWeeklyWindowName(enabled, now);
+    if (!weeklyName) continue;
+    const span = windowSpan(weeklyName);
+    if (!span) continue;
+    const rate = poolPaceRate(json, provider, weeklyName, pace, now);
+    if (rate) poolRates.set(provider, { weeklyName, span, rate });
+    else missingPacePools.push(provider);
+  }
+
+  const trails: Record<string, PolicyTrailPoint[][]> = {};
+  for (const a of simAccounts) {
+    if (!a.disabled) trails[a.id] = [[trailPoint(a, now)]];
+  }
+
+  const findOrCreateWeekly = (
+    a: QuotaAccount,
+    name: string,
+    t: number,
+  ): QuotaWindow => {
+    let w = a.windows.find((x) => x.name === name);
+    if (!w) {
+      w = { name, used: 0, resetAt: null, status: null, observedAt: t };
+      a.windows.push(w);
+    }
+    return w;
+  };
+
+  for (let t = now; t < end; ) {
+    const dt = Math.min(HOUR, end - t);
+    const next = t + dt;
+
+    for (const [provider, { weeklyName, span, rate }] of poolRates) {
+      const enabled = simAccounts.filter(
+        (a) => a.provider === provider && !a.disabled,
+      );
+
+      // Clear expired windows and cooldowns at step start.
+      for (const a of enabled) {
+        if (a.coolingUntil !== null && a.coolingUntil <= t) {
+          a.coolingUntil = null;
+        }
+        for (const w of a.windows) {
+          if (w.resetAt !== null && w.resetAt <= t) {
+            w.used = 0;
+            w.resetAt = null;
+          }
+        }
+      }
+
+      // Apply the policy's recommended priority tiers at time t (with hysteresis).
+      const prio = new Map<string, number>();
+      for (const a of enabled) {
+        const d = evaluateAccountPolicy(a, t);
+        const p = d.recommendedPriority ?? 0;
+        prio.set(a.id, p);
+        a.priority = p;
+      }
+
+      // Route step spend to highest priority tier with room, shared evenly on ties.
+      let use = (rate(t) * dt) / HOUR;
+      while (use > 1e-9) {
+        const candidates = enabled.filter((a) => {
+          if (a.coolingUntil !== null && a.coolingUntil > t) return false;
+          const w = a.windows.find((x) => x.name === weeklyName);
+          return !w || w.used < 1 - 1e-9;
+        });
+        if (!candidates.length) break;
+        const bestPrio = Math.max(
+          ...candidates.map((a) => prio.get(a.id) ?? 0),
+        );
+        const tier = candidates.filter(
+          (a) => (prio.get(a.id) ?? 0) === bestPrio,
+        );
+        const share = use / tier.length;
+        use = 0;
+        for (const a of tier) {
+          const w = findOrCreateWeekly(a, weeklyName, t);
+          if (w.resetAt === null) w.resetAt = t + span;
+          const take = Math.min(share, 1 - w.used);
+          w.used += take;
+          w.observedAt = next;
+          a.observedAt = next;
+          use += share - take;
+          if (w.used >= 1 - 1e-9 && !hasCredits(a)) {
+            a.coolingUntil = w.resetAt;
+          }
+        }
+      }
+    }
+
+    // Record step end positions; split polyline if an account crossed a reset.
+    for (const a of simAccounts) {
+      if (a.disabled) continue;
+      const segs = trails[a.id];
+      if (!segs) continue;
+      const wBefore = accountPolicyWindows(a, t).weekly;
+      const resetNow = Boolean(wBefore?.resetAt && wBefore.resetAt <= next);
+      if (resetNow) {
+        for (const w of a.windows) {
+          if (w.resetAt !== null && w.resetAt <= next) {
+            w.used = 0;
+            w.resetAt = null;
+          }
+        }
+        if (a.coolingUntil !== null && a.coolingUntil <= next) {
+          a.coolingUntil = null;
+        }
+        segs.push([trailPoint(a, next)]);
+      } else {
+        segs[segs.length - 1]?.push(trailPoint(a, next));
+      }
+    }
+
+    t = next;
+  }
+
+  // Restore original proxy priorities on the cloned accounts only for diff display?
+  // Keep original currentPriority from json.accounts so the console accurately
+  // shows "current -> simulated recommended" rather than hiding the diff.
+  const origPriority = new Map(
+    json.accounts.map((a) => [a.id, a.priority ?? 0]),
+  );
+  for (const a of simAccounts) {
+    a.priority = origPriority.get(a.id) ?? 0;
+  }
+
+  return {
+    at: end,
+    pace,
+    view: evaluateQuotaPolicy(simAccounts, runtimeByProvider, end),
+    accounts: simAccounts,
+    trails,
+    missingPacePools,
   };
 }

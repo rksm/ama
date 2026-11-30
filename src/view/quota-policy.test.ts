@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { QuotaAccount, QuotaWindow } from "./quota.ts";
+import type { QuotaAccount, QuotaJson, QuotaWindow } from "./quota.ts";
 import {
   accountPolicyWindows,
   evaluateAccountPolicy,
   evaluateQuotaPolicy,
   POLICY_RULES,
+  paceAvailable,
+  simulateQuotaPolicy,
 } from "./quota-policy.ts";
 
 const MINUTE = 60_000;
@@ -320,5 +322,77 @@ describe("evaluateQuotaPolicy", () => {
       ["codex-b", 0, "reset"],
       ["codex-a", 0, "reset"],
     ]);
+  });
+});
+
+describe("simulateQuotaPolicy", () => {
+  function quotaJson(
+    accounts: QuotaAccount[],
+    recent: number | null = 0.05,
+  ): QuotaJson {
+    return {
+      fetchedAt: NOW,
+      accounts,
+      pools: [],
+      history:
+        recent === null
+          ? []
+          : [
+              {
+                provider: "claude",
+                name: "7d",
+                recent,
+                usual: null,
+                past: [],
+                estimatedUntil: null,
+                weeks: [],
+                ends: [],
+              },
+            ],
+    };
+  }
+
+  test("routes simulated spend to +1 account first before touching 0 accounts", () => {
+    const a = acct("a", [win("7d", 0.2, 2 * DAY)]);
+    const b = acct("b", [win("7d", 0.4, 4 * DAY)]);
+    const q = quotaJson([a, b], 0.05);
+
+    const sim = simulateQuotaPolicy(q, {}, NOW, 10 * HOUR, "recent");
+    const simA = sim.accounts.find((x) => x.id === "a");
+    const simB = sim.accounts.find((x) => x.id === "b");
+    const usedA = simA?.windows.find((w) => w.name === "7d")?.used ?? 0;
+    const usedB = simB?.windows.find((w) => w.name === "7d")?.used ?? 0;
+
+    expect(usedA).toBeCloseTo(0.7, 2);
+    expect(usedB).toBeCloseTo(0.4, 2);
+    expect(a.windows[0]?.used).toBe(0.2);
+    expect(sim.trails.a?.[0]?.length).toBeGreaterThan(2);
+  });
+
+  test("steers spend away from an account once it hits the -1 (92%) protection cut", () => {
+    const a = acct("a", [win("7d", 0.9, 4 * DAY)]);
+    const b = acct("b", [win("7d", 0.4, 4 * DAY)]);
+    const q = quotaJson([a, b], 0.06);
+
+    const sim = simulateQuotaPolicy(q, {}, NOW, 6 * HOUR, "recent");
+    const usedA = sim.accounts.find((x) => x.id === "a")?.windows[0]?.used ?? 0;
+    const usedB = sim.accounts.find((x) => x.id === "b")?.windows[0]?.used ?? 0;
+
+    expect(usedA).toBeCloseTo(0.93, 2);
+    expect(usedB).toBeCloseTo(0.73, 2);
+  });
+
+  test("splits polyline trails across weekly reset and reports paceAvailable", () => {
+    const a = acct("a", [win("7d", 0.8, 4 * HOUR)]);
+    const b = acct("b", [win("7d", 0.4, 4 * DAY)]);
+    const q = quotaJson([a, b], 0.02);
+
+    expect(paceAvailable(q, "idle", NOW)).toBe(true);
+    expect(paceAvailable(q, "window", NOW)).toBe(true);
+    expect(paceAvailable(q, "recent", NOW)).toBe(true);
+    expect(paceAvailable(q, "usual", NOW)).toBe(false);
+
+    const sim = simulateQuotaPolicy(q, {}, NOW, 8 * HOUR, "recent");
+    expect(sim.trails.a?.length).toBe(2);
   });
 });

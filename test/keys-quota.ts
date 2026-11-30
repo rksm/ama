@@ -338,7 +338,7 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   // Picking an account row opens its trace readout.
   await js(`document.querySelector('#routing .crow[data-id]').click()`);
   await until(`document.querySelector("#routing .readout .trace li")`);
-  // Look-ahead slider scrubs forward without losing focus and resets via Back to now.
+  // Look-ahead slider scrubs forward under the chosen pace and resets via Back to now.
   await js(`(() => {
     const r = document.querySelector("#routing .ahead-range");
     r.value = "24";
@@ -346,6 +346,11 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   })()`);
   await until(`!document.querySelector("#routing .ahead-note").hidden`);
   expect(await text("#routing .ahead-val")).toBe("+1 d");
+  expect(await text("#routing .ahead-note")).toContain("24 h pace");
+  await js(`document.querySelector('#routing [data-pace="idle"]').click()`);
+  await until(
+    `document.querySelector("#routing .ahead-note").textContent.includes("no further usage")`,
+  );
   await js(`document.querySelector('#routing [data-ahead="0"]').click()`);
   await until(`document.querySelector("#routing .ahead-note").hidden`);
   // Splitter resizes the pace plane via keyboard and resets on double-click.

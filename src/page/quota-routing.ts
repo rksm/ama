@@ -11,13 +11,17 @@ import {
 } from "../view/quota.ts";
 import {
   type AccountPolicyDecision,
-  evaluateQuotaPolicy,
   POLICY_CONSTRAINTS,
   POLICY_RULES,
   POLICY_TIERS,
+  type PolicyLookaheadPace,
+  type PolicySimulation,
+  type PolicyTrailPoint,
   type PoolPolicyRuntime,
   type PoolPolicyView,
+  paceAvailable,
   type QuotaPolicyView,
+  simulateQuotaPolicy,
 } from "../view/quota-policy.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
@@ -29,6 +33,29 @@ const MAX_AHEAD_HOURS = 168;
 const PLANE_WIDTH_KEY = "ama-quota-plane-width";
 const MIN_PLANE_PX = 280;
 const MIN_CONSOLE_PX = 280;
+
+const PACES: readonly {
+  id: PolicyLookaheadPace;
+  label: string;
+  title: string;
+}[] = [
+  { id: "idle", label: "idle", title: "Clock only — assumes no further usage" },
+  {
+    id: "recent",
+    label: "24 h",
+    title: "Last 24 hours pace, routed through this policy",
+  },
+  {
+    id: "window",
+    label: "week",
+    title: "This week's pace so far, routed through this policy",
+  },
+  {
+    id: "usual",
+    label: "usual",
+    title: "Usual week pace by hour of week, routed through this policy",
+  },
+];
 
 const X = (e: number) => e * 100;
 const Y = (u: number) => 100 - Math.min(1, u) * 100;
@@ -421,13 +448,7 @@ export function routingRulesMarkup(): string {
     </div></details>`;
 }
 
-/** Evaluates a QuotaPolicyView at `now + aheadMs`, preserving live runtime flags from `json.policy`. */
-function policyAt(
-  json: QuotaJson,
-  now: number,
-  aheadMs: number,
-): QuotaPolicyView {
-  if (aheadMs === 0 && json.policy) return json.policy;
+function runtimeFrom(json: QuotaJson): Record<string, PoolPolicyRuntime> {
   const runtime: Record<string, PoolPolicyRuntime> = {};
   for (const p of json.policy?.pools ?? []) {
     const accountErrors: Record<string, string> = {};
@@ -442,7 +463,27 @@ function policyAt(
       accountErrors,
     };
   }
-  return evaluateQuotaPolicy(json.accounts, runtime, now + aheadMs);
+  return runtime;
+}
+
+/** Evaluates or simulates a QuotaPolicyView at `now + aheadMs`, preserving live runtime flags. */
+function simulateAt(
+  json: QuotaJson,
+  now: number,
+  aheadMs: number,
+  pace: PolicyLookaheadPace,
+): PolicySimulation {
+  if (aheadMs === 0 && json.policy) {
+    return {
+      at: now,
+      pace,
+      view: json.policy,
+      accounts: json.accounts,
+      trails: {},
+      missingPacePools: [],
+    };
+  }
+  return simulateQuotaPolicy(json, runtimeFrom(json), now, aheadMs, pace);
 }
 
 /** Sends a toggle or apply action to POST /api/quota/policy. */
@@ -484,6 +525,7 @@ export function mountRoutingSection(
   let latest: QuotaJson | null = null;
   let filter = "all";
   let ahead = 0;
+  let pace: PolicyLookaheadPace = "recent";
   let selectedId: string | null = null;
   let hoverId: string | null = null;
   let busy: string | null = null;
@@ -539,9 +581,10 @@ export function mountRoutingSection(
       <div class="plane-col">
         <div class="ctl-bar">
           <span class="ctl" role="group" aria-label="Pools on the map and in the list" data-slot="filter"></span>
+          <span class="ctl" role="group" aria-label="Look-ahead pace" data-slot="pace"></span>
           <span class="ctl ahead-ctl">
             <label class="lab" for="${uid}-ahead">look ahead</label>
-            <input type="range" class="ahead-range" id="${uid}-ahead" min="0" max="${MAX_AHEAD_HOURS}" step="1" value="0" title="Scrub forward up to 7 days (assumes no further usage); double-click to reset to now">
+            <input type="range" class="ahead-range" id="${uid}-ahead" min="0" max="${MAX_AHEAD_HOURS}" step="1" value="0" title="Scrub forward up to 7 days under the chosen pace; double-click to reset to now">
             <span class="ahead-val" data-slot="ahead-val">now</span>
           </span>
         </div>
@@ -559,6 +602,7 @@ export function mountRoutingSection(
   const statesEl = slot("states");
   const applyEl = slot("apply");
   const filterEl = slot("filter");
+  const paceEl = slot("pace");
   const aheadInput = container.querySelector(
     `#${uid}-ahead`,
   ) as HTMLInputElement;
@@ -580,9 +624,12 @@ export function mountRoutingSection(
       ? (document.activeElement as HTMLElement | null)?.dataset?.focus
       : undefined;
 
-    const view = policyAt(json, now, ahead);
-    const nowView = ahead ? policyAt(json, now, 0) : view;
-    const byId = new Map(json.accounts.map((a) => [a.id, a]));
+    if (!paceAvailable(json, pace, now)) {
+      pace = paceAvailable(json, "recent", now) ? "recent" : "window";
+    }
+    const sim = simulateAt(json, now, ahead, pace);
+    const view = sim.view;
+    const byId = new Map(sim.accounts.map((a) => [a.id, a]));
     const eligible = view.pools.filter((p) => p.eligible);
     const quiet = view.pools.filter((p) => !p.eligible);
 
@@ -626,16 +673,34 @@ export function mountRoutingSection(
       )
       .join("")}`;
 
+    paceEl.innerHTML = `<span class="lab">pace</span>${PACES.map((p) => {
+      const ok = paceAvailable(json, p.id, now);
+      return `<button type="button" class="tool" data-pace="${p.id}" data-focus="p-${p.id}" aria-pressed="${pace === p.id}" ${ok ? "" : "disabled"} title="${esc(ok ? p.title : `${p.title} (needs more history)`)}">${esc(p.label)}</button>`;
+    }).join("")}`;
+
     const aheadHours = Math.round(ahead / HOUR);
     if (aheadInput.value !== String(aheadHours)) {
       aheadInput.value = String(aheadHours);
     }
     aheadValEl.textContent = ahead ? `+${dur(ahead)}` : "now";
     aheadNoteEl.hidden = !ahead;
-    aheadNoteEl.innerHTML = ahead
-      ? `In ${esc(dur(ahead))}, at ${esc(quotaTime(now + ahead, now))}, if no account were used from now on. <button type="button" data-ahead="0" data-focus="back">Back to now</button>`
-      : "";
-    planeEl.innerHTML = plane(decisions, nowView, byId, now);
+    if (ahead) {
+      const paceWords =
+        pace === "idle"
+          ? "assuming no further usage"
+          : pace === "recent"
+            ? "at last 24 h pace under this policy"
+            : pace === "window"
+              ? "at this week's pace under this policy"
+              : "at usual-week pace under this policy";
+      const missing = sim.missingPacePools.length
+        ? ` (${sim.missingPacePools.map(poolName).join(", ")}: no ${pace} history, held idle)`
+        : "";
+      aheadNoteEl.innerHTML = `In ${esc(dur(ahead))}, at ${esc(quotaTime(now + ahead, now))}, ${esc(paceWords)}${esc(missing)}. <button type="button" data-ahead="0" data-focus="back">Back to now</button>`;
+    } else {
+      aheadNoteEl.innerHTML = "";
+    }
+    planeEl.innerHTML = plane(decisions, sim.trails, byId, now);
     hintEl.hidden = Boolean(selectedId);
     consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
 
@@ -649,7 +714,7 @@ export function mountRoutingSection(
 
   function plane(
     decisions: { p: PoolPolicyView; d: AccountPolicyDecision }[],
-    nowView: QuotaPolicyView,
+    trails: Record<string, PolicyTrailPoint[][]>,
     byId: Map<string, QuotaAccount>,
     now: number,
   ): string {
@@ -716,12 +781,6 @@ export function mountRoutingSection(
       ${[0, 50, 100].map((v) => `<text class="ax" x="-1.5" y="${100 - v + 0.9}" text-anchor="end">${v}%</text>`).join("")}
       <text class="ax" x="-6.5" y="50" transform="rotate(-90 -6.5 50)" text-anchor="middle">used ↑</text>`;
 
-    const nowById = new Map<string, AccountPolicyDecision>();
-    if (ahead) {
-      for (const p of nowView.pools)
-        for (const d of p.accounts) nowById.set(d.id, d);
-    }
-
     const shown = decisions
       .filter(({ d }) => !d.disabled)
       .map((x) => ({
@@ -769,11 +828,30 @@ export function mountRoutingSection(
         .join(" ");
 
       let trail = "";
-      const prev = nowById.get(d.id);
-      if (ahead && prev) {
-        const was = position(prev, byId.get(d.id), now);
-        if (Math.hypot(was.x - pos.x, was.y - pos.y) > 1.5) {
-          trail = `<g class="p-${esc(p.provider)} ${off ? "dim" : ""}"><line class="trail" x1="${was.x}" y1="${was.y}" x2="${pos.x}" y2="${pos.y}"/><circle class="ghostdot" cx="${was.x}" cy="${was.y}" r="1.4"/></g>`;
+      const segs = ahead ? trails[d.id] : undefined;
+      if (segs?.length) {
+        const ptXY = (pt: PolicyTrailPoint): [number, number] =>
+          pt.elapsed === null
+            ? [1.5, 98.5]
+            : [X(pt.elapsed), pt.out ? BAND_Y : Y(pt.used)];
+        const startPt = segs[0]?.[0];
+        let paths = "";
+        for (const seg of segs) {
+          if (seg.length < 2) continue;
+          const pts = seg.map(ptXY);
+          const first = pts[0];
+          const last = pts[pts.length - 1];
+          if (
+            first &&
+            last &&
+            Math.hypot(last[0] - first[0], last[1] - first[1]) > 1.2
+          ) {
+            paths += `<polyline class="trail" fill="none" points="${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>`;
+          }
+        }
+        if (startPt && (paths || segs.length > 1)) {
+          const [sx, sy] = ptXY(startPt);
+          trail = `<g class="p-${esc(p.provider)} ${off ? "dim" : ""}">${paths}<circle class="ghostdot" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="1.4"/></g>`;
         }
       }
 
@@ -955,7 +1033,7 @@ export function mountRoutingSection(
       if (!el) return;
       if (el.dataset.toggle && latest) {
         const provider = el.dataset.toggle;
-        const p = policyAt(latest, Date.now(), 0).pools.find(
+        const p = simulateAt(latest, Date.now(), 0, pace).view.pools.find(
           (x) => x.provider === provider,
         );
         const next = !(p?.enabled ?? false);
@@ -972,6 +1050,11 @@ export function mountRoutingSection(
       }
       if (el.dataset.filter) {
         filter = el.dataset.filter;
+        if (latest) render(latest, Date.now());
+        return;
+      }
+      if (el.dataset.pace) {
+        pace = el.dataset.pace as PolicyLookaheadPace;
         if (latest) render(latest, Date.now());
         return;
       }
