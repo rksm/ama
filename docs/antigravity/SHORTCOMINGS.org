@@ -124,3 +124,19 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 - *Evidence:* 2026-11-26 ACP probe E11 (git history).
 - *How to check again:*
   - Scratch run: create two conversations in different project folders inside one scratch data dir, call ~session/list~ with ~{cwd: projA}~, and check whether ~projB~ is omitted.
+
+* 12. MCP servers: global config only, no sign-in command, no live calls
+
+- *What agy 1.5.20 does:*
+  - It reads its MCP servers from one file, =<Gemini folder>/config/mcp_config.json= (~mcpServers~, with ~"disabled": true~ for a server that is off). It has no project file, and ~agy mcp add~ takes no scope flag.
+  - ~agy mcp~ has only ~add~, ~remove~, ~list~, ~enable~, and ~disable~. There is no ~agy mcp login~ or ~logout~: an OAuth sign-in runs only in the interactive terminal's ~/mcp~.
+  - ~agy acp~ offers no request for the servers' status, a reconnect, a toggle, or a reload, and the runner starts its sessions with ~mcpServers: []~, so agy reads only its own file, and only at its start.
+- *What it means for ama:*
+  - Antigravity has only the ~user~ scope (~scopesOf~ in =src/shared/mcp.ts=). A sync of a ~project~ or ~local~ server skips it with the reason.
+  - Its servers show from the config file only, with status ~unknown~, and a change of the file asks for a Restart (~applyModeForHarness~).
+  - Its HTTP servers show the note "Antigravity OAuth sign-in is only available in interactive terminal agy (/mcp)." (~ANTIGRAVITY_AUTH_NOTE~ in =src/runner/mcp-config.ts=), and its sign-in and sign-out routes refuse with it. Its config has no bearer token variable and no OAuth settings, so ~validateServerSpec~ refuses them.
+- *Evidence:* ~agy mcp --help~ and ~agy mcp add --help~ of 1.5.20 in a scratch ~HOME~ (2026-11-30), and the MCP work of 2026-11-30 (=BRIEF.org=, "MCP servers").
+- *How to check again:*
+  - Watch ~agy changelog~ for MCP scopes, ~mcp login~, or MCP requests over ACP.
+  - Run ~agy mcp --help~ and ~agy mcp add --help~ in a scratch ~HOME~: a ~login~ subcommand or a scope flag would let ~src/runner/mcp-config.ts~ add a project scope and a bridge sign-in for Antigravity.
+  - In a scratch run of ~agy acp~, check ~initialize~'s capabilities and try a status or reload method: a live call would let ~src/runner/antigravity.ts~ implement ~mcpStatus~ and ~mcpReload~, and the matrix rows turn from ~no~.

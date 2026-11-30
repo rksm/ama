@@ -34,6 +34,11 @@ import {
 import { liveMain, runningCode } from "../live/code.ts";
 import { evaluate, importAnswer } from "../live/eval.ts";
 import { errorMessage } from "../shared/errors.ts";
+import {
+  extractMcpIssues,
+  type LiveMcpServer,
+  type McpIssue,
+} from "../shared/mcp.ts";
 import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
 import type {
   Adapter,
@@ -144,6 +149,21 @@ const HARNESS_LIMIT_MS = 10_000;
  * the switch meanwhile.
  */
 const SWITCH_START_MS = 60_000;
+
+/** How long an MCP call may take: a reconnect waits for the server's handshake. */
+const MCP_MS = 30_000;
+
+/** How long the runner keeps the state of an MCP sign-in for `mcp-login-status`. */
+const LOGIN_KEEP_MS = 15 * 60_000;
+
+/** An MCP sign-in that the request `mcp-login` started. */
+interface Login {
+  state: "awaiting-auth" | "completed" | "failed";
+  authUrl: string;
+  error?: string;
+  /** When it started. */
+  at: number;
+}
 
 /** The files that `ama agent start` and `ama agent resume` write for the runner. */
 export const START = "start.json";
@@ -332,8 +352,10 @@ export async function startRunner(
               : old.seq,
           run,
           needsRestart: null,
-          // A new harness runs nothing in the background yet.
+          // A new harness runs nothing in the background yet, and reports
+          // its own MCP servers.
           background: [],
+          mcpIssues: undefined,
           closed: null,
         }
       : newRecord(id, session, params as StartParams, run);
@@ -342,6 +364,12 @@ export async function startRunner(
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
 
   let adapter: Adapter | null = null;
+  /**
+   * The MCP sign-ins that `mcp-login` started, by their ID, for
+   * `mcp-login-status`. Only here: a new logic forgets them, and the harness
+   * ends a sign-in by itself.
+   */
+  const logins = new Map<string, Login>();
   /** The process of the newest harness, which an end kills when its stop fails. */
   let harnessProcess: HarnessProcess | null = null;
   /**
@@ -452,7 +480,7 @@ export async function startRunner(
       if (end < 0) return;
       idle.delete(conn);
       conn.removeAllListeners("data");
-      inOrder(() => answerLine(text.slice(0, end)))
+      answerLine(text.slice(0, end))
         .catch((err) => refuse("failed", errorMessage(err)))
         .then((a) => {
           if (a.ok && a.stream === true) follow(conn, a);
@@ -580,11 +608,12 @@ export async function startRunner(
             ? chainOf(record.conversation)
             : {};
         if (naming?.setup) {
-          // The new harness runs nothing of the old one's, and its model
-          // has a window of its own.
+          // The new harness runs nothing of the old one's, its model has a
+          // window of its own, and it reports its own MCP servers.
           Object.assign(record, naming.setup, {
             context: null,
             background: [],
+            mcpIssues: undefined,
           });
         }
         if (naming?.request) remember(naming.request, ok());
@@ -653,6 +682,9 @@ export async function startRunner(
         record.seq += 1;
         break;
       }
+      case "mcp-issues":
+        if (!setMcpIssues(event.issues)) return;
+        break;
       case "note":
         note(event.text);
         break;
@@ -675,6 +707,43 @@ export async function startRunner(
     }
     void saveAndLog();
     pump();
+  }
+
+  /**
+   * Keeps the MCP servers' issues in the record, none as no field. Returns
+   * whether they changed.
+   */
+  function setMcpIssues(issues: McpIssue[]): boolean {
+    if (JSON.stringify(record.mcpIssues ?? []) === JSON.stringify(issues)) {
+      return false;
+    }
+    if (issues.length > 0) record.mcpIssues = issues;
+    else delete record.mcpIssues;
+    return true;
+  }
+
+  /**
+   * Asks the harness for its MCP servers, and keeps their issues in the
+   * record, unless another harness or logic took its place meanwhile. Once
+   * it returns, the record on disk holds them. Returns null when the
+   * harness cannot say.
+   */
+  async function mcpServers(harness: Adapter): Promise<LiveMcpServer[] | null> {
+    if (!harness.mcpStatus) return null;
+    const servers = await inTime(harness.mcpStatus(), MCP_MS);
+    if (harness === adapter && !closing && !detached) {
+      if (setMcpIssues(extractMcpIssues(servers))) void saveAndLog();
+      // Also the write of a report that the harness made by itself.
+      await saving.catch(() => {});
+    }
+    return servers;
+  }
+
+  /** Reads the MCP servers' issues again after a change, which a failed read does not fail. */
+  async function mcpServersAfter(harness: Adapter): Promise<void> {
+    await mcpServers(harness).catch((err) =>
+      log(`cannot read the MCP servers: ${errorMessage(err)}`),
+    );
   }
 
   /**
@@ -1052,6 +1121,45 @@ export async function startRunner(
     return null;
   }
 
+  /**
+   * Runs an MCP change of the harness, such as a reconnect, and then reads
+   * the servers' issues again, so that the answer comes once the record
+   * holds them. `change` returns nothing when the adapter
+   * lacks the call, and `what` then says what the harness cannot do.
+   */
+  async function mcpChange(
+    what: string,
+    change: (harness: Adapter) => Promise<void> | undefined,
+  ): Promise<Answer | Refusal> {
+    const harness = adapter;
+    if (!harness) return refuse("busy", "the harness is starting");
+    const changing = change(harness);
+    if (!changing) {
+      return refuse(
+        "unsupported",
+        `${record.harness} cannot ${what} through its runner`,
+      );
+    }
+    try {
+      await inTime(changing, MCP_MS);
+    } finally {
+      // Also after a failure, which can leave the server otherwise too.
+      await mcpServersAfter(harness);
+    }
+    return ok();
+  }
+
+  /** The server's name of an MCP request, or null when it has none. */
+  const serverName = (r: Request) =>
+    typeof r.name === "string" && r.name.trim() !== "" ? r.name : null;
+
+  /** Forgets the MCP sign-ins older than LOGIN_KEEP_MS. */
+  function pruneLogins(): void {
+    for (const [id, login] of logins) {
+      if (Date.now() - login.at > LOGIN_KEEP_MS) logins.delete(id);
+    }
+  }
+
   // One handler per request. BRIEF.org, "The runner's requests".
   const REQUESTS: Record<string, Handler> = {
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
@@ -1074,6 +1182,98 @@ export async function startRunner(
     },
     // The connection stays, with a ReplyLine for each change (follow).
     stream: { fields: [], run: async () => ok({ stream: true }) },
+    // The MCP requests (BRIEF.org, "MCP servers") change nothing of
+    // the record but its MCP issues, which the harness tells anew each time.
+    // So they need no ID, and run beside the other requests (answerLine).
+    "mcp-status": {
+      fields: [],
+      run: async () => {
+        if (!adapter) return refuse("busy", "the harness is starting");
+        const servers = await mcpServers(adapter);
+        return ok({ supported: servers !== null, servers: servers ?? [] });
+      },
+    },
+    "mcp-reconnect": {
+      fields: ["name"],
+      run: async (r) => {
+        const name = serverName(r);
+        if (!name) return refuse("bad_request", "mcp-reconnect needs a name");
+        return mcpChange("reconnect an MCP server", (harness) =>
+          harness.mcpReconnect?.(name),
+        );
+      },
+    },
+    "mcp-toggle": {
+      fields: ["name", "enabled"],
+      run: async (r) => {
+        const name = serverName(r);
+        if (!name || typeof r.enabled !== "boolean") {
+          return refuse(
+            "bad_request",
+            "mcp-toggle needs a name, and enabled as true or false",
+          );
+        }
+        const enabled = r.enabled;
+        return mcpChange("turn an MCP server on or off", (harness) =>
+          harness.mcpToggle?.(name, enabled),
+        );
+      },
+    },
+    "mcp-reload": {
+      fields: [],
+      run: () =>
+        mcpChange("reload its MCP servers", (harness) => harness.mcpReload?.()),
+    },
+    "mcp-login": {
+      fields: ["name"],
+      run: async (r) => {
+        const name = serverName(r);
+        if (!name) return refuse("bad_request", "mcp-login needs a name");
+        const harness = adapter;
+        if (!harness) return refuse("busy", "the harness is starting");
+        if (!harness.mcpOAuthLogin) {
+          return refuse(
+            "unsupported",
+            `${record.harness} cannot sign in to an MCP server through its runner`,
+          );
+        }
+        const { authUrl, loginId, done } = await inTime(
+          harness.mcpOAuthLogin(name),
+          MCP_MS,
+        );
+        pruneLogins();
+        const login: Login = {
+          state: "awaiting-auth",
+          authUrl,
+          at: Date.now(),
+        };
+        logins.set(loginId, login);
+        void done
+          .then(
+            (end) => {
+              login.state = end.ok ? "completed" : "failed";
+              if (!end.ok) login.error = end.error ?? "the sign-in failed";
+            },
+            (err) => {
+              login.state = "failed";
+              login.error = errorMessage(err);
+            },
+          )
+          .then(() => mcpServersAfter(harness));
+        return ok({ loginId, authUrl });
+      },
+    },
+    "mcp-login-status": {
+      fields: ["loginId"],
+      run: async (r) => {
+        pruneLogins();
+        const login =
+          typeof r.loginId === "string" ? logins.get(r.loginId) : undefined;
+        if (!login) return refuse("not_found", "no such sign-in");
+        const { state, authUrl, error } = login;
+        return ok({ state, authUrl, ...(error && { error }) });
+      },
+    },
     // Changes nothing, so it runs also during a turn, and again on a repeat.
     side: {
       fields: ["question", "history"],
@@ -1585,19 +1785,35 @@ export async function startRunner(
     }
     if (!isObject(request)) return refuse("bad_request", "no request object");
     const type = request.type;
-    const handler =
-      typeof type === "string" && Object.hasOwn(REQUESTS, type)
-        ? REQUESTS[type]
-        : undefined;
-    if (!handler) {
+    if (typeof type !== "string" || !Object.hasOwn(REQUESTS, type)) {
       return refuse("unknown_request", `no request ${JSON.stringify(type)}`);
     }
+    const handler = REQUESTS[type] as Handler;
     const unknown = Object.keys(request).find(
       (key) => !["type", "id", "at", ...handler.fields].includes(key),
     );
     if (unknown !== undefined) {
       return refuse("unknown_request", `${type} takes no field ${unknown}`);
     }
+    // An MCP request can wait on a server's handshake, so it does not hold
+    // the requests and the queue behind it. A reload still waits for it,
+    // since it waits for every connection.
+    if (type.startsWith("mcp-")) {
+      // Its harness stops, and its answer would hold up the close.
+      if (closing) return refuse("closed", "the agent closed");
+      return handler
+        .run(request)
+        .catch((err) => refuse("failed", errorMessage(err)));
+    }
+    return inOrder(() => answerRequest(type, handler, request));
+  }
+
+  /** Answers a request in the order of the requests (inOrder). */
+  async function answerRequest(
+    type: string,
+    handler: Handler,
+    request: Request,
+  ): Promise<Answer | Refusal> {
     if (type === "get" || type === "stream" || type === "commands")
       return handler.run(request);
     if (

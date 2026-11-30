@@ -70,6 +70,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { STATS } from "./keys.ts";
+import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
@@ -1241,6 +1242,7 @@ export function openStats(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       quota: () => go(root, "/quota"),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 
     /** The palette's entries after the commands. */

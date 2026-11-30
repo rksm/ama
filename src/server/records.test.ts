@@ -116,6 +116,12 @@ test("a record becomes the agent that the view knows, under the record's names",
     },
   });
   expect(agentOf(record("a2")).conversation).toBeUndefined();
+  // The MCP servers that need a sign-in or failed, for the agent's badge.
+  expect(agentOf(record("a2")).runner).not.toHaveProperty("mcpIssues");
+  const issues = [{ name: "docs", status: "needs-auth" as const }];
+  expect(agentOf(record("a3", { mcpIssues: issues })).runner.mcpIssues).toEqual(
+    issues,
+  );
 });
 
 test("the snapshot orders agents by workspace and start, and lists the workspaces in use", () => {

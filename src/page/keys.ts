@@ -616,6 +616,26 @@ export const RESTART = {
 } as const;
 
 /**
+ * Opens the MCP servers of an agent (mcp-dialog.ts). The overview and the
+ * conversation page bind it, without default keys.
+ */
+export const MANAGE_MCP = {
+  name: "manage-mcp",
+  label: "Manage MCP servers for this agent",
+  keys: [],
+} as const;
+
+/**
+ * Opens the global MCP servers of a machine's harnesses (mcp-dialog.ts).
+ * Every page binds it, without default keys.
+ */
+export const MANAGE_GLOBAL_MCP = {
+  name: "manage-global-mcp",
+  label: "Manage global MCP servers",
+  keys: [],
+} as const;
+
+/**
  * Starts a new conversation for a runner's agent, with its harness's own
  * command (runner-actions.ts). The overview and the conversation page bind
  * it in the list and in the agent panel, as stop.
@@ -1168,6 +1188,7 @@ export const OVERVIEW = [
       RESUME,
       FORK,
       RESTART,
+      MANAGE_MCP,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
@@ -1276,6 +1297,7 @@ export const OVERVIEW = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
     ],
   },
   {
@@ -1596,6 +1618,7 @@ export const CONVERSATION = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
       { ...FETCH_QUOTA, keys: [] },
       {
         name: "quota-window",
@@ -1639,6 +1662,7 @@ export const CONVERSATION = [
       RESUME,
       FORK,
       RESTART,
+      MANAGE_MCP,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
@@ -1795,6 +1819,7 @@ export const CLOSED = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       STATS_PAGE,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
       PREFIX_ARGUMENT,
@@ -1873,6 +1898,7 @@ export const STATS = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
       HELP,
       PREFIX_ARGUMENT,
     ],
@@ -1973,6 +1999,7 @@ export const QUOTA = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       STATS_PAGE,
+      MANAGE_GLOBAL_MCP,
       HELP,
       PREFIX_ARGUMENT,
     ],

@@ -141,6 +141,12 @@ type Reply = {
   prompts?: QueuedPrompt[];
   result?: unknown;
   answer?: string;
+  message?: string;
+  supported?: boolean;
+  servers?: unknown[];
+  loginId?: string;
+  authUrl?: string;
+  state?: string;
 };
 
 /**
@@ -2255,4 +2261,98 @@ test("sessions asks an Antigravity adapter for session/list, also after a logic 
     ok: false,
     error: "unsupported",
   });
+});
+
+test("the MCP requests ask the harness, keep its servers' issues in the record, and answer during a turn", async () => {
+  const servers = [
+    { name: "docs", status: "connected", tools: [{ name: "search" }] },
+    // A sign-in that takes long enough for the check of its wait.
+    { name: "linear", status: "needs-auth", loginMs: 1000 },
+    {
+      name: "broken",
+      status: "failed",
+      error: "ENOENT",
+      reconnectError: "still ENOENT",
+    },
+    { name: "flaky", status: "failed", error: "timeout" },
+  ];
+  const agent = await newAgent({
+    profile: {
+      name: "fake",
+      command: process.execPath,
+      args: [FAKE_HARNESS],
+      env: { AMA_FAKE_MCP: JSON.stringify(servers) },
+    },
+  });
+  await run(agent);
+  // The harness tells its issues at its start, before anybody asks.
+  const started = await until(agent, (r) => r.activity === "idle");
+  expect(started.mcpIssues).toEqual([
+    { name: "linear", status: "needs-auth" },
+    { name: "broken", status: "failed", error: "ENOENT" },
+    { name: "flaky", status: "failed", error: "timeout" },
+  ]);
+  expect(await call(agent, { type: "mcp-status" })).toEqual({
+    ok: true,
+    supported: true,
+    servers: [
+      { name: "docs", status: "connected", tools: [{ name: "search" }] },
+      { name: "linear", status: "needs-auth" },
+      { name: "broken", status: "failed", error: "ENOENT" },
+      { name: "flaky", status: "failed", error: "timeout" },
+    ],
+  });
+
+  // A turn runs on while the MCP requests answer.
+  const held = join(root, "held");
+  await call(agent, { type: "prompt", text: `hold ${held}` });
+  await until(agent, (r) => r.activity === "working");
+  expect(await call(agent, { type: "mcp-reconnect", name: "flaky" })).toEqual({
+    ok: true,
+  });
+  expect((await readRecord(agent.dir))?.mcpIssues).toEqual([
+    { name: "linear", status: "needs-auth" },
+    { name: "broken", status: "failed", error: "ENOENT" },
+  ]);
+  expect(
+    await call(agent, { type: "mcp-reconnect", name: "broken" }),
+  ).toMatchObject({ ok: false, error: "failed", message: "still ENOENT" });
+  expect(
+    (await readRecord(agent.dir))?.mcpIssues?.find((i) => i.name === "broken"),
+  ).toEqual({ name: "broken", status: "failed", error: "still ENOENT" });
+  expect(await call(agent, { type: "mcp-reconnect", name: "" })).toMatchObject({
+    ok: false,
+    error: "bad_request",
+  });
+  expect(
+    await call(agent, { type: "mcp-toggle", name: "broken", enabled: "no" }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
+  expect(
+    await call(agent, { type: "mcp-toggle", name: "broken", enabled: false }),
+  ).toEqual({ ok: true });
+  expect((await readRecord(agent.dir))?.mcpIssues).toEqual([
+    { name: "linear", status: "needs-auth" },
+  ]);
+
+  const login = await call(agent, { type: "mcp-login", name: "linear" });
+  const { loginId, authUrl } = login;
+  expect(login.ok).toBe(true);
+  expect(loginId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(authUrl).toStartWith("https://auth.example/fake-mcp/linear");
+  const status = async () => call(agent, { type: "mcp-login-status", loginId });
+  expect(await status()).toEqual({ ok: true, state: "awaiting-auth", authUrl });
+  // None is left, so the record holds no field of them.
+  const signedIn = await until(agent, (r) => !("mcpIssues" in r));
+  expect(signedIn.activity).toBe("working");
+  expect(await status()).toEqual({ ok: true, state: "completed", authUrl });
+  expect(
+    await call(agent, { type: "mcp-login-status", loginId: "nope" }),
+  ).toMatchObject({ ok: false, error: "not_found" });
+
+  await writeFile(held, "");
+  await until(agent, (r) => r.activity === "idle" && r.turns === 1);
+  expect(await call(agent, { type: "mcp-reload" })).toEqual({ ok: true });
+  expect(
+    await call(agent, { type: "mcp-toggle", name: "nope", enabled: true }),
+  ).toMatchObject({ ok: false, error: "failed" });
 });

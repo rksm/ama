@@ -37,6 +37,7 @@ import {
 import { dirname, join } from "node:path";
 import { claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import type { LiveMessage, OlderPage } from "../src/server/conversation.ts";
+import { testMcpBackend } from "../src/server/fixtures/mcp.ts";
 import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
@@ -102,6 +103,7 @@ beforeAll(async () => {
     stateDir: STATE_DIR,
     configFile: CONFIG_FILE,
     pollMs: 100,
+    mcp: testMcpBackend(join(STATE_DIR, "mcp-home")),
   });
   const response = await fetch(new URL("api/events", dashboard.url), {
     signal: sse.signal,

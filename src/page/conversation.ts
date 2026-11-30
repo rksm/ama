@@ -158,6 +158,12 @@ import {
 import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
+import { issueBadge, issuesOf } from "./mcp.ts";
+import {
+  managesMcp,
+  openAgentMcpDialog,
+  openGlobalMcpDialog,
+} from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint } from "./point.ts";
@@ -227,6 +233,8 @@ const MARKUP = `
     </div>
     <div class="zone quiet facts">
       <button type="button" class="segment" id="model" aria-haspopup="menu" aria-expanded="false" title="Switch the model and the effort (m)" hidden></button>
+      <!-- The agent's MCP servers (mcp-dialog.ts). It names the servers that need a sign-in or failed. -->
+      <button type="button" class="segment mcp-issues" id="mcp" data-command="manage-mcp" title="Manage the agent's MCP servers" hidden>MCP<span class="mcp-detail"></span></button>
       <span class="segment" id="context" hidden></span>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
@@ -308,7 +316,7 @@ const NOTICE_MS = 6_000;
 /**
  * The steps that shorten a conversation's mode line where it would take two
  * lines, in their order (fitBar, conversation.css): the context's token
- * counts, its word "context", and its gauge go; the folder shows its last
+ * counts, its word "context", the MCP issues' words, and its gauge go; the folder shows its last
  * part; the workspace goes; the model drops its effort, and then shows its
  * name short; the labels go; the status drops the agent's state, as on a
  * phone; and the agent's name ends in an ellipsis.
@@ -317,6 +325,7 @@ const FIT_STEPS = [
   "tokens",
   "context",
   "quota",
+  "mcp",
   "gauge",
   "folder",
   "workspace",
@@ -1770,6 +1779,16 @@ export function openConversation(
         context.replaceChildren(...parts);
       }
       renderQuota();
+
+      const mcp = byId("mcp");
+      const badge = agent ? issueBadge(issuesOf(agent)) : null;
+      mcp.hidden = !agent || boxed || !managesMcp(agent.record.harness);
+      mcp.className = `segment mcp-issues ${badge?.kind ?? ""}`;
+      // A narrow line drops the words after "MCP" (fitBar), and the title keeps them.
+      (mcp.lastChild as HTMLElement).textContent = badge
+        ? badge.text.slice("MCP".length)
+        : "";
+      mcp.title = `${badge ? `${badge.text}. ` : ""}Manage the agent's MCP servers`;
 
       // The server ends the stream on purpose to read again, so a closed
       // stream that the browser reopens is normal.
@@ -3255,6 +3274,7 @@ export function openConversation(
     function placeFacts(): void {
       const facts = [
         byId("model"),
+        byId("mcp"),
         byId("context"),
         byId("quota"),
         byId("subagents-button"),
@@ -5144,6 +5164,7 @@ export function openConversation(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
       subagents: () => {
@@ -5194,6 +5215,22 @@ export function openConversation(
       restart: () =>
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),
+        ),
+      "manage-mcp": () =>
+        withLiveAgent("manages the MCP servers of", (a) =>
+          !managesMcp(a.record.harness)
+            ? echo(
+                `ama manages no MCP servers of ${a.record.harness ?? "this agent"}`,
+              )
+            : openAgentMcpDialog({
+                machine,
+                agentId: pane,
+                agentName: a.record.name ?? pane,
+                harness: a.record.harness,
+                onRestart: () =>
+                  restartAgent(lastingNotice, signal, machine, a),
+                signal,
+              }),
         ),
       "new-conversation": () =>
         withLiveAgent("clears", (a) =>

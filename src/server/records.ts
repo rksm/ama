@@ -26,6 +26,7 @@ import {
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
+import type { McpIssue } from "../shared/mcp.ts";
 import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
   connectMachine,
@@ -119,6 +120,12 @@ export interface RunnerFields {
    * background shells and subagents. A harness switch ends them.
    */
   background: string[];
+  /**
+   * The MCP servers that need a sign-in or failed, as the harness told its
+   * runner last, for the agent's badge. Absent in closed.json entries from
+   * before 2026-11-30.
+   */
+  mcpIssues?: McpIssue[];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -340,6 +347,7 @@ export function agentOf(record: AgentRecord): RecordView {
       proto: record.proto,
       needsRestart: restartReason(record),
       background: record.background ?? [],
+      ...(record.mcpIssues?.length && { mcpIssues: record.mcpIssues }),
     },
   };
 }

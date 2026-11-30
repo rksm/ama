@@ -9,6 +9,7 @@ import { liveCommand } from "./live/commands.ts";
 import { serveEval, serverSocket } from "./live/eval.ts";
 import { showCommand } from "./runner/artifacts.ts";
 import { machineCommand } from "./runner/commands.ts";
+import { mcpCommand } from "./runner/mcp-cli.ts";
 import {
   dashboardStateDir,
   configFile as machineConfigFile,
@@ -20,6 +21,7 @@ import { SKILLS } from "./runner/skills.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
 import { machineTargets, type Target } from "./server/machine.ts";
+import { realMcpBackend } from "./server/mcp.ts";
 import { startDashboard } from "./server/server.ts";
 import { errorMessage } from "./shared/errors.ts";
 
@@ -29,6 +31,9 @@ if (args[0] === "run") {
 }
 if (args[0] === "agent" || args[0] === "workspace") {
   process.exit(await machineCommand(args, process.env));
+}
+if (args[0] === "mcp") {
+  process.exit(await mcpCommand(args.slice(1), process.env));
 }
 if (args[0] === "live") {
   process.exit(await liveCommand(args.slice(1), process.env));
@@ -110,6 +115,7 @@ const dashboard = await startDashboard({
   configFile,
   tailnet,
   editor: env.EDITOR,
+  mcp: realMcpBackend,
   // The desktop's default for a URL or a file, for config.yaml's open-links
   // and file-opener.
   opener: process.platform === "darwin" ? ["open"] : ["xdg-open"],

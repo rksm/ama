@@ -6,8 +6,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { codexItems } from "../conversation/codex-writer.ts";
+import type { McpIssue } from "../shared/mcp.ts";
 import type { AdapterEvent, AdapterOptions, History } from "./adapter.ts";
-import { rolloutHolds, startCodex } from "./codex.ts";
+import { codexMcpServer, rolloutHolds, startCodex } from "./codex.ts";
 import { holderHere } from "./held.ts";
 
 const REPLAY = new URL("codex-replay.ts", import.meta.url).pathname;
@@ -21,6 +22,11 @@ async function replay(
   turnEndWait?: number,
 ) {
   const events: AdapterEvent[] = [];
+  /**
+   * The MCP servers' issues that the adapter reported, which come at their
+   * own time, apart from the other events.
+   */
+  const mcpIssues: McpIssue[][] = [];
   const logs: string[] = [];
   const adapter = await startCodex(
     {
@@ -39,7 +45,10 @@ async function replay(
       model: null,
       effort: null,
       permissionMode: null,
-      onEvent: (event) => events.push(event),
+      onEvent: (event) => {
+        if (event.type === "mcp-issues") mcpIssues.push(event.issues);
+        else events.push(event);
+      },
       log: (line) => logs.push(line),
       spawn: holderHere().link().spawn,
       attach: null,
@@ -68,7 +77,7 @@ async function replay(
     }
     return sent().slice(before);
   }
-  return { adapter, events, logs, sent, sentAfter, until };
+  return { adapter, events, mcpIssues, logs, sent, sentAfter, until };
 }
 
 const from = (fork: boolean, value = THREAD) => ({
@@ -915,7 +924,9 @@ test("a rewind reverts the thread before the prompt's turn", async () => {
   await adapter.rewind(turn, false);
   expect(await sentAfter(before)).toEqual([
     {
-      id: expect.stringMatching(/-6$/),
+      // This logic's tag and its count, which the reads of the MCP
+      // servers also raise.
+      id: expect.stringMatching(/^[0-9a-f]{8}-\d+$/),
       method: "thread/revert",
       params: {
         threadId: "01a1ef1c-b81d-7a11-9212-78cbd8fd88b9",
@@ -1286,4 +1297,216 @@ test("the wait for the rollout gives up with the reason", async () => {
     "Codex names no rollout for the new thread",
   );
   await rm(dir, { recursive: true });
+});
+
+/** An McpServerStatus of Codex 0.172.0's `mcpServerStatus/list`, with its fields. */
+const codexServer = (fields: Record<string, unknown>) => ({
+  environmentId: null,
+  runtimeStatus: null,
+  pluginId: null,
+  httpOrigin: null,
+  serverInfo: null,
+  serverCapabilities: null,
+  toolListMeta: null,
+  tools: {},
+  toolsError: null,
+  resources: [],
+  resourceTemplates: [],
+  authStatus: "unsupported",
+  ...fields,
+});
+
+test("Codex's MCP servers map to the dashboard's, a missing sign-in counts as needs-auth", () => {
+  expect(
+    codexMcpServer(
+      codexServer({
+        name: "docs",
+        runtimeStatus: "connected",
+        authStatus: "oAuth",
+        httpOrigin: "https://docs.example",
+        serverInfo: {
+          name: "docs-server",
+          title: null,
+          version: "1.2.0",
+          description: null,
+          icons: null,
+          websiteUrl: null,
+        },
+        tools: {
+          search: {
+            name: "search",
+            description: "Search the docs",
+            inputSchema: {},
+            annotations: { readOnlyHint: true, openWorldHint: false },
+          },
+        },
+      }),
+    ),
+  ).toEqual({
+    name: "docs",
+    status: "connected",
+    authStatus: "oauth",
+    serverInfo: { name: "docs-server", version: "1.2.0" },
+    tools: [
+      {
+        name: "search",
+        description: "Search the docs",
+        readOnly: true,
+        openWorld: false,
+      },
+    ],
+    url: "https://docs.example",
+  });
+  const mapped = [
+    codexServer({ name: "a", runtimeStatus: "authenticationRequired" }),
+    codexServer({ name: "b", runtimeStatus: null, authStatus: "notLoggedIn" }),
+    codexServer({
+      name: "c",
+      runtimeStatus: "failed",
+      authStatus: "notLoggedIn",
+    }),
+    codexServer({
+      name: "d",
+      runtimeStatus: "failed",
+      toolsError: "MCP startup failed: No such file or directory (os error 2)",
+    }),
+    // Without a thread, Codex names no runtime status.
+    codexServer({ name: "e", toolsError: "MCP startup failed: refused" }),
+    codexServer({
+      name: "f",
+      runtimeStatus: "disabled",
+      authStatus: "notLoggedIn",
+    }),
+    codexServer({
+      name: "g",
+      runtimeStatus: "starting",
+      pluginId: "github@openai",
+    }),
+    codexServer({ name: "h", runtimeStatus: "cancelled" }),
+  ].map((server) => {
+    const { name, status, scope, error } = codexMcpServer(server);
+    return { name, status, ...(scope && { scope }), ...(error && { error }) };
+  });
+  expect(mapped).toEqual([
+    { name: "a", status: "needs-auth" },
+    { name: "b", status: "needs-auth" },
+    { name: "c", status: "needs-auth" },
+    {
+      name: "d",
+      status: "failed",
+      error: "MCP startup failed: No such file or directory (os error 2)",
+    },
+    { name: "e", status: "failed", error: "MCP startup failed: refused" },
+    { name: "f", status: "disabled" },
+    { name: "g", status: "pending", scope: "plugin" },
+    { name: "h", status: "unknown" },
+  ]);
+});
+
+test("Codex reports its MCP servers' issues at the start and after a startup change, signs in, and reloads", async () => {
+  const thread = THREAD;
+  const out = (msg: object) => ({ t: 0, dir: "out", msg });
+  const input = (msg: object) => ({ t: 0, dir: "in", msg });
+  const page = (id: number, data: object[], nextCursor: string | null) =>
+    out({ id, result: { data, nextCursor } });
+  const docs = codexServer({ name: "docs", runtimeStatus: "connected" });
+  const linear = codexServer({
+    name: "linear",
+    runtimeStatus: "authenticationRequired",
+    authStatus: "notLoggedIn",
+  });
+  const broken = codexServer({
+    name: "broken",
+    runtimeStatus: "failed",
+    toolsError: "MCP startup failed: refused",
+  });
+  const list = (id: number) => input({ id, method: "mcpServerStatus/list" });
+  const login = (id: number) => input({ id, method: "mcpServer/oauth/login" });
+  // The start of new-thread.jsonl, up to the thread's start, and then the
+  // MCP lines in the shapes that Codex 0.172.0 sent in a check.
+  const head = (
+    await readFile(
+      new URL("fixtures/codex/new-thread.jsonl", import.meta.url),
+      "utf8",
+    )
+  )
+    .split("\n")
+    .slice(0, 8);
+  const lines = [
+    list(3),
+    page(3, [docs, linear], "p2"),
+    list(4),
+    page(4, [broken], null),
+    out({
+      method: "mcpServer/startupStatus/updated",
+      params: {
+        threadId: thread,
+        name: "linear",
+        environmentId: null,
+        status: "ready",
+        error: null,
+        failureReason: null,
+      },
+    }),
+    list(5),
+    page(5, [docs, { ...linear, runtimeStatus: "connected" }], null),
+    login(6),
+    out({
+      id: 6,
+      result: { authorizationUrl: "https://auth.example/x", loginId: "l-1" },
+    }),
+    out({
+      method: "mcpServer/oauthLogin/completed",
+      params: { name: "linear", threadId: null, loginId: "l-1", success: true },
+    }),
+    input({ id: 7, method: "config/mcpServer/reload" }),
+    out({ id: 7, result: {} }),
+    // An older Codex names no attempt.
+    login(8),
+    out({ id: 8, result: { authorizationUrl: "https://auth.example/y" } }),
+    out({
+      method: "mcpServer/oauthLogin/completed",
+      params: { name: "linear", threadId: null, success: false, error: "no" },
+    }),
+  ];
+  const dir = await mkdtemp(join(tmpdir(), "ama-codex-mcp-"));
+  const file = join(dir, "mcp.jsonl");
+  await writeFile(
+    file,
+    [...head, ...lines.map((line) => JSON.stringify(line))].join("\n"),
+  );
+  try {
+    const { adapter, mcpIssues, sent } = await replay(file);
+    for (let i = 0; i < 300 && mcpIssues.length < 2; i++) await Bun.sleep(10);
+    expect(mcpIssues).toEqual([
+      [
+        { name: "linear", status: "needs-auth" },
+        {
+          name: "broken",
+          status: "failed",
+          error: "MCP startup failed: refused",
+        },
+      ],
+      [],
+    ]);
+    const lists = sent().filter((m) => m.method === "mcpServerStatus/list");
+    expect(lists.map((m) => m.params)).toEqual([
+      { detail: "toolsAndAuthOnly", threadId: thread },
+      { detail: "toolsAndAuthOnly", threadId: thread, cursor: "p2" },
+      { detail: "toolsAndAuthOnly", threadId: thread },
+    ]);
+
+    const signIn = await adapter.mcpOAuthLogin?.("linear");
+    expect(signIn?.authUrl).toBe("https://auth.example/x");
+    expect(signIn?.loginId).toBe("l-1");
+    expect(await signIn?.done).toEqual({ ok: true });
+    expect(sent().at(-1)?.params).toEqual({ name: "linear", threadId: thread });
+    await adapter.mcpReload?.();
+    const older = await adapter.mcpOAuthLogin?.("linear");
+    expect(older?.loginId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await older?.done).toEqual({ ok: false, error: "no" });
+    await adapter.stop();
+  } finally {
+    await rm(dir, { recursive: true });
+  }
 });

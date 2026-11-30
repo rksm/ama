@@ -42,9 +42,8 @@ import type {
   Settings,
 } from "./adapter.ts";
 import { type HarnessProcess, holderHere } from "./held.ts";
-import { materializeWithOmni } from "./omnisession.ts";
+import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
 import { type Env, isName } from "./paths.ts";
-import { usesOmniSession } from "./profiles.ts";
 import { type AgentRecord, type Conversation, isObject } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 

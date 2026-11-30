@@ -1857,6 +1857,7 @@ test("ama's menu switches the theme and compact rows, the chip line's buttons op
     "Recently closed",
     "Stats",
     "Quota",
+    "Global MCP servers…",
     "Keys",
   ]);
   await pick("Theme: dark");
@@ -3209,6 +3210,7 @@ test("an agent's ⋯ menu silences it, and Unsilence all brings it back", async 
     "Set the status…",
     "Silence",
     "Mark unread",
+    "MCP servers…",
     "Close",
   ]);
   await pick("Silence");

@@ -50,6 +50,7 @@ import {
   restoreDialog,
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
+import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { askResumeFolder, resumeClosed } from "./resume.ts";
@@ -726,6 +727,7 @@ export function openClosed(
       overview: () => go(root, "/"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 
     /** The palette's entries after the commands. A choice works as if Robert made it on the page. */

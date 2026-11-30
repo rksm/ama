@@ -5,9 +5,10 @@
 import { isMetaProfile, META_PROFILE } from "../shared/meta.ts";
 import { CLAUDE_MODE_ASKS_NOTHING, CLAUDE_MODES } from "./claude.ts";
 import { CODEX_ASKS_NOTHING, CODEX_MODES } from "./codex.ts";
+import { usesOmniSession } from "./omnisession.ts";
 import type { Harness } from "./record.ts";
 
-export { isMetaProfile, META_PROFILE };
+export { isMetaProfile, META_PROFILE, usesOmniSession };
 
 /** A setup of a harness, which a new agent starts with. Its name is its key. */
 export interface ProfileConfig {
@@ -61,18 +62,6 @@ export const PERMISSION_MODES: Record<
 export function canSwitchHarness(from: Harness, to: Harness): boolean {
   if (to === "antigravity") return from === "claude" || from === "codex";
   return true;
-}
-
-/**
- * Whether a harness switch between `from` and `to` converts through
- * OmniSession: the four directions between Antigravity and Claude Code or
- * Codex. All other pairs keep ama's own writers.
- */
-export function usesOmniSession(from: Harness, to: Harness): boolean {
-  return (
-    (to === "antigravity" && (from === "claude" || from === "codex")) ||
-    (from === "antigravity" && (to === "claude" || to === "codex"))
-  );
 }
 
 /**

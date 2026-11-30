@@ -116,6 +116,12 @@ import {
 } from "./keyboard.ts";
 import { move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
+import { issueBadge, issuesOf } from "./mcp.ts";
+import {
+  managesMcp,
+  openAgentMcpDialog,
+  openGlobalMcpDialog,
+} from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
@@ -240,6 +246,7 @@ const MARKUP = `
       <strong id="panel-title"></strong>
       <div id="panel-sub" class="muted"></div>
     </div>
+    <button type="button" id="panel-mcp" class="mcp-issues" title="Manage the agent's MCP servers" hidden>MCP</button>
     <button type="button" id="panel-close" aria-label="Close">✕</button>
   </div>
 </dialog>`;
@@ -570,6 +577,11 @@ export function openOverview(
       const restart = row.agent.restart
         ? `<div class="error">${esc(row.agent.restart)} <button type="button" class="button" data-act="restart" ${ids}>Restart</button></div>`
         : "";
+      // MCP servers that need a sign-in or failed.
+      const mcpBadge = issueBadge(issuesOf(row.agent));
+      const mcp = mcpBadge
+        ? `<div><button type="button" class="button mcp-issues ${mcpBadge.kind}" data-act="mcp" ${ids} title="Manage the agent's MCP servers">${esc(mcpBadge.text)}</button></div>`
+        : "";
       const session = record.conversation;
       // The session reference names the agent program, so the harness shows only without one.
       const sessionRef = session
@@ -651,7 +663,7 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane"><span class="name">${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
       <td data-label="Last activity" class="when">${date}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
@@ -1312,6 +1324,11 @@ export function openOverview(
         },
         { label: "Stats", key: keyOf("stats"), run: () => go(root, "/stats") },
         { label: "Quota", key: keyOf("quota"), run: () => go(root, "/quota") },
+        {
+          label: "Global MCP servers…",
+          key: keyOf("manage-global-mcp"),
+          run: () => openGlobalMcpDialog({ signal }),
+        },
         { label: "Keys", key: keyOf("help"), run: () => runCommand("help") },
       ];
     }
@@ -1801,6 +1818,31 @@ export function openOverview(
         agent?.record.harness,
         agent?.record.runner,
       );
+      const mcp = byId("panel-mcp");
+      const issues = agent ? issueBadge(issuesOf(agent)) : null;
+      mcp.hidden = !agent || !managesMcp(agent.record.harness);
+      mcp.className = `mcp-issues ${issues?.kind ?? ""}`;
+      mcp.textContent = issues?.text ?? "MCP";
+    }
+
+    /** Opens the MCP servers of the agent in `pane`. */
+    function openMcp(machine: string, pane: string): void {
+      const agent = targets.get(machine)?.agents.get(pane);
+      if (!agent) return;
+      if (!managesMcp(agent.record.harness)) {
+        echo(
+          `ama manages no MCP servers of ${agent.record.harness ?? "this agent"}`,
+        );
+        return;
+      }
+      openAgentMcpDialog({
+        machine,
+        agentId: pane,
+        agentName: agent.record.name ?? pane,
+        harness: agent.record.harness,
+        onRestart: () => restartAgent(notice, signal, machine, agent),
+        signal,
+      });
     }
 
     byId("rows").addEventListener(
@@ -1840,6 +1882,7 @@ export function openOverview(
           const agent = targets.get(machine)?.agents.get(pane);
           return agent && restartAgent(notice, signal, machine, agent);
         }
+        if (action === "mcp") return openMcp(machine, pane);
       },
       { signal },
     );
@@ -1936,6 +1979,15 @@ export function openOverview(
           disabled: !agent || !canMarkUnread(agent),
           title: "Only an idle agent can be marked unread",
           run: () => markUnread(machine, pane),
+        },
+        {
+          label: "MCP servers…",
+          key: keyOf("manage-mcp"),
+          disabled: !managesMcp(agent?.record.harness),
+          title: managesMcp(agent?.record.harness)
+            ? undefined
+            : "Only Claude Code, Codex, Pi, and Antigravity have MCP servers",
+          run: () => openMcp(machine, pane),
         },
         {
           label: "Close",
@@ -2620,6 +2672,11 @@ export function openOverview(
     }
 
     byId("panel-close").addEventListener("click", closePanel, { signal });
+    byId("panel-mcp").addEventListener(
+      "click",
+      () => panel && openMcp(panel.machine, panel.pane),
+      { signal },
+    );
 
     // ---------------------------------------------------------------------------
     // Keys. keys.ts holds the binding table OVERVIEW, keyboard.ts runs the keys
@@ -3012,6 +3069,9 @@ export function openOverview(
         ),
       restart: () =>
         withAgent((r) => restartAgent(notice, signal, r.target.id, r.agent)),
+      "manage-mcp": () =>
+        withAgent((r) => openMcp(r.target.id, r.agent.record.id)),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       "new-conversation": () =>
         withAgent((r) => newConversation(notice, signal, r.target.id, r.agent)),
       "change-folder": () =>

@@ -45,6 +45,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { QUOTA } from "./keys.ts";
+import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -888,6 +889,7 @@ export function openQuota(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 
     const {

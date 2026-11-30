@@ -143,6 +143,7 @@
   .mode-line.fit-tokens .tokens,
   .mode-line.fit-context .context-label,
   .mode-line.fit-quota .quota-label,
+  .mode-line.fit-mcp .mcp-detail,
   .mode-line.fit-gauge .gauge,
   .mode-line.fit-folder #folder-path,
   .mode-line:not(.fit-folder) #folder-short,

@@ -103,6 +103,12 @@ export const USAGE = `Usage:
       Once every agent finished or closed, it prints one line for the group
       and exits with 0. A name that fits no agent exits with 2, once the
       agent's machine is online.
+  ama mcp list|add|remove|toggle|sync|login|logout ...
+      Lists and changes the MCP servers in the config files of Claude Code,
+      Codex, Pi, and Antigravity on this machine, copies a server from one
+      harness to others, and signs in to a server or out. It needs no
+      dashboard. ama mcp --help says more.
+
   ama show FILE [--title TITLE]
       Shows an HTML page or a picture inside the conversation of the agent
       that runs it, below the command. The page gets each local file that

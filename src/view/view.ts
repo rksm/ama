@@ -22,6 +22,7 @@ import type {
   TargetStatus,
   WorkspaceView,
 } from "../server/state.ts";
+import type { McpIssue } from "../shared/mcp.ts";
 
 export type Status =
   | "blocked"
@@ -818,6 +819,8 @@ export interface AgentJson {
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
   unread: boolean;
+  /** The agent's MCP servers that need a sign-in or failed, from its record. */
+  mcpIssues?: McpIssue[];
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
   session: SessionJson | null;
   /** The working directory. */
@@ -1041,6 +1044,9 @@ function agentJson(row: Row): AgentJson {
     summarizedAt: iso(summary?.ranAt ?? null),
     progress: row.agent.progress,
     error: row.agent.error,
+    ...(record.runner.mcpIssues?.length && {
+      mcpIssues: record.runner.mcpIssues,
+    }),
   };
 }
 

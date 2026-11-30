@@ -91,14 +91,15 @@ function go(): void {
 }
 
 /**
- * Whether a recorded answer fits the SDK's request. The reads of the context
- * and of the settings after a turn take only an answer of their kind, so
- * that a late read cannot take the answer of an interrupt.
+ * Whether a recorded answer fits the SDK's request. The reads of the context,
+ * of the settings after a turn, and of the MCP servers take only an answer
+ * of their kind, so that a late read cannot take the answer of an interrupt.
  */
 function fits(subtype: string, response: Record<string, unknown>): boolean {
   const reads: Record<string, string> = {
     get_context_usage: "totalTokens",
     get_settings: "applied",
+    mcp_status: "mcpServers",
   };
   const own = reads[subtype];
   const inner = (response.response ?? {}) as Record<string, unknown>;

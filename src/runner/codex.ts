@@ -8,6 +8,12 @@ import { join, resolve } from "node:path";
 import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
+import {
+  extractMcpIssues,
+  type LiveMcpServer,
+  type McpAuthStatus,
+  type McpConnectionStatus,
+} from "../shared/mcp.ts";
 import { SIDE_BOUNDARY, sideText } from "../shared/side.ts";
 import type {
   Adapter,
@@ -17,8 +23,7 @@ import type {
   Prompt,
 } from "./adapter.ts";
 import { formQuestions } from "./mcp-form.ts";
-import { materializeWithOmni } from "./omnisession.ts";
-import { usesOmniSession } from "./profiles.ts";
+import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
 import type { ToolCall } from "./record.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
@@ -66,6 +71,13 @@ interface Message {
 }
 
 /**
+ * How long the adapter waits after a change of an MCP server's startup
+ * before it reads the servers, so that one read covers the servers that
+ * Codex starts together.
+ */
+const MCP_SETTLE_MS = 500;
+
+/**
  * Starts the adapter. `turnEndWait` is how long a stop or an interrupt waits
  * for the running turn's end, shorter only in the tests.
  */
@@ -111,6 +123,17 @@ export async function startCodex(
   >();
   /** The side questions that run, by the ID of their ephemeral thread. */
   const sides = new Map<string, Side>();
+  /**
+   * The MCP sign-ins that wait for their end, by the server's name, with the
+   * ID of their attempt once Codex named it.
+   */
+  const logins = new Set<{
+    name: string;
+    loginId?: string;
+    end: (end: { ok: boolean; error?: string }) => void;
+  }>();
+  /** The next read of the MCP servers after a startup change, or null. */
+  let mcpTimer: ReturnType<typeof setTimeout> | null = null;
   /** Set when the app-server's output ended, with the reason. */
   let ended: string | null = null;
   /** Whether the start is done, so that a failed start reports no exit. */
@@ -183,6 +206,21 @@ export async function startCodex(
     const side = sides.get(params.threadId);
     if (side) {
       onSide(side, m);
+      return;
+    }
+    // Before the check of the thread: Codex names no thread for a sign-in
+    // that no thread started, and a server can start for the whole app.
+    if (m.method === "mcpServer/oauthLogin/completed") {
+      loginEnded(params);
+      return;
+    }
+    if (m.method === "mcpServer/startupStatus/updated") {
+      if (params.threadId == null || params.threadId === threadId) {
+        mcpTimer ??= setTimeout(() => {
+          mcpTimer = null;
+          probeMcp();
+        }, MCP_SETTLE_MS);
+      }
       return;
     }
     // A sub-agent's thread sends its own turns and requests over this
@@ -289,6 +327,62 @@ export async function startCodex(
         log(`codex ${m.method}: ${JSON.stringify(params)}`);
         return;
     }
+  }
+
+  /**
+   * Ends the sign-in that Codex names by its attempt's ID, or by the
+   * server's name: an older Codex names no ID, and the notification can come
+   * before the answer that names it.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: a notification of the app-server
+  function loginEnded(params: any): void {
+    const login =
+      [...logins].find((l) => params.loginId && l.loginId === params.loginId) ??
+      [...logins].find(
+        (l) =>
+          l.name === params.name &&
+          (!params.loginId || l.loginId === undefined),
+      );
+    if (!login) return;
+    logins.delete(login);
+    login.end(
+      params.success
+        ? { ok: true }
+        : { ok: false, error: params.error ?? "the sign-in failed" },
+    );
+  }
+
+  /** The MCP servers of the thread, over all pages of Codex's list. */
+  async function mcpStatus(): Promise<LiveMcpServer[]> {
+    const servers: LiveMcpServer[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await request("mcpServerStatus/list", {
+        // The runtime's status, the tools, and the sign-in, without the
+        // resources.
+        detail: "toolsAndAuthOnly",
+        // Only with its thread does Codex name a server's runtime status.
+        ...(threadId && { threadId }),
+        ...(cursor && { cursor }),
+      });
+      servers.push(...page.data.map(codexMcpServer));
+      cursor = page.nextCursor ?? null;
+    } while (cursor);
+    return servers;
+  }
+
+  /**
+   * Reads the MCP servers and reports their issues, so that the record names
+   * a server that needs a sign-in or failed before anybody asks. A failed
+   * read goes to the log.
+   */
+  function probeMcp(): void {
+    if (!started || ended) return;
+    mcpStatus().then(
+      (servers) =>
+        onEvent({ type: "mcp-issues", issues: extractMcpIssues(servers) }),
+      (err) => log(`cannot read Codex's MCP servers: ${errorMessage(err)}`),
+    );
   }
 
   /**
@@ -703,6 +797,9 @@ export async function startCodex(
     for (const call of pending.values()) call.reject(new Error(ended));
     pending.clear();
     for (const side of sides.values()) side.end(ended);
+    for (const login of logins) login.end({ ok: false, error: ended });
+    logins.clear();
+    if (mcpTimer) clearTimeout(mcpTimer);
     if (!started) return;
     onEvent({ type: "exit", code, signal });
   })();
@@ -838,6 +935,8 @@ export async function startCodex(
     });
     onEvent({ type: "activity", activity: "idle" });
   }
+  // Codex starts the thread's MCP servers now, and tells each one's end.
+  probeMcp();
 
   /**
    * The input items of a prompt: its text, its images, and the skill that it
@@ -1007,6 +1106,39 @@ export async function startCodex(
       // The turns that asked them are gone.
       dropItemRequests();
     },
+    mcpStatus,
+    async mcpReload() {
+      await request("config/mcpServer/reload", {});
+    },
+    async mcpOAuthLogin(name) {
+      // Waits from before the request, since Codex can end the sign-in
+      // before the adapter reads the answer that names it.
+      let end: (end: { ok: boolean; error?: string }) => void = () => {};
+      const done = new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        end = resolve;
+      });
+      const login: { name: string; loginId?: string; end: typeof end } = {
+        name,
+        end,
+      };
+      logins.add(login);
+      try {
+        const answer = await request("mcpServer/oauth/login", {
+          name,
+          ...(threadId && { threadId }),
+        });
+        // An older Codex names no attempt: the adapter names it for the runner.
+        login.loginId = answer.loginId ?? undefined;
+        return {
+          authUrl: answer.authorizationUrl,
+          loginId: answer.loginId ?? crypto.randomUUID(),
+          done,
+        };
+      } catch (err) {
+        logins.delete(login);
+        throw err;
+      }
+    },
     // Codex's /new is its terminal's: the app-server starts the thread.
     async clear() {
       const old = threadId;
@@ -1018,6 +1150,8 @@ export async function startCodex(
       void request("thread/unsubscribe", { threadId: old }).catch(() => {});
     },
     async stop() {
+      if (mcpTimer) clearTimeout(mcpTimer);
+      mcpTimer = null;
       // First, so that an app-server that answers nothing ends too.
       const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
       // An interrupt first, so that Codex ends the turn in its rollout.
@@ -1031,6 +1165,80 @@ export async function startCodex(
       await child.exited;
       clearTimeout(timer);
     },
+  };
+}
+
+/** Codex's runtime status of an MCP server (McpServerConnectionStatus), as the runner shares it. */
+const CODEX_MCP_STATUSES: Record<string, McpConnectionStatus> = {
+  connected: "connected",
+  authenticationRequired: "needs-auth",
+  failed: "failed",
+  notStarted: "pending",
+  starting: "pending",
+  disabled: "disabled",
+  // A start that the thread cancelled, as at its end, is no failure of the
+  // server, so "cancelled" maps to "unknown".
+};
+
+/** Codex's McpAuthStatus, as the runner shares it. */
+const CODEX_MCP_AUTH: Record<string, McpAuthStatus> = {
+  unknown: "unknown",
+  unsupported: "unsupported",
+  notLoggedIn: "not-logged-in",
+  bearerToken: "bearer-token",
+  oAuth: "oauth",
+};
+
+/**
+ * An MCP server of Codex's `mcpServerStatus/list`, as the runner shares it.
+ * A server that signs in with OAuth and has no token needs a sign-in, unless
+ * it connected without one or is off. Without a runtime status, as Codex
+ * answers without a thread, a failed discovery of the tools tells the
+ * failure, as Codex 0.172.0 answered in a check on 2026-11-30.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: an McpServerStatus of the app-server
+export function codexMcpServer(server: any): LiveMcpServer {
+  const authStatus = CODEX_MCP_AUTH[server.authStatus];
+  let status = CODEX_MCP_STATUSES[server.runtimeStatus] ?? "unknown";
+  if (
+    authStatus === "not-logged-in" &&
+    status !== "connected" &&
+    status !== "disabled"
+  ) {
+    status = "needs-auth";
+  }
+  if (status === "unknown" && server.toolsError) status = "failed";
+  // biome-ignore lint/suspicious/noExplicitAny: an MCP Tool
+  const tools: any[] = Object.values(server.tools ?? {});
+  return {
+    name: server.name,
+    status,
+    ...(authStatus && { authStatus }),
+    ...(server.pluginId && { scope: "plugin" as const }),
+    ...(status !== "connected" &&
+      server.toolsError && { error: server.toolsError }),
+    ...(server.serverInfo && {
+      serverInfo: {
+        name: server.serverInfo.name,
+        version: server.serverInfo.version,
+      },
+    }),
+    ...(tools.length > 0 && {
+      tools: tools.map(({ name, description, annotations: a }) => ({
+        name,
+        ...(description && { description }),
+        ...(typeof a?.readOnlyHint === "boolean" && {
+          readOnly: a.readOnlyHint,
+        }),
+        ...(typeof a?.destructiveHint === "boolean" && {
+          destructive: a.destructiveHint,
+        }),
+        ...(typeof a?.openWorldHint === "boolean" && {
+          openWorld: a.openWorldHint,
+        }),
+      })),
+    }),
+    ...(server.httpOrigin && { url: server.httpOrigin }),
   };
 }
 

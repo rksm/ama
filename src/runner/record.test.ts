@@ -7,6 +7,7 @@ import {
   PROTO,
   readRecord,
   restartReason,
+  shareable,
   writeRecord,
   writeWhole,
 } from "./record.ts";
@@ -92,6 +93,30 @@ test("a record that a reader cannot use says why", async () => {
   await expect(readRecord(dir)).rejects.toThrow(
     "has bad fields: profile, activity, closed",
   );
+});
+
+test("a record reads with and without its MCP issues, and a malformed issue says so", async () => {
+  const file = join(dir, "agent.json");
+  // A record of an older runner has none.
+  await writeFile(file, JSON.stringify(newRecord()));
+  expect((await readRecord(dir))?.mcpIssues).toBeUndefined();
+  const mcpIssues = [
+    { name: "linear", status: "needs-auth" },
+    { name: "docs", status: "failed", error: "ECONNREFUSED" },
+  ] as const;
+  const record = { ...newRecord(), mcpIssues: [...mcpIssues] };
+  await writeRecord(dir, record);
+  expect(await readRecord(dir)).toEqual(record);
+  expect(shareable(record).mcpIssues).toEqual([...mcpIssues]);
+  for (const bad of [
+    {},
+    [{ name: "x", status: "connected" }],
+    [{ name: "x", status: "failed", error: 1 }],
+    [{ status: "failed" }],
+  ]) {
+    await writeFile(file, JSON.stringify({ ...newRecord(), mcpIssues: bad }));
+    await expect(readRecord(dir)).rejects.toThrow("has bad fields: mcpIssues");
+  }
 });
 
 test("writes of one file at the same time each land whole", async () => {

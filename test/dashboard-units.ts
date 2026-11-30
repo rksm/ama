@@ -19,6 +19,7 @@ import { START } from "../src/runner/runner.ts";
 import { killUnit, unitName, unitState } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import type { OlderPage } from "../src/server/conversation.ts";
+import { testMcpBackend } from "../src/server/fixtures/mcp.ts";
 import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
@@ -131,6 +132,7 @@ function openDashboard() {
     concurrency: 1,
     stateDir: join(root, "dashboard"),
     configFile: join(root, "config.yaml"),
+    mcp: testMcpBackend(join(root, "mcp-home")),
     cleanup: {
       readTranscript: async () => ({
         lastActivity: null,

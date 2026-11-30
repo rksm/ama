@@ -2,7 +2,7 @@
 #+DATE: [2026-11-29 Sun]
 #+STARTUP: overview
 
-Open items carried over from completed change plans (the runners, the live changes, and the harness switch). Active changes in progress still keep a plan of their own at the root, as =CLIPPY.org= does. Completed records live in git history.
+Open items carried over from completed change plans (the runners, the live changes, the harness switch, and the MCP servers). Active changes in progress still keep a plan of their own at the root, as =CLIPPY.org= does. Completed records live in git history.
 
 * Harness switch
 
@@ -15,6 +15,16 @@ Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope")
 - [ ] *Fork into another harness (H5.4):* let the Fork dialog pick a profile.
 - [ ] *Earlier stints in summaries (H5.5):* read earlier stints for a Codex stint's summary and last activity.
 - [ ] *View the imported part (H5.6):* open what the next model got behind a switch divider, read-only. For Codex, this needs a reader of a rollout's ~response_item~ messages.
+
+* MCP servers
+
+Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
+
+- [ ] *Keep unknown keys at an edit:* an edit through the dialog writes the server's whole entry anew from its spec, so a key of the harness that ama does not know, such as Codex's ~startup_timeout_sec~, is lost. Merge the new entry into the old one instead.
+- [ ] *Codex's own sign-in:* it takes no cancel and no pasted redirect URL, so a cancel leaves it waiting in the runner, and a browser on another machine without the SSH forward cannot end it. Add both, or use the bridge whenever the agent runs on another machine or the forward is not up.
+- [ ] *pi-mcp-adapter:* a Pi whose ~/mcp~ comes from ~pi-mcp-adapter~ shows no live status and cannot reconnect. Read that extension's output too, or move Robert's Pi config to Pi's built-in MCP.
+- [ ] *Repeated sign-in requests:* a ~POST .../mcp/login~ that the page sends again starts a second sign-in. Let the server find the first one by a request ID.
+- [ ] *IPv6 callbacks:* the SSH forward binds only =127.0.0.1=, also for a redirect to =[::1]=. Forward =[::1]= too.
 
 * Runners and machines
 

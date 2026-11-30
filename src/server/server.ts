@@ -68,6 +68,7 @@ import {
 import { Switcher } from "./harness.ts";
 import { openLink } from "./links.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
+import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
@@ -171,6 +172,8 @@ export interface DashboardOptions {
   askQuota?: AskProxy;
   /** Reads a machine's model calls for the seed of the quota's history (quota-seed.ts). Tests pass a stand-in, so no check reads Robert's transcripts. */
   readCalls?: ReadCalls;
+  /** Runs `ama mcp`, its sign-ins, and their SSH tunnels on the machines (mcp.ts): realMcpBackend. Tests pass a stand-in (fixtures/mcp.ts), so no check reads or writes Robert's config files or signs in. */
+  mcp: McpBackend;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -279,6 +282,7 @@ export async function startDashboard(options: DashboardOptions) {
   const cleaner = new Cleaner(store, options.cleanup, machines, save);
   cleaner.restore(saved.cleanups ?? [], targets);
   const switcher = new Switcher(store, machines);
+  const mcp = new McpManager(store, targets, machines, options.mcp);
   const pages = new PageStreams();
   const quotaHistoryPath = quotaHistoryFile(options.stateDir);
   const quotaHistorySaver = saver(quotaHistoryPath, () => quotaHistory.saved());
@@ -372,6 +376,7 @@ export async function startDashboard(options: DashboardOptions) {
     askCopilot: options.askCopilot,
     pages,
     clippyFolder: join(options.stateDir, "clippy"),
+    mcp,
   });
   // In dev mode, Bun builds a page again after each edit, in the same
   // process, and reloads the open pages itself. Hashes from the start would
@@ -407,6 +412,7 @@ export async function startDashboard(options: DashboardOptions) {
       stopCopilot();
       cleaner.stop();
       switcher.stop();
+      mcp.stop();
       stopTracking();
       stopConfig();
       stopSnippets();
@@ -483,6 +489,8 @@ export interface ServeOptions {
   pages?: PageStreams;
   /** Clippy's folder (clippy.ts). Without it, the server starts no Clippy. */
   clippyFolder?: string;
+  /** The MCP routes and sign-ins (mcp.ts). Without it, these routes answer 404. */
+  mcp?: McpManager;
 }
 
 /**
@@ -549,6 +557,7 @@ export function serve(options: ServeOptions): Server<undefined> {
           folder: options.clippyFolder,
         })
       : undefined;
+  const mcp = options.mcp;
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -627,6 +636,16 @@ export function serve(options: ServeOptions): Server<undefined> {
               machines,
             )
           : runner(req, server, req.params.action)),
+      // Bun picks these two over the route above for /mcp and /mcp/<action>.
+      "/api/agents/:machine/:pane/mcp": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        mcp?.agentRoute(req, server, req.params, "list") ??
+        errorResponse(404, "Not found"),
+      "/api/agents/:machine/:pane/mcp/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        mcp?.agentRoute(req, server, req.params, req.params.action) ??
+        errorResponse(404, "Not found"),
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
@@ -786,6 +805,26 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/quota": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.quota?.respond(req) ??
+        errorResponse(404, "Not found"),
+      "/api/mcp": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        mcp?.globalRoute(req, server, "list") ??
+        errorResponse(404, "Not found"),
+      "/api/mcp/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        mcp?.globalRoute(req, server, req.params.action) ??
+        errorResponse(404, "Not found"),
+      "/api/mcp/logins/:loginId": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        mcp?.loginRoute(req, req.params.loginId, "get") ??
+        errorResponse(404, "Not found"),
+      "/api/mcp/logins/:loginId/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        (req.params.action === "callback" || req.params.action === "cancel"
+          ? mcp?.loginRoute(req, req.params.loginId, req.params.action)
+          : undefined) ??
         errorResponse(404, "Not found"),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>

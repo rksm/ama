@@ -47,6 +47,20 @@ for await (const line of console) {
     continue;
   }
   const want = recording[at];
+  // The recordings are from before the adapter read the MCP servers at its
+  // start and after each change: a read that the recording lacks gets an
+  // empty list, under "mcp" for the same reason.
+  if (
+    got.method === "mcpServerStatus/list" &&
+    want?.msg.method !== got.method
+  ) {
+    console.error(`mcp ${line}`);
+    await Bun.write(
+      Bun.stdout,
+      `${JSON.stringify({ id: got.id, result: { data: [], nextCursor: null } })}\n`,
+    );
+    continue;
+  }
   if (want?.dir !== "in" || want.msg.method !== got.method) {
     console.error(
       `replay: expected ${JSON.stringify(want?.msg ?? "the end")}, got ${line}`,

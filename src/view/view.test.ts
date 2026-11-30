@@ -579,6 +579,24 @@ test("the JSON names agents and workspaces by machine label", () => {
   });
 });
 
+test("the JSON names an agent's MCP issues only when it has some", () => {
+  const issues = [
+    { name: "docs", status: "needs-auth" as const },
+    { name: "db", status: "failed" as const, error: "refused" },
+  ];
+  const s = state();
+  const storm = s.targets[0];
+  if (!storm?.agents[0]) throw new Error("no agent");
+  const working = agent("w1:p1", { status: "working" });
+  working.record.runner.mcpIssues = issues;
+  storm.agents[0] = working;
+  const all = { ...DEFAULT_FILTERS, statuses: ALL_STATUSES };
+  const agents = viewJson(s, all, NOW).groups.flatMap((g) => g.agents);
+  const byId = (id: string) => agents.find((a) => a.id === id);
+  expect(byId("storm:w1:p1")?.mcpIssues).toEqual(issues);
+  expect(byId("storm:w1:p2")).not.toHaveProperty("mcpIssues");
+});
+
 test("the context shows as a percentage of its window, else as tokens", () => {
   const context = { tokens: 420_512, window: 1_000_000 };
   expect(contextLabel(context)).toBe("context 42%");
