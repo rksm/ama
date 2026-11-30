@@ -3792,9 +3792,11 @@ test("non-compact rows show agent age, compact rows do not", async () => {
 });
 
 test("k, C-u k, and K on a workspace header ask before acting on all its agents, and n cancels", async () => {
-  const header = (await rows()).find((k) => k === "group local:backend");
-  expect(header).toBe("group local:backend");
-  await select("group local:backend");
+  const header = (await rows()).find(
+    (k) => k === "group workspace local backend",
+  );
+  expect(header).toBe("group workspace local backend");
+  await select("group workspace local backend");
 
   // k asks to close all agents in the workspace, listing them.
   await press("k");
@@ -3840,7 +3842,7 @@ test("k on a workspace header closes all agents in the workspace when confirmed"
     await until(
       `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 6`,
     );
-    await select("group local:temp-close");
+    await select("group workspace local temp-close");
     await press("k");
     await until(`document.getElementById("close-dialog").open`);
     expect(await text("#close-title")).toBe(
