@@ -2606,8 +2606,8 @@ A server of Claude Code, Codex, or Pi that speaks HTTP can sign in with OAuth (=
 - Otherwise, and when that fails, it runs ~ama mcp login --bridge~ on the machine. The bridge runs the harness's own login with ~BROWSER=true~, so no browser opens there: ~claude mcp login --no-browser <name>~, ~codex mcp login --no-browser <name>~, or ~pi mcp login <name>~, with ~-l~ for a project server. It prints the authorization link that the login prints, with the loopback port of its ~redirect_uri~, as JSON lines, passes each line of its stdin to the login, and ends the login when its stdin ends.
 - The page shows the link to click. The browser comes back to the loopback port on the agent's machine. For another machine, the server forwards that port from this one with ~ssh -O forward -L 127.0.0.1:<port>:127.0.0.1:<port>~ on the control socket of the dashboard's own SSH connection to the machine, and ends it with ~-O cancel~ at the sign-in's end, so no forward outlives it. The page says "SSH callback tunnel active."
 - When the browser cannot reach the port, such as on a phone, Robert pastes the redirected =http://127.0.0.1:…= URL into the sign-in's field, and the bridge hands it to the login. Codex's own sign-in takes no paste, so on another machine without the forward the server runs the bridge instead.
-- A sign-in ends after 5 minutes, at a cancel, or at the server's stop. One that got through reconnects the server in the agent, or for Codex reloads all its servers.
-- A sign-out runs the harness's own ~mcp logout~.
+- A sign-in ends after 5 minutes, at a cancel, or at the server's stop. One that got through reconnects the server in the agent (or for Codex reloads all its servers), and refreshes other open agents on the same machine, harness, and config folder that had an issue for that server so their badges clear without a manual refresh.
+- A sign-out runs the harness's own ~mcp logout~, and refreshes peer agents on the same machine, harness, and config folder.
 - Antigravity signs in only in its terminal's ~/mcp~ (=docs/antigravity/SHORTCOMINGS.org=, 12). Its servers say so, and its sign-in routes refuse with that note.
 
 *** The dialogs

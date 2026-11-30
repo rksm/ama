@@ -57,9 +57,15 @@ async function setup(
     });
   }
   const sent: Record<string, unknown>[] = [];
-  const machine: MachineClient = {
-    async call(_id, request) {
+  const calls: {
+    machine: string;
+    id: string;
+    request: Record<string, unknown>;
+  }[] = [];
+  const machineOf = (machineId: string): MachineClient => ({
+    async call(id, request) {
       sent.push(request);
+      calls.push({ machine: machineId, id, request });
       // As the runner, which refuses a field that its request does not take.
       const { type, ...fields } = request;
       const known = RUNNER_FIELDS[type as string] ?? [];
@@ -71,14 +77,14 @@ async function setup(
     run: async () => "",
     stream: () => ({ stop() {} }),
     stop() {},
-  };
+  });
   const backend = testMcpBackend(home, options);
   const manager = new McpManager(
     store,
     [local, remote],
     new Map([
-      ["local", machine],
-      ["agent-1", machine],
+      ["local", machineOf("local")],
+      ["agent-1", machineOf("agent-1")],
     ]),
     backend,
     10,
@@ -116,7 +122,7 @@ async function setup(
       action,
     );
   const stop = () => manager.stop();
-  return { home, cwd, store, sent, backend, agent, global, login, stop };
+  return { home, cwd, store, sent, calls, backend, agent, global, login, stop };
 }
 
 const http = { transport: "http", url: "https://mcp.example/mcp" } as const;
@@ -398,6 +404,151 @@ test("an agent's bridge sign-in reconnects the server once it got through", asyn
     return s.state === "completed" && s.reloaded === true;
   });
   expect(sent).toContainEqual({ type: "mcp-reconnect", name: "docs" });
+});
+
+test("a sign-in refreshes peer agents of the same machine, harness, and config folder", async () => {
+  const { store, calls, agent, login } = await setup(
+    [
+      {
+        id: "a1",
+        harness: "claude",
+        mcpIssues: [{ name: "ramp", status: "needs-auth" }],
+      },
+      {
+        id: "peer-needs",
+        harness: "claude",
+        mcpIssues: [{ name: "ramp", status: "needs-auth" }],
+      },
+      {
+        id: "peer-ok",
+        harness: "claude",
+        mcpIssues: [{ name: "other", status: "needs-auth" }],
+      },
+      {
+        id: "peer-other-account",
+        harness: "claude",
+        profile: { name: "claude-work", command: "claude", args: [], env: {} },
+        mcpIssues: [{ name: "ramp", status: "needs-auth" }],
+      },
+      {
+        id: "peer-codex",
+        harness: "codex",
+        mcpIssues: [{ name: "ramp", status: "needs-auth" }],
+      },
+    ],
+    () => ({ ok: true }),
+  );
+  store.setConfig(
+    {
+      ...store.getConfig(),
+      profiles: {
+        ...store.getConfig().profiles,
+        "claude-work": {
+          harness: "claude",
+          command: "claude",
+          args: [],
+          env: { CLAUDE_CONFIG_DIR: "/home/demo/.claude-work" },
+          permissionMode: null,
+        },
+      },
+    },
+    null,
+  );
+  const started = (await (
+    await agent("login", { name: "ramp" })
+  ).json()) as McpLoginSession;
+  await login(started.loginId, "callback", {
+    url: "http://127.0.0.1/cb?code=ok",
+  });
+  await until(() =>
+    calls.some(
+      (c) =>
+        c.machine === "local" &&
+        c.id === "peer-needs" &&
+        c.request.type === "mcp-reconnect" &&
+        c.request.name === "ramp",
+    ),
+  );
+  // Give the peer worker loop a tick to ensure no extra agents are called.
+  await Bun.sleep(20);
+  const reconnected = calls
+    .filter((c) => c.request.type === "mcp-reconnect")
+    .map((c) => `${c.machine}:${c.id}`);
+  expect(reconnected).toEqual(["local:a1", "local:peer-needs"]);
+});
+
+test("a global sign-in or sign-out refreshes matching open Codex peers", async () => {
+  const { calls, global, login } = await setup(
+    [
+      {
+        id: "c1",
+        harness: "codex",
+        conversation: {
+          source: "ama:codex",
+          agent: "codex",
+          kind: "id",
+          value: "t1",
+          configDir: "/home/demo/.codex",
+        },
+        mcpIssues: [{ name: "ramp", status: "needs-auth" }],
+      },
+      {
+        id: "c2",
+        harness: "codex",
+        conversation: {
+          source: "ama:codex",
+          agent: "codex",
+          kind: "id",
+          value: "t2",
+          configDir: "/home/demo/.codex",
+        },
+      },
+    ],
+    () => ({ ok: true }),
+  );
+  const started = (await (
+    await global("login", { machine: "local", harness: "codex", name: "ramp" })
+  ).json()) as McpLoginSession;
+  await login(started.loginId, "callback", {
+    url: "http://127.0.0.1/cb?code=ok",
+  });
+  await until(() =>
+    calls.some(
+      (c) =>
+        c.machine === "local" &&
+        c.id === "c1" &&
+        c.request.type === "mcp-reload",
+    ),
+  );
+  await Bun.sleep(20);
+  expect(
+    calls
+      .filter((c) => c.request.type === "mcp-reload")
+      .map((c) => `${c.machine}:${c.id}`),
+  ).toEqual(["local:c1"]);
+
+  // Global logout refreshes peers that are not already needs-auth (c2, not c1).
+  calls.length = 0;
+  const out = await global("logout", {
+    machine: "local",
+    harness: "codex",
+    name: "ramp",
+  });
+  expect(out.status).toBe(200);
+  await until(() =>
+    calls.some(
+      (c) =>
+        c.machine === "local" &&
+        c.id === "c2" &&
+        c.request.type === "mcp-reload",
+    ),
+  );
+  await Bun.sleep(20);
+  expect(
+    calls
+      .filter((c) => c.request.type === "mcp-reload")
+      .map((c) => `${c.machine}:${c.id}`),
+  ).toEqual(["local:c2"]);
 });
 
 test("an open Codex agent signs in by itself, and the server asks its runner how it goes", async () => {

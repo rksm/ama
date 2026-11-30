@@ -45,6 +45,7 @@ import { findMachine } from "../view/view.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { type MachineClient, sshTarget, type Target } from "./machine.ts";
+import type { RecordView } from "./records.ts";
 import { currentProfile } from "./start.ts";
 import type { Store } from "./state.ts";
 
@@ -231,12 +232,18 @@ function harnessRequest(
 interface AgentPlace extends Runner {
   profile: string;
   cwd: string;
+  configDir?: string;
+  profileConfigDir?: string;
   request: McpRequest;
 }
 
 /** A sign-in, and what it runs. */
 interface Login {
   session: McpLoginSession;
+  /** The machine the sign-in ran on, for refreshing peer agents. */
+  target: Target;
+  configDir?: string;
+  profileConfigDir?: string;
   /** The bridge's process, which takes a pasted address. */
   child?: McpChild;
   /** The ID of Codex's own sign-in in the agent's runner. */
@@ -249,6 +256,9 @@ interface Login {
   /** Whether a status request of the native sign-in runs. */
   polling?: boolean;
 }
+
+/** How many peer agents refresh in parallel after a sign-in or sign-out. */
+const PEER_CONCURRENCY = 6;
 
 const ended = (login: Login) =>
   ["completed", "failed", "cancelled"].includes(login.session.state);
@@ -285,6 +295,7 @@ const GLOBAL_ACTIONS = ["add", "remove", "toggle", "sync", "login", "logout"];
 /** The MCP HTTP routes (BRIEF.org, "MCP servers"), and the sign-ins that run. */
 export class McpManager {
   private readonly logins = new Map<string, Login>();
+  private stopped = false;
 
   constructor(
     private readonly store: Store,
@@ -344,8 +355,22 @@ export class McpManager {
               ? syncRequest(place.request, payload)
               : { ...place.request, ...payload };
           const done = await this.change(place.target, action, request);
-          if (done.ok)
+          if (done.ok) {
             done.reloaded = await this.applyChange(place, payload, action);
+            if (action === "logout" && typeof payload.name === "string") {
+              void this.refreshPeers(
+                {
+                  target: place.target,
+                  harness: place.harness,
+                  configDir: place.configDir,
+                  profileConfigDir: place.profileConfigDir,
+                  excludeAgentId: place.agentId,
+                },
+                payload.name,
+                "logout",
+              );
+            }
+          }
           return result(done);
         }
       }
@@ -393,22 +418,50 @@ export class McpManager {
       return this.changeRoute(target, "sync", { ...payload, configs });
     }
     const own = harness as McpHarness;
+    const profile = globalProfile(own, profiles);
+    const configDir = configDirOf(own, profile);
     const request = {
-      ...harnessRequest(own, globalProfile(own, profiles), profiles),
+      ...harnessRequest(own, profile, profiles, undefined, configDir),
       ...payload,
     };
     switch (action) {
       case "add":
       case "remove":
       case "toggle":
-      case "logout":
         return this.changeRoute(target, action, request);
+      case "logout": {
+        try {
+          const done = await this.change(target, action, request);
+          if (done.ok && typeof payload.name === "string") {
+            void this.refreshPeers(
+              {
+                target,
+                harness: own,
+                configDir,
+                profileConfigDir: configDir,
+              },
+              payload.name,
+              "logout",
+            );
+          }
+          return result(done);
+        } catch (err) {
+          return errorResponse(502, errorMessage(err));
+        }
+      }
       case "login":
         if (own === "antigravity")
           return errorResponse(400, ANTIGRAVITY_AUTH_NOTE);
         return Response.json(
           this.startBridge(
-            this.newLogin(target, own, payload.name as string),
+            this.newLogin(
+              target,
+              own,
+              payload.name as string,
+              undefined,
+              configDir,
+              configDir,
+            ),
             target,
             request,
           ),
@@ -460,7 +513,44 @@ export class McpManager {
 
   /** Ends every sign-in. */
   stop(): void {
+    this.stopped = true;
     for (const login of this.logins.values()) this.finish(login, "cancelled");
+  }
+
+  /** Resolves an open agent's MCP harness, profile, and config folder. */
+  private agentInfo(
+    record: RecordView,
+    profiles: Record<string, ProfileConfig>,
+  ): {
+    harness: McpHarness;
+    profile: ProfileConfig;
+    configDir: string | undefined;
+    profileConfigDir: string | undefined;
+  } | null {
+    // A fake agent stands in for Codex, whose runner calls the fake has all of.
+    const fake = record.harness === "fake";
+    const harness = fake ? "codex" : record.harness;
+    if (!isMcpHarness(harness)) return null;
+    // lessismore: config.yaml's profile of the agent now, as programRun
+    // takes it, not the record's, whose variables stay off the pages; for
+    // Claude Code and Antigravity, a folder's .envrc may also set the
+    // config folder. Revisit when the runner reports its harness's config
+    // folder.
+    const own = fake ? undefined : currentProfile(record, profiles);
+    const profile = own ?? globalProfile(harness, profiles);
+    const profileConfigDir = configDirOf(harness, profile);
+    // Codex's and Pi's conversation names the folder that the harness runs
+    // with. Claude's names ~/.claude also without CLAUDE_CONFIG_DIR, and
+    // Claude Code then reads ~/.claude.json, not ~/.claude/.claude.json.
+    const recorded = (record.conversation as { configDir?: string } | undefined)
+      ?.configDir;
+    const configDir =
+      !fake &&
+      (harness === "codex" || harness === "pi") &&
+      recorded?.startsWith("/")
+        ? recorded
+        : profileConfigDir;
+    return { harness, profile, configDir, profileConfigDir };
   }
 
   /** The open agent of the route, or its error. */
@@ -472,34 +562,15 @@ export class McpManager {
     if (!found) return errorResponse(404, "no such agent");
     const { target, agent } = found;
     const record = agent.record;
-    // A fake agent stands in for Codex, whose runner calls the fake has all of.
-    const fake = record.harness === "fake";
-    const harness = fake ? "codex" : record.harness;
-    if (!isMcpHarness(harness)) {
+    const profiles = this.store.getConfig().profiles;
+    const info = this.agentInfo(record, profiles);
+    if (!info) {
       return errorResponse(
         400,
         `ama manages no MCP servers of ${record.harness ?? "this agent"}`,
       );
     }
-    const profiles = this.store.getConfig().profiles;
-    // lessismore: config.yaml's profile of the agent now, as programRun
-    // takes it, not the record's, whose variables stay off the pages; for
-    // Claude Code and Antigravity, a folder's .envrc may also set the
-    // config folder. Revisit when the runner reports its harness's config
-    // folder.
-    const own = fake ? undefined : currentProfile(record, profiles);
-    const profile = own ?? globalProfile(harness, profiles);
-    // Codex's and Pi's conversation names the folder that the harness runs
-    // with. Claude's names ~/.claude also without CLAUDE_CONFIG_DIR, and
-    // Claude Code then reads ~/.claude.json, not ~/.claude/.claude.json.
-    const recorded = (record.conversation as { configDir?: string } | undefined)
-      ?.configDir;
-    const configDir =
-      !fake &&
-      (harness === "codex" || harness === "pi") &&
-      recorded?.startsWith("/")
-        ? recorded
-        : configDirOf(harness, profile);
+    const { harness, profile, configDir, profileConfigDir } = info;
     const cwd = record.cwd ?? "";
     return {
       target,
@@ -507,6 +578,8 @@ export class McpManager {
       harness,
       profile: record.runner.profile,
       cwd,
+      configDir,
+      profileConfigDir,
       request: harnessRequest(
         harness,
         profile,
@@ -738,7 +811,14 @@ export class McpManager {
     }
     const agent = { target, agentId: place.agentId, harness };
     if (harness === "codex") {
-      const login = this.newLogin(target, harness, name, agent);
+      const login = this.newLogin(
+        target,
+        harness,
+        name,
+        agent,
+        place.configDir,
+        place.profileConfigDir,
+      );
       const answer = await this.runner(place, { type: "mcp-login", name });
       const { authUrl, loginId } = answer;
       // A stop of the server meanwhile ended the sign-in.
@@ -765,7 +845,14 @@ export class McpManager {
       this.finish(login, "cancelled");
       this.logins.delete(login.session.loginId);
     }
-    const login = this.newLogin(target, harness, name, agent);
+    const login = this.newLogin(
+      target,
+      harness,
+      name,
+      agent,
+      place.configDir,
+      place.profileConfigDir,
+    );
     const request = { ...place.request, ...payload };
     return Response.json(this.startBridge(login, target, request));
   }
@@ -776,6 +863,8 @@ export class McpManager {
     harness: McpHarness,
     name: string,
     agent?: Runner,
+    configDir?: string,
+    profileConfigDir?: string,
   ): Login {
     const now = Date.now();
     for (const [id, old] of this.logins) {
@@ -792,6 +881,9 @@ export class McpManager {
         state: "starting",
         canPasteCallback: false,
       },
+      target,
+      ...(configDir !== undefined && { configDir }),
+      ...(profileConfigDir !== undefined && { profileConfigDir }),
       cleanups: [],
       ...(agent && { agent }),
     };
@@ -938,7 +1030,11 @@ export class McpManager {
     }
   }
 
-  /** Ends a sign-in; one that got through first reconnects or reloads the agent's servers. */
+  /**
+   * Ends a sign-in; one that got through first reconnects or reloads the
+   * agent's servers, then refreshes peer agents of the same harness and
+   * config folder in the background so their badges clear without Refresh.
+   */
   private async complete(
     login: Login,
     ok: boolean,
@@ -959,6 +1055,87 @@ export class McpManager {
       ok ? "completed" : "failed",
       ok ? undefined : (error ?? "the sign-in failed"),
     );
+    if (ok) {
+      void this.refreshPeers(
+        {
+          target: login.target,
+          harness: login.session.harness,
+          configDir: login.configDir,
+          profileConfigDir: login.profileConfigDir,
+          excludeAgentId: agent?.agentId,
+        },
+        login.session.serverName,
+        "login",
+      );
+    }
+  }
+
+  /**
+   * Reconnects or reloads other open agents on the same machine, harness,
+   * and config folder after OAuth credentials change, with bounded
+   * concurrency so large sessions do not stampede their runners.
+   */
+  private async refreshPeers(
+    source: {
+      target: Target;
+      harness: McpHarness;
+      configDir?: string;
+      profileConfigDir?: string;
+      excludeAgentId?: string;
+    },
+    serverName: string,
+    kind: "login" | "logout",
+  ): Promise<void> {
+    if (this.stopped || source.harness === "antigravity") return;
+    const targetView = this.store
+      .state()
+      .targets.find((t) => t.id === source.target.id);
+    if (!targetView) return;
+    const profiles = this.store.getConfig().profiles;
+    const peers: Runner[] = [];
+    for (const open of targetView.agents) {
+      if (open.record.id === source.excludeAgentId) continue;
+      const info = this.agentInfo(open.record, profiles);
+      if (!info || info.harness !== source.harness) continue;
+      if (!sameConfigDir(source, info)) continue;
+      const issues = open.record.runner.mcpIssues ?? [];
+      if (kind === "login") {
+        // Claude and Codex populate mcpIssues proactively; skip peers that do
+        // not report an issue for this server. Pi only probes on demand.
+        if (
+          source.harness !== "pi" &&
+          !issues.some((i) => i.name === serverName)
+        ) {
+          continue;
+        }
+      } else if (
+        issues.some((i) => i.name === serverName && i.status === "needs-auth")
+      ) {
+        continue;
+      }
+      peers.push({
+        target: source.target,
+        agentId: open.record.id,
+        harness: source.harness,
+      });
+    }
+    if (peers.length === 0) return;
+    const request =
+      source.harness === "codex"
+        ? { type: "mcp-reload" }
+        : { type: "mcp-reconnect", name: serverName };
+    let next = 0;
+    const worker = async () => {
+      while (!this.stopped && next < peers.length) {
+        const peer = peers[next++];
+        if (!peer) return;
+        try {
+          await this.runner(peer, request);
+        } catch {}
+      }
+    };
+    const count = Math.min(PEER_CONCURRENCY, peers.length);
+    await Promise.all(Array.from({ length: count }, () => worker()));
   }
 
   private finish(
@@ -972,6 +1149,17 @@ export class McpManager {
     login.endedAt = Date.now();
     for (const cleanup of login.cleanups.splice(0)) cleanup();
   }
+}
+
+/** Whether two agents (or a global login and an agent) share one harness config folder. */
+function sameConfigDir(
+  a: { configDir?: string; profileConfigDir?: string },
+  b: { configDir?: string; profileConfigDir?: string },
+): boolean {
+  if (a.configDir !== undefined && b.configDir !== undefined) {
+    return a.configDir === b.configDir;
+  }
+  return a.profileConfigDir === b.profileConfigDir;
 }
 
 /** A change's result: 200 when it went through, else 400 with its error. */
