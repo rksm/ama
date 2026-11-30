@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  agentAgeByDimension,
+  agentAgeInSpan,
+  agentAgeOver,
+  agentAgeSeries,
+  agentAgeStats,
   agentsOf,
   aliveByDimension,
   aliveIntervals,
@@ -11,6 +16,7 @@ import {
   intervalStats,
   MEASURES,
   mergeIntervals,
+  openAgentAgeStats,
   parseStatsQuery,
   projectOf,
   readTurns,
@@ -317,7 +323,11 @@ test("the formats", () => {
     fmt.span(7800),
     fmt.span(129_600),
   ]).toEqual(["45 s", "3 min 05 s", "2 h 10 min", "1.5 d"]);
-  expect([fmt.short(59.6), fmt.short(3599)]).toEqual(["1m 00s", "59m 59s"]);
+  expect([fmt.short(59.6), fmt.short(3599), fmt.short(129_600)]).toEqual([
+    "1m 00s",
+    "59m 59s",
+    "1.5d",
+  ]);
   expect([fmt.usd(3.456), fmt.usd(1234.5), fmt.usd(54_321)]).toEqual([
     "$3.46",
     "$1,235",
@@ -445,4 +455,96 @@ test("alive now, concurrency averages, peaks, and dimension splits", () => {
   );
   expect(ws.groups.map((g) => g.key)).toEqual(["claude", "codex"]);
   expect(Math.max(...ws.peaks)).toBe(1);
+});
+
+test("agent age stats compute median, p90, oldest, buckets, and dimension splits", () => {
+  const now = at(24, 18);
+  const openOld = {
+    id: "storm:old",
+    machine: "storm",
+    name: "old",
+    project: "ama",
+    kind: "agent" as const,
+    parent: null,
+    page: "/agents/storm/old",
+    harness: "claude",
+    model: "claude-opus-5-5",
+    effort: "high",
+    createdAt: at(22, 18), // 48h old at now
+    closedAt: null,
+    status: "idle" as const,
+  };
+  const openYoung = {
+    ...openOld,
+    id: "storm:young",
+    name: "young",
+    harness: "codex",
+    createdAt: at(24, 16), // 2h old at now
+  };
+  const closedMid = {
+    ...openOld,
+    id: "storm:mid",
+    name: "mid",
+    harness: "codex",
+    createdAt: at(24, 10),
+    closedAt: at(24, 16), // 6h lifespan
+    status: null,
+  };
+  const unknown = {
+    ...openOld,
+    id: "storm:unknown",
+    name: "unknown",
+    createdAt: null,
+  };
+  const all = [openOld, openYoung, closedMid, unknown];
+
+  // Single-agent age in span clamps open agents to the span's end.
+  expect(agentAgeInSpan(openOld, at(23, 0), at(23, 18), now)).toBe(24 * 3600);
+  expect(agentAgeInSpan(closedMid, at(24, 0), now, now)).toBe(6 * 3600);
+  expect(agentAgeInSpan(unknown, at(24, 0), now, now)).toBeNull();
+
+  // Open agent age stats ignore closed and unknown agents.
+  const open = openAgentAgeStats(all, now);
+  expect(open.count).toBe(2);
+  expect(open.oldest?.agent.id).toBe("storm:old");
+  expect(open.oldest?.age).toBe(48 * 3600);
+  expect(open.median).toBe(48 * 3600);
+
+  // Span stats include open + closed overlapping the span.
+  const span: [number, number] = [at(24, 0), now];
+  const summary = agentAgeStats(all, span[0], span[1], now);
+  expect(summary.count).toBe(3);
+  expect(summary.median).toBe(6 * 3600);
+  expect(summary.p90).toBe(48 * 3600);
+  expect(summary.oldest?.agent.id).toBe("storm:old");
+
+  // Dimension breakdown ranks harnesses by median age.
+  const byHarness = agentAgeByDimension(
+    all,
+    DEFAULT_FILTER,
+    span,
+    now,
+    "harness",
+  );
+  expect(byHarness.map((g) => g.key)).toEqual(["claude", "codex"]);
+  expect(byHarness[0]?.value).toBe(48 * 3600);
+  expect(byHarness[1]?.value).toBe(6 * 3600);
+
+  // Bucketed age and series split by harness.
+  const over = agentAgeOver(all, [at(23, 0), now], "day", now);
+  expect(over.median).toHaveLength(2);
+  expect(over.median[0]).toBe(29.5 * 3600); // at end of day 23 (24:00), only openOld (started day 22 18:30) -> 29.5h
+  expect(over.median[1]).toBe(6 * 3600);
+
+  const ageSer = agentAgeSeries(
+    all,
+    DEFAULT_FILTER,
+    [at(23, 0), now],
+    "day",
+    now,
+    "harness",
+  );
+  expect(ageSer.groups.map((g) => g.key)).toEqual(["claude", "codex"]);
+  expect(ageSer.groups[0]?.values).toEqual([29.5 * 3600, 48 * 3600]);
+  expect(ageSer.groups[1]?.values).toEqual([null, 6 * 3600]);
 });
