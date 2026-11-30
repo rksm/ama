@@ -892,7 +892,7 @@ test("group by workspace switches via chip menu and t g, hides the Workspace col
   // t g switches back to day grouping.
   await press("t g");
   await until(`document.getElementById("palette").open`);
-  await press("p");
+  await press("C-p");
   await press("RET");
   await until(`!location.search.includes("group=")`);
   expect(await text("#group")).toBe("group:day ▾");
