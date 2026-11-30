@@ -25,17 +25,10 @@ import { echo } from "./keyboard.ts";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const MAX_AHEAD_HOURS = 168;
 const PLANE_WIDTH_KEY = "ama-quota-plane-width";
 const MIN_PLANE_PX = 280;
 const MIN_CONSOLE_PX = 280;
-
-const AHEAD_STEPS: readonly [number, string][] = [
-  [0, "now"],
-  [6 * HOUR, "+6 h"],
-  [12 * HOUR, "+12 h"],
-  [24 * HOUR, "+1 d"],
-  [48 * HOUR, "+2 d"],
-];
 
 const X = (e: number) => e * 100;
 const Y = (u: number) => 100 - Math.min(1, u) * 100;
@@ -538,11 +531,47 @@ export function mountRoutingSection(
     signal.addEventListener("abort", () => ro.disconnect());
   }
 
+  const uid = `qp-${Math.random().toString(36).slice(2, 7)}`;
+  container.innerHTML = `
+    <h2 class="section">Routing <span class="what" data-slot="states"></span>
+      <span class="end" data-slot="apply"></span></h2>
+    <div class="deck">
+      <div class="plane-col">
+        <div class="ctl-bar">
+          <span class="ctl" role="group" aria-label="Pools on the map and in the list" data-slot="filter"></span>
+          <span class="ctl ahead-ctl">
+            <label class="lab" for="${uid}-ahead">look ahead</label>
+            <input type="range" class="ahead-range" id="${uid}-ahead" min="0" max="${MAX_AHEAD_HOURS}" step="1" value="0" title="Scrub forward up to 7 days (assumes no further usage); double-click to reset to now">
+            <span class="ahead-val" data-slot="ahead-val">now</span>
+          </span>
+        </div>
+        <p class="ahead-note" data-slot="ahead-note" hidden></p>
+        <div data-slot="plane"></div>
+        <div class="key"><span><i class="k-ring"></i>ring: 5-hour window</span><span><i class="k-gate"></i>holds a promotion, 50%</span><span><i class="k-hot"></i>parks at −1, 85%</span><span><i class="k-band"></i>top band: 100% used or cooling down</span></div>
+        <p class="hint" data-slot="hint">Pick a dot or a row: its row opens with the checks the policy ran.</p>
+      </div>
+      <div class="deck-split" role="separator" aria-orientation="vertical" aria-label="Resize pace plane and account list" tabindex="0" title="Drag to resize; double-click to reset"></div>
+      <div class="console-col" data-slot="consoles"></div>
+    </div>`;
+
+  const slot = <T extends HTMLElement = HTMLElement>(name: string) =>
+    container.querySelector(`[data-slot="${name}"]`) as T;
+  const statesEl = slot("states");
+  const applyEl = slot("apply");
+  const filterEl = slot("filter");
+  const aheadInput = container.querySelector(
+    `#${uid}-ahead`,
+  ) as HTMLInputElement;
+  const aheadValEl = slot("ahead-val");
+  const aheadNoteEl = slot("ahead-note");
+  const planeEl = slot("plane");
+  const hintEl = slot("hint");
+  const consolesEl = slot("consoles");
+
   function render(json: QuotaJson | null, now: number): void {
     latest = json;
     if (!json?.accounts.length) {
       section.hidden = true;
-      container.innerHTML = "";
       return;
     }
     section.hidden = false;
@@ -585,37 +614,31 @@ export function mountRoutingSection(
 
     const hasActiveWork = eligible.some((p) => p.enabled || p.resetPending);
 
-    container.innerHTML = `
-      <h2 class="section">Routing <span class="what">${esc(states)}${view.nextWakeAt ? `, next check ${esc(quotaTime(view.nextWakeAt, now))}` : ""}</span>
-        <span class="end"><button type="button" class="tool" data-act="apply" data-focus="apply" ${busy || ahead || !hasActiveWork ? "disabled" : ""} title="${hasActiveWork ? "Fetch fresh quota and apply priorities to CLIProxyAPI now" : "Enable routing on at least one pool first"}">${busy === "all" ? `<span class="spin"></span> applying` : "Apply now"}</button></span></h2>
-      <div class="deck">
-        <div class="plane-col">
-          <div class="ctl-bar">
-            <span class="ctl" role="group" aria-label="Pools on the map and in the list"><span class="lab">show</span>${[
-              "all",
-              ...eligible.map((p) => p.provider),
-            ]
-              .map(
-                (k) =>
-                  `<button type="button" class="tool" data-filter="${esc(k)}" data-focus="f-${esc(k)}" aria-pressed="${filter === k}">${k === "all" ? "all" : esc(poolName(k))}</button>`,
-              )
-              .join("")}</span>
-            <span class="ctl" role="group" aria-label="Look ahead"><span class="lab">look ahead</span>${AHEAD_STEPS.map(
-              ([ms, w]) =>
-                `<button type="button" class="tool" data-ahead="${ms}" data-focus="a-${ms}" aria-pressed="${ahead === ms}">${esc(w)}</button>`,
-            ).join("")}</span>
-          </div>
-          ${ahead ? `<p class="ahead-note">In ${esc(dur(ahead))}, at ${esc(quotaTime(now + ahead, now))}, if no account were used from now on. <button type="button" data-ahead="0" data-focus="back">Back to now</button></p>` : ""}
-          ${plane(decisions, nowView, byId, now)}
-          <div class="key"><span><i class="k-ring"></i>ring: 5-hour window</span><span><i class="k-gate"></i>holds a promotion, 50%</span><span><i class="k-hot"></i>parks at −1, 85%</span><span><i class="k-band"></i>top band: 100% used or cooling down</span></div>
-          ${selectedId ? "" : `<p class="hint">Pick a dot or a row: its row opens with the checks the policy ran.</p>`}
-        </div>
-        <div class="deck-split" role="separator" aria-orientation="vertical" aria-label="Resize pace plane and account list" tabindex="0" title="Drag to resize; double-click to reset"></div>
-        <div class="console-col">
-          ${eligible.map((p) => consoleOf(p, byId, now)).join("")}
-          ${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}
-        </div>
-      </div>`;
+    statesEl.textContent = `${states}${view.nextWakeAt ? `, next check ${quotaTime(view.nextWakeAt, now)}` : ""}`;
+    applyEl.innerHTML = `<button type="button" class="tool" data-act="apply" data-focus="apply" ${busy || ahead || !hasActiveWork ? "disabled" : ""} title="${hasActiveWork ? "Fetch fresh quota and apply priorities to CLIProxyAPI now" : "Enable routing on at least one pool first"}">${busy === "all" ? `<span class="spin"></span> applying` : "Apply now"}</button>`;
+    filterEl.innerHTML = `<span class="lab">show</span>${[
+      "all",
+      ...eligible.map((p) => p.provider),
+    ]
+      .map(
+        (k) =>
+          `<button type="button" class="tool" data-filter="${esc(k)}" data-focus="f-${esc(k)}" aria-pressed="${filter === k}">${k === "all" ? "all" : esc(poolName(k))}</button>`,
+      )
+      .join("")}`;
+
+    const aheadHours = Math.round(ahead / HOUR);
+    if (aheadInput.value !== String(aheadHours)) {
+      aheadInput.value = String(aheadHours);
+    }
+    aheadValEl.textContent = ahead ? `+${dur(ahead)}` : "now";
+    aheadNoteEl.hidden = !ahead;
+    aheadNoteEl.innerHTML = ahead
+      ? `In ${esc(dur(ahead))}, at ${esc(quotaTime(now + ahead, now))}, if no account were used from now on. <button type="button" data-ahead="0" data-focus="back">Back to now</button>`
+      : "";
+    planeEl.innerHTML = plane(decisions, nowView, byId, now);
+    hintEl.hidden = Boolean(selectedId);
+    consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
+
     measure();
     if (activeFocus) {
       container
@@ -1019,6 +1042,26 @@ export function mountRoutingSection(
       split.addEventListener("pointermove", move, { signal });
       split.addEventListener("pointerup", end, { signal });
       split.addEventListener("pointercancel", end, { signal });
+    },
+    { signal },
+  );
+
+  aheadInput.addEventListener(
+    "input",
+    () => {
+      ahead =
+        Math.max(0, Math.min(MAX_AHEAD_HOURS, Number(aheadInput.value) || 0)) *
+        HOUR;
+      if (latest) render(latest, Date.now());
+    },
+    { signal },
+  );
+
+  aheadInput.addEventListener(
+    "dblclick",
+    () => {
+      ahead = 0;
+      if (latest) render(latest, Date.now());
     },
     { signal },
   );

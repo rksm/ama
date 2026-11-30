@@ -338,12 +338,16 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   // Picking an account row opens its trace readout.
   await js(`document.querySelector('#routing .crow[data-id]').click()`);
   await until(`document.querySelector("#routing .readout .trace li")`);
-  // Look-ahead control switches cleanly without errors and returns to now.
-  await js(
-    `document.querySelector('#routing [data-ahead="86400000"]').click()`,
-  );
-  await until(`document.querySelector("#routing .ahead-note")`);
+  // Look-ahead slider scrubs forward without losing focus and resets via Back to now.
+  await js(`(() => {
+    const r = document.querySelector("#routing .ahead-range");
+    r.value = "24";
+    r.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await until(`!document.querySelector("#routing .ahead-note").hidden`);
+  expect(await text("#routing .ahead-val")).toBe("+1 d");
   await js(`document.querySelector('#routing [data-ahead="0"]').click()`);
+  await until(`document.querySelector("#routing .ahead-note").hidden`);
   // Splitter resizes the pace plane via keyboard and resets on double-click.
   await js(`(() => {
     const s = document.querySelector("#routing .deck-split");

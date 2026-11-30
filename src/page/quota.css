@@ -860,6 +860,30 @@
     position: relative;
     z-index: 1;
   }
+  .routing .ahead-ctl {
+    gap: 0.7ch;
+    flex: 1 1 22ch;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .routing .ahead-ctl .lab {
+    margin-right: 0;
+  }
+  .routing .ahead-range {
+    flex: 1 1 0;
+    width: 100%;
+    min-width: 0;
+    max-width: 170px;
+    height: 24px;
+    margin: 0;
+    accent-color: var(--working);
+    cursor: pointer;
+  }
+  .routing .ahead-val {
+    min-width: 6.5ch;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
   .routing .ahead-note {
     margin: 8px 0 0;
     padding: 4px 1ch;
