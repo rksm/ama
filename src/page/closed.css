@@ -43,6 +43,46 @@
     background: var(--hdr);
     font-weight: 600;
   }
+  /* A workspace group's heading, matching the overview's group headers. */
+  tr.group.selected td {
+    background-image: none;
+    box-shadow: none;
+  }
+  tr.group.selected .heading {
+    outline: 2px solid var(--selected-bar);
+    outline-offset: -2px;
+  }
+  #closed tr.group td {
+    padding: 16px 0 0;
+    border-bottom: 1px solid var(--rule);
+    cursor: pointer;
+  }
+  #closed tr.group:first-child td {
+    padding-top: 8px;
+  }
+  #closed tr.group.folded + tr.group.folded td {
+    padding-top: 0;
+  }
+  .heading .group-toggle {
+    gap: 1ch;
+    padding-left: 2ch;
+  }
+  .heading .fold-mark {
+    width: 14px;
+    font-size: 9px;
+    color: var(--dim);
+  }
+  .heading .machine,
+  .heading .counts,
+  .heading .when {
+    color: var(--dim);
+  }
+  @container (max-width: 1050px) {
+    .heading .counts,
+    .heading .when {
+      display: none;
+    }
+  }
   /* The smaller lines under a cell's first line, such as the tab, the session, and the cwd. */
   .detail {
     display: block;
@@ -55,12 +95,13 @@
     align-items: center;
     gap: 12px;
   }
-  /* On a phone, the search takes the chip line, and the commands go under it. */
+  /* On a phone, the search takes the first line, and the group chip and commands go under it. */
   @container (max-width: 480px) {
     .chip-line {
       flex-wrap: wrap;
     }
     .chip-line .filter-text {
+      order: -1;
       flex: 1 1 100%;
     }
     .chip-line .tools {

@@ -1202,7 +1202,7 @@ export function openOverview(
       showOpenMenu();
       save(root);
       openStarted(table.rows, table.groups);
-      selectClosedIn(state, table.groups);
+      selectTargetWorkspace(state, table.rows, table.groups);
       selectCameFrom(table.rows, table.groups);
     }
 
@@ -2633,26 +2633,65 @@ export function openOverview(
       scheduleRender();
     }
 
+    const hashParams = new URLSearchParams(address.hash.slice(1));
+    const hashWorkspace = hashParams.get("workspace");
+    const openWorkspace = hashParams.get("open") === "1";
     /**
-     * The workspace of the agent that a conversation page closed, as
-     * "<machine>:<workspace ID>". That page returns to the overview with it in
-     * the URL's hash (leaveWhenClosed in conversation.ts).
+     * The workspace to select on the overview, as "<machine>:<workspace ID>",
+     * from the URL's hash: either from closing an agent on its conversation
+     * page (leaveClosed in conversation.ts), or with `open` from resurrecting
+     * a workspace on the Recently closed page (closed.ts).
      */
-    let closedIn = new URLSearchParams(address.hash.slice(1)).get("workspace");
+    let targetWorkspace: {
+      name: string;
+      open: boolean;
+      until: number;
+      relaxed: boolean;
+    } | null = hashWorkspace
+      ? {
+          name: hashWorkspace,
+          open: openWorkspace,
+          // Wait briefly if SSE has not delivered a resurrected workspace yet.
+          until: openWorkspace ? Date.now() + 10_000 : 0,
+          relaxed: false,
+        }
+      : null;
     // A reload or a copied link would select the workspace again.
     if (address.hash) setAddress(root, address.pathname + address.search);
 
     /**
-     * After the first render with the state: selects the header of the
-     * workspace in closedIn, and scrolls to it. When the workspace closed with
-     * its last agent, the filters hide it, or the view does not group by
-     * workspace, the selection stays as the page keeps it.
+     * Selects the header of `targetWorkspace` and scrolls to it. With `open`
+     * (after resurrecting a workspace), waits briefly for the resurrected
+     * agents to arrive over SSE, switches to grouping by workspace, relaxes
+     * filters that hide the workspace, and unfolds it if collapsed.
      */
-    function selectClosedIn(state: State, groups: RowGroup[]): void {
-      if (closedIn === null || !state.targets.length) return;
-      const found = findWorkspace(state.targets, closedIn);
-      closedIn = null;
-      if (!found || view.group !== "workspace") return;
+    function selectTargetWorkspace(
+      state: State,
+      rows: Row[],
+      groups: RowGroup[],
+    ): void {
+      if (!targetWorkspace || !state.targets.length) return;
+      const found = findWorkspace(state.targets, targetWorkspace.name);
+      const workspaceRows = found
+        ? rows.filter(
+            (r) =>
+              r.target.id === found.target.id &&
+              r.agent.record.workspaceId === found.workspace.id,
+          )
+        : [];
+      if (!found || (targetWorkspace.open && !workspaceRows.length)) {
+        if (Date.now() < targetWorkspace.until) return;
+        targetWorkspace = null;
+        return;
+      }
+      if (view.group !== "workspace") {
+        if (!targetWorkspace.open) {
+          targetWorkspace = null;
+          return;
+        }
+        setView({ group: "workspace" });
+        return;
+      }
       const group = groups.find((g) =>
         g.rows.some(
           (r) =>
@@ -2660,7 +2699,55 @@ export function openOverview(
             r.agent.record.workspaceId === found.workspace.id,
         ),
       );
-      if (group) select(`group ${group.key}`, true);
+      if (!group) {
+        if (targetWorkspace.open && !targetWorkspace.relaxed) {
+          targetWorkspace.relaxed = true;
+          const patch: Partial<View> = {};
+          if (
+            view.machine !== "all" &&
+            findMachine(state.targets, view.machine)?.id !== found.target.id
+          )
+            patch.machine = "all";
+          const filteredWs =
+            view.workspace === "all"
+              ? undefined
+              : findWorkspace(state.targets, view.workspace);
+          if (
+            view.workspace !== "all" &&
+            (filteredWs?.target.id !== found.target.id ||
+              filteredWs?.workspace.id !== found.workspace.id)
+          )
+            patch.workspace = "all";
+          if (view.search) patch.search = "";
+          if (view.unreadOnly && !workspaceRows.some((r) => isUnread(r.agent)))
+            patch.unreadOnly = false;
+          if (view.hideStale && workspaceRows.every((r) => r.stale))
+            patch.hideStale = false;
+          if (view.labels.length) patch.labels = [];
+          if (!workspaceRows.some((r) => view.statuses.includes(r.status))) {
+            const needed = new Set([
+              ...view.statuses,
+              ...workspaceRows.map((r) => r.status),
+            ]);
+            patch.statuses = ALL_STATUSES.filter((s) => needed.has(s));
+          }
+          if (Object.keys(patch).length) {
+            setView(patch);
+            return;
+          }
+        }
+        targetWorkspace = null;
+        return;
+      }
+      const needsUnfold =
+        targetWorkspace.open && view.collapsed.includes(group.key);
+      targetWorkspace = null;
+      if (needsUnfold) {
+        setView({
+          collapsed: view.collapsed.filter((g) => g !== group.key),
+        });
+      }
+      select(`group ${group.key}`, true);
     }
 
     /** Asks the server for summaries of the agents that the filters show. */

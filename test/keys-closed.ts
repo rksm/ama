@@ -84,12 +84,17 @@ function entry(
   summary: StoredSummary | null = null,
 ): ClosedEntry {
   const closedAt = NOW - minutes * 60_000;
+  const workspace = fields.workspace ?? {
+    id: "keys",
+    name: "keys",
+    folder: "/tmp",
+  };
   const closed = record({
     id,
     session: session.name,
     name: id,
     cwd: "/tmp",
-    workspace: { id: "keys", name: "keys", folder: "/tmp" },
+    workspace,
     activity: "closed",
     closed: {
       at: closedAt,
@@ -107,7 +112,7 @@ function entry(
     target: "local",
     machine: "local",
     record: agentOf(closed),
-    workspaceLabel: "keys",
+    workspaceLabel: workspace.name,
     labels: [],
     summary,
     manualStatus: null,
@@ -115,6 +120,8 @@ function entry(
     outdated: false,
   };
 }
+
+const TEAM_WORKSPACE = { id: "team", name: "team", folder: "/tmp" };
 
 const LINKS = [
   { label: "First", url: "https://example.com/1" },
@@ -163,7 +170,31 @@ const ENTRIES = [
       configDir: "",
     },
   }),
-  ...Array.from({ length: 98 }, (_, i) => entry(`older-${i}`, 10 + i)),
+  ...Array.from({ length: 98 }, (_, i) => {
+    if (i === 1)
+      return entry("ws-one", 10 + i, {
+        workspace: TEAM_WORKSPACE,
+        conversation: {
+          source: "ama:fake",
+          agent: "fake",
+          kind: "id",
+          value: "11111111-1111-4111-8111-111111111111",
+          configDir: "",
+        },
+      });
+    if (i === 2)
+      return entry("ws-two", 10 + i, {
+        workspace: TEAM_WORKSPACE,
+        conversation: {
+          source: "ama:fake",
+          agent: "fake",
+          kind: "id",
+          value: "22222222-2222-4222-8222-222222222222",
+          configDir: "",
+        },
+      });
+    return entry(`older-${i}`, 10 + i);
+  }),
 ];
 
 const rows = () => keysOf("#rows tr[data-key]");
@@ -809,4 +840,113 @@ test("R on a closed agent's conversation resumes the agent and opens its live co
     30_000,
   );
   expect((await closedJson()).entries.map((e) => e.id)).not.toContain(id);
+}, 45_000);
+
+test("group by workspace switches via chip menu and t g, hides the Workspace column, and folds and navigates headers", async () => {
+  expect(await text("#group")).toBe("group:day ▾");
+  expect(
+    await js<boolean>(
+      `document.querySelector('th[data-col="workspace"]').hidden`,
+    ),
+  ).toBe(false);
+  // Switch to workspace grouping via the group chip menu.
+  await js(`document.getElementById("group").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await press("C-n");
+  await press("RET");
+  await until(`location.search.includes("group=workspace")`);
+  expect(await text("#group")).toBe("group:workspace ▾");
+  expect(
+    await js<boolean>(
+      `document.querySelector('th[data-col="workspace"]').hidden`,
+    ),
+  ).toBe(true);
+  expect(await keysOf("#rows tr.group[data-header]")).toEqual([
+    "group local/keys",
+    "group local/team",
+  ]);
+  // M-n and M-p move between workspace headers; TAB folds and unfolds.
+  await press("n");
+  expect(await selected()).toEqual(["group local/keys"]);
+  await press("M-n");
+  expect(await selected()).toEqual(["group local/team"]);
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('#rows tr[data-key="ws-one"]')`,
+    ),
+  ).toBe(true);
+  await press("TAB");
+  expect(
+    await js<boolean>(`!document.querySelector('#rows tr[data-key="ws-one"]')`),
+  ).toBe(true);
+  await press("→");
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('#rows tr[data-key="ws-one"]')`,
+    ),
+  ).toBe(true);
+  await press("n");
+  expect(await selected()).toEqual(["ws-one"]);
+  await press("u");
+  expect(await selected()).toEqual(["group local/team"]);
+  // t g switches back to day grouping.
+  await press("t g");
+  await until(`document.getElementById("palette").open`);
+  await press("p");
+  await press("RET");
+  await until(`!location.search.includes("group=")`);
+  expect(await text("#group")).toBe("group:day ▾");
+  expect(
+    await js<boolean>(
+      `document.querySelector('th[data-col="workspace"]').hidden`,
+    ),
+  ).toBe(false);
+});
+
+test("R on a workspace header resurrects all of its agents and opens the overview with that workspace selected and open", async () => {
+  // Pre-seed the overview with local team collapsed so we verify resurrection unfolds it.
+  await js(`(() => {
+    const collapsed = JSON.stringify(["workspace local team"]);
+    sessionStorage.setItem("herdr-dashboard-tab-collapsed", collapsed);
+    const saved = JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}");
+    saved.collapsed = ["workspace local team"];
+    localStorage.setItem("herdr-dashboard-view", JSON.stringify(saved));
+  })()`);
+  await load(new URL("closed?group=workspace", base).href);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  await press("n");
+  await press("M-n");
+  expect(await selected()).toEqual(["group local/team"]);
+  await press("R");
+  await waitFor(
+    () =>
+      js<boolean>(
+        `location.pathname === "/" && document.querySelector('#rows tr.group.selected')?.dataset.key === "group workspace local team"`,
+      ),
+    "overview with team workspace selected",
+    30_000,
+  );
+  // The workspace is open (not folded) and both resurrected agents are visible under it.
+  expect(
+    await js<boolean>(
+      `!document.querySelector('#rows tr.group[data-key="group workspace local team"]').classList.contains("folded")`,
+    ),
+  ).toBe(true);
+  await waitFor(
+    () =>
+      js<boolean>(
+        `!!document.querySelector('#rows tr[data-key="agent local/ws-one"]') && !!document.querySelector('#rows tr[data-key="agent local/ws-two"]')`,
+      ),
+    "both resurrected agents shown under the open workspace",
+    10_000,
+  );
+  const res = await fetch(new URL("api/agents", base));
+  const agents = ((await res.json()) as AgentsJson).groups.flatMap(
+    (g) => g.agents,
+  );
+  const team = agents
+    .filter((a) => a.workspaceLabel === "team")
+    .map((a) => a.agentId)
+    .sort();
+  expect(team).toEqual(["ws-one", "ws-two"]);
 }, 45_000);

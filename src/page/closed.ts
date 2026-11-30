@@ -1,9 +1,9 @@
 // The Recently closed page, the frame's buffer at /closed (frame.ts). It
-// shows the answers of GET /api/closed (src/view/closed.ts), grouped by day,
-// and does not update live. The search box and the machine select live in
-// the address's query, as on the overview, and each change fetches the
-// first page again. Keys drive it as BRIEF.org's "Keyboard" says; the
-// selected item is an entry.
+// shows the answers of GET /api/closed (src/view/closed.ts), grouped by day
+// or by workspace, and does not update live. The search box, machine select,
+// and grouping live in the address's query, as on the overview; filter
+// changes fetch the first page again. Keys drive it as BRIEF.org's "Keyboard"
+// says; the selected item is an entry or a workspace group header.
 //
 // It is a page module as frame.ts says. openClosed opens the tab's one
 // buffer of the page, which holds what every window on it shares: the
@@ -16,12 +16,17 @@
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  CLOSED_GROUPS,
   type ClosedAgentJson,
   type ClosedAgentsJson,
+  type ClosedGroup,
   dayGroups,
+  type WorkspaceClosedGroup,
+  workspaceGroups,
 } from "../view/closed.ts";
 import { age, shortSession, when } from "../view/view.ts";
 import { agentStartEntries } from "./agent-starts.ts";
+import { toggleGroup } from "./clicks.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
 import {
   type BufferHandle,
@@ -51,9 +56,9 @@ import {
 } from "./keyboard.ts";
 import { CLOSED } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
-import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
-import type { PaletteEntry } from "./palette.ts";
-import { askResumeFolder, resumeClosed } from "./resume.ts";
+import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { openPalette, type PaletteEntry } from "./palette.ts";
+import { askFolder, askResumeFolder, resumeClosed } from "./resume.ts";
 import { savedKeys, savedOpenFiles, showSavedMaxWidth } from "./start.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
@@ -74,6 +79,9 @@ const MARKUP = `
     </span>
   </nav>
   <search class="chip-line">
+    <span class="filter-chip">
+      <button type="button" id="group" aria-haspopup="menu" aria-expanded="false" title="Group by (t g)"></button>
+    </span>
     <input type="search" id="q" class="filter-text" aria-label="Search"
       placeholder="search work, next step, title, name, workspace, tab, folder"
       spellcheck="false" autocomplete="off" />
@@ -94,7 +102,7 @@ const MARKUP = `
     <thead>
       <tr>
         <th>Closed</th>
-        <th>Workspace</th>
+        <th data-col="workspace">Workspace</th>
         <th>Agent</th>
         <th>What it worked on</th>
         <th>State and next step</th>
@@ -110,9 +118,15 @@ const MARKUP = `
   </footer>
 </main>`;
 
-/** What a reload keeps of the buffer: how many entries it loaded. */
+const GROUP_NAMES: Record<ClosedGroup, string> = {
+  day: "Day",
+  workspace: "Workspace",
+};
+
+/** What a reload keeps of the buffer: how many entries it loaded, and its folded workspace groups. */
 interface SavedBuffer {
   count: number;
+  collapsed?: string[];
 }
 
 /** What a reload keeps of a view: its scroll position. */
@@ -131,6 +145,7 @@ function rowHtml(
   now: number,
   resuming: boolean,
   forgetting: boolean,
+  groupKey?: string,
 ): string {
   const closedAt = Date.parse(e.closedAt);
   const time = new Date(closedAt).toLocaleTimeString("en-GB", {
@@ -191,15 +206,36 @@ function rowHtml(
     e.agent === "antigravity" && e.session && !e.resume
       ? "Forget this agent and delete its conversation"
       : "Forget this agent";
-  return `<tr class="agent" data-key="${esc(e.id)}">
-    <td data-label="Closed" class="closed">${time}<br><span class="age">${age(closedAt, now)}</span>${how}</td>
-    <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span></td>
+  const groupAttr = groupKey ? ` data-group="${esc(groupKey)}"` : "";
+  const workspaceCell = groupKey
+    ? ""
+    : `\n    <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span></td>`;
+  return `<tr class="agent" data-key="${esc(e.id)}"${groupAttr}>
+    <td data-label="Closed" class="closed">${time}<br><span class="age">${age(closedAt, now)}</span>${how}</td>${workspaceCell}
     <td data-label="Agent" class="pane">${agent}</td>
     <td data-label="What it worked on" class="work">${work}</td>
     <td data-label="State and next step" class="note">${note}</td>
     <td data-label="Last activity" class="when">${last}</td>
     <td data-label="Actions" class="actions">${reopen} ${iconButton("close", forgetTitle, `data-act="forget" ${id}${forgetting ? " disabled" : ""}`)}</td>
   </tr>`;
+}
+
+/** A workspace group's heading, matching the overview's workspace headers. */
+function workspaceHeaderHtml(
+  group: WorkspaceClosedGroup<ClosedAgentJson>,
+  open: boolean,
+  now: number,
+  resumingAny: boolean,
+): string {
+  const closedAt = Date.parse(group.closedAt);
+  const count = `${group.entries.length} ${group.entries.length === 1 ? "agent" : "agents"}`;
+  const hasResumable = group.entries.some((e) => e.resumable);
+  const toggle = `<button type="button" class="segment group-toggle" data-act="toggle" data-group="${esc(group.key)}" aria-expanded="${open}" title="Fold or unfold. Alt-click: all groups."><span class="fold-mark" aria-hidden="true">${open ? "▼" : "▶"}</span><span class="title clip" title="${esc(group.label)}">${esc(group.label)}</span> <span class="machine">${esc(group.machine)}</span></button>`;
+  const last = `<span class="segment when" title="last closed ${esc(age(closedAt, now))}">${when(closedAt)}</span>`;
+  const resume = hasResumable
+    ? `<button type="button" class="segment" data-act="resume-workspace" data-group="${esc(group.key)}" title="Resume all resumable agents in this workspace (R)"${resumingAny ? " disabled" : ""}>resume</button>`
+    : "";
+  return `<tr class="group${open ? "" : " folded"}" data-group="${esc(group.key)}" data-key="${esc(`group ${group.key}`)}" data-header><td colspan="6"><div class="mode-line heading head">${toggle}<span class="segment counts">${count}</span><span class="spacer"></span>${last}${resume}</div></td></tr>`;
 }
 
 /** Opens the Recently closed buffer, with the filters of the address's query (frame.ts, Open). */
@@ -213,10 +249,17 @@ export function openClosed(
   // update(), which renders every view.
 
   /** The filters, under the names that the address and GET /api/closed use. */
-  const filters = {
+  const filters: { machine: string; search: string; group: ClosedGroup } = {
     machine: address.searchParams.get("machine") ?? "all",
     search: address.searchParams.get("search") ?? "",
+    group:
+      address.searchParams.get("group") === "workspace" ? "workspace" : "day",
   };
+  /** Folded workspace group keys (used when grouped by workspace). */
+  const savedCollapsed = (saved as SavedBuffer | undefined)?.collapsed;
+  let collapsed: string[] = Array.isArray(savedCollapsed)
+    ? savedCollapsed.filter((g): g is string => typeof g === "string")
+    : [];
   /** The entries the buffer loaded, newest first. */
   let entries: ClosedAgentJson[] = [];
   /** The labels of the machines that the server lists. */
@@ -252,24 +295,38 @@ export function openClosed(
     update();
   };
 
-  /** The filters as a query, without the defaults. */
-  function filtersQuery(): URLSearchParams {
+  /** The filters sent to GET /api/closed, without defaults. */
+  function apiQuery(): URLSearchParams {
     const query = new URLSearchParams();
     if (filters.machine !== "all") query.set("machine", filters.machine);
     if (filters.search) query.set("search", filters.search);
     return query;
   }
 
+  /** The page's URL query, including grouping when not the default. */
+  function pageQuery(): URLSearchParams {
+    const query = apiQuery();
+    if (filters.group !== "day") query.set("group", filters.group);
+    return query;
+  }
+
   /** Sets a filter and fetches the first page again. Each view puts the filters into its window's address. */
-  function setFilter(name: keyof typeof filters, value: string): void {
+  function setFilter(name: "machine" | "search", value: string): void {
     filters[name] = value;
     void load(false);
+  }
+
+  /** Sets the grouping and re-renders without fetching again. */
+  function setGroup(group: ClosedGroup): void {
+    if (filters.group === group) return;
+    filters.group = group;
+    update();
   }
 
   /** Fetches the first page, or with `older`, the page after the loaded entries. */
   async function load(older: boolean): Promise<void> {
     const request = ++requests;
-    const query = filtersQuery();
+    const query = apiQuery();
     if (older && before) query.set("before", before);
     loading = true;
     update();
@@ -446,11 +503,20 @@ export function openClosed(
       root.querySelector(`#${id}`) as T;
     const searchBox = find<HTMLInputElement>("q");
     const machineButton = find<HTMLButtonElement>("machine");
+    const groupButton = find<HTMLButtonElement>("group");
     const olderButton = find<HTMLButtonElement>("older");
     const rowsBody = find("rows");
+    const workspaceCol = root.querySelector<HTMLElement>(
+      'th[data-col="workspace"]',
+    );
+    /** The workspace groups shown in the last render (empty when grouped by day). */
+    let shownGroups: WorkspaceClosedGroup<ClosedAgentJson>[] = [];
 
     function render(): void {
       const now = Date.now();
+      const byWorkspace = filters.group === "workspace";
+      const cols = byWorkspace ? 6 : 7;
+      if (workspaceCol) workspaceCol.hidden = byWorkspace;
       // Forget can empty the loaded entries while older ones remain.
       const empty = loading
         ? "Loading…"
@@ -461,21 +527,54 @@ export function openClosed(
       const focused = rowsBody.contains(document.activeElement)
         ? (document.activeElement as HTMLElement).dataset
         : undefined;
+      shownGroups = byWorkspace ? workspaceGroups(entries) : [];
       rowsBody.innerHTML = entries.length
-        ? dayGroups(entries, now)
-            .map(
-              (day) =>
-                `<tr class="day"><td colspan="7">${esc(day.label)}</td></tr>${day.entries
-                  .map((e) =>
-                    rowHtml(e, now, resuming.has(e.id), forgetting.has(e.id)),
-                  )
-                  .join("")}`,
-            )
-            .join("")
-        : `<tr><td colspan="7" class="empty">${empty}</td></tr>`;
+        ? byWorkspace
+          ? shownGroups
+              .map((group) => {
+                const open = !collapsed.includes(group.key);
+                const resumingAny = group.entries.some((e) =>
+                  resuming.has(e.id),
+                );
+                return (
+                  workspaceHeaderHtml(group, open, now, resumingAny) +
+                  (open
+                    ? group.entries
+                        .map((e) =>
+                          rowHtml(
+                            e,
+                            now,
+                            resuming.has(e.id),
+                            forgetting.has(e.id),
+                            group.key,
+                          ),
+                        )
+                        .join("")
+                    : "")
+                );
+              })
+              .join("")
+          : dayGroups(entries, now)
+              .map(
+                (day) =>
+                  `<tr class="day"><td colspan="${cols}">${esc(day.label)}</td></tr>${day.entries
+                    .map((e) =>
+                      rowHtml(e, now, resuming.has(e.id), forgetting.has(e.id)),
+                    )
+                    .join("")}`,
+              )
+              .join("")
+        : `<tr><td colspan="${cols}" class="empty">${empty}</td></tr>`;
       if (focused?.act && focused.id)
         buttonOf(focused.id, focused.act)?.focus();
+      else if (focused?.act && focused.group)
+        rowsBody
+          .querySelector<HTMLButtonElement>(
+            `button[data-act="${CSS.escape(focused.act)}"][data-group="${CSS.escape(focused.group)}"]`,
+          )
+          ?.focus();
       machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
+      groupButton.innerHTML = `<span class="word">group:</span>${esc(filters.group)} <span class="drop">▾</span>`;
       find("count").textContent =
         `Showing ${entries.length} closed ${entries.length === 1 ? "agent" : "agents"}.`;
       olderButton.hidden = before === null;
@@ -484,13 +583,62 @@ export function openClosed(
       // The box shows what Robert types into it, and else the buffer's search.
       if (document.activeElement !== searchBox)
         searchBox.value = filters.search;
-      const query = filtersQuery();
+      const query = pageQuery();
       setAddress(root, `${address.pathname}${query.size ? `?${query}` : ""}`);
       updateSelection();
     }
 
     // -----------------------------------------------------------------------
     // Controls and actions
+
+    /** The keys of the shown workspace groups, and whether all of them are folded. */
+    function foldState(): { groups: string[]; allFolded: boolean } {
+      const groups = shownGroups.map((g) => g.key);
+      return {
+        groups,
+        allFolded: groups.every((g) => collapsed.includes(g)),
+      };
+    }
+
+    /** Folds (true), unfolds (false), or toggles (undefined) the selected item's workspace group. */
+    function foldGroup(fold?: boolean): void {
+      if (filters.group !== "workspace") return;
+      const group = selectedItem()?.group;
+      if (!group) return;
+      if (fold === collapsed.includes(group)) return;
+      collapsed = toggleGroup(collapsed, group, [], false);
+      update();
+    }
+
+    /** Folds every shown workspace group, or unfolds them all when all are folded. */
+    function foldAll(): void {
+      const { groups, allFolded } = foldState();
+      if (!groups.length) return;
+      const others = collapsed.filter((g) => !groups.includes(g));
+      collapsed = allFolded ? others : [...others, ...groups];
+      update();
+    }
+
+    /** The group chip's menu: Day, Workspace, and Collapse all or Expand all. */
+    function groupItems(): MenuItem[] {
+      const fold = foldState();
+      return [
+        ...CLOSED_GROUPS.map((group) => ({
+          label: GROUP_NAMES[group],
+          checked: filters.group === group,
+          run: () => setGroup(group),
+        })),
+        {
+          label:
+            fold.groups.length && fold.allFolded
+              ? "Expand all"
+              : "Collapse all",
+          key: keyOf("toggle-fold-all"),
+          disabled: !fold.groups.length,
+          run: foldAll,
+        },
+      ];
+    }
 
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     signal.addEventListener("abort", () => clearTimeout(searchTimer));
@@ -519,24 +667,53 @@ export function openClosed(
       },
       { signal },
     );
+    groupButton.addEventListener(
+      "click",
+      () => {
+        if (menuAnchor() === groupButton) return closeMenu();
+        showMenu(groupButton, groupItems());
+      },
+      { signal },
+    );
     // The menu hangs from the document, so it goes with the view.
     signal.addEventListener("abort", () => {
-      if (menuAnchor() === machineButton) closeMenu(false);
+      if (menuAnchor() === machineButton || menuAnchor() === groupButton)
+        closeMenu(false);
     });
     olderButton.addEventListener("click", loadOlder, { signal });
 
     rowsBody.addEventListener(
       "click",
       (event) => {
-        const button = (event.target as Element).closest<HTMLButtonElement>(
-          "button[data-act]",
-        );
-        const entry = entries.find((e) => e.id === button?.dataset.id);
-        if (!button || !entry) return;
-        if (button.dataset.act === "copy")
-          copy(entry.resume ?? "", "resume command", button);
-        else if (button.dataset.act === "resume") resume(entry);
-        else forget(entry.id);
+        const target = event.target as Element;
+        const button = target.closest<HTMLButtonElement>("button[data-act]");
+        if (
+          button?.dataset.act === "resume-workspace" &&
+          button.dataset.group
+        ) {
+          const group = shownGroups.find((g) => g.key === button.dataset.group);
+          if (group) void resumeWorkspace(group);
+          return;
+        }
+        if (button?.dataset.act && button.dataset.id) {
+          const entry = entries.find((e) => e.id === button.dataset.id);
+          if (!entry) return;
+          if (button.dataset.act === "copy")
+            copy(entry.resume ?? "", "resume command", button);
+          else if (button.dataset.act === "resume") resume(entry);
+          else forget(entry.id);
+          return;
+        }
+        const header = target.closest<HTMLElement>("tr.group");
+        if (header?.dataset.group) {
+          collapsed = toggleGroup(
+            collapsed,
+            header.dataset.group,
+            shownGroups.map((g) => g.key),
+            event.altKey,
+          );
+          update();
+        }
       },
       { signal },
     );
@@ -553,6 +730,144 @@ export function openClosed(
       if (answer?.folderGone)
         void askResumeFolder(entry, signal, (f) => void resume(entry, f));
       else if (answer?.conversation) go(root, answer.conversation);
+    }
+
+    /** Navigates to the overview with the resurrected workspace selected and open. */
+    function openResumedWorkspace(
+      group: WorkspaceClosedGroup<ClosedAgentJson>,
+    ): void {
+      const hash = new URLSearchParams({
+        workspace: `${group.machine}:${group.workspaceId}`,
+        open: "1",
+      });
+      go(root, `/#${hash}`);
+    }
+
+    /**
+     * Resumes all resumable agents of a workspace group, then opens the
+     * overview with that workspace selected and open instead of focusing one
+     * agent. When a folder is gone, asks once for a replacement folder and
+     * applies it to every agent in the workspace that shared that folder.
+     */
+    async function resumeWorkspace(
+      group: WorkspaceClosedGroup<ClosedAgentJson>,
+      folders: ReadonlyMap<string, string> = new Map(),
+      remaining?: ClosedAgentJson[],
+      priorResumed = 0,
+    ): Promise<void> {
+      const candidates = remaining ?? group.entries;
+      const resumable = candidates.filter((e) => e.resumable);
+      if (!resumable.length) {
+        if (priorResumed > 0) {
+          openResumedWorkspace(group);
+          return;
+        }
+        echo(
+          candidates.length && candidates.every((e) => e.transcriptDeleted)
+            ? "The transcripts were deleted"
+            : "No resumable agents in this workspace",
+        );
+        return;
+      }
+      if (resumable.some((e) => resuming.has(e.id))) return;
+      for (const e of resumable) resuming.add(e.id);
+      update();
+      const total = resumable.length + priorResumed;
+      echo(
+        `Resuming ${group.label} (${resumable.length} ${resumable.length === 1 ? "agent" : "agents"})…`,
+      );
+      let resumed = priorResumed;
+      let closedAtOnce = 0;
+      let canceled = false;
+      const errors: string[] = [];
+      const missing: ClosedAgentJson[] = [];
+
+      const runOne = async (
+        entry: ClosedAgentJson,
+      ): Promise<"ok" | "gone" | "canceled" | "failed"> => {
+        const folder = entry.cwd ? folders.get(entry.cwd) : undefined;
+        try {
+          const answer = await resumeClosed(entry, folder, signal);
+          if (answer.folderGone) {
+            missing.push(entry);
+            return "gone";
+          }
+          if (answer.canceled) {
+            canceled = true;
+            return "canceled";
+          }
+          if (answer.conversation) {
+            resumed++;
+            return "ok";
+          }
+          closedAtOnce++;
+          return "failed";
+        } catch (err) {
+          if (!signal.aborted) errors.push(errorMessage(err));
+          return "failed";
+        }
+      };
+
+      try {
+        // Group by original folder so workspace creation, folder checks, and
+        // .envrc prompts run once per folder before the rest resume in parallel.
+        const byFolder = new Map<string, ClosedAgentJson[]>();
+        for (const entry of resumable) {
+          const key = entry.cwd ?? "";
+          const list = byFolder.get(key) ?? [];
+          list.push(entry);
+          byFolder.set(key, list);
+        }
+        for (const [, batch] of byFolder) {
+          if (signal.aborted) return;
+          const [first, ...rest] = batch;
+          if (!first) continue;
+          const outcome = await runOne(first);
+          if (signal.aborted) return;
+          if (outcome === "gone") {
+            missing.push(...rest);
+            continue;
+          }
+          if (outcome === "canceled") continue;
+          if (rest.length) await Promise.all(rest.map(runOne));
+        }
+      } finally {
+        for (const e of resumable) resuming.delete(e.id);
+        update();
+      }
+
+      if (signal.aborted) return;
+      if (missing.length) {
+        echo("");
+        const missingCwd = missing[0]?.cwd ?? "";
+        const title = `${missingCwd || "The folder"} is gone. Resume ${group.label} in`;
+        void askFolder(group.machine, title, "Resume in", signal, (picked) => {
+          const next = new Map(folders);
+          if (missingCwd) next.set(missingCwd, picked);
+          void resumeWorkspace(group, next, missing, resumed);
+        });
+        return;
+      }
+      if (resumed > 0) {
+        echo(
+          errors.length || closedAtOnce > 0 || canceled
+            ? `Resumed ${resumed} of ${total} agents in ${group.label}`
+            : "",
+        );
+        openResumedWorkspace(group);
+        return;
+      }
+      echo("");
+      if (closedAtOnce > 0) {
+        say(
+          closedAtOnce === 1
+            ? "The agent closed again at once. Its runner's log says why."
+            : "The agents closed again at once. Their runners' logs say why.",
+        );
+        void load(false);
+      } else if (errors.length) {
+        say(`Could not resume ${group.label}: ${errors[0]}`);
+      }
     }
 
     /** Shows the end of the log of the entry's runner above the list. */
@@ -635,6 +950,32 @@ export function openClosed(
       else echo("No entry selected");
     }
 
+    /** For a selected workspace header, its group. */
+    function selectedWorkspaceHeader():
+      | WorkspaceClosedGroup<ClosedAgentJson>
+      | undefined {
+      const item = selectedItem();
+      if (!item?.header || filters.group !== "workspace") return undefined;
+      return shownGroups.find((g) => g.key === item.group);
+    }
+
+    /** Lists the grouping options in the palette, with the current one checked. */
+    function pickGroup(): void {
+      const choices = CLOSED_GROUPS.map((group) => ({
+        label: GROUP_NAMES[group],
+        checked: filters.group === group,
+        run: () => setGroup(group),
+      }));
+      openPalette(choices, "Group by", {
+        start: Math.max(
+          0,
+          choices.findIndex((c) => c.checked),
+        ),
+        resume: () => pickGroup(),
+        signal,
+      });
+    }
+
     /** Says why the entry has no resume command or conversation. */
     const sayMissing = (e: ClosedAgentJson, what: string) =>
       echo(
@@ -656,24 +997,44 @@ export function openClosed(
     const RUN: Run<typeof CLOSED> = {
       "next-row": () => moveDown("next-row"),
       "previous-row": () => moveSelection("previous-row"),
+      "next-group": () => moveSelection("next-group"),
+      "previous-group": () => moveSelection("previous-group"),
+      "group-header": () => moveSelection("group-header"),
       "first-row": () => moveSelection("first-row"),
       "last-row": () => moveDown("last-row"),
       "page-down": () => moveDown("page-down"),
       "page-up": () => moveSelection("page-up"),
       recenter: () => recenter(),
 
+      "toggle-fold": () => foldGroup(),
+      "toggle-fold-all": () => foldAll(),
+      fold: () => {
+        if (filters.group !== "workspace") return;
+        // On an entry row, ← goes to its workspace header, as on the overview.
+        if (selectedItem()?.header === false) moveSelection("group-header");
+        else foldGroup(true);
+      },
+      unfold: () => {
+        if (selectedItem()?.header !== false) foldGroup(false);
+      },
       refresh: () =>
         withEntry((e) => {
           if (e.conversation) refresh(e);
           else sayMissing(e, "transcript to summarize");
         }),
-      resume: () =>
+      resume: () => {
+        const workspace = selectedWorkspaceHeader();
+        if (workspace) {
+          void resumeWorkspace(workspace);
+          return;
+        }
         withEntry((e) => {
           if (buttonOf(e.id, "resume")) resume(e);
           else if (e.resume && !e.transcriptDeleted)
             echo("No runner continues this program's conversations");
           else sayMissing(e, "resume command");
-        }),
+        });
+      },
       "copy-resume": () =>
         withEntry((e) => {
           const button = buttonOf(e.id, "copy");
@@ -723,6 +1084,7 @@ export function openClosed(
         }),
 
       reload: () => load(false),
+      "group-by": () => pickGroup(),
       search: () => searchBox.select(),
       overview: () => go(root, "/"),
       stats: () => go(root, "/stats"),
@@ -732,12 +1094,16 @@ export function openClosed(
 
     /** The palette's entries after the commands. A choice works as if Robert made it on the page. */
     function paletteEntries(): PaletteEntry[] {
-      const choices: PaletteEntry[] = machineChoices().map(
-        ({ label, machine }) => ({
+      const choices: PaletteEntry[] = [
+        ...CLOSED_GROUPS.map((group) => ({
+          label: `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+          run: () => setGroup(group),
+        })),
+        ...machineChoices().map(({ label, machine }) => ({
           label: `Machine: ${label}`,
           run: () => setFilter("machine", machine),
-        }),
-      );
+        })),
+      ];
       if (before !== null)
         choices.push({ label: "Load older", run: loadOlder });
       return [...choices, ...agentStartEntries(root, say, signal)];
@@ -745,6 +1111,7 @@ export function openClosed(
 
     const {
       bindKeys,
+      keyOf,
       moveSelection,
       recenter,
       select,
@@ -808,7 +1175,7 @@ export function openClosed(
     title: () => "Recently closed agents",
     view,
     live: () => ({ entries, machines, filters }),
-    snapshot: (): SavedBuffer => ({ count: entries.length }),
+    snapshot: (): SavedBuffer => ({ count: entries.length, collapsed }),
     changed: (change) => {
       for (const view of views) view.changed(change);
     },

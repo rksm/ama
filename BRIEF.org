@@ -1914,31 +1914,37 @@ A trial since 2026-11-26, as the cursor in a block's text. Avy jumps to text on 
 
 *** The Recently closed page
 
-The selected item is an entry.
+The selected item is an entry, or a workspace header when grouped by workspace.
 
 | Keys | Command |
 |------+---------|
 | =n=, =C-n=, =↓= | next entry |
 | =p=, =C-p=, =↑= | previous entry |
+| =M-n=, =M-p=, =C-↓=, =C-↑= | next or previous group header |
+| =u= | the selected entry's group header |
 | =M-<=, =M->=, =Home=, =End= | first or last loaded entry |
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
 | =C-l= | scroll the selected entry to the center, then the top, then the bottom, as on the overview |
+| =TAB= | fold or unfold the selected workspace group |
+| =S-TAB= | fold all workspace groups, or unfold all when all are folded |
+| =←=, =→= | fold or unfold a workspace group. On an entry row, =←= selects its group header |
 | =/=, =C-s= | go to the search field and select its text |
 | =r= | summarize the agent again from its transcript |
-| =R= | resume the agent under its ID and open its conversation |
+| =R= | resume the agent under its ID and open its conversation, or on a workspace header resume all of its resumable agents and open the overview with the workspace selected and open |
 | =w= then =r=, =s=, or =d= | copy the resume command, the session ID, or the working directory |
 | =v=, =RET= | open the conversation, read-only |
 | =C-o= | show the conversation in the other window, and keep the entry selected |
 | =o= | open the summary's link or file, or the working directory. With several, pick one in the palette |
 | =k= then =y= | Forget the entry. =k= asks in the echo area, =y= forgets, other keys keep it |
 | =g= | load the list again |
+| =t= then =g= | group by: pick Day or Workspace in the palette, with the current one checked |
 | =q= | back to the overview |
 | =t= then =a= | Show sub-agents on or off, as on the overview |
 | =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
 
 ~show-log~, without a default key, shows the end of the entry's runner log.
 
-A move down that has no entry to go to, such as =n= on the last entry, loads the next 100 entries, as "Load older" does. The selection stays, and the next move goes on. An entry without a resume command or a conversation says so in the echo area. The palette lists the page's commands, one entry per machine for the Machine select, and Load older while there are older entries.
+A move down that has no entry to go to, such as =n= on the last entry, loads the next 100 entries, as "Load older" does. The selection stays, and the next move goes on. An entry without a resume command or a conversation says so in the echo area. The palette lists the page's commands, the grouping choices, one entry per machine for the Machine select, and Load older while there are older entries.
 
 ** Statuses
 
@@ -2437,15 +2443,15 @@ Storage:
 - Forget deletes the agent's folder on its machine with ~ama agent forget~, so no dashboard lists it again, and removes the entry, without a confirmation. For an Antigravity agent in its own data folder (=<Gemini folder>/ama/<agent ID>=), that folder — and with it the only copy of its conversation, edit copies, and rewinds — goes too; legacy records naming =~/.gemini= are left untouched. When the focus was on its button, the focus moves to the next entry's Forget button. Otherwise it stays where it was, so a key such as =RET= after =k y= cannot forget a second entry.
 
 The page:
-- Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct".
-- Each entry shows the close time and why the agent closed, such as "closed by the restart", the machine, the workspace, the agent program and name, the model and effort, the session reference, the cwd, and its labels. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
+- Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct", or by workspace (=group: workspace ▾= or =t g=, kept in the URL as ~group=workspace~). When grouped by workspace, workspaces appear in order of their newest closed entry, the Workspace column is omitted, and each workspace has a collapsible heading with its name, machine, count, newest close time, and a Resume button.
+- Each entry shows the close time and why the agent closed, such as "closed by the restart", the machine, the workspace (when grouped by day), the agent program and name, the model and effort, the session reference, the cwd, and its labels. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
 - The table has the overview's column widths and alignment: the agent's column as wide as the overview's, the work in 27% of the table and the next step in the rest, and the last activity right-aligned before the actions. A close reason wraps under the close time, and a path breaks only after a slash. Below 1050 px each entry is a card, and the page never scrolls sideways.
-- The chrome of the overview: a mode line with =◀ All agents=, the page's name, and the machine segment, such as "all machines" or "agent-1 only", whose menu lists All machines and each machine; then a chip line with the search field and =Commands M-x= and =Keys ?=. On a phone, the search takes the chip line and the commands go under it.
+- The chrome of the overview: a mode line with =◀ All agents=, the page's name, and the machine segment, such as "all machines" or "agent-1 only", whose menu lists All machines and each machine; then a chip line with =group: day ▾= (or =group: workspace ▾=), the search field, and =Commands M-x= and =Keys ?=. On a phone, the search takes the first line and the group chip and commands go under it.
 - The search field and the machine segment filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the name, the workspace, the cwd, and the labels.
 - The server sends the newest 100 matches. A "Load older" button fetches the next 100.
 - The page does not update live. New entries show after a reload.
 - Each entry has these actions:
-  - Resume :: starts the agent's runner again under its ID, with its conversation, model, effort, and permission mode, and with its profile as =config.yaml= has it now ([[*Agents][F17]]). The agent comes back into its workspace, or into a new workspace under the old ID and name when its own is gone. The page then opens its conversation page. A failed start answers with the end of the runner's log.
+  - Resume :: starts the agent's runner again under its ID, with its conversation, model, effort, and permission mode, and with its profile as =config.yaml= has it now ([[*Agents][F17]]). The agent comes back into its workspace, or into a new workspace under the old ID and name when its own is gone. The page then opens its conversation page. A failed start answers with the end of the runner's log. On a workspace header (when grouped by workspace), Resume (=R= or its heading button) resumes all resumable agents of that workspace and opens the overview with that workspace selected and open.
   - Copy resume command :: a shell command that changes to the cwd and resumes the conversation in a terminal: ~claude --resume <id>~, ~codex resume <id>~, ~pi --session <path>~, or ~grok --resume <id>~, with the profile's config folder in its variable when the record names one. It runs on the entry's machine. An agent without a conversation, or of another program, has no resume command. This is the hand-off to a terminal ([[*Agents][F19]]).
   - Conversation :: the work text under "What it worked on" links to =/closed/<id>=, as on the overview. It opens the page of [[*Agent conversation page]] read-only: the newest entries, older pages, and whole lines on request, but no live updates. Its header shows the entry and when the agent closed, and its mode line the model and effort, without the model switch. For an agent whose transcript the dashboard does not read, the work text is no link.
   - Log :: ~show-log~ shows the end of the runner's log, for an agent whose runner ran.
@@ -2454,7 +2460,7 @@ The page:
 - When the transcript is gone, the entry says "transcript deleted" in place of the Resume button and the resume command, and its work text is no link. Claude deletes transcripts after 30 days by default. For each answer, the server checks the entries' transcripts with one script per machine; the entries of a machine that does not answer keep their actions.
 - A turn that ran when the agent closed shows with the tool call that ran then, since a resume may run that call again.
 
-=src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
+=src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day and workspace groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
 
 ** Stats
 

@@ -1775,6 +1775,13 @@ export const CLOSED = [
         label: "Previous entry",
         keys: ["p", "C-p", "↑"],
       },
+      { name: "next-group", label: "Next group header", keys: ["M-n", "C-↓"] },
+      {
+        name: "previous-group",
+        label: "Previous group header",
+        keys: ["M-p", "C-↑"],
+      },
+      { name: "group-header", label: "This entry's group header", keys: ["u"] },
       { name: "first-row", label: "First loaded entry", keys: ["M-<", "Home"] },
       { name: "last-row", label: "Last loaded entry", keys: ["M->", "End"] },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
@@ -1790,8 +1797,28 @@ export const CLOSED = [
     title: "The selected entry",
     context: "list",
     commands: [
+      {
+        name: "toggle-fold",
+        label: "Fold or unfold the group",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Fold all groups, or unfold all when all are folded",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "fold",
+        label: "Fold the group, or go to its header",
+        keys: ["←"],
+      },
+      { name: "unfold", label: "Unfold the group", keys: ["→"] },
       { name: "refresh", label: "Refresh the agent's summary", keys: ["r"] },
-      { name: "resume", label: "Resume the agent", keys: ["R"] },
+      {
+        name: "resume",
+        label: "Resume the agent, or on a workspace header all of its agents",
+        keys: ["R"],
+      },
       { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
@@ -1823,6 +1850,7 @@ export const CLOSED = [
     context: "list",
     commands: [
       { name: "reload", label: "Load the list again", keys: ["g"] },
+      { name: "group-by", label: "Group by", keys: ["t g"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       STATS_PAGE,

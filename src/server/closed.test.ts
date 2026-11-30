@@ -727,6 +727,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     closedAt: new Date(kept.closedAt).toISOString(),
     reason: "closed on request",
     machine: "storm",
+    workspaceId: kept.record.workspaceId,
     workspaceLabel: "demo",
     agent: "claude",
     name: "porter",

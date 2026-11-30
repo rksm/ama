@@ -668,6 +668,7 @@ async function entriesJson(
           ? "closed by the restart"
           : (record.runner.closed?.reason ?? "closed"),
       machine: target?.label ?? e.machine,
+      workspaceId: record.workspaceId,
       workspaceLabel: e.workspaceLabel,
       agent: record.harness ?? null,
       name: record.name ?? null,

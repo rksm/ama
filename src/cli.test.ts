@@ -658,6 +658,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   reason: "closed on request",
   log: null,
   machine: "storm",
+  workspaceId: "w1",
   workspaceLabel: "alpha",
   agent: "claude",
   name: null,
