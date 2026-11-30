@@ -1609,7 +1609,7 @@ export const CONVERSATION = [
       {
         name: "agent-link-other-window",
         label:
-          "Show the agent of the agent link at the cursor in a block's text in the other window, or in a new one beside",
+          "Show the agent of the agent link at the cursor in a block's text in the other window, or in a new one beside, and focus it",
         keys: ["M-RET"],
       },
       {

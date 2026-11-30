@@ -290,20 +290,35 @@ const linkWindow = (element: Element): string => {
  * Shows the page of the agent that an agent link names (agent-links.ts),
  * where a link in `element` shows its page, or with `otherWindow` in the
  * other window of that one, as displayOtherWindow does, once the server said
- * where the agent is now. The echo area says why when it found none.
+ * where the agent is now. With `focus`, the other window becomes active. The
+ * echo area says why when it found none.
  */
 export async function followAgent(
   element: Element,
   name: string,
   otherWindow = false,
+  focus = false,
 ): Promise<void> {
   try {
     const address = await agentAddress(name);
     const own = linkWindow(element);
-    show(
-      otherWindow ? otherWindowOf(own) : own,
-      addressOf(new URL(address, location.href)),
-    );
+    const target = otherWindow ? otherWindowOf(own) : own;
+    const url = addressOf(new URL(address, location.href));
+    if (otherWindow && focus) {
+      // As C-x 4 b (switchToBufferOtherWindow): the other window becomes
+      // active before show() so history gets its entry and the newly mounted
+      // view knows it is in the active window.
+      if (!boxActive) leave();
+      boxActive = false;
+      active = target;
+      const focused = document.activeElement;
+      const from = focused instanceof HTMLElement && windowOf(focused);
+      if (from && from !== target) focused.blur();
+      show(target, url);
+      activate(target);
+    } else {
+      show(target, url);
+    }
   } catch (err) {
     echo(`Cannot open ${name}: ${errorMessage(err)}`);
   }

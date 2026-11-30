@@ -5156,7 +5156,7 @@ export function openConversation(
       },
       "agent-link-other-window": () => {
         const name = linkAtCursor()?.dataset.agent;
-        if (name) void followAgent(view, name, true);
+        if (name) void followAgent(view, name, true, true);
         else echo("No agent link at the cursor");
       },
       back: goBack,
