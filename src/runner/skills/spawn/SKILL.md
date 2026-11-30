@@ -34,6 +34,7 @@ Pass `--profile` only for another program than your own. Without it, the worker 
 - **It names a model of another program:** pass the model with `--model`, and that program's profile with `--profile`.
 - **It names only another program,** such as "spawn a Codex agent": pass that program's profile, without `--model`.
 - **It names an effort:** pass it with `--effort`. A named model without an effort runs with that model's own default, not with yours.
+- **When quota is tight:** if the user named no model or effort, you may pick a cheaper model, lower `--effort`, or another pool with more headroom (see the `quota` skill), and report what you chose. Never override a model or effort that the user explicitly named.
 
 The user's `config.yaml` can hold more profiles, such as a second account. Use one when the user names it.
 
@@ -55,7 +56,7 @@ ama agent start --id 'ID' --name 'TASK NAME' [--profile PROFILE] [--model MODEL]
 ```
 
 - Pick the ID: up to 32 lowercase letters, digits, and hyphens, new in your session, such as `review-login-1`.
-- The command waits until the worker's program runs, which can take two minutes, and prints the worker's record as JSON. Check that `model` and `effort` are what you asked for.
+- The command waits until the worker's program runs, which can take two minutes, and prints the worker's record as JSON. Check that `model` and `effort` are what you asked for. When a quota snapshot is available, `ama agent start` also prints a one-line quota summary for the worker's model to stderr.
 - If your shell tool's time limit ends the command first, run it again with the same ID. It then starts nothing new and prints the worker that exists.
 - Without `--folder`, the worker starts in your folder.
 - The worker joins your workspace and names you as its parent, so the dashboard lists it as your sub-agent, with the label `worker`.

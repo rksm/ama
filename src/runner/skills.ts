@@ -1,7 +1,8 @@
-// The app's own skills. Every agent of a runner gets `spawn`, `show`, and
-// `close`, in any harness: `spawn` says how an agent starts another one,
-// `show` how it shows a page or a picture in its conversation, and `close`
-// how it closes itself. The logic writes them
+// The app's own skills. Every agent of a runner gets `spawn`, `show`, `close`,
+// and `quota`, in any harness: `spawn` says how an agent starts another one,
+// `show` how it shows a page or a picture in its conversation, `close`
+// how it closes itself, and `quota` how it checks model pool limits and paces
+// work. The logic writes them
 // into the agent's folder at each start and attach, so that they describe the
 // commands of the code that runs, and the path stays the same for the
 // harness's life. Each adapter names the folder to its harness: Claude Code
@@ -21,6 +22,7 @@ import { dirname, join } from "node:path";
 import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import close from "./skills/close/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
+import quota from "./skills/quota/SKILL.md" with { type: "text" };
 import show from "./skills/show/SKILL.md" with { type: "text" };
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 
@@ -29,6 +31,7 @@ export const SKILLS: Record<string, string> = {
   spawn,
   show,
   close,
+  quota,
   live,
   clippy,
 };
@@ -36,12 +39,13 @@ export const SKILLS: Record<string, string> = {
 /**
  * What every agent's harness gets on top of its own system prompt, since an
  * agent needs it without a skill that it would have to pick: how it links
- * another agent of ama (src/page/agent-links.ts). Claude Code appends it to
- * its system prompt, Codex takes it as developer instructions, and Pi with
+ * another agent of ama (src/page/agent-links.ts) and how it checks model pool
+ * quota (`ama quota`, `quota` skill). Claude Code appends it to its system
+ * prompt, Codex takes it as developer instructions, and Pi with
  * --append-system-prompt. A harness reads it at its start, so a running
  * agent gets a change with its next Restart.
  */
-export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent that \`ama agents\` lists, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). A name that \`ama agents\` prints with its machine stays whole, as in [the reviewer](ama:storm:quiet-otter-k7m2x). A click on the link shows that agent's conversation.`;
+export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent that \`ama agents\` lists, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). A name that \`ama agents\` prints with its machine stays whole, as in [the reviewer](ama:storm:quiet-otter-k7m2x). A click on the link shows that agent's conversation. Run \`ama quota\` (see the \`quota\` skill) to check model account limits and forecasts when pacing work or before spawning multiple workers.`;
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
 const PLUGIN = "ama";
@@ -51,11 +55,12 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  // Every agent gets spawn, show, and close. Only a meta agent needs live,
-  // and the repo's AGENTS.md has it read `ama skill live`.
+  // Every agent gets spawn, show, close, and quota. Only a meta agent needs
+  // live, and the repo's AGENTS.md has it read `ama skill live`.
   "skills/spawn/SKILL.md": spawn,
   "skills/show/SKILL.md": show,
   "skills/close/SKILL.md": close,
+  "skills/quota/SKILL.md": quota,
 };
 
 /** The plugin with the app's skills in the agent's folder. */

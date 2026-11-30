@@ -47,6 +47,7 @@ import {
   sessionPaths,
   socketFile,
 } from "./paths.ts";
+import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
   type Conversation,
@@ -321,7 +322,13 @@ const AGENT_COMMANDS: Record<string, Command> = {
       const params: StartParams = JSON.parse(await readFile(startFile, "utf8"));
       await startUnit(session, id, params.cwd, env);
     }
-    return printStarted(await firstState(session, id, 0, env));
+    const record = await firstState(session, id, 0, env);
+    const code = printStarted(record);
+    if (code === 0 && record.model) {
+      const line = await modelQuotaLine(record.model, env);
+      if (line) console.error(line);
+    }
+    return code;
   },
 
   async "edit-copy"(args) {

@@ -438,6 +438,22 @@ export class Store {
     );
   }
 
+  /** Whether any open agent on any online machine is actively working (including hidden sub-agents). */
+  hasWorkingAgent(): boolean {
+    for (const target of this.targets.values()) {
+      if (target.info.status !== "online") continue;
+      if (
+        target.polled.some(
+          (a) =>
+            a.runner.activity === "working" || a.runner.activity === "starting",
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** All the agent's labels: its own and its workspace's. */
   agentLabels(targetId: string, agent: AgentView): string[] {
     const workspace = this.entry(targetId).info.workspaces.find(

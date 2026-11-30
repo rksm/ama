@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type QuotaAccount, quotaPools } from "../view/quota.ts";
 import { parseConfig } from "./config.ts";
 import {
@@ -16,7 +19,9 @@ import {
   antigravityWindows,
   claudeWindows,
   codexLive,
+  pushQuotaSnapshot,
   Quota,
+  QuotaPusher,
   readAccounts,
 } from "./quota.ts";
 
@@ -391,5 +396,87 @@ describe("config.yaml's quota", () => {
     expect(() => parseConfig("quota: {auto-refresh: 5}")).toThrow(
       "quota.auto-refresh",
     );
+  });
+});
+
+describe("QuotaPusher and pushQuotaSnapshot", () => {
+  test("writes quota.json atomically into a local machine's runtime folder", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ama-quota-push-"));
+    try {
+      const target: Target = { id: "local", label: "storm", ssh: null };
+      await pushQuotaSnapshot(
+        target,
+        { quota: null, error: "offline" },
+        { AMA_RUNTIME_DIR: dir },
+      );
+      const written = JSON.parse(
+        await readFile(join(dir, "quota.json"), "utf8"),
+      );
+      expect(written).toEqual({ quota: null, error: "offline" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("serializes per-target pushes, keeps the latest snapshot, and syncs newly online targets", async () => {
+    const a: Target = { id: "local", label: "storm", ssh: null };
+    const b: Target = {
+      id: "agent-1",
+      label: "agent-1",
+      ssh: ["ssh", "agent-1"],
+    };
+    let releaseFirst = () => {};
+    const firstGate = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    const sent: { target: string; error: string | null }[] = [];
+    let blocked = true;
+    const pusher = new QuotaPusher(
+      async (target, snapshot) => {
+        if (target.id === "local" && blocked) {
+          blocked = false;
+          await firstGate;
+        }
+        sent.push({ target: target.id, error: snapshot.error });
+      },
+      () => {},
+    );
+    pusher.update({ quota: null, error: "first" }, [a]);
+    pusher.update({ quota: null, error: "second" }, [a]);
+    pusher.update({ quota: null, error: "third" }, [a]);
+    releaseFirst();
+    await pusher.flushed();
+    // First push completes, queued intermediate update is coalesced to "third".
+    expect(sent).toEqual([
+      { target: "local", error: "first" },
+      { target: "local", error: "third" },
+    ]);
+    // Machine b comes online later and receives the latest snapshot.
+    pusher.sync(b);
+    await pusher.flushed();
+    expect(sent[2]).toEqual({ target: "agent-1", error: "third" });
+    pusher.stop();
+  });
+
+  test("Quota.start fetches immediately when active() holds", async () => {
+    let calls = 0;
+    const quota = new Quota(
+      () => ({
+        machine: null,
+        url: "http://127.0.0.1:8317",
+        keyFile: "/key",
+        refreshMinutes: 5,
+        autoRefresh: true,
+      }),
+      [{ id: "local", label: "storm", ssh: null }],
+      () => {
+        calls += 1;
+      },
+      cannedProxy(),
+    );
+    quota.start(() => true);
+    await Bun.sleep(50);
+    quota.stop();
+    expect(calls).toBe(1);
   });
 });

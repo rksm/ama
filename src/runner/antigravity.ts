@@ -1267,7 +1267,7 @@ function restoreElicitFields(questions: Question[]): ElicitField[] | null {
  */
 function appended(dir: string): string {
   const skills = skillsDir(dir);
-  return `${INSTRUCTIONS}\n\nThe skills of ama are files. ${skills}/spawn/SKILL.md says how you start another agent and give it a task, ${skills}/show/SKILL.md how you show a page or a picture in your conversation, and ${skills}/close/SKILL.md how you close yourself. Read a skill's file before you use it.`;
+  return `${INSTRUCTIONS}\n\nThe skills of ama are files. ${skills}/spawn/SKILL.md says how you start another agent and give it a task, ${skills}/show/SKILL.md how you show a page or a picture in your conversation, ${skills}/close/SKILL.md how you close yourself, and ${skills}/quota/SKILL.md how you check model pool quota and pace work. Read a skill's file before you use it.`;
 }
 
 export { AGENT_FOLDERS };

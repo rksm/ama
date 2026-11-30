@@ -7,14 +7,16 @@
 // from its own machine, so the server runs curl there, over SSH for another
 // machine, with the key on stdin and never on a command line.
 
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runScript, shellQuote } from "../conversation/read.ts";
+import { type Env, quotaFile } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type QuotaAccount,
   type QuotaJson,
+  type QuotaSnapshot,
   type QuotaWindow,
   quotaPools,
 } from "../view/quota.ts";
@@ -115,15 +117,17 @@ export class Quota {
 
   /**
    * Fetches anew once the answer is older than config.yaml's
-   * quota.refresh-minutes, while a page is open and quota.auto-refresh
-   * holds, so the pages show recent numbers without asking the providers
-   * for nobody.
+   * quota.refresh-minutes, while a page is open or any agent is working
+   * and quota.auto-refresh holds, so pages and agents stay fresh without
+   * asking the providers when everything is idle.
    */
-  start(pagesOpen: () => boolean): void {
-    this.timer = setInterval(() => {
-      if (this.on && this.config().autoRefresh && pagesOpen())
+  start(active: () => boolean): void {
+    const check = () => {
+      if (this.on && this.config().autoRefresh && active())
         this.get().catch(() => {});
-    }, TICK_MS);
+    };
+    check();
+    this.timer = setInterval(check, TICK_MS);
   }
 
   stop(): void {
@@ -586,4 +590,126 @@ function seconds(v: unknown): number | null {
       ? Number(v)
       : 0;
   return Number.isFinite(s) && s > 0 ? s * 1000 : null;
+}
+
+/** Writes one quota snapshot to a machine's runtime folder (quota.json). */
+export type PushQuota = (
+  target: Target,
+  snapshot: QuotaSnapshot,
+) => Promise<void>;
+
+/**
+ * Atomically writes the latest quota snapshot to the target's runtime folder
+ * so local and remote agents can read it without calling the dashboard HTTP API.
+ */
+export async function pushQuotaSnapshot(
+  target: Target,
+  snapshot: QuotaSnapshot,
+  env: Env = process.env,
+): Promise<void> {
+  const line = JSON.stringify(snapshot);
+  if (target.ssh === null) {
+    const file = quotaFile(env);
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${crypto.randomUUID()}`;
+    await writeFile(tmp, `${line}\n`, { mode: 0o600 });
+    await rename(tmp, file);
+    return;
+  }
+  // JSON.stringify produces one line with no unescaped newlines, so it cannot
+  // terminate the quoted here-document early.
+  const script = [
+    "set -e",
+    'if [ -n "$AMA_RUNTIME_DIR" ]; then',
+    '  dir="$AMA_RUNTIME_DIR"',
+    'elif [ "$(uname -s)" = "Darwin" ]; then',
+    '  dir="/tmp/ama-$(id -u)"',
+    'elif [ -n "$XDG_RUNTIME_DIR" ]; then',
+    '  dir="$XDG_RUNTIME_DIR/ama"',
+    "else",
+    "  exit 1",
+    "fi",
+    'mkdir -p -m 700 "$dir"',
+    '[ -d "$dir" ] && [ -O "$dir" ]',
+    'tmp="$dir/quota.json.$$"',
+    `trap 'rm -f "$tmp"' EXIT`,
+    "umask 077",
+    `cat >"$tmp" <<'AMA_QUOTA'`,
+    line,
+    "AMA_QUOTA",
+    'mv -f "$tmp" "$dir/quota.json"',
+    "trap - EXIT",
+  ].join("\n");
+  const out = await runScript(
+    `${script}\n`,
+    target.ssh,
+    undefined,
+    `pushing quota to ${target.label}`,
+    10_000,
+  );
+  if (out === null) {
+    throw new Error(`could not write quota.json on ${target.label}`);
+  }
+}
+
+/**
+ * Keeps each online machine's runtime quota.json up to date, serializing
+ * writes per machine so fast publishes never race.
+ */
+export class QuotaPusher {
+  private latest: QuotaSnapshot | null = null;
+  private stopped = false;
+  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly queued = new Map<string, Target>();
+
+  constructor(
+    private readonly push: PushQuota = pushQuotaSnapshot,
+    private readonly onError: (target: Target, err: unknown) => void = (
+      target,
+      err,
+    ) =>
+      console.error(
+        `ama: pushing quota to ${target.label} failed: ${errorMessage(err)}`,
+      ),
+  ) {}
+
+  /** Records the newest snapshot and pushes it to every online target. */
+  update(snapshot: QuotaSnapshot, online: readonly Target[]): void {
+    this.latest = snapshot;
+    for (const target of online) this.send(target);
+  }
+
+  /** Pushes the newest snapshot to a target that just came online. */
+  sync(target: Target): void {
+    if (this.latest) this.send(target);
+  }
+
+  private send(target: Target): void {
+    if (this.stopped || !this.latest) return;
+    if (this.inFlight.has(target.id)) {
+      this.queued.set(target.id, target);
+      return;
+    }
+    const snapshot = this.latest;
+    const task = this.push(target, snapshot)
+      .catch((err) => {
+        if (!this.stopped) this.onError(target, err);
+      })
+      .finally(() => {
+        this.inFlight.delete(target.id);
+        const next = this.queued.get(target.id);
+        this.queued.delete(target.id);
+        if (next && !this.stopped) this.send(next);
+      });
+    this.inFlight.set(target.id, task);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.queued.clear();
+  }
+
+  async flushed(): Promise<void> {
+    await Promise.all([...this.inFlight.values()]);
+  }
 }

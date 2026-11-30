@@ -73,7 +73,7 @@ import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
-import { type AskProxy, Quota } from "./quota.ts";
+import { type AskProxy, Quota, QuotaPusher } from "./quota.ts";
 import {
   loadQuotaHistory,
   QuotaHistory,
@@ -287,15 +287,41 @@ export async function startDashboard(options: DashboardOptions) {
     quotaHistorySaver.save,
     () => readSpends(stats, targets, options.readCalls),
   );
+  const quotaPusher = new QuotaPusher();
+  const onlineTargets = () => {
+    const online = new Set(
+      store
+        .state()
+        .targets.filter((t) => t.status === "online")
+        .map((t) => t.id),
+    );
+    return targets.filter((t) => t.ssh === null || online.has(t.id));
+  };
+  const wasOnline = new Set<string>();
+  const stopQuotaSync = store.listen((change) => {
+    if (change.type !== "target") return;
+    if (change.target.status === "online") {
+      if (!wasOnline.has(change.target.id)) {
+        wasOnline.add(change.target.id);
+        const target = targets.find((t) => t.id === change.target.id);
+        if (target) quotaPusher.sync(target);
+      }
+    } else {
+      wasOnline.delete(change.target.id);
+    }
+  });
   const quota = new Quota(
     () => store.getConfig().quota,
     targets,
-    (json, error) => store.setQuota(json, error),
+    (json, error) => {
+      store.setQuota(json, error);
+      quotaPusher.update({ quota: json, error }, onlineTargets());
+    },
     options.askQuota,
     quotaHistory,
   );
-  quota.start(() => pages.list().open.length > 0);
   await machinesKnown(store, READY_MS);
+  quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
   const server = serve({
     port,
     tailnet: options.tailnet,
@@ -345,6 +371,8 @@ export async function startDashboard(options: DashboardOptions) {
     options,
     store,
     closed,
+    stats,
+    quota,
     machines,
     refresher,
     cleaner,
@@ -358,7 +386,9 @@ export async function startDashboard(options: DashboardOptions) {
     async stop() {
       for (const machine of machines.values()) machine.stop();
       stopAuto();
+      stopQuotaSync();
       quota.stop();
+      quotaPusher.stop();
       refresher.stop();
       stopCopilot();
       cleaner.stop();
@@ -373,6 +403,7 @@ export async function startDashboard(options: DashboardOptions) {
         statsSaver.flushed(),
         pricesSaver.flushed(),
         quotaHistorySaver.flushed(),
+        quotaPusher.flushed(),
       ]);
     },
   };

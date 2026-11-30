@@ -1164,3 +1164,95 @@ test("find-antigravity finds a session in antigravity-cli or ama/<id> using gemi
     found: { configDir: homeCli, cwd: "/tmp/from-home" },
   });
 });
+
+test("ama agent start prints the target model's quota line to stderr while keeping stdout JSON", async () => {
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), "q1");
+  await mkdir(dir, { recursive: true });
+  const now = Date.now();
+  await writeWhole(join(dir, RECORD), {
+    proto: PROTO,
+    rev: 1,
+    id: "q1",
+    session: env.AMA_SESSION,
+    harness: "claude",
+    profile: { name: "claude", command: "claude", args: [], env: {} },
+    cwd: folder,
+    name: "q1",
+    workspace: { id: "w1", name: "w", folder },
+    parent: null,
+    createdAt: now,
+    model: "claude-fable-5-2",
+    effort: "medium",
+    permissionMode: null,
+    conversation: null,
+    activity: "idle",
+    requests: [],
+    turns: 0,
+    readTurns: 0,
+    seq: 0,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    needsRestart: null,
+    closed: null,
+  });
+  await mkdir(env.AMA_RUNTIME_DIR as string, { recursive: true });
+  await writeFile(
+    join(env.AMA_RUNTIME_DIR as string, "quota.json"),
+    JSON.stringify({
+      quota: {
+        fetchedAt: now - 60_000,
+        accounts: [
+          {
+            id: "c1",
+            provider: "claude",
+            label: "c1",
+            plan: "max",
+            disabled: false,
+            coolingUntil: null,
+            status: "active",
+            message: "",
+            observedAt: now - 60_000,
+            error: null,
+            windows: [
+              {
+                name: "7d",
+                used: 0.42,
+                resetAt: now + 3 * 86_400_000,
+                status: "allowed",
+                observedAt: now - 60_000,
+              },
+            ],
+            credits: null,
+            requests: { success: 1, failed: 0, recent: [] },
+          },
+        ],
+        pools: [
+          {
+            provider: "claude",
+            accounts: 1,
+            usable: 1,
+            windows: [
+              {
+                name: "7d",
+                used: 0.42,
+                resetAt: now + 3 * 86_400_000,
+                known: 1,
+              },
+            ],
+          },
+        ],
+        history: [],
+      },
+      error: null,
+    }),
+  );
+  const res = await ama(["agent", "start", "--id", "q1"]);
+  expect(res.code).toBe(0);
+  expect(JSON.parse(res.stdout).id).toBe("q1");
+  expect(res.stderr).toContain(
+    "quota (1 min ago): Claude (1/1 usable) · 7d 42%",
+  );
+});

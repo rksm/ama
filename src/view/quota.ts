@@ -78,6 +78,12 @@ export interface QuotaJson {
   history: WindowHistory[];
 }
 
+/** What the server pushes to each machine's runtime folder (quota.json) and sends on /api/events. */
+export interface QuotaSnapshot {
+  quota: QuotaJson | null;
+  error: string | null;
+}
+
 /**
  * What the server's saved answers say of a pool's window
  * (src/server/quota-history.ts). Use counts in accounts: 1 is one account's

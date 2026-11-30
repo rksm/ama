@@ -14,6 +14,7 @@ import {
   configFile as machineConfigFile,
   sessionName,
 } from "./runner/paths.ts";
+import { quotaCommand } from "./runner/quota.ts";
 import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
 import type { Tailnet } from "./server/checks.ts";
@@ -34,6 +35,9 @@ if (args[0] === "live") {
 }
 if (args[0] === "show") {
   process.exit(await showCommand(args.slice(1), process.env));
+}
+if (args[0] === "quota") {
+  process.exit(await quotaCommand(args.slice(1), process.env));
 }
 if (args[0] === "skill") {
   const text = Object.hasOwn(SKILLS, args[1] ?? "") && SKILLS[args[1] ?? ""];
