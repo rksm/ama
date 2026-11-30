@@ -1166,6 +1166,92 @@ export type McpSpawn = (
 const spawnChild: McpSpawn = (argv, { cwd, env }) =>
   Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 
+/**
+ * Spawns a login command in a wide PTY. `claude mcp login --no-browser`
+ * refuses to run without an interactive terminal, and 4096 columns keeps
+ * long OAuth URLs on one line without soft-wrapping.
+ */
+const spawnLoginChild: McpSpawn = (argv, { cwd, env }) => {
+  let outCtrl: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let closed = false;
+  const closeOut = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      outCtrl?.close();
+    } catch {}
+  };
+  const stdout = new ReadableStream<Uint8Array>({
+    start(controller) {
+      outCtrl = controller;
+    },
+  });
+  const proc = Bun.spawn(argv, {
+    cwd,
+    env,
+    terminal: {
+      cols: 4096,
+      rows: 24,
+      data(_term, chunk) {
+        if (closed) return;
+        try {
+          outCtrl?.enqueue(new Uint8Array(chunk));
+        } catch {}
+      },
+      exit() {
+        closeOut();
+      },
+    },
+  });
+  const term = proc.terminal;
+  let safetyTimer: Timer | null = null;
+  const closeTerm = () => {
+    if (safetyTimer) {
+      clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+    closeOut();
+    try {
+      term?.close();
+    } catch {}
+  };
+  const exited = proc.exited.then((code) => {
+    // Safety net if a grandchild holds the PTY slave open past exit.
+    if (!closed) {
+      safetyTimer = setTimeout(closeTerm, 2500);
+      safetyTimer.unref();
+    }
+    return code;
+  });
+  return {
+    stdin: {
+      // In a PTY, Enter is CR (\r) in both raw and canonical modes.
+      write(text: string) {
+        try {
+          term?.write(text.replace(/\n/g, "\r"));
+        } catch {}
+      },
+      flush() {},
+      end() {
+        closeTerm();
+      },
+    },
+    stdout,
+    stderr: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    }),
+    exited,
+    kill(signal?: "SIGTERM" | "SIGKILL") {
+      try {
+        proc.kill(signal);
+      } catch {}
+      if (signal === "SIGKILL") closeTerm();
+    },
+  };
+};
+
 export interface McpAuthOptions extends McpConfigOptions {
   name: string;
   scope?: McpScope;
@@ -1277,7 +1363,7 @@ export async function runMcpLoginBridge(
   if (o.harness === "antigravity") return finish(false, ANTIGRAVITY_AUTH_NOTE);
   let child: McpChild;
   try {
-    child = (o.spawn ?? spawnChild)(authArgv(o, "login"), {
+    child = (o.spawn ?? spawnLoginChild)(authArgv(o, "login"), {
       cwd: o.cwd,
       env: authEnv(o),
     });
@@ -1341,6 +1427,9 @@ export async function runMcpLoginBridge(
   } finally {
     ended = true;
     o.signal?.removeEventListener("abort", kill);
+    try {
+      child.stdin.end();
+    } catch {}
   }
   if (cancelled) return finish(false, "the login was cancelled");
   if (code === 0) return finish(true);

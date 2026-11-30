@@ -1004,6 +1004,60 @@ describe("login and logout", () => {
       error: "the login was cancelled",
     });
   });
+
+  test("the real login bridge runs in a wide PTY so interactive logins work", async () => {
+    const script = join(dir, "fake-claude-login");
+    const longScope = "scope_".repeat(40);
+    const redirect = encodeURIComponent("http://localhost:55281/callback");
+    const url = `https://auth.example.com/oauth/authorize?response_type=code&redirect_uri=${redirect}&state=st1&scope=${longScope}`;
+    const receivedFile = join(dir, "received.txt");
+    writeFileSync(
+      script,
+      `#!/bin/sh
+if [ ! -t 0 ]; then
+  echo "this isn't an interactive terminal" >&2
+  exit 1
+fi
+printf 'Visit this URL to authorize:\\n  \\033]8;;%s\\007%s\\033]8;;\\007\\n' '${url}' '${url}'
+printf 'Or paste the redirect URL here: '
+IFS= read -r line
+printf '%s' "$line" > '${receivedFile}'
+echo "Authenticated."
+`,
+    );
+    chmodSync(script, 0o755);
+
+    let onUrl: () => void = () => {};
+    const sawUrl = new Promise<void>((r) => {
+      onUrl = r;
+    });
+    async function* input() {
+      await sawUrl;
+      yield "http://localhost:55281/callback?code=ok&state=st1";
+      await new Promise(() => {});
+    }
+    const events: McpLoginEvent[] = [];
+    const done = await runMcpLoginBridge({
+      harness: "claude",
+      name: "ramp",
+      command: script,
+      cwd,
+      env: { ...env, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      input: input(),
+      onEvent: (e) => {
+        events.push(e);
+        if (e.type === "url") onUrl();
+      },
+    });
+    expect(events).toEqual([
+      { type: "url", url, callbackPort: 55281 },
+      { type: "done", ok: true },
+    ]);
+    expect(done).toEqual({ type: "done", ok: true });
+    expect(readFileSync(receivedFile, "utf8").trim()).toBe(
+      "http://localhost:55281/callback?code=ok&state=st1",
+    );
+  });
 });
 
 describe("safety", () => {
