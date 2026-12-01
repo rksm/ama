@@ -339,6 +339,9 @@ function renameTab(): void {
           echo("The browser keeps no name for this tab");
         }
         showTitle();
+        void appBridge()
+          ?.call("saved", {})
+          .catch(() => {});
       },
     };
   };

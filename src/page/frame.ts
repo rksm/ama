@@ -572,7 +572,9 @@ function sendMarks(): void {
   )
     return;
   lastMarks = next;
-  void bridge.call("marks", next).catch(() => {});
+  void bridge.call("marks", next).catch(() => {
+    if (lastMarks === next) lastMarks = undefined;
+  });
 }
 
 /**
@@ -603,20 +605,11 @@ async function checkRestoredTab(): Promise<void> {
   await Promise.all(
     [...unique].map(async ([key, { machine, agent }]) => {
       try {
-        const res = await fetch(
-          `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(agent)}/address`,
-        );
-        if (!res.ok) return;
-        const body = (await res.json().catch(() => ({}))) as {
-          address?: unknown;
-        };
-        if (
-          typeof body.address === "string" &&
-          bufferKind(bufferOf(body.address)) === "closed-agent"
-        )
-          answers.set(key, body.address);
+        const address = await agentAddress(`${machine}:${agent}`);
+        if (bufferKind(bufferOf(address)) === "closed-agent")
+          answers.set(key, address);
       } catch {
-        // Network error: leave the window at its address.
+        // Gone from history or network error: leave the window at its address.
       }
     }),
   );
@@ -629,7 +622,12 @@ async function checkRestoredTab(): Promise<void> {
     const current = windowById(item.id);
     if (!current || bufferOf(current.address) !== bufferOf(item.address))
       continue;
-    const hash = new URL(current.address, location.href).hash;
+    // Keep a block hash only for the agent's own transcript; a subagent window
+    // falls back to its parent's closed page, where a subagent hash does not apply.
+    const hash =
+      bufferKind(bufferOf(current.address)) === "agent"
+        ? new URL(current.address, location.href).hash
+        : "";
     changed.push(replaceBuffer(current, closed + hash));
     oldBuffers.add(bufferOf(current.address));
   }

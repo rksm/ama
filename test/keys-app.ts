@@ -48,6 +48,7 @@ const BRIDGE_SCRIPT = `
 if (location.pathname !== "/not-a-page") {
   window.__appCalls = [];
   window.__appListeners = {};
+  window.__appFailNextMarks = false;
   window.__appTabs = [
     { id: "t1", title: "Overview", selected: true },
     { id: "t2", title: "Work tab", selected: false },
@@ -55,6 +56,10 @@ if (location.pathname !== "/not-a-page") {
   window.amaApp = {
     call: async (command, args) => {
       window.__appCalls.push({ command, args });
+      if (command === "marks" && window.__appFailNextMarks) {
+        window.__appFailNextMarks = false;
+        throw new Error("bridge temporarily busy");
+      }
       if (command === "tabs") return window.__appTabs;
       return undefined;
     },
@@ -227,7 +232,10 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
     { command: "close-other-tabs", args: {} },
   ]);
 
-  // C-x t r renames the tab through sessionStorage and document.title.
+  // C-x t r renames the tab through sessionStorage and document.title, and sends saved.
+  const savedBeforeRename = await js<number>(
+    `window.__appCalls.filter((c) => c.command === "saved").length`,
+  );
   await press("C-x t r");
   await until(`document.getElementById("palette")?.open`);
   await type("My Tab");
@@ -238,6 +246,11 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
       `sessionStorage.getItem("herdr-dashboard-tab-name")`,
     ),
   ).toBe("My Tab");
+  expect(
+    await js<number>(
+      `window.__appCalls.filter((c) => c.command === "saved").length`,
+    ),
+  ).toBeGreaterThan(savedBeforeRename);
 
   // C-x t RET lists tabs from the bridge's `tabs` command and selects the pick.
   await clearCalls();
@@ -366,6 +379,28 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   await until(`document.querySelectorAll(".windows > .window").length === 3`);
   expect((await marksHistory()).length).toBe(marksCountBeforeDup);
 
+  // A failed marks call clears the cache so the next render retries the same counts.
+  await js(`window.__appFailNextMarks = true`);
+  await press("C-x o");
+  await press("C-x o");
+  await until(
+    `document.querySelector(".window.active")?.dataset.window === "2"`,
+  );
+  const marksBeforeFail = (await marksHistory()).length;
+  await press("C-x 1");
+  // That C-x 1 attempted { unread: 0, blocked: 0 }, which failed and cleared lastMarks.
+  await until(
+    `window.__appCalls.filter((c) => c.command === "marks").length === ${marksBeforeFail + 1}`,
+  );
+  // A subsequent render with the same { unread: 0, blocked: 0 } retries and succeeds.
+  await press("C-x 3");
+  await until(
+    `window.__appCalls.filter((c) => c.command === "marks").length === ${marksBeforeFail + 2}`,
+  );
+  expect((await marksHistory()).at(-1)).toEqual({ unread: 0, blocked: 0 });
+  await press("C-x 1");
+  await until(`document.querySelectorAll(".windows > .window").length === 1`);
+
   // The snapshot event writes ama-reload into sessionStorage.
   expect(await js<string | null>(`sessionStorage.getItem("ama-reload")`)).toBe(
     null,
@@ -377,23 +412,12 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
     parts: { buffers: unknown; windows: unknown; places: unknown };
   } | null>(`JSON.parse(sessionStorage.getItem("ama-reload") ?? "null")`);
   expect(snapshot?.version).toBe(1);
-  expect(snapshot?.path).toBe(agentAddress(agents.blocked));
+  expect(snapshot?.path).toBe(
+    await js<string>("location.pathname + location.search"),
+  );
   expect(snapshot?.parts.buffers).toBeTruthy();
   expect(snapshot?.parts.windows).toBeTruthy();
   expect(snapshot?.parts.places).toBeTruthy();
-
-  // Keep only the overview window (window 2): blocked count drops to 0.
-  // The row order is 1, 3, 2, so two C-x o presses reach window 2.
-  await press("C-x o");
-  await press("C-x o");
-  await until(
-    `document.querySelector(".window.active")?.dataset.window === "2"`,
-  );
-  await press("C-x 1");
-  await until(
-    `window.__appCalls.filter((c) => c.command === "marks").at(-1)?.args.blocked === 0`,
-  );
-  expect((await marksHistory()).at(-1)).toEqual({ unread: 0, blocked: 0 });
 
   // Show open-a in the other window while the overview stays active, then make
   // open-a finish a turn so it becomes unread: marks reports unread: 1.
@@ -418,22 +442,27 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
 
 test("a restored tab redirects a closed agent to /closed/<id> in place and keeps open and offline windows", async () => {
   const closedUrl = "/agents/local/closed-1";
+  const subagentUrl = "/agents/local/closed-1/subagents/sub-1#block=10.0.abc";
   const openUrl = agentAddress(agents.open);
   const offlineUrl = "/agents/away/remote-1";
   const layout = {
     split: "row",
     children: [
       {
-        share: 0.34,
+        share: 0.25,
         node: { id: "1", address: closedUrl, back: ["/"], forward: [] },
       },
       {
-        share: 0.33,
+        share: 0.25,
         node: { id: "2", address: openUrl, back: [], forward: [] },
       },
       {
-        share: 0.33,
+        share: 0.25,
         node: { id: "3", address: offlineUrl, back: [], forward: [] },
+      },
+      {
+        share: 0.25,
+        node: { id: "4", address: subagentUrl, back: [], forward: [] },
       },
     ],
   };
@@ -461,6 +490,7 @@ if (location.pathname !== "/not-a-page") {
   ).toBe(null);
 
   // Window 1 replaced closed-1 in place without pushing it onto back;
+  // window 4 replaced the subagent with the parent's closed page without keeping the subagent's hash;
   // windows 2 (open) and 3 (offline machine) kept their addresses.
   const savedLayout = await js<{
     children: {
@@ -471,6 +501,7 @@ if (location.pathname !== "/not-a-page") {
     { id: "1", address: "/closed/closed-1", back: ["/"], forward: [] },
     { id: "2", address: openUrl, back: [], forward: [] },
     { id: "3", address: offlineUrl, back: [], forward: [] },
+    { id: "4", address: "/closed/closed-1", back: [], forward: [] },
   ]);
 });
 

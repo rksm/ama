@@ -474,7 +474,9 @@ export function closedBuffers(
 /**
  * Counts the distinct unread and blocked open agents among the buffers that a
  * tab's windows show, reading status and unread from the store as the overview
- * does (APP.org, "Tabs and the strip").
+ * does (APP.org, "Tabs and the strip"). A subagent window counts its parent
+ * agent, and workers hidden while "Show sub-agents" is off are absent from the
+ * store, as on the overview.
  */
 export function tabMarks(
   addresses: readonly string[],
