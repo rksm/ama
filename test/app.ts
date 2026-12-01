@@ -178,60 +178,62 @@ function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** Evaluates JS in a CDP target via a short-lived WebSocket connection. */
-async function cdpEval<T>(wsUrl: string, expression: string): Promise<T> {
-  return new Promise((resolveEval, rejectEval) => {
+/** Dispatches a single CDP command on a short-lived WebSocket connection. */
+async function cdpSend<T = unknown>(
+  wsUrl: string,
+  method: string,
+  params: Record<string, unknown> = {},
+): Promise<T> {
+  return new Promise((resolveCmd, rejectCmd) => {
     const ws = new WebSocket(wsUrl);
     const timer = setTimeout(() => {
       ws.close();
-      rejectEval(new Error(`CDP timeout evaluating: ${expression}`));
+      rejectCmd(new Error(`CDP timeout calling: ${method}`));
     }, 10_000);
     ws.onopen = () => {
-      ws.send(
-        JSON.stringify({
-          id: 1,
-          method: "Runtime.evaluate",
-          params: {
-            expression,
-            returnByValue: true,
-            awaitPromise: true,
-          },
-        }),
-      );
+      ws.send(JSON.stringify({ id: 1, method, params }));
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(String(ev.data)) as {
         id?: number;
-        result?: {
-          result?: { value?: T };
-          exceptionDetails?: {
-            text: string;
-            exception?: { description?: string };
-          };
-        };
+        result?: T;
         error?: { message: string };
       };
       if (msg.id !== 1) return;
       clearTimeout(timer);
       ws.close();
       if (msg.error) {
-        rejectEval(new Error(msg.error.message));
-      } else if (msg.result?.exceptionDetails) {
-        rejectEval(
-          new Error(
-            msg.result.exceptionDetails.exception?.description ??
-              msg.result.exceptionDetails.text,
-          ),
-        );
+        rejectCmd(new Error(msg.error.message));
       } else {
-        resolveEval(msg.result?.result?.value as T);
+        resolveCmd(msg.result as T);
       }
     };
     ws.onerror = () => {
       clearTimeout(timer);
-      rejectEval(new Error(`CDP WebSocket error for ${wsUrl}`));
+      rejectCmd(new Error(`CDP WebSocket error for ${wsUrl}`));
     };
   });
+}
+
+/** Evaluates JS in a CDP target via a short-lived WebSocket connection. */
+async function cdpEval<T>(wsUrl: string, expression: string): Promise<T> {
+  const res = await cdpSend<{
+    result?: { value?: T };
+    exceptionDetails?: {
+      text: string;
+      exception?: { description?: string };
+    };
+  }>(wsUrl, "Runtime.evaluate", {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  if (res.exceptionDetails) {
+    throw new Error(
+      res.exceptionDetails.exception?.description ?? res.exceptionDetails.text,
+    );
+  }
+  return res.result?.value as T;
 }
 
 describe("Ama desktop app", () => {
@@ -247,6 +249,7 @@ describe("Ama desktop app", () => {
   // Stand-in app server state for /api/app/logic, /api/app/events, /api/eval/:token.
   const bundles = new Map<string, string>();
   let currentCode: { hash: string; needs: number } = { hash: "", needs: 1 };
+  let failPath502: string | null = null;
   const sseClients = new Set<{
     appId: string;
     code: string | null;
@@ -420,6 +423,11 @@ describe("Ama desktop app", () => {
           }
         }
 
+        // Simulate a 502 from tailscale serve while ama serve restarts.
+        if (failPath502 && url.pathname === failPath502) {
+          return new Response("Bad Gateway", { status: 502 });
+        }
+
         // Proxy everything else to the real test dashboard.
         const upstream = new URL(`${url.pathname}${url.search}`, dashboard.url);
         const headers = new Headers(req.headers);
@@ -465,8 +473,10 @@ describe("Ama desktop app", () => {
     cdpPort = await freePort();
 
     const tempHome = join(session.dir, "home");
+    const runtimeDir = join(session.dir, "xdg-runtime");
     const userDataDir = join(session.dir, "user-data");
     mkdirSync(tempHome, { recursive: true });
+    mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
     mkdirSync(userDataDir, { recursive: true });
 
     const cleanEnv: Record<string, string> = {};
@@ -476,6 +486,9 @@ describe("Ama desktop app", () => {
         k === "DISPLAY" ||
         k === "WAYLAND_DISPLAY" ||
         k === "XAUTHORITY" ||
+        k === "XDG_SESSION_TYPE" ||
+        k === "XDG_RUNTIME_DIR" ||
+        k === "DBUS_SESSION_BUS_ADDRESS" ||
         k.startsWith("HERDR_") ||
         k.startsWith("AMA_")
       ) {
@@ -484,6 +497,8 @@ describe("Ama desktop app", () => {
       cleanEnv[k] = v;
     }
     cleanEnv.DISPLAY = xvfb.display;
+    cleanEnv.XDG_SESSION_TYPE = "x11";
+    cleanEnv.XDG_RUNTIME_DIR = runtimeDir;
     cleanEnv.HOME = tempHome;
     cleanEnv.XDG_CONFIG_HOME = join(tempHome, ".config");
     cleanEnv.XDG_CACHE_HOME = join(tempHome, ".cache");
@@ -493,8 +508,12 @@ describe("Ama desktop app", () => {
 
     electronProc = Bun.spawn(
       [
+        "dbus-run-session",
+        "--",
         electronBin,
         appDir,
+        "--ozone-platform=x11",
+        "--password-store=basic",
         `--user-data-dir=${userDataDir}`,
         `--remote-debugging-port=${cdpPort}`,
         "--no-sandbox",
@@ -523,8 +542,19 @@ describe("Ama desktop app", () => {
 
   afterAll(async () => {
     if (electronProc) {
-      electronProc.kill();
-      await electronProc.exited.catch(() => {});
+      if (sseClients.size > 0) {
+        await runAppEval(
+          `import { app } from "electron"; export default () => { setImmediate(() => app.quit()); return true; };`,
+        ).catch(() => {});
+      }
+      const exited = await Promise.race([
+        electronProc.exited.then(() => true),
+        Bun.sleep(3_000).then(() => false),
+      ]);
+      if (!exited) {
+        electronProc.kill();
+        await electronProc.exited.catch(() => {});
+      }
     }
     if (xvfb) {
       xvfb.proc.kill();
@@ -580,13 +610,20 @@ describe("Ama desktop app", () => {
       expect(await cdpEval<boolean>(tab1Ws, "document.hidden")).toBe(true);
       expect(await cdpEval<boolean>(tab2Ws, "document.hidden")).toBe(false);
 
-      // Bridge `tabs` command reports both tabs in strip order.
+      // Bridge `tabs` and `move-tab` work in strip order.
       const info = await cdpEval<
         { id: string; title: string; selected: boolean }[]
       >(tab2Ws, `window.amaApp.call("tabs", {})`);
       expect(info.length).toBe(2);
       expect(info[0]?.selected).toBe(false);
       expect(info[1]?.selected).toBe(true);
+
+      await cdpEval(tab2Ws, `window.amaApp.call("move-tab", { step: -1 })`);
+      const moved = await cdpEval<
+        { id: string; title: string; selected: boolean }[]
+      >(tab2Ws, `window.amaApp.call("tabs", {})`);
+      expect(moved[0]?.id).toBe(info[1]?.id);
+      await cdpEval(tab2Ws, `window.amaApp.call("move-tab", { step: 1 })`);
 
       // Switch back to tab 1 via `select-tab` and verify sessionStorage stayed isolated.
       await cdpEval(tab2Ws, `window.amaApp.call("select-tab", { step: -1 })`);
@@ -692,7 +729,30 @@ describe("Ama desktop app", () => {
       const ws = tabs[0]?.webSocketDebuggerUrl;
       if (!ws) throw new Error("missing tab websocket");
 
+      // Unprompted window.open (no recent user input) is blocked.
       rmSync(openedLinksFile, { force: true });
+      await cdpEval(
+        ws,
+        `window.open("https://example.com/ama-unprompted-popup", "_blank")`,
+      );
+      await Bun.sleep(200);
+      expect(existsSync(openedLinksFile)).toBe(false);
+
+      // A user click lets window.open open the external link via xdg-open.
+      await cdpSend(ws, "Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: 20,
+        y: 20,
+        button: "left",
+        clickCount: 1,
+      });
+      await cdpSend(ws, "Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: 20,
+        y: 20,
+        button: "left",
+        clickCount: 1,
+      });
       await cdpEval(
         ws,
         `window.open("https://example.com/ama-external-test", "_blank")`,
@@ -800,7 +860,7 @@ describe("Ama desktop app", () => {
         return text.includes("boom-from-broken-logic");
       }, "error notice in strip after attach failure");
 
-      // Rolled back to v2 (its strip marker is still active).
+      // Rolled back to v2 (its strip marker AND bridge IPC still work).
       const stripAfterRollback = await findStripTarget();
       if (!stripAfterRollback.webSocketDebuggerUrl) {
         throw new Error("missing strip target after rollback");
@@ -811,6 +871,14 @@ describe("Ama desktop app", () => {
           `document.getElementById("new-tab")?.dataset.liveV`,
         ),
       ).toBe("2");
+      const tabAfterRollback = (await listTabTargets())[0]
+        ?.webSocketDebuggerUrl;
+      if (!tabAfterRollback) throw new Error("missing tab after rollback");
+      const tabsAfterRollback = await cdpEval<{ id: string }[]>(
+        tabAfterRollback,
+        `window.amaApp.call("tabs", {})`,
+      );
+      expect(tabsAfterRollback.length).toBe(1);
 
       // 3. Outdated bootstrap: needs > BOOTSTRAP -> keeps v2 and shows update notice.
       const futureHash = sha256(
@@ -836,6 +904,39 @@ describe("Ama desktop app", () => {
         ok: true,
         result: { tabCount: 1, noticeKind: "update" },
       });
+
+      // 5. HTTP 502 from backend shows local offline page and retries automatically.
+      failPath502 = "/closed";
+      await cdpEval(
+        tabAfterRollback,
+        `window.amaApp.call("new-tab", { address: "/closed" })`,
+      );
+      await waitFor(async () => {
+        const targets = await listTargets();
+        return targets.some(
+          (t) =>
+            t.type === "page" &&
+            t.url.startsWith("data:text/html") &&
+            t.title.includes("Backend unavailable"),
+        );
+      }, "offline page shown on 502");
+
+      // Bring the route back and wait for automatic 2 s retry to load it.
+      failPath502 = null;
+      await waitFor(
+        async () => (await listTabTargets()).length === 2,
+        "offline tab recovered after backend returned 200",
+      );
+
+      // Close other tabs leaves only the first tab.
+      await cdpEval(
+        tabAfterRollback,
+        `window.amaApp.call("close-other-tabs", {})`,
+      );
+      await waitFor(
+        async () => (await listTabTargets()).length === 1,
+        "close-other-tabs closed second tab",
+      );
     },
     CHECK_MS,
   );
