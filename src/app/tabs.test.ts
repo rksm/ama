@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   closeOtherTabs,
   closeTab,
+  closeTabs,
   emptyTabsState,
   MAX_REOPEN,
   moveTab,
@@ -146,6 +147,19 @@ describe("tabs state", () => {
     expect(res.state.selectedId).toBe("t2");
     expect(res.state.reopen.map((r) => r.title)).toEqual(["Tab 1", "Tab 3"]);
     expect(res.state.reopen[1]?.storage).toEqual([["tab", "t3"]]);
+  });
+
+  test("closeTabs closes only the named IDs and leaves newer tabs intact", () => {
+    const state = withTabs(4); // t1, t2, t3, t4
+    const res = closeTabs(
+      state,
+      new Set(["t1", "t3"]),
+      (id) => [["tab", id]],
+      "t2",
+    );
+    expect(res.closed.map((t) => t.id)).toEqual(["t1", "t3"]);
+    expect(res.state.tabs.map((t) => t.id)).toEqual(["t2", "t4"]);
+    expect(res.state.selectedId).toBe("t2");
   });
 
   test("updateTab, selectedTab, and tabList reflect plain tab data", () => {

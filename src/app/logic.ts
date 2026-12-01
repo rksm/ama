@@ -7,6 +7,7 @@ import {
   app,
   type Event,
   type Input,
+  type InputEvent,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
@@ -44,8 +45,8 @@ import {
   stripPageUrl,
 } from "./strip.ts";
 import {
-  closeOtherTabs,
   closeTab,
+  closeTabs,
   moveTab,
   openTab,
   reopenTab,
@@ -62,11 +63,26 @@ export { NEEDS } from "./needs.ts";
 const RETRY_MS = 2_000;
 /** Maximum time to wait for a tab's sessionStorage capture before closing it. */
 const CAPTURE_MS = 500;
+/** How recently a tab must have seen user input for `window.open` to take effect. */
+const USER_GESTURE_MS = 1_500;
+
+const GESTURE_INPUT_TYPES = new Set<InputEvent["type"]>([
+  "mouseDown",
+  "mouseUp",
+  "rawKeyDown",
+  "keyDown",
+  "gestureTap",
+  "touchStart",
+  "pointerDown",
+]);
 
 /** Attaches the logic to the bootstrap's host, until `signal` aborts. */
 export function attach(host: AppHost, signal: AbortSignal): void {
   const tabSession = session.fromPartition(host.partition);
   const retryTimers = new Map<string, ReturnType<typeof setInterval>>();
+  const tabCleanups = new Map<string, (() => void)[]>();
+  const lastInputAt = new Map<string, number>();
+  const serverErrorTabs = new Set<string>();
   const closingTabs = new Set<string>();
 
   installPermissions(tabSession, host.backend, signal);
@@ -78,6 +94,9 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     () => {
       for (const timer of retryTimers.values()) clearInterval(timer);
       retryTimers.clear();
+      tabCleanups.clear();
+      lastInputAt.clear();
+      serverErrorTabs.clear();
       for (const view of host.views.values()) {
         try {
           if (!view.webContents.isDestroyed()) {
@@ -296,6 +315,22 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     }
   }
 
+  function markTabFailed(
+    tabId: string,
+    wc: Electron.WebContents,
+    targetUrl: string,
+    reason: string,
+  ): void {
+    host.tabs = updateTab(host.tabs, tabId, {
+      url: targetUrl,
+      failed: true,
+      marks: null,
+    });
+    pushStrip();
+    void wc.loadURL(offlinePageUrl(targetUrl, reason));
+    startRetry(tabId);
+  }
+
   function startRetry(tabId: string): void {
     stopRetry(tabId);
     let probing = false;
@@ -312,11 +347,13 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         method: "HEAD",
         signal: AbortSignal.timeout(1_500),
       })
-        .then(() => {
-          if (signal.aborted) return;
+        .then((res) => {
+          // A 5xx (such as 502 from tailscale serve while ama serve restarts) means still down.
+          if (signal.aborted || res.status >= 500) return;
           const latest = findTab(tabId);
           if (!latest?.failed || view.webContents.isDestroyed()) return;
           stopRetry(tabId);
+          serverErrorTabs.delete(tabId);
           void view.webContents.loadURL(latest.url);
         })
         .catch(() => {
@@ -331,18 +368,38 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 
   function wireTabView(tabId: string, view: WebContentsView): void {
     const wc = view.webContents;
+    const cleanups: (() => void)[] = [];
+    tabCleanups.set(tabId, cleanups);
+
+    const onTab = <Args extends unknown[]>(
+      event: string,
+      listener: (...args: Args) => void,
+    ) => {
+      cleanups.push(host.on(wc, event, listener));
+    };
+
+    // Track real user input so unprompted window.open calls (e.g. from artifact
+    // iframes) cannot spawn tabs or launch the external browser.
+    onTab("input-event", (_event: Event, inputEvent: InputEvent) => {
+      if (GESTURE_INPUT_TYPES.has(inputEvent.type)) {
+        lastInputAt.set(tabId, Date.now());
+      }
+    });
 
     wc.setWindowOpenHandler((details) => {
-      if (isDashboardUrl(details.url, host.backend)) {
-        openDashboardTab(details.url, { afterId: tabId, select: true });
-      } else if (isExternalWebUrl(details.url)) {
-        void shell.openExternal(details.url);
+      const lastInput = lastInputAt.get(tabId) ?? 0;
+      if (Date.now() - lastInput <= USER_GESTURE_MS) {
+        lastInputAt.delete(tabId);
+        if (isDashboardUrl(details.url, host.backend)) {
+          openDashboardTab(details.url, { afterId: tabId, select: true });
+        } else if (isExternalWebUrl(details.url)) {
+          void shell.openExternal(details.url);
+        }
       }
       return { action: "deny" };
     });
 
-    host.on(
-      wc,
+    onTab(
       "will-navigate",
       (details: Event<WebContentsWillNavigateEventParams>) => {
         if (!details.isMainFrame) return;
@@ -354,8 +411,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       },
     );
 
-    host.on(
-      wc,
+    onTab(
       "will-redirect",
       (details: Event<WebContentsWillRedirectEventParams>) => {
         if (!details.isMainFrame) return;
@@ -367,7 +423,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       },
     );
 
-    host.on(wc, "page-title-updated", (_event: Event, title: string) => {
+    onTab("page-title-updated", (_event: Event, title: string) => {
       const tab = findTab(tabId);
       if (!tab || tab.failed) return;
       const clean = title.trim() || "Ama";
@@ -376,16 +432,42 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       pushStrip();
     });
 
-    const recordUrl = (_event: Event, url: string) => {
-      if (!isDashboardUrl(url, host.backend)) return;
-      host.tabs = updateTab(host.tabs, tabId, { url });
-    };
-    host.on(wc, "did-navigate", recordUrl);
-    host.on(wc, "did-navigate-in-page", recordUrl);
+    onTab(
+      "did-navigate",
+      (
+        _event: Event,
+        url: string,
+        httpResponseCode: number,
+        httpStatusText: string,
+      ) => {
+        if (!isDashboardUrl(url, host.backend)) return;
+        if (httpResponseCode >= 500) {
+          serverErrorTabs.add(tabId);
+          markTabFailed(
+            tabId,
+            wc,
+            url,
+            `HTTP ${httpResponseCode}${httpStatusText ? ` ${httpStatusText}` : ""}`,
+          );
+          return;
+        }
+        serverErrorTabs.delete(tabId);
+        host.tabs = updateTab(host.tabs, tabId, { url });
+      },
+    );
 
-    host.on(wc, "did-finish-load", () => {
+    onTab(
+      "did-navigate-in-page",
+      (_event: Event, url: string, isMainFrame: boolean) => {
+        if (!isMainFrame || !isDashboardUrl(url, host.backend)) return;
+        host.tabs = updateTab(host.tabs, tabId, { url });
+      },
+    );
+
+    onTab("did-finish-load", () => {
       const currentUrl = wc.getURL();
       if (!isDashboardUrl(currentUrl, host.backend)) return;
+      if (serverErrorTabs.has(tabId)) return;
       stopRetry(tabId);
       const title = wc.getTitle().trim();
       host.tabs = updateTab(host.tabs, tabId, {
@@ -398,8 +480,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       pushStrip();
     });
 
-    host.on(
-      wc,
+    onTab(
       "did-fail-load",
       (
         _event: Event,
@@ -417,20 +498,16 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         const targetUrl = isDashboardUrl(validatedURL, host.backend)
           ? validatedURL
           : tab.url;
-        host.tabs = updateTab(host.tabs, tabId, {
-          url: targetUrl,
-          failed: true,
-          marks: null,
-        });
-        pushStrip();
-        void wc.loadURL(
-          offlinePageUrl(targetUrl, errorDescription || `Error ${errorCode}`),
+        markTabFailed(
+          tabId,
+          wc,
+          targetUrl,
+          errorDescription || `Error ${errorCode}`,
         );
-        startRetry(tabId);
       },
     );
 
-    host.on(wc, "before-input-event", (event: Event, input: Input) => {
+    onTab("before-input-event", (event: Event, input: Input) => {
       const tab = findTab(tabId);
       const showingDashboard =
         tab !== undefined &&
@@ -446,6 +523,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       } else if (action.type === "new-tab") {
         openDashboardTab(new URL("/", host.backend).href);
       } else if (action.type === "reload" && tab) {
+        serverErrorTabs.delete(tabId);
         void wc.loadURL(tab.url);
       }
     });
@@ -470,14 +548,21 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         view.webContents.executeJavaScript("Object.entries(sessionStorage)"),
         new Promise((resolve) => setTimeout(() => resolve(null), CAPTURE_MS)),
       ]);
-      return isSavedStorage(result) ? result : null;
+      return isSavedStorage(result) ? result : tab.seed;
     } catch {
-      return null;
+      return tab.seed;
     }
   }
 
   function destroyTabView(tabId: string): void {
     stopRetry(tabId);
+    lastInputAt.delete(tabId);
+    serverErrorTabs.delete(tabId);
+    const cleanups = tabCleanups.get(tabId);
+    if (cleanups) {
+      tabCleanups.delete(tabId);
+      for (const cleanup of cleanups) cleanup();
+    }
     const view = host.views.get(tabId);
     if (!view) return;
     host.views.delete(tabId);
@@ -497,6 +582,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     if (closingTabs.has(tabId) || !findTab(tabId)) return;
     closingTabs.add(tabId);
     try {
+      // Phase 4 will send `snapshot` before capturing sessionStorage.
       const storage = await captureTabStorage(tabId);
       if (signal.aborted || !findTab(tabId)) return;
       const result = closeTab(host.tabs, tabId, storage);
@@ -515,24 +601,34 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 
   async function closeOthers(keepId: string): Promise<void> {
     if (!findTab(keepId)) return;
-    const toClose = host.tabs.tabs.filter((t) => t.id !== keepId);
-    const captured = new Map<string, SavedStorage | null>();
-    await Promise.all(
-      toClose.map(async (tab) => {
-        captured.set(tab.id, await captureTabStorage(tab.id));
-      }),
-    );
-    if (signal.aborted || !findTab(keepId)) return;
-    const result = closeOtherTabs(
-      host.tabs,
-      keepId,
-      (id) => captured.get(id) ?? null,
-    );
-    host.tabs = result.state;
-    for (const closed of result.closed) {
-      destroyTabView(closed.id);
+    const toClose = host.tabs.tabs
+      .map((t) => t.id)
+      .filter((id) => id !== keepId && !closingTabs.has(id));
+    if (toClose.length === 0) return;
+    for (const id of toClose) closingTabs.add(id);
+    try {
+      const captured = new Map<string, SavedStorage | null>();
+      await Promise.all(
+        toClose.map(async (id) => {
+          captured.set(id, await captureTabStorage(id));
+        }),
+      );
+      if (signal.aborted || !findTab(keepId)) return;
+      const ids = new Set(toClose);
+      const result = closeTabs(
+        host.tabs,
+        ids,
+        (id) => captured.get(id) ?? null,
+        keepId,
+      );
+      host.tabs = result.state;
+      for (const closed of result.closed) {
+        destroyTabView(closed.id);
+      }
+      syncSelection();
+    } finally {
+      for (const id of toClose) closingTabs.delete(id);
     }
-    syncSelection();
   }
 
   async function handleTabCommand(
@@ -649,6 +745,9 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         host.showNotice(null);
         focusSelectedTab();
         return undefined;
+      case "focus-tab":
+        focusSelectedTab();
+        return undefined;
       default:
         throw new Error(`unknown strip action: ${String(action)}`);
     }
@@ -658,10 +757,10 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 function parseTabMarks(value: Record<string, unknown>): TabMarks | null {
   if (
     typeof value.unread === "number" &&
-    Number.isFinite(value.unread) &&
+    Number.isInteger(value.unread) &&
     value.unread >= 0 &&
     typeof value.blocked === "number" &&
-    Number.isFinite(value.blocked) &&
+    Number.isInteger(value.blocked) &&
     value.blocked >= 0
   ) {
     return { unread: value.unread, blocked: value.blocked };

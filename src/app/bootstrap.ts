@@ -9,8 +9,16 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, setMaxListeners } from "node:events";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import {
   app,
@@ -23,9 +31,14 @@ import {
   WebContentsView,
 } from "electron";
 import { answerOf } from "../live/answer.ts";
-import { APP_ROUTES, type AppCode, type AppSettings } from "../shared/app.ts";
+import {
+  APP_ROUTES,
+  type AppCode,
+  type AppSettings,
+  IPC,
+} from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { type AppHost, type AppNotice, PARTITION } from "./host.ts";
+import { type AppHost, type AppNotice, PARTITION, STRIP_IPC } from "./host.ts";
 import {
   isSha256Hex,
   parseAppCode,
@@ -34,7 +47,7 @@ import {
   resolveBackend,
   SseParser,
 } from "./rules.ts";
-import { emptyTabsState } from "./tabs.ts";
+import { emptyTabsState, type TabsState } from "./tabs.ts";
 
 /** Incremented whenever bootstrap, preload, or the host's shape changes. */
 export const BOOTSTRAP = 1;
@@ -45,6 +58,8 @@ const STARTUP_FETCH_MS = 1_000;
 const SWAP_FETCH_MS = 5_000;
 /** Default reconnect delay after the SSE stream cuts (ms). */
 const DEFAULT_RETRY_MS = 300;
+/** Maximum backoff when /api/app/events returns non-OK or non-SSE (ms). */
+const MAX_ERROR_BACKOFF_MS = 30_000;
 
 interface LogicModule {
   NEEDS: number;
@@ -55,6 +70,12 @@ interface AttachedLogic {
   mod: LogicModule;
   hash: string;
   controller: AbortController;
+}
+
+class HashMismatchError extends Error {
+  constructor() {
+    super("served logic hash did not match expected hash");
+  }
 }
 
 const argStart = process.defaultApp ? 2 : 1;
@@ -187,8 +208,11 @@ async function start(
 
   const events = new EventEmitter();
   setMaxListeners(0, events);
+  const views = new Map<string, WebContentsView>();
+  const pendingUrls = [...initialUrls];
+  let tabsState: TabsState = emptyTabsState();
+  let noticeState: AppNotice | null = null;
 
-  let activeSignal: AbortSignal | null = null;
   let current: AttachedLogic | null = null;
   let failedHash: string | null = null;
   let quitting = false;
@@ -196,71 +220,87 @@ async function start(
   let reconnectNow = false;
   let sleepAbort: AbortController | null = null;
 
-  const host: AppHost = {
-    window,
-    strip,
-    views: new Map(),
-    tabs: emptyTabsState(),
-    settings,
-    backend,
-    dataDir,
-    preload,
-    partition: PARTITION,
-    pendingUrls: [...initialUrls],
-    notice: null,
-    events,
-
-    showNotice(notice: AppNotice | null): void {
-      host.notice = notice;
-      events.emit("notice", notice);
-    },
-
-    on<Args extends unknown[]>(
-      emitter: {
-        on(event: never, listener: (...args: Args) => void): unknown;
-        removeListener(
-          event: never,
-          listener: (...args: Args) => void,
-        ): unknown;
+  /** Creates a host view whose `on` and `handle` are permanently bound to `signal`. */
+  function makeHost(signal: AbortSignal | null): AppHost {
+    return {
+      window,
+      strip,
+      views,
+      get tabs() {
+        return tabsState;
       },
-      event: string,
-      listener: (...args: Args) => void,
-    ): void {
-      const signal = activeSignal;
-      if (!signal || signal.aborted) return;
-      emitter.on(event as never, listener);
-      signal.addEventListener(
-        "abort",
-        () => {
+      set tabs(next: TabsState) {
+        tabsState = next;
+      },
+      settings,
+      backend,
+      dataDir,
+      preload,
+      partition: PARTITION,
+      pendingUrls,
+      get notice() {
+        return noticeState;
+      },
+      set notice(next: AppNotice | null) {
+        noticeState = next;
+      },
+      events,
+
+      showNotice(notice: AppNotice | null): void {
+        noticeState = notice;
+        events.emit("notice", notice);
+      },
+
+      on<Args extends unknown[]>(
+        emitter: {
+          on(event: never, listener: (...args: Args) => void): unknown;
+          removeListener(
+            event: never,
+            listener: (...args: Args) => void,
+          ): unknown;
+        },
+        event: string,
+        listener: (...args: Args) => void,
+      ): () => void {
+        if (!signal || signal.aborted) return () => {};
+        let active = true;
+        emitter.on(event as never, listener);
+        const cleanup = () => {
+          if (!active) return;
+          active = false;
+          signal.removeEventListener("abort", cleanup);
           try {
             emitter.removeListener(event as never, listener);
           } catch {
             // The emitter (such as a closed WebContents) may already be destroyed.
           }
-        },
-        { once: true },
-      );
-    },
+        };
+        signal.addEventListener("abort", cleanup, { once: true });
+        return cleanup;
+      },
 
-    handle(
-      channel: string,
-      handler: (
-        event: IpcMainInvokeEvent,
-        ...args: unknown[]
-      ) => unknown | Promise<unknown>,
-    ): void {
-      const signal = activeSignal;
-      if (!signal || signal.aborted) return;
-      ipcMain.handle(channel, handler);
-      signal.addEventListener(
-        "abort",
-        () => {
-          ipcMain.removeHandler(channel);
-        },
-        { once: true },
-      );
-    },
-  };
+      handle(
+        channel: string,
+        handler: (
+          event: IpcMainInvokeEvent,
+          ...args: unknown[]
+        ) => unknown | Promise<unknown>,
+      ): void {
+        if (!signal || signal.aborted) return;
+        ipcMain.handle(channel, handler);
+        signal.addEventListener(
+          "abort",
+          () => {
+            ipcMain.removeHandler(channel);
+          },
+          { once: true },
+        );
+      },
+    };
+  }
+
+  /** Shared host facade used by bootstrap and `ama live eval app/<id>`. */
+  const evalHost = makeHost(null);
 
   app.on("second-instance", (_event, argv, _cwd, additionalData) => {
     const extra = additionalData as { urls?: unknown } | undefined;
@@ -275,7 +315,7 @@ async function start(
       window.focus();
     }
     if (urls.length > 0) {
-      host.pendingUrls.push(...urls);
+      pendingUrls.push(...urls);
       events.emit("open-urls");
     }
   });
@@ -293,21 +333,24 @@ async function start(
   app.on("will-quit", () => {
     current?.controller.abort();
     current = null;
-    activeSignal = null;
   });
 
   function tryAttach(
     mod: LogicModule,
   ): { ok: true; controller: AbortController } | { ok: false; error: unknown } {
+    // Clear core IPC channels in case a failed logic registered directly on ipcMain.
+    ipcMain.removeHandler(IPC.call);
+    ipcMain.removeHandler(STRIP_IPC);
     const controller = new AbortController();
     setMaxListeners(0, controller.signal);
-    activeSignal = controller.signal;
+    const scopedHost = makeHost(controller.signal);
     try {
-      mod.attach(host, controller.signal);
+      mod.attach(scopedHost, controller.signal);
       return { ok: true, controller };
     } catch (error) {
       controller.abort();
-      activeSignal = null;
+      ipcMain.removeHandler(IPC.call);
+      ipcMain.removeHandler(STRIP_IPC);
       return { ok: false, error };
     }
   }
@@ -316,6 +359,17 @@ async function start(
     try {
       await mkdir(logicDir, { recursive: true });
       await writeFileAtomic(lastGoodFile, JSON.stringify({ hash, needs }));
+      // Prune stale cached bundles, keeping only the current and saved hashes.
+      const keep = new Set([`${hash}.mjs`]);
+      if (current?.hash) keep.add(`${current.hash}.mjs`);
+      const entries = await readdir(logicDir);
+      await Promise.all(
+        entries
+          .filter((name) => name.endsWith(".mjs") && !keep.has(name))
+          .map((name) =>
+            rm(join(logicDir, name), { force: true }).catch(() => {}),
+          ),
+      );
     } catch (err) {
       console.error(`failed to save last good logic: ${errorMessage(err)}`);
     }
@@ -332,7 +386,7 @@ async function start(
     const bytes = new Uint8Array(await res.arrayBuffer());
     const hash = sha256Hex(bytes);
     if (expectedHash && hash !== expectedHash) {
-      throw new Error("served logic hash did not match expected hash");
+      throw new HashMismatchError();
     }
     await mkdir(logicDir, { recursive: true });
     const filePath = join(logicDir, `${hash}.mjs`);
@@ -355,6 +409,16 @@ async function start(
     } catch {
       return null;
     }
+  }
+
+  async function loadPackagedLogic(): Promise<{
+    hash: string;
+    mod: LogicModule;
+  }> {
+    const bytes = await readFile(packagedLogic);
+    const hash = sha256Hex(bytes);
+    const mod = await loadLogicModule(packagedLogic);
+    return { hash, mod };
   }
 
   async function loadInitialLogic(): Promise<void> {
@@ -399,23 +463,21 @@ async function start(
           hash: cached.hash,
           controller: res.controller,
         };
-        if (startupNotice) host.showNotice(startupNotice);
+        if (startupNotice) evalHost.showNotice(startupNotice);
         return;
       }
     }
 
     // 3. Fall back to the packaged logic.js next to bootstrap.js.
-    const packagedBytes = await readFile(packagedLogic);
-    const packagedHash = sha256Hex(packagedBytes);
-    const packagedMod = await loadLogicModule(packagedLogic);
-    const res = tryAttach(packagedMod);
+    const packaged = await loadPackagedLogic();
+    const res = tryAttach(packaged.mod);
     if (!res.ok) throw res.error;
     current = {
-      mod: packagedMod,
-      hash: packagedHash,
+      mod: packaged.mod,
+      hash: packaged.hash,
       controller: res.controller,
     };
-    if (startupNotice) host.showNotice(startupNotice);
+    if (startupNotice) evalHost.showNotice(startupNotice);
   }
 
   function reconnectStream(): void {
@@ -447,14 +509,14 @@ async function start(
 
   async function applyCode(code: AppCode): Promise<void> {
     if (code.needs > BOOTSTRAP) {
-      host.showNotice({
+      evalHost.showNotice({
         kind: "update",
         text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${code.needs}).`,
       });
       return;
     }
     if (current && code.hash === current.hash) {
-      if (host.notice?.kind === "update") host.showNotice(null);
+      if (noticeState?.kind === "update") evalHost.showNotice(null);
       return;
     }
     if (code.hash === failedHash) return;
@@ -463,8 +525,11 @@ async function start(
     try {
       fetched = await fetchBackendLogic(code.hash, SWAP_FETCH_MS);
     } catch (err) {
-      failedHash = code.hash;
-      host.showNotice({
+      // Only permanently skip on hash mismatch; transient fetch/network errors retry.
+      if (err instanceof HashMismatchError) {
+        failedHash = code.hash;
+      }
+      evalHost.showNotice({
         kind: "error",
         text: `Could not load new logic: ${errorMessage(err)}`,
       });
@@ -472,7 +537,7 @@ async function start(
     }
 
     if (fetched.mod.NEEDS > BOOTSTRAP) {
-      host.showNotice({
+      evalHost.showNotice({
         kind: "update",
         text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${fetched.mod.NEEDS}).`,
       });
@@ -481,7 +546,6 @@ async function start(
 
     const previous = current;
     previous?.controller.abort();
-    activeSignal = null;
 
     const attached = tryAttach(fetched.mod);
     if (attached.ok) {
@@ -492,12 +556,13 @@ async function start(
       };
       failedHash = null;
       await saveLastGood(fetched.hash, fetched.mod.NEEDS);
-      host.showNotice(null);
+      evalHost.showNotice(null);
       reconnectStream();
       return;
     }
 
     failedHash = code.hash;
+    let recovered = false;
     if (previous) {
       const restored = tryAttach(previous.mod);
       if (restored.ok) {
@@ -506,9 +571,29 @@ async function start(
           hash: previous.hash,
           controller: restored.controller,
         };
+        recovered = true;
       }
     }
-    host.showNotice({
+    if (!recovered) {
+      try {
+        const packaged = await loadPackagedLogic();
+        const fallback = tryAttach(packaged.mod);
+        if (fallback.ok) {
+          current = {
+            mod: packaged.mod,
+            hash: packaged.hash,
+            controller: fallback.controller,
+          };
+          recovered = true;
+        }
+      } catch {
+        // Packaged fallback also failed.
+      }
+    }
+    if (!recovered) {
+      current = null;
+    }
+    evalHost.showNotice({
       kind: "error",
       text: `New logic failed to attach: ${errorMessage(attached.error)}`,
     });
@@ -516,12 +601,12 @@ async function start(
 
   async function runEval(token: string): Promise<void> {
     const url = new URL(`/api/eval/${encodeURIComponent(token)}`, backend);
-    await mkdir(evalDir, { recursive: true });
     const file = join(evalDir, `eval-${randomUUID()}.mjs`);
     let answer: Awaited<ReturnType<typeof answerOf>>;
     try {
       answer = await answerOf(
         async () => {
+          await mkdir(evalDir, { recursive: true });
           const res = await fetch(url);
           if (!res.ok)
             throw new Error(`GET ${url.pathname}: HTTP ${res.status}`);
@@ -529,7 +614,7 @@ async function start(
           await writeFile(file, js, { mode: 0o600 });
           return import(pathToFileURL(file).href);
         },
-        () => host,
+        () => evalHost,
       );
     } finally {
       await rm(file, { force: true }).catch(() => {});
@@ -546,27 +631,18 @@ async function start(
 
   async function sleepInterruptible(ms: number): Promise<void> {
     sleepAbort = new AbortController();
-    const sig = sleepAbort.signal;
-    await new Promise<void>((resolve) => {
-      if (sig.aborted) {
-        resolve();
-        return;
-      }
-      const timer = setTimeout(() => {
-        sig.removeEventListener("abort", onAbort);
-        resolve();
-      }, ms);
-      const onAbort = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      sig.addEventListener("abort", onAbort, { once: true });
-    });
-    sleepAbort = null;
+    try {
+      await sleep(ms, undefined, { signal: sleepAbort.signal });
+    } catch {
+      // Interrupted by quit or immediate reconnect.
+    } finally {
+      sleepAbort = null;
+    }
   }
 
   async function watchEvents(): Promise<void> {
     let retryMs = DEFAULT_RETRY_MS;
+    let errorBackoffMs = DEFAULT_RETRY_MS;
     while (!quitting) {
       const url = new URL(APP_ROUTES.events, backend);
       url.searchParams.set("app-id", appId);
@@ -576,13 +652,17 @@ async function start(
       const controller = new AbortController();
       streamAbort = controller;
       reconnectNow = false;
+      let openedStream = false;
 
       try {
         const res = await fetch(url, {
           headers: { Accept: "text/event-stream" },
           signal: controller.signal,
         });
-        if (res.ok && res.body) {
+        const contentType = res.headers.get("content-type") ?? "";
+        if (res.ok && res.body && contentType.includes("text/event-stream")) {
+          openedStream = true;
+          errorBackoffMs = DEFAULT_RETRY_MS;
           const parser = new SseParser(
             (ev) => {
               if (ev.event === "code") {
@@ -618,7 +698,12 @@ async function start(
 
       if (quitting) break;
       if (!reconnectNow) {
-        await sleepInterruptible(retryMs);
+        if (openedStream) {
+          await sleepInterruptible(retryMs);
+        } else {
+          await sleepInterruptible(errorBackoffMs);
+          errorBackoffMs = Math.min(errorBackoffMs * 2, MAX_ERROR_BACKOFF_MS);
+        }
       }
     }
   }

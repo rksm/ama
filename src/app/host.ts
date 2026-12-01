@@ -53,7 +53,8 @@ export interface AppHost {
   showNotice(notice: AppNotice | null): void;
   /**
    * Adds `listener` to `emitter` for `event`, and removes it automatically
-   * when the current logic's signal aborts.
+   * when the current logic's signal aborts. Returns a cleanup function to
+   * detach earlier (for example, when a tab closes).
    */
   on<Args extends unknown[]>(
     emitter: {
@@ -62,7 +63,7 @@ export interface AppHost {
     },
     event: string,
     listener: (...args: Args) => void,
-  ): void;
+  ): () => void;
   /**
    * Answers `ipcMain.handle(channel, handler)`, and removes the handler
    * automatically when the current logic's signal aborts.

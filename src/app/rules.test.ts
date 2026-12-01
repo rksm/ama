@@ -7,6 +7,7 @@ import {
   isExternalWebUrl,
   isSavedStorage,
   isSha256Hex,
+  isTrustedBackendUrl,
   matchOfflineKey,
   parseAppCode,
   parseCliUrls,
@@ -248,6 +249,15 @@ describe("CLI, settings, validation, and SSE parsing", () => {
     expect(resolveBackend([], parseSettings("bad json")).href).toBe(
       "http://127.0.0.1:4781/",
     );
+    // Plain HTTP off loopback is rejected as a backend.
+    expect(isTrustedBackendUrl("http://127.0.0.1:4781")).toBe(true);
+    expect(isTrustedBackendUrl("http://localhost:4781")).toBe(true);
+    expect(isTrustedBackendUrl("http://[::1]:4781")).toBe(true);
+    expect(isTrustedBackendUrl("https://storm.example.ts.net")).toBe(true);
+    expect(isTrustedBackendUrl("http://192.168.1.2:4781")).toBe(false);
+    expect(
+      resolveBackend(["http://evil.example/"], parseSettings("")).href,
+    ).toBe("http://127.0.0.1:4781/");
   });
 
   test("validates SHA-256 hex, AppCode, and SavedStorage", () => {

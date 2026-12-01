@@ -216,6 +216,14 @@ export function stripPageUrl(): string {
   dismissBtn.addEventListener("click", () => {
     void bridge.call("dismiss-notice", {});
   });
+  document.addEventListener("mouseup", (e) => {
+    if (
+      e.button === 0 &&
+      !e.target.closest(".strip-tab, .strip-new, .strip-dismiss")
+    ) {
+      void bridge.call("focus-tab", {});
+    }
+  });
 
   bridge.on(render);
   void bridge.call("ready", {}).then(render);

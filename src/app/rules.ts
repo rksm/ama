@@ -23,6 +23,20 @@ export function isExternalWebUrl(raw: string): boolean {
   return url?.protocol === "http:" || url?.protocol === "https:";
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/**
+ * Whether `raw` is a trusted backend address (APP.org, "Security"): HTTPS, or
+ * plain HTTP on the loopback interface only.
+ */
+export function isTrustedBackendUrl(raw: string): boolean {
+  const url = URL.parse(raw);
+  if (!url) return false;
+  if (url.protocol === "https:") return true;
+  if (url.protocol === "http:") return LOOPBACK_HOSTS.has(url.hostname);
+  return false;
+}
+
 /**
  * Resolves an optional tab address (a path like `/closed` or a full URL)
  * against `backend`. Returns null if it is not a dashboard page URL.
@@ -168,7 +182,9 @@ export function parseSettings(raw: string): AppSettings {
     if (!data || typeof data !== "object") return defaults;
     const obj = data as Record<string, unknown>;
     const url =
-      typeof obj.url === "string" && isExternalWebUrl(obj.url) ? obj.url : null;
+      typeof obj.url === "string" && isTrustedBackendUrl(obj.url)
+        ? obj.url
+        : null;
     const spellcheck = Array.isArray(obj.spellcheck)
       ? obj.spellcheck.filter((s): s is string => typeof s === "string")
       : defaults.spellcheck;
@@ -183,9 +199,10 @@ export function resolveBackend(
   cliUrls: readonly string[],
   settings: AppSettings,
 ): URL {
-  const raw = cliUrls[0] ?? settings.url ?? DEFAULT_BACKEND;
-  const parsed = URL.parse(raw) ?? new URL(DEFAULT_BACKEND);
-  return new URL(parsed.origin);
+  const candidate = cliUrls.find(isTrustedBackendUrl) ?? settings.url;
+  const raw =
+    candidate && isTrustedBackendUrl(candidate) ? candidate : DEFAULT_BACKEND;
+  return new URL(new URL(raw).origin);
 }
 
 /** Validates a SHA-256 hex digest before using it as a cache filename. */

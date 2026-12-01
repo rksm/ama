@@ -123,6 +123,53 @@ export function closeTab(
 }
 
 /**
+ * Closes every tab whose ID is in `ids`, pushing them onto the reopen stack in
+ * strip order (capped at MAX_REOPEN). When `selectId` is given and remains
+ * open, it is selected; otherwise if the selected tab closed, selection moves
+ * to the next surviving tab after it, else the one before, else null.
+ */
+export function closeTabs(
+  state: TabsState,
+  ids: ReadonlySet<string>,
+  storageOf?: (id: string) => SavedStorage | null,
+  selectId?: string,
+): { state: TabsState; closed: TabData[] } {
+  const closed = state.tabs.filter((t) => ids.has(t.id));
+  if (closed.length === 0) {
+    if (
+      selectId !== undefined &&
+      state.selectedId !== selectId &&
+      state.tabs.some((t) => t.id === selectId)
+    ) {
+      return { state: { ...state, selectedId: selectId }, closed: [] };
+    }
+    return { state, closed: [] };
+  }
+  const tabs = state.tabs.filter((t) => !ids.has(t.id));
+  let selectedId = state.selectedId;
+  if (selectId !== undefined && tabs.some((t) => t.id === selectId)) {
+    selectedId = selectId;
+  } else if (selectedId === null || ids.has(selectedId)) {
+    if (tabs.length === 0) {
+      selectedId = null;
+    } else {
+      const oldIndex = state.tabs.findIndex((t) => t.id === state.selectedId);
+      const after = state.tabs
+        .slice(oldIndex >= 0 ? oldIndex + 1 : 0)
+        .find((t) => !ids.has(t.id));
+      selectedId = after?.id ?? tabs[tabs.length - 1]?.id ?? null;
+    }
+  }
+  const entries: ClosedTab[] = closed.map((tab) => ({
+    url: tab.url,
+    title: tab.title,
+    storage: storageOf ? storageOf(tab.id) : tab.seed,
+  }));
+  const reopen = [...state.reopen, ...entries].slice(-MAX_REOPEN);
+  return { state: { tabs, selectedId, reopen }, closed };
+}
+
+/**
  * Closes every tab except `keepId`, pushing the closed tabs onto the reopen
  * stack in strip order (capped at MAX_REOPEN), and selects `keepId`.
  */
@@ -131,26 +178,11 @@ export function closeOtherTabs(
   keepId: string,
   storageOf?: (id: string) => SavedStorage | null,
 ): { state: TabsState; closed: TabData[] } {
-  const kept = state.tabs.find((t) => t.id === keepId);
-  if (!kept) return { state, closed: [] };
-  const closed = state.tabs.filter((t) => t.id !== keepId);
-  if (closed.length === 0) {
-    return {
-      state:
-        state.selectedId === keepId ? state : { ...state, selectedId: keepId },
-      closed: [],
-    };
-  }
-  const entries: ClosedTab[] = closed.map((tab) => ({
-    url: tab.url,
-    title: tab.title,
-    storage: storageOf ? storageOf(tab.id) : tab.seed,
-  }));
-  const reopen = [...state.reopen, ...entries].slice(-MAX_REOPEN);
-  return {
-    state: { tabs: [kept], selectedId: keepId, reopen },
-    closed,
-  };
+  if (!state.tabs.some((t) => t.id === keepId)) return { state, closed: [] };
+  const others = new Set(
+    state.tabs.filter((t) => t.id !== keepId).map((t) => t.id),
+  );
+  return closeTabs(state, others, storageOf, keepId);
 }
 
 /**
