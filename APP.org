@@ -92,6 +92,19 @@ Checked on 2026-12-01 against the nixpkgs of =flake.lock=:
 - The app must add a context menu, the zoom keys, and the keys for Back and Forward itself, since Electron has none of them.
 - On Linux, Electron's spellchecker downloads its Hunspell dictionaries from Google's CDN once and keeps them in the data folder. On macOS it uses the system's checker. No text of Robert's leaves the machine.
 
+** Phase 0's results
+
+A worker checked these on 2026-12-01 on storm, with Electron 45.2.1 in a private headless GNOME session with IBus, against a test dashboard of fake agents:
+
+- Keys from the compositor reach the page without an application menu: =C-n=, =C-t=, =C-w=, =C-SPC= (as key ~Unidentified~ and code ~Space~, which =keys.ts= already names), =C-x C-f=, =M-x=, =s-p=, =s-n=, =s-f=, =s-b= (with ~metaKey~), a fast =h ,= chord, =C-TAB=, and =C-PgDn=.
+- =C-y= pastes another program's text and image at the first press, through ~navigator.clipboard.read~ with the permission handler.
+- A view with ~setVisible(false)~ has ~document.visibilityState~ ~hidden~ and no focus, so its unread conversation stays unread until its tab is selected.
+- ~--ignore-connections-limit~ takes the host alone, such as =127.0.0.1=: four conversation tabs on the loopback address then get their live updates, and a prompt goes through in about 1 s. With =host:port= the tabs stall as without the switch.
+- A sandboxed CommonJS preload seeds ~sessionStorage~ before the frame's script runs, and the frame restores a split layout from it.
+- An ESM main process imports a second logic file, ends the first one's listeners, and keeps the views and their documents.
+- GNOME matches the window to =ama.desktop= and shows its icon, with ~app.setDesktopName("ama.desktop")~.
+- A top-level ~await app.whenReady()~ in an ESM main file hangs Electron 45. The permission check handler gets ~requestingOrigin~ with a trailing =/=.
+
 ** Of ama
 
 - Each tab keeps its state in ~sessionStorage~: ~ama-layout~, ~ama-active-window~, ~ama-buffers~, ~herdr-dashboard-tab-name~, the overview's filters with ~filters-per-tab~, the side chats, Clippy's box, and during a reload ~ama-reload~ (=src/page/reload.ts=, which writes it in ~saveSnapshot~).
@@ -373,7 +386,7 @@ Done when Robert uses the app on airy.
 
 * Open items
 
-- Phase 0's results, above all the loopback switch, the hidden view, and how the compiled build serves the logic.
+- How the compiled build serves the logic: check 7 of phase 0, with the server's worker.
 - The strip's look: phase 3's mockups.
 - The Mac's keys: phase 7's question round.
 
