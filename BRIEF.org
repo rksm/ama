@@ -2642,7 +2642,7 @@ A server of Claude Code, Codex, or Pi that speaks HTTP can sign in with OAuth (=
 - "+ Add server" opens the form: the scope, HTTP or stdio, the URL with headers, a bearer token variable, and OAuth's client, secret, callback port, and scopes, or the command with its arguments, environment, and folder, and the other harnesses to write it to. Secrets show masked.
 - The sign-in view shows the link, a spinner while it waits, the paste field, and Cancel.
 - After a change, a banner says "Config changed — reload MCP servers" with "Reload now" when a reload failed, or "Config changed — restart agent to apply" with "Restart agent", which asks first. Nothing restarts an agent by itself.
-- Closing the dialog, with =ESC=, =C-g=, or =✕=, ends its requests and its poll. A sign-in that runs goes on at the server until it ends there.
+- Closing the dialog, with =ESC=, =C-g=, =✕=, or a click or tap on the backdrop, ends its requests and its poll. A sign-in that runs goes on at the server until it ends there.
 
 *** The MCP command
 

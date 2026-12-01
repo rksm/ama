@@ -23,6 +23,7 @@ import {
   startAvy,
 } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
+import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
 import {
   type Caret,
   type Carets,
@@ -62,6 +63,7 @@ import {
 } from "./keys.ts";
 import {
   bindPaletteKeys,
+  closePalette,
   openActions,
   openPalette,
   type PaletteEntry,
@@ -1002,10 +1004,53 @@ for (const type of ["keydown", "pointerdown"]) {
     { capture: true },
   );
 }
+/** Modal dialogs that already have their backdrop-dismiss listeners. */
+const wiredDialogs = new WeakSet<HTMLDialogElement>();
+
+/**
+ * Dismisses a modal dialog on a click or tap on its backdrop. The click
+ * listener sits on the dialog itself so iOS Safari treats taps on the
+ * backdrop as clickable, and requiring pointerdown on the backdrop keeps a
+ * drag out of the dialog from closing it.
+ */
+function wireBackdropDismiss(dialog: HTMLDialogElement): void {
+  if (wiredDialogs.has(dialog)) return;
+  wiredDialogs.add(dialog);
+  let down: Point | null = null;
+  dialog.addEventListener("pointerdown", (e) => {
+    const point = { x: e.clientX, y: e.clientY };
+    down =
+      dialog.matches(":modal") &&
+      e.isPrimary &&
+      e.button === 0 &&
+      e.target === dialog &&
+      outsideBox(dialog.getBoundingClientRect(), point)
+        ? point
+        : null;
+  });
+  dialog.addEventListener("pointercancel", () => {
+    down = null;
+  });
+  dialog.addEventListener("close", () => {
+    down = null;
+  });
+  dialog.addEventListener("click", (e) => {
+    const start = down;
+    down = null;
+    if (!start || !dialog.matches(":modal") || e.target !== dialog) return;
+    const up = { x: e.clientX, y: e.clientY };
+    if (!backdropDismiss(dialog.getBoundingClientRect(), start, up)) return;
+    if (dialog === paletteDialog) closePalette();
+    else dialog.close("");
+  });
+}
+
 new MutationObserver((records) => {
   for (const { target } of records) {
-    if (target instanceof HTMLDialogElement && target.matches(":modal"))
+    if (target instanceof HTMLDialogElement && target.matches(":modal")) {
       opener = lastRun && { dialog: target.id, ...lastRun };
+      wireBackdropDismiss(target);
+    }
   }
 }).observe(document.body, { subtree: true, attributeFilter: ["open"] });
 

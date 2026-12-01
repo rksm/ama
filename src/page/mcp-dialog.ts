@@ -7,9 +7,9 @@
 // mcp.ts holds what needs no DOM.
 //
 // One dialog serves both, and this module adds it to the page, so no page
-// holds its markup. Closing it, by ESC, C-g, or ✕, ends its requests and
-// its poll of a sign-in; a sign-in that runs goes on at the server until
-// it ends there.
+// holds its markup. Closing it, by ESC, C-g, ✕, or tapping the backdrop,
+// ends its requests and its poll of a sign-in; a sign-in that runs goes on
+// at the server until it ends there.
 
 import { harnessName } from "../conversation/marker.ts";
 import { errorMessage } from "../shared/errors.ts";

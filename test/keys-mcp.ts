@@ -581,3 +581,84 @@ test("both dialogs fit at 1280 and 390 px", async () => {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
 });
+
+test("tapping or clicking the backdrop dismisses a modal dialog without clicking through", async () => {
+  const mouse = async (type: string, x: number, y: number) =>
+    cdp("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: "left",
+      clickCount: type === "mouseMoved" ? 0 : 1,
+    });
+  const tap = async (x: number, y: number) => {
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y, id: 1 }],
+    });
+    await cdp("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  };
+  const boxOf = (id: string) =>
+    js<{ left: number; right: number; top: number; bottom: number }>(
+      `(() => {
+        const { left, right, top, bottom } = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect();
+        return { left, right, top, bottom };
+      })()`,
+    );
+
+  try {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await cdp("Emulation.setTouchEmulationEnabled", {
+      enabled: true,
+      maxTouchPoints: 5,
+    });
+    await load(conversation);
+    await waitFor(async () => !(await segment()).hidden, "the MCP segment");
+    await openAgentDialog();
+
+    const box = await boxOf("mcp-dialog");
+    // A tap inside the dialog's own padding does not close it.
+    await tap(Math.round(box.left + 4), Math.round(box.top + 4));
+    expect(await isOpen("mcp-dialog")).toBe(true);
+
+    // Dragging from inside the dialog onto the backdrop does not close it.
+    const outsideY = Math.max(4, Math.round(box.top / 2));
+    await mouse(
+      "mousePressed",
+      Math.round(box.left + 20),
+      Math.round(box.top + 20),
+    );
+    await mouse("mouseMoved", Math.round(box.left + 20), outsideY);
+    await mouse("mouseReleased", Math.round(box.left + 20), outsideY);
+    expect(await isOpen("mcp-dialog")).toBe(true);
+
+    // A tap on the backdrop above the dialog closes it and does not click the page underneath.
+    await js(
+      `window.__underClicks = 0; document.querySelector(".mode-line")?.addEventListener("click", () => { window.__underClicks++; }, { once: true });`,
+    );
+    await tap(Math.round((box.left + box.right) / 2), outsideY);
+    await until(`!${DIALOG}.open`);
+    expect(await js<number>("window.__underClicks")).toBe(0);
+
+    // The palette closes on a backdrop tap too.
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    const paletteBox = await boxOf("palette");
+    await tap(
+      Math.round((paletteBox.left + paletteBox.right) / 2),
+      Math.min(896, Math.round((paletteBox.bottom + 900) / 2)),
+    );
+    await until(`!document.getElementById("palette").open`);
+  } finally {
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
