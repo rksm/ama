@@ -52,8 +52,9 @@ export interface TabMarks {
 /**
  * The events that the app sends a page. `snapshot`: write the reload
  * snapshot into sessionStorage now, since the app quits or closes the tab.
+ * `rename`: run rename-tab, as the strip's tab menu asks.
  */
-export type AppEvent = "snapshot";
+export type AppEvent = "snapshot" | "rename";
 
 /** The bridge, as the preload gives it the dashboard's top frame. */
 export interface AppBridge {
