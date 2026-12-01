@@ -1437,6 +1437,8 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~quota.key-file~ | an absolute path, or one from =~/=, or null | null | A file on the server's machine that holds the proxy's management key in plain text. Quota is off while it is null. |
 | ~quota.refresh-minutes~ | a number from 1 on | 5 | How long an answer of the quota serves before the server asks the providers again. |
 | ~quota.auto-refresh~ | ~true~ or ~false~ | ~true~ | Whether the server fetches the quota anew by itself while a page is open or any agent is working, once the answer is older than ~quota.refresh-minutes~. |
+| ~app.url~ | an http or https URL, or ~null~ | ~null~ | The dashboard backend that Ama, the desktop app, opens. ~null~ opens =http://127.0.0.1:4781=. A URL on ~ama app~'s command line wins. |
+| ~app.spellcheck~ | a list of language codes, such as ~[en-US, de-DE]~, or ~[]~ | ~[en-US, de-DE]~ | The languages for Ama's spellchecker. ~[]~ turns spellcheck off. |
 | ~agent-models.<agent>.model~, ~agent-models.<agent>.effort~ | one word each, by the names that the agent's program takes on its command line | the program's own | The model and the effort that a new ~claude~, ~codex~, or ~pi~ agent starts with (see [[*Starting agents]]). Resume and Fork do not use them: they go on with the model and effort of their record. |
 | ~labels.rules~ | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
 | ~labels.ai~ | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
@@ -2853,6 +2855,7 @@ The other commands need no dashboard:
 - ~ama mcp~ reads and changes the MCP servers in the harnesses' config files of this machine ([[*The MCP command]]).
 - ~ama show FILE [--title TITLE]~ shows an HTML page or a picture in the conversation of the agent that runs it ([[*Artifacts]]).
 - ~ama quota [--me | --agent ID] [--model MODEL] [--session NAME] [--format md|json]~ prints the model accounts' quota and forecasts from the snapshot pushed to this machine's runtime folder, and with ~--me~ or ~--agent ID~ adds that agent's and its local workers' spend and estimated quota window share ([[*Quota]]).
+- ~ama app [URL...]~ runs Ama, the desktop app, through ~$AMA_APP~ with any URLs to open, and fails when ~$AMA_APP~ is unset. ~ama app --settings~ prints =config.yaml='s ~app~ section as JSON, for the app's bootstrap.
 - ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, ~close~, which tells it how it closes itself, ~quota~, which tells it how it checks model pool quota and paces work, and ~live~, which tells a meta agent how it changes the running app.
 - ~ama run~ is an agent's runner, which only its unit starts.
 

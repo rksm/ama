@@ -4,7 +4,7 @@
 
 import { hostname } from "node:os";
 import { parseArgs } from "node:util";
-import { COMMANDS, runCli, USAGE } from "./cli.ts";
+import { appCommand, COMMANDS, runCli, USAGE } from "./cli.ts";
 import { liveCommand } from "./live/commands.ts";
 import { serveEval, serverSocket } from "./live/eval.ts";
 import { showCommand } from "./runner/artifacts.ts";
@@ -43,6 +43,9 @@ if (args[0] === "show") {
 }
 if (args[0] === "quota") {
   process.exit(await quotaCommand(args.slice(1), process.env));
+}
+if (args[0] === "app") {
+  process.exit(await appCommand(args.slice(1), process.env));
 }
 if (args[0] === "skill") {
   const text = Object.hasOwn(SKILLS, args[1] ?? "") && SKILLS[args[1] ?? ""];

@@ -865,6 +865,67 @@ test("labels.ai turns the AI's labels off, and labels.ai-exclude names labels th
     );
 });
 
+test("the app section sets the backend URL and the spellchecker's languages", () => {
+  expect(DEFAULT_CONFIG.app).toEqual({
+    url: null,
+    spellcheck: ["en-US", "de-DE"],
+  });
+  expect(parseConfig("app:\n").app).toEqual(DEFAULT_CONFIG.app);
+  expect(
+    parseConfig(
+      [
+        "app:",
+        "  url: https://storm.example.ts.net",
+        "  spellcheck: [en-GB, fr]",
+      ].join("\n"),
+    ).app,
+  ).toEqual({
+    url: "https://storm.example.ts.net",
+    spellcheck: ["en-GB", "fr"],
+  });
+  expect(
+    parseConfig("app:\n  url: http://127.0.0.1:4781/\n  spellcheck: []\n").app,
+  ).toEqual({
+    url: "http://127.0.0.1:4781/",
+    spellcheck: [],
+  });
+  expect(parseConfig("app:\n  url: null\n").app).toEqual(DEFAULT_CONFIG.app);
+  for (const [text, problem] of [
+    ["app: true", "app must hold keys"],
+    [
+      "app: {url: ftp://storm.example.ts.net}",
+      "app.url must be an http or https URL",
+    ],
+    ["app: {url: javascript:alert(1)}", "app.url must be an http or https URL"],
+    ["app: {url: file:///etc/passwd}", "app.url must be an http or https URL"],
+    ["app: {url: not-a-url}", "app.url must be an http or https URL"],
+    [
+      'app: {url: "http://example.com/a b"}',
+      "app.url must be an http or https URL",
+    ],
+    ["app: {url: 4781}", "app.url must be an http or https URL"],
+    [
+      "app: {spellcheck: en-US}",
+      "app.spellcheck must be a list of language codes",
+    ],
+    [
+      'app: {spellcheck: [""]}',
+      "app.spellcheck must be a list of language codes",
+    ],
+    [
+      "app: {spellcheck: [en_US]}",
+      "app.spellcheck must be a list of language codes",
+    ],
+    [
+      "app: {spellcheck: [7]}",
+      "app.spellcheck must be a list of language codes",
+    ],
+    ["app: {zoom: 1}", 'unknown key "app.zoom"'],
+  ] as const) {
+    expect(() => parseConfig(text)).toThrow(problem);
+  }
+});
+
 test("edit-config makes a missing config file from the template, keeps one that exists, and opens it", async () => {
   const root = await mkdtemp(join(tmpdir(), "herdr-dashboard-config-"));
   const file = join(root, "herdr-dashboard", "config.yaml");

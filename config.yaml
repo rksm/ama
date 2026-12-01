@@ -403,6 +403,16 @@ quota:
   refresh-minutes: 5
   auto-refresh: true
 
+# Ama, the desktop app (APP.org). The app reads this section at launch
+# through `ama app --settings`.
+app:
+  # The dashboard backend that the app opens, an http or https URL, or null
+  # for http://127.0.0.1:4781. A URL on `ama app`'s command line wins.
+  url: null
+  # The languages for the app's spellchecker, as BCP 47 tags, or [] to turn
+  # spellcheck off.
+  spellcheck: [en-US, de-DE]
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and

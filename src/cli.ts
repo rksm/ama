@@ -14,6 +14,9 @@ import {
   WatchError,
   watchGroup,
 } from "./group-watch.ts";
+import { type Env, configFile as machineConfigFile } from "./runner/paths.ts";
+import { readConfig } from "./server/config.ts";
+import { errorMessage } from "./shared/errors.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import type { PricesJson } from "./view/stats.ts";
 import {
@@ -124,6 +127,12 @@ export const USAGE = `Usage:
       also summarizes that agent's and its local workers' turns, tokens,
       notional cost, and estimated share of the current quota windows.
 
+  ama app [URL...]
+      Starts Ama, the desktop app ($AMA_APP), with any URLs to open. Fails
+      when $AMA_APP is not set (the app is not installed).
+  ama app --settings [--config FILE]
+      Prints config.yaml's app section as JSON, for the app's bootstrap.
+
   ama skill NAME
       Prints the text of one of the app's own skills, as the code that runs
       has it. spawn says how an agent starts another agent, show how it
@@ -154,6 +163,82 @@ Filters, as on the page and in GET /api/agents:
 
 Exit codes: 0 done; 1 the dashboard failed or did not answer; 2 bad
 arguments; 3 the wait ran out, and the output shows the summaries so far.`;
+
+/** Usage of `ama app`. */
+export const APP_USAGE = `Usage:
+  ama app [URL...]
+      Starts Ama, the desktop app ($AMA_APP), with any URLs or flags to pass
+      along. Fails when $AMA_APP is not set.
+  ama app --settings [--config FILE]
+      Prints config.yaml's app section as JSON, for the app's bootstrap.
+      --config defaults to $AMA_CONFIG, else ~/.config/all-my-agents/config.yaml.`;
+
+/**
+ * `ama app [URL...]` and `ama app --settings` (APP.org, "Config and `ama app`").
+ * Runs `$AMA_APP` with all arguments, or prints config.yaml's `app` section as JSON.
+ */
+export async function appCommand(
+  args: string[],
+  env: Env,
+  say: (line: string) => void = (line) => console.log(line),
+): Promise<number> {
+  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+    say(APP_USAGE);
+    return 0;
+  }
+  if (args[0] === "--settings") {
+    let values: { settings?: boolean; config?: string };
+    let positionals: string[];
+    try {
+      ({ values, positionals } = parseArgs({
+        args,
+        options: {
+          settings: { type: "boolean" },
+          config: { type: "string" },
+        },
+        allowPositionals: true,
+      }));
+    } catch (err) {
+      console.error(
+        `ama app: ${errorMessage(err)}\nRun ama app --help for the usage.`,
+      );
+      return 2;
+    }
+    if (positionals.length > 0) {
+      console.error(
+        `ama app --settings takes no arguments, got ${JSON.stringify(positionals[0])}\nRun ama app --help for the usage.`,
+      );
+      return 2;
+    }
+    const file = values.config ?? machineConfigFile(env);
+    try {
+      say(JSON.stringify(readConfig(file).app, null, 2));
+      return 0;
+    } catch (err) {
+      console.error(`ama app: ${file}: ${errorMessage(err)}`);
+      return 1;
+    }
+  }
+  const program = env.AMA_APP;
+  if (!program) {
+    console.error(
+      "Ama, the desktop app, is not installed (AMA_APP is not set).",
+    );
+    return 1;
+  }
+  try {
+    const child = Bun.spawn([program, ...args], {
+      env: env as Record<string, string>,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    return await child.exited;
+  } catch (err) {
+    console.error(`ama app: cannot run ${program}: ${errorMessage(err)}`);
+    return 1;
+  }
+}
 
 /** Longer than the server's own limit on a wait, which ends a wait first. */
 const WAIT_DEADLINE_MS = 10 * 60_000;
