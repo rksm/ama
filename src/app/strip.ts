@@ -130,6 +130,16 @@ html, body {
 .tab:hover:not(.selected) {
   background: var(--sel);
 }
+.strip.is-dragging,
+.strip.is-dragging .tab {
+  cursor: grabbing;
+}
+.strip.is-dragging .tab-close {
+  pointer-events: none;
+}
+.tab.dragging {
+  opacity: 0.72;
+}
 .tab.selected {
   background: var(--ml);
   color: var(--ml-text);
@@ -319,6 +329,9 @@ html, body {
   const noticeText = document.getElementById("notice-text");
   const dismissBtn = document.getElementById("notice-dismiss");
   const CLOSE_SVG = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  const DRAG_THRESHOLD = 5;
+  let drag = null;
+  let suppressClick = false;
 
   function applyTheme(theme) {
     if (theme === "light" || theme === "dark") {
@@ -371,7 +384,8 @@ html, body {
     stripEl.classList.toggle("many", many);
 
     tabsEl.textContent = "";
-    for (const tab of tabs) {
+    for (let index = 0; index < tabs.length; index++) {
+      const tab = tabs[index];
       const unloaded = !tab.loaded;
       const blocked = !unloaded && tab.marks ? tab.marks.blocked : 0;
       const unread = !unloaded && tab.marks ? tab.marks.unread : 0;
@@ -382,6 +396,9 @@ html, body {
       if (unloaded) el.classList.add("unloaded");
       if (blocked > 0) el.classList.add("has-blocked");
       if (unread > 0) el.classList.add("has-unread");
+      if (drag && drag.moved && drag.id === tab.id) {
+        el.classList.add("dragging");
+      }
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", tab.selected ? "true" : "false");
       el.dataset.tabId = tab.id;
@@ -405,21 +422,38 @@ html, body {
       close.innerHTML = CLOSE_SVG;
       close.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (suppressClick) return;
         void bridge.call("close-tab", { id: tab.id });
       });
       el.appendChild(close);
 
       el.addEventListener("click", () => {
+        if (suppressClick) return;
         void bridge.call("select-tab", { id: tab.id });
       });
       el.addEventListener("mousedown", (e) => {
-        if (e.button === 1) e.preventDefault();
+        if (e.button === 1) {
+          e.preventDefault();
+          return;
+        }
+        if (e.button === 0 && !e.target.closest(".tab-close")) {
+          drag = {
+            id: tab.id,
+            startX: e.clientX,
+            moved: false,
+            currentIndex: index,
+          };
+        }
       });
       el.addEventListener("auxclick", (e) => {
         if (e.button === 1) {
           e.preventDefault();
           void bridge.call("close-tab", { id: tab.id });
         }
+      });
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        void bridge.call("tab-menu", { id: tab.id });
       });
       tabsEl.appendChild(el);
     }
@@ -445,12 +479,64 @@ html, body {
   dismissBtn.addEventListener("click", () => {
     void bridge.call("dismiss-notice", {});
   });
-  document.addEventListener("mouseup", (e) => {
+  window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    if (!drag.moved) {
+      if (Math.abs(e.clientX - drag.startX) < DRAG_THRESHOLD) return;
+      drag.moved = true;
+      stripEl.classList.add("is-dragging");
+      const active = tabsEl.querySelector(
+        '.tab[data-tab-id="' + CSS.escape(drag.id) + '"]',
+      );
+      if (active) active.classList.add("dragging");
+    }
+    const tabEls = [...tabsEl.querySelectorAll(".tab")];
+    if (tabEls.length < 2) return;
+    let target = tabEls.length - 1;
+    for (let i = 0; i < tabEls.length; i++) {
+      const rect = tabEls[i].getBoundingClientRect();
+      if (e.clientX < rect.left + rect.width / 2) {
+        target = i;
+        break;
+      }
+    }
+    if (target !== drag.currentIndex) {
+      drag.currentIndex = target;
+      void bridge.call("move-tab-to", { id: drag.id, toIndex: target });
+    }
+  });
+
+  window.addEventListener("mouseup", (e) => {
+    if (drag) {
+      const wasDrag = drag.moved;
+      drag = null;
+      stripEl.classList.remove("is-dragging");
+      for (const el of tabsEl.querySelectorAll(".tab.dragging")) {
+        el.classList.remove("dragging");
+      }
+      if (wasDrag) {
+        suppressClick = true;
+        setTimeout(() => {
+          suppressClick = false;
+        }, 0);
+        void bridge.call("focus-tab", {});
+        return;
+      }
+    }
     if (
       e.button === 0 &&
       !e.target.closest(".tab, .new-tab, .strip-dismiss")
     ) {
       void bridge.call("focus-tab", {});
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    if (!drag) return;
+    drag = null;
+    stripEl.classList.remove("is-dragging");
+    for (const el of tabsEl.querySelectorAll(".tab.dragging")) {
+      el.classList.remove("dragging");
     }
   });
 
