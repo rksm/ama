@@ -101,7 +101,10 @@ export const DEFAULT_BACKEND = "http://127.0.0.1:4781";
 export const APP_ROUTES = {
   /**
    * GET: the logic's bundle, an ES module for Node, with electron left
-   * external. With ?hash=H it answers only that bundle, and 404 for another.
+   * external. Answers with the headers `X-Ama-Needs` (the logic's `NEEDS`
+   * version) and `X-Ama-Hash` (the bundle's SHA-256 hex), so the bootstrap can
+   * check the version before importing a bundle. With ?hash=H it answers only
+   * that bundle, and 404 for another.
    */
   logic: "/api/app/logic",
   /**

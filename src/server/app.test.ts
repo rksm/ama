@@ -205,12 +205,16 @@ test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and stre
     "text/javascript; charset=utf-8",
   );
   expect(okRes.headers.get("cache-control")).toBe("no-store");
+  expect(okRes.headers.get("x-ama-needs")).toBe("3");
+  expect(okRes.headers.get("x-ama-hash")).toBe(expectedHash);
   expect(await okRes.text()).toBe("export function attach() {}\n");
 
   const matchRes = await fetch(
     new URL(`${APP_ROUTES.logic}?hash=${expectedHash}`, server.url),
   );
   expect(matchRes.status).toBe(200);
+  expect(matchRes.headers.get("x-ama-needs")).toBe("3");
+  expect(matchRes.headers.get("x-ama-hash")).toBe(expectedHash);
   expect(await matchRes.text()).toBe("export function attach() {}\n");
 
   const missRes = await fetch(

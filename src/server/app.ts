@@ -45,7 +45,9 @@
 // 3. Logic bundle:
 //    `GET /api/app/logic` or `GET /api/app/logic?hash=<sha256>`
 //    - Answers `200 OK` (`Content-Type: text/javascript; charset=utf-8`,
-//      `Cache-Control: no-store`) with the Node ES module bytes.
+//      `Cache-Control: no-store`, `X-Ama-Needs: <needs>`, `X-Ama-Hash: <sha256>`)
+//      with the Node ES module bytes so the bootstrap can check `NEEDS` before
+//      importing.
 //    - When `?hash=H` does not match the served bundle's SHA-256, answers `404`.
 //
 // 4. Live evaluation (`ama live eval app/<id> FILE`):
@@ -272,6 +274,8 @@ export class AppLogic {
       headers: {
         "Content-Type": "text/javascript; charset=utf-8",
         "Cache-Control": "no-store",
+        "X-Ama-Needs": String(bundle.needs),
+        "X-Ama-Hash": bundle.hash,
       },
     });
   }
