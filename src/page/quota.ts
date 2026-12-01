@@ -23,9 +23,11 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   type Forecast,
   forecast,
+  isAuthError,
   type PaceForecast,
   type PoolWindow,
   poolName,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   type QuotaPool,
@@ -554,11 +556,14 @@ export function openQuota(
       for (const a of accounts) {
         const own = a.windows.find((x) => x.name === w.name);
         const resting = (a.coolingUntil ?? 0) > now;
+        const proxyErr = proxyErrorMessage(a, now);
         const state = a.disabled
           ? `<span class="dim">disabled, not counted</span>`
           : resting
             ? `<span class="out">cooldown to ${quotaTime(a.coolingUntil ?? 0, now)}</span>`
-            : "usable";
+            : proxyErr
+              ? `<span class="out" title="${esc(proxyErr)}">${isAuthError(a, now) ? "auth error" : "error"}</span>`
+              : "usable";
         html += `<span class="who">${esc(a.label)}</span><span>${state}</span>`;
         if (!own) {
           html += `<span class="n dim">?</span><span class="unknown">names no such window</span><span class="col-seen dim">${a.observedAt ? `${shortAge(a.observedAt, now)} ago` : ""}</span>`;
@@ -631,11 +636,27 @@ export function openQuota(
             "Cooldown",
             `<span class="out" title="${esc(a.message)}">${esc(a.label)} until ${quotaTime(until, now)}</span>, in ${duration(until - now)}. It counts with its use.`,
           ]);
-        if (a.error)
+        const proxyErr = proxyErrorMessage(a, now);
+        if (isAuthError(a, now) && proxyErr) {
+          facts.push([
+            "Auth error",
+            `<span class="out">${esc(a.label)}: ${esc(proxyErr)}.</span> Re-authenticate or disable it in CLIProxyAPI.`,
+          ]);
+        } else if (a.error) {
+          const extra =
+            proxyErr && !a.error.includes(proxyErr)
+              ? ` (proxy: ${esc(proxyErr)})`
+              : "";
           facts.push([
             "No answer",
-            `<span class="tight">The provider did not answer for ${esc(a.label)}: ${esc(a.error)}.</span> ${a.observedAt ? `Its numbers are those of ${quotaTime(a.observedAt, now)}, ${shortAge(a.observedAt, now)} old.` : "It has no numbers."}`,
+            `<span class="tight">The provider did not answer for ${esc(a.label)}: ${esc(a.error)}${extra}.</span> ${a.observedAt ? `Its numbers are those of ${quotaTime(a.observedAt, now)}, ${shortAge(a.observedAt, now)} old.` : "It has no numbers."}`,
           ]);
+        } else if (proxyErr) {
+          facts.push([
+            "Proxy error",
+            `<span class="tight">${esc(a.label)}: ${esc(proxyErr)}.</span>`,
+          ]);
+        }
       }
       const credits = accounts.filter((a) => a.credits);
       if (credits.length)

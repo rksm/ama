@@ -4,7 +4,9 @@
 
 import { errorMessage } from "../shared/errors.ts";
 import {
+  isAuthError,
   poolName,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   quotaTime,
@@ -253,13 +255,20 @@ function trace(
   if (cooling) return steps;
 
   if (d.tier === "hold") {
-    add(
-      true,
-      acc?.error && acc.observedAt !== null
-        ? `No answer for ${dur(t - acc.observedAt)}: ${acc.error}, older than ${dur(R.staleErrorMs)}`
-        : "No numbers yet",
-      `hold ${sign(d.currentPriority)}`,
-    );
+    const proxyErr = acc ? proxyErrorMessage(acc, t) : null;
+    let text: string;
+    if (acc && isAuthError(acc, t) && proxyErr) {
+      text = `Proxy auth error: ${proxyErr}`;
+    } else if (acc?.error && acc.observedAt !== null) {
+      text = `No answer for ${dur(t - acc.observedAt)}: ${acc.error}, older than ${dur(R.staleErrorMs)}`;
+    } else if (acc?.error) {
+      text = `No quota numbers: ${acc.error}`;
+    } else if (proxyErr) {
+      text = `Proxy error: ${proxyErr}`;
+    } else {
+      text = "No numbers yet";
+    }
+    add(true, text, `hold ${sign(d.currentPriority)}`);
     return steps;
   }
   add(

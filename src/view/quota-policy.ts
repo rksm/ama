@@ -5,7 +5,9 @@
 import {
   forecastAccounts,
   hourOfWeek,
+  isAuthError,
   parseWindow,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   type QuotaWindow,
@@ -359,6 +361,7 @@ export interface PoolPolicyContext {
 }
 
 function isHoldAccount(account: QuotaAccount, now: number): boolean {
+  if (isAuthError(account, now)) return true;
   const staleError =
     account.error !== null &&
     (account.observedAt === null ||
@@ -471,15 +474,14 @@ export function evaluateAccountPolicy(
     };
   }
 
-  // 3. Hold priority unchanged if live fetch failed and last observation is stale,
-  // or if no quota observation has ever been seen for this account.
-  const staleError =
-    account.error !== null &&
-    (account.observedAt === null ||
-      now - account.observedAt > POLICY_RULES.staleErrorMs);
-  const neverObserved =
-    account.observedAt === null && account.windows.length === 0;
-  if (staleError || neverObserved) {
+  // 3. Hold priority unchanged if CLIProxyAPI reports an auth error, if live
+  // fetch failed and last observation is stale, or if no quota observation has
+  // ever been seen for this account.
+  const proxyErr = proxyErrorMessage(account, now);
+  if (isAuthError(account, now) && proxyErr) {
+    warnings.push(
+      `Auth error (${proxyErr}) — re-authenticate or disable this account in CLIProxyAPI.`,
+    );
     return {
       id: account.id,
       label: account.label,
@@ -489,9 +491,46 @@ export function evaluateAccountPolicy(
       currentWeight,
       recommendedPriority: currentPriority,
       tier: "hold",
-      reason: staleError
-        ? `Provider error (${account.error}) with stale numbers; holding priority ${currentPriority}`
-        : "No quota numbers observed yet; holding current priority",
+      reason: `Proxy auth error (${proxyErr}); holding priority ${currentPriority}`,
+      weekly,
+      short,
+      warnings,
+    };
+  }
+
+  const staleError =
+    account.error !== null &&
+    (account.observedAt === null ||
+      now - account.observedAt > POLICY_RULES.staleErrorMs);
+  const neverObserved =
+    account.observedAt === null && account.windows.length === 0;
+  if (staleError || neverObserved) {
+    let reason: string;
+    if (staleError) {
+      const detail =
+        proxyErr && !account.error?.includes(proxyErr)
+          ? `${proxyErr}; ${account.error}`
+          : account.error;
+      const freshness =
+        account.observedAt === null
+          ? "with no quota numbers"
+          : "with stale numbers";
+      reason = `Provider error (${detail}) ${freshness}; holding priority ${currentPriority}`;
+    } else if (proxyErr) {
+      reason = `Proxy error (${proxyErr}) with no quota numbers; holding priority ${currentPriority}`;
+    } else {
+      reason = "No quota numbers observed yet; holding current priority";
+    }
+    return {
+      id: account.id,
+      label: account.label,
+      provider: account.provider,
+      disabled: false,
+      currentPriority,
+      currentWeight,
+      recommendedPriority: currentPriority,
+      tier: "hold",
+      reason,
       weekly,
       short,
       warnings,

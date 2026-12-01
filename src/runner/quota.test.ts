@@ -190,6 +190,39 @@ describe("ama quota", () => {
     expect(json.stale).toBe(true);
   });
 
+  test("surfaces per-account auth errors under their pool in markdown output", async () => {
+    const quota = await sampleQuota();
+    const broken: QuotaJson = {
+      ...quota,
+      accounts: [
+        ...quota.accounts,
+        {
+          id: "claude-broken.json",
+          provider: "claude",
+          label: "broken@example.com",
+          plan: null,
+          disabled: false,
+          coolingUntil: null,
+          status: "error",
+          message: "unauthorized (refresh token invalid)",
+          observedAt: null,
+          error: "unauthorized (refresh token invalid)",
+          windows: [],
+          credits: null,
+          requests: { success: 0, failed: 0, recent: [] },
+        },
+      ],
+    };
+    const md = quotaMarkdown(
+      { quota: broken, error: null },
+      null,
+      quota.fetchedAt,
+    );
+    expect(md).toContain(
+      "- Note: broken@example.com: auth error (unauthorized (refresh token invalid))",
+    );
+  });
+
   test("rejects unknown flags or bad format with exit code 2", async () => {
     expect((await runQuota(["--format", "xml"])).code).toBe(2);
     expect((await runQuota(["extra"])).code).toBe(2);

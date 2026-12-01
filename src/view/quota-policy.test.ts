@@ -255,6 +255,39 @@ describe("evaluateAccountPolicy", () => {
     );
     expect(stale.tier).toBe("hold");
     expect(stale.recommendedPriority).toBe(1);
+    expect(stale.reason).toContain("with stale numbers");
+
+    // Never-observed account with an error says "with no quota numbers"
+    const noNumbers = evaluateAccountPolicy(
+      acct("c", [], {
+        priority: 0,
+        error: "api.anthropic.com answered 429: Rate limited",
+        observedAt: null,
+      }),
+      NOW,
+    );
+    expect(noNumbers.tier).toBe("hold");
+    expect(noNumbers.reason).toContain("with no quota numbers");
+
+    // Proxy auth error surfaces directly and warns to re-authenticate or disable
+    const authErr = evaluateAccountPolicy(
+      acct("d", [], {
+        priority: 0,
+        status: "error",
+        message: "unauthorized (refresh token invalid)",
+        error: "unauthorized (refresh token invalid)",
+        observedAt: null,
+      }),
+      NOW,
+    );
+    expect(authErr.tier).toBe("hold");
+    expect(authErr.recommendedPriority).toBe(0);
+    expect(authErr.reason).toBe(
+      "Proxy auth error (unauthorized (refresh token invalid)); holding priority 0",
+    );
+    expect(authErr.warnings.some((w) => w.includes("re-authenticate"))).toBe(
+      true,
+    );
 
     // Fresh headers despite transient error still evaluate normally
     const freshError = evaluateAccountPolicy(

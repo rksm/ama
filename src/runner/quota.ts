@@ -10,11 +10,13 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   type Forecast,
   forecast,
+  isAuthError,
   type ModelQuota,
   modelQuota,
   type PaceForecast,
   type PoolWindow,
   poolName,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   type QuotaPool,
@@ -458,6 +460,28 @@ function poolSection(quota: QuotaJson, pool: QuotaPool, now: number): string[] {
     lines.push(
       `| ${windowLabel(w.name)} (\`${w.name}\`) | ${pct(w.used)} | ${w.known}/${accounts} | ${reset} | ${fc} |`,
     );
+  }
+  const issues = quota.accounts
+    .filter((a) => a.provider === pool.provider && !a.disabled)
+    .flatMap((a) => {
+      const proxyErr = proxyErrorMessage(a, now);
+      if (isAuthError(a, now) && proxyErr) {
+        return [`${a.label}: auth error (${proxyErr})`];
+      }
+      if (a.error) {
+        const detail =
+          proxyErr && !a.error.includes(proxyErr)
+            ? `${proxyErr}; ${a.error}`
+            : a.error;
+        return [`${a.label}: ${detail}`];
+      }
+      if (proxyErr) {
+        return [`${a.label}: proxy error (${proxyErr})`];
+      }
+      return [];
+    });
+  for (const issue of issues) {
+    lines.push(`- Note: ${issue}`);
   }
   return lines;
 }

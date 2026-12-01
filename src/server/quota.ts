@@ -14,6 +14,9 @@ import { runScript, shellQuote } from "../conversation/read.ts";
 import { type Env, quotaFile } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  extractErrorDetail,
+  isAuthError,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   type QuotaSnapshot,
@@ -233,6 +236,15 @@ export class Quota {
     const files = (answer as { files: Record<string, unknown>[] }).files;
     await Promise.all(
       accounts.map(async (account, i) => {
+        // Disabled accounts are excluded from pools, and accounts with an
+        // invalid/revoked OAuth credential in CLIProxyAPI would only fail (or
+        // trigger 429s) on live polling and mask the underlying auth error.
+        if (account.disabled) return;
+        const proxyErr = proxyErrorMessage(account, fetchedAt);
+        if (isAuthError(account, fetchedAt)) {
+          account.error = proxyErr;
+          return;
+        }
         const file = files[i] as Record<string, unknown>;
         const ask = (call: Omit<ApiCall, "auth_index">) =>
           this.askProvider(config, target, {
@@ -281,10 +293,11 @@ export class Quota {
       body?: unknown;
     };
     const status = Number(answer?.status_code);
-    if (!(status >= 200 && status < 300))
-      throw new Error(
-        `${new URL(body.url).host} answered ${status || "nothing"}`,
-      );
+    if (!(status >= 200 && status < 300)) {
+      const detail = extractErrorDetail(text(answer?.body));
+      const base = `${new URL(body.url).host} answered ${status || "nothing"}`;
+      throw new Error(detail ? `${base}: ${detail}` : base);
+    }
     return JSON.parse(text(answer.body));
   }
 

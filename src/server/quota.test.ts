@@ -367,6 +367,90 @@ describe("Quota", () => {
     expect(res.status).toBe(502);
     expect((await res.json()).error).toContain("refused");
   });
+
+  test("skips live polling for disabled and auth-errored accounts, and includes JSON error details", async () => {
+    const asked: string[] = [];
+    const customProxy: AskProxy = async (_cfg, _target, request) => {
+      if (request.path === "auth-files") {
+        return {
+          files: [
+            {
+              id: "claude-broken.json",
+              provider: "claude",
+              email: "broken@example.com",
+              auth_index: "idx-broken",
+              disabled: false,
+              status: "error",
+              status_message: "unauthorized (refresh token invalid)",
+              quota: { cooldowns: [], snapshot: { headers: {} } },
+              usage: {
+                success_count: 0,
+                failure_count: 0,
+                recent_requests: [],
+              },
+            },
+            {
+              id: "claude-disabled.json",
+              provider: "claude",
+              email: "disabled@example.com",
+              auth_index: "idx-disabled",
+              disabled: true,
+              status: "active",
+              status_message: "",
+              quota: { cooldowns: [], snapshot: { headers: {} } },
+              usage: {
+                success_count: 0,
+                failure_count: 0,
+                recent_requests: [],
+              },
+            },
+            {
+              id: "claude-429.json",
+              provider: "claude",
+              email: "ratelimited@example.com",
+              auth_index: "idx-429",
+              disabled: false,
+              status: "error",
+              status_message: "upstream 503",
+              quota: { cooldowns: [], snapshot: { headers: {} } },
+              usage: {
+                success_count: 1,
+                failure_count: 2,
+                recent_requests: [],
+              },
+            },
+          ],
+        };
+      }
+      if (request.path === "auth-files/fields") return { status: "ok" };
+      asked.push(request.body.auth_index);
+      return {
+        status_code: 429,
+        body: JSON.stringify({
+          type: "error",
+          error: {
+            type: "rate_limit_error",
+            message: "Rate limited. Please try again later.",
+          },
+        }),
+      };
+    };
+
+    const quota = new Quota(config("/key"), [here], () => {}, customProxy);
+    const json = await quota.get();
+    const byId = (id: string) => json.accounts.find((a) => a.id === id);
+
+    // Only the non-auth-errored active account is polled live.
+    expect(asked).toEqual(["idx-429"]);
+    expect(byId("claude-broken.json")?.error).toBe(
+      "unauthorized (refresh token invalid)",
+    );
+    expect(byId("claude-disabled.json")?.error).toBeNull();
+    expect(byId("claude-429.json")?.error).toBe(
+      "api.anthropic.com answered 429: Rate limited. Please try again later.",
+    );
+    expect(byId("claude-429.json")?.message).toBe("upstream 503");
+  });
 });
 
 describe("config.yaml's quota", () => {

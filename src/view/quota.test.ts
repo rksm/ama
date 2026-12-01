@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  extractErrorDetail,
   forecast,
   hourOfWeek,
+  isAuthError,
   modelPool,
   modelQuota,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   quotaPools,
@@ -287,5 +290,71 @@ describe("the forecast", () => {
     expect(forecast(json([codex]), "codex", "7d", now)?.credits).toBe(false);
     codex.credits = { balance: 43_443, unlimited: false };
     expect(forecast(json([codex]), "codex", "7d", now)?.credits).toBe(true);
+  });
+});
+
+describe("provider and proxy error classification", () => {
+  test("extracts concise detail from JSON and plain-text error bodies", () => {
+    expect(extractErrorDetail("")).toBeNull();
+    expect(extractErrorDetail("   \n  ")).toBeNull();
+    expect(
+      extractErrorDetail(
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "rate_limit_error",
+            message: "Rate limited. Retry later.",
+          },
+        }),
+      ),
+    ).toBe("Rate limited. Retry later.");
+    expect(
+      extractErrorDetail(JSON.stringify({ detail: "Invalid OAuth token" })),
+    ).toBe("Invalid OAuth token");
+    expect(
+      extractErrorDetail("unauthorized\n  (refresh token invalid)  "),
+    ).toBe("unauthorized (refresh token invalid)");
+    const long = "x".repeat(200);
+    const truncated = extractErrorDetail(long);
+    expect(truncated?.length).toBe(160);
+    expect(truncated?.endsWith("…")).toBe(true);
+  });
+
+  test("identifies non-cooldown proxy errors and auth errors", () => {
+    const authBroken = {
+      disabled: false,
+      status: "error",
+      message: "unauthorized (refresh token invalid)",
+      coolingUntil: null,
+    };
+    expect(proxyErrorMessage(authBroken, now)).toBe(
+      "unauthorized (refresh token invalid)",
+    );
+    expect(isAuthError(authBroken, now)).toBe(true);
+
+    // Cooling accounts with status === "error" are in a quota cooldown, not a proxy error.
+    const cooling = {
+      disabled: false,
+      status: "error",
+      message: "unauthorized (refresh token invalid)",
+      coolingUntil: now + HOUR,
+    };
+    expect(proxyErrorMessage(cooling, now)).toBeNull();
+    expect(isAuthError(cooling, now)).toBe(false);
+
+    // Disabled accounts are ignored.
+    const disabled = { ...authBroken, disabled: true };
+    expect(proxyErrorMessage(disabled, now)).toBeNull();
+    expect(isAuthError(disabled, now)).toBe(false);
+
+    // Non-auth proxy errors still surface via proxyErrorMessage, without triggering isAuthError.
+    const transient = {
+      disabled: false,
+      status: "error",
+      message: "upstream connection reset",
+      coolingUntil: null,
+    };
+    expect(proxyErrorMessage(transient, now)).toBe("upstream connection reset");
+    expect(isAuthError(transient, now)).toBe(false);
   });
 });
