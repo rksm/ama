@@ -54,15 +54,38 @@ if (window === window.top) {
         // Keep the bridge available even if sessionStorage is unavailable.
       }
 
+      const listeners = new Map<AppEvent, Set<() => void | Promise<void>>>();
+      ipcRenderer.on(
+        IPC.event,
+        async (
+          _ev: IpcRendererEvent,
+          received: unknown,
+          ackToken?: unknown,
+        ) => {
+          const set =
+            typeof received === "string"
+              ? listeners.get(received as AppEvent)
+              : undefined;
+          if (set) {
+            await Promise.allSettled([...set].map((fn) => fn()));
+          }
+          if (typeof ackToken === "string") {
+            ipcRenderer.send(IPC.event, ackToken);
+          }
+        },
+      );
+
       const bridge: AppBridge = {
         call: (command, args) => ipcRenderer.invoke(IPC.call, command, args),
         on: (event: AppEvent, listener: () => void | Promise<void>) => {
-          const wrapped = (_ev: IpcRendererEvent, received: unknown) => {
-            if (received === event) void listener();
-          };
-          ipcRenderer.on(IPC.event, wrapped);
+          let set = listeners.get(event);
+          if (!set) {
+            set = new Set();
+            listeners.set(event, set);
+          }
+          set.add(listener);
           return () => {
-            ipcRenderer.removeListener(IPC.event, wrapped);
+            set.delete(listener);
           };
         },
       };

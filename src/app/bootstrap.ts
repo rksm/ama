@@ -381,6 +381,7 @@ async function start(
     ipcMain.removeHandler(IPC.call);
     ipcMain.removeHandler(STRIP_IPC);
     ipcMain.removeAllListeners(IPC.seed);
+    ipcMain.removeAllListeners(IPC.event);
   }
 
   function tryAttach(
@@ -421,14 +422,43 @@ async function start(
     }
   }
 
+  type FetchLogicResult =
+    | { kind: "loaded"; hash: string; mod: LogicModule }
+    | { kind: "needs-update"; needs: number };
+
   async function fetchBackendLogic(
     expectedHash: string | undefined,
     timeoutMs: number,
-  ): Promise<{ hash: string; mod: LogicModule }> {
+  ): Promise<FetchLogicResult> {
     const url = new URL(APP_ROUTES.logic, backend);
     if (expectedHash) url.searchParams.set("hash", expectedHash);
     const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`GET ${url.pathname}: HTTP ${res.status}`);
+
+    // Check X-Ama-Needs before reading or importing an incompatible bundle.
+    const headerNeedsRaw = res.headers.get("x-ama-needs");
+    if (headerNeedsRaw !== null) {
+      const headerNeeds = Number.parseInt(headerNeedsRaw.trim(), 10);
+      if (Number.isInteger(headerNeeds) && headerNeeds > BOOTSTRAP) {
+        await res.body?.cancel().catch(() => {});
+        return { kind: "needs-update", needs: headerNeeds };
+      }
+    }
+
+    const headerHash = res.headers.get("x-ama-hash")?.trim() ?? null;
+    if (headerHash !== null) {
+      if (!isSha256Hex(headerHash)) {
+        await res.body?.cancel().catch(() => {});
+        throw new PermanentLogicError("invalid X-Ama-Hash header");
+      }
+      if (expectedHash && headerHash !== expectedHash) {
+        await res.body?.cancel().catch(() => {});
+        throw new PermanentLogicError(
+          "X-Ama-Hash header did not match expected hash",
+        );
+      }
+    }
+
     const bytes = new Uint8Array(await res.arrayBuffer());
     const hash = sha256Hex(bytes);
     if (expectedHash && hash !== expectedHash) {
@@ -436,11 +466,19 @@ async function start(
         "served logic hash did not match expected hash",
       );
     }
+    if (headerHash && hash !== headerHash) {
+      throw new PermanentLogicError(
+        "served logic hash did not match X-Ama-Hash header",
+      );
+    }
     await mkdir(logicDir, { recursive: true });
     const filePath = join(logicDir, `${hash}.mjs`);
     await writeFileAtomic(filePath, bytes);
     const mod = await loadLogicModule(filePath);
-    return { hash, mod };
+    if (mod.NEEDS > BOOTSTRAP) {
+      return { kind: "needs-update", needs: mod.NEEDS };
+    }
+    return { kind: "loaded", hash, mod };
   }
 
   async function loadCachedLogic(): Promise<{
@@ -475,10 +513,10 @@ async function start(
     // 1. Try the backend's logic if it answers within 1 s.
     try {
       const fetched = await fetchBackendLogic(undefined, STARTUP_FETCH_MS);
-      if (fetched.mod.NEEDS > BOOTSTRAP) {
+      if (fetched.kind === "needs-update") {
         startupNotice = {
           kind: "update",
-          text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${fetched.mod.NEEDS}).`,
+          text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${fetched.needs}).`,
         };
       } else {
         const res = tryAttach(fetched.mod);
@@ -572,7 +610,7 @@ async function start(
     }
     if (code.hash === failedHash) return;
 
-    let fetched: { hash: string; mod: LogicModule };
+    let fetched: FetchLogicResult;
     try {
       fetched = await fetchBackendLogic(code.hash, SWAP_FETCH_MS);
     } catch (err) {
@@ -592,10 +630,10 @@ async function start(
     fetchRetryHash = null;
     fetchRetryDelayMs = FETCH_RETRY_MS;
 
-    if (fetched.mod.NEEDS > BOOTSTRAP) {
+    if (fetched.kind === "needs-update") {
       showNotice({
         kind: "update",
-        text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${fetched.mod.NEEDS}).`,
+        text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${fetched.needs}).`,
       });
       return;
     }
