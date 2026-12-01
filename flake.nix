@@ -23,10 +23,13 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           omnisession = pkgs.callPackage ./nix/omnisession.nix { };
+          default = pkgs.callPackage ./nix/package.nix { inherit omnisession; };
         in
         {
-          default = pkgs.callPackage ./nix/package.nix { inherit omnisession; };
-          inherit omnisession;
+          inherit default omnisession;
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          app = pkgs.callPackage ./nix/app.nix { all-my-agents = default; };
         }
       );
 
@@ -36,13 +39,37 @@
 
       homeManagerModules.default = import ./nix/module.nix self;
 
-      # `nix flake check` builds the package and checks that it serves the page.
-      checks = forAllSystems (system: {
-        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/check.nix {
-          all-my-agents = self.packages.${system}.default;
-          omnisession = self.packages.${system}.omnisession;
-        };
-      });
+      # `nix flake check` builds the package (and the app package on Linux)
+      # and checks that ama serves the page.
+      checks = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.callPackage ./nix/check.nix {
+            all-my-agents = self.packages.${system}.default;
+            omnisession = self.packages.${system}.omnisession;
+          };
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          app = pkgs.runCommand "all-my-agents-app-check" { } ''
+            app=${self.packages.${system}.app}
+            test -x "$app/bin/ama"
+            test -x "$app/libexec/all-my-agents/ama-app"
+            test -x "$app/libexec/all-my-agents/rollback"
+            test -f "$app/libexec/all-my-agents/app/package.json"
+            test -f "$app/libexec/all-my-agents/app/bootstrap.js"
+            test -f "$app/libexec/all-my-agents/app/preload.cjs"
+            test -f "$app/libexec/all-my-agents/app/logic.js"
+            test -f "$app/share/applications/ama.desktop"
+            test -f "$app/share/icons/hicolor/scalable/apps/ama.svg"
+            grep -F "AMA_APP" "$app/bin/ama"
+            grep -F "Exec=ama app" "$app/share/applications/ama.desktop"
+            touch "$out"
+          '';
+        }
+      );
 
       devShells = forAllSystems (
         system:
@@ -51,6 +78,9 @@
         in
         {
           default = pkgs.mkShell {
+            # Installing the `electron` dev dependency for types must never
+            # download Electron's binary; nixpkgs provides electron_45.
+            ELECTRON_SKIP_BINARY_DOWNLOAD = "1";
             # herdr, codex, and ssh come from the system on purpose: they must
             # match Robert's running Herdr, his Codex login, and his SSH config.
             packages = [

@@ -29,10 +29,14 @@ in
 {
   options.services.all-my-agents = {
     enable = lib.mkEnableOption "All My Agents: ama and its dashboard";
+    app.enable = lib.mkEnableOption "Ama, the Electron desktop app";
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-      defaultText = lib.literalExpression "all-my-agents.packages.\${system}.default";
+      default =
+        self.packages.${pkgs.stdenv.hostPlatform.system}.${
+          if cfg.app.enable then "app" else "default"
+        };
+      defaultText = lib.literalExpression "all-my-agents.packages.\${system}.\${if config.services.all-my-agents.app.enable then \"app\" else \"default\"}";
       description = "The all-my-agents package.";
     };
     # Null leaves the value to the dashboard and its own defaults.
