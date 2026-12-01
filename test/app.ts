@@ -99,14 +99,37 @@ async function findElectron(): Promise<string> {
   );
 }
 
-/** Starts a private session dbus-daemon and returns its bus address and process. */
-async function startDbus(): Promise<{
+/** Starts an isolated session dbus-daemon with no activatable service dirs. */
+async function startDbus(
+  runtimeDir: string,
+  env: Record<string, string>,
+): Promise<{
   address: string;
   proc: Bun.Subprocess;
 }> {
+  const confPath = join(runtimeDir, "dbus.conf");
+  writeFileSync(
+    confPath,
+    `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir=${runtimeDir}</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+`,
+  );
   const proc = Bun.spawn(
-    ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
-    { stdout: "pipe", stderr: "pipe" },
+    [
+      "dbus-daemon",
+      `--config-file=${confPath}`,
+      "--nofork",
+      "--print-address=1",
+    ],
+    { env, stdout: "pipe", stderr: "ignore" },
   );
   const reader = proc.stdout.getReader();
   const decoder = new TextDecoder();
@@ -501,7 +524,6 @@ describe("Ama desktop app", () => {
 
     const electronBin = await findElectron();
     xvfb = await startXvfb();
-    dbus = await startDbus();
     cdpPort = await freePort();
 
     const tempHome = join(session.dir, "home");
@@ -529,7 +551,6 @@ describe("Ama desktop app", () => {
       cleanEnv[k] = v;
     }
     cleanEnv.DISPLAY = xvfb.display;
-    cleanEnv.DBUS_SESSION_BUS_ADDRESS = dbus.address;
     cleanEnv.XDG_SESSION_TYPE = "x11";
     cleanEnv.XDG_RUNTIME_DIR = runtimeDir;
     cleanEnv.HOME = tempHome;
@@ -538,6 +559,9 @@ describe("Ama desktop app", () => {
     cleanEnv.XDG_DATA_HOME = join(tempHome, ".local", "share");
     cleanEnv.PATH = `${fakeBin}:${cleanEnv.PATH ?? ""}`;
     cleanEnv.AMA_BIN = fakeAma;
+
+    dbus = await startDbus(runtimeDir, cleanEnv);
+    cleanEnv.DBUS_SESSION_BUS_ADDRESS = dbus.address;
 
     electronProc = Bun.spawn(
       [

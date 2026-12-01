@@ -74,11 +74,7 @@ interface AttachedLogic {
   controller: AbortController;
 }
 
-class HashMismatchError extends Error {
-  constructor() {
-    super("served logic hash did not match expected hash");
-  }
-}
+class PermanentLogicError extends Error {}
 
 const argStart = process.defaultApp ? 2 : 1;
 const cliUrls = parseCliUrls(process.argv, argStart);
@@ -154,12 +150,19 @@ async function writeFileAtomic(
 }
 
 async function loadLogicModule(filePath: string): Promise<LogicModule> {
-  const mod = (await import(pathToFileURL(filePath).href)) as Record<
-    string,
-    unknown
-  >;
+  let mod: Record<string, unknown>;
+  try {
+    mod = (await import(pathToFileURL(filePath).href)) as Record<
+      string,
+      unknown
+    >;
+  } catch (err) {
+    throw new PermanentLogicError(errorMessage(err));
+  }
   if (typeof mod.NEEDS !== "number" || typeof mod.attach !== "function") {
-    throw new Error("logic module must export NEEDS (number) and attach()");
+    throw new PermanentLogicError(
+      "logic module must export NEEDS (number) and attach()",
+    );
   }
   return mod as unknown as LogicModule;
 }
@@ -312,8 +315,11 @@ async function start(
     };
   }
 
-  /** Shared host facade used by bootstrap and `ama live eval app/<id>`. */
-  const evalHost = makeHost(null);
+  /** Updates the strip notice state and notifies the attached logic. */
+  function showNotice(notice: AppNotice | null): void {
+    noticeState = notice;
+    events.emit("notice", notice);
+  }
 
   app.on("second-instance", (_event, argv, _cwd, additionalData) => {
     const extra = additionalData as { urls?: unknown } | undefined;
@@ -426,7 +432,9 @@ async function start(
     const bytes = new Uint8Array(await res.arrayBuffer());
     const hash = sha256Hex(bytes);
     if (expectedHash && hash !== expectedHash) {
-      throw new HashMismatchError();
+      throw new PermanentLogicError(
+        "served logic hash did not match expected hash",
+      );
     }
     await mkdir(logicDir, { recursive: true });
     const filePath = join(logicDir, `${hash}.mjs`);
@@ -503,7 +511,7 @@ async function start(
           hash: cached.hash,
           controller: res.controller,
         };
-        if (startupNotice) evalHost.showNotice(startupNotice);
+        if (startupNotice) showNotice(startupNotice);
         return;
       }
     }
@@ -517,7 +525,7 @@ async function start(
       hash: packaged.hash,
       controller: res.controller,
     };
-    if (startupNotice) evalHost.showNotice(startupNotice);
+    if (startupNotice) showNotice(startupNotice);
   }
 
   function reconnectStream(): void {
@@ -550,7 +558,7 @@ async function start(
   async function applyCode(code: AppCode): Promise<void> {
     clearFetchRetry();
     if (code.needs > BOOTSTRAP) {
-      evalHost.showNotice({
+      showNotice({
         kind: "update",
         text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${code.needs}).`,
       });
@@ -559,7 +567,7 @@ async function start(
     if (current && code.hash === current.hash) {
       fetchRetryHash = null;
       fetchRetryDelayMs = FETCH_RETRY_MS;
-      if (noticeState?.kind === "update") evalHost.showNotice(null);
+      if (noticeState?.kind === "update") showNotice(null);
       return;
     }
     if (code.hash === failedHash) return;
@@ -568,13 +576,13 @@ async function start(
     try {
       fetched = await fetchBackendLogic(code.hash, SWAP_FETCH_MS);
     } catch (err) {
-      // Only permanently skip on hash mismatch; retry transient fetch/network errors.
-      if (err instanceof HashMismatchError) {
+      // Only permanently skip on hash mismatch or module import/export errors.
+      if (err instanceof PermanentLogicError) {
         failedHash = code.hash;
       } else {
         scheduleFetchRetry(code);
       }
-      evalHost.showNotice({
+      showNotice({
         kind: "error",
         text: `Could not load new logic: ${errorMessage(err)}`,
       });
@@ -585,7 +593,7 @@ async function start(
     fetchRetryDelayMs = FETCH_RETRY_MS;
 
     if (fetched.mod.NEEDS > BOOTSTRAP) {
-      evalHost.showNotice({
+      showNotice({
         kind: "update",
         text: `Ama needs an update (bootstrap ${BOOTSTRAP}, server needs ${fetched.mod.NEEDS}).`,
       });
@@ -604,7 +612,7 @@ async function start(
       };
       failedHash = null;
       await saveLastGood(fetched.hash, fetched.mod.NEEDS);
-      evalHost.showNotice(null);
+      showNotice(null);
       reconnectStream();
       return;
     }
@@ -644,7 +652,7 @@ async function start(
     if (current?.hash !== previous?.hash) {
       reconnectStream();
     }
-    evalHost.showNotice({
+    showNotice({
       kind: "error",
       text: `New logic failed to attach: ${errorMessage(attached.error)}`,
     });
