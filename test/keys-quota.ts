@@ -338,13 +338,21 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   // Picking an account row opens its trace readout.
   await js(`document.querySelector('#routing .crow[data-id]').click()`);
   await until(`document.querySelector("#routing .readout .trace li")`);
-  // Look-ahead slider scrubs forward under the chosen pace and resets via Back to now.
+  // Look-ahead slider scrubs forward without moving the diagram and resets via Back to now.
+  const planeTopBefore = await js<number>(
+    `document.querySelector("#routing .plane").getBoundingClientRect().top`,
+  );
   await js(`(() => {
     const r = document.querySelector("#routing .ahead-range");
     r.value = "24";
     r.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
   await until(`!document.querySelector("#routing .ahead-note").hidden`);
+  expect(
+    await js<number>(
+      `document.querySelector("#routing .plane").getBoundingClientRect().top`,
+    ),
+  ).toBe(planeTopBefore);
   expect(await text("#routing .ahead-val")).toBe("+1 d");
   expect(await text("#routing .ahead-note")).toContain("24 h pace");
   await js(`document.querySelector('#routing [data-pace="idle"]').click()`);

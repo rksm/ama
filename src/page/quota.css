@@ -780,10 +780,7 @@
   }
   .routing .deck {
     display: grid;
-    grid-template-columns: var(--plane-w, minmax(330px, 500px)) 7px minmax(
-        0,
-        1fr
-      );
+    grid-template-columns: var(--plane-w, minmax(0, 1fr)) 7px minmax(0, 1fr);
     align-items: start;
     border-bottom: 1px solid var(--rule);
   }
@@ -930,28 +927,28 @@
   }
   .routing .plane .over-edge {
     stroke: color-mix(in oklab, var(--blocked) 45%, transparent);
-    stroke-width: 0.3;
+    stroke-width: calc(0.3 * var(--ds, 1));
   }
   .routing .plane .pace {
     stroke: var(--text);
-    stroke-width: 0.35;
+    stroke-width: calc(0.35 * var(--ds, 1));
     stroke-dasharray: 1.2 1;
     opacity: 0.55;
   }
   .routing .plane .cut {
     stroke: var(--needs);
-    stroke-width: 0.3;
+    stroke-width: calc(0.3 * var(--ds, 1));
     stroke-dasharray: 0.6 0.6;
   }
   .routing .plane .cut.green {
     stroke: var(--done);
   }
   .routing .plane text {
-    font-size: 2.7px;
+    font-size: calc(2.7px * var(--ts, 1));
     fill: var(--dim);
   }
   .routing .plane text.rl {
-    font-size: 2.9px;
+    font-size: calc(2.9px * var(--ts, 1));
     font-weight: 600;
   }
   .routing .plane .rl.up {
@@ -967,7 +964,7 @@
     fill: var(--dim);
   }
   .routing .plane .ax {
-    font-size: 2.5px;
+    font-size: calc(2.5px * var(--ts, 1));
   }
   .routing .plane .acc {
     cursor: pointer;
@@ -982,7 +979,7 @@
   .routing .plane .acc .dotc {
     fill: var(--c);
     stroke: var(--bg);
-    stroke-width: 0.6;
+    stroke-width: calc(0.6 * var(--ds, 1));
   }
   .routing .plane .acc.hold .dotc {
     fill: var(--bg);
@@ -1000,12 +997,12 @@
   .routing .plane .ring-bg {
     fill: none;
     stroke: var(--mark-soft);
-    stroke-width: 0.8;
+    stroke-width: calc(0.8 * var(--ds, 1));
   }
   .routing .plane .ring {
     fill: none;
     stroke: var(--mark);
-    stroke-width: 0.8;
+    stroke-width: calc(0.8 * var(--ds, 1));
   }
   .routing .plane .ring.gate {
     stroke: var(--needs);
@@ -1020,29 +1017,29 @@
   }
   .routing .plane .acc.sel .halo {
     stroke: var(--focus);
-    stroke-width: 0.55;
+    stroke-width: calc(0.55 * var(--ds, 1));
   }
   .routing .plane .acc.hl:not(.sel) .halo {
     stroke: color-mix(in oklab, var(--focus) 40%, transparent);
-    stroke-width: 0.45;
+    stroke-width: calc(0.45 * var(--ds, 1));
   }
   .routing .plane .acc:focus-visible .kb {
     stroke: var(--focus);
-    stroke-width: 0.5;
+    stroke-width: calc(0.5 * var(--ds, 1));
     stroke-dasharray: 1 0.8;
   }
   .routing .plane .acc text {
-    font-size: 2.7px;
+    font-size: calc(2.7px * var(--ts, 1));
     fill: var(--text);
     paint-order: stroke;
     stroke: var(--bg);
-    stroke-width: 0.8;
+    stroke-width: calc(0.8 * var(--ts, 1));
   }
   .routing .plane .acc.sel text {
     font-weight: 600;
   }
   .routing .plane .acc .flag {
-    font-size: 2.3px;
+    font-size: calc(2.3px * var(--ts, 1));
     font-weight: 600;
     fill: var(--needs);
   }
@@ -1055,14 +1052,14 @@
   }
   .routing .plane .trail {
     stroke: var(--c);
-    stroke-width: 0.5;
+    stroke-width: calc(0.5 * var(--ds, 1));
     stroke-dasharray: 0.8 0.8;
     opacity: 0.8;
   }
   .routing .plane .ghostdot {
     fill: none;
     stroke: var(--c);
-    stroke-width: 0.4;
+    stroke-width: calc(0.4 * var(--ds, 1));
     opacity: 0.7;
   }
   .routing .key {

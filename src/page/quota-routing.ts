@@ -426,32 +426,39 @@ function place(
   pos: Pos,
   width: number,
   obstacles: Box[],
+  ts: number,
+  ds: number,
 ): { x: number; y: number; box: Box } {
   const band = pos.y < 0;
   const area: Box = band
     ? { l: 1, r: 99, t: -10.5, b: -0.5 }
     : { l: 1, r: 99, t: 1, b: 99 };
+  const top = 2.3 * ts;
+  const bot = 0.7 * ts;
   const at = (x: number, y: number) => ({
     x,
     y,
-    box: { l: x, r: x + width, t: y - 2.3, b: y + 0.7 },
+    box: { l: x, r: x + width, t: y - top, b: y + bot },
   });
+  const dx = (band ? 4.2 : 4.4) * ds;
+  const dxDiag = 3.4 * ds;
+  const midY = 0.9 * ts;
   const tries = band
     ? [
-        at(pos.x + 4.2, pos.y + 1),
-        at(pos.x - 4.2 - width, pos.y + 1),
-        at(pos.x + 3.4, pos.y - 2.2),
-        at(pos.x - 3.4 - width, pos.y - 2.2),
-        at(pos.x + 3.4, pos.y + 4),
-        at(pos.x - 3.4 - width, pos.y + 4),
+        at(pos.x + dx, pos.y + midY),
+        at(pos.x - dx - width, pos.y + midY),
+        at(pos.x + dxDiag, pos.y - 2.2 * ts),
+        at(pos.x - dxDiag - width, pos.y - 2.2 * ts),
+        at(pos.x + dxDiag, pos.y + 4 * ts),
+        at(pos.x - dxDiag - width, pos.y + 4 * ts),
       ]
     : [
-        at(pos.x + 4.4, pos.y + 1),
-        at(pos.x - 4.4 - width, pos.y + 1),
-        at(pos.x + 3.4, pos.y - 3.6),
-        at(pos.x + 3.4, pos.y + 5.4),
-        at(pos.x - 3.4 - width, pos.y - 3.6),
-        at(pos.x - 3.4 - width, pos.y + 5.4),
+        at(pos.x + dx, pos.y + midY),
+        at(pos.x - dx - width, pos.y + midY),
+        at(pos.x + dxDiag, pos.y - 3.6 * ds),
+        at(pos.x + dxDiag, pos.y + 3.2 * ds + 2.2 * ts),
+        at(pos.x - dxDiag - width, pos.y - 3.6 * ds),
+        at(pos.x - dxDiag - width, pos.y + 3.2 * ds + 2.2 * ts),
       ];
   const cost = (c: { box: Box }) => {
     const o = c.box;
@@ -480,7 +487,7 @@ function place(
       Math.max(best.x, area.l),
       Math.max(area.l, area.r - width),
     );
-    const cy = Math.min(Math.max(best.y, area.t + 2.3), area.b - 0.7);
+    const cy = Math.min(Math.max(best.y, area.t + top), area.b - bot);
     return at(cx, cy);
   }
   return best;
@@ -649,8 +656,8 @@ export function mountRoutingSection(
             <span class="ahead-val" data-slot="ahead-val">now</span>
           </span>
         </div>
-        <p class="ahead-note" data-slot="ahead-note" hidden></p>
         <div data-slot="plane"></div>
+        <p class="ahead-note" data-slot="ahead-note" hidden></p>
         <div class="key"><span><i class="k-ring"></i>ring: 5-hour window</span><span><i class="k-gate"></i>holds promotion, 35%/50%</span><span><i class="k-hot"></i>parks at −1, 65% or +25 pts</span><span><i class="k-band"></i>top band: 100% used or cooling down</span></div>
         <p class="hint" data-slot="hint">Pick a dot or a row: its row opens with the checks the policy ran.</p>
       </div>
@@ -672,6 +679,40 @@ export function mountRoutingSection(
   const planeEl = slot("plane");
   const hintEl = slot("hint");
   const consolesEl = slot("consoles");
+
+  let lastPlaneW = 0;
+  let lastPlaneArgs: {
+    decisions: { p: PoolPolicyView; d: AccountPolicyDecision }[];
+    trails: Record<string, PolicyTrailPoint[][]>;
+    byId: Map<string, QuotaAccount>;
+    now: number;
+  } | null = null;
+
+  const planeScales = () => {
+    const w = planeEl.clientWidth || 480;
+    return {
+      ts: Math.max(0.32, Math.min(1, 480 / w)),
+      ds: Math.max(0.48, Math.min(1, 620 / w)),
+    };
+  };
+
+  if (typeof ResizeObserver !== "undefined") {
+    const planeRo = new ResizeObserver(() => {
+      const w = Math.round(planeEl.clientWidth);
+      if (!w || Math.abs(w - lastPlaneW) < 8) return;
+      lastPlaneW = w;
+      if (lastPlaneArgs) {
+        planeEl.innerHTML = plane(
+          lastPlaneArgs.decisions,
+          lastPlaneArgs.trails,
+          lastPlaneArgs.byId,
+          lastPlaneArgs.now,
+        );
+      }
+    });
+    planeRo.observe(planeEl);
+    signal.addEventListener("abort", () => planeRo.disconnect());
+  }
 
   function render(json: QuotaJson | null, now: number): void {
     latest = json;
@@ -761,6 +802,8 @@ export function mountRoutingSection(
     } else {
       aheadNoteEl.innerHTML = "";
     }
+    lastPlaneArgs = { decisions, trails: sim.trails, byId, now };
+    lastPlaneW = Math.round(planeEl.clientWidth);
     planeEl.innerHTML = plane(decisions, sim.trails, byId, now);
     hintEl.hidden = Boolean(selectedId);
     consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
@@ -780,6 +823,8 @@ export function mountRoutingSection(
     now: number,
   ): string {
     const R = POLICY_RULES;
+    const { ts, ds } = planeScales();
+    const ch = CH * ts;
     const rayX = (u: number) => 100 * (1 - 1 / u);
     const stay1X = rayX(R.urgency1Exit);
     const u1X = rayX(R.urgency1Enter);
@@ -787,35 +832,40 @@ export function mountRoutingSection(
     const u2X = rayX(R.urgency2Enter);
     const near = R.nearWeekly;
     const words = [
-      { x: 1.5, y: -6.7, t: "−2 over limit", cls: "rl over" },
-      { x: 1.5, y: 3.7, t: "−1 near limit", cls: "rl near" },
+      { x: 1.5, y: -5.5 + 0.9 * ts, t: "−2 over limit", cls: "rl over" },
+      { x: 1.5, y: 2.5 + 0.9 * ts, t: "−1 near limit", cls: "rl near" },
       {
-        x: 21.5,
-        y: 3.7,
+        x: 1.5 + 15.5 * ch,
+        y: 2.5 + 0.9 * ts,
         t: `${pct(near)} used before ${pct(near)} gone`,
         cls: "",
       },
       { x: 4, y: 30, t: "0 normal", cls: "rl zero" },
-      { x: 4, y: 33.6, t: "on pace or ahead: shared by weight", cls: "" },
-      { x: 22.5, y: 97.2, t: "+1 use first", cls: "rl up" },
-      { x: 27.5, y: 93.4, t: `≥${R.urgency1Enter}×`, cls: "" },
-      { x: 56, y: 97.2, t: "+2 use now", cls: "rl up" },
       {
-        x: 56,
-        y: 93.4,
+        x: 4,
+        y: 30 + 3.6 * ts,
+        t: "on pace or ahead: shared by weight",
+        cls: "",
+      },
+      { x: 22.5, y: 98.4 - 1.2 * ts, t: "+1 use first", cls: "rl up" },
+      { x: 26, y: 98.4 - 4.8 * ts, t: `≥${R.urgency1Enter}×`, cls: "" },
+      { x: 54, y: 98.4 - 1.2 * ts, t: "+2 use now", cls: "rl up" },
+      {
+        x: 54,
+        y: 98.4 - 4.8 * ts,
         t: `≥${R.urgency2Enter}× pace (stays ${R.urgency2Exit}×)`,
         cls: "",
       },
     ];
     const boxes: Box[] = words.map((w) => ({
       l: w.x,
-      r: w.x + w.t.length * CH * (w.cls ? 1.07 : 1),
-      t: w.y - 2.4,
-      b: w.y + 0.7,
+      r: w.x + w.t.length * ch * (w.cls ? 1.07 : 1),
+      t: w.y - 2.4 * ts,
+      b: w.y + 0.7 * ts,
     }));
 
     const uid = `qp-${Math.random().toString(36).slice(2, 7)}`;
-    let html = `<svg class="plane" viewBox="-9 -13 113 126" role="group" aria-label="Each account by the share of its week gone and used">
+    let html = `<svg class="plane" style="--ts:${ts.toFixed(4)};--ds:${ds.toFixed(4)}" viewBox="-9 -13 113 126" role="group" aria-label="Each account by the share of its week gone and used">
       <defs>
         <pattern id="${uid}-stay" width="2" height="2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="0.5" height="2" style="fill:color-mix(in oklab, var(--done) 35%, transparent)"/></pattern>
         <pattern id="${uid}-cool" width="1.6" height="1.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.6" height="1.6" style="fill:var(--bg)"/><rect width="0.7" height="1.6" style="fill:var(--blocked)"/></pattern>
@@ -836,10 +886,10 @@ export function mountRoutingSection(
       <line class="cut green" x1="${u2X.toFixed(2)}" y1="100" x2="100" y2="0"/>
       ${words.map((w) => `<text class="${w.cls}" x="${w.x}" y="${w.y}">${esc(w.t)}</text>`).join("")}
       <text class="rl zero" x="13" y="84" transform="rotate(-45 13 84)" style="font-weight:400">1× pace</text>
-      ${[0, 25, 50, 75, 100].map((v) => `<text class="ax" x="${v}" y="104.5" text-anchor="middle">${v}%</text>`).join("")}
-      <text class="ax" x="100" y="109" text-anchor="end">of the week gone →</text>
-      ${[0, 50, 100].map((v) => `<text class="ax" x="-1.5" y="${100 - v + 0.9}" text-anchor="end">${v}%</text>`).join("")}
-      <text class="ax" x="-6.5" y="50" transform="rotate(-90 -6.5 50)" text-anchor="middle">used ↑</text>`;
+      ${[0, 25, 50, 75, 100].map((v) => `<text class="ax" x="${v}" y="${(101.2 + 3.3 * ts).toFixed(2)}" text-anchor="middle">${v}%</text>`).join("")}
+      <text class="ax" x="100" y="${(101.8 + 7.2 * ts).toFixed(2)}" text-anchor="end">of the week gone →</text>
+      ${[0, 50, 100].map((v) => `<text class="ax" x="-1.5" y="${(100 - v + 0.9 * ts).toFixed(2)}" text-anchor="end">${v}%</text>`).join("")}
+      <text class="ax" x="${(-4.5 - 2 * ts).toFixed(2)}" y="50" transform="rotate(-90 ${(-4.5 - 2 * ts).toFixed(2)} 50)" text-anchor="middle">used ↑</text>`;
 
     const shown = decisions
       .filter(({ d }) => !d.disabled)
@@ -848,12 +898,19 @@ export function mountRoutingSection(
         pos: position(x.d, byId.get(x.d.id), now + ahead),
       }));
 
+    const dotPad = 3.6 * ds;
     const dotBoxes: Box[] = shown.map(({ pos }) => ({
-      l: pos.x - 3.6,
-      r: pos.x + 3.6,
-      t: pos.y - 3.6,
-      b: pos.y + 3.6,
+      l: pos.x - dotPad,
+      r: pos.x + dotPad,
+      t: pos.y - dotPad,
+      b: pos.y + dotPad,
     }));
+    const isBy5h = (d: AccountPolicyDecision) =>
+      Boolean(
+        d.short?.resetAt &&
+          (d.reason.startsWith(`${d.short.name} `) ||
+            d.reason.includes(`while ${d.short.name} `)),
+      );
     const labels: { x: number; y: number; box: Box }[] = [];
     const order = [...shown.keys()].sort(
       (a, b) => (shown[a]?.pos.y ?? 0) - (shown[b]?.pos.y ?? 0),
@@ -862,16 +919,25 @@ export function mountRoutingSection(
       const entry = shown[i];
       if (!entry) continue;
       const { d, pos } = entry;
-      const s = d.short;
-      const by5h = Boolean(s && d.reason.includes(s.name));
-      const width = shortName(d.label).length * CH + (by5h ? 3.6 : 0);
-      const placed = place(pos, width, [
-        ...boxes,
-        ...dotBoxes.filter((_, j) => j !== i),
-      ]);
+      const by5h = isBy5h(d);
+      const width = shortName(d.label).length * ch + (by5h ? 3.6 * ts : 0);
+      const placed = place(
+        pos,
+        width,
+        [...boxes, ...dotBoxes.filter((_, j) => j !== i)],
+        ts,
+        ds,
+      );
       labels[i] = placed;
       boxes.push(placed.box);
     }
+
+    const rHit = (5 * ds).toFixed(2);
+    const rKb = (6.3 * ds).toFixed(2);
+    const rHalo = (5.1 * ds).toFixed(2);
+    const rRing = 3.4 * ds;
+    const rDot = (2.1 * ds).toFixed(2);
+    const rGhost = (1.4 * ds).toFixed(2);
 
     shown.forEach(({ p, d, pos }, i) => {
       const off = filter !== "all" && filter !== p.provider;
@@ -905,14 +971,14 @@ export function mountRoutingSection(
         ) {
           const ghost =
             segs && segs.length === 1
-              ? `<circle class="ghostdot" cx="${first[0].toFixed(1)}" cy="${first[1].toFixed(1)}" r="1.4"/>`
+              ? `<circle class="ghostdot" cx="${first[0].toFixed(1)}" cy="${first[1].toFixed(1)}" r="${rGhost}"/>`
               : "";
           trail = `<g class="p-${esc(p.provider)} ${off ? "dim" : ""}"><polyline class="trail" fill="none" points="${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}"/>${ghost}</g>`;
         }
       }
 
       const s = d.short;
-      const circ = 2 * Math.PI * 3.4;
+      const circ = 2 * Math.PI * rRing;
       const hot5h = Boolean(
         s?.resetAt &&
           (s.used >= R.shortNear ||
@@ -921,19 +987,19 @@ export function mountRoutingSection(
               s.used - p.minLive5h >= R.shortValveGap)),
       );
       const ring = s?.resetAt
-        ? `<circle class="ring-bg" cx="${pos.x}" cy="${pos.y}" r="3.4"/><circle class="ring ${hot5h ? "hot" : s.used >= R.shortPromote1Max ? "gate" : ""}" cx="${pos.x}" cy="${pos.y}" r="3.4" stroke-dasharray="${Math.min(1, s.used) * circ} ${circ}" transform="rotate(-90 ${pos.x} ${pos.y})"/>`
+        ? `<circle class="ring-bg" cx="${pos.x}" cy="${pos.y}" r="${rRing.toFixed(2)}"/><circle class="ring ${hot5h ? "hot" : s.used >= R.shortPromote1Max ? "gate" : ""}" cx="${pos.x}" cy="${pos.y}" r="${rRing.toFixed(2)}" stroke-dasharray="${Math.min(1, s.used) * circ} ${circ}" transform="rotate(-90 ${pos.x} ${pos.y})"/>`
         : "";
-      const by5h = Boolean(s && d.reason.includes(s.name));
+      const by5h = isBy5h(d);
       const flag = by5h
-        ? `<tspan class="flag ${d.tier === "near" ? "hot" : ""}" dx="0.8">5h</tspan>`
+        ? `<tspan class="flag ${d.tier === "near" ? "hot" : ""}" dx="${(0.8 * ts).toFixed(2)}">5h</tspan>`
         : "";
-      const spot = labels[i] ?? { x: pos.x + 4.4, y: pos.y + 1 };
+      const spot = labels[i] ?? { x: pos.x + 4.4 * ds, y: pos.y + ts };
       const dotStyle = pos.cool ? ` style="fill:url(#${uid}-cool)"` : "";
 
       html += `${trail}<g class="${cls}" data-id="${esc(d.id)}" data-focus="dot-${esc(d.id)}" tabindex="${off ? -1 : 0}" role="button" aria-pressed="${d.id === selectedId}" aria-label="${esc(d.label)}: ${esc(d.reason)}"><title>${esc(d.label)}: ${esc(d.reason)}</title>
-        <circle class="hit" cx="${pos.x}" cy="${pos.y}" r="5"/>
-        <circle class="kb" cx="${pos.x}" cy="${pos.y}" r="6.3"/><circle class="halo" cx="${pos.x}" cy="${pos.y}" r="5.1"/>${ring}
-        <circle class="dotc"${dotStyle} cx="${pos.x}" cy="${pos.y}" r="2.1"/>
+        <circle class="hit" cx="${pos.x}" cy="${pos.y}" r="${rHit}"/>
+        <circle class="kb" cx="${pos.x}" cy="${pos.y}" r="${rKb}"/><circle class="halo" cx="${pos.x}" cy="${pos.y}" r="${rHalo}"/>${ring}
+        <circle class="dotc"${dotStyle} cx="${pos.x}" cy="${pos.y}" r="${rDot}"/>
         <text x="${spot.x}" y="${spot.y}">${esc(shortName(d.label))}${flag}</text></g>`;
     });
 
