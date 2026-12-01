@@ -12,6 +12,7 @@ import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
 import framePage from "../page/frame.html";
+import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type Filters,
@@ -24,6 +25,7 @@ import {
 } from "../view/view.ts";
 import { agentAddress } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
+import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
@@ -289,6 +291,7 @@ export async function startDashboard(options: DashboardOptions) {
   const switcher = new Switcher(store, machines);
   const mcp = new McpManager(store, targets, machines, options.mcp);
   const pages = new PageStreams();
+  const app = new AppLogic();
   const quotaHistoryPath = quotaHistoryFile(options.stateDir);
   const quotaHistorySaver = saver(quotaHistoryPath, () => quotaHistory.saved());
   const quotaHistory = new QuotaHistory(
@@ -387,9 +390,13 @@ export async function startDashboard(options: DashboardOptions) {
     listSessions: options.listSessions,
     askCopilot: options.askCopilot,
     pages,
+    app,
     clippyFolder: join(options.stateDir, "clippy"),
     mcp,
   });
+  // Build the desktop app's logic in the background so startup stays fast
+  // (BRIEF.org L5, APP.org "The backend's side").
+  void app.code().then((code) => pages.setAppCode(code));
   // In dev mode, Bun builds a page again after each edit, in the same
   // process, and reloads the open pages itself. Hashes from the start would
   // then reload each page again at each pause.
@@ -409,6 +416,7 @@ export async function startDashboard(options: DashboardOptions) {
     cleaner,
     server,
     pages,
+    app,
     /** config.yaml's settings now. */
     get config() {
       return store.getConfig();
@@ -500,6 +508,8 @@ export interface ServeOptions {
   askCopilot?: CopilotAsker;
   /** The code of the pages and the open pages. Without it, the streams name no code. */
   pages?: PageStreams;
+  /** Ama desktop app logic bundle and SSE stream (app.ts). Without it, /api/app/* answers 404. */
+  app?: AppLogic;
   /** Clippy's folder (clippy.ts). Without it, the server starts no Clippy. */
   clippyFolder?: string;
   /** The MCP routes and sign-ins (mcp.ts). Without it, these routes answer 404. */
@@ -527,6 +537,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     opener,
     browser,
     pages,
+    app,
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
@@ -625,7 +636,16 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
-      // A module that ama live eval sent to a page, and the page's answer.
+      // Ama desktop app logic bundle and SSE stream (app.ts, APP.org).
+      [APP_ROUTES.logic]: (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        app?.logicRoute(req) ??
+        errorResponse(404, "Not found"),
+      [APP_ROUTES.events]: (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        app?.eventStream(req, server, pages) ??
+        errorResponse(404, "Not found"),
+      // A module that ama live eval sent to a page or app, and its answer.
       "/api/eval/:token": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         (req.method === "GET" ? undefined : checkAction(req)) ??

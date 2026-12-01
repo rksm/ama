@@ -30,13 +30,17 @@
 import type { Server } from "bun";
 import type { EvalAnswer } from "../live/answer.ts";
 import { runningCode } from "../live/code.ts";
+import type { AppCode } from "../shared/app.ts";
+
+/** The browser pages served as HTML: only the frame. */
+export type BrowserPage = "frame";
 
 /**
- * The pages, by the stream that each one opens: only the frame, whose
- * buffers are the overview, the Recently closed page, and the
- * conversations. GET /api/pages and ama live status still name it.
+ * The open streams that PageStreams tracks: the browser frame and each
+ * connected Ama desktop app (`app`, APP.org). GET /api/pages and
+ * `ama live status` list both.
  */
-export type PageName = "frame";
+export type PageName = BrowserPage | "app";
 
 /** The code of one page, as the server serves it. */
 export interface PageCode {
@@ -48,45 +52,54 @@ export interface PageCode {
   styleUrl: string;
 }
 
-/** An open page, as GET /api/pages lists it. */
+/** An open page or desktop app, as GET /api/pages lists it. */
 export interface OpenPage {
-  /** The page's ID for ama live eval, while its stream stays open. */
+  /** The page's or app's ID for ama live eval, while its stream stays open. */
   id: string;
   page: PageName;
   /** The page's path, such as /agents/storm/abc, as the page names it, or null. */
   path: string | null;
-  /** The hash of the script that the page runs, as the page names it, or null. */
+  /** The hash of the script or app logic that it runs, as it names it, or null. */
   code: string | null;
-  /** The commit whose script the page runs, or null when it runs another. */
+  /** The app's bootstrap version (`BOOTSTRAP`), as its stream names it, or null (app only). */
+  bootstrap?: number | null;
+  /** The commit whose script or logic it runs, or null when it runs another. */
   commit: string | null;
   /** When its stream opened, in ms since the epoch. */
   since: number;
 }
 
-/** A path of each page, for the server's own read of it. */
-const PATHS: Record<PageName, string> = {
+/** A path of each browser page, for the server's own read of it. */
+const PATHS: Record<BrowserPage, string> = {
   frame: "/closed",
 };
 
-/** How long an evaluation waits for the page's answer. */
+/** How long an evaluation waits for the page's or app's answer. */
 const EVAL_MS = 60_000;
 
-/** The first line of every page stream. */
+/** The first line of every page or app stream. */
 export const RETRY = "retry: 300\n\n";
 
 export class PageStreams {
   private readonly code = Promise.withResolvers<Record<
-    PageName,
+    BrowserPage,
     PageCode
   > | null>();
   /** What `code` resolved to, or null before. */
-  private served: Record<PageName, PageCode> | null = null;
+  private served: Record<BrowserPage, PageCode> | null = null;
+  /** The served desktop app logic's hash and `NEEDS`, or null before built. */
+  private servedApp: AppCode | null = null;
   private readonly open = new Set<OpenEntry>();
-  /** The evaluations that wait for a page's answer, by token. */
+  /** The evaluations that wait for a page's or app's answer, by token. */
   private readonly evals = new Map<
     string,
     { js: string; entry: OpenEntry; answer: (answer: EvalAnswer) => void }
   >();
+
+  /** Records the served desktop app logic's hash and `NEEDS`. */
+  setAppCode(code: AppCode | null): void {
+    this.servedApp = code;
+  }
 
   /** Reads the pages from the server at `origin`. Streams wait for it. */
   async read(origin: URL | string): Promise<void> {
@@ -111,12 +124,12 @@ export class PageStreams {
    * once the server read it. Lists the page until `end` runs.
    */
   start(
-    page: PageName,
+    page: BrowserPage,
     req: Request,
     write: (text: string) => void,
   ): { end: () => void } {
     const entry: OpenEntry = {
-      id: pageId(req),
+      id: streamId(req, "page-id"),
       page,
       path: pagePath(req),
       code: new URL(req.url).searchParams.get("code"),
@@ -125,14 +138,52 @@ export class PageStreams {
     };
     this.open.add(entry);
     this.writeCode(write, () => this.open.has(entry));
+    return this.closer(entry);
+  }
+
+  /**
+   * Starts an Ama desktop app's stream (`/api/app/events`) with `write`:
+   * the retry time, and `event: code` (`AppCode`) once the logic is built.
+   * Lists the app as kind `"app"` until `end` runs (APP.org, "The backend's side").
+   */
+  startApp(
+    req: Request,
+    write: (text: string) => void,
+    appCode: Promise<AppCode | null>,
+    current: AppCode | null = null,
+  ): { end: () => void } {
+    if (current) this.servedApp = current;
+    const entry: OpenEntry = {
+      id: streamId(req, "app-id"),
+      page: "app",
+      path: null,
+      code: new URL(req.url).searchParams.get("code"),
+      bootstrap: appBootstrap(req),
+      since: Date.now(),
+      write,
+    };
+    this.open.add(entry);
+    write(RETRY);
+    void appCode.then((code) => {
+      if (code) this.servedApp = code;
+      if (code && this.open.has(entry)) {
+        write(`event: code\ndata: ${JSON.stringify(code)}\n\n`);
+      }
+    });
+    return this.closer(entry);
+  }
+
+  /** Returns the teardown handle for an open stream entry. */
+  private closer(entry: OpenEntry): { end: () => void } {
+    const label = entry.page === "app" ? "app" : "page";
     return {
       end: () => {
         this.open.delete(entry);
-        for (const { entry: page, answer } of this.evals.values()) {
-          if (page === entry)
+        for (const { entry: target, answer } of this.evals.values()) {
+          if (target === entry)
             answer({
               ok: false,
-              error: "the page's stream closed before it answered",
+              error: `the ${label}'s stream closed before it answered`,
             });
         }
       },
@@ -192,30 +243,37 @@ export class PageStreams {
   }
 
   /**
-   * Has the open page run the module's JavaScript, and returns its answer.
-   * The page answers once it ran the module, or the server for it once the
-   * page closed.
+   * Has the open page or app run the module's JavaScript, and returns its answer.
+   * The client answers once it ran the module, or the server for it once its
+   * stream closed.
    */
-  async evaluate(id: string, js: string): Promise<EvalAnswer> {
-    // A page's stream that reconnected may list twice for a moment.
-    const entry = [...this.open].findLast((e) => e.id === id);
+  async evaluate(
+    id: string,
+    js: string,
+    kind: PageName = "frame",
+  ): Promise<EvalAnswer> {
+    const label = kind === "app" ? "app" : "page";
+    // A stream that reconnected may list twice for a moment.
+    const entry = [...this.open].findLast(
+      (e) => e.id === id && e.page === kind,
+    );
     if (!entry) {
       return {
         ok: false,
-        error: `no open page ${id}; ama live status lists them`,
+        error: `no open ${label} ${id}; ama live status lists them`,
       };
     }
     const token = crypto.randomUUID();
     const { promise, resolve } = Promise.withResolvers<EvalAnswer>();
     this.evals.set(token, { js, entry, answer: resolve });
     entry.write(`event: eval\ndata: ${token}\n\n`);
-    // A page that runs code from before the evaluation, or a module that
+    // A client that runs code from before the evaluation, or a module that
     // never settles, never answers.
     const timer = setTimeout(
       () =>
         resolve({
           ok: false,
-          error: `the page did not answer within ${EVAL_MS / 1000} s`,
+          error: `the ${label} did not answer within ${EVAL_MS / 1000} s`,
         }),
       EVAL_MS,
     );
@@ -229,7 +287,9 @@ export class PageStreams {
 
   /**
    * /api/eval/<token>: GET serves the module of a waiting evaluation, and
-   * POST takes the page's answer. The caller has checked the request.
+   * POST takes the page's or app's answer. The caller has checked the request
+   * (for POST, `checkAction` requires `Origin` to match `Host` and JSON body;
+   * see `src/server/app.ts` for the app's protocol).
    */
   async evalRoute(req: Request, token: string): Promise<Response> {
     const waiting = this.evals.get(token);
@@ -242,37 +302,52 @@ export class PageStreams {
         },
       });
     }
+    const label = waiting.entry.page === "app" ? "app" : "page";
     const answer = await req.json().catch(() => null);
     waiting.answer(
       answer?.ok === true && "result" in answer
         ? { ok: true, result: answer.result }
         : answer?.ok === false && typeof answer.error === "string"
           ? { ok: false, error: answer.error }
-          : { ok: false, error: "the page sent no answer" },
+          : { ok: false, error: `the ${label} sent no answer` },
     );
     return new Response(null, { status: 204 });
   }
 
-  /** GET /api/pages: the code that the server serves, and the open pages. */
-  list(): { served: Record<PageName, PageCode> | null; open: OpenPage[] } {
-    const { served } = this;
-    const open = [...this.open].map(({ write, ...entry }) => ({
-      ...entry,
-      commit:
-        entry.code !== null && entry.code === served?.[entry.page].script
-          ? runningCode
-          : null,
-    }));
-    return { served, open };
+  /** GET /api/pages: the code that the server serves, and the open pages and apps. */
+  list(): {
+    served: Record<BrowserPage, PageCode> | null;
+    app: AppCode | null;
+    open: OpenPage[];
+  } {
+    const { served, servedApp } = this;
+    const open = [...this.open].map(({ write, ...entry }) => {
+      const expected =
+        entry.page === "app" ? servedApp?.hash : served?.[entry.page].script;
+      return {
+        ...entry,
+        commit:
+          entry.code !== null && entry.code === expected ? runningCode : null,
+      };
+    });
+    return { served, app: servedApp, open };
   }
 }
 
-/** The ID that the page names in its stream's query, or else a new one. */
-function pageId(req: Request): string {
-  const id = new URL(req.url).searchParams.get("page-id");
+/** The ID that the page or app names in its stream's query, or else a new one. */
+function streamId(req: Request, param: "page-id" | "app-id"): string {
+  const id = new URL(req.url).searchParams.get(param);
   return id && /^[a-z0-9-]{1,36}$/.test(id)
     ? id
     : crypto.randomUUID().slice(0, 8);
+}
+
+/** The app's bootstrap version from its stream's query, or null. */
+function appBootstrap(req: Request): number | null {
+  const raw = new URL(req.url).searchParams.get("bootstrap");
+  if (!raw || !/^[1-9]\d*$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 /**
