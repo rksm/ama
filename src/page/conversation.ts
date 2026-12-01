@@ -228,8 +228,9 @@ const MARKUP = `
         <span class="drop">▾</span>
       </button>
       <button type="button" class="segment status" id="status" aria-haspopup="menu" aria-expanded="false" title="Set the status" disabled></button>
-      <!-- On a phone only (conversation.css): the hints under the prompt box hide there. -->
+      <!-- On a phone / touch screen only (conversation.css): Unread, Collapse/Expand all, and Commands. -->
       <button type="button" class="segment" id="unread" data-command="mark-unread" title="Mark unread and go back" hidden>Unread</button>
+      <button type="button" class="segment" id="fold-all" hidden></button>
       <button type="button" class="segment" id="commands" data-command="palette" title="The command palette">Commands</button>
     </div>
     <div class="zone quiet facts">
@@ -2475,6 +2476,7 @@ export function openConversation(
         for (const fold of container.querySelectorAll("details"))
           showFold(fold);
       }
+      renderFoldAll();
       if (mountLater) mountEditor();
       editorHadFocus = false;
       // In the same frame as the entries, so the entry of a streamed reply or
@@ -3049,6 +3051,24 @@ export function openConversation(
     }
     /** What S-TAB matches: an open block. */
     const OPEN_BLOCK = "details[open], .run-toggle[aria-expanded=true]";
+    /** Visible foldable blocks in the transcript, for the mobile Collapse/Expand all button. */
+    const VISIBLE_FOLD =
+      ":scope > details:not([hidden]), :scope > :not([hidden]) details, :scope > :not([hidden]) > .run-toggle";
+
+    /** Updates the mobile Collapse all / Expand all button in the mode line. */
+    function renderFoldAll(): void {
+      const button = byId<HTMLButtonElement>("fold-all");
+      const anyFold = container.querySelector(VISIBLE_FOLD) !== null;
+      button.hidden = !anyFold;
+      if (!anyFold) return;
+      const open = container.querySelector(OPEN_BLOCK) !== null;
+      const label = open ? "Collapse all" : "Expand all";
+      if (button.title === label && button.innerHTML) return;
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${open ? ICONS.collapse : ICONS.expand}</svg>`;
+    }
+    byId("fold-all").addEventListener("click", () => toggleAll(), { signal });
 
     // ---------------------------------------------------------------------------
     // Older pages load when the top comes near the view.

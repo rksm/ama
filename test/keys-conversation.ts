@@ -430,15 +430,34 @@ test("on a phone, the top line holds back, the name, the status, Unread while id
     expect(await parent("subagents-button")).toBe("dock-line");
     expect(
       await js<string[]>(
-        `["back", "name", "status", "unread", "commands", "folder"].map((id) => getComputedStyle(document.getElementById(id)).display)`,
+        `["back", "name", "status", "unread", "fold-all", "commands", "folder"].map((id) => getComputedStyle(document.getElementById(id)).display)`,
       ),
-    ).toEqual(["flex", "flex", "flex", "flex", "flex", "none"]);
+    ).toEqual(["flex", "flex", "flex", "flex", "flex", "flex", "none"]);
     // One top line, which stays as the transcript scrolls.
     expect(
       await js<number>(
         `document.querySelector(".page-head .mode-line").getBoundingClientRect().height`,
       ),
     ).toBeLessThan(40);
+    // The mobile Fold all button expands and collapses all foldable blocks.
+    const foldLabel = () =>
+      js<string>(`document.getElementById("fold-all").ariaLabel`);
+    const openCount = () =>
+      js<number>(
+        `document.querySelectorAll("#entries details[open], #entries .run-toggle[aria-expanded=true]").length`,
+      );
+    expect(await foldLabel()).toBe("Expand all");
+    expect(await openCount()).toBe(0);
+    await js(`document.getElementById("fold-all").click()`);
+    await until(
+      `document.getElementById("fold-all").ariaLabel === "Collapse all"`,
+    );
+    expect(await openCount()).toBeGreaterThan(0);
+    await js(`document.getElementById("fold-all").click()`);
+    await until(
+      `document.getElementById("fold-all").ariaLabel === "Expand all"`,
+    );
+    expect(await openCount()).toBe(0);
     await js(`document.getElementById("commands").click()`);
     await until(`document.getElementById("palette").open`);
     await press("C-g");
