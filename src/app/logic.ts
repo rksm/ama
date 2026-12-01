@@ -38,7 +38,6 @@ import {
   resolveDashboardAddress,
 } from "./rules.ts";
 import {
-  NOTICE_HEIGHT,
   offlinePageUrl,
   STRIP_HEIGHT,
   type StripState,
@@ -86,6 +85,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   const lastInputAt = new Map<string, number>();
   const serverErrorTabs = new Set<string>();
   const closingTabs = new Set<string>();
+  let currentTheme: "light" | "dark" | null = null;
 
   installPermissions(tabSession, host.backend, signal);
   installMenu();
@@ -140,7 +140,6 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 
   // Host events from bootstrap (notices and second-instance URLs).
   host.on(host.events, "notice", () => {
-    layoutViews();
     pushStrip();
   });
   host.on(host.events, "open-urls", () => {
@@ -217,10 +216,34 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   }
 
   function stripState(): StripState {
+    const selected = selectedTab(host.tabs);
     return {
-      tabs: tabList(host.tabs),
+      tabs: host.tabs.tabs.map((t) => ({
+        id: t.id,
+        title: t.title,
+        selected: t.id === host.tabs.selectedId,
+        loaded: t.loaded,
+        marks: t.marks,
+      })),
       notice: host.notice,
+      backendDown: Boolean(selected?.failed),
+      theme: currentTheme,
     };
+  }
+
+  function syncThemeFrom(wc: Electron.WebContents): void {
+    if (wc.isDestroyed() || !isDashboardUrl(wc.getURL(), host.backend)) return;
+    void wc
+      .executeJavaScript("document.documentElement.dataset.theme ?? null")
+      .then((value: unknown) => {
+        if (signal.aborted) return;
+        const next = value === "light" || value === "dark" ? value : null;
+        if (next !== currentTheme) {
+          currentTheme = next;
+          pushStrip();
+        }
+      })
+      .catch(() => {});
   }
 
   function pushStrip(): void {
@@ -237,11 +260,10 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   function layoutViews(): void {
     if (host.window.isDestroyed()) return;
     const [width = 0, height = 0] = host.window.getContentSize();
-    const stripHeight = STRIP_HEIGHT + (host.notice ? NOTICE_HEIGHT : 0);
-    host.strip.setBounds({ x: 0, y: 0, width, height: stripHeight });
-    const tabHeight = Math.max(0, height - stripHeight);
+    host.strip.setBounds({ x: 0, y: 0, width, height: STRIP_HEIGHT });
+    const tabHeight = Math.max(0, height - STRIP_HEIGHT);
     for (const [id, view] of host.views) {
-      view.setBounds({ x: 0, y: stripHeight, width, height: tabHeight });
+      view.setBounds({ x: 0, y: STRIP_HEIGHT, width, height: tabHeight });
       view.setVisible(id === host.tabs.selectedId);
     }
   }
@@ -251,6 +273,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     const view = host.views.get(host.tabs.selectedId);
     if (view && !view.webContents.isDestroyed()) {
       view.webContents.focus();
+      syncThemeFrom(view.webContents);
     }
   }
 
@@ -432,6 +455,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       host.tabs = updateTab(host.tabs, tabId, { title: clean });
       syncTitle();
       pushStrip();
+      syncThemeFrom(wc);
     });
 
     onTab(
@@ -480,6 +504,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       });
       syncTitle();
       pushStrip();
+      syncThemeFrom(wc);
     });
 
     onTab(
@@ -704,6 +729,8 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       }
       case "saved": {
         // Phase 4 hooks the debounced session writer here.
+        const view = host.views.get(senderTabId);
+        if (view) syncThemeFrom(view.webContents);
         return undefined;
       }
       case "marks": {
@@ -713,6 +740,8 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         }
         host.tabs = updateTab(host.tabs, senderTabId, { marks });
         pushStrip();
+        const view = host.views.get(senderTabId);
+        if (view) syncThemeFrom(view.webContents);
         return undefined;
       }
       default:

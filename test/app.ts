@@ -749,13 +749,38 @@ describe("Ama desktop app", () => {
         "reopened tab closed",
       );
 
-      // Strip controls: `+` opens a tab, click selects, `×` closes, and strip has no window.amaApp.
+      // Strip controls & Emacs mockup 2 look: 30 px height, marks with counts, `+` opens, `×` closes.
       const strip = await findStripTarget();
       const stripWs = strip.webSocketDebuggerUrl;
       if (!stripWs) throw new Error("missing strip target");
       expect(
         await cdpEval<boolean>(stripWs, "window.amaApp === undefined"),
       ).toBe(true);
+      expect(
+        await cdpEval<number>(
+          stripWs,
+          `document.getElementById("strip")?.getBoundingClientRect().height ?? 0`,
+        ),
+      ).toBe(30);
+
+      // Sending `marks` renders blocked square and unread dot with counts in the strip.
+      await cdpEval(
+        tab1Ws,
+        `window.amaApp.call("marks", { blocked: 1, unread: 2 })`,
+      );
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            stripWs,
+            `document.querySelector(".tab.has-blocked.has-unread .mark-count.blocked")?.textContent === "1" && document.querySelector(".tab.has-blocked.has-unread .mark-count.unread")?.textContent === "2"`,
+          ),
+        "strip renders blocked and unread marks with counts",
+      );
+      await cdpEval(
+        tab1Ws,
+        `window.amaApp.call("marks", { blocked: 0, unread: 0 })`,
+      );
+
       await cdpEval(stripWs, `document.getElementById("new-tab")?.click()`);
       await waitFor(
         async () => (await listTabTargets()).length === 2,
@@ -876,8 +901,8 @@ describe("Ama desktop app", () => {
 
       // 1. Live swap: serve a modified logic whose strip adds a custom marker.
       const v2Code = baseLogicCode.replace(
-        'title="New tab">+<',
-        'title="New tab" data-live-v="2">+<',
+        'title="New tab (C-x t 2)">',
+        'title="New tab (C-x t 2)" data-live-v="2">',
       );
       expect(v2Code).not.toBe(baseLogicCode);
       const v2Hash = sha256(v2Code);

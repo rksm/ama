@@ -1,185 +1,408 @@
-// Plain local HTML pages owned by the logic (APP.org, "Tabs and the strip"
-// and "Links, navigation, and permissions"):
-// 1. The plain tab strip (titles, close buttons, a new-tab button, and an
-//    optional bootstrap notice; phase 3 replaces it with Robert's picked mockup).
-// 2. The local page shown when a tab's load fails while the backend is down.
+// Local HTML pages owned by the logic (APP.org, "Tabs and the strip" and
+// "Links, navigation, and permissions"):
+// 1. The Emacs tab-bar-mode strip (mockup 2): 30 px flat Iosevka segments on
+//    --hdr, 1 px dividers, selected tab in --ml with a 2 px --focus top bar,
+//    blocked/unread marks with counts, muted unloaded tabs without marks,
+//    a + segment, and flat right-aligned notice segments.
+// 2. The local page shown when a tab fails to load while the backend is down.
 
+import type { TabMarks } from "../shared/app.ts";
+import { iosevkaFontFaces } from "./fonts.ts" with { type: "macro" };
 import type { AppNotice } from "./host.ts";
 
-/** Height of the tab strip row in pixels. */
-export const STRIP_HEIGHT = 36;
+/** Height of the Emacs tab-bar-mode strip in pixels (mockup 2). */
+export const STRIP_HEIGHT = 30;
 
-/** Extra height added to the strip view when a bootstrap notice is shown. */
-export const NOTICE_HEIGHT = 28;
+/** One tab's data as rendered in the strip. */
+export interface StripTab {
+  id: string;
+  title: string;
+  selected: boolean;
+  loaded: boolean;
+  marks: TabMarks | null;
+}
 
 /** Snapshot pushed from logic.ts to the strip view over STRIP_IPC. */
 export interface StripState {
-  tabs: { id: string; title: string; selected: boolean }[];
+  tabs: StripTab[];
   notice: AppNotice | null;
+  backendDown: boolean;
+  theme: "light" | "dark" | null;
 }
 
-/** Encodes an HTML string as a data: URL for a local WebContentsView. */
+const IOSEVKA_CSS = iosevkaFontFaces();
+
+/** Encodes an HTML string as a base64 data: URL for a local WebContentsView. */
 export function htmlDataUrl(html: string): string {
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+  return `data:text/html;charset=utf-8;base64,${Buffer.from(html, "utf8").toString("base64")}`;
 }
 
-/** The plain tab strip document (phase 1; replaced in phase 3). */
+/** The Emacs tab-bar-mode strip document (mockup 2). */
 export function stripPageUrl(): string {
   return htmlDataUrl(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: #1c1c1a;
-    color: #e6e4de;
-    font: 13px/1 system-ui, -apple-system, sans-serif;
-    user-select: none;
-  }
-  .root {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    height: 100%;
-  }
-  .bar {
-    display: flex;
-    align-items: stretch;
-    height: ${STRIP_HEIGHT}px;
-    padding: 4px 6px 0;
-    gap: 4px;
-    border-bottom: 1px solid #32322e;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .bar::-webkit-scrollbar { display: none; }
-  .tabs {
-    display: flex;
-    align-items: stretch;
-    gap: 4px;
-    min-width: 0;
-  }
-  .strip-tab {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 220px;
-    min-width: 80px;
-    padding: 0 8px 0 10px;
-    border: 1px solid transparent;
-    border-bottom: none;
-    border-radius: 6px 6px 0 0;
-    background: #272724;
-    color: #b7b4ac;
-    cursor: pointer;
-    flex-shrink: 1;
-  }
-  .strip-tab:hover { background: #30302c; color: #eceae4; }
-  .strip-tab[data-selected="true"] {
-    background: #141413;
-    border-color: #3a3a35;
-    color: #ffffff;
-  }
-  .strip-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .strip-close, .strip-new, .strip-dismiss {
-    border: none;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    border-radius: 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 14px;
-    line-height: 1;
-  }
-  .strip-close {
-    width: 18px;
-    height: 18px;
-    opacity: 0.7;
-    flex-shrink: 0;
-  }
-  .strip-close:hover { background: #44443e; opacity: 1; }
-  .strip-new {
-    width: 26px;
-    height: 26px;
-    align-self: center;
-    color: #b7b4ac;
-    flex-shrink: 0;
-  }
-  .strip-new:hover { background: #30302c; color: #ffffff; }
-  .strip-notice {
-    display: none;
-    align-items: center;
-    justify-content: space-between;
-    height: ${NOTICE_HEIGHT}px;
-    padding: 0 10px;
-    font-size: 12px;
-    gap: 8px;
-    border-bottom: 1px solid #32322e;
-  }
-  .strip-notice[data-kind="error"] { display: flex; background: #4a1e1e; color: #ffd7d7; }
-  .strip-notice[data-kind="update"] { display: flex; background: #473714; color: #ffe7a8; }
-  .strip-notice-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex: 1 1 auto;
-  }
-  .strip-dismiss { width: 20px; height: 20px; flex-shrink: 0; }
-  .strip-dismiss:hover { background: rgba(255, 255, 255, 0.14); }
+${IOSEVKA_CSS}
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  --dim: light-dark(#5f6874, #868f9b);
+  --dim-raised: light-dark(#5f6874, #959eaa);
+  --ml: light-dark(#a6bcd5, #2e4057);
+  --ml-text: light-dark(#0f1a26, #e8eef5);
+  --ml-dim: light-dark(#27384b, #b4c1d0);
+  --ml-sep: light-dark(#859fbe, #46607f);
+  --ml-hover: light-dark(#b6c8dd, #37506d);
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --sel: light-dark(#e1e8f1, #2a3441);
+  --focus: light-dark(#14202e, #e8eef5);
+  --blocked: light-dark(#b3352a, #f2777a);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --unread: light-dark(#0a6cff, #4c9dff);
+  --mono: "Iosevka", ui-monospace, monospace;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--hdr);
+  color: var(--text);
+  font: 400 13.5px / 1 var(--mono);
+  user-select: none;
+}
+
+.strip {
+  height: ${STRIP_HEIGHT}px;
+  width: 100%;
+  background: var(--hdr);
+  border-bottom: 1px solid var(--hdr-sep);
+  display: flex;
+  align-items: stretch;
+  position: relative;
+}
+.strip button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.tabs {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.strip.many .tabs {
+  flex: 1 1 0;
+}
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px 0 11px;
+  border-right: 1px solid var(--hdr-sep);
+  color: var(--text);
+  min-width: 64px;
+  max-width: 240px;
+  flex: 0 1 auto;
+  cursor: pointer;
+}
+.strip.many .tab {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 170px;
+  padding: 0 4px 0 7px;
+  gap: 4px;
+}
+.tab:hover:not(.selected) {
+  background: var(--sel);
+}
+.tab.selected {
+  background: var(--ml);
+  color: var(--ml-text);
+  font-weight: 600;
+  border-right-color: var(--ml-sep);
+  box-shadow: inset 0 2px 0 var(--focus);
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+  z-index: 2;
+}
+.tab.selected .tab-close {
+  color: var(--ml-dim);
+}
+.tab.selected .tab-close:hover {
+  color: var(--ml-text);
+  background: var(--ml-hover);
+}
+.tab.has-unread:not(.selected) {
+  font-weight: 500;
+}
+.tab.has-blocked:not(.selected) {
+  background: color-mix(in srgb, var(--blocked) 9%, var(--hdr));
+  box-shadow: inset 0 2px 0 var(--blocked);
+  font-weight: 500;
+}
+.tab.has-blocked:not(.selected):hover {
+  background: color-mix(in srgb, var(--blocked) 14%, var(--sel));
+}
+.tab.unloaded {
+  color: var(--dim-raised);
+}
+.tab.unloaded .tab-title {
+  opacity: 0.72;
+}
+
+.marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.mark-unread {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--unread);
+  flex: none;
+}
+.mark-blocked {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--blocked);
+  flex: none;
+}
+.mark-count {
+  font: 600 11px / 1 var(--mono);
+  margin-left: -1px;
+}
+.mark-count.blocked { color: var(--blocked); }
+.mark-count.unread { color: var(--unread); }
+
+.tab-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tab-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim-raised);
+}
+.strip.many .tab-close {
+  width: 16px;
+  height: 16px;
+}
+.tab-close:hover {
+  color: var(--text);
+  background: light-dark(rgb(28 34 42 / 0.08), rgb(213 219 226 / 0.1));
+}
+.tab-close .icon-svg {
+  width: 11px;
+  height: 11px;
+}
+
+.new-tab {
+  flex: none;
+  width: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim-raised);
+  border-right: 1px solid var(--hdr-sep);
+}
+.new-tab:hover {
+  color: var(--text);
+  background: var(--sel);
+}
+.new-tab .icon-svg {
+  width: 14px;
+  height: 14px;
+}
+
+.strip-notice {
+  margin-left: auto;
+  flex: none;
+  display: none;
+  align-items: center;
+  gap: 0.7ch;
+  padding: 0 1.4ch;
+  border-left: 1px solid var(--hdr-sep);
+  font: 600 13px / 1 var(--mono);
+  white-space: nowrap;
+  max-width: 45%;
+}
+.strip-notice[data-kind="down"],
+.strip-notice[data-kind="error"] {
+  display: inline-flex;
+  background: var(--blocked);
+  color: var(--bg);
+  border-left-color: var(--blocked);
+}
+.strip-notice[data-kind="update"] {
+  display: inline-flex;
+  background: color-mix(in srgb, var(--needs) 20%, var(--hdr));
+  color: var(--needs);
+  box-shadow: inset 0 2px 0 var(--needs);
+}
+.strip-notice-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.strip-dismiss {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.85;
+}
+.strip-dismiss:hover { opacity: 1; }
+.strip-dismiss .icon-svg { width: 11px; height: 11px; }
+.strip-dismiss[hidden] { display: none; }
 </style>
 </head>
 <body>
-<div class="root">
-  <div class="bar">
-    <div class="tabs" id="tabs"></div>
-    <button class="strip-new" id="new-tab" type="button" title="New tab">+</button>
-  </div>
-  <div class="strip-notice" id="notice">
+<div class="strip" id="strip" role="tablist">
+  <div class="tabs" id="tabs"></div>
+  <button type="button" class="new-tab strip-new" id="new-tab" aria-label="New tab" title="New tab (C-x t 2)">
+    <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <div class="strip-notice" id="notice" role="status">
     <span class="strip-notice-text" id="notice-text"></span>
-    <button class="strip-dismiss" id="notice-dismiss" type="button" title="Dismiss">&times;</button>
+    <button type="button" class="strip-dismiss" id="notice-dismiss" aria-label="Dismiss notice" title="Dismiss" hidden>
+      <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
   </div>
 </div>
 <script>
 (() => {
   const bridge = window.amaStrip;
   if (!bridge) return;
+  const stripEl = document.getElementById("strip");
   const tabsEl = document.getElementById("tabs");
   const newBtn = document.getElementById("new-tab");
   const noticeEl = document.getElementById("notice");
   const noticeText = document.getElementById("notice-text");
   const dismissBtn = document.getElementById("notice-dismiss");
+  const CLOSE_SVG = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+
+  function applyTheme(theme) {
+    if (theme === "light" || theme === "dark") {
+      document.documentElement.dataset.theme = theme;
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+  }
+
+  function appendMarks(parent, tab, many) {
+    if (!tab.loaded || !tab.marks) return;
+    const blocked = tab.marks.blocked || 0;
+    const unread = tab.marks.unread || 0;
+    if (!blocked && !unread) return;
+    const wrap = document.createElement("span");
+    wrap.className = "marks";
+    wrap.setAttribute("aria-hidden", "true");
+    if (blocked > 0) {
+      const sq = document.createElement("span");
+      sq.className = "mark-blocked";
+      sq.title = blocked + " blocked";
+      wrap.appendChild(sq);
+      if (!many && (blocked > 1 || unread > 0)) {
+        const count = document.createElement("span");
+        count.className = "mark-count blocked";
+        count.textContent = String(blocked);
+        wrap.appendChild(count);
+      }
+    }
+    if (unread > 0) {
+      const dot = document.createElement("span");
+      dot.className = "mark-unread";
+      dot.title = unread + " unread";
+      wrap.appendChild(dot);
+      if (!many && unread > 1) {
+        const count = document.createElement("span");
+        count.className = "mark-count unread";
+        count.textContent = String(unread);
+        wrap.appendChild(count);
+      }
+    }
+    parent.appendChild(wrap);
+  }
 
   function render(state) {
     if (!state) return;
+    applyTheme(state.theme);
+    const tabs = state.tabs || [];
+    const many = tabs.length >= 8;
+    stripEl.classList.toggle("many", many);
+
     tabsEl.textContent = "";
-    for (const tab of state.tabs || []) {
+    for (const tab of tabs) {
+      const unloaded = !tab.loaded;
+      const blocked = !unloaded && tab.marks ? tab.marks.blocked : 0;
+      const unread = !unloaded && tab.marks ? tab.marks.unread : 0;
+
       const el = document.createElement("div");
-      el.className = "strip-tab";
+      el.className = "tab strip-tab";
+      if (tab.selected) el.classList.add("selected");
+      if (unloaded) el.classList.add("unloaded");
+      if (blocked > 0) el.classList.add("has-blocked");
+      if (unread > 0) el.classList.add("has-unread");
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", tab.selected ? "true" : "false");
       el.dataset.tabId = tab.id;
       el.dataset.selected = String(Boolean(tab.selected));
+      el.title = unloaded
+        ? (tab.title || "Ama") + " (restored, not yet loaded)"
+        : tab.title || "Ama";
+
+      appendMarks(el, tab, many);
 
       const title = document.createElement("span");
-      title.className = "strip-title";
+      title.className = "tab-title strip-title";
       title.textContent = tab.title || "Ama";
       el.appendChild(title);
 
       const close = document.createElement("button");
-      close.className = "strip-close";
+      close.className = "tab-close strip-close";
       close.type = "button";
       close.title = "Close tab";
-      close.textContent = "\\u00d7";
+      close.setAttribute("aria-label", "Close " + (tab.title || "Ama"));
+      close.innerHTML = CLOSE_SVG;
       close.addEventListener("click", (e) => {
         e.stopPropagation();
         void bridge.call("close-tab", { id: tab.id });
@@ -204,9 +427,15 @@ export function stripPageUrl(): string {
     if (state.notice) {
       noticeEl.dataset.kind = state.notice.kind;
       noticeText.textContent = state.notice.text;
+      dismissBtn.hidden = false;
+    } else if (state.backendDown) {
+      noticeEl.dataset.kind = "down";
+      noticeText.textContent = "backend down \\u00b7 reconnecting\\u2026";
+      dismissBtn.hidden = true;
     } else {
       delete noticeEl.dataset.kind;
       noticeText.textContent = "";
+      dismissBtn.hidden = true;
     }
   }
 
@@ -219,7 +448,7 @@ export function stripPageUrl(): string {
   document.addEventListener("mouseup", (e) => {
     if (
       e.button === 0 &&
-      !e.target.closest(".strip-tab, .strip-new, .strip-dismiss")
+      !e.target.closest(".tab, .new-tab, .strip-dismiss")
     ) {
       void bridge.call("focus-tab", {});
     }
@@ -250,25 +479,35 @@ export function offlinePageUrl(targetUrl: string, reason: string): string {
 <meta charset="utf-8">
 <title>Backend unavailable — Ama</title>
 <style>
-  html, body {
-    height: 100%;
-    margin: 0;
-    background: #141413;
-    color: #e6e4de;
-    font: 14px/1.5 system-ui, -apple-system, sans-serif;
-    display: grid;
-    place-items: center;
-  }
-  main {
-    max-width: 480px;
-    padding: 24px 28px;
-    background: #1f1f1c;
-    border: 1px solid #32322e;
-    border-radius: 10px;
-  }
-  h1 { font-size: 17px; margin: 0 0 8px; }
-  p { margin: 6px 0; color: #b7b4ac; }
-  code { color: #f2a93b; word-break: break-all; }
+${IOSEVKA_CSS}
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  --dim: light-dark(#5f6874, #868f9b);
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --mono: "Iosevka", ui-monospace, monospace;
+}
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px / 1.5 var(--mono);
+  display: grid;
+  place-items: center;
+}
+main {
+  max-width: 520px;
+  padding: 20px 24px;
+  background: var(--hdr);
+  border: 1px solid var(--hdr-sep);
+}
+h1 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+p { margin: 6px 0; color: var(--dim); }
+code { color: var(--needs); word-break: break-all; }
 </style>
 </head>
 <body>
