@@ -215,7 +215,7 @@ The tab commands are page commands in =keys.ts= and in =config.yaml='s ~general~
 | ~reopen-tab~       | =C-x t u=                          | app only                   |
 | ~switch-to-tab~    | =C-x t RET=                        | app only, with the tabs by name in the palette |
 | ~close-other-tabs~ | =C-x t 1=                          | app only                   |
-| ~back~, ~forward~  | =M-←=, =M-→=                       | app only, from phase 5     |
+| ~history-back~, ~history-forward~ | =M-←=, =M-→= | app only, since ~back~ names the conversation page's =q= |
 
 - A command marked "app only" takes its keys only while the bridge exists. In a browser, the browser keeps those keys, as Chrome's app window does for =C-PgDn=. From the palette, the command says that it needs the Ama app.
 - While a tab shows no page of the dashboard, such as the page of a backend that is down, the logic takes =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-T=, =C-r=, and =F5= itself (~before-input-event~).
@@ -347,7 +347,7 @@ Done when the checks pass.
 1. Add the context menu: Cut, Copy, Paste, Select all, the spelling fixes, "Add to dictionary", Open link in browser, Copy link address, Copy image, and Inspect.
 2. Add zoom.
 3. Turn on spellcheck with ~app.spellcheck~.
-4. Add ~back~ and ~forward~ on =M-←= and =M-→=, and the mouse's back and forward buttons. Check first that the prompt box binds no =M-←= or =M-→=.
+4. The mouse's back and forward buttons. (~history-back~ and ~history-forward~ on =M-←= and =M-→= came with the tab commands.)
 
 Done when ~just app~ covers each feature.
 
