@@ -126,7 +126,13 @@ const applies = (
 export interface Section {
   title: string;
   context: Context;
-  commands: readonly { name: string; label: string; keys: readonly string[] }[];
+  commands: readonly {
+    name: string;
+    label: string;
+    keys: readonly string[];
+    /** True when the command takes its keys only in the Ama desktop app. */
+    appOnly?: boolean;
+  }[];
 }
 
 /**
@@ -187,7 +193,7 @@ export const EVERYWHERE = {
     {
       name: "new-tab",
       label: "Open the overview in a new tab",
-      keys: ["s-T", "C-T"],
+      keys: ["s-T", "C-T", "C-x t 2"],
     },
     {
       name: "close-tab",
@@ -197,7 +203,61 @@ export const EVERYWHERE = {
     {
       name: "rename-tab",
       label: "Name the browser tab, or empty: the page's own title",
-      keys: [],
+      keys: ["C-x t r"],
+    },
+    {
+      name: "next-tab",
+      label: "Go to the next tab",
+      keys: ["C-TAB", "C-PgDn", "C-x t o"],
+      appOnly: true,
+    },
+    {
+      name: "previous-tab",
+      label: "Go to the previous tab",
+      keys: ["C-S-TAB", "C-PgUp", "C-x t O"],
+      appOnly: true,
+    },
+    {
+      name: "move-tab-right",
+      label: "Move the tab right",
+      keys: ["C-S-PgDn", "C-x t m"],
+      appOnly: true,
+    },
+    {
+      name: "move-tab-left",
+      label: "Move the tab left",
+      keys: ["C-S-PgUp"],
+      appOnly: true,
+    },
+    {
+      name: "reopen-tab",
+      label: "Reopen the last closed tab",
+      keys: ["C-x t u"],
+      appOnly: true,
+    },
+    {
+      name: "switch-to-tab",
+      label: "Switch to a tab by name",
+      keys: ["C-x t RET"],
+      appOnly: true,
+    },
+    {
+      name: "close-other-tabs",
+      label: "Close every other tab",
+      keys: ["C-x t 1"],
+      appOnly: true,
+    },
+    {
+      name: "history-back",
+      label: "Go back in the tab's history",
+      keys: ["M-←"],
+      appOnly: true,
+    },
+    {
+      name: "history-forward",
+      label: "Go forward in the tab's history",
+      keys: ["M-→"],
+      appOnly: true,
     },
     {
       name: "edit-config",
@@ -2143,13 +2203,17 @@ export type KeySection = keyof typeof TABLES;
 /** A section's configured keys: the key sequences of each command that config.yaml names. */
 export type KeyConfig = Record<string, readonly string[]>;
 
-/** The table with the configured keys. A command that `keys` leaves out keeps its keys. */
-export function withKeys(table: Table, keys: KeyConfig): Table {
+/**
+ * The table with the configured keys. A command that `keys` leaves out keeps
+ * its keys. With `app` false (in a browser), commands marked `appOnly` take
+ * no keys so the browser keeps them, and stay in the table for the palette.
+ */
+export function withKeys(table: Table, keys: KeyConfig, app = true): Table {
   return table.map((section) => ({
     ...section,
     commands: section.commands.map((c) => ({
       ...c,
-      keys: keys[c.name] ?? c.keys,
+      keys: !app && c.appOnly ? [] : (keys[c.name] ?? c.keys),
     })),
   }));
 }

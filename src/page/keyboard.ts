@@ -11,9 +11,11 @@
 // click, as config.yaml's open-links says. See BRIEF.org, "Keyboard".
 
 import type { Link } from "../ai/summary.ts";
+import type { AppCommand, AppCommands, TabInfo } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
 import { agentAddress, agentName } from "./agent-links.ts";
+import { appBridge } from "./app-bridge.ts";
 import {
   avyKey,
   avyRuns,
@@ -901,7 +903,7 @@ export function registerKeys<T extends Table>(
   const registered: Registered = {
     root,
     page,
-    table: page.table,
+    table: withKeys(page.table, {}, appBridge() !== null),
     commands: { ...page.run, ...sharedCommands },
     select,
     place: () => {
@@ -962,7 +964,7 @@ export function registerKeys<T extends Table>(
     moveSelection,
     recenter,
     bindKeys: (keys, paletteKeys) => {
-      registered.table = withKeys(page.table, keys);
+      registered.table = withKeys(page.table, keys, appBridge() !== null);
       bindPaletteKeys(paletteKeys);
       showKeys();
     },
@@ -3354,6 +3356,53 @@ const commandPalette = (): void => {
     anyBuffer: true,
   });
 };
+const NEEDS_APP = "This command needs the Ama app";
+
+/** Sends a command to the Ama desktop app, or says that it needs the app. */
+function callApp<C extends AppCommand>(command: C, args: AppCommands[C]): void {
+  const bridge = appBridge();
+  if (!bridge) {
+    echo(NEEDS_APP);
+    return;
+  }
+  void bridge.call(command, args).catch((err) => {
+    echo(`${command} failed: ${errorMessage(err)}`);
+  });
+}
+
+/** Lists the app's tabs in the palette, and selects the picked one. */
+async function switchToTab(): Promise<void> {
+  const bridge = appBridge();
+  if (!bridge) {
+    echo(NEEDS_APP);
+    return;
+  }
+  let tabs: TabInfo[];
+  try {
+    tabs = await bridge.call("tabs", {});
+  } catch (err) {
+    echo(`Listing tabs failed: ${errorMessage(err)}`);
+    return;
+  }
+  if (!tabs.length) {
+    echo("No tabs");
+    return;
+  }
+  const start = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.selected),
+  );
+  openPalette(
+    tabs.map((tab) => ({
+      label: tab.title || "Untitled",
+      tag: tab.selected ? "current" : undefined,
+      run: () => callApp("select-tab", { id: tab.id }),
+    })),
+    "Switch to tab",
+    { start, resume: () => void switchToTab() },
+  );
+}
+
 const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   help: () => {
     const page = active();
@@ -3392,21 +3441,52 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
     const leaves = isTextField(focus) || page?.panel?.contains(focus);
     if (focus instanceof HTMLElement && leaves) focus.blur();
   },
-  // On macOS, the menu of an installed Chrome app has no New Tab, so Cmd-T
+  // In the Ama desktop app, new-tab goes through the bridge. In a browser:
+  // on macOS, the menu of an installed Chrome app has no New Tab, so Cmd-T
   // does nothing there unless the page opens the tab. With noopener, the
   // tab opens in the app's window; without it, in a window of its own
   // (docs/keys.org).
   "new-tab": () => {
+    if (appBridge()) {
+      callApp("new-tab", {});
+      return;
+    }
     window.open("/", "_blank", "noopener");
   },
-  // A browser lets a page close only a tab that a script opened, or one
-  // with a single page in its history. Storm's Chrome lifts that rule with
+  // In the Ama desktop app, close-tab goes through the bridge. A browser
+  // lets a page close only a tab that a script opened, or one with a single
+  // page in its history. Storm's Chrome lifts that rule with
   // --blink-settings=allowScriptsToCloseWindows=true (docs/keys.org).
   "close-tab": () => {
+    if (appBridge()) {
+      callApp("close-tab", {});
+      return;
+    }
     window.close();
     if (!window.closed) echo("The browser keeps this tab open");
   },
   "rename-tab": renameTab,
+  "next-tab": () => callApp("select-tab", { step: 1 }),
+  "previous-tab": () => callApp("select-tab", { step: -1 }),
+  "move-tab-right": () => callApp("move-tab", { step: 1 }),
+  "move-tab-left": () => callApp("move-tab", { step: -1 }),
+  "reopen-tab": () => callApp("reopen-tab", {}),
+  "switch-to-tab": () => void switchToTab(),
+  "close-other-tabs": () => callApp("close-other-tabs", {}),
+  "history-back": () => {
+    if (!appBridge()) {
+      echo(NEEDS_APP);
+      return;
+    }
+    history.back();
+  },
+  "history-forward": () => {
+    if (!appBridge()) {
+      echo(NEEDS_APP);
+      return;
+    }
+    history.forward();
+  },
   "edit-config": () =>
     void openOnServer(
       "/api/config/edit",

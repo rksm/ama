@@ -179,7 +179,15 @@ describe("configured keys", () => {
       '"n" is bound twice, to next-row and refresh',
       '"C-x" (refresh) starts "C-x n s" (narrow)',
       '"C-x" (refresh) starts "C-x n w" (widen)',
+      '"C-x" (refresh) starts "C-x t 2" (new-tab)',
       '"C-x" (refresh) starts "C-x t 0" (close-tab)',
+      '"C-x" (refresh) starts "C-x t r" (rename-tab)',
+      '"C-x" (refresh) starts "C-x t o" (next-tab)',
+      '"C-x" (refresh) starts "C-x t O" (previous-tab)',
+      '"C-x" (refresh) starts "C-x t m" (move-tab-right)',
+      '"C-x" (refresh) starts "C-x t u" (reopen-tab)',
+      '"C-x" (refresh) starts "C-x t RET" (switch-to-tab)',
+      '"C-x" (refresh) starts "C-x t 1" (close-other-tabs)',
       '"C-x" (refresh) starts "C-x 3" (split-window-right)',
       '"C-x" (refresh) starts "C-x 2" (split-window-below)',
       '"C-x" (refresh) starts "C-x 0" (delete-window)',
@@ -258,6 +266,63 @@ describe("configured keys", () => {
     expect(keyProblems(withKeys(conversation, { back: ["M-x z"] }))).toEqual([
       '"M-x" (palette) starts "M-x z" (back)',
     ]);
+  });
+
+  test("app-only commands keep their keys in the app and drop them in a browser", () => {
+    const LIST: Context[] = ["list", "everywhere"];
+    const TEXT: Context[] = ["text", "everywhere"];
+    const inApp = withKeys(OVERVIEW, {}, true);
+    const inBrowser = withKeys(OVERVIEW, { "next-tab": ["C-x t n"] }, false);
+    const cases: [string[], string, string][] = [
+      [[], "C-TAB", "next-tab"],
+      [[], "C-PgDn", "next-tab"],
+      [["C-x", "t"], "o", "next-tab"],
+      [[], "C-S-TAB", "previous-tab"],
+      [[], "C-PgUp", "previous-tab"],
+      [["C-x", "t"], "O", "previous-tab"],
+      [[], "C-S-PgDn", "move-tab-right"],
+      [["C-x", "t"], "m", "move-tab-right"],
+      [[], "C-S-PgUp", "move-tab-left"],
+      [["C-x", "t"], "u", "reopen-tab"],
+      [["C-x", "t"], "RET", "switch-to-tab"],
+      [["C-x", "t"], "1", "close-other-tabs"],
+      [[], "M-←", "history-back"],
+      [[], "M-→", "history-forward"],
+    ];
+    for (const [pending, key, command] of cases) {
+      expect(lookup(inApp, pending, key, LIST)).toMatchObject({
+        type: "run",
+        command,
+      });
+      expect(lookup(inApp, pending, key, TEXT)).toMatchObject({
+        type: "run",
+        command,
+      });
+      expect(lookup(inBrowser, pending, key, LIST)).toEqual({
+        type: pending.length ? "undefined" : "unbound",
+      });
+    }
+    // Even reconfigured keys on an app-only command stay unbound in a browser.
+    expect(lookup(inBrowser, ["C-x", "t"], "n", LIST)).toEqual({
+      type: "undefined",
+    });
+    // Non-app-only tab commands stay bound in both, and C-x t lists only them in a browser.
+    expect(lookup(inBrowser, ["C-x"], "t", LIST)).toEqual({
+      type: "prefix",
+      next: [
+        { key: "2", label: "Open the overview in a new tab" },
+        { key: "0", label: "Close the tab or window" },
+        {
+          key: "r",
+          label: "Name the browser tab, or empty: the page's own title",
+        },
+      ],
+    });
+    // The app-only commands remain in the table for the palette, without keys.
+    const nextTab = inBrowser
+      .flatMap((s) => s.commands)
+      .find((c) => c.name === "next-tab");
+    expect(nextTab?.keys).toEqual([]);
   });
 });
 
@@ -380,7 +445,18 @@ describe("lookup", () => {
           key: "C-x",
           label: "Swap the cursor and the mark, and select the region",
         },
+        { key: "t 2", label: "Open the overview in a new tab" },
         { key: "t 0", label: "Close the tab or window" },
+        {
+          key: "t r",
+          label: "Name the browser tab, or empty: the page's own title",
+        },
+        { key: "t o", label: "Go to the next tab" },
+        { key: "t O", label: "Go to the previous tab" },
+        { key: "t m", label: "Move the tab right" },
+        { key: "t u", label: "Reopen the last closed tab" },
+        { key: "t RET", label: "Switch to a tab by name" },
+        { key: "t 1", label: "Close every other tab" },
         { key: "3", label: "Split the window side by side" },
         { key: "2", label: "Split the window one above the other" },
         { key: "0", label: "Close the window" },
