@@ -300,6 +300,13 @@ export function cancel(): void {
   sharedCommands.cancel(false);
 }
 
+/** Runs `rename-tab` on the active page, as its key does (for Ama's tab menu). */
+export function runRenameTab(): void {
+  const page = active();
+  if (page) run(page, "rename-tab", false);
+  else renameTab();
+}
+
 // The tab's name. rename-tab gives the browser tab a name that shows in
 // place of the page's own title, such as the conversation page's agent,
 // until Robert empties it. The tab's sessionStorage keeps the name, so it

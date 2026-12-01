@@ -252,6 +252,18 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
     ),
   ).toBeGreaterThan(savedBeforeRename);
 
+  // The app's `rename` event runs rename-tab just as C-x t r does.
+  await js(`for (const fn of window.__appListeners.rename ?? []) fn();`);
+  await until(`document.getElementById("palette")?.open`);
+  await type("Menu Tab");
+  await press("RET");
+  expect(await js<string>("document.title")).toBe("Menu Tab");
+  expect(
+    await js<string | null>(
+      `sessionStorage.getItem("herdr-dashboard-tab-name")`,
+    ),
+  ).toBe("Menu Tab");
+
   // C-x t RET lists tabs from the bridge's `tabs` command and selects the pick.
   await clearCalls();
   await press("C-x t RET");

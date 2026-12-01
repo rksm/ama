@@ -102,6 +102,7 @@ import {
   inPanelOf,
   placeEcho,
   placeOf,
+  runRenameTab,
   setWindowCommand,
   showTitle,
 } from "./keyboard.ts";
@@ -1218,7 +1219,9 @@ queueMicrotask(() => {
   saveOnReload("places", () =>
     Object.fromEntries([...shown].map(([id, { root }]) => [id, placeOf(root)])),
   );
-  appBridge()?.on("snapshot", saveSnapshot);
+  const bridge = appBridge();
+  bridge?.on("snapshot", saveSnapshot);
+  bridge?.on("rename", runRenameTab);
 
   // The stream of the store. It comes back by itself, and the server then
   // sends the full state again. It also names the frame's code, for the
