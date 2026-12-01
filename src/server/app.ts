@@ -320,6 +320,7 @@ export class AppLogic {
       },
     });
     req.signal.addEventListener("abort", () => close(), { once: true });
+    if (req.signal.aborted) close();
     return new Response(body, {
       headers: {
         "Content-Type": "text/event-stream",

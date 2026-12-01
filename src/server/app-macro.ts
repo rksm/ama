@@ -39,7 +39,14 @@ export function appLogicBuildArgs(
   return args;
 }
 
-/** Working directory for `bun build` so emitted source-path comments never depend on process.cwd(). */
+/**
+ * Working directory for `bun build` so emitted source-path comments never
+ * depend on `process.cwd()`.
+ * lessismore: Bun resolves symlinks before writing path comments, so the hash
+ * also names `node_modules`'s real path once the logic imports an npm package
+ * (snapshots link `node_modules` into `code/modules/<lock hash>/`). Revisit
+ * when `src/app/logic.ts` imports an npm package.
+ */
 export function appLogicBuildCwd(entry: string): string {
   return entry === APP_LOGIC_ENTRY ? REPO_ROOT : dirname(entry);
 }

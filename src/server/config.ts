@@ -1354,32 +1354,19 @@ export function readAppSettings(file: string): AppSettings {
   try {
     text = readFileSync(file, "utf8");
   } catch (err) {
-    if ((err as { code?: string }).code === "ENOENT") {
-      return {
-        url: DEFAULT_CONFIG.app.url,
-        spellcheck: [...DEFAULT_CONFIG.app.spellcheck],
-      };
-    }
+    if ((err as { code?: string }).code === "ENOENT") return parseApp(null, []);
     throw err;
   }
   const data: unknown = Bun.YAML.parse(text);
-  if (data === null) {
-    return {
-      url: DEFAULT_CONFIG.app.url,
-      spellcheck: [...DEFAULT_CONFIG.app.spellcheck],
-    };
-  }
+  if (data === null) return parseApp(null, []);
   if (typeof data !== "object" || Array.isArray(data)) {
     throw new Error("the file must hold keys, such as app: {url: ...}");
   }
-  if (!Object.hasOwn(data, "app")) {
-    return {
-      url: DEFAULT_CONFIG.app.url,
-      spellcheck: [...DEFAULT_CONFIG.app.spellcheck],
-    };
-  }
   const problems: string[] = [];
-  const app = parseApp((data as { app?: unknown }).app, problems);
+  const app = parseApp(
+    Object.hasOwn(data, "app") ? (data as { app?: unknown }).app : null,
+    problems,
+  );
   if (problems.length) throw new Error(problems.join("; "));
   return app;
 }
