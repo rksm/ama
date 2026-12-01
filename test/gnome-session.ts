@@ -1,15 +1,15 @@
 // A private headless GNOME session on Wayland with IBus, for the desktop
-// app's checks on Linux (`just app`). It runs an embedded GJS helper inside
-// `dbus-run-session`, with HOME, XDG_RUNTIME_DIR, and the other XDG folders
-// in `dir`, and talks to it in JSON lines. A client spawned inside it gets
-// those folders and `XDG_SESSION_TYPE=wayland` (never the outer DISPLAY or
-// WAYLAND_DISPLAY), so nothing reaches Robert's session.
+// app's checks on Linux (`just app`). It runs test/gnome-session.js in gjs
+// inside `dbus-run-session`, with HOME, XDG_RUNTIME_DIR, and the other XDG
+// folders in `dir`, and talks to it in JSON lines. A client spawned inside
+// it gets those folders and `XDG_SESSION_TYPE=wayland` (never the outer
+// DISPLAY or WAYLAND_DISPLAY), so nothing reaches Robert's session.
 //
 // press() and type() send keys in Emacs notation through Mutter's
 // RemoteDesktop API, so they pass through the compositor's keymap, focus,
 // and IBus. The keymap is US.
 
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -135,239 +135,6 @@ export async function tool(pkg: string, bin: string): Promise<string> {
 }
 
 /**
- * The GJS helper run inside `dbus-run-session`. It starts a headless
- * gnome-shell on Wayland without Xwayland, drives Mutter's RemoteDesktop
- * API for keyboard input, and answers JSON-line commands on stdin/stdout.
- */
-const HELPER_SCRIPT = `
-import Gio from "gi://Gio";
-import GioUnix from "gi://GioUnix";
-import GLib from "gi://GLib";
-
-const DISPLAY = "wayland-ama";
-const RD = "org.gnome.Mutter.RemoteDesktop";
-const KEY_ESC = 1;
-
-const bus = Gio.bus_get_sync(Gio.BusType.SESSION, null);
-const loop = GLib.MainLoop.new(null, false);
-const children = [];
-const out = GioUnix.OutputStream.new(1, false);
-
-function print(value) {
-  out.write_all(\`\${JSON.stringify(value)}\\n\`, null);
-}
-
-function call(path, iface, method, params = null) {
-  return bus
-    .call_sync(RD, path, iface, method, params, null, 0, 5_000, null)
-    .deep_unpack();
-}
-
-function shellCall(part, method, params) {
-  return bus
-    .call_sync(
-      "org.gnome.Shell",
-      \`/org/gnome/Shell/\${part}\`,
-      \`org.gnome.Shell.\${part}\`,
-      method,
-      params,
-      null,
-      0,
-      10_000,
-      null,
-    )
-    .recursiveUnpack();
-}
-
-function spawn(argv, env = {}) {
-  const launcher = new Gio.SubprocessLauncher({ flags: 0 });
-  // stdin carries commands, which no child may read.
-  launcher.set_stdin_file_path("/dev/null");
-  for (const [key, value] of Object.entries(env))
-    launcher.setenv(key, value, true);
-  // stdout carries answers, so children write their output to stderr.
-  const child = launcher.spawnv(["sh", "-c", 'exec "$@" 1>&2', "sh", ...argv]);
-  children.push(child);
-  child.wait_async(null, () => {
-    const idx = children.indexOf(child);
-    if (idx >= 0) children.splice(idx, 1);
-  });
-  return Number(child.get_identifier());
-}
-
-const sleep = (ms) =>
-  new Promise((done) =>
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-      done();
-      return GLib.SOURCE_REMOVE;
-    }),
-  );
-
-async function until(check, what, ms = 30_000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(100))
-    if (check()) return;
-  throw new Error(\`timed out waiting for \${what}\`);
-}
-
-const hasName = (name) =>
-  bus
-    .call_sync(
-      "org.freedesktop.DBus",
-      "/org/freedesktop/DBus",
-      "org.freedesktop.DBus",
-      "NameHasOwner",
-      new GLib.Variant("(s)", [name]),
-      null,
-      0,
-      1_000,
-      null,
-    )
-    .deep_unpack()[0];
-
-// Private dconf settings: no welcome tour to steal focus, no animations,
-// and Super+p / Super+n stay with the client, as on storm.
-for (const [key, value] of [
-  ["/org/gnome/shell/welcome-dialog-last-shown-version", "'999'"],
-  ["/org/gnome/desktop/interface/enable-animations", "false"],
-  ["/org/gnome/mutter/keybindings/switch-monitor", "@as []"],
-  ["/org/gnome/shell/keybindings/focus-active-notification", "['']"],
-  ["/org/gnome/mutter/overlay-key", "''"],
-])
-  GLib.spawn_sync(
-    null,
-    ["dconf", "write", key, value],
-    null,
-    GLib.SpawnFlags.SEARCH_PATH,
-    null,
-  );
-
-// gnome-shell lets only a few well-known names read windows and take
-// screenshots; the GNOME portal name is free on the private bus.
-Gio.bus_own_name_on_connection(
-  bus,
-  "org.freedesktop.impl.portal.desktop.gnome",
-  0,
-  null,
-  null,
-);
-
-const shell = spawn([
-  "gnome-shell",
-  "--headless",
-  "--wayland",
-  "--no-x11",
-  "--wayland-display",
-  DISPLAY,
-  "--virtual-monitor",
-  GLib.getenv("AMA_MONITOR") ?? "1280x800",
-]);
-const socket = \`\${GLib.get_user_runtime_dir()}/\${DISPLAY}\`;
-
-let session = "";
-const SESSION = \`\${RD}.Session\`;
-
-async function start() {
-  await until(() => hasName(RD), "Mutter's RemoteDesktop on the bus");
-  await until(() => GLib.file_test(socket, GLib.FileTest.EXISTS), socket);
-  [session] = call("/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession");
-  call(session, SESSION, "Start");
-  // Leave the overview that gnome-shell starts in, so it does not eat keys.
-  for (const down of [true, false])
-    call(
-      session,
-      SESSION,
-      "NotifyKeyboardKeycode",
-      new GLib.Variant("(ub)", [KEY_ESC, down]),
-    );
-  print({ ready: true, display: DISPLAY });
-}
-
-async function run(command) {
-  switch (command.cmd) {
-    case "spawn":
-      return spawn(command.argv, { WAYLAND_DISPLAY: DISPLAY, ...command.env });
-    case "keys":
-      for (const [code, down, ms] of command.steps) {
-        call(
-          session,
-          SESSION,
-          "NotifyKeyboardKeycode",
-          new GLib.Variant("(ub)", [code, down]),
-        );
-        if (ms > 0) await sleep(ms);
-      }
-      return null;
-    case "windows": {
-      const [windows] = shellCall("Introspect", "GetWindows", null);
-      return Object.values(windows).map((w) => ({
-        title: w.title ?? null,
-        focus: w["has-focus"],
-      }));
-    }
-    case "screenshot":
-      return shellCall(
-        "Screenshot",
-        "Screenshot",
-        new GLib.Variant("(bbs)", [false, false, command.path]),
-      );
-    case "alive":
-      return children.some((c) => Number(c.get_identifier()) === command.pid);
-    case "kill":
-      for (const child of children)
-        if (Number(child.get_identifier()) === command.pid)
-          child.send_signal(15);
-      return null;
-    case "processes": {
-      const [, stdout] = GLib.spawn_command_line_sync(
-        \`ps -o args= --ppid \${shell}\`,
-      );
-      return new TextDecoder().decode(stdout);
-    }
-    default:
-      throw new Error(\`no command \${command.cmd}\`);
-  }
-}
-
-async function stop() {
-  for (const child of [...children].reverse()) child.send_signal(15);
-  await until(() => children.length === 0, "the children's end", 10_000).catch(
-    () => {
-      for (const child of children) child.force_exit();
-    },
-  );
-  loop.quit();
-}
-
-const input = new Gio.DataInputStream({
-  base_stream: GioUnix.InputStream.new(0, false),
-});
-function readCommand() {
-  input.read_line_async(GLib.PRIORITY_DEFAULT, null, (_s, result) => {
-    const [line] = input.read_line_finish_utf8(result);
-    if (line === null) return void stop();
-    let command;
-    try {
-      command = JSON.parse(line);
-    } catch (err) {
-      print({ ok: false, error: \`bad command: \${err}\` });
-      return readCommand();
-    }
-    run(command).then(
-      (result) => print({ id: command.id, ok: true, result }),
-      (err) => print({ id: command.id, ok: false, error: String(err) }),
-    );
-    readCommand();
-  });
-}
-
-start().then(readCommand, (err) => {
-  print({ ready: false, error: String(err) });
-  void stop();
-});
-loop.run();
-`;
-
-/**
  * Starts a private headless GNOME session on Wayland with its HOME and XDG
  * folders under `dir`. `monitor` is the virtual monitor size, e.g. "1280x800".
  */
@@ -385,8 +152,6 @@ export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
   for (const folder of Object.values(env).slice(2)) {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
   }
-  const helperPath = join(dir, "session.mjs");
-  writeFileSync(helperPath, HELPER_SCRIPT);
 
   const [gjs, wlCopy] = await Promise.all([
     tool("gjs", "gjs"),
@@ -403,7 +168,7 @@ export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
       "--",
       gjs,
       "-m",
-      helperPath,
+      join(import.meta.dir, "gnome-session.js"),
     ],
     {
       env,
@@ -456,7 +221,9 @@ export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
     // xdg-document-portal and gvfs mount FUSE directories under
     // XDG_RUNTIME_DIR and unmount them briefly after dbus-run-session exits.
     // Wait for them to clear so the caller's rmSync(dir) does not fail.
-    const runtimeDir = realpathSync(env.XDG_RUNTIME_DIR as string);
+    const runtimeDir = realpathSync(env.XDG_RUNTIME_DIR as string)
+      .replace(/\\/g, "\\134")
+      .replace(/ /g, "\\040");
     for (const end = Date.now() + 3_000; Date.now() < end; ) {
       try {
         if (!readFileSync("/proc/self/mountinfo", "utf8").includes(runtimeDir))

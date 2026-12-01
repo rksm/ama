@@ -81,9 +81,8 @@ stdenvNoCC.mkDerivation {
     makeWrapper ${lib.getExe electron_45} "$out/libexec/all-my-agents/ama-app" \
       --add-flags "$appDir"
 
-    # Keep the default package's libexec files (such as rollback, which the
-    # home-manager systemd service runs in ExecStopPost) reachable under $out.
-    ln -s ${all-my-agents}/libexec/all-my-agents/ama "$out/libexec/all-my-agents/ama"
+    # Keep the default package's rollback script reachable under $out, since
+    # the home-manager systemd service runs it in ExecStopPost.
     ln -s ${all-my-agents}/libexec/all-my-agents/rollback "$out/libexec/all-my-agents/rollback"
 
     makeWrapper ${all-my-agents}/bin/ama "$out/bin/ama" \

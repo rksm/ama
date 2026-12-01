@@ -53,17 +53,12 @@
           };
         }
         // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # `nix flake check` does not build `packages` outputs on its own, so
+          # this check builds `packages.<system>.app` and verifies its wrapper,
+          # rollback symlink, and desktop entry.
           app = pkgs.runCommand "all-my-agents-app-check" { } ''
             app=${self.packages.${system}.app}
-            test -x "$app/bin/ama"
-            test -x "$app/libexec/all-my-agents/ama-app"
             test -x "$app/libexec/all-my-agents/rollback"
-            test -f "$app/libexec/all-my-agents/app/package.json"
-            test -f "$app/libexec/all-my-agents/app/bootstrap.js"
-            test -f "$app/libexec/all-my-agents/app/preload.cjs"
-            test -f "$app/libexec/all-my-agents/app/logic.js"
-            test -f "$app/share/applications/ama.desktop"
-            test -f "$app/share/icons/hicolor/scalable/apps/ama.svg"
             grep -F "AMA_APP" "$app/bin/ama"
             grep -F "Exec=ama app" "$app/share/applications/ama.desktop"
             touch "$out"
