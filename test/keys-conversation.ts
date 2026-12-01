@@ -406,11 +406,16 @@ test("the line under the prompt box names its keys, and its Commands and Keys op
   expect(await isOpen("help")).toBe(false);
 });
 
-test("on a phone, the top line holds back, the name, the status, and Commands, and the model and the subagents sit above the prompt box", async () => {
+test("on a phone, the top line holds back, the name, the status, Unread while idle, and Commands, and the model and the subagents sit above the prompt box", async () => {
   const parent = (id: string) =>
     js<string>(
       `document.getElementById("${id}").parentElement.closest("[id], .zone").id || "mode line"`,
     );
+  expect(
+    await js<string>(
+      `getComputedStyle(document.getElementById("unread")).display`,
+    ),
+  ).toBe("none");
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 390,
     height: 844,
@@ -425,9 +430,9 @@ test("on a phone, the top line holds back, the name, the status, and Commands, a
     expect(await parent("subagents-button")).toBe("dock-line");
     expect(
       await js<string[]>(
-        `["back", "name", "status", "commands", "folder"].map((id) => getComputedStyle(document.getElementById(id)).display)`,
+        `["back", "name", "status", "unread", "commands", "folder"].map((id) => getComputedStyle(document.getElementById(id)).display)`,
       ),
-    ).toEqual(["flex", "flex", "flex", "flex", "none"]);
+    ).toEqual(["flex", "flex", "flex", "flex", "flex", "none"]);
     // One top line, which stays as the transcript scrolls.
     expect(
       await js<number>(
@@ -4389,6 +4394,30 @@ test("C-M-u marks an idle agent unread and goes back to the overview, which sele
   // The conversation is gone, so nothing marks it read again.
   await Bun.sleep(1_000);
   expect(await unread()).toBe(true);
+  // On a phone, the Unread button in the top bar does the same.
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  try {
+    const otherLink = `#rows tr[data-key="agent local/${other}"] a[data-act="conversation"]`;
+    await until(`!!document.querySelector('${otherLink}')`);
+    await js(`document.querySelector('${otherLink}').click()`);
+    await waitFor(async () => (await unread(other)) === false, "other read");
+    await until(
+      `getComputedStyle(document.getElementById("unread")).display === "flex"`,
+    );
+    await js(`document.getElementById("unread").click()`);
+    await waitFor(
+      () => js<boolean>(`location.search.includes("unread=only")`),
+      "back to overview from phone Unread",
+    );
+    await waitFor(async () => (await unread(other)) === true, "other unread");
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });
 
 test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {

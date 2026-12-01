@@ -229,6 +229,7 @@ const MARKUP = `
       </button>
       <button type="button" class="segment status" id="status" aria-haspopup="menu" aria-expanded="false" title="Set the status" disabled></button>
       <!-- On a phone only (conversation.css): the hints under the prompt box hide there. -->
+      <button type="button" class="segment" id="unread" data-command="mark-unread" title="Mark unread and go back" hidden>Unread</button>
       <button type="button" class="segment" id="commands" data-command="palette" title="The command palette">Commands</button>
     </div>
     <div class="zone quiet facts">
@@ -1725,6 +1726,12 @@ export function openConversation(
               ...(agent ? [el("span", "drop", "▾")] : []),
             ]),
       );
+
+      const unread = byId<HTMLButtonElement>("unread");
+      const unreadKey = commandKey("mark-unread");
+      unread.hidden =
+        !agent || boxed || (!isUnread(agent) && !canMarkUnread(agent));
+      unread.title = `Mark unread and go back${unreadKey ? ` (${unreadKey})` : ""}`;
 
       const model = byId<HTMLButtonElement>("model");
       // A closed agent shows the model it closed with, which has no switch.

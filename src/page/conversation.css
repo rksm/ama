@@ -349,15 +349,16 @@
     align-self: center;
     max-width: none;
   }
-  /* The phone's Commands segment, and the line above the prompt box while it holds nothing. */
+  /* The phone's Unread and Commands segments, and the line above the prompt box while it holds nothing. */
+  #unread,
   #commands,
   #dock-line:empty {
     display: none;
   }
   /*
    * On a phone (BRIEF.org, "Agent conversation page"), the mode line is one top
-   * line that stays: back, the name, the status, and Commands, and under it
-   * the connection while it is down.
+   * line that stays: back, the name, the status, Unread (while idle), and
+   * Commands, and under it the connection while it is down.
    * The folder is in the name's menu. The summary scrolls away. The model, the
    * context, and the subagents sit in a line above the prompt box (placeFacts
    * in conversation.ts), which hides while the on-screen keyboard is open. The
@@ -377,6 +378,7 @@
     .mode-line > .zone {
       display: contents;
     }
+    #unread:not([hidden]),
     #commands {
       display: flex;
     }
@@ -1272,6 +1274,7 @@
   :scope.box
     :is(
       #back,
+      #unread,
       #commands,
       #folder,
       #subagents-button,
