@@ -11,6 +11,7 @@ import {
   DEFAULT_CONFIG,
   handleEditConfig,
   parseConfig,
+  readAppSettings,
   readConfig,
   ruleLabels,
   watchConfig,
@@ -900,6 +901,10 @@ test("the app section sets the backend URL and the spellchecker's languages", ()
     ["app: {url: file:///etc/passwd}", "app.url must be an http or https URL"],
     ["app: {url: not-a-url}", "app.url must be an http or https URL"],
     [
+      "app: {url: https://user:pass@storm.example.ts.net}",
+      "app.url must be an http or https URL without credentials",
+    ],
+    [
       'app: {url: "http://example.com/a b"}',
       "app.url must be an http or https URL",
     ],
@@ -923,6 +928,33 @@ test("the app section sets the backend URL and the spellchecker's languages", ()
     ["app: {zoom: 1}", 'unknown key "app.zoom"'],
   ] as const) {
     expect(() => parseConfig(text)).toThrow(problem);
+  }
+});
+
+test("readAppSettings reads only the app section and ignores unknown keys elsewhere", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-app-settings-"));
+  try {
+    expect(readAppSettings(join(dir, "missing.yaml"))).toEqual(
+      DEFAULT_CONFIG.app,
+    );
+    const file = join(dir, "config.yaml");
+    await writeFile(
+      file,
+      [
+        "future-key-from-newer-live-code: 123",
+        "app:",
+        "  url: https://storm.example.ts.net",
+        "  spellcheck: [en-US]",
+      ].join("\n"),
+    );
+    expect(readAppSettings(file)).toEqual({
+      url: "https://storm.example.ts.net",
+      spellcheck: ["en-US"],
+    });
+    await writeFile(file, "app:\n  url: ftp://bad\n");
+    expect(() => readAppSettings(file)).toThrow("app.url must be");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

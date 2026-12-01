@@ -1,7 +1,10 @@
 // What the page's event stream adds to the store's changes: a short retry
 // time, the event "code" that names the code of the page, and the list of
-// the open pages. The page is the frame (src/page/frame.ts), the one
-// document of a browser tab, and its stream is /api/events.
+// the open pages and connected Ama desktop apps. A browser page is the frame
+// (src/page/frame.ts), the one document of a browser tab, and its stream is
+// /api/events. A desktop app connects on /api/app/events (src/server/app.ts),
+// is listed as kind "app" (`app/<id>` in `ama live status`), and receives
+// evaluations through the same `/api/eval/<token>` mechanism.
 //
 // A restart of the server is how new code arrives (BRIEF.org, "The
 // pages across an apply"). So the stream starts with a retry time of
@@ -87,7 +90,8 @@ export class PageStreams {
   > | null>();
   /** What `code` resolved to, or null before. */
   private served: Record<BrowserPage, PageCode> | null = null;
-  /** The served desktop app logic's hash and `NEEDS`, or null before built. */
+  /** The served desktop app logic's promise and resolved `AppCode`. */
+  private appCode: Promise<AppCode | null> | null = null;
   private servedApp: AppCode | null = null;
   private readonly open = new Set<OpenEntry>();
   /** The evaluations that wait for a page's or app's answer, by token. */
@@ -96,9 +100,12 @@ export class PageStreams {
     { js: string; entry: OpenEntry; answer: (answer: EvalAnswer) => void }
   >();
 
-  /** Records the served desktop app logic's hash and `NEEDS`. */
-  setAppCode(code: AppCode | null): void {
-    this.servedApp = code;
+  /** Follows the desktop app logic's build promise once, recording its `AppCode`. */
+  readApp(code: Promise<AppCode | null>): void {
+    this.appCode = code.then((resolved) => {
+      this.servedApp = resolved;
+      return resolved;
+    });
   }
 
   /** Reads the pages from the server at `origin`. Streams wait for it. */
@@ -149,10 +156,9 @@ export class PageStreams {
   startApp(
     req: Request,
     write: (text: string) => void,
-    appCode: Promise<AppCode | null>,
-    current: AppCode | null = null,
+    appCode?: Promise<AppCode | null>,
   ): { end: () => void } {
-    if (current) this.servedApp = current;
+    if (!this.appCode && appCode) this.readApp(appCode);
     const entry: OpenEntry = {
       id: streamId(req, "app-id"),
       page: "app",
@@ -164,8 +170,7 @@ export class PageStreams {
     };
     this.open.add(entry);
     write(RETRY);
-    void appCode.then((code) => {
-      if (code) this.servedApp = code;
+    void this.appCode?.then((code) => {
       if (code && this.open.has(entry)) {
         write(`event: code\ndata: ${JSON.stringify(code)}\n\n`);
       }

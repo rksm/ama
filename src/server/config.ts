@@ -489,13 +489,16 @@ function parseApp(value: unknown, problems: string[]): AppSettings {
         const parsed =
           typeof v === "string" && !/\s/.test(v) ? URL.parse(v) : null;
         if (
+          typeof v === "string" &&
           parsed &&
-          (parsed.protocol === "http:" || parsed.protocol === "https:")
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          !parsed.username &&
+          !parsed.password
         ) {
-          app.url = v as string;
+          app.url = v;
         } else {
           problems.push(
-            `app.url must be an http or https URL, or null, not ${JSON.stringify(v)}`,
+            `app.url must be an http or https URL without credentials, or null, not ${JSON.stringify(v)}`,
           );
         }
       }
@@ -1338,6 +1341,47 @@ function parseCommands(
     }
   }
   return bound;
+}
+
+/**
+ * Reads only the `app` section of `file`, ignoring other sections so keys
+ * added by newer live code on another machine do not block `ama app --settings`.
+ * A missing or empty file returns the defaults. Throws on invalid YAML or an
+ * invalid `app` section.
+ */
+export function readAppSettings(file: string): AppSettings {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") {
+      return {
+        url: DEFAULT_CONFIG.app.url,
+        spellcheck: [...DEFAULT_CONFIG.app.spellcheck],
+      };
+    }
+    throw err;
+  }
+  const data: unknown = Bun.YAML.parse(text);
+  if (data === null) {
+    return {
+      url: DEFAULT_CONFIG.app.url,
+      spellcheck: [...DEFAULT_CONFIG.app.spellcheck],
+    };
+  }
+  if (typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("the file must hold keys, such as app: {url: ...}");
+  }
+  if (!Object.hasOwn(data, "app")) {
+    return {
+      url: DEFAULT_CONFIG.app.url,
+      spellcheck: [...DEFAULT_CONFIG.app.spellcheck],
+    };
+  }
+  const problems: string[] = [];
+  const app = parseApp((data as { app?: unknown }).app, problems);
+  if (problems.length) throw new Error(problems.join("; "));
+  return app;
 }
 
 /**

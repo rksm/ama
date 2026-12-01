@@ -396,7 +396,7 @@ export async function startDashboard(options: DashboardOptions) {
   });
   // Build the desktop app's logic in the background so startup stays fast
   // (BRIEF.org L5, APP.org "The backend's side").
-  void app.code().then((code) => pages.setAppCode(code));
+  pages.readApp(app.code());
   // In dev mode, Bun builds a page again after each edit, in the same
   // process, and reloads the open pages itself. Hashes from the start would
   // then reload each page again at each pause.
@@ -643,7 +643,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       [APP_ROUTES.events]: (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        app?.eventStream(req, server, pages) ??
+        (app && pages ? app.eventStream(req, server, pages) : undefined) ??
         errorResponse(404, "Not found"),
       // A module that ama live eval sent to a page or app, and its answer.
       "/api/eval/:token": (req, server) =>

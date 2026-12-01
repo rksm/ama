@@ -4,7 +4,7 @@
 
 import { hostname } from "node:os";
 import { parseArgs } from "node:util";
-import { appCommand, COMMANDS, runCli, USAGE } from "./cli.ts";
+import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { liveCommand } from "./live/commands.ts";
 import { serveEval, serverSocket } from "./live/eval.ts";
 import { showCommand } from "./runner/artifacts.ts";
@@ -18,6 +18,7 @@ import {
 import { quotaCommand } from "./runner/quota.ts";
 import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
+import { appCommand } from "./server/app.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
 import { machineTargets, type Target } from "./server/machine.ts";

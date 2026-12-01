@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Env } from "../runner/paths.ts";
+import { appLogicBuildArgs } from "../server/app-macro.ts";
 import { git, tryRun } from "./code.ts";
 
 /** The step of the gate that failed, with its output. */
@@ -46,13 +47,10 @@ export async function gate(
       "the build of the app's logic",
       [
         bun,
-        "build",
-        join("src", "app", "logic.ts"),
-        "--target=node",
-        "--format=esm",
-        "--external=electron",
-        "--outfile",
-        join(out, "app-logic.mjs"),
+        ...appLogicBuildArgs(
+          join("src", "app", "logic.ts"),
+          join(out, "app-logic.mjs"),
+        ),
       ],
     ],
     // It also fails on a throw at load time, which a build misses (F10).

@@ -8,6 +8,7 @@ import { DEFAULT_URL } from "../cli.ts";
 import { type Env, sessionsDir } from "../runner/paths.ts";
 import { shownRecord } from "../runner/units.ts";
 import type { OpenPage } from "../server/page-streams.ts";
+import type { AppCode } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   apply,
@@ -180,12 +181,20 @@ async function status(
     const res = await fetch(new URL("/api/pages", service.url), {
       signal: AbortSignal.timeout(2000),
     });
-    const { open } = (await res.json()) as { open: OpenPage[] };
+    const { open, app: servedApp } = (await res.json()) as {
+      open: OpenPage[];
+      app?: AppCode | null;
+    };
     for (const { id, page, path, bootstrap, commit } of open) {
       if (page === "app") {
         // An app that could not attach the new logic or needs a newer bootstrap
         // keeps its old logic and shows as older code.
-        const boot = bootstrap != null ? `  bootstrap ${bootstrap}` : "";
+        const needs =
+          servedApp && bootstrap != null && bootstrap < servedApp.needs
+            ? `, needs ${servedApp.needs}`
+            : "";
+        const boot =
+          bootstrap != null ? `  bootstrap ${bootstrap}${needs}` : "";
         say(`app/${id}  ${commit ? shown(commit) : "older code"}${boot}`);
       } else {
         // A page that runs older code reloads at its next pause.

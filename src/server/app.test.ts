@@ -3,10 +3,10 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NEEDS } from "../app/needs.ts";
-import { appCommand, USAGE } from "../cli.ts";
+import { USAGE } from "../cli.ts";
 import { runningCode } from "../live/code.ts";
 import { APP_ROUTES, type AppCode } from "../shared/app.ts";
-import { AppLogic, buildAppLogic } from "./app.ts";
+import { AppLogic, appCommand, buildAppLogic } from "./app.ts";
 import { buildAppLogicSync } from "./app-macro.ts";
 import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
@@ -52,13 +52,26 @@ function sseReader(res: Response) {
   };
 }
 
-test("buildAppLogic bundles src/app/logic.ts as Node ESM with its SHA-256 and NEEDS, leaving electron external", async () => {
+test("buildAppLogic bundles src/app/logic.ts as Node ESM with a cwd-independent SHA-256 and NEEDS, leaving electron external", async () => {
   const bundle = await buildAppLogic();
   expect(bundle.needs).toBe(NEEDS);
   expect(bundle.hash).toBe(sha256(bundle.bytes));
   const text = new TextDecoder().decode(bundle.bytes);
   expect(text).toContain("attach");
   expect(text).toContain("NEEDS");
+
+  // Running from another working directory produces the exact same bytes and
+  // hash, and matches the compile-time macro helper byte-for-byte.
+  const prevCwd = process.cwd();
+  process.chdir(tmpdir());
+  try {
+    const fromTmp = await buildAppLogic();
+    expect(fromTmp.hash).toBe(bundle.hash);
+    expect(new TextDecoder().decode(fromTmp.bytes)).toBe(text);
+    expect(buildAppLogicSync()).toBe(text);
+  } finally {
+    process.chdir(prevCwd);
+  }
 
   // Also check a module that imports electron and node:* built-ins.
   const dir = await makeTempDir("ama-app-build-");
@@ -80,14 +93,10 @@ test("buildAppLogic bundles src/app/logic.ts as Node ESM with its SHA-256 and NE
   expect(customText).toMatch(/from\s+"electron"/);
   expect(customText).toMatch(/from\s+"node:path"/);
   expect(customText).toContain("export");
-
-  // The compile-time macro helper produces the same externalized ESM bundle.
-  const syncText = buildAppLogicSync(entry);
-  expect(syncText).toMatch(/from\s+"electron"/);
-  expect(syncText).toMatch(/from\s+"node:path"/);
+  expect(buildAppLogicSync(entry)).toBe(customText);
 });
 
-test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and streams retry + code on /api/app/events", async () => {
+test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and streams retry, code, and keep-alive on /api/app/events", async () => {
   let builds = 0;
   const payload = new TextEncoder().encode("export function attach() {}\n");
   const expectedHash = sha256(payload);
@@ -96,7 +105,7 @@ test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and stre
     builds++;
     await gate.promise;
     return { bytes: payload, hash: expectedHash, needs: 3 };
-  });
+  }, 25);
   const pages = new PageStreams();
   const local: Target = { id: "local", label: "storm", ssh: null };
   const store = new Store([local]);
@@ -123,7 +132,7 @@ test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and stre
     server.stop(true);
   });
 
-  // Host header protection applies to both routes.
+  // Host header protection and method checks apply to both routes.
   const badHost = await fetch(new URL(APP_ROUTES.logic, server.url), {
     headers: { Host: "evil.example:4781" },
   });
@@ -132,6 +141,10 @@ test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and stre
     method: "POST",
   });
   expect(badMethod.status).toBe(405);
+  const badEventsMethod = await fetch(new URL(APP_ROUTES.events, server.url), {
+    method: "POST",
+  });
+  expect(badEventsMethod.status).toBe(405);
 
   // Open the app's SSE stream before the build resolves: retry arrives immediately.
   const ac = new AbortController();
@@ -148,15 +161,19 @@ test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and stre
   expect(streamRes.headers.get("cache-control")).toBe("no-store");
 
   const stream = sseReader(streamRes);
-  expect(await stream.until((t) => t.includes("retry: 300\n\n"))).toBe(
+  expect(await stream.until((t) => t.includes("retry: 300\n\n"))).toStartWith(
     "retry: 300\n\n",
   );
-  // Now resolve the build; `event: code` arrives on the same open stream.
+  // Now resolve the build; `event: code` and a `: ping` keep-alive arrive.
   gate.resolve();
   const expectedCode: AppCode = { hash: expectedHash, needs: 3 };
-  expect(await stream.until((t) => t.includes("event: code\n"))).toBe(
-    `retry: 300\n\nevent: code\ndata: ${JSON.stringify(expectedCode)}\n\n`,
+  const received = await stream.until(
+    (t) => t.includes("event: code\n") && t.includes(": ping\n\n"),
   );
+  expect(received).toContain(
+    `event: code\ndata: ${JSON.stringify(expectedCode)}\n\n`,
+  );
+  expect(received).toContain(": ping\n\n");
 
   // GET /api/pages lists the open app with its commit and bootstrap version.
   const listed = (await (
@@ -204,11 +221,16 @@ test("AppLogic builds once, serves GET /api/app/logic with ?hash check, and stre
   // The build ran only once across all requests.
   expect(builds).toBe(1);
 
+  // Disconnecting removes the app from PageStreams.
   await stream.cancel();
   ac.abort();
+  for (let i = 0; i < 40 && pages.list().open.length > 0; i++) {
+    await Bun.sleep(10);
+  }
+  expect(pages.list().open).toEqual([]);
 });
 
-test("AppLogic handles a failed build without crashing: 500 on logic, retry only on events", async () => {
+test("AppLogic handles a failed build without crashing: 500 on logic, null code", async () => {
   const errors: unknown[] = [];
   const origError = console.error;
   console.error = (...args: unknown[]) => errors.push(args);
@@ -223,7 +245,7 @@ test("AppLogic handles a failed build without crashing: 500 on logic, retry only
     expect(await res.json()).toEqual({
       error: "could not build the app's logic",
     });
-    expect(app.current).toBeNull();
+    expect(await app.code()).toBeNull();
     expect(errors).toHaveLength(1);
   } finally {
     console.error = origError;
@@ -239,7 +261,7 @@ test("ama app --settings prints the app section of config.yaml as JSON, and ama 
   const configFile = join(dir, "config.yaml");
   await writeFile(
     configFile,
-    "app:\n  url: https://storm.example.ts.net\n  spellcheck: [en-GB]\n",
+    "unknown-future-key: 1\napp:\n  url: https://storm.example.ts.net\n  spellcheck: [en-GB]\n",
   );
   const badConfig = join(dir, "bad.yaml");
   await writeFile(badConfig, "app:\n  url: ftp://wrong\n");
@@ -256,7 +278,7 @@ test("ama app --settings prints the app section of config.yaml as JSON, and ama 
     spellcheck: ["en-US", "de-DE"],
   });
 
-  // Existing config via AMA_CONFIG and via --config.
+  // Existing config via --config ignores unrelated keys outside `app`.
   const outConfigured: string[] = [];
   expect(
     await appCommand(
@@ -270,7 +292,16 @@ test("ama app --settings prints the app section of config.yaml as JSON, and ama 
     spellcheck: ["en-GB"],
   });
 
-  // Bad config exits 1; extra positional for --settings exits 2.
+  // --help and --settings --help print usage and exit 0.
+  const helpLines: string[] = [];
+  expect(await appCommand(["--help"], {}, (l) => helpLines.push(l))).toBe(0);
+  expect(
+    await appCommand(["--settings", "--help"], {}, (l) => helpLines.push(l)),
+  ).toBe(0);
+  expect(helpLines).toHaveLength(2);
+  expect(helpLines[0]).toContain("ama app --settings");
+
+  // Bad app config exits 1; extra positional for --settings exits 2.
   const errSpy = console.error;
   const errs: string[] = [];
   console.error = (...args: unknown[]) => errs.push(args.map(String).join(" "));
@@ -285,7 +316,7 @@ test("ama app --settings prints the app section of config.yaml as JSON, and ama 
     console.error = errSpy;
   }
 
-  // Set AMA_APP to a fake script that records its arguments and exits with 0 (or custom code).
+  // Subprocess dispatch via `src/main.ts` forwards arguments and exit code to $AMA_APP.
   const recordFile = join(dir, "args.txt");
   const fakeApp = join(dir, "fake-ama-app.sh");
   await writeFile(
@@ -303,36 +334,13 @@ test("ama app --settings prints the app section of config.yaml as JSON, and ama 
       "--user-data-dir=/tmp/test",
     ],
     {
-      env: { ...process.env, AMA_APP: fakeApp },
+      env: { ...process.env, AMA_APP: fakeApp, FAKE_EXIT: "7" },
       stdout: "pipe",
       stderr: "pipe",
     },
   );
-  expect(await ran.exited).toBe(0);
+  expect(await ran.exited).toBe(7);
   expect(await Bun.file(recordFile).text()).toBe(
     "https://storm.example.ts.net/agents/storm/a1\n--user-data-dir=/tmp/test\n",
   );
-
-  // Propagates non-zero exit code from $AMA_APP.
-  const failed = Bun.spawn([process.execPath, MAIN, "app"], {
-    env: { ...process.env, AMA_APP: fakeApp, FAKE_EXIT: "7" },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expect(await failed.exited).toBe(7);
-
-  // Subprocess `ama app --settings` reads AMA_CONFIG.
-  const settingsProc = Bun.spawn(
-    [process.execPath, MAIN, "app", "--settings"],
-    {
-      env: { ...process.env, AMA_CONFIG: configFile },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  expect(await settingsProc.exited).toBe(0);
-  expect(JSON.parse(await new Response(settingsProc.stdout).text())).toEqual({
-    url: "https://storm.example.ts.net",
-    spellcheck: ["en-GB"],
-  });
 });

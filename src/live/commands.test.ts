@@ -22,7 +22,7 @@ test("ama live status lists connected apps as app/<id> with their commit or olde
       "/api/pages": () =>
         Response.json({
           served: null,
-          app: { hash: "h-now", needs: 1 },
+          app: { hash: "h-now", needs: 2 },
           open: [
             {
               id: "p1",
@@ -71,5 +71,5 @@ test("ama live status lists connected apps as app/<id> with their commit or olde
   const output = lines.join("\n");
   expect(output).toContain("page/p1 frame /agents/storm/a1  1234567");
   expect(output).toContain("app/ama-1  1234567  (not live)  bootstrap 2");
-  expect(output).toContain("app/ama-2  older code  bootstrap 1");
+  expect(output).toContain("app/ama-2  older code  bootstrap 1, needs 2");
 });
