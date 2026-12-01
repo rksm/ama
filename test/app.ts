@@ -99,6 +99,36 @@ async function findElectron(): Promise<string> {
   );
 }
 
+/** Starts a private session dbus-daemon and returns its bus address and process. */
+async function startDbus(): Promise<{
+  address: string;
+  proc: Bun.Subprocess;
+}> {
+  const proc = Bun.spawn(
+    ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done)
+        throw new Error("dbus-daemon exited before reporting an address");
+      buf += decoder.decode(value, { stream: true });
+      const nl = buf.indexOf("\n");
+      if (nl >= 0) {
+        const address = buf.slice(0, nl).trim();
+        if (!address) throw new Error("empty dbus-daemon address");
+        return { address, proc };
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** Starts a private Xvfb server and returns its display number and process. */
 async function startXvfb(): Promise<{
   display: string;
@@ -241,6 +271,7 @@ describe("Ama desktop app", () => {
   let dashboard: Awaited<ReturnType<typeof startTestDashboard>>;
   let proxy: Bun.Server<undefined>;
   let xvfb: { display: string; proc: Bun.Subprocess } | undefined;
+  let dbus: { address: string; proc: Bun.Subprocess } | undefined;
   let electronProc: Bun.Subprocess | undefined;
   let cdpPort = 0;
   let openedLinksFile = "";
@@ -470,6 +501,7 @@ describe("Ama desktop app", () => {
 
     const electronBin = await findElectron();
     xvfb = await startXvfb();
+    dbus = await startDbus();
     cdpPort = await freePort();
 
     const tempHome = join(session.dir, "home");
@@ -497,6 +529,7 @@ describe("Ama desktop app", () => {
       cleanEnv[k] = v;
     }
     cleanEnv.DISPLAY = xvfb.display;
+    cleanEnv.DBUS_SESSION_BUS_ADDRESS = dbus.address;
     cleanEnv.XDG_SESSION_TYPE = "x11";
     cleanEnv.XDG_RUNTIME_DIR = runtimeDir;
     cleanEnv.HOME = tempHome;
@@ -508,8 +541,6 @@ describe("Ama desktop app", () => {
 
     electronProc = Bun.spawn(
       [
-        "dbus-run-session",
-        "--",
         electronBin,
         appDir,
         "--ozone-platform=x11",
@@ -555,6 +586,10 @@ describe("Ama desktop app", () => {
         electronProc.kill();
         await electronProc.exited.catch(() => {});
       }
+    }
+    if (dbus) {
+      dbus.proc.kill();
+      await dbus.proc.exited.catch(() => {});
     }
     if (xvfb) {
       xvfb.proc.kill();

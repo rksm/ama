@@ -58,7 +58,9 @@ const STARTUP_FETCH_MS = 1_000;
 const SWAP_FETCH_MS = 5_000;
 /** Default reconnect delay after the SSE stream cuts (ms). */
 const DEFAULT_RETRY_MS = 300;
-/** Maximum backoff when /api/app/events returns non-OK or non-SSE (ms). */
+/** Initial backoff for retrying a transient logic fetch failure (ms). */
+const FETCH_RETRY_MS = 2_000;
+/** Maximum backoff for stream HTTP errors and transient fetch retries (ms). */
 const MAX_ERROR_BACKOFF_MS = 30_000;
 
 interface LogicModule {
@@ -219,6 +221,9 @@ async function start(
   let streamAbort: AbortController | null = null;
   let reconnectNow = false;
   let sleepAbort: AbortController | null = null;
+  let fetchRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let fetchRetryHash: string | null = null;
+  let fetchRetryDelayMs = FETCH_RETRY_MS;
 
   /** Creates a host view whose `on` and `handle` are permanently bound to `signal`. */
   function makeHost(signal: AbortSignal | null): AppHost {
@@ -262,7 +267,10 @@ async function start(
         event: string,
         listener: (...args: Args) => void,
       ): () => void {
-        if (!signal || signal.aborted) return () => {};
+        if (!signal) {
+          throw new Error("host.on cannot be called without an attached logic");
+        }
+        if (signal.aborted) return () => {};
         let active = true;
         emitter.on(event as never, listener);
         const cleanup = () => {
@@ -286,7 +294,12 @@ async function start(
           ...args: unknown[]
         ) => unknown | Promise<unknown>,
       ): void {
-        if (!signal || signal.aborted) return;
+        if (!signal) {
+          throw new Error(
+            "host.handle cannot be called without an attached logic",
+          );
+        }
+        if (signal.aborted) return;
         ipcMain.handle(channel, handler);
         signal.addEventListener(
           "abort",
@@ -326,6 +339,7 @@ async function start(
 
   app.on("before-quit", () => {
     quitting = true;
+    clearFetchRetry();
     streamAbort?.abort();
     sleepAbort?.abort();
   });
@@ -335,12 +349,39 @@ async function start(
     current = null;
   });
 
+  function clearFetchRetry(): void {
+    if (fetchRetryTimer) {
+      clearTimeout(fetchRetryTimer);
+      fetchRetryTimer = null;
+    }
+  }
+
+  function scheduleFetchRetry(code: AppCode): void {
+    clearFetchRetry();
+    if (quitting) return;
+    if (fetchRetryHash !== code.hash) {
+      fetchRetryHash = code.hash;
+      fetchRetryDelayMs = FETCH_RETRY_MS;
+    }
+    const delay = fetchRetryDelayMs;
+    fetchRetryDelayMs = Math.min(fetchRetryDelayMs * 2, MAX_ERROR_BACKOFF_MS);
+    fetchRetryTimer = setTimeout(() => {
+      fetchRetryTimer = null;
+      if (!quitting) void enqueueCode(code);
+    }, delay);
+  }
+
+  function clearBridgeChannels(): void {
+    ipcMain.removeHandler(IPC.call);
+    ipcMain.removeHandler(STRIP_IPC);
+    ipcMain.removeAllListeners(IPC.seed);
+  }
+
   function tryAttach(
     mod: LogicModule,
   ): { ok: true; controller: AbortController } | { ok: false; error: unknown } {
     // Clear core IPC channels in case a failed logic registered directly on ipcMain.
-    ipcMain.removeHandler(IPC.call);
-    ipcMain.removeHandler(STRIP_IPC);
+    clearBridgeChannels();
     const controller = new AbortController();
     setMaxListeners(0, controller.signal);
     const scopedHost = makeHost(controller.signal);
@@ -349,8 +390,7 @@ async function start(
       return { ok: true, controller };
     } catch (error) {
       controller.abort();
-      ipcMain.removeHandler(IPC.call);
-      ipcMain.removeHandler(STRIP_IPC);
+      clearBridgeChannels();
       return { ok: false, error };
     }
   }
@@ -508,6 +548,7 @@ async function start(
   }
 
   async function applyCode(code: AppCode): Promise<void> {
+    clearFetchRetry();
     if (code.needs > BOOTSTRAP) {
       evalHost.showNotice({
         kind: "update",
@@ -516,6 +557,8 @@ async function start(
       return;
     }
     if (current && code.hash === current.hash) {
+      fetchRetryHash = null;
+      fetchRetryDelayMs = FETCH_RETRY_MS;
       if (noticeState?.kind === "update") evalHost.showNotice(null);
       return;
     }
@@ -525,9 +568,11 @@ async function start(
     try {
       fetched = await fetchBackendLogic(code.hash, SWAP_FETCH_MS);
     } catch (err) {
-      // Only permanently skip on hash mismatch; transient fetch/network errors retry.
+      // Only permanently skip on hash mismatch; retry transient fetch/network errors.
       if (err instanceof HashMismatchError) {
         failedHash = code.hash;
+      } else {
+        scheduleFetchRetry(code);
       }
       evalHost.showNotice({
         kind: "error",
@@ -535,6 +580,9 @@ async function start(
       });
       return;
     }
+
+    fetchRetryHash = null;
+    fetchRetryDelayMs = FETCH_RETRY_MS;
 
     if (fetched.mod.NEEDS > BOOTSTRAP) {
       evalHost.showNotice({
@@ -593,6 +641,9 @@ async function start(
     if (!recovered) {
       current = null;
     }
+    if (current?.hash !== previous?.hash) {
+      reconnectStream();
+    }
     evalHost.showNotice({
       kind: "error",
       text: `New logic failed to attach: ${errorMessage(attached.error)}`,
@@ -614,7 +665,7 @@ async function start(
           await writeFile(file, js, { mode: 0o600 });
           return import(pathToFileURL(file).href);
         },
-        () => evalHost,
+        () => makeHost(current?.controller.signal ?? null),
       );
     } finally {
       await rm(file, { force: true }).catch(() => {});
@@ -652,7 +703,7 @@ async function start(
       const controller = new AbortController();
       streamAbort = controller;
       reconnectNow = false;
-      let openedStream = false;
+      let badHttpResponse = false;
 
       try {
         const res = await fetch(url, {
@@ -661,7 +712,6 @@ async function start(
         });
         const contentType = res.headers.get("content-type") ?? "";
         if (res.ok && res.body && contentType.includes("text/event-stream")) {
-          openedStream = true;
           errorBackoffMs = DEFAULT_RETRY_MS;
           const parser = new SseParser(
             (ev) => {
@@ -689,20 +739,24 @@ async function start(
           } finally {
             reader.releaseLock();
           }
+        } else {
+          // Non-OK (e.g. 404 before phase 2 server lands) or non-SSE response: back off.
+          badHttpResponse = true;
+          await res.body?.cancel().catch(() => {});
         }
       } catch {
-        // Stream cut or aborted; reconnect below unless quitting.
+        // Connection cut or refused (e.g. during apply restart): reconnect after retryMs.
       } finally {
         if (streamAbort === controller) streamAbort = null;
       }
 
       if (quitting) break;
       if (!reconnectNow) {
-        if (openedStream) {
-          await sleepInterruptible(retryMs);
-        } else {
+        if (badHttpResponse) {
           await sleepInterruptible(errorBackoffMs);
           errorBackoffMs = Math.min(errorBackoffMs * 2, MAX_ERROR_BACKOFF_MS);
+        } else {
+          await sleepInterruptible(retryMs);
         }
       }
     }

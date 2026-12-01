@@ -63,8 +63,10 @@ export { NEEDS } from "./needs.ts";
 const RETRY_MS = 2_000;
 /** Maximum time to wait for a tab's sessionStorage capture before closing it. */
 const CAPTURE_MS = 500;
-/** How recently a tab must have seen user input for `window.open` to take effect. */
-const USER_GESTURE_MS = 1_500;
+/** How recently a tab must have seen user input for `window.open` to take effect (matches Chrome's 5 s transient activation). */
+const USER_GESTURE_MS = 5_000;
+/** HTTP gateway/unavailability statuses treated as "backend down" (e.g. 502 from tailscale serve). */
+const OFFLINE_HTTP_STATUSES = new Set([502, 503, 504]);
 
 const GESTURE_INPUT_TYPES = new Set<InputEvent["type"]>([
   "mouseDown",
@@ -348,8 +350,8 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         signal: AbortSignal.timeout(1_500),
       })
         .then((res) => {
-          // A 5xx (such as 502 from tailscale serve while ama serve restarts) means still down.
-          if (signal.aborted || res.status >= 500) return;
+          // Gateway/unavailability statuses (e.g. 502 from tailscale serve while ama serve restarts) mean still down.
+          if (signal.aborted || OFFLINE_HTTP_STATUSES.has(res.status)) return;
           const latest = findTab(tabId);
           if (!latest?.failed || view.webContents.isDestroyed()) return;
           stopRetry(tabId);
@@ -441,7 +443,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         httpStatusText: string,
       ) => {
         if (!isDashboardUrl(url, host.backend)) return;
-        if (httpResponseCode >= 500) {
+        if (OFFLINE_HTTP_STATUSES.has(httpResponseCode)) {
           serverErrorTabs.add(tabId);
           markTabFailed(
             tabId,
