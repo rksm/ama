@@ -64,6 +64,12 @@ live-harnesses: install
 keys *ARGS: install
     for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; if [ $# -eq 0 ]; then set -- ./test/keys*.ts; fi; bun test "$@"
 
+# Run the Electron desktop app checks (test/app*.ts) in a private headless display,
+# against a test dashboard of fake agents. Never touches Robert's display or agents.
+[positional-arguments]
+app *ARGS: install
+    for v in $(env | grep -o '^HERDR_[A-Za-z0-9_]*'); do unset "$v"; done; if [ $# -eq 0 ]; then set -- ./test/app*.ts; fi; bun test "$@"
+
 # Check types, lint, and formatting.
 check: install
     tsc --noEmit
