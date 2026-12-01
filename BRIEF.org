@@ -1553,7 +1553,7 @@ On the overview, two lines of chrome stay at the top of the page, and on the des
   - A heading leaves out the counts and the last activity, and =+ agent= says =+=. The workspace's AI line under it takes one line, two below 700 px, and ends with an ellipsis.
   - The header and the headings take this form also with the Compact switch on.
 - On a phone, up to 480 px wide:
-  - A thumb bar at the bottom holds =Needs attention 2=, which shows that preset or all again, =Filters=, whose menu lists every filter word (show, group, sort, machine, workspace, and label open their chip's menu; stale, unread, and sub-agents turn on or off), =Search=, which goes to the text field, and =Commands=, which opens the palette. Each is 44 px tall.
+  - A thumb bar at the bottom holds =Needs attention 2=, which shows that preset or all again, =Filters=, whose menu lists every filter word (show, group, sort, machine, workspace, and label open their chip's menu; stale, unread, and sub-agents turn on or off), =Buffers=, which opens the buffer menu, and =Commands=, which opens the palette. Each is 44 px tall.
   - The mode line is a thin top line that stays in view, with =ama ▾=, the machine segment, and the connection. The status counts, the unread agents, and the summaries' segments leave it: the show chip, the =unread= filter word, and the palette have them.
   - The chip line scrolls sideways under it, with 44 px chips, the text field, and =New workspace= and =Keys=.
   - Each agent stacks: its name, labels, and ID with its age and =⋯= at the right, its status with the agent's state, the workspace when the grouping is not by workspace, the next step, and the work, dim, with its session, model, and folder.

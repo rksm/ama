@@ -660,7 +660,7 @@ test("on a touch screen, a button opens the palette, and fields have 16 px text,
   }
 });
 
-test("on a phone, a thumb bar takes the mode line's counts: Needs attention shows that preset, Filters lists the filter words in a bottom sheet, and Search goes to the search", async () => {
+test("on a phone, a thumb bar takes the mode line's counts: Needs attention shows that preset, Filters lists the filter words in a bottom sheet, and Buffers opens the buffer menu", async () => {
   const shown = (selector: string) =>
     js<boolean>(
       `getComputedStyle(document.querySelector('${selector}')).display !== "none"`,
@@ -712,9 +712,13 @@ test("on a phone, a thumb bar takes the mode line's counts: Needs attention show
       `document.querySelector('[data-ctl="group"]').getAttribute("aria-expanded") === "true"`,
     );
     await press("ESC");
-    await clickCtl("search");
-    expect(await focused()).toBe("q");
-    await js(`document.activeElement.blur()`);
+    await clickCtl("buffers");
+    expect(await isOpen("palette")).toBe(true);
+    expect(
+      await js<string>(`document.getElementById("palette-input").placeholder`),
+    ).toBe("Switch to buffer");
+    await press("ESC");
+    expect(await isOpen("palette")).toBe(false);
     // A row's status and actions take 44 px targets.
     expect(
       await js<number[]>(

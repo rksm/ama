@@ -934,14 +934,14 @@ export function openOverview(
     /**
      * The phone's thumb bar, which takes the mode line's place at the bottom
      * (style.css): the agents that need attention, which toggles that preset,
-     * the filter words, the search, and the palette.
+     * the filter words, the buffer menu, and the palette.
      */
     function thumbBarHtml(): string {
       const { counts } = shownState;
       const waiting = counts.blocked + counts.needs_you;
       const on = presetOf(view.statuses) === "you";
       const status = counts.blocked ? "blocked" : "needs_you";
-      return `<button type="button" class="segment toggle" data-ctl="attention" aria-pressed="${on}" title="Show only the agents that need attention, or all again"><span class="square s-${status}${waiting ? "" : " off"}"></span>Needs attention ${waiting}</button><button type="button" class="segment" data-ctl="filters" aria-haspopup="menu" aria-expanded="false" title="The filter words">Filters</button><button type="button" class="segment" data-ctl="search" title="Type a filter word or search">Search</button><button type="button" class="segment" data-ctl="commands" title="The command palette">Commands</button>`;
+      return `<button type="button" class="segment toggle" data-ctl="attention" aria-pressed="${on}" title="Show only the agents that need attention, or all again"><span class="square s-${status}${waiting ? "" : " off"}"></span>Needs attention ${waiting}</button><button type="button" class="segment" data-ctl="filters" aria-haspopup="menu" aria-expanded="false" title="The filter words">Filters</button><button type="button" class="segment" data-ctl="buffers" title="Switch to a buffer">Buffers</button><button type="button" class="segment" data-ctl="commands" title="The command palette">Commands</button>`;
     }
 
     /** The names of the sorts: short in the sort chip, long in its menu and the palette. */
@@ -1649,9 +1649,7 @@ export function openOverview(
       keys: () => runCommand("help"),
       attention: () =>
         showPreset(presetOf(view.statuses) === "you" ? "all" : "you"),
-      // The text field sits in the chip line, which scrolls sideways on a
-      // phone: the focus brings it into view.
-      search: () => byId("q").focus(),
+      buffers: () => runCommand("switch-to-buffer"),
     };
 
     for (const bar of [byId("top"), byId("thumb-bar")])
