@@ -1759,7 +1759,7 @@ export function openConversation(
       );
 
       const context = byId("context");
-      const use = agent?.context;
+      const use = agent ? agent.context : closedEntry?.context;
       context.hidden = !use;
       if (use) {
         const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;

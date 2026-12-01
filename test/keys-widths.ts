@@ -99,6 +99,9 @@ const CLOSED_RECORD = recordOf({
   name: NAME,
   cwd: FOLDER,
   workspace: { id: "gone", name: WORKSPACE, folder: FOLDER },
+  model: "anthropic/claude-opus-5-5",
+  effort: "high",
+  context: { tokens: 120_000, window: 1_000_000 },
   activity: "closed",
   closed: {
     at: CLOSED_AT,

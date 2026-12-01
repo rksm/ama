@@ -6,6 +6,7 @@
 // and page-safe code, and uses no server APIs.
 
 import type { Link } from "../ai/summary.ts";
+import type { ContextUse } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { ToolCall } from "../runner/record.ts";
 import type { ManualStatus } from "../server/state.ts";
@@ -112,6 +113,8 @@ export interface ClosedAgentJson {
   lastActivity: string | null;
   /** The model and effort that the agent used when it closed, or null when none is known. */
   model: ModelSetting | null;
+  /** How full the model's context was when the agent closed, or null when unknown. */
+  context: ContextUse | null;
   /** A shell command for the entry's machine that resumes the session in its directory. */
   resume: string | null;
   /**

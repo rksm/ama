@@ -136,6 +136,7 @@ const ENTRIES = [
       {
         harness: "pi",
         profile: { name: "pi", command: "pi", args: [], env: {} },
+        context: { tokens: 120_000, window: 1_000_000 },
         conversation: {
           source: "ama:pi",
           agent: "pi",
@@ -617,6 +618,15 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
       `(() => { const m = document.getElementById("model"); return [m.hidden, m.disabled, m.querySelector(".clip").title]; })()`,
     ),
   ).toEqual([false, true, "anthropic/claude-opus-5-5 high"]);
+  expect(
+    await js<[boolean, string, string]>(
+      `(() => { const c = document.getElementById("context"); return [c.hidden, c.textContent, c.title]; })()`,
+    ),
+  ).toEqual([
+    false,
+    "context12%120k of 1000k",
+    "Context: 120k of 1000k. 120,000 of 1,000,000 tokens in the model's context window, after its newest call",
+  ]);
   // No panel: RET has nowhere to go.
   await press("RET");
   expect(await js<boolean>("document.activeElement === document.body")).toBe(

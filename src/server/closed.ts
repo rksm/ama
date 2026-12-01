@@ -685,6 +685,7 @@ async function entriesJson(
       outdated: e.outdated,
       lastActivity: iso(e.lastActivity),
       model: e.model ?? (model || effort ? { model, effort } : null),
+      context: record.runner.context ?? null,
       resume: gone ? null : resumeCommand(record),
       resumable: !gone && target !== undefined && machines.has(target.id),
       // A record that the move from Herdr wrote never had a runner.
