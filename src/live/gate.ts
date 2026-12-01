@@ -40,6 +40,21 @@ export async function gate(
     // In production mode, a page that does not build serves an empty body
     // and logs nothing (BRIEF.org, "The source and the snapshots").
     ["the build of the pages", [bun, "build", ...pages, "--outdir", out]],
+    // The server builds src/app/logic.ts for Node with electron left external
+    // (APP.org, "The backend's side").
+    [
+      "the build of the app's logic",
+      [
+        bun,
+        "build",
+        join("src", "app", "logic.ts"),
+        "--target=node",
+        "--format=esm",
+        "--external=electron",
+        "--outfile",
+        join(out, "app-logic.mjs"),
+      ],
+    ],
     // It also fails on a throw at load time, which a build misses (F10).
     ["the load check", [bun, "src/main.ts", "--help"]],
   ];

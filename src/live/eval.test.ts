@@ -144,3 +144,84 @@ test("eval names an unknown component and a page that is not open, and says when
     ),
   ).rejects.toThrow("the server takes no evaluation at");
 });
+
+test("app/<id> eval allows electron and node:* built-ins, rejects other imports, and talks through the app stream", async () => {
+  // Missing app reports no open app.
+  expect(
+    (await evaluate("export default () => 1;\n", "app/gone")).text,
+  ).toContain("no open app gone");
+
+  // Type-only, electron, and node:* built-in imports are allowed.
+  const allowed = [
+    'import type { Foo } from "./types.ts";',
+    'import { BaseWindow } from "electron";',
+    'import { join } from "node:path";',
+    'import { readFile } from "node:fs/promises";',
+    "export default (host: Foo) => [host, BaseWindow, join, readFile];",
+    "",
+  ].join("\n");
+  expect((await evaluate(allowed, "app/gone")).text).toContain(
+    "no open app gone",
+  );
+
+  // Disallowed imports fail before reaching the app stream.
+  for (const [source, bad] of [
+    ['import { x } from "./x.ts";\nexport default () => x;\n', "./x.ts"],
+    ['import fs from "fs";\nexport default () => fs;\n', "fs"],
+    [
+      'import x from "node:not-a-builtin";\nexport default () => x;\n',
+      "node:not-a-builtin",
+    ],
+    ['export default async () => await import("./bad.ts");\n', "./bad.ts"],
+  ] as const) {
+    const out = await evaluate(source, "app/gone");
+    expect(out.code).toBe(1);
+    expect(out.text).toContain(`this one imports ${bad}`);
+  }
+
+  // End-to-end eval through an open app stream in PageStreams.
+  const written: string[] = [];
+  const stream = live.pages.startApp(
+    new Request("http://127.0.0.1/api/app/events?app-id=a1&bootstrap=1"),
+    (text) => written.push(text),
+    Promise.resolve({ hash: "h1", needs: 1 }),
+  );
+  try {
+    await writeFile(
+      file,
+      'import { app } from "electron";\nimport { join } from "node:path";\nexport default (h) => [h, app, join("a", "b")];\n',
+    );
+    const lines: string[] = [];
+    const evalDone = evalCommand("app/a1", file, service, env, (line) =>
+      lines.push(line),
+    );
+    // Wait until the server writes `event: eval` on the app stream.
+    let token = "";
+    for (let i = 0; i < 100 && !token; i++) {
+      token =
+        written
+          .findLast((t) => t.startsWith("event: eval\n"))
+          ?.match(/^data: (.+)$/m)?.[1] ?? "";
+      if (!token) await Bun.sleep(5);
+    }
+    expect(token).not.toBe("");
+    const served = await live.pages.evalRoute(
+      new Request(`http://127.0.0.1/api/eval/${token}`),
+      token,
+    );
+    const js = await served.text();
+    expect(js).toContain('from "electron"');
+    expect(js).toContain('from "node:path"');
+    await live.pages.evalRoute(
+      new Request(`http://127.0.0.1/api/eval/${token}`, {
+        method: "POST",
+        body: JSON.stringify({ ok: true, result: { tabs: 2 } }),
+      }),
+      token,
+    );
+    expect(await evalDone).toBe(0);
+    expect(JSON.parse(lines.join("\n"))).toEqual({ tabs: 2 });
+  } finally {
+    stream.end();
+  }
+});
