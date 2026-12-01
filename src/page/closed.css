@@ -16,6 +16,13 @@
   .mode-line h1 {
     margin: 0;
   }
+  .tools > .tool[hidden] {
+    display: none;
+  }
+  .tools > .tool:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
 
   /* The column names stick only on the overview, which keeps them under its chrome (main.ts). */
   #closed th {
@@ -105,6 +112,7 @@
       flex: 1 1 100%;
     }
     .chip-line .tools {
+      flex-wrap: wrap;
       margin-left: auto;
     }
   }

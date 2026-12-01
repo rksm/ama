@@ -903,6 +903,87 @@ test("group by workspace switches via chip menu and t g, hides the Workspace col
   ).toBe(false);
 });
 
+test("Collapse all button folds and unfolds workspace groups, and collapse state persists across forward and back navigation", async () => {
+  const foldedGroups = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#rows tr.group.folded")].map((tr) => tr.dataset.group)`,
+    );
+  const foldButtonHidden = () =>
+    js<boolean>(`document.getElementById("fold-all").hidden`);
+  const foldButtonLabel = () => text("#fold-all-label");
+
+  // Hidden in day grouping.
+  expect(await foldButtonHidden()).toBe(true);
+
+  // Switch to workspace grouping.
+  await js(`document.getElementById("group").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await press("C-n");
+  await press("RET");
+  await until(`location.search.includes("group=workspace")`);
+
+  expect(await foldButtonHidden()).toBe(false);
+  expect(await foldButtonLabel()).toBe("Collapse all");
+  expect(await foldedGroups()).toEqual([]);
+
+  // Click Collapse all: every workspace folds and label switches to Expand all.
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await foldedGroups()).toEqual(["local/keys", "local/team"]);
+  expect(
+    await js<number>(`document.querySelectorAll("#rows tr.agent").length`),
+  ).toBe(0);
+  expect(await foldButtonLabel()).toBe("Expand all");
+
+  // Unfold only local/keys, leave local/team folded, and open an agent conversation.
+  await press("n");
+  expect(await selected()).toEqual(["group local/keys"]);
+  await press("TAB");
+  expect(await foldedGroups()).toEqual(["local/team"]);
+  expect(await foldButtonLabel()).toBe("Collapse all");
+
+  await press("n");
+  expect(await selected()).toEqual(["resumable"]);
+  await press("RET");
+  await until(`location.pathname === "/closed/resumable"`);
+
+  // Browser Back restores /closed?group=workspace with local/team still folded.
+  await js("history.back()");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  expect(await foldedGroups()).toEqual(["local/team"]);
+
+  // Browser Forward and Back again still preserve the collapsed state.
+  await js("history.forward()");
+  await until(`location.pathname === "/closed/resumable"`);
+  await js("history.back()");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  expect(await foldedGroups()).toEqual(["local/team"]);
+
+  // Pressing q on the closed agent page also returns to workspace view with folds kept.
+  await js("history.forward()");
+  await until(`location.pathname === "/closed/resumable"`);
+  await press("q");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  expect(await foldedGroups()).toEqual(["local/team"]);
+
+  // Collapse all, then Expand all restores everything.
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await foldedGroups()).toEqual(["local/keys", "local/team"]);
+  expect(await foldButtonLabel()).toBe("Expand all");
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await foldedGroups()).toEqual([]);
+  expect(await foldButtonLabel()).toBe("Collapse all");
+
+  // Reset grouping to day for subsequent tests.
+  await press("t g");
+  await until(`document.getElementById("palette").open`);
+  await press("C-p");
+  await press("RET");
+  await until(`!location.search.includes("group=")`);
+});
+
 test("R on a workspace header resurrects all of its agents and opens the overview with that workspace selected and open", async () => {
   // Pre-seed the overview with local team collapsed so we verify resurrection unfolds it.
   await js(`(() => {

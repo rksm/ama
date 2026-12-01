@@ -252,6 +252,11 @@ const PAGES: [string, () => string, string][] = [
     `document.body.textContent.includes(${JSON.stringify(NAME)})`,
   ],
   [
+    "the closed agents by workspace",
+    () => "/closed?group=workspace",
+    `document.body.textContent.includes(${JSON.stringify(NAME)})`,
+  ],
+  [
     "the quota page",
     () => "/quota",
     `document.querySelectorAll("#rows .stat").length > 0 && document.querySelectorAll("#windows .axis-row").length > 1`,

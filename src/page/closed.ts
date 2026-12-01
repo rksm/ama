@@ -59,7 +59,12 @@ import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette, type PaletteEntry } from "./palette.ts";
 import { askFolder, askResumeFolder, resumeClosed } from "./resume.ts";
-import { savedKeys, savedOpenFiles, showSavedMaxWidth } from "./start.ts";
+import {
+  savedFiltersPerTab,
+  savedKeys,
+  savedOpenFiles,
+  showSavedMaxWidth,
+} from "./start.ts";
 
 // The buffer's markup. It lives here, next to the code that fills it, and
 // goes into the script's bundle, so that a change to it reaches an open
@@ -86,6 +91,7 @@ const MARKUP = `
       placeholder="search work, next step, title, name, workspace, tab, folder"
       spellcheck="false" autocomplete="off" />
     <span class="tools">
+      <button type="button" class="tool" id="fold-all" data-command="toggle-fold-all" title="Fold all groups, or unfold all when all are folded" hidden><span id="fold-all-label">Collapse all</span> <kbd data-key="toggle-fold-all"></kbd></button>
       <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
       <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
     </span>
@@ -122,6 +128,55 @@ const GROUP_NAMES: Record<ClosedGroup, string> = {
   day: "Day",
   workspace: "Workspace",
 };
+
+const SAVED_CLOSED_COLLAPSED = "ama-closed-collapsed";
+const TAB_CLOSED_COLLAPSED = "ama-closed-tab-collapsed";
+const SAVED_CLOSED_GROUP = "ama-closed-group";
+const TAB_CLOSED_GROUP = "ama-closed-tab-group";
+
+function readStringList(storage: Storage, key: string): string[] | null {
+  try {
+    const parsed = JSON.parse(storage.getItem(key) ?? "null");
+    if (Array.isArray(parsed))
+      return parsed.filter((g): g is string => typeof g === "string");
+  } catch {
+    // Storage is unavailable or corrupt.
+  }
+  return null;
+}
+
+function readClosedGroup(address: URL): ClosedGroup {
+  if (address.searchParams.has("group")) {
+    return address.searchParams.get("group") === "workspace"
+      ? "workspace"
+      : "day";
+  }
+  // A bare /closed (such as from q on a closed agent's page) keeps the last grouping.
+  if (address.search === "") {
+    try {
+      const saved =
+        (savedFiltersPerTab()
+          ? sessionStorage.getItem(TAB_CLOSED_GROUP)
+          : null) ?? localStorage.getItem(SAVED_CLOSED_GROUP);
+      if (saved === "workspace") return "workspace";
+    } catch {
+      // Storage is unavailable.
+    }
+  }
+  return "day";
+}
+
+function readClosedCollapsed(saved: unknown): string[] {
+  const fromReload = (saved as SavedBuffer | undefined)?.collapsed;
+  if (Array.isArray(fromReload))
+    return fromReload.filter((g): g is string => typeof g === "string");
+  let list = readStringList(localStorage, SAVED_CLOSED_COLLAPSED) ?? [];
+  if (savedFiltersPerTab()) {
+    const tab = readStringList(sessionStorage, TAB_CLOSED_COLLAPSED);
+    if (tab) list = tab;
+  }
+  return list;
+}
 
 /** What a reload keeps of the buffer: how many entries it loaded, and its folded workspace groups. */
 interface SavedBuffer {
@@ -252,14 +307,10 @@ export function openClosed(
   const filters: { machine: string; search: string; group: ClosedGroup } = {
     machine: address.searchParams.get("machine") ?? "all",
     search: address.searchParams.get("search") ?? "",
-    group:
-      address.searchParams.get("group") === "workspace" ? "workspace" : "day",
+    group: readClosedGroup(address),
   };
   /** Folded workspace group keys (used when grouped by workspace). */
-  const savedCollapsed = (saved as SavedBuffer | undefined)?.collapsed;
-  let collapsed: string[] = Array.isArray(savedCollapsed)
-    ? savedCollapsed.filter((g): g is string => typeof g === "string")
-    : [];
+  let collapsed: string[] = readClosedCollapsed(saved);
   /** The entries the buffer loaded, newest first. */
   let entries: ClosedAgentJson[] = [];
   /** The labels of the machines that the server lists. */
@@ -316,10 +367,29 @@ export function openClosed(
     void load(false);
   }
 
-  /** Sets the grouping and re-renders without fetching again. */
+  /** Sets the grouping, persists it, and re-renders without fetching again. */
   function setGroup(group: ClosedGroup): void {
     if (filters.group === group) return;
     filters.group = group;
+    try {
+      localStorage.setItem(SAVED_CLOSED_GROUP, group);
+      sessionStorage.setItem(TAB_CLOSED_GROUP, group);
+    } catch {
+      // Storage is unavailable: the grouping lasts until the buffer closes.
+    }
+    update();
+  }
+
+  /** Updates the collapsed workspace groups, persists them, and re-renders every view. */
+  function setCollapsed(next: string[]): void {
+    collapsed = next;
+    try {
+      const json = JSON.stringify(collapsed);
+      localStorage.setItem(SAVED_CLOSED_COLLAPSED, json);
+      sessionStorage.setItem(TAB_CLOSED_COLLAPSED, json);
+    } catch {
+      // Storage is unavailable: the folds last until the buffer closes.
+    }
     update();
   }
 
@@ -504,6 +574,8 @@ export function openClosed(
     const searchBox = find<HTMLInputElement>("q");
     const machineButton = find<HTMLButtonElement>("machine");
     const groupButton = find<HTMLButtonElement>("group");
+    const foldAllButton = find<HTMLButtonElement>("fold-all");
+    const foldAllLabel = find("fold-all-label");
     const olderButton = find<HTMLButtonElement>("older");
     const rowsBody = find("rows");
     const workspaceCol = root.querySelector<HTMLElement>(
@@ -575,6 +647,11 @@ export function openClosed(
           ?.focus();
       machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
       groupButton.innerHTML = `<span class="word">group:</span>${esc(filters.group)} <span class="drop">▾</span>`;
+      const fold = foldState();
+      foldAllButton.hidden = !byWorkspace;
+      foldAllButton.disabled = !fold.groups.length;
+      foldAllLabel.textContent =
+        fold.groups.length && fold.allFolded ? "Expand all" : "Collapse all";
       find("count").textContent =
         `Showing ${entries.length} closed ${entries.length === 1 ? "agent" : "agents"}.`;
       olderButton.hidden = before === null;
@@ -606,8 +683,7 @@ export function openClosed(
       const group = selectedItem()?.group;
       if (!group) return;
       if (fold === collapsed.includes(group)) return;
-      collapsed = toggleGroup(collapsed, group, [], false);
-      update();
+      setCollapsed(toggleGroup(collapsed, group, [], false));
     }
 
     /** Folds every shown workspace group, or unfolds them all when all are folded. */
@@ -615,8 +691,7 @@ export function openClosed(
       const { groups, allFolded } = foldState();
       if (!groups.length) return;
       const others = collapsed.filter((g) => !groups.includes(g));
-      collapsed = allFolded ? others : [...others, ...groups];
-      update();
+      setCollapsed(allFolded ? others : [...others, ...groups]);
     }
 
     /** The group chip's menu: Day, Workspace, and Collapse all or Expand all. */
@@ -706,13 +781,14 @@ export function openClosed(
         }
         const header = target.closest<HTMLElement>("tr.group");
         if (header?.dataset.group) {
-          collapsed = toggleGroup(
-            collapsed,
-            header.dataset.group,
-            shownGroups.map((g) => g.key),
-            event.altKey,
+          setCollapsed(
+            toggleGroup(
+              collapsed,
+              header.dataset.group,
+              shownGroups.map((g) => g.key),
+              event.altKey,
+            ),
           );
-          update();
         }
       },
       { signal },
