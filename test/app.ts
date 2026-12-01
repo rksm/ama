@@ -735,12 +735,16 @@ describe("Ama desktop app", () => {
           `sessionStorage.getItem("tab-marker")`,
         ),
       ).toBe("two");
-      expect(
-        await cdpEval<string | null>(
-          reopenedWs,
-          `sessionStorage.getItem(${JSON.stringify(RESTORED_KEY)})`,
-        ),
-      ).toBe("1");
+      // The seed set RESTORED_KEY, and the frame removes it once it checked
+      // the windows' agents (APP.org, "Sessions").
+      await waitFor(
+        async () =>
+          (await cdpEval<string | null>(
+            reopenedWs,
+            `sessionStorage.getItem(${JSON.stringify(RESTORED_KEY)})`,
+          )) === null,
+        "the frame took RESTORED_KEY",
+      );
 
       // Clean up extra tab so one tab stays open for later tests.
       await cdpEval(reopenedWs, `window.amaApp.call("close-tab", {})`);
