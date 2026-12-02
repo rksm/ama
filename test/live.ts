@@ -1,9 +1,10 @@
 // The base of the live code (BRIEF.org, "Design of the live changes") with real units:
 // a test service that runs nix/launcher.sh, with nix/rollback.sh as its
-// ExecStopPost as nix/module.nix has it, a session of fake agents, and
-// applies of commits in a scratch copy of this worktree. Run it with
-// `just live`, in the dev shell: the gate needs just, tsc, and biome. Its
-// name keeps it out of `just test`, since it needs systemd.
+// ExecStopPost on Linux or through nix/launchd-serve.sh on macOS as
+// nix/module.nix has it, a session of fake agents, and applies of commits in a
+// scratch copy of this worktree. Run it with `just live`, in the dev shell: the
+// gate needs just, tsc, and biome. Its name keeps it out of `just test`, since
+// it needs systemd or launchd.
 //
 // The check's own are the session ama-test-<pid>-1, the state, runtime, and
 // dashboard folders and the config file in a temp dir, a free port, the
@@ -26,18 +27,33 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type ApplyEntry, readLog } from "../src/live/apply.ts";
-import { codeDir, git, movePointer, readPointer } from "../src/live/code.ts";
+import {
+  codeDir,
+  git,
+  movePointer,
+  readPointer,
+  tryRun,
+} from "../src/live/code.ts";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import type { AgentRecord } from "../src/runner/record.ts";
-import { unitName } from "../src/runner/units.ts";
+import { killUnit, restartService, writePlist } from "../src/runner/units.ts";
 
+const DARWIN = process.platform === "darwin";
 const CHECKOUT = realpathSync(new URL("..", import.meta.url).pathname);
 const BUN = process.execPath;
 const root = realpathSync(await mkdtemp(join(tmpdir(), "ama-live-")));
+// macOS limits Unix socket paths to 104 bytes, and $TMPDIR is 49 bytes long
+// (BRIEF.org, "launchd and the Macs"), so keep the test's sockets under /tmp.
+const runDir = DARWIN
+  ? realpathSync(await mkdtemp(join("/tmp", "ama-live-run-")))
+  : join(root, "run");
 const repo = join(root, "repo");
 const bin = join(root, "bin");
 const session = `ama-test-${process.pid}-1`;
-const service = `ama-live-test-${process.pid}-1.service`;
+const service = DARWIN
+  ? `ama-live-test-${process.pid}-1`
+  : `ama-live-test-${process.pid}-1.service`;
+const guiTarget = `gui/${process.getuid?.()}/${service}`;
 const port = freePort();
 const url = `http://127.0.0.1:${port}`;
 /** The agents that this check started, whose units it kills. */
@@ -52,7 +68,7 @@ const own = Object.entries(process.env).filter(
 const env: Record<string, string> = {
   ...(Object.fromEntries(own) as Record<string, string>),
   AMA_STATE_DIR: join(root, "state"),
-  AMA_RUNTIME_DIR: join(root, "run"),
+  AMA_RUNTIME_DIR: runDir,
   AMA_CONFIG: join(root, "config.yaml"),
   AMA_UNIT: service,
   AMA_URL: url,
@@ -70,9 +86,8 @@ beforeAll(async () => {
   await git(repo, ["init", "--quiet", "--initial-branch=main"], env);
   await git(repo, ["add", "--all"], env);
   await git(repo, ["commit", "--quiet", "-m", "The worktree under check"], env);
-  await git(repo, ["branch", "live"], env);
 
-  // The launcher as nix/package.nix installs it.
+  // The launcher and rollback scripts as nix/package.nix installs them.
   await mkdir(bin);
   const launcher = await readFile(join(CHECKOUT, "nix", "launcher.sh"), "utf8");
   await writeFile(
@@ -90,30 +105,16 @@ beforeAll(async () => {
     join(bin, "build"),
   );
   await copyFile(join(CHECKOUT, "nix", "rollback.sh"), join(bin, "rollback"));
-  for (const file of ["ama", "rollback"]) {
+  await copyFile(
+    join(CHECKOUT, "nix", "launchd-serve.sh"),
+    join(bin, "launchd-serve"),
+  );
+  for (const file of ["ama", "rollback", "launchd-serve"]) {
     await chmod(join(bin, file), 0o755);
   }
   await writeFile(env.AMA_CONFIG as string, "summaries:\n  provider: none\n");
 
-  // The service as nix/module.nix has it, with a quicker restart.
-  await runCommand(
-    "systemd-run",
-    "--user",
-    "--collect",
-    "--quiet",
-    `--unit=${service}`,
-    "-p",
-    "Restart=on-failure",
-    "-p",
-    "RestartSec=200ms",
-    "-p",
-    "StartLimitIntervalSec=0",
-    "-p",
-    `ExecStopPost=${join(bin, "rollback")}`,
-    ...["AMA_STATE_DIR", "AMA_RUNTIME_DIR", "PATH"].map(
-      (key) => `--setenv=${key}=${env[key]}`,
-    ),
-    "--setenv=NODE_ENV=production",
+  const serveArgs = [
     join(bin, "ama"),
     "serve",
     "--port",
@@ -124,7 +125,54 @@ beforeAll(async () => {
     env.AMA_CONFIG as string,
     "--state-dir",
     join(root, "dashboard"),
-  );
+  ];
+  // The service as nix/module.nix has it, with a quicker restart.
+  if (DARWIN) {
+    const plist = join(root, "service.plist");
+    await writePlist(plist, {
+      Label: service,
+      ProgramArguments: [join(bin, "launchd-serve"), ...serveArgs],
+      EnvironmentVariables: {
+        AMA_STATE_DIR: env.AMA_STATE_DIR as string,
+        AMA_RUNTIME_DIR: env.AMA_RUNTIME_DIR as string,
+        PATH: env.PATH as string,
+        NODE_ENV: "production",
+      },
+      WorkingDirectory: root,
+      RunAtLoad: true,
+      KeepAlive: true,
+      ThrottleInterval: 1,
+      StandardOutPath: join(root, "service.log"),
+      StandardErrorPath: join(root, "service.log"),
+    });
+    await runCommand(
+      "launchctl",
+      "bootstrap",
+      `gui/${process.getuid?.()}`,
+      plist,
+    );
+  } else {
+    await runCommand(
+      "systemd-run",
+      "--user",
+      "--collect",
+      "--quiet",
+      `--unit=${service}`,
+      "-p",
+      "Restart=on-failure",
+      "-p",
+      "RestartSec=200ms",
+      "-p",
+      "StartLimitIntervalSec=0",
+      "-p",
+      `ExecStopPost=${join(bin, "rollback")}`,
+      ...["AMA_STATE_DIR", "AMA_RUNTIME_DIR", "PATH"].map(
+        (key) => `--setenv=${key}=${env[key]}`,
+      ),
+      "--setenv=NODE_ENV=production",
+      ...serveArgs,
+    );
+  }
   await waitFor(
     async () => (await serverCode()) === join(bin, "build"),
     "the server",
@@ -152,18 +200,16 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await runCommand("systemctl", "--user", "stop", service).catch(() => {});
+  if (DARWIN) {
+    await runCommand("launchctl", "bootout", guiTarget).catch(() => {});
+  } else {
+    await runCommand("systemctl", "--user", "stop", service).catch(() => {});
+  }
   for (const id of started) {
-    // A unit that ended is gone already, since it ran with --collect.
-    await runCommand(
-      "systemctl",
-      "--user",
-      "kill",
-      "--signal=KILL",
-      unitName(session, id),
-    ).catch(() => {});
+    await killUnit(session, id, env).catch(() => {});
   }
   await rm(root, { recursive: true, force: true });
+  if (DARWIN) await rm(runDir, { recursive: true, force: true });
 });
 
 test("eval runs a module against the live object of the package's build", async () => {
@@ -187,15 +233,39 @@ test("eval runs a module against the live object of the package's build", async 
   expect(await serverCode()).toBe(join(bin, "build"));
 }, 60_000);
 
-test("the first apply makes the live branch's head live, and the server serves its pages", async () => {
+test("the first apply starts branch live from main and makes it live, and the server serves its pages", async () => {
   const base = await head(repo);
   const refused = await live(repo, "apply");
   expect(refused.code, refused.text).toBe(1);
   expect(refused.text).toContain("not of main");
   await git(repo, ["switch", "--quiet", "-c", "meta"], env);
-  // The package's build runs this apply.
+  // A first apply that fails the gate must not create the live branch.
+  await change(
+    repo,
+    "src/live/gate.ts",
+    'export const typeError: number = "text";\n',
+  );
+  await commitAll(repo, "Break before live exists");
+  const badFirst = await live(repo, "apply");
+  expect(badFirst.code, badFirst.text).toBe(1);
+  expect(badFirst.text).toContain("no branch live yet; starting it from main");
+  expect(
+    (
+      await tryRun(
+        ["git", "rev-parse", "--verify", "refs/heads/live"],
+        repo,
+        env,
+      )
+    ).code,
+  ).not.toBe(0);
+  await git(repo, ["reset", "--quiet", "--hard", base], env);
+
+  // The package's build runs this apply, which creates branch live from main.
   const out = await live(repo, "apply");
   expect(out.code, out.text).toBe(0);
+  expect(out.text).toContain("no branch live yet; starting it from main");
+  expect(out.text).toContain("started branch live from main");
+  expect(await rev(repo, "live")).toBe(base);
   expect(readPointer(env, "current")).toBe(base);
   expect(readPointer(env, "last-good")).toBe(base);
   expect(await serverCode()).toBe(base);
@@ -387,14 +457,19 @@ test("a runner whose new logic does not start makes the apply go back", async ()
 test("after a kill, and after a commit that crashes at its start, the service runs last-good", async () => {
   const good = readPointer(env, "last-good") as string;
   const pid = await mainPid();
-  await runCommand("systemctl", "--user", "kill", "--signal=KILL", service);
+  if (DARWIN) {
+    await runCommand("launchctl", "kill", "SIGKILL", guiTarget);
+  } else {
+    await runCommand("systemctl", "--user", "kill", "--signal=KILL", service);
+  }
   await waitFor(
     async () => (await mainPid()) !== pid && (await serverCode()) === good,
     "the server after a kill",
   );
   // No apply runs: the crashing commit's snapshot becomes current by hand.
   await movePointer(env, "current", crashing);
-  await runCommand("systemctl", "--user", "restart", service);
+  const err = await restartService(service, env);
+  if (err) throw new Error(err);
   await waitFor(
     async () =>
       readPointer(env, "current") === good && (await serverCode()) === good,
@@ -465,6 +540,40 @@ export default (live) => ({ same: live.store instanceof Store, copy: live.store 
     `eval  server ${file}  ok: {"same":true,"copy":false}`,
   );
 }, 60_000);
+
+test("an apply of a merge commit on top of live keeps the merge commit intact", async () => {
+  const before = await rev(repo, "live");
+  const baseMain = await rev(repo, "main");
+  // Simulate another machine's commit merged onto main and then merged into live.
+  const remote = join(root, "remote-branch");
+  await git(
+    repo,
+    ["worktree", "add", "--quiet", "-b", "other-machine", remote, baseMain],
+    env,
+  );
+  await change(
+    remote,
+    "docs/live/other-machine.org",
+    "From another machine.\n",
+  );
+  const otherCommit = await commitAll(remote, "From another machine");
+  await git(repo, ["reset", "--quiet", "--hard", "live"], env);
+  await git(
+    repo,
+    ["merge", "--no-ff", "--no-edit", "--quiet", otherCommit],
+    env,
+  );
+  const mergeCommit = await head(repo);
+  const out = await live(repo, "apply");
+  expect(out.code, out.text).toBe(0);
+  expect(await rev(repo, "live")).toBe(mergeCommit);
+  expect(
+    (await git(repo, ["log", "-1", "--format=%P", "live"], env))
+      .trim()
+      .split(" "),
+  ).toEqual([before, otherCommit]);
+  expect(await serverCode()).toBe(mergeCommit);
+}, 600_000);
 
 /** Copies the worktree's files that git tracks or would track, as they are now. */
 async function copyWorktree(to: string) {
@@ -591,6 +700,15 @@ async function serverCode(): Promise<string | null> {
 }
 
 async function mainPid(): Promise<string> {
+  if (DARWIN) {
+    const child = Bun.spawn(["launchctl", "print", guiTarget], {
+      env,
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const out = await new Response(child.stdout).text();
+    return /^\tpid = (\d+)$/m.exec(out)?.[1] ?? "";
+  }
   const child = Bun.spawn(
     ["systemctl", "--user", "show", "-p", "MainPID", "--value", service],
     {
