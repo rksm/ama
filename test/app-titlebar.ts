@@ -171,16 +171,21 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
   try {
     const regions = await appEval<{
       stripRegion: string;
-      spacerRegion: string;
       tabRegions: string[];
-      closeRegions: string[];
+      closeInsideTab: boolean;
       newTabRegion: string;
       noticeRegion: string;
-      dismissRegion: string;
+      dismissInsideNotice: boolean;
       paddingRight: number;
       innerWidth: number;
       wcoVisible: boolean;
-      wcoRect: { x: number; y: number; width: number; height: number } | null;
+      wcoRect: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        right: number;
+      } | null;
       spacerRect: { left: number; right: number; width: number };
       noticeRect: { left: number; right: number; width: number };
     }>(`export default async (host) => host.strip.webContents.executeJavaScript(\`(() => {
@@ -198,29 +203,35 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
       const nr = notice.getBoundingClientRect();
       return {
         stripRegion: region(strip),
-        spacerRegion: region(spacer),
         tabRegions: tabs.map(region),
-        closeRegions: closes.map(region),
+        closeInsideTab: closes.every((c) => Boolean(c.closest(".strip-tab"))),
         newTabRegion: region(newTab),
         noticeRegion: region(notice),
-        dismissRegion: region(dismiss),
+        dismissInsideNotice: Boolean(dismiss.closest("#notice")),
         paddingRight: parseFloat(getComputedStyle(strip).paddingRight),
         innerWidth: window.innerWidth,
         wcoVisible: Boolean(wco && wco.visible),
-        wcoRect: wcoRect ? { x: wcoRect.x, y: wcoRect.y, width: wcoRect.width, height: wcoRect.height } : null,
+        wcoRect: wcoRect
+          ? {
+              x: wcoRect.x,
+              y: wcoRect.y,
+              width: wcoRect.width,
+              height: wcoRect.height,
+              right: wcoRect.right,
+            }
+          : null,
         spacerRect: { left: sr.left, right: sr.right, width: sr.width },
         noticeRect: { left: nr.left, right: nr.right, width: nr.width },
       };
     })()\`);`);
 
     expect(regions.stripRegion).toBe("drag");
-    expect(regions.spacerRegion).toBe("drag");
     expect(regions.tabRegions.length).toBeGreaterThanOrEqual(1);
     expect(regions.tabRegions.every((r) => r === "no-drag")).toBe(true);
-    expect(regions.closeRegions.every((r) => r === "no-drag")).toBe(true);
+    expect(regions.closeInsideTab).toBe(true);
     expect(regions.newTabRegion).toBe("no-drag");
     expect(regions.noticeRegion).toBe("no-drag");
-    expect(regions.dismissRegion).toBe("no-drag");
+    expect(regions.dismissInsideNotice).toBe(true);
 
     // Window Controls Overlay reserves space at the right end of the strip.
     expect(regions.wcoVisible).toBe(true);
@@ -228,7 +239,7 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
     expect(regions.wcoRect?.width).toBeLessThan(regions.innerWidth);
     expect(regions.paddingRight).toBeGreaterThan(20);
     expect(regions.noticeRect.right).toBeLessThanOrEqual(
-      (regions.wcoRect?.width ?? regions.innerWidth) + 1,
+      (regions.wcoRect?.right ?? regions.innerWidth) + 1,
     );
   } finally {
     await appEval(
@@ -236,9 +247,83 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
     );
   }
 
-  // Open enough tabs to trigger .strip.many and verify a grab gap remains.
+  // Narrow-window check: 7 tabs (< 8, so not .many) plus an update notice in
+  // an 800 px window must stay inside .tabs without covering + or the spacer.
   const firstPage = pages()[0]?.id ?? "";
-  for (let i = 0; i < 11; i++) {
+  const [origW, origH] = await appEval<[number, number]>(
+    `export default (host) => host.window.getSize();`,
+  );
+  for (let i = 0; i < 6; i++) {
+    await inPage(firstPage, `window.amaApp.call("new-tab", {})`);
+  }
+  await waitFor(
+    async () =>
+      (await appEval<number>(
+        `export default (host) => host.tabs.tabs.length;`,
+      )) === 7,
+    "7 tabs open for narrow-window check",
+  );
+  await appEval(`export default (host) => {
+    host.window.setSize(800, 600);
+    host.showNotice({ kind: "update", text: "Ama needs an update (bootstrap 2, server needs 3)." });
+    return true;
+  };`);
+  try {
+    await waitFor(
+      async () =>
+        (await appEval<number>(
+          `export default (host) => host.strip.webContents.executeJavaScript("window.innerWidth");`,
+        )) === 800,
+      "strip resized to 800 px",
+    );
+    const narrow = await appEval<{
+      many: boolean;
+      lastTabRight: number;
+      plusLeft: number;
+      plusRight: number;
+      spacerWidth: number;
+      noticeRight: number;
+      wcoRight: number;
+    }>(`export default (host) => host.strip.webContents.executeJavaScript(\`(() => {
+      const strip = document.getElementById("strip");
+      const tabs = [...document.querySelectorAll(".strip-tab")];
+      const lastTab = tabs.at(-1).getBoundingClientRect();
+      const plus = document.getElementById("new-tab").getBoundingClientRect();
+      const spacer = document.getElementById("strip-spacer").getBoundingClientRect();
+      const notice = document.getElementById("notice").getBoundingClientRect();
+      const wco = navigator.windowControlsOverlay.getTitlebarAreaRect();
+      return {
+        many: strip.classList.contains("many"),
+        lastTabRight: lastTab.right,
+        plusLeft: plus.left,
+        plusRight: plus.right,
+        spacerWidth: spacer.width,
+        noticeRight: notice.right,
+        wcoRight: wco.right,
+      };
+    })()\`);`);
+
+    expect(narrow.many).toBe(false);
+    expect(narrow.lastTabRight).toBeLessThanOrEqual(narrow.plusLeft + 1);
+    expect(narrow.spacerWidth).toBeGreaterThanOrEqual(47);
+    expect(narrow.noticeRight).toBeLessThanOrEqual(narrow.wcoRight + 1);
+  } finally {
+    await appEval(`export default (host) => {
+      host.showNotice(null);
+      host.window.setSize(${origW}, ${origH});
+      return true;
+    };`);
+    await waitFor(
+      async () =>
+        (await appEval<number>(
+          `export default (host) => host.strip.webContents.executeJavaScript("window.innerWidth");`,
+        )) === origW,
+      "strip restored to original width",
+    );
+  }
+
+  // Open 5 more tabs (12 total -> .strip.many) and verify a grab gap remains.
+  for (let i = 0; i < 5; i++) {
     await inPage(firstPage, `window.amaApp.call("new-tab", {})`);
   }
   await waitFor(async () => {
@@ -290,6 +375,7 @@ test("window button overlay colors follow ama's light and dark themes", async ()
   await appEval(`export default (host) => {
     const win = host.window;
     const orig = win.setTitleBarOverlay.bind(win);
+    globalThis.__origSetTitleBarOverlay = win.setTitleBarOverlay;
     globalThis.__overlayCalls = [];
     win.setTitleBarOverlay = (opts) => {
       globalThis.__overlayCalls.push(opts);
@@ -298,65 +384,78 @@ test("window button overlay colors follow ama's light and dark themes", async ()
     return true;
   };`);
 
-  const setAndSyncTheme = async (theme: "light" | "dark" | null) => {
-    const tabPage = pages()[0]?.id ?? "";
-    if (theme) {
-      await inPage(
-        tabPage,
-        `(() => { document.documentElement.dataset.theme = ${JSON.stringify(theme)}; return window.amaApp.call("saved", {}); })()`,
-      );
-    } else {
-      await inPage(
-        tabPage,
-        `(() => { delete document.documentElement.dataset.theme; return window.amaApp.call("saved", {}); })()`,
-      );
-    }
-
-    await waitFor(
-      async () => {
-        const stripTheme = await appEval<string | null>(
-          `export default (host) => host.strip.webContents.executeJavaScript("document.documentElement.dataset.theme ?? null");`,
+  try {
+    const setAndSyncTheme = async (theme: "light" | "dark" | null) => {
+      const tabPage = pages()[0]?.id ?? "";
+      if (theme) {
+        await inPage(
+          tabPage,
+          `(() => { document.documentElement.dataset.theme = ${JSON.stringify(theme)}; return window.amaApp.call("saved", {}); })()`,
         );
-        return stripTheme === theme;
-      },
-      `strip theme synced to ${String(theme)}`,
+      } else {
+        await inPage(
+          tabPage,
+          `(() => { delete document.documentElement.dataset.theme; return window.amaApp.call("saved", {}); })()`,
+        );
+      }
+
+      await waitFor(
+        async () => {
+          const stripTheme = await appEval<string | null>(
+            `export default (host) => host.strip.webContents.executeJavaScript("document.documentElement.dataset.theme ?? null");`,
+          );
+          return stripTheme === theme;
+        },
+        `strip theme synced to ${String(theme)}`,
+      );
+    };
+
+    const systemTheme = await appEval<"light" | "dark">(`
+      import { nativeTheme } from "electron";
+      export default () => (nativeTheme.shouldUseDarkColors ? "dark" : "light");
+    `);
+    const first: "light" | "dark" = systemTheme === "dark" ? "light" : "dark";
+    const second: "light" | "dark" = systemTheme;
+
+    // Toggle away from the initial theme, then back, then clear dataset.theme (auto).
+    await setAndSyncTheme(first);
+    const afterFirst = await appEval<
+      { color?: string; symbolColor?: string; height?: number }[]
+    >(`export default () => globalThis.__overlayCalls;`);
+    expect(afterFirst.at(-1)).toEqual(titleBarOverlayOptions(first));
+    expect(afterFirst.at(-1)?.color).toBe(TITLEBAR_OVERLAY_COLORS[first].color);
+    expect(afterFirst.at(-1)?.symbolColor).toBe(
+      TITLEBAR_OVERLAY_COLORS[first].symbolColor,
     );
-  };
 
-  const systemTheme = await appEval<"light" | "dark">(`
-    import { nativeTheme } from "electron";
-    export default () => (nativeTheme.shouldUseDarkColors ? "dark" : "light");
-  `);
-  const first: "light" | "dark" = systemTheme === "dark" ? "light" : "dark";
-  const second: "light" | "dark" = systemTheme;
+    await setAndSyncTheme(second);
+    const afterSecond = await appEval<
+      { color?: string; symbolColor?: string; height?: number }[]
+    >(`export default () => globalThis.__overlayCalls;`);
+    expect(afterSecond.at(-1)).toEqual(titleBarOverlayOptions(second));
+    expect(afterSecond.at(-1)?.color).toBe(
+      TITLEBAR_OVERLAY_COLORS[second].color,
+    );
+    expect(afterSecond.at(-1)?.symbolColor).toBe(
+      TITLEBAR_OVERLAY_COLORS[second].symbolColor,
+    );
 
-  // Toggle away from the initial theme, then back, then clear dataset.theme (auto).
-  await setAndSyncTheme(first);
-  const afterFirst = await appEval<
-    { color?: string; symbolColor?: string; height?: number }[]
-  >(`export default () => globalThis.__overlayCalls;`);
-  expect(afterFirst.at(-1)).toEqual(titleBarOverlayOptions(first));
-  expect(afterFirst.at(-1)?.color).toBe(TITLEBAR_OVERLAY_COLORS[first].color);
-  expect(afterFirst.at(-1)?.symbolColor).toBe(
-    TITLEBAR_OVERLAY_COLORS[first].symbolColor,
-  );
-
-  await setAndSyncTheme(second);
-  const afterSecond = await appEval<
-    { color?: string; symbolColor?: string; height?: number }[]
-  >(`export default () => globalThis.__overlayCalls;`);
-  expect(afterSecond.at(-1)).toEqual(titleBarOverlayOptions(second));
-  expect(afterSecond.at(-1)?.color).toBe(TITLEBAR_OVERLAY_COLORS[second].color);
-  expect(afterSecond.at(-1)?.symbolColor).toBe(
-    TITLEBAR_OVERLAY_COLORS[second].symbolColor,
-  );
-
-  await setAndSyncTheme(first);
-  await setAndSyncTheme(null);
-  const afterAuto = await appEval<
-    { color?: string; symbolColor?: string; height?: number }[]
-  >(`export default () => globalThis.__overlayCalls;`);
-  expect(afterAuto.at(-1)).toEqual(titleBarOverlayOptions(systemTheme));
+    await setAndSyncTheme(first);
+    await setAndSyncTheme(null);
+    const afterAuto = await appEval<
+      { color?: string; symbolColor?: string; height?: number }[]
+    >(`export default () => globalThis.__overlayCalls;`);
+    expect(afterAuto.at(-1)).toEqual(titleBarOverlayOptions(systemTheme));
+  } finally {
+    await appEval(`export default (host) => {
+      if (globalThis.__origSetTitleBarOverlay) {
+        host.window.setTitleBarOverlay = globalThis.__origSetTitleBarOverlay;
+        delete globalThis.__origSetTitleBarOverlay;
+      }
+      delete globalThis.__overlayCalls;
+      return true;
+    };`);
+  }
 });
 
 test("edge and corner dragging still resizes the frameless window on GNOME Wayland", async () => {
@@ -452,4 +551,14 @@ test("double-clicking empty strip space toggles maximize, while double-clicking 
     const f = await amaFrame();
     return !maximized && !f.maximizedH && !f.maximizedV;
   }, "window unmaximized by second double-click on empty strip");
+
+  // Clicking/double-clicking the empty strip drag area must leave keyboard
+  // focus on the selected tab on Wayland as well.
+  const tabPage = pages()[0]?.id ?? "";
+  expect(
+    await inPage<boolean>(
+      tabPage,
+      `document.visibilityState === "visible" && document.hasFocus()`,
+    ),
+  ).toBe(true);
 });

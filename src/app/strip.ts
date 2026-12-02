@@ -8,9 +8,11 @@
 
 import type { TabMarks } from "../shared/app.ts";
 import { iosevkaFontFaces } from "./fonts.ts" with { type: "macro" };
-import { type AppNotice, STRIP_HEIGHT } from "./host.ts";
-
-export { STRIP_HEIGHT } from "./host.ts";
+import {
+  type AppNotice,
+  STRIP_HEIGHT,
+  TITLEBAR_OVERLAY_COLORS,
+} from "./host.ts";
 
 /** One tab's data as rendered in the strip. */
 export interface StripTab {
@@ -49,7 +51,7 @@ ${IOSEVKA_CSS}
 :root {
   color-scheme: light dark;
   --bg: light-dark(#f7f8fa, #1f2329);
-  --text: light-dark(#1c222a, #d5dbe2);
+  --text: light-dark(${TITLEBAR_OVERLAY_COLORS.light.symbolColor}, ${TITLEBAR_OVERLAY_COLORS.dark.symbolColor});
   --dim: light-dark(#5f6874, #868f9b);
   --dim-raised: light-dark(#5f6874, #959eaa);
   --ml: light-dark(#a6bcd5, #2e4057);
@@ -57,7 +59,7 @@ ${IOSEVKA_CSS}
   --ml-dim: light-dark(#27384b, #b4c1d0);
   --ml-sep: light-dark(#859fbe, #46607f);
   --ml-hover: light-dark(#b6c8dd, #37506d);
-  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr: light-dark(${TITLEBAR_OVERLAY_COLORS.light.color}, ${TITLEBAR_OVERLAY_COLORS.dark.color});
   --hdr-sep: light-dark(#cdd4dd, #3a424c);
   --sel: light-dark(#e1e8f1, #2a3441);
   --focus: light-dark(#14202e, #e8eef5);
@@ -109,6 +111,7 @@ html, body {
   align-items: stretch;
   min-width: 0;
   flex: 0 1 auto;
+  overflow: hidden;
 }
 .strip.has-left-inset .tab:first-child {
   border-left: 1px solid var(--hdr-sep);
@@ -121,7 +124,7 @@ html, body {
   padding: 0 6px 0 11px;
   border-right: 1px solid var(--hdr-sep);
   color: var(--text);
-  min-width: 64px;
+  min-width: 0;
   max-width: 240px;
   flex: 0 1 auto;
   cursor: pointer;
@@ -235,7 +238,6 @@ html, body {
   align-items: center;
   justify-content: center;
   color: var(--dim-raised);
-  -webkit-app-region: no-drag;
 }
 .strip.many .tab-close {
   width: 16px;
@@ -272,7 +274,6 @@ html, body {
 .strip-spacer {
   flex: 1 0 48px;
   min-width: 48px;
-  -webkit-app-region: drag;
 }
 
 .strip-notice {
@@ -315,7 +316,6 @@ html, body {
   align-items: center;
   justify-content: center;
   opacity: 0.85;
-  -webkit-app-region: no-drag;
 }
 .strip-dismiss:hover { opacity: 1; }
 .strip-dismiss .icon-svg { width: 11px; height: 11px; }

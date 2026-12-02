@@ -263,11 +263,8 @@ export async function killProcess(
   }
 }
 
-/**
- * Starts a private headless GNOME session on Wayland with its HOME and XDG
- * folders under `dir`. `monitor` is the virtual monitor size, e.g. "1280x800".
- */
-export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
+/** Shared JSON-line session plumbing for headless GNOME gjs harnesses. */
+async function spawnGnomeSession(dir: string, argv: string[], logName: string) {
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? "",
     LANG: process.env.LANG ?? "C.UTF-8",
@@ -282,30 +279,14 @@ export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
   }
 
-  const [gjs, wlCopy] = await Promise.all([
-    tool("gjs", "gjs"),
-    tool("wl-clipboard", "wl-copy"),
-  ]);
-
   // dbus-run-session, gnome-shell, and dconf come from the system on
   // purpose: the check runs the GNOME that Robert runs.
-  const child = Bun.spawn(
-    [
-      "env",
-      `AMA_MONITOR=${monitor}`,
-      "dbus-run-session",
-      "--",
-      gjs,
-      "-m",
-      join(import.meta.dir, "gnome-session.js"),
-    ],
-    {
-      env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: Bun.file(join(dir, "gnome.log")),
-    },
-  );
+  const child = Bun.spawn(argv, {
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: Bun.file(join(dir, logName)),
+  });
 
   const waiting = new Map<
     number,
@@ -333,7 +314,7 @@ export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
         }
       }
     }
-    ended = `the GNOME session ended; see ${join(dir, "gnome.log")}`;
+    ended = `the GNOME session ended; see ${join(dir, logName)}`;
     ready.reject(new Error(ended));
     for (const answer of waiting.values()) answer({ ok: false, error: ended });
   })();
@@ -396,6 +377,33 @@ export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
     // Electron/Chromium auto-selects Ozone Wayland from XDG_SESSION_TYPE.
     XDG_SESSION_TYPE: "wayland",
   };
+
+  return { send, clientEnv, stop };
+}
+
+/**
+ * Starts a private headless GNOME session on Wayland with its HOME and XDG
+ * folders under `dir`. `monitor` is the virtual monitor size, e.g. "1280x800".
+ */
+export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
+  const [gjs, wlCopy] = await Promise.all([
+    tool("gjs", "gjs"),
+    tool("wl-clipboard", "wl-copy"),
+  ]);
+
+  const { send, clientEnv, stop } = await spawnGnomeSession(
+    dir,
+    [
+      "env",
+      `AMA_MONITOR=${monitor}`,
+      "dbus-run-session",
+      "--",
+      gjs,
+      "-m",
+      join(import.meta.dir, "gnome-session.js"),
+    ],
+    "gnome.log",
+  );
 
   return {
     /** Starts a client on the session's display, with the session's folders. */
@@ -475,7 +483,6 @@ export type Gnome = Awaited<ReturnType<typeof startGnome>>;
 export interface GnomeWindowFrame {
   title: string | null;
   allowsResize: boolean;
-  allowsMove: boolean;
   canMaximize: boolean;
   maximizedH: boolean;
   maximizedV: boolean;
@@ -486,44 +493,22 @@ export interface GnomeWindowFrame {
 
 /**
  * Starts a private headless GNOME Wayland session with `--unsafe-mode` so a
- * check can inspect Mutter window frames/shadows, set dconf preferences or
- * fractional scaling, and drive real Wayland pointer events (clicks, double
- * clicks, and edge drags) via Clutter's virtual pointer device.
+ * check can inspect Mutter window frames/shadows, set dconf preferences, and
+ * drive real Wayland pointer events (moves, double-clicks, and edge drags) via
+ * Clutter's virtual pointer device.
  */
 export async function startGnomeDesktop(
   dir: string,
   {
     monitor = "1280x800",
     dconf = {},
-    scale,
   }: {
     monitor?: string;
     dconf?: Record<string, string>;
-    scale?: number;
   } = {},
 ) {
-  const env: Record<string, string> = {
-    PATH: process.env.PATH ?? "",
-    LANG: process.env.LANG ?? "C.UTF-8",
-    HOME: join(dir, "home"),
-    XDG_RUNTIME_DIR: join(dir, "run"),
-    XDG_CONFIG_HOME: join(dir, "config"),
-    XDG_DATA_HOME: join(dir, "data"),
-    XDG_CACHE_HOME: join(dir, "cache"),
-    XDG_STATE_HOME: join(dir, "state"),
-  };
-  for (const folder of Object.values(env).slice(2)) {
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-  }
-
   const gjs = await tool("gjs", "gjs");
-  const extraDconf: Record<string, string> = { ...dconf };
-  if (scale !== undefined && scale !== 1) {
-    extraDconf["/org/gnome/mutter/experimental-features"] =
-      extraDconf["/org/gnome/mutter/experimental-features"] ??
-      "['scale-monitor-framebuffer']";
-  }
-
+  mkdirSync(dir, { recursive: true });
   const scriptPath = join(dir, "gnome-desktop.js");
   await Bun.write(
     scriptPath,
@@ -541,25 +526,9 @@ const loop = GLib.MainLoop.new(null, false);
 const children = [];
 const out = GioUnix.OutputStream.new(1, false);
 
-function print(value) {
-  out.write_all(JSON.stringify(value) + "\\n", null);
-}
-function callRd(path, iface, method, params = null) {
-  return bus.call_sync(RD, path, iface, method, params, null, 0, 5_000, null).deep_unpack();
-}
-function shellCall(part, method, params) {
-  return bus.call_sync(
-    "org.gnome.Shell",
-    "/org/gnome/Shell/" + part,
-    "org.gnome.Shell." + part,
-    method,
-    params,
-    null,
-    0,
-    10_000,
-    null,
-  ).recursiveUnpack();
-}
+const print = (v) => out.write_all(JSON.stringify(v) + "\\n", null);
+const callRd = (path, iface, method, params = null) =>
+  bus.call_sync(RD, path, iface, method, params, null, 0, 5_000, null).deep_unpack();
 function shellEval(code) {
   const [ok, res] = bus.call_sync(
     "org.gnome.Shell",
@@ -609,61 +578,31 @@ const hasName = (name) => bus.call_sync(
   null,
 ).deep_unpack()[0];
 
-const dconfEntries = ${JSON.stringify([
+for (const [k, v] of ${JSON.stringify([
       ["/org/gnome/shell/welcome-dialog-last-shown-version", "'999'"],
       ["/org/gnome/desktop/interface/enable-animations", "false"],
       ["/org/gnome/mutter/keybindings/switch-monitor", "@as []"],
       ["/org/gnome/shell/keybindings/focus-active-notification", "['']"],
       ["/org/gnome/mutter/overlay-key", "''"],
-      ...Object.entries(extraDconf),
-    ])};
-for (const [k, v] of dconfEntries) {
+      ...Object.entries(dconf),
+    ])}) {
   GLib.spawn_sync(null, ["dconf", "write", k, v], null, GLib.SpawnFlags.SEARCH_PATH, null);
 }
 
 Gio.bus_own_name_on_connection(bus, "org.freedesktop.impl.portal.desktop.gnome", 0, null, null);
-
 spawn([
-  "gnome-shell",
-  "--headless",
-  "--wayland",
-  "--no-x11",
-  "--unsafe-mode",
-  "--wayland-display",
-  DISPLAY,
-  "--virtual-monitor",
-  ${JSON.stringify(monitor)},
+  "gnome-shell", "--headless", "--wayland", "--no-x11", "--unsafe-mode",
+  "--wayland-display", DISPLAY, "--virtual-monitor", ${JSON.stringify(monitor)},
 ]);
 const socket = GLib.get_user_runtime_dir() + "/" + DISPLAY;
-const targetScale = ${JSON.stringify(scale ?? null)};
-
-async function applyScale(scale) {
-  const DC = "org.gnome.Mutter.DisplayConfig";
-  const state = bus.call_sync(DC, "/org/gnome/Mutter/DisplayConfig", DC, "GetCurrentState", null, null, 0, 5_000, null).deep_unpack();
-  const [serial, monitors] = state;
-  if (!monitors || monitors.length === 0) return;
-  const mon = monitors[0];
-  const connector = mon[0][0];
-  const modes = mon[1];
-  const currentMode = modes.find((m) => m[6] && m[6]["is-current"] && m[6]["is-current"].deep_unpack()) ?? modes[0];
-  const modeId = currentMode[0];
-  const logical = new GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", [
-    serial,
-    1,
-    [[0, 0, scale, 0, true, [[connector, modeId, {}]]]],
-    {},
-  ]);
-  bus.call_sync(DC, "/org/gnome/Mutter/DisplayConfig", DC, "ApplyMonitorsConfig", logical, null, 0, 5_000, null);
-  await sleep(300);
-}
 
 async function movePointer(x, y) {
   shellEval("JSON.stringify((() => { global._amaPtr.notify_absolute_motion(imports.gi.GLib.get_monotonic_time(), " + Number(x) + ", " + Number(y) + "); return true; })())");
   await sleep(40);
 }
-async function pressPointer(down, button = 1) {
+async function pressPointer(down) {
   const state = down ? "imports.gi.Clutter.ButtonState.PRESSED" : "imports.gi.Clutter.ButtonState.RELEASED";
-  shellEval("JSON.stringify((() => { global._amaPtr.notify_button(imports.gi.GLib.get_monotonic_time(), " + Number(button) + ", " + state + "); return true; })())");
+  shellEval("JSON.stringify((() => { global._amaPtr.notify_button(imports.gi.GLib.get_monotonic_time(), 1, " + state + "); return true; })())");
   await sleep(35);
 }
 
@@ -676,9 +615,6 @@ async function start() {
     callRd(rdSession, SESSION, "NotifyKeyboardKeycode", new GLib.Variant("(ub)", [KEY_ESC, down]));
   }
   await sleep(250);
-  if (targetScale !== null && targetScale !== 1) {
-    await applyScale(targetScale);
-  }
   // Hide the headless startup cover actor so virtual pointer events reach Wayland clients.
   shellEval(\`JSON.stringify((() => {
     const Clutter = imports.gi.Clutter;
@@ -709,7 +645,6 @@ async function run(command) {
         return {
           title: w.get_title(),
           allowsResize: w.allows_resize(),
-          allowsMove: w.allows_move(),
           canMaximize: w.can_maximize(),
           maximizedH: Boolean(w.maximized_horizontally),
           maximizedV: Boolean(w.maximized_vertically),
@@ -726,24 +661,19 @@ async function run(command) {
     case "movePointer":
       await movePointer(command.x, command.y);
       return null;
-    case "click":
-      await movePointer(command.x, command.y);
-      await pressPointer(true, command.button ?? 1);
-      await pressPointer(false, command.button ?? 1);
-      return null;
     case "doubleClick":
       await movePointer(command.x, command.y);
-      await pressPointer(true, 1);
-      await pressPointer(false, 1);
+      await pressPointer(true);
+      await pressPointer(false);
       await sleep(40);
-      await pressPointer(true, 1);
-      await pressPointer(false, 1);
+      await pressPointer(true);
+      await pressPointer(false);
       return null;
     case "drag": {
       const steps = Math.max(1, command.steps ?? 5);
       await movePointer(command.fromX, command.fromY);
       await sleep(80);
-      await pressPointer(true, 1);
+      await pressPointer(true);
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
         await movePointer(
@@ -751,13 +681,9 @@ async function run(command) {
           command.fromY + (command.toY - command.fromY) * t,
         );
       }
-      await pressPointer(false, 1);
+      await pressPointer(false);
       return null;
     }
-    case "screenshot":
-      return shellCall("Screenshot", "Screenshot", new GLib.Variant("(bbs)", [false, false, command.path]));
-    case "alive":
-      return children.some((c) => Number(c.get_identifier()) === command.pid);
     case "kill":
       for (const child of children) {
         if (Number(child.get_identifier()) === command.pid) child.send_signal(15);
@@ -806,108 +732,20 @@ loop.run();
 `,
   );
 
-  const child = Bun.spawn(["dbus-run-session", "--", gjs, "-m", scriptPath], {
-    env,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: Bun.file(join(dir, "gnome-desktop.log")),
-  });
-
-  const waiting = new Map<
-    number,
-    (answer: { ok: boolean; result?: unknown; error?: string }) => void
-  >();
-  const ready = Promise.withResolvers<void>();
-  let ended: string | null = null;
-
-  void (async () => {
-    let rest = "";
-    for await (const chunk of child.stdout.pipeThrough(
-      new TextDecoderStream(),
-    )) {
-      const lines = (rest + chunk).split("\n");
-      rest = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.startsWith("{")) continue;
-        const answer = JSON.parse(line);
-        if ("ready" in answer) {
-          answer.ready
-            ? ready.resolve()
-            : ready.reject(new Error(answer.error));
-        } else {
-          waiting.get(answer.id)?.(answer);
-        }
-      }
-    }
-    ended = `the GNOME desktop session ended; see ${join(dir, "gnome-desktop.log")}`;
-    ready.reject(new Error(ended));
-    for (const answer of waiting.values()) answer({ ok: false, error: ended });
-  })();
-
-  const stop = async () => {
-    child.stdin.end();
-    const exited = await Promise.race([
-      child.exited,
-      Bun.sleep(15_000).then(() => null),
-    ]);
-    if (exited === null) child.kill("SIGKILL");
-    const runtimeDir = realpathSync(env.XDG_RUNTIME_DIR as string)
-      .replace(/\\/g, "\\134")
-      .replace(/ /g, "\\040");
-    for (const end = Date.now() + 3_000; Date.now() < end; ) {
-      try {
-        if (!readFileSync("/proc/self/mountinfo", "utf8").includes(runtimeDir))
-          break;
-      } catch {
-        break;
-      }
-      await Bun.sleep(50);
-    }
-  };
-
-  await ready.promise.catch(async (err) => {
-    await stop();
-    throw err;
-  });
-
-  let lastId = 0;
-  async function send<T = unknown>(
-    command: Record<string, unknown>,
-  ): Promise<T> {
-    if (ended) throw new Error(`${command.cmd}: ${ended}`);
-    const id = ++lastId;
-    const { promise, resolve } = Promise.withResolvers<{
-      ok: boolean;
-      result?: unknown;
-      error?: string;
-    }>();
-    waiting.set(id, resolve);
-    child.stdin.write(`${JSON.stringify({ id, ...command })}\n`);
-    child.stdin.flush();
-    const answer = await promise;
-    waiting.delete(id);
-    if (!answer.ok) throw new Error(`${command.cmd}: ${answer.error}`);
-    return answer.result as T;
-  }
-
-  const clientEnv = {
-    ...env,
-    GDK_BACKEND: "wayland",
-    XDG_SESSION_TYPE: "wayland",
-  };
+  const { send, clientEnv, stop } = await spawnGnomeSession(
+    dir,
+    ["dbus-run-session", "--", gjs, "-m", scriptPath],
+    "gnome-desktop.log",
+  );
 
   return {
     spawn: (argv: string[], more: Record<string, string> = {}) =>
       send<number>({ cmd: "spawn", argv, env: { ...clientEnv, ...more } }),
     windowFrames: () => send<GnomeWindowFrame[]>({ cmd: "windowFrames" }),
     movePointer: (x: number, y: number) => send({ cmd: "movePointer", x, y }),
-    click: (x: number, y: number, button = 1) =>
-      send({ cmd: "click", x, y, button }),
     doubleClick: (x: number, y: number) => send({ cmd: "doubleClick", x, y }),
     drag: (fromX: number, fromY: number, toX: number, toY: number, steps = 5) =>
       send({ cmd: "drag", fromX, fromY, toX, toY, steps }),
-    screenshot: (path: string) => send({ cmd: "screenshot", path }),
-    alive: (pid: number) => send<boolean>({ cmd: "alive", pid }),
     kill: (pid: number) => send({ cmd: "kill", pid }),
     stop,
   };

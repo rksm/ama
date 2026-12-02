@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { NEEDS } from "../src/app/needs.ts";
 import type { EvalAnswer } from "../src/live/answer.ts";
 import { APP_ROUTES } from "../src/shared/app.ts";
 import { startTestDashboard } from "./browser.ts";
@@ -363,7 +364,7 @@ describe("Ama Chrome features (phase 5)", () => {
   let openedLinksFile = "";
 
   const bundles = new Map<string, string>();
-  let currentCode: { hash: string; needs: number } = { hash: "", needs: 1 };
+  let currentCode: { hash: string; needs: number } = { hash: "", needs: NEEDS };
   const sseClients = new Set<{
     code: string | null;
     send: (text: string) => void;
@@ -513,7 +514,7 @@ describe("Ama Chrome features (phase 5)", () => {
     baseLogicCode = readFileSync(join(appDir, "logic.js"), "utf8");
     const baseHash = sha256(baseLogicCode);
     bundles.set(baseHash, baseLogicCode);
-    currentCode = { hash: baseHash, needs: 1 };
+    currentCode = { hash: baseHash, needs: NEEDS };
 
     proxy = Bun.serve({
       port: 0,
@@ -1168,7 +1169,7 @@ describe("Ama Chrome features (phase 5)", () => {
       const swappedCode = `${baseLogicCode}\n// live-swap-check\n`;
       const swappedHash = sha256(swappedCode);
       bundles.set(swappedHash, swappedCode);
-      broadcastCode(swappedHash, 1);
+      broadcastCode(swappedHash, NEEDS);
       await waitFor(
         () => [...sseClients].some((c) => c.code === swappedHash),
         "live logic swapped",
