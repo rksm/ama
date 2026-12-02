@@ -538,8 +538,11 @@ function runtimeFrom(json: QuotaJson): Record<string, PoolPolicyRuntime> {
   const runtime: Record<string, PoolPolicyRuntime> = {};
   for (const p of json.policy?.pools ?? []) {
     const accountErrors: Record<string, string> = {};
+    const managedExclusions: Record<string, string[]> = {};
     for (const d of p.accounts) {
       if (d.lastError) accountErrors[d.id] = d.lastError;
+      if (d.managedExcludedModels)
+        managedExclusions[d.id] = d.managedExcludedModels;
     }
     runtime[p.provider] = {
       enabled: p.enabled,
@@ -547,6 +550,7 @@ function runtimeFrom(json: QuotaJson): Record<string, PoolPolicyRuntime> {
       lastAppliedAt: p.lastAppliedAt,
       lastError: p.lastError,
       accountErrors,
+      managedExclusions,
     };
   }
   return runtime;

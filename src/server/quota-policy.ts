@@ -79,6 +79,8 @@ export class QuotaPolicyManager {
   private readonly enabled: Record<string, boolean>;
   private readonly resetPending: Record<string, boolean>;
   private readonly managedExclusions: Record<string, string[]>;
+  /** The accounts whose exclusion this run wrote. An owned one that it did not write, as after a restart or a failed write, goes out again once. */
+  private readonly sentExclusions = new Set<string>();
   private readonly lastAppliedAt = new Map<string, number>();
   private readonly lastError = new Map<string, string>();
   private readonly accountErrors = new Map<string, Record<string, string>>();
@@ -171,17 +173,24 @@ export class QuotaPolicyManager {
     for (const pool of initial.pools) {
       let poolError: string | null = null;
       const failedAccounts: Record<string, string> = {};
-      for (const decision of pool.accounts) {
+      // Clears first, so that Fable is not off two accounts at once.
+      const clearsFirst = [...pool.accounts].sort(
+        (a, b) =>
+          Number(a.targetExcludedModels?.length !== 0) -
+          Number(b.targetExcludedModels?.length !== 0),
+      );
+      for (const decision of clearsFirst) {
         const fields: AuthFileFields = {};
         if (decision.action === "set" || decision.action === "reset")
           fields.priority = decision.targetPriority ?? 0;
         const models = decision.targetExcludedModels;
-        if (models) fields.excluded_models = models;
-        if (fields.priority === undefined && !models) continue;
-        if (models?.length) {
-          // Owned before the write, so a lost answer or a crash cannot leave
-          // an exclusion that ama does not know of. A failed write is retried.
-          this.managedExclusions[decision.id] = models;
+        if (models && !(models.length && this.sentExclusions.has(decision.id)))
+          fields.excluded_models = models;
+        if (fields.priority === undefined && !fields.excluded_models) continue;
+        if (fields.excluded_models?.length) {
+          // Owned before the write, so that a lost answer cannot leave an
+          // exclusion that ama does not know of.
+          this.managedExclusions[decision.id] = fields.excluded_models;
           this.onSave();
         }
         try {
@@ -189,8 +198,11 @@ export class QuotaPolicyManager {
           const acct = byId.get(decision.id);
           if (fields.priority !== undefined && acct)
             acct.priority = fields.priority;
-          if (models?.length === 0) {
+          if (fields.excluded_models?.length) {
+            this.sentExclusions.add(decision.id);
+          } else if (fields.excluded_models) {
             delete this.managedExclusions[decision.id];
+            this.sentExclusions.delete(decision.id);
             dirty = true;
           }
         } catch (err) {
@@ -224,15 +236,10 @@ export class QuotaPolicyManager {
       }
     }
 
-    // A pool or an account that left the proxy has nothing left to reset.
+    // A pool that left the proxy has nothing left to reset.
     for (const provider of Object.keys(this.resetPending)) {
       if (accounts.some((a) => a.provider === provider)) continue;
       delete this.resetPending[provider];
-      dirty = true;
-    }
-    for (const id of Object.keys(this.managedExclusions)) {
-      if (byId.has(id)) continue;
-      delete this.managedExclusions[id];
       dirty = true;
     }
 

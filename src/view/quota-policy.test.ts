@@ -492,6 +492,15 @@ describe("the 5h pressure valve's reference", () => {
     expect(priority("b")).toBe(-1);
   });
 
+  test("ignores a peer of weight 0, which the proxy never routes to", () => {
+    const { view, priority } = pool([
+      acct("a", [win("7d", 0.5, 3 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      acct("b", [win("7d", 0.5, 3 * DAY)], { weight: 0 }),
+    ]);
+    expect(view?.minLive5h).toBe(0.45);
+    expect(priority("a")).toBe(0);
+  });
+
   test("still trips on a normal peer at 0", () => {
     const { view, priority } = pool([
       acct("a", [win("7d", 0.5, 3 * DAY), win("5h", 0.45, 2 * HOUR)]),
@@ -556,12 +565,18 @@ describe("Fable's own week", () => {
     expect(d?.targetExcludedModels).toEqual([FABLE_MODELS]);
     expect(d?.recommendedPriority).toBe(1);
     expect(d?.warnings.join()).toContain(`ama excludes ${FABLE_MODELS}`);
-    // Once ama owns it, it writes nothing more, unless the last patch failed.
-    expect(decision(accounts, runtime(owned))?.targetExcludedModels).toBeNull();
-    expect(
-      decision(accounts, runtime({ ...owned, accountErrors: { a: "down" } }))
-        ?.targetExcludedModels,
-    ).toEqual([FABLE_MODELS]);
+    // Once ama owns it, the view says so, and it is no change to make.
+    const mine = evaluateQuotaPolicy(
+      [
+        behind([win("7d_oi", 1, 2 * DAY)], { priority: 1 }),
+        peer(0.2, { priority: 1 }),
+      ],
+      runtime(owned),
+      NOW,
+    ).pools[0];
+    expect(mine?.accounts[0]?.managedExcludedModels).toEqual([FABLE_MODELS]);
+    expect(mine?.accounts[0]?.targetExcludedModels).toEqual([FABLE_MODELS]);
+    expect(mine?.pendingChanges).toBe(0);
     // Off, the pool only previews it and writes nothing.
     expect(decision(accounts, {})?.targetExcludedModels).toBeNull();
   });

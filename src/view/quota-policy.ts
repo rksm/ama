@@ -219,7 +219,9 @@ export interface AccountPolicyDecision {
   warnings: string[];
   /** [FABLE_MODELS] while the policy wants new Fable sessions off this account, or null. */
   recommendedExcludedModels: string[] | null;
-  /** The excluded_models to write now: ama's own exclusion, [] to clear it, or null to leave the proxy's list alone. */
+  /** The excluded_models that ama wrote and owns on this account, or null. The proxy's list of accounts does not report the field, so this is all that ama knows of it. */
+  managedExcludedModels: string[] | null;
+  /** The excluded_models that ama wants: its own exclusion, [] to clear it, or null to leave the proxy's list alone. */
   targetExcludedModels: string[] | null;
   /** Error from the last patch attempt for this account, or null. */
   lastError?: string | null;
@@ -491,7 +493,7 @@ export function computePoolContext(
 
 type BaseDecision = Omit<
   AccountPolicyDecision,
-  "targetPriority" | "action" | "targetExcludedModels"
+  "targetPriority" | "action" | "managedExcludedModels" | "targetExcludedModels"
 >;
 
 /**
@@ -514,6 +516,8 @@ export function evaluatePool(
   for (const d of first) {
     if (d.recommendedPriority === null || d.recommendedPriority < 0) continue;
     if (d.tier === "hold") continue;
+    // The proxy never routes to an account of weight 0.
+    if (d.currentWeight !== null && d.currentWeight <= 0) continue;
     const used = d.short?.resetAt ? d.short.used : 0;
     minLive5h = minLive5h === null ? used : Math.min(minLive5h, used);
   }
@@ -564,7 +568,7 @@ export function evaluateAccountPolicy(
     );
   } else if (fable !== null && fable.used >= 1 && manual.length > 0) {
     warnings.push(
-      `${fable.detail}, but the proxy already excludes ${manual.join(", ")} here; ama leaves excluded_models alone.`,
+      `${fable.detail}, but the proxy already excludes ${manual.join(", ")} here; ama adds no exclusion of its own.`,
     );
   }
 
@@ -853,19 +857,15 @@ export function evaluateQuotaPolicy(
     const decisions: AccountPolicyDecision[] = bases.map((base) => {
       const lastError = rt.accountErrors?.[base.id] ?? null;
       const live = rt.enabled && eligible;
-      // The proxy's list of accounts does not report excluded_models, so
-      // ama's record of what it wrote says what is there. It writes its
-      // exclusion once, again after a failed patch, and clears only its own.
-      const owned = rt.managedExclusions?.[base.id] !== undefined;
+      // ama clears only the exclusion that it wrote.
+      const managedExcludedModels = rt.managedExclusions?.[base.id] ?? null;
       const wanted =
         live && base.tier === "hold"
-          ? owned
+          ? managedExcludedModels !== null
           : live && base.recommendedExcludedModels !== null;
       const targetExcludedModels = wanted
-        ? !owned || lastError
-          ? [FABLE_MODELS]
-          : null
-        : owned
+        ? [FABLE_MODELS]
+        : managedExcludedModels
           ? []
           : null;
       const next = (
@@ -875,6 +875,7 @@ export function evaluateQuotaPolicy(
         ...base,
         targetPriority,
         action,
+        managedExcludedModels,
         targetExcludedModels,
         lastError,
       });
@@ -916,7 +917,9 @@ export function evaluateQuotaPolicy(
         d.action === "set" ||
         d.action === "reset" ||
         d.action === "would-set" ||
-        d.targetExcludedModels !== null,
+        (d.targetExcludedModels !== null &&
+          d.targetExcludedModels.length > 0 !==
+            (d.managedExcludedModels !== null)),
     ).length;
 
     const notes: string[] = [];

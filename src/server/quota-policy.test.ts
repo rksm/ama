@@ -316,7 +316,7 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
     });
   });
 
-  test("forgets the pools and accounts that left the proxy", async () => {
+  test("ends the reset of a pool that left the proxy, but keeps the record of a missing account", async () => {
     const manager = new QuotaPolicyManager({
       enabled: {},
       resetPending: { claude: true },
@@ -326,9 +326,35 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
     expect(manager.saved()).toEqual({
       enabled: {},
       resetPending: {},
-      managedExclusions: {},
+      managedExclusions: { gone: ["claude-fable-*"] },
     });
     expect(manager.hasActiveWork()).toBe(false);
+  });
+
+  test("after a restart, sends each owned exclusion that it still wants once", async () => {
+    const before = new QuotaPolicyManager();
+    before.setEnabled("claude", true);
+    const accounts = () => [
+      claude("a", 1, { priority: 1 }),
+      claude("b", 0.2, { priority: 1 }),
+    ];
+    await before
+      .apply(
+        accounts(),
+        async () => {
+          throw new Error("proxy down");
+        },
+        NOW,
+      )
+      .catch(() => {});
+    const after = new QuotaPolicyManager(before.saved());
+    const patches: [string, AuthFileFields][] = [];
+    const patch = async (name: string, fields: AuthFileFields) => {
+      patches.push([name, fields]);
+    };
+    await after.apply(accounts(), patch, NOW);
+    await after.apply(accounts(), patch, NOW);
+    expect(patches).toEqual([["a", { excluded_models: ["claude-fable-*"] }]]);
   });
 });
 
