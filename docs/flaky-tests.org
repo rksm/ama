@@ -28,13 +28,13 @@ These fail each time, so a rerun does not help. They are here so that nobody tak
 
 - File :: =src/runner/commands.test.ts=, in ~just test~.
 - Seen :: [2026-12-02 Wed], three times in full runs of ~just test~ under load: the agent's record said ~closed: {by: "error", reason: "the runner died", turn: true}~ in place of ~{by: "request", reason: "closed itself at the end of its turn", turn: false}~.
-- Fix :: [2026-12-02 Wed], 45935767: a bug of the readers, not of the close. ~shownRecord~ (=src/runner/units.ts=) read the record and then asked whether the runner lives, so a runner that wrote its close and ended between the two showed as died, with its record from before the close. It now reads the record again once it finds the runner dead. The new test "a runner that writes its close and ends between a reader's read and its check shows its close" covers it. With a pause of 300 ms between the read and the check, the old code failed 2 of 15 runs, and the new code passed 22 of 22.
+- Fix :: [2026-12-02 Wed], aaba1ae5: a bug of the readers, not of the close. ~shownRecord~ (=src/runner/units.ts=) read the record and then asked whether the runner lives, so a runner that wrote its close and ended between the two showed as died, with its record from before the close. It now reads the record again once it finds the runner dead. The new test "a runner that writes its close and ends between a reader's read and its check shows its close" covers it. With a pause of 300 ms between the read and the check, the old code failed 2 of 15 runs, and the new code passed 22 of 22.
 
 ** "the prompt box scrolls its cursor into view after a move that the page makes"
 
 - File :: =test/keys.ts=, in ~just keys~.
 - Seen :: [2026-12-01 Tue] and [2026-12-02 Wed], once each, in runs beside other checks: the preview's scroll position was still 0 while the box's was at its end (line 2597).
-- Fix :: [2026-12-02 Wed], 090a0fe6: the check read too early. OverType's preview follows the box at the box's scroll event, which Chrome fires at the next frame, before it paints, so the page shows no lag. The check now waits for the preview too. Beside four ~bun test~ runs as load, the old check failed 4 of 10 runs, at a load of 13 to 38, and the new one passed 10 of 10, at a load of 33 to 43.
+- Fix :: [2026-12-02 Wed], e97edff7: the check read too early. OverType's preview follows the box at the box's scroll event, which Chrome fires at the next frame, before it paints, so the page shows no lag. The check now waits for the preview too. Beside four ~bun test~ runs as load, the old check failed 4 of 10 runs, at a load of 13 to 38, and the new one passed 10 of 10, at a load of 33 to 43.
 
 ** The cleanup of =test/app.ts= timed out
 
