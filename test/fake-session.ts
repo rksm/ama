@@ -103,6 +103,8 @@ export function fakeSession(recipe: string) {
     AMA_STATE_DIR: join(dir, "ama-state"),
     AMA_RUNTIME_DIR: join(dir, "ama-run"),
     AMA_WATCH_MS: WATCH_MS,
+    // A wait's settle: no check waits for a background task's turn.
+    AMA_SETTLE_MS: "200",
   };
   const paths = sessionPaths(name, env);
 

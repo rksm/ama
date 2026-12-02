@@ -53,6 +53,8 @@ beforeEach(async () => {
     AMA_STATE_DIR: join(root, "state"),
     AMA_RUNTIME_DIR: join(root, "run"),
     AMA_SESSION: `ama-test-${process.pid}-${++count}`,
+    // A wait's settle, short where no background task ends a turn.
+    AMA_SETTLE_MS: "200",
   };
 });
 afterEach(async () => {
@@ -581,7 +583,9 @@ test("wait waits for an idle agent's background tasks, and for the turn that the
   const early = await ama(["agent", "wait", id, "--timeout", "0.3"]);
   expect(early.code).toBe(3);
   expect(early.stderr).toContain("its background tasks still run: sleep 1500");
-  expect((await ama(["agent", "wait", id])).json()).toMatchObject({
+  // The whole settle: the task's end starts its turn a moment later.
+  const settled = await ama(["agent", "wait", id], "", { AMA_SETTLE_MS: "" });
+  expect(settled.json()).toMatchObject({
     activity: "idle",
     turns: 2,
     background: [],

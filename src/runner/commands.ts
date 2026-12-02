@@ -227,7 +227,7 @@ other machine's.
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments; 3 the wait ran
 out; 255 SSH failed.`;
 
-/** How long an agent must stay done before a wait ends. */
+/** How long an agent must stay done before a wait ends. AMA_SETTLE_MS takes its place, for the tests. */
 const SETTLE_MS = 1000;
 
 /** How long a start waits for the harness's first state. direnv can take half a minute (E10). */
@@ -641,6 +641,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       values.timeout === undefined
         ? Infinity
         : Date.now() + 1000 * positiveNumber("--timeout", values.timeout);
+    const settle = Number(env.AMA_SETTLE_MS) || SETTLE_MS;
     /** Since when the agent is idle, with nothing queued or in the background. */
     let doneSince: number | null = null;
     for (;;) {
@@ -659,7 +660,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       doneSince = done ? (doneSince ?? Date.now()) : null;
       // Claude can name a background task as ended a moment before the
       // turn that its notice starts, so done must hold a while.
-      if (doneSince !== null && Date.now() - doneSince >= SETTLE_MS) {
+      if (doneSince !== null && Date.now() - doneSince >= settle) {
         printRecord(record);
         return 0;
       }
