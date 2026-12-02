@@ -1377,12 +1377,12 @@ export function openStats(
     }
 
     const RUN: Run<typeof STATS> = {
-      "next-row": () => moveSelection("next-row"),
-      "previous-row": () => moveSelection("previous-row"),
+      "next-row": (arg) => moveSelection("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
       "first-row": () => moveSelection("first-row"),
       "last-row": () => moveSelection("last-row"),
-      "page-down": () => moveSelection("page-down"),
-      "page-up": () => moveSelection("page-up"),
+      "page-down": (arg) => moveSelection("page-down", arg),
+      "page-up": (arg) => moveSelection("page-up", arg),
       recenter: () => recenter(),
 
       "toggle-fold": () => withStat((id) => toggle(id)),

@@ -114,6 +114,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  checkedCount,
   copyToClipboard,
   echo,
   openLinks,
@@ -122,7 +123,7 @@ import {
   restoreDialog,
   setEchoBottom,
 } from "./keyboard.ts";
-import { move, OVERVIEW } from "./keys.ts";
+import { hasPrefixArg, move, OVERVIEW, type PrefixArg } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import {
@@ -2965,17 +2966,25 @@ export function openOverview(
      * M-n and M-p in the panel: show the next or previous agent of the list in
      * the panel, and select its row.
      */
-    function stepPanel(how: "next-agent" | "previous-agent"): void {
+    function stepPanel(
+      how: "next-agent" | "previous-agent",
+      arg?: PrefixArg,
+    ): void {
       if (!panel) {
         echo("No agent panel");
         return;
       }
+      const count = checkedCount(arg);
+      if (count === undefined || count === 0) return;
       const from = `agent ${panel.machine}/${panel.pane}`;
-      const to = move(shownItems(), from, how, 1);
+      const to = move(shownItems(), from, how, 1, count);
+      const forward =
+        (how === "next-agent" && count > 0) ||
+        (how === "previous-agent" && count < 0);
       if (!shownItems().some((r) => r.key === from))
         echo("The panel's agent is not in the list");
       else if (to === from)
-        echo(how === "next-agent" ? "No next agent" : "No previous agent");
+        echo(forward ? "No next agent" : "No previous agent");
       else {
         select(to, true);
         withAgent((r) => openPanel(r.target.id, r.agent.record.id));
@@ -3057,19 +3066,19 @@ export function openOverview(
       });
     }
 
-    /** What each of the overview's commands does. `arg` is the prefix argument C-u. */
+    /** What each of the overview's commands does. `arg` is the optional prefix argument. */
     const RUN: Run<typeof OVERVIEW> = {
-      "next-row": () => moveSelection("next-row"),
-      "previous-row": () => moveSelection("previous-row"),
-      "next-group": () => moveSelection("next-group"),
-      "previous-group": () => moveSelection("previous-group"),
+      "next-row": (arg) => moveSelection("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
+      "next-group": (arg) => moveSelection("next-group", arg),
+      "previous-group": (arg) => moveSelection("previous-group", arg),
       "group-header": () => moveSelection("group-header"),
-      "next-waiting": () => moveSelection("next-waiting"),
-      "previous-waiting": () => moveSelection("previous-waiting"),
+      "next-waiting": (arg) => moveSelection("next-waiting", arg),
+      "previous-waiting": (arg) => moveSelection("previous-waiting", arg),
       "first-row": () => moveSelection("first-row"),
       "last-row": () => moveSelection("last-row"),
-      "page-down": () => moveSelection("page-down"),
-      "page-up": () => moveSelection("page-up"),
+      "page-down": (arg) => moveSelection("page-down", arg),
+      "page-up": (arg) => moveSelection("page-up", arg),
       recenter: () => recenter(),
       jump,
 
@@ -3089,7 +3098,8 @@ export function openOverview(
         if (selectedItem()?.header) foldGroup();
         else withAgent((r) => openPanel(r.target.id, r.agent.record.id));
       },
-      refresh: (forced) => {
+      refresh: (arg) => {
+        const forced = hasPrefixArg(arg);
         const agent = selectedAgent();
         const workspace = selectedWorkspaceHeader();
         if (agent) {
@@ -3136,6 +3146,7 @@ export function openOverview(
       },
       "new-workspace": () => askNewWorkspace(),
       close: (arg) => {
+        const forget = hasPrefixArg(arg);
         const agent = selectedAgent();
         const workspace = selectedWorkspaceHeader();
         if (agent) {
@@ -3146,7 +3157,7 @@ export function openOverview(
             agent.agent.record.id,
             "close",
             agent.target.label,
-            arg,
+            forget,
           );
         } else if (workspace) {
           const agents = workspaceAgents(workspace);
@@ -3164,7 +3175,7 @@ export function openOverview(
             })),
             "close",
             workspace.target.label,
-            arg,
+            forget,
           );
         } else if (selectedItem())
           echo("Only agents and workspace headers close");
@@ -3311,19 +3322,20 @@ export function openOverview(
         setView(DEFAULT_FILTERS);
       },
 
-      "refresh-all": (forced) => refreshShown(forced),
+      "refresh-all": (arg) => refreshShown(hasPrefixArg(arg)),
       "show-all": () => showPreset("all"),
       "show-open": () => showPreset("open"),
       "show-turn": () => showPreset("turn"),
       "show-done": () => showPreset("done"),
       "show-you": () => showPreset("you"),
-      "chip-blocked": (solo) => toggleChip("blocked", solo),
-      "chip-working": (solo) => toggleChip("working", solo),
-      "chip-needs_you": (solo) => toggleChip("needs_you", solo),
-      "chip-in_progress": (solo) => toggleChip("in_progress", solo),
-      "chip-done": (solo) => toggleChip("done", solo),
-      "chip-unsummarized": (solo) => toggleChip("unsummarized", solo),
-      "chip-silenced": (solo) => toggleChip("silenced", solo),
+      "chip-blocked": (arg) => toggleChip("blocked", hasPrefixArg(arg)),
+      "chip-working": (arg) => toggleChip("working", hasPrefixArg(arg)),
+      "chip-needs_you": (arg) => toggleChip("needs_you", hasPrefixArg(arg)),
+      "chip-in_progress": (arg) => toggleChip("in_progress", hasPrefixArg(arg)),
+      "chip-done": (arg) => toggleChip("done", hasPrefixArg(arg)),
+      "chip-unsummarized": (arg) =>
+        toggleChip("unsummarized", hasPrefixArg(arg)),
+      "chip-silenced": (arg) => toggleChip("silenced", hasPrefixArg(arg)),
       "unread-only": () => setView({ unreadOnly: !view.unreadOnly }),
       "hide-stale": () => setView({ hideStale: !view.hideStale }),
       compact: () => setView({ compact: !view.compact }),
@@ -3339,7 +3351,7 @@ export function openOverview(
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),
       "answer-question": () => agentPanel.answerQuestion(),
-      newline: () => agentPanel.newline(),
+      newline: (arg) => agentPanel.newline(arg),
       ...agentPanel.immediateSend,
       // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {
@@ -3360,8 +3372,8 @@ export function openOverview(
       "insert-date": () => agentPanel.insertDate(),
       indent: () => agentPanel.shiftLines("in"),
       outdent: () => agentPanel.shiftLines("out"),
-      "next-agent": () => stepPanel("next-agent"),
-      "previous-agent": () => stepPanel("previous-agent"),
+      "next-agent": (arg) => stepPanel("next-agent", arg),
+      "previous-agent": (arg) => stepPanel("previous-agent", arg),
     };
 
     /** Lists a menu's choices in the palette, with the current one checked. */

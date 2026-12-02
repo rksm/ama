@@ -16,9 +16,11 @@
 // absence from `ama agent closed`.
 //
 // The machine shows what is wrong with it while it is online: an ama too
-// old for this dashboard, and each record that the watch cannot read, such
-// as one of a newer runner. The overview shows it as a banner.
+// old for this dashboard, each record that the watch cannot read, such as
+// one of a newer runner, and a live sync that failed (src/live/sync.ts),
+// which runs at each connect. The overview shows it in its machine segment.
 
+import { syncLive } from "../live/sync.ts";
 import { asksPermission } from "../runner/profiles.ts";
 import {
   type AgentRecord,
@@ -26,6 +28,7 @@ import {
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
+import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
 import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
@@ -141,6 +144,12 @@ export function followMachine(
   let tooOld: string | null = null;
   /** The reason of each record that the watch cannot read, by agent ID. */
   const unreadable = new Map<string, string>();
+  /** Why the last live sync failed, or null. */
+  let liveFailed: string | null = null;
+  /** The live syncs so far: only the newest one shows its result. */
+  let syncs = 0;
+  /** Whether the watch runs: the machine shows its problems only then. */
+  let online = false;
   /**
    * Set by stop. A line of the watch or a listing that comes after it no
    * longer reaches the store, which may have dropped the machine meanwhile.
@@ -151,6 +160,7 @@ export function followMachine(
   const showProblems = () => {
     const problems = [
       ...(tooOld ? [tooOld] : []),
+      ...(liveFailed ? [liveFailed] : []),
       // `ama watch` finds an unreadable record by this text (src/group-watch.ts).
       ...[...unreadable].map(
         ([id, reason]) =>
@@ -174,6 +184,22 @@ export function followMachine(
       void removeMetaWorktree(metaRepo, record, process.env);
     void removeScratchFolder(scratchDir, record, target.ssh);
   };
+
+  /** Brings the machine to this dashboard's live commit, and shows how that went. */
+  async function sync(): Promise<void> {
+    const mine = ++syncs;
+    let said: string | null;
+    let failed: string | null = null;
+    try {
+      said = await syncLive(target, client, process.env);
+    } catch (err) {
+      said = failed = `live sync: ${errorMessage(err)}`;
+    }
+    if (stopped || mine !== syncs) return;
+    liveFailed = failed;
+    if (said !== null) store.setLive(target.id, said);
+    if (online) showProblems();
+  }
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
   const listings = new Set<Set<string>>();
@@ -227,9 +253,11 @@ export function followMachine(
           for (const u of event.unreadable ?? [])
             unreadable.set(u.id, u.reason);
           tooOld = event.problem;
+          online = true;
           apply();
           showProblems();
           void syncClosed();
+          void sync();
           if (store.getConfig().resumeAfterRestart) {
             // The machine's marker lets one run per boot resume anything.
             const failed = (why: unknown) =>
@@ -271,6 +299,7 @@ export function followMachine(
           workspaces.delete(event.id);
           return apply();
         case "offline":
+          online = false;
           store.setStatus(target.id, "offline", event.reason, event.retryAt);
       }
     },

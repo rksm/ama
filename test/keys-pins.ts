@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { ClosedAgentJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
+  cdp,
   js,
   load,
   press,
@@ -697,4 +698,106 @@ test("open pin box, side chat, and a long prompt share the dock without hiding t
   const folded = await metrics();
   expect(folded.conversation).toBeGreaterThanOrEqual(100);
   expect(folded.promptH).toBeGreaterThan(open.promptH);
+});
+
+test("horizontal resizers above the prompt, side chat, and pin box resize them and double-click resets", async () => {
+  const dragHandle = async (pane: "pin" | "side" | "prompt", dy: number) => {
+    const pos = await js<{ x: number; y: number }>(`(() => {
+      const r = document.querySelector('#dock .dock-resizer[data-resize="${pane}"]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    const mouse = (type: string, y: number, buttons: number) =>
+      cdp("Input.dispatchMouseEvent", {
+        type,
+        x: pos.x,
+        y,
+        button: "left",
+        buttons,
+        clickCount: 1,
+      });
+    await mouse("mousePressed", pos.y, 1);
+    for (let i = 1; i <= 5; i++)
+      await mouse("mouseMoved", pos.y + (dy * i) / 5, 1);
+    await mouse("mouseReleased", pos.y + dy, 0);
+  };
+  const dblclickHandle = (pane: "pin" | "side" | "prompt") =>
+    js(
+      `document.querySelector('#dock .dock-resizer[data-resize="${pane}"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`,
+    );
+  const heightOf = (selector: string) =>
+    js<number>(
+      `Math.round(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().height)`,
+    );
+
+  // Clear the prompt to its short base height and close side chat for a clean prompt-only drag.
+  await js(`(() => {
+    const t = document.querySelector("#dock textarea");
+    t.value = "";
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  if (
+    !(await js<boolean>(
+      `document.querySelector("#dock .side-box")?.matches(".aside, [hidden]") ?? true`,
+    ))
+  ) {
+    await press("C-c b");
+  }
+  await until(
+    `document.querySelector("#dock .side-box")?.matches(".aside, [hidden]") ?? true`,
+  );
+  await until(
+    `Math.round(document.querySelector("#dock textarea").getBoundingClientRect().height) <= 95`,
+  );
+  const promptBase = await heightOf("#dock textarea");
+
+  // Dragging the prompt resizer up grows even an empty prompt box.
+  await dragHandle("prompt", -80);
+  await until(
+    `Math.round(document.querySelector("#dock textarea").getBoundingClientRect().height) >= ${promptBase + 60}`,
+  );
+  expect(await heightOf("#dock textarea")).toBeGreaterThanOrEqual(
+    promptBase + 60,
+  );
+  // Double-clicking the prompt resizer resets it back to its base height.
+  await dblclickHandle("prompt");
+  await until(
+    `Math.round(document.querySelector("#dock textarea").getBoundingClientRect().height) <= ${promptBase + 2}`,
+  );
+
+  // Open both pin box and side chat, then drag the side and pin resizers.
+  if (!(await boxOpen())) await press("C-x r b");
+  await until(`!!document.querySelector("#dock .pin-box.open .pin-block")`);
+  await press("C-c b");
+  await until(
+    `!document.querySelector("#dock .side-box")?.matches(".aside, [hidden]")`,
+  );
+  await until(
+    `!document.querySelector('#dock .dock-resizer[data-resize="pin"]').hidden && !document.querySelector('#dock .dock-resizer[data-resize="side"]').hidden`,
+  );
+
+  const sideBefore = await heightOf("#dock .side-box");
+  await dragHandle("side", -40);
+  await until(
+    `Math.round(document.querySelector("#dock .side-box").getBoundingClientRect().height) >= ${sideBefore + 25}`,
+  );
+  const sideAfter = await heightOf("#dock .side-box");
+  expect(sideAfter).toBeGreaterThanOrEqual(sideBefore + 25);
+
+  // Reset side chat and drag the pin box taller.
+  await dblclickHandle("side");
+  await until(
+    `Math.round(document.querySelector("#dock .side-box").getBoundingClientRect().height) <= ${sideBefore + 2}`,
+  );
+  const pinBefore = await heightOf("#dock .pin-box");
+  await dragHandle("pin", -40);
+  await until(
+    `Math.round(document.querySelector("#dock .pin-box").getBoundingClientRect().height) >= ${pinBefore + 20}`,
+  );
+  const conversation = await js<number>(
+    `Math.round(document.getElementById("dock").getBoundingClientRect().top - document.querySelector(".page-head").getBoundingClientRect().bottom)`,
+  );
+  expect(conversation).toBeGreaterThanOrEqual(90);
+
+  // Clean up manual heights via double-click.
+  await dblclickHandle("pin");
 });

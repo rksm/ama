@@ -45,7 +45,7 @@ import {
   type ViewStart,
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
-import { echo, type Run, registerKeys } from "./keyboard.ts";
+import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { QUOTA } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import {
@@ -941,24 +941,28 @@ export function openQuota(
     };
 
     const RUN: Run<typeof QUOTA> = {
-      "next-row": () => moveSelection("next-row"),
-      "previous-row": () => moveSelection("previous-row"),
+      "next-row": (arg) => moveSelection("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
       "first-row": () => moveSelection("first-row"),
       "last-row": () => moveSelection("last-row"),
       // As the wheel does: the selection stays. A screen is the root's
       // height under the sticky mode line, and a few lines as on the
       // conversation page.
-      "page-down": () => {
-        root.scrollTop += screen();
+      "page-down": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop += n * screen();
       },
-      "page-up": () => {
-        root.scrollTop -= screen();
+      "page-up": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop -= n * screen();
       },
-      "scroll-line-down": () => {
-        root.scrollTop += LINES;
+      "scroll-line-down": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop += n * LINES;
       },
-      "scroll-line-up": () => {
-        root.scrollTop -= LINES;
+      "scroll-line-up": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop -= n * LINES;
       },
       recenter: () => recenter(),
       "toggle-fold": withRow((key) => toggle(key)),
@@ -976,8 +980,14 @@ export function openQuota(
         update();
       },
       "windows-span": () => setSpan(span === "7d" ? "5h" : "7d"),
-      "windows-earlier": () => setSpan(span, shift - 1),
-      "windows-later": () => setSpan(span, shift + 1),
+      "windows-earlier": (arg) => {
+        const n = checkedCount(arg);
+        if (n) setSpan(span, shift - n);
+      },
+      "windows-later": (arg) => {
+        const n = checkedCount(arg);
+        if (n) setSpan(span, shift + n);
+      },
       "windows-now": () => setSpan(span),
       "fetch-quota": () => void fetchNow(),
       overview: () => go(root, "/"),

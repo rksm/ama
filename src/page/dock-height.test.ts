@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { allocatePanes, dockMaxHeight, planDock } from "./dock-height.ts";
+import {
+  allocatePanes,
+  dockMaxHeight,
+  dragDockPane,
+  hardDockMaxHeight,
+  planDock,
+} from "./dock-height.ts";
 
 describe("dockMaxHeight", () => {
   test("reserves 25% below the header on tall windows", () => {
@@ -19,6 +25,12 @@ describe("dockMaxHeight", () => {
     expect(dockMaxHeight(300, 100)).toBe(130);
     expect(dockMaxHeight(100, 100)).toBe(0);
     expect(dockMaxHeight(80, 100)).toBe(0);
+  });
+
+  test("hardDockMaxHeight leaves at least 96 px (capped at 35%) even when dragged tall", () => {
+    expect(hardDockMaxHeight(1000, 100)).toBe(804);
+    expect(hardDockMaxHeight(493, 82)).toBe(315);
+    expect(hardDockMaxHeight(300, 100)).toBe(130);
   });
 });
 
@@ -113,8 +125,9 @@ describe("planDock", () => {
       panes: [],
     });
     expect(plan.dockMax).toBe(675);
-    expect(plan.promptMax).toBe(500);
+    expect(plan.promptLimit).toEqual({ max: 500 });
     expect(plan.paneCaps.size).toBe(0);
+    expect(plan.paneHeights.size).toBe(0);
   });
 
   test("clamps the prompt box alone on a short window so conversation stays visible", () => {
@@ -127,7 +140,7 @@ describe("planDock", () => {
     });
     // belowHead = 280, reserve = 98 (35%) -> dockMax = 182, budget = 137.
     expect(plan.dockMax).toBe(182);
-    expect(plan.promptMax).toBe(137);
+    expect(plan.promptLimit).toEqual({ max: 137 });
   });
 
   test("keeps tall pin box full when prompt is short, and shrinks pin smoothly as prompt grows", () => {
@@ -137,34 +150,31 @@ describe("planDock", () => {
       chromeHeight: 51,
       panes: [{ id: "pin", natural: 700, cap: 420, min: 64 }],
     };
-    // dockMax = 675, budget = 624.
     const shortPrompt = planDock({
       ...base,
       prompt: { current: 88, min: 88, cap: 500 },
     });
-    // Prompt gets its fair share ceiling; pin fits uncapped (88 + 420 = 508 <= 624).
+    const max =
+      shortPrompt.promptLimit && "max" in shortPrompt.promptLimit
+        ? shortPrompt.promptLimit.max
+        : 0;
     expect(shortPrompt.paneCaps.has("pin")).toBe(false);
-    expect(shortPrompt.promptMax).toBeLessThan(500);
-    expect(shortPrompt.promptMax).toBeGreaterThan(250);
+    expect(max).toBeLessThan(500);
+    expect(max).toBeGreaterThan(250);
 
-    // As prompt grows to 250 px, promptMax stays identical (no OverType reinit!)
-    // and pin yields to 624 - 250 = 374 px.
     const midPrompt = planDock({
       ...base,
       prompt: { current: 250, min: 88, cap: 500 },
     });
-    expect(midPrompt.promptMax).toBe(shortPrompt.promptMax);
+    expect(midPrompt.promptLimit).toEqual({ max });
     expect(midPrompt.paneCaps.get("pin")).toBe(374);
 
-    // When prompt hits its ceiling, pin and prompt sum exactly to budget (624).
     const fullPrompt = planDock({
       ...base,
       prompt: { current: 500, min: 88, cap: 500 },
     });
-    expect(fullPrompt.promptMax).toBe(shortPrompt.promptMax);
-    expect(
-      (fullPrompt.promptMax ?? 0) + (fullPrompt.paneCaps.get("pin") ?? 0),
-    ).toBe(624);
+    expect(fullPrompt.promptLimit).toEqual({ max });
+    expect(max + (fullPrompt.paneCaps.get("pin") ?? 0)).toBe(624);
   });
 
   test("gives a short pin box only what it needs so the prompt keeps full room", () => {
@@ -175,8 +185,7 @@ describe("planDock", () => {
       prompt: { current: 500, min: 88, cap: 500 },
       panes: [{ id: "pin", natural: 100, cap: 420, min: 64 }],
     });
-    // budget = 624; pin needs 100, prompt gets full 500, total 600 <= 624.
-    expect(plan.promptMax).toBe(500);
+    expect(plan.promptLimit).toEqual({ max: 500 });
     expect(plan.paneCaps.has("pin")).toBe(false);
   });
 
@@ -191,10 +200,10 @@ describe("planDock", () => {
         { id: "side", natural: 700, cap: 342, min: 64 },
       ],
     });
-    // dockMax = 596, budget = 541.
     const pin = plan.paneCaps.get("pin") ?? 0;
     const side = plan.paneCaps.get("side") ?? 0;
-    const prompt = plan.promptMax ?? 0;
+    const prompt =
+      plan.promptLimit && "max" in plan.promptLimit ? plan.promptLimit.max : 0;
     expect(pin).toBeGreaterThanOrEqual(64);
     expect(side).toBeGreaterThanOrEqual(64);
     expect(prompt).toBeGreaterThanOrEqual(88);
@@ -208,12 +217,11 @@ describe("planDock", () => {
       chromeHeight: 16,
       panes: [{ id: "pin", natural: 500, cap: 189, min: 64 }],
     });
-    // belowHead = 350, reserve = 140 -> dockMax = 210, budget = 194 >= 189.
-    expect(plan.promptMax).toBeNull();
+    expect(plan.promptLimit).toBeNull();
     expect(plan.paneCaps.has("pin")).toBe(false);
   });
 
-  test("transient completion list shares remaining room without changing promptMax", () => {
+  test("transient completion list shares remaining room without changing promptLimit", () => {
     const without = planDock({
       windowHeight: 1000,
       headHeight: 100,
@@ -229,7 +237,149 @@ describe("planDock", () => {
       panes: [],
       transient: [{ id: "completion", natural: 300, cap: 300, min: 120 }],
     });
-    expect(withCompletion.promptMax).toBe(without.promptMax);
+    expect(withCompletion.promptLimit).toEqual(without.promptLimit);
     expect(withCompletion.paneCaps.get("completion")).toBe(124);
+  });
+
+  test("manual heights hold exact sizes and expand up to hardDockMaxHeight without hiding conversation", () => {
+    // 1000 px window, 100 px header -> autoDockMax = 675, hardDockMax = 804.
+    // Chrome = 54 -> autoBudget = 621, hardBudget = 750.
+    const plan = planDock({
+      windowHeight: 1000,
+      headHeight: 100,
+      chromeHeight: 54,
+      prompt: { current: 87, min: 87, cap: 500, floor: 60 },
+      panes: [{ id: "pin", natural: 120, cap: 420, min: 64 }],
+      manual: { pin: 500, prompt: 200 },
+    });
+    expect(plan.paneHeights.get("pin")).toBe(500);
+    expect(plan.promptLimit).toEqual({ fixed: 200 });
+    expect(plan.dockMax).toBe(754); // 500 + 200 + 54 <= 804
+  });
+
+  test("manual panes take priority over automatic siblings so dragging tracks 1:1", () => {
+    const plan = planDock({
+      windowHeight: 493,
+      headHeight: 82,
+      chromeHeight: 70,
+      prompt: { current: 87, min: 87, cap: 246, floor: 60 },
+      panes: [
+        { id: "pin", natural: 408, cap: 207, min: 64 },
+        { id: "side", natural: 95, cap: 187, min: 64 },
+      ],
+      manual: { side: 94 },
+    });
+    // hardDockMax = 315, hardBudget = 245; autoFloors = 64 + 87 = 151 -> side gets full 94.
+    expect(plan.paneHeights.get("side")).toBe(94);
+    expect(plan.paneCaps.get("pin")).toBe(64);
+  });
+
+  test("manual heights scale down gracefully when the window shrinks", () => {
+    const plan = planDock({
+      windowHeight: 500,
+      headHeight: 100,
+      chromeHeight: 54,
+      prompt: { current: 200, min: 87, cap: 250, floor: 60 },
+      panes: [{ id: "pin", natural: 500, cap: 210, min: 64 }],
+      manual: { pin: 400, prompt: 400 },
+    });
+    // belowHead = 400, hardDockMax = 304, hardBudget = 250.
+    const pin = plan.paneHeights.get("pin") ?? 0;
+    const prompt =
+      plan.promptLimit && "fixed" in plan.promptLimit
+        ? plan.promptLimit.fixed
+        : 0;
+    expect(pin + prompt).toBe(250);
+    expect(pin).toBeGreaterThanOrEqual(64);
+    expect(prompt).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe("dragDockPane", () => {
+  test("dragging the prompt handle up grows prompt and yields manual panes above when hitting hardBudget", () => {
+    const next = dragDockPane({
+      target: "prompt",
+      dy: -250,
+      startManual: { pin: 350 },
+      active: [
+        { id: "pin", height: 350, floor: 64, clamped: true },
+        { id: "prompt", height: 300, floor: 60, clamped: true },
+      ],
+      hardBudget: 750,
+    });
+    // Prompt grows 300 -> 550; pin trims 350 -> 200 so 550 + 200 = 750.
+    expect(next.prompt).toBe(550);
+    expect(next.pin).toBe(200);
+  });
+
+  test("dragging the pin handle down locks a clamped prompt below so the handle tracks 1:1", () => {
+    const next = dragDockPane({
+      target: "pin",
+      dy: 60,
+      startManual: {},
+      active: [
+        { id: "pin", height: 280, floor: 64, clamped: true },
+        { id: "prompt", height: 340, floor: 60, clamped: true },
+      ],
+      hardBudget: 750,
+    });
+    expect(next.pin).toBe(220);
+    expect(next.prompt).toBe(340);
+  });
+
+  test("dragging the pin handle does not lock an unclamped short prompt below", () => {
+    const next = dragDockPane({
+      target: "pin",
+      dy: 60,
+      startManual: {},
+      active: [
+        { id: "pin", height: 400, floor: 64, clamped: true },
+        { id: "prompt", height: 87, floor: 60, clamped: false },
+      ],
+      hardBudget: 750,
+    });
+    expect(next.pin).toBe(340);
+    expect(next.prompt).toBeUndefined();
+  });
+
+  test("dragging the side handle up keeps prompt below steady and trims manual pin above at hardBudget", () => {
+    const next = dragDockPane({
+      target: "side",
+      dy: -200,
+      startManual: { pin: 300, prompt: 250 },
+      active: [
+        { id: "pin", height: 300, floor: 64, clamped: true },
+        { id: "side", height: 150, floor: 64, clamped: true },
+        { id: "prompt", height: 250, floor: 60, clamped: true },
+      ],
+      hardBudget: 750,
+    });
+    // Side grows 150 -> 350; prompt stays 250; pin trims 300 -> 150 (total 750).
+    expect(next.side).toBe(350);
+    expect(next.prompt).toBe(250);
+    expect(next.pin).toBe(150);
+  });
+
+  test("clamps dragged height between floor and hardBudget minus sibling floors/below", () => {
+    const tooSmall = dragDockPane({
+      target: "prompt",
+      dy: 500,
+      startManual: {},
+      active: [{ id: "prompt", height: 200, floor: 60, clamped: false }],
+      hardBudget: 750,
+    });
+    expect(tooSmall.prompt).toBe(60);
+
+    const tooTall = dragDockPane({
+      target: "pin",
+      dy: -900,
+      startManual: {},
+      active: [
+        { id: "pin", height: 200, floor: 64, clamped: true },
+        { id: "prompt", height: 300, floor: 60, clamped: true },
+      ],
+      hardBudget: 750,
+    });
+    expect(tooTall.pin).toBe(450); // 750 - 300
   });
 });

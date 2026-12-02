@@ -558,6 +558,35 @@ export async function restartService(
     : `systemctl could not restart ${unit}: ${stderr.trim()}`;
 }
 
+/**
+ * Whether the dashboard service runs on this machine. agent-1 and agent-2
+ * have none, and a stopped one stays stopped. Throws when systemd cannot
+ * tell.
+ */
+export async function serviceRuns(unit: string, env: Env): Promise<boolean> {
+  if (LAUNCHD) {
+    const job = await launchctl(["print", serviceJob(unit)], env);
+    return job.code === 0 && /^\s*state = running$/m.test(job.stdout);
+  }
+  const command = Bun.which("systemctl", { PATH: env.PATH ?? "" });
+  if (!command) throw new Error("systemctl is not in the PATH");
+  const child = Bun.spawn(
+    [command, "--user", "show", "--property=ActiveState", "--value", unit],
+    { env: env as Record<string, string>, stdout: "pipe", stderr: "pipe" },
+  );
+  const [state, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) {
+    throw new Error(
+      `systemctl could not tell whether ${unit} runs: ${stderr.trim()}`,
+    );
+  }
+  return ["active", "activating", "reloading"].includes(state.trim());
+}
+
 /** Where to look for the dashboard service's log after a failed apply. */
 export function serviceLogHint(unit: string): string {
   return LAUNCHD

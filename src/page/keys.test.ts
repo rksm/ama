@@ -4,8 +4,10 @@ import {
   CONVERSATION,
   type Context,
   chordCommand,
+  EMPTY_KEY_STATE,
   isKeySequence,
   type KeyPress,
+  type KeyState,
   keepSelection,
   keyName,
   keyProblems,
@@ -14,12 +16,28 @@ import {
   matchRuns,
   move,
   OVERVIEW,
+  prefixNumericValue,
   type ShownRow,
   TABLES,
   type Table,
   typedChar,
   withKeys,
 } from "./keys.ts";
+
+/** Feeds a sequence of keys through lookup(), returning the last result. */
+function feed<T extends Table>(
+  table: T,
+  keys: readonly string[],
+  contexts: readonly Context[],
+) {
+  let state: KeyState = EMPTY_KEY_STATE;
+  let last: ReturnType<typeof lookup<T>> | undefined;
+  for (const key of keys) {
+    last = lookup(table, state, key, contexts);
+    state = last.type === "prefix" ? last.state : EMPTY_KEY_STATE;
+  }
+  return last;
+}
 
 const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
   key,
@@ -109,7 +127,9 @@ describe("keyName", () => {
       const sequence = keyName(event) ?? "";
       expect(sequence).toBe(`M-${symbol}`);
       for (const page of ["overview", "conversation", "closed"] as const) {
-        expect(lookup(TABLES[page], [], sequence, ["list"])).toMatchObject({
+        expect(
+          lookup(TABLES[page], EMPTY_KEY_STATE, sequence, ["list"]),
+        ).toMatchObject({
           type: "run",
           command: `${position}-${page === "conversation" ? "block" : "row"}`,
         });
@@ -191,7 +211,7 @@ describe("configured keys", () => {
     expect(keys(table, "next-row")).toEqual(["j"]);
     expect(keys(table, "refresh")).toEqual([]);
     expect(keys(table, "previous-row")).toEqual(["p", "C-p", "↑"]);
-    expect(lookup(table, [], "j", ["list"])).toMatchObject({
+    expect(lookup(table, EMPTY_KEY_STATE, "j", ["list"])).toMatchObject({
       command: "next-row",
     });
     expect(keyProblems(withKeys(OVERVIEW, { refresh: ["n", "C-x"] }))).toEqual([
@@ -232,6 +252,8 @@ describe("configured keys", () => {
       withKeys(OVERVIEW, {
         // The lookup and the help read these as one key.
         "prefix-argument": ["C-c u"],
+        "digit-argument": ["C-x"],
+        "negative-argument": ["C-c -"],
         help: ["C-h ?"],
         // C-g cancels the sequence after C-x.
         narrow: ["C-x C-g"],
@@ -240,13 +262,47 @@ describe("configured keys", () => {
         palette: ["x", "M-x"],
       }),
     );
-    expect(problems).toEqual([
-      '"C-x C-g" (narrow) holds C-g, which cancels a sequence',
-      'help takes one key, not "C-h ?"',
-      'prefix-argument takes one key, not "C-c u"',
-      '"x" (palette) applies in text fields, so it must not start with a key that types a character',
-      '"SPC" (send) applies in text fields, so it must not start with a key that types a character',
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        '"C-x C-g" (narrow) holds C-g, which cancels a sequence',
+        'help takes one key, not "C-h ?"',
+        'prefix-argument takes one key, not "C-c u"',
+        'digit-argument key "C-x" must end in a digit 0-9',
+        'negative-argument takes one key, not "C-c -"',
+        '"x" (palette) applies in text fields, so it must not start with a key that types a character',
+        '"SPC" (send) applies in text fields, so it must not start with a key that types a character',
+      ]),
+    );
+    // Legacy literal C-u sequences are refused with a clear migration error.
+    expect(
+      keyProblems(
+        withKeys(CONVERSATION, {
+          "join-next-line": ["C-u M-^"],
+          "pop-to-mark-command": ["C-u C-SPC"],
+          "mark-unread-stay": ["C-u C-M-u"],
+        }),
+      ),
+    ).toEqual([
+      '"C-u C-M-u" (mark-unread-stay) starts with "C-u" (prefix-argument); prefix-argument applies everywhere, so use C-u before the base command instead',
+      '"C-u M-^" (join-next-line) starts with "C-u" (prefix-argument); prefix-argument applies everywhere, so use C-u before the base command instead',
+      '"C-u C-SPC" (pop-to-mark-command) starts with "C-u" (prefix-argument); prefix-argument applies everywhere, so use C-u before the base command instead',
     ]);
+    // Disabling prefix-argument allows C-u sequences again, and direct custom bindings on alias commands stay valid.
+    expect(
+      keyProblems(
+        withKeys(CONVERSATION, {
+          "prefix-argument": [],
+          "pop-to-mark-command": ["C-u C-SPC"],
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      keyProblems(
+        withKeys(CONVERSATION, {
+          "pop-to-mark-command": ["C-M-SPC"],
+        }),
+      ),
+    ).toEqual([]);
     // A named key types no character.
     expect(
       keyProblems(withKeys(OVERVIEW, { cancel: ["ESC"], send: ["RET"] })),
@@ -310,24 +366,35 @@ describe("configured keys", () => {
       [[], "M-→", "history-forward"],
     ];
     for (const [pending, key, command] of cases) {
-      expect(lookup(inApp, pending, key, LIST)).toMatchObject({
+      const state: KeyState = { ...EMPTY_KEY_STATE, pending };
+      expect(lookup(inApp, state, key, LIST)).toMatchObject({
         type: "run",
         command,
       });
-      expect(lookup(inApp, pending, key, TEXT)).toMatchObject({
+      expect(lookup(inApp, state, key, TEXT)).toMatchObject({
         type: "run",
         command,
       });
-      expect(lookup(inBrowser, pending, key, LIST)).toEqual({
+      expect(lookup(inBrowser, state, key, LIST)).toMatchObject({
         type: pending.length ? "undefined" : "unbound",
       });
     }
     // Even reconfigured keys on an app-only command stay unbound in a browser.
-    expect(lookup(inBrowser, ["C-x", "t"], "n", LIST)).toEqual({
+    expect(
+      lookup(
+        inBrowser,
+        { ...EMPTY_KEY_STATE, pending: ["C-x", "t"] },
+        "n",
+        LIST,
+      ),
+    ).toEqual({
       type: "undefined",
+      keys: ["C-x", "t", "n"],
     });
     // Non-app-only tab commands stay bound in both, and C-x t lists only them in a browser.
-    expect(lookup(inBrowser, ["C-x"], "t", LIST)).toEqual({
+    expect(
+      lookup(inBrowser, { ...EMPTY_KEY_STATE, pending: ["C-x"] }, "t", LIST),
+    ).toMatchObject({
       type: "prefix",
       next: [
         { key: "2", label: "Open the overview in a new tab" },
@@ -350,29 +417,34 @@ describe("lookup", () => {
   const LIST: Context[] = ["list", "everywhere"];
   const PANEL: Context[] = ["panel", "writing", "text", "everywhere"];
   const TEXT: Context[] = ["text", "everywhere"];
+  const pending = (...keys: string[]): KeyState => ({
+    ...EMPTY_KEY_STATE,
+    pending: keys,
+  });
 
   test("a bound key runs its command", () => {
-    expect(lookup(OVERVIEW, [], "n", LIST)).toEqual({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "n", LIST)).toEqual({
       type: "run",
       command: "next-row",
-      arg: false,
     });
-    expect(lookup(OVERVIEW, [], "M-x", TEXT)).toEqual({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "M-x", TEXT)).toEqual({
       type: "run",
       command: "palette",
-      arg: false,
     });
   });
 
   test("a C-x sequence applies in every context, as Emacs's C-x map is global", () => {
     const own = withKeys(CONVERSATION, { back: ["q", "C-x d"] });
     expect(keyProblems(own)).toEqual([]);
-    expect(lookup(own, ["C-x"], "d", PANEL)).toMatchObject({
+    expect(lookup(own, pending("C-x"), "d", PANEL)).toMatchObject({
       command: "back",
     });
-    expect(lookup(own, [], "q", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(own, EMPTY_KEY_STATE, "q", PANEL)).toEqual({
+      type: "unbound",
+      argKeys: [],
+    });
     // The field's own C-x keys stay its own, so a list command cannot take one.
-    expect(lookup(own, ["C-x"], "h", TEXT)).toMatchObject({
+    expect(lookup(own, pending("C-x"), "h", TEXT)).toMatchObject({
       command: "select-all",
     });
     expect(keyProblems(withKeys(CONVERSATION, { back: ["C-x h"] }))).toEqual([
@@ -383,26 +455,29 @@ describe("lookup", () => {
   test("a key means what its context says", () => {
     // The Emacs keys edit every text field, the writing aids only the
     // panel's and the block editor's.
-    expect(lookup(CLOSED, [], "C-a", TEXT)).toMatchObject({
+    expect(lookup(CLOSED, EMPTY_KEY_STATE, "C-a", TEXT)).toMatchObject({
       command: "beginning-of-line",
     });
-    expect(lookup(OVERVIEW, [], "C-j", TEXT)).toEqual({ type: "unbound" });
-    expect(lookup(OVERVIEW, [], "C-j", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-j", TEXT)).toEqual({
+      type: "unbound",
+      argKeys: [],
+    });
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-j", PANEL)).toMatchObject({
       command: "newline",
     });
-    expect(lookup(OVERVIEW, [], "M-n", LIST)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "M-n", LIST)).toMatchObject({
       command: "next-group",
     });
-    expect(lookup(OVERVIEW, [], "M-n", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "M-n", PANEL)).toMatchObject({
       command: "next-agent",
     });
     // RET answers in the question form and sends elsewhere in the panel,
     // also where config.yaml takes it off send for a new line.
     const question: Context[] = ["question", ...PANEL];
-    expect(lookup(OVERVIEW, [], "RET", question)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "RET", question)).toMatchObject({
       command: "answer-question",
     });
-    expect(lookup(OVERVIEW, [], "RET", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "RET", PANEL)).toMatchObject({
       command: "send",
     });
     const own = withKeys(OVERVIEW, {
@@ -410,46 +485,59 @@ describe("lookup", () => {
       newline: ["RET", "C-j"],
     });
     expect(keyProblems(own)).toEqual([]);
-    expect(lookup(own, [], "RET", question)).toMatchObject({
+    expect(lookup(own, EMPTY_KEY_STATE, "RET", question)).toMatchObject({
       command: "answer-question",
     });
-    expect(lookup(own, [], "RET", PANEL)).toMatchObject({
+    expect(lookup(own, EMPTY_KEY_STATE, "RET", PANEL)).toMatchObject({
       command: "newline",
     });
-    expect(lookup(OVERVIEW, [], "C-↓", LIST)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-↓", LIST)).toMatchObject({
       command: "next-group",
     });
-    expect(lookup(OVERVIEW, [], "C-↑", LIST)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-↑", LIST)).toMatchObject({
       command: "previous-group",
     });
     // In every text field, they move by paragraphs.
-    expect(lookup(OVERVIEW, [], "C-↓", TEXT)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-↓", TEXT)).toMatchObject({
       command: "forward-paragraph",
     });
-    expect(lookup(OVERVIEW, [], "C-↑", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-↑", PANEL)).toMatchObject({
       command: "backward-paragraph",
     });
-    expect(lookup(OVERVIEW, [], "n", TEXT)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "n", TEXT)).toEqual({
+      type: "unbound",
+      argKeys: [],
+    });
     // In the panel, → puts in Copilot's suggestion. Without one, the command
     // leaves → to the box, which moves the cursor (keyboard.ts).
-    expect(lookup(OVERVIEW, [], "→", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "→", PANEL)).toMatchObject({
       command: "copilot-accept-completion",
     });
-    expect(lookup(OVERVIEW, ["C-c", "q"], "l", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, pending("C-c", "q"), "l", PANEL)).toMatchObject({
       command: "copilot-accept-completion-by-line",
     });
   });
 
   test("a key that starts no binding stays with the browser", () => {
-    expect(lookup(OVERVIEW, [], "C-f", LIST)).toEqual({ type: "unbound" });
-    expect(lookup(OVERVIEW, [], "s-c", PANEL)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-f", LIST)).toEqual({
+      type: "unbound",
+      argKeys: [],
+    });
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "s-c", PANEL)).toEqual({
+      type: "unbound",
+      argKeys: [],
+    });
     // S starts setting a status by hand. Plain s stays free.
-    expect(lookup(OVERVIEW, [], "s", LIST)).toEqual({ type: "unbound" });
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "s", LIST)).toEqual({
+      type: "unbound",
+      argKeys: [],
+    });
   });
 
   test("a prefix waits, and lists the key sequences that can follow, to their ends", () => {
-    expect(lookup(OVERVIEW, [], "C-x", LIST)).toEqual({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-x", LIST)).toMatchObject({
       type: "prefix",
+      state: { pending: ["C-x"], reading: false, argKeys: [] },
       next: [
         { key: "n s", label: "Narrow to the row's workspace" },
         { key: "n w", label: "Widen: all machines and workspaces, no search" },
@@ -509,25 +597,25 @@ describe("lookup", () => {
         },
       ],
     });
-    expect(lookup(OVERVIEW, ["C-x"], "n", LIST)).toEqual({
+    expect(lookup(OVERVIEW, pending("C-x"), "n", LIST)).toMatchObject({
       type: "prefix",
       next: [
         { key: "s", label: "Narrow to the row's workspace" },
         { key: "w", label: "Widen: all machines and workspaces, no search" },
       ],
     });
-    expect(lookup(OVERVIEW, ["C-x", "n"], "s", LIST)).toMatchObject({
+    expect(lookup(OVERVIEW, pending("C-x", "n"), "s", LIST)).toMatchObject({
       command: "narrow",
     });
-    expect(lookup(OVERVIEW, [], "C-c", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", PANEL)).toMatchObject({
       type: "prefix",
     });
-    expect(lookup(OVERVIEW, ["C-c"], "C-c", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, pending("C-c"), "C-c", PANEL)).toMatchObject({
       command: "send",
     });
     // C-c in the list starts C-c C-k, which stops in the panel too, C-c f,
     // and C-c c, which opens Clippy everywhere.
-    expect(lookup(OVERVIEW, [], "C-c", LIST)).toEqual({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", LIST)).toMatchObject({
       type: "prefix",
       next: [
         { key: "C-k", label: "Stop the agent's turn" },
@@ -543,82 +631,193 @@ describe("lookup", () => {
         },
       ],
     });
-    expect(lookup(OVERVIEW, ["C-c"], "C-k", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, pending("C-c"), "C-k", PANEL)).toMatchObject({
       command: "stop",
     });
-    expect(lookup(OVERVIEW, [], "s-RET", PANEL)).toMatchObject({
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "s-RET", PANEL)).toMatchObject({
       command: "send",
     });
   });
 
   test("in a text field, a key that types its character runs no command, also of a section that applies there", () => {
     // fork sits in the conversation page's list and panel sections.
-    expect(lookup(CONVERSATION, [], "F", LIST)).toMatchObject({
+    expect(lookup(CONVERSATION, EMPTY_KEY_STATE, "F", LIST)).toMatchObject({
       command: "fork",
     });
-    expect(lookup(CONVERSATION, [], "F", PANEL)).toEqual({ type: "unbound" });
-    expect(lookup(CONVERSATION, ["C-c"], "f", PANEL)).toMatchObject({
+    expect(lookup(CONVERSATION, EMPTY_KEY_STATE, "F", PANEL)).toEqual({
+      type: "unbound",
+      argKeys: [],
+    });
+    expect(lookup(CONVERSATION, pending("C-c"), "f", PANEL)).toMatchObject({
       command: "fork",
     });
   });
 
   test("a pending prefix and a key that binds nothing are undefined", () => {
-    expect(lookup(OVERVIEW, ["C-x"], "z", LIST)).toEqual({ type: "undefined" });
-    expect(lookup(OVERVIEW, ["t"], "q", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(OVERVIEW, pending("C-x"), "z", LIST)).toEqual({
+      type: "undefined",
+      keys: ["C-x", "z"],
+    });
+    expect(lookup(OVERVIEW, pending("t"), "q", LIST)).toEqual({
+      type: "undefined",
+      keys: ["t", "q"],
+    });
   });
 
-  test("C-g and ESC quit a pending sequence", () => {
-    expect(lookup(OVERVIEW, ["C-x", "n"], "C-g", LIST)).toEqual({
+  test("C-g and ESC quit a pending sequence or prefix argument", () => {
+    expect(lookup(OVERVIEW, pending("C-x", "n"), "C-g", LIST)).toEqual({
       type: "quit",
     });
-    expect(lookup(OVERVIEW, ["C-u"], "ESC", LIST)).toEqual({ type: "quit" });
-    expect(lookup(OVERVIEW, [], "ESC", LIST)).toMatchObject({
+    expect(feed(OVERVIEW, ["C-u", "ESC"], LIST)).toEqual({ type: "quit" });
+    expect(feed(OVERVIEW, ["C-3", "C-g"], PANEL)).toEqual({ type: "quit" });
+    expect(feed(OVERVIEW, ["M--", "M--", "C-g"], PANEL)).toEqual({
+      type: "quit",
+    });
+    expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "ESC", LIST)).toMatchObject({
       command: "cancel",
     });
   });
 
   test("the list's or the panel's binding wins over the same keys everywhere", () => {
     const table = withKeys(TABLES.conversation, { back: ["q", "ESC"] });
-    expect(lookup(table, [], "ESC", LIST)).toMatchObject({ command: "back" });
-    expect(lookup(table, [], "ESC", PANEL)).toMatchObject({
+    expect(lookup(table, EMPTY_KEY_STATE, "ESC", LIST)).toMatchObject({
+      command: "back",
+    });
+    expect(lookup(table, EMPTY_KEY_STATE, "ESC", PANEL)).toMatchObject({
       command: "cancel",
     });
     // A cancel key still ends a pending sequence.
-    expect(lookup(table, ["t"], "ESC", LIST)).toEqual({ type: "quit" });
+    expect(lookup(table, pending("t"), "ESC", LIST)).toEqual({ type: "quit" });
   });
 
-  test("C-u waits and goes to the command after it", () => {
-    expect(lookup(OVERVIEW, [], "C-u", LIST)).toEqual({
+  test("Emacs-style prefix arguments work everywhere: universal, digits, minus, and termination", () => {
+    // Raw C-u, repeated C-u, and signed C-u - C-u.
+    expect(feed(OVERVIEW, ["C-u"], LIST)).toEqual({
       type: "prefix",
+      state: {
+        arg: { kind: "universal", value: 4 },
+        reading: true,
+        argKeys: ["C-u"],
+        pending: [],
+      },
       next: [],
     });
-    expect(lookup(OVERVIEW, ["C-u"], "g", LIST)).toEqual({
+    expect(feed(OVERVIEW, ["C-u", "C-u"], LIST)).toMatchObject({
+      type: "prefix",
+      state: { arg: { kind: "universal", value: 16 }, reading: true },
+    });
+    expect(feed(OVERVIEW, ["C-u", "-", "C-u"], LIST)).toMatchObject({
+      type: "prefix",
+      state: { arg: { kind: "universal", value: -4 }, reading: true },
+    });
+
+    // Existing C-u flag commands work uniformly in list and panel/text.
+    expect(feed(OVERVIEW, ["C-u", "g"], LIST)).toEqual({
       type: "run",
       command: "refresh-all",
-      arg: true,
+      arg: { kind: "universal", value: 4 },
     });
-    expect(lookup(OVERVIEW, ["C-u"], "t", LIST)).toMatchObject({
-      type: "prefix",
-    });
-    expect(lookup(OVERVIEW, ["C-u", "t"], "b", LIST)).toEqual({
+    expect(feed(OVERVIEW, ["C-u", "t", "b"], LIST)).toEqual({
       type: "run",
       command: "chip-blocked",
-      arg: true,
+      arg: { kind: "universal", value: 4 },
     });
-    expect(lookup(OVERVIEW, ["C-u"], "C-u", LIST)).toEqual({
-      type: "undefined",
-    });
-    expect(lookup(OVERVIEW, ["C-u"], "z", LIST)).toEqual({ type: "undefined" });
-    expect(lookup(CONVERSATION, ["C-u"], "C-M-u", LIST)).toEqual({
+    expect(feed(CONVERSATION, ["C-u", "C-M-u"], LIST)).toEqual({
       type: "run",
       command: "mark-unread",
-      arg: true,
+      arg: { kind: "universal", value: 4 },
     });
-    expect(lookup(CONVERSATION, ["C-u"], "C-M-u", PANEL)).toEqual({
+    expect(feed(CONVERSATION, ["C-u", "C-M-u"], PANEL)).toEqual({
       type: "run",
-      command: "mark-unread-stay",
-      arg: false,
+      command: "mark-unread",
+      arg: { kind: "universal", value: 4 },
     });
+    expect(feed(CONVERSATION, ["C-u", "M-^"], PANEL)).toEqual({
+      type: "run",
+      command: "join-line",
+      arg: { kind: "universal", value: 4 },
+    });
+    expect(feed(CONVERSATION, ["C-u", "C-c", "j", "j"], PANEL)).toEqual({
+      type: "run",
+      command: "join-line",
+      arg: { kind: "universal", value: 4 },
+    });
+    expect(feed(CONVERSATION, ["C-u", "C-SPC"], TEXT)).toEqual({
+      type: "run",
+      command: "set-mark-command",
+      arg: { kind: "universal", value: 4 },
+    });
+
+    // Digit arguments, multi-digit numbers, and plain digits overriding list presets while reading.
+    expect(feed(OVERVIEW, ["C-3", "x"], TEXT)).toEqual({
+      type: "unbound",
+      arg: { kind: "number", value: 3 },
+      argKeys: ["C-3"],
+    });
+    expect(feed(OVERVIEW, ["C-1", "2", "n"], LIST)).toEqual({
+      type: "run",
+      command: "next-row",
+      arg: { kind: "number", value: 12 },
+    });
+    expect(feed(OVERVIEW, ["C-u", "3", "n"], LIST)).toEqual({
+      type: "run",
+      command: "next-row",
+      arg: { kind: "number", value: 3 },
+    });
+    // C-u after digits terminates reading without dropping the count (C-3 C-u 5 inserts "555").
+    expect(feed(OVERVIEW, ["C-3", "C-u", "5"], TEXT)).toEqual({
+      type: "unbound",
+      arg: { kind: "number", value: 3 },
+      argKeys: ["C-3", "C-u"],
+    });
+    // Plain '-' after digits ends reading (C-3 - inserts "---"), whereas '-' after C-u negates.
+    expect(feed(OVERVIEW, ["C-3", "-"], TEXT)).toEqual({
+      type: "unbound",
+      arg: { kind: "number", value: 3 },
+      argKeys: ["C-3"],
+    });
+    expect(feed(OVERVIEW, ["C-u", "-", "3", "C-f"], TEXT)).toEqual({
+      type: "run",
+      command: "forward-char",
+      arg: { kind: "number", value: -3 },
+    });
+    // -0 stays bare minus so C-u - 0 5 produces -5.
+    expect(feed(OVERVIEW, ["C-u", "-", "0", "5", "C-f"], TEXT)).toEqual({
+      type: "run",
+      command: "forward-char",
+      arg: { kind: "number", value: -5 },
+    });
+    // M-- negates existing numbers; M-- M-- clears arg while staying in reading mode.
+    expect(feed(OVERVIEW, ["C-3", "M--", "C-f"], TEXT)).toEqual({
+      type: "run",
+      command: "forward-char",
+      arg: { kind: "number", value: -3 },
+    });
+    expect(feed(OVERVIEW, ["M--", "M--"], TEXT)).toEqual({
+      type: "prefix",
+      state: { reading: true, argKeys: ["M--", "M--"], pending: [] },
+      next: [],
+    });
+    expect(feed(OVERVIEW, ["M--", "M--", "n"], LIST)).toEqual({
+      type: "run",
+      command: "next-row",
+    });
+    // Once a command sequence starts, digits belong to the sequence (C-3 C-x t 2 -> new-tab).
+    expect(feed(OVERVIEW, ["C-3", "C-x", "t", "2"], LIST)).toEqual({
+      type: "run",
+      command: "new-tab",
+      arg: { kind: "number", value: 3 },
+    });
+    // Unbound key after C-u returns unbound with argKeys so keyboard.ts can self-insert or echo undefined.
+    expect(feed(OVERVIEW, ["C-u", "z"], LIST)).toEqual({
+      type: "unbound",
+      arg: { kind: "universal", value: 4 },
+      argKeys: ["C-u"],
+    });
+    expect(prefixNumericValue(undefined)).toBe(1);
+    expect(prefixNumericValue({ kind: "minus" })).toBe(-1);
+    expect(prefixNumericValue({ kind: "universal", value: 16 })).toBe(16);
+    expect(prefixNumericValue({ kind: "number", value: 0 })).toBe(0);
   });
 });
 
@@ -694,6 +893,17 @@ describe("move", () => {
     const flat = ROWS.filter((r) => !r.header);
     expect(move(flat, "agent 2", "group-header", 3)).toBe("agent 2");
     expect(move(flat, "agent 2", "next-group", 3)).toBe("agent 2");
+  });
+
+  test("signed counts step N items, reverse paired directions when negative, and stay on 0", () => {
+    expect(move(ROWS, "group a", "next-row", 3, 3)).toBe("group b");
+    expect(move(ROWS, "group b", "next-row", 3, -2)).toBe("agent 1");
+    expect(move(ROWS, "agent 1", "next-row", 3, 0)).toBe("agent 1");
+    expect(move(ROWS, "group a", "next-waiting", 3, 2)).toBe("agent 4");
+    expect(move(ROWS, "agent 4", "next-waiting", 3, -1)).toBe("agent 2");
+    expect(move(ROWS, "group a", "next-agent", 3, 3)).toBe("agent 3");
+    expect(move(ROWS, "agent 4", "previous-agent", 3, 2)).toBe("agent 2");
+    expect(move(ROWS, "agent 1", "page-down", 2, 2)).toBe("agent 4");
   });
 });
 

@@ -183,15 +183,13 @@ export type Commands<T extends Table> = T[number]["commands"][number]["name"];
 
 /**
  * The commands that keyboard.ts runs on every page. A table binds their keys
- * by holding HELP and EVERYWHERE. A table that holds a "prefix-argument"
- * command, as each page's does in its list, has C-u.
+ * by holding HELP and EVERYWHERE.
  */
 export type SharedCommand =
   | "help"
   | typeof SUB_AGENTS.name
   | Commands<[typeof EVERYWHERE]>
   | WindowCommand
-  | "prefix-argument"
   | Commands<[typeof EDITING]>
   | Commands<[typeof MULTIPLE_CURSORS]>
   | Commands<[typeof LINES]>;
@@ -200,13 +198,6 @@ export const HELP = {
   name: "help",
   label: "Show the keys",
   keys: ["?"],
-} as const;
-
-/** C-u on a page where only resume-list takes it: the next resume-list picks a list. */
-const PREFIX_ARGUMENT = {
-  name: "prefix-argument",
-  label: "Prefix argument: the next resume-list picks a list",
-  keys: ["C-u"],
 } as const;
 
 /**
@@ -227,6 +218,22 @@ export const EVERYWHERE = {
   title: "Everywhere, also in text fields",
   context: "everywhere",
   commands: [
+    {
+      name: "prefix-argument",
+      label:
+        "Prefix argument: repeat or modify the next command (digits, -, or C-u again)",
+      keys: ["C-u"],
+    },
+    {
+      name: "digit-argument",
+      label: "Numeric prefix argument for the next command",
+      keys: ["C-1", "C-2", "C-3", "C-4", "C-5", "C-6", "C-7", "C-8", "C-9"],
+    },
+    {
+      name: "negative-argument",
+      label: "Negative prefix argument for the next command",
+      keys: ["M--"],
+    },
     { name: "palette", label: "Command palette", keys: ["M-x"] },
     {
       name: "resume-list",
@@ -984,13 +991,13 @@ export const LINES = {
     {
       name: "join-line",
       label:
-        "Join the line to the one before it, or the selected lines into one",
+        "Join the line to the one before it (with C-u, the next line), or the selected lines into one",
       keys: ["M-^", "C-c j j"],
     },
     {
       name: "join-next-line",
       label: "Join the next line to the line, or the selected lines into one",
-      keys: ["C-c j J", "C-u M-^", "C-u C-c j j"],
+      keys: ["C-c j J"],
     },
     {
       name: "join-lines-comma-separated",
@@ -1177,13 +1184,14 @@ export const EDITING = {
     // The mark, only with config.yaml's emacs-selection (see keyboard.ts).
     {
       name: "set-mark-command",
-      label: "Set the mark, or turn it off when pressed again",
+      label:
+        "Set the mark, turn it off when pressed again, or with C-u pop to the mark",
       keys: ["C-SPC", "C-@"],
     },
     {
       name: "pop-to-mark-command",
       label: "Jump to the mark, and take the next mark off the mark ring",
-      keys: ["C-u C-SPC", "C-u C-@"],
+      keys: [],
     },
     {
       name: "exchange-point-and-mark",
@@ -1438,15 +1446,7 @@ export const OVERVIEW = [
   {
     title: "Help and control",
     context: "list",
-    commands: [
-      HELP,
-      {
-        name: "prefix-argument",
-        label:
-          "Prefix argument: the next refresh forces, the next chip solos, the next resume-list picks a list",
-        keys: ["C-u"],
-      },
-    ],
+    commands: [HELP],
   },
   EVERYWHERE,
   WINDOWS,
@@ -1861,15 +1861,7 @@ export const CONVERSATION = [
   {
     title: "Help and control",
     context: "list",
-    commands: [
-      HELP,
-      {
-        name: "prefix-argument",
-        label:
-          "Prefix argument: the next t s applies to every conversation, the next C-M-u stays here, the next resume-list picks a list",
-        keys: ["C-u"],
-      },
-    ],
+    commands: [HELP],
   },
   EVERYWHERE,
   WINDOWS,
@@ -1895,7 +1887,7 @@ export const CONVERSATION = [
       {
         name: "mark-unread-stay",
         label: "Mark the agent unread and stay on this page",
-        keys: ["C-u C-M-u"],
+        keys: [],
       },
       SEARCH_PROMPTS,
       INSERT_CONVERSATION,
@@ -2039,7 +2031,6 @@ export const CLOSED = [
       MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
-      PREFIX_ARGUMENT,
     ],
   },
   EVERYWHERE,
@@ -2117,7 +2108,6 @@ export const STATS = [
       QUOTA_PAGE,
       MANAGE_GLOBAL_MCP,
       HELP,
-      PREFIX_ARGUMENT,
     ],
   },
   EVERYWHERE,
@@ -2218,7 +2208,6 @@ export const QUOTA = [
       STATS_PAGE,
       MANAGE_GLOBAL_MCP,
       HELP,
-      PREFIX_ARGUMENT,
     ],
   },
   EVERYWHERE,
@@ -2410,8 +2399,21 @@ export function inChord(
   );
 }
 
+/** The commands that construct a prefix argument for the next command. */
+export const ARG_COMMANDS = [
+  "prefix-argument",
+  "digit-argument",
+  "negative-argument",
+] as const;
+
 /** The commands that keyboard.ts and lookup read as one key. */
-const ONE_KEY = ["prefix-argument", "help", "cancel"];
+const ONE_KEY: readonly string[] = [...ARG_COMMANDS, "help", "cancel"];
+
+/** The ASCII digit 0-9 at the end of a single key name (e.g. "C-3" -> 3), or undefined. */
+export function digitOf(key: string): number | undefined {
+  const match = /^(?:C-)?(?:M-)?(?:s-)?([0-9])$/.exec(key);
+  return match ? Number(match[1]) : undefined;
+}
 
 /**
  * Whether a key types a character in a text field: SPC or a printable
@@ -2433,10 +2435,11 @@ function typesText(key: string): boolean {
  *   where both apply. A list or panel binding may take the keys of an
  *   "everywhere" one: it wins there (see lookup). A C-x sequence applies
  *   everywhere, so it may be bound only once;
- * - prefix-argument, help, or cancel bound to more than one key, since the
- *   lookup and the help read them as one key;
+ * - prefix-argument, digit-argument, negative-argument, help, or cancel
+ *   bound to a multi-key sequence, since lookup and help read them as one key;
+ * - a digit-argument key whose base key is not an ASCII digit 0-9;
  * - a cancel key after the first key of a sequence, where it cancels;
- * - a first key that types a character, such as x or SPC, in an
+ * - a first key that types a character, such as x or SPC, in a
  *   section other than "list", which apply in text fields;
  * - a chord in a "list" section, which has no text field.
  */
@@ -2448,6 +2451,8 @@ export function keyProblems(table: Table): string[] {
     ["editor", "writing", "text", "everywhere"],
   ];
   const found = new Set<string>();
+  const isArgCommand = (name: string): boolean =>
+    (ARG_COMMANDS as readonly string[]).includes(name);
   for (const contexts of together) {
     const bindings = table
       .flatMap((s) =>
@@ -2460,6 +2465,9 @@ export function keyProblems(table: Table): string[] {
         ),
       )
       .filter((b) => applies(b.context, b.sequence, contexts));
+    const localSequences = new Set(
+      bindings.filter((b) => b.context !== "everywhere").map((b) => b.sequence),
+    );
     for (const [i, a] of bindings.entries()) {
       for (const b of bindings.slice(i + 1)) {
         const [short, long] =
@@ -2469,10 +2477,22 @@ export function keyProblems(table: Table): string[] {
             found.add(
               `"${a.sequence}" is bound twice, to ${a.name} and ${b.name}`,
             );
-        } else if (long.sequence.startsWith(`${short.sequence} `))
-          found.add(
-            `"${short.sequence}" (${short.name}) starts "${long.sequence}" (${long.name})`,
-          );
+        } else if (long.sequence.startsWith(`${short.sequence} `)) {
+          if (
+            short.context === "everywhere" &&
+            isArgCommand(short.name) &&
+            localSequences.has(short.sequence)
+          )
+            continue;
+          if (isArgCommand(short.name))
+            found.add(
+              `"${long.sequence}" (${long.name}) starts with "${short.sequence}" (${short.name}); ${short.name} applies everywhere, so use ${short.sequence} before the base command instead`,
+            );
+          else
+            found.add(
+              `"${short.sequence}" (${short.name}) starts "${long.sequence}" (${long.name})`,
+            );
+        }
       }
     }
   }
@@ -2493,6 +2513,12 @@ export function keyProblems(table: Table): string[] {
         const [first = "", ...rest] = sequence.split(" ");
         if (ONE_KEY.includes(name) && rest.length)
           found.add(`${name} takes one key, not "${sequence}"`);
+        if (
+          name === "digit-argument" &&
+          !rest.length &&
+          digitOf(first) === undefined
+        )
+          found.add(`digit-argument key "${sequence}" must end in a digit 0-9`);
         const cancel = rest.find((k) => cancels.includes(k));
         if (cancel)
           found.add(
@@ -2513,28 +2539,114 @@ export function keyProblems(table: Table): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// Key sequences
-
-export type Lookup<C extends string> =
-  /** Run the command. `arg` says whether the prefix argument C-u came first. */
-  | { type: "run"; command: C; arg: boolean }
-  /** Wait for the next key. `next` lists each key sequence that can follow, to its end, such as "t 0" after C-x. */
-  | { type: "prefix"; next: { key: string; label: string }[] }
-  /** C-g or ESC ended the pending keys. */
-  | { type: "quit" }
-  /** The pending keys and this key make no binding. */
-  | { type: "undefined" }
-  /** No binding starts with this key: the browser keeps it. */
-  | { type: "unbound" };
+// Prefix arguments and key sequences
 
 /**
- * What a key does after the pending keys of a sequence, with the table's
- * bindings of the given contexts. The prefix argument C-u stays pending and
- * goes to the command after it.
+ * Emacs-style raw prefix argument:
+ * - universal: C-u (4), C-u C-u (16), C-u - C-u (-4)
+ * - minus: bare M-- or C-u - (numeric value -1)
+ * - number: explicit numeric count, e.g. C-3, C-u 3, C-u - 3, C-u 0
+ */
+export type PrefixArg =
+  | { kind: "universal"; value: number }
+  | { kind: "minus" }
+  | { kind: "number"; value: number };
+
+/** Whether any prefix argument was given. */
+export const hasPrefixArg = (arg: PrefixArg | undefined): boolean =>
+  arg !== undefined;
+
+/** Numeric value of a prefix argument: absent is 1, bare minus is -1. */
+export function prefixNumericValue(arg: PrefixArg | undefined): number {
+  if (!arg) return 1;
+  return arg.kind === "minus" ? -1 : arg.value;
+}
+
+/** Maximum magnitude allowed for counted edits and moves. */
+export const MAX_PREFIX_COUNT = 1000;
+
+/** Cap on stored raw prefix values so repeated C-u or digits never overflow to Infinity. */
+const MAX_STORED_ARG = 1_000_000_000;
+/** Cap on displayed argument key history (e.g. many leading zeroes). */
+const MAX_ARG_KEYS = 32;
+
+const capArgValue = (value: number): number =>
+  Math.max(-MAX_STORED_ARG, Math.min(MAX_STORED_ARG, value));
+
+const pushArgKey = (keys: readonly string[], key: string): readonly string[] =>
+  keys.length < MAX_ARG_KEYS
+    ? [...keys, key]
+    : [...keys.slice(0, MAX_ARG_KEYS - 1), "…"];
+
+/** Unfinished keyboard state: prefix argument entry and/or multi-key prefix. */
+export interface KeyState {
+  /** Accumulated prefix argument, if any. */
+  arg?: PrefixArg;
+  /** Whether argument entry is still accepting digits, '-', or C-u. */
+  reading: boolean;
+  /** Keys entered for the argument, for echo and undefined messages. */
+  argKeys: readonly string[];
+  /** Pending keys of an incomplete command sequence, e.g. ["C-x"]. */
+  pending: readonly string[];
+}
+
+export const EMPTY_KEY_STATE: KeyState = {
+  reading: false,
+  argKeys: [],
+  pending: [],
+};
+
+/** Whether any prefix argument entry or multi-key command sequence is in progress. */
+export function hasPendingKeys(state: KeyState): boolean {
+  return state.reading || state.arg !== undefined || state.pending.length > 0;
+}
+
+function applyDigit(arg: PrefixArg | undefined, digit: number): PrefixArg {
+  if (arg?.kind === "number") {
+    const next = arg.value * 10 + (arg.value < 0 ? -digit : digit);
+    return { kind: "number", value: capArgValue(next) };
+  }
+  if (arg?.kind === "minus") {
+    // Keep -0 as bare minus so C-u - 0 5 produces -5, as in Emacs.
+    return digit === 0 ? { kind: "minus" } : { kind: "number", value: -digit };
+  }
+  return { kind: "number", value: digit };
+}
+
+function applyNegative(arg: PrefixArg | undefined): PrefixArg | undefined {
+  if (arg?.kind === "number")
+    return arg.value === 0
+      ? { kind: "minus" }
+      : { kind: "number", value: -arg.value };
+  if (arg?.kind === "minus") return undefined;
+  return { kind: "minus" };
+}
+
+export type Lookup<C extends string> =
+  /** Run the command with its optional raw prefix argument. */
+  | { type: "run"; command: C; arg?: PrefixArg }
+  /** Wait for the next key (reading a prefix argument or waiting on a multi-key prefix). */
+  | {
+      type: "prefix";
+      state: KeyState;
+      next: { key: string; label: string }[];
+    }
+  /** C-g or ESC ended the pending keys or prefix argument. */
+  | { type: "quit" }
+  /** The pending keys and this key make no binding. */
+  | { type: "undefined"; keys: readonly string[] }
+  /** No binding starts with this key (and no multi-key sequence is pending). */
+  | { type: "unbound"; arg?: PrefixArg; argKeys: readonly string[] };
+
+/**
+ * What a key does after `state`, with the table's bindings of the given
+ * contexts. Prefix argument introducers (C-u, digit-argument,
+ * negative-argument) accumulate into `state.arg` while `state.pending` is
+ * empty, and carry the raw argument to the following command or unbound key.
  */
 export function lookup<T extends Table>(
   table: T,
-  pending: readonly string[],
+  state: KeyState,
   key: string,
   contexts: readonly Context[],
 ): Lookup<Commands<T>> {
@@ -2557,20 +2669,117 @@ export function lookup<T extends Table>(
     );
   const commandOf = (keys: readonly string[]) =>
     bindings.find((b) => b.sequence === keys.join(" "))?.command;
-  // C-g and ESC end a pending sequence, as C-g quits in Emacs, also where
-  // the page's own binding takes the key.
+  // C-g and ESC end a pending sequence or prefix argument, as C-g quits in
+  // Emacs, also where the page's own binding takes the key.
   const cancels = bindings.some(
     (b) => b.command === "cancel" && b.sequence === key,
   );
-  if (pending.length && cancels) return { type: "quit" };
-  const arg =
-    pending.length > 0 && commandOf(pending.slice(0, 1)) === "prefix-argument";
-  const keys = [...pending, key].slice(arg ? 1 : 0);
-  const command = commandOf(keys);
-  if (command === "prefix-argument") {
-    return arg ? { type: "undefined" } : { type: "prefix", next: [] };
+  if (hasPendingKeys(state) && cancels) return { type: "quit" };
+
+  if (state.pending.length === 0) {
+    // Plain digits and '-' right after C-u continue argument reading.
+    if (state.reading) {
+      if (/^[0-9]$/.test(key)) {
+        return {
+          type: "prefix",
+          state: {
+            arg: applyDigit(state.arg, Number(key)),
+            reading: true,
+            argKeys: pushArgKey(state.argKeys, key),
+            pending: [],
+          },
+          next: [],
+        };
+      }
+      if (key === "-" && state.arg?.kind === "universal") {
+        return {
+          type: "prefix",
+          state: {
+            arg: { kind: "minus" },
+            reading: true,
+            argKeys: pushArgKey(state.argKeys, key),
+            pending: [],
+          },
+          next: [],
+        };
+      }
+    }
+
+    const single = commandOf([key]);
+    if (single === "prefix-argument") {
+      if (!state.reading && state.arg !== undefined) {
+        return { type: "undefined", keys: [...state.argKeys, key] };
+      }
+      let arg: PrefixArg;
+      let reading = true;
+      if (!state.reading || state.arg === undefined) {
+        arg = { kind: "universal", value: 4 };
+      } else if (state.arg.kind === "universal") {
+        arg = { kind: "universal", value: capArgValue(state.arg.value * 4) };
+      } else if (state.arg.kind === "minus") {
+        arg = { kind: "universal", value: -4 };
+      } else {
+        // C-u after digits terminates digit reading while keeping the count
+        // (e.g. C-3 C-u 5 inserts "555").
+        arg = state.arg;
+        reading = false;
+      }
+      return {
+        type: "prefix",
+        state: {
+          arg,
+          reading,
+          argKeys: pushArgKey(state.argKeys, key),
+          pending: [],
+        },
+        next: [],
+      };
+    }
+    if (single === "digit-argument") {
+      if (!state.reading && state.arg !== undefined) {
+        return { type: "undefined", keys: [...state.argKeys, key] };
+      }
+      const digit = digitOf(key);
+      if (digit !== undefined) {
+        return {
+          type: "prefix",
+          state: {
+            arg: applyDigit(state.arg, digit),
+            reading: true,
+            argKeys: pushArgKey(state.argKeys, key),
+            pending: [],
+          },
+          next: [],
+        };
+      }
+    }
+    if (single === "negative-argument") {
+      if (!state.reading && state.arg !== undefined) {
+        return { type: "undefined", keys: [...state.argKeys, key] };
+      }
+      const nextArg = applyNegative(state.arg);
+      return {
+        type: "prefix",
+        state: {
+          ...(nextArg ? { arg: nextArg } : {}),
+          reading: true,
+          argKeys: pushArgKey(state.argKeys, key),
+          pending: [],
+        },
+        next: [],
+      };
+    }
   }
-  if (command) return { type: "run", command, arg };
+
+  const keys = [...state.pending, key];
+  const command = commandOf(keys);
+  if (command) {
+    return {
+      type: "run",
+      command,
+      ...(state.arg ? { arg: state.arg } : {}),
+    };
+  }
   const start = `${keys.join(" ")} `;
   // The first binding of a sequence wins, as in commandOf.
   const next = new Map<string, string>();
@@ -2582,10 +2791,22 @@ export function lookup<T extends Table>(
   if (next.size) {
     return {
       type: "prefix",
-      next: [...next].map(([key, label]) => ({ key, label })),
+      state: {
+        ...(state.arg ? { arg: state.arg } : {}),
+        reading: false,
+        argKeys: state.argKeys,
+        pending: keys,
+      },
+      next: [...next].map(([k, label]) => ({ key: k, label })),
     };
   }
-  return pending.length ? { type: "undefined" } : { type: "unbound" };
+  return state.pending.length
+    ? { type: "undefined", keys: [...state.argKeys, ...keys] }
+    : {
+        type: "unbound",
+        ...(state.arg ? { arg: state.arg } : {}),
+        argKeys: state.argKeys,
+      };
 }
 
 // ---------------------------------------------------------------------------
@@ -2625,43 +2846,67 @@ export type Move =
   | "next-prompt"
   | "previous-prompt";
 
+const OPPOSITE_MOVE: Partial<Record<Move, Move>> = {
+  "next-row": "previous-row",
+  "previous-row": "next-row",
+  "page-down": "page-up",
+  "page-up": "page-down",
+  "next-group": "previous-group",
+  "previous-group": "next-group",
+  "next-waiting": "previous-waiting",
+  "previous-waiting": "next-waiting",
+  "next-agent": "previous-agent",
+  "previous-agent": "next-agent",
+  "next-prompt": "previous-prompt",
+  "previous-prompt": "next-prompt",
+};
+
 /**
  * The key of the row that a move selects. Without a selection, every move
  * selects the first row. Moves stop at the ends of the list: when no row lies
  * that way, the selection stays. `page` is the number of rows in one screen.
+ * `count` repeats directional moves (negative reverses paired moves, 0 stays).
  */
 export function move(
   rows: readonly ShownRow[],
   selected: string | undefined,
   how: Move,
   page: number,
+  count = 1,
 ): string | undefined {
   const at = rows.findIndex((r) => r.key === selected);
   const current = rows[at];
   if (!current) return rows[0]?.key;
+  if (count === 0) return current.key;
+  const effective = count < 0 ? (OPPOSITE_MOVE[how] ?? how) : how;
+  const steps = Math.abs(count);
   const to = (i: number) =>
     rows[Math.max(0, Math.min(rows.length - 1, i))]?.key;
-  const ahead = (test: (r: ShownRow) => boolean) =>
-    (rows.slice(at + 1).find(test) ?? current).key;
-  const behind = (test: (r: ShownRow) => boolean) =>
-    (rows.slice(0, at).findLast(test) ?? current).key;
+  const ahead = (test: (r: ShownRow) => boolean) => {
+    const matches = rows.slice(at + 1).filter(test);
+    return (matches[Math.min(steps, matches.length) - 1] ?? current).key;
+  };
+  const behind = (test: (r: ShownRow) => boolean) => {
+    const matches = rows.slice(0, at).filter(test);
+    return (matches[Math.max(0, matches.length - steps)] ?? current).key;
+  };
   const isHeader = (r: ShownRow) => r.header;
   const isAgent = (r: ShownRow) => !r.header;
   const isWaiting = (r: ShownRow) => r.waiting;
   const isPrompt = (r: ShownRow) => r.prompt;
-  switch (how) {
+  switch (effective) {
     case "next-row":
-      return to(at + 1);
+      return to(at + steps);
     case "previous-row":
-      return to(at - 1);
+      return to(at - steps);
     case "first-row":
       return to(0);
     case "last-row":
       return to(rows.length - 1);
     case "page-down":
-      return to(at + page);
+      return to(at + page * steps);
     case "page-up":
-      return to(at - page);
+      return to(at - page * steps);
     case "next-group":
       return ahead(isHeader);
     case "previous-group":

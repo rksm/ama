@@ -29,6 +29,8 @@ export interface Target {
   session?: string;
   /** For another machine, the SSH command prefix that runs a command there. Null for this machine. */
   ssh: string[] | null;
+  /** Whether the live sync brings the machine to this dashboard's live commit (src/live/sync.ts). */
+  live?: boolean;
 }
 
 /**
@@ -66,13 +68,14 @@ export function sshPrefix(sshTarget: string): string[] {
 
 /** The targets of config.yaml's machines. A machine's label is its ID. */
 export function machineTargets(
-  machines: { label: string; ssh: string; session: string }[],
+  machines: { label: string; ssh: string; session: string; live: boolean }[],
 ): Target[] {
   return machines.map((m) => ({
     id: m.label,
     label: m.label,
     session: m.session,
     ssh: sshPrefix(m.ssh),
+    live: m.live,
   }));
 }
 
@@ -116,8 +119,16 @@ export interface MachineClient {
    * once. A runner that is not there answers not_open.
    */
   call(id: string, request: Record<string, unknown>): Promise<RunnerAnswer>;
-  /** Runs another machine command, such as `agent start`, and returns its output. Throws with its error. */
-  run(args: string[], stdin?: string | Uint8Array): Promise<string>;
+  /**
+   * Runs another machine command, such as `agent start`, and returns its
+   * output. Throws with its error. It may run for `timeoutMs`, by default
+   * RUN_TIMEOUT_MS.
+   */
+  run(
+    args: string[],
+    stdin?: string | Uint8Array,
+    timeoutMs?: number,
+  ): Promise<string>;
   /**
    * Follows the reply that the agent's harness writes now, through `ama
    * agent stream`, until stop. `onReply` gets each part of the runner's
@@ -299,12 +310,12 @@ export function connectMachine(
       if (runnerAnswer.error === "not_open") refresh();
       return runnerAnswer;
     },
-    async run(args, stdin = "") {
+    async run(args, stdin = "", timeoutMs = RUN_TIMEOUT_MS) {
       const { code, stdout, stderr } = await exec(
         target,
         args,
         stdin,
-        RUN_TIMEOUT_MS,
+        timeoutMs,
       );
       if (code !== 0) {
         throw new CommandFailed(

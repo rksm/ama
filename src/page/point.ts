@@ -12,13 +12,20 @@ import { popAvy } from "./avy-ui.ts";
 import type { TextEnd, TextSelection } from "./buffers.ts";
 import {
   type CursorText,
+  checkedCount,
   EDGE,
+  type EdgeMove,
   expandRegion,
   type Region,
   sentenceEnd,
   sentenceStart,
 } from "./keyboard.ts";
-import type { Commands, EDITING } from "./keys.ts";
+import {
+  type Commands,
+  type EDITING,
+  hasPrefixArg,
+  type PrefixArg,
+} from "./keys.ts";
 
 type Direction = "forward" | "backward";
 /** A place in the text: a text node and an offset in it. */
@@ -38,7 +45,7 @@ export interface Point {
    * the prompt box, which stands below the blocks as a shell's prompt below
    * its output.
    */
-  commands: Record<string, (arg?: boolean) => unknown>;
+  commands: Record<string, (arg?: PrefixArg) => unknown>;
   /** The text of all blocks, with the point as its cursor, for avy (avy-ui.ts). */
   text(): CursorText;
   /**
@@ -77,7 +84,7 @@ export interface Point {
    * its last line, and a move by more than a character goes on from there.
    * M-< goes to the start of the first block.
    */
-  fromPanel(command: string): void;
+  fromPanel(command: string, count?: number): void;
   /**
    * The parts of the page that show blocks, in the page's order, such as
    * the conversation, the pin box, and the side chat (options.part).
@@ -1112,19 +1119,53 @@ export function createPoint(options: {
     };
   }
 
+  /** Runs a signed directional move `|n|` times, carrying remaining forward steps into the prompt box. */
+  function repeatMove(
+    dir: 1 | -1,
+    arg: PrefixArg | undefined,
+    step: (direction: Direction) => boolean,
+    forwardCmd: string,
+  ): EdgeMove | undefined {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return undefined;
+    const signed = n * dir;
+    const direction: Direction = signed > 0 ? "forward" : "backward";
+    const steps = Math.abs(signed);
+    for (let i = 0; i < steps; i++) {
+      if (step(direction)) {
+        if (direction === "forward")
+          return {
+            edge: EDGE,
+            command: forwardCmd,
+            remaining: steps - 1 - i,
+          };
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
   const commands = {
-    "forward-char": () => onward(modify("forward", "character")),
-    "backward-char": () => modify("backward", "character"),
-    "forward-word": () => onward(modify("forward", "word")),
-    "backward-word": () => modify("backward", "word"),
+    "forward-char": (arg?: PrefixArg) =>
+      repeatMove(1, arg, (d) => modify(d, "character"), "forward-char"),
+    "backward-char": (arg?: PrefixArg) =>
+      repeatMove(-1, arg, (d) => modify(d, "character"), "forward-char"),
+    "forward-word": (arg?: PrefixArg) =>
+      repeatMove(1, arg, (d) => modify(d, "word"), "forward-word"),
+    "backward-word": (arg?: PrefixArg) =>
+      repeatMove(-1, arg, (d) => modify(d, "word"), "forward-word"),
     "beginning-of-line": () => modify("backward", "lineboundary"),
     "end-of-line": () => modify("forward", "lineboundary"),
-    "next-line": () => line("forward"),
-    "previous-line": () => line("backward"),
+    "next-line": (arg?: PrefixArg) =>
+      repeatMove(1, arg, (d) => line(d) === EDGE, "next-line"),
+    "previous-line": (arg?: PrefixArg) =>
+      repeatMove(-1, arg, (d) => line(d) === EDGE, "next-line"),
     "beginning-of-buffer": () => blockEdge("backward"),
     "end-of-buffer": () => blockEdge("forward"),
-    "forward-sentence": () => onward(sentence("forward")),
-    "backward-sentence": () => sentence("backward"),
+    "forward-sentence": (arg?: PrefixArg) =>
+      repeatMove(1, arg, (d) => sentence(d), "forward-sentence"),
+    "backward-sentence": (arg?: PrefixArg) =>
+      repeatMove(-1, arg, (d) => sentence(d), "forward-sentence"),
     "er/expand-region": () => {
       const at = selectedRegion();
       if (!at) return;
@@ -1145,8 +1186,10 @@ export function createPoint(options: {
       if (region[0] === region[1]) expanded = null;
       selectRegion(at.selection, at.text, region);
     },
-    "forward-paragraph": () => onward(paragraph("forward")),
-    "backward-paragraph": () => paragraph("backward"),
+    "forward-paragraph": (arg?: PrefixArg) =>
+      repeatMove(1, arg, (d) => paragraph(d), "forward-paragraph"),
+    "backward-paragraph": (arg?: PrefixArg) =>
+      repeatMove(-1, arg, (d) => paragraph(d), "forward-paragraph"),
     "select-word": () => {
       const word = (selection: Selection) =>
         selection.modify("extend", "forward", "word");
@@ -1192,8 +1235,8 @@ export function createPoint(options: {
     // at the point. Pressed again there, it turns the region off, as in Emacs.
     // With C-u, it goes back through the mark ring, or first back into the
     // text field where the last avy pick started (avy-ui.ts).
-    "set-mark-command": (arg?: boolean) => {
-      if (arg) {
+    "set-mark-command": (arg?: PrefixArg) => {
+      if (hasPrefixArg(arg)) {
         if (!popAvy()) popMark();
         return;
       }
@@ -1236,7 +1279,7 @@ export function createPoint(options: {
       marked = false;
     },
   } satisfies Partial<
-    Record<Commands<[typeof EDITING]>, (arg?: boolean) => unknown>
+    Record<Commands<[typeof EDITING]>, (arg?: PrefixArg) => unknown>
   >;
 
   const samePlace = (a: Place, b: Place): boolean =>
@@ -1445,13 +1488,20 @@ export function createPoint(options: {
     commands: Object.fromEntries(
       Object.entries(commands).map(([name, run]) => [
         name,
-        (arg?: boolean) => {
+        (arg?: PrefixArg) => {
           pending = undefined;
           let result: unknown;
           options.hold(() => {
             result = run(arg);
           });
-          if (result === EDGE) options.below();
+          if (
+            result === EDGE ||
+            (typeof result === "object" &&
+              result !== null &&
+              "edge" in result &&
+              (result as EdgeMove).edge === EDGE)
+          )
+            options.below();
           return result;
         },
       ]),
@@ -1545,7 +1595,7 @@ export function createPoint(options: {
       }
       return false;
     },
-    fromPanel: (command) =>
+    fromPanel: (command, count = 1) =>
       options.hold(() => {
         pending = undefined;
         // M-< goes to the start of the part above the prompt box, as at
@@ -1564,8 +1614,14 @@ export function createPoint(options: {
         if (command === "previous-line")
           selection.modify("move", "backward", "lineboundary");
         settle();
-        if (command !== "previous-line" && command !== "backward-char")
-          (commands as Record<string, () => unknown>)[command]?.();
+        const remaining =
+          command === "previous-line" || command === "backward-char"
+            ? count - 1
+            : count;
+        if (remaining > 0)
+          (commands as Record<string, (arg?: PrefixArg) => unknown>)[command]?.(
+            { kind: "number", value: remaining },
+          );
       }),
   };
 }

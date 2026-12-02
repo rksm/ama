@@ -338,11 +338,18 @@ profiles:
 # The machines that run agents besides this one, each with a label, an SSH
 # target, and the session that the dashboard follows there. This machine is
 # always one, with the server's --session. The server follows a change of
-# this list without a restart. For example:
+# this list without a restart. At each connect, the live sync brings a
+# machine to the live commit that this dashboard runs, over SSH; `live:
+# false` keeps a machine out of it, on the package that its deploy brings.
+# For example:
 #   machines:
 #     - label: agent-1
 #       ssh: agent-1
 #       session: main
+#     - label: tuxedo
+#       ssh: tuxedo
+#       session: main
+#       live: false
 machines: []
 
 # After how many days without activity an agent counts as stale, which the
@@ -514,6 +521,8 @@ keys:
     overview: [q]
     help: ["?"]
     prefix-argument: [C-u]
+    digit-argument: [C-1, C-2, C-3, C-4, C-5, C-6, C-7, C-8, C-9]
+    negative-argument: [M--]
     palette: [M-x]
     resume-list: [s-R]
     cancel: [C-g, ESC]
@@ -598,7 +607,7 @@ keys:
     mc/cycle-forward: [C-v]
     mc/cycle-backward: [M-v]
     join-line: [M-^, C-c j j]
-    join-next-line: [C-c j J, C-u M-^, C-u C-c j j]
+    join-next-line: [C-c j J]
     join-lines-comma-separated: ["C-c j ,"]
     join-lines-space-separated: [C-c j SPC]
     recenter-top-bottom: [C-l]
@@ -641,7 +650,7 @@ keys:
     er/expand-region: ["<key-chord> v m"]
     er/contract-region: ["<key-chord> d h"]
     set-mark-command: [C-SPC, C-@]
-    pop-to-mark-command: [C-u C-SPC, C-u C-@]
+    pop-to-mark-command: []
     exchange-point-and-mark: [C-x C-x]
     undo: [C-z, s-z]
   # The overview at /.
@@ -715,7 +724,7 @@ keys:
     edit-block: [e]
     rewind: [r]
     mark-unread: [C-M-u]
-    mark-unread-stay: [C-u C-M-u]
+    mark-unread-stay: []
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
     close-side-question: [C-c B]

@@ -16,24 +16,35 @@ import {
   readLog,
   type Service,
   short,
+  take,
   undo,
 } from "./apply.ts";
-import { readPointer } from "./code.ts";
+import { liveRepo, readPointer } from "./code.ts";
 import { evalCommand } from "./eval.ts";
 import { merge } from "./merge.ts";
 
 export const USAGE = `Usage:
-  ama live apply [--unit UNIT] [--url URL]
+  ama live apply [--here] [--unit UNIT] [--url URL]
       Make the HEAD of the worktree here live: rebase it onto the branch live,
       run the gate, restart the server on it, reload each runner whose logic
       changed, and check their health. A failed check goes back to the last
-      good commit.
-  ama live undo [--unit UNIT] [--url URL]
+      good commit. Then the dashboard brings its other machines to the
+      commit, unless --here keeps it on this machine.
+  ama live undo [--here] [--unit UNIT] [--url URL]
       Revert the commits of the last apply with a new commit here, and apply it.
+  ama live take COMMIT [--unit UNIT] [--url URL]
+      Make another machine's live commit live here, as an apply does but
+      without the gate. COMMIT must be in the repo that ama live repo names,
+      and must hold this machine's last good commit. Where no dashboard
+      service runs, only the runners take it. The live sync of the dashboards
+      runs it.
+  ama live repo
+      The path of this machine's repo of live commits, which the live sync
+      pushes into.
   ama live status [--url URL]
       The live commit, and the code that the server, each open page, each
       connected Ama app, and each runner's logic and holder run. A page shows
-      its path.
+      its path. Each other machine shows its last live sync.
   ama live eval COMPONENT FILE [--url URL]
       Import the module FILE in the server, an open page, a connected Ama app,
       or a runner's logic, call its default export with that component's live
@@ -69,9 +80,14 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
   try {
     switch (args[0]) {
       case "apply":
-        return await apply(dir, service, env, say);
+        return await apply(dir, service, env, say, flags.here);
       case "undo":
-        return await undo(dir, service, env, say);
+        return await undo(dir, service, env, say, flags.here);
+      case "take":
+        return await take(flags.positionals[0] as string, service, env, say);
+      case "repo":
+        say(await liveRepo(env));
+        return 0;
       case "eval": {
         const [component, file] = flags.positionals as [string, string];
         return await evalCommand(component, file, service, env, say);
@@ -120,19 +136,30 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
   }
 }
 
-/** The flags, and the arguments of eval: a component and a file. */
+/** The flags, and the arguments of eval (a component and a file) and take (a commit). */
 function parse(command: string | undefined, args: string[]) {
   const { values, positionals } = parseArgs({
     args,
-    options: { unit: { type: "string" }, url: { type: "string" } },
+    options: {
+      unit: { type: "string" },
+      url: { type: "string" },
+      here: { type: "boolean", default: false },
+      // A dashboard's machine client names its session in every command.
+      session: { type: "string" },
+    },
     allowPositionals: true,
   });
-  const wanted = command === "eval" ? 2 : 0;
+  if (values.here && command !== "apply" && command !== "undo") {
+    throw new Error("--here goes with apply and undo");
+  }
+  const wanted = command === "eval" ? 2 : command === "take" ? 1 : 0;
   if (positionals.length !== wanted) {
     throw new Error(
-      wanted
+      command === "eval"
         ? "eval takes a component and a file"
-        : `${command} takes no arguments`,
+        : command === "take"
+          ? "take takes a commit"
+          : `${command} takes no arguments`,
     );
   }
   return { ...values, positionals };
@@ -169,15 +196,24 @@ async function status(
     );
   }
   let server: string;
+  let machines: { id: string; label: string; live?: string | null }[] = [];
   try {
     const res = await fetch(new URL("/api/state", service.url), {
       signal: AbortSignal.timeout(2000),
     });
-    server = shown(((await res.json()) as { code?: string }).code);
+    const state = (await res.json()) as {
+      code?: string;
+      targets?: typeof machines;
+    };
+    server = shown(state.code);
+    machines = (state.targets ?? []).filter((t) => t.id !== "local");
   } catch (err) {
     server = `does not answer at ${service.url}: ${errorMessage(err)}`;
   }
   say(`server    ${server}`);
+  for (const { label, live } of machines) {
+    say(`machine ${label}  ${live ?? "no live sync yet"}`);
+  }
   try {
     const res = await fetch(new URL("/api/pages", service.url), {
       signal: AbortSignal.timeout(2000),

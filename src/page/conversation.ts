@@ -124,7 +124,15 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { copyLines } from "./copilot.ts";
-import { type DockPane, planDock } from "./dock-height.ts";
+import {
+  type DockManual,
+  type DockPane,
+  type DragPaneState,
+  dragDockPane,
+  hardDockMaxHeight,
+  planDock,
+  type ResizablePane,
+} from "./dock-height.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
@@ -148,6 +156,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  checkedCount,
   copyToClipboard,
   fieldText,
   openLinks,
@@ -158,7 +167,13 @@ import {
   echo as showEcho,
   showTitle,
 } from "./keyboard.ts";
-import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
+import {
+  CONVERSATION,
+  COPILOT,
+  hasPrefixArg,
+  keyName,
+  type PrefixArg,
+} from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
@@ -1986,7 +2001,7 @@ export function openConversation(
         label,
         key: commandKey(name),
         disabled,
-        run: () => RUN[name](false),
+        run: () => RUN[name](),
       });
       const toggle = (name: keyof typeof RUN, label: string, on: boolean) => ({
         ...command(name, label),
@@ -3361,16 +3376,72 @@ export function openConversation(
     const dock = byId("dock");
     let dockFrame = 0;
 
-    /** Applies or clears a dock pane's --pane-max cap without redundant DOM writes. */
-    function setPaneCap(
+    // Horizontal drag handles above each resizable dock box (pin, side, prompt).
+    const makeResizer = (
+      pane: ResizablePane,
+      label: string,
+    ): HTMLDivElement => {
+      const handle = document.createElement("div");
+      handle.className = "dock-resizer";
+      handle.dataset.resize = pane;
+      handle.title = `Drag to resize ${label}, double-click to reset`;
+      handle.setAttribute("role", "separator");
+      handle.setAttribute("aria-orientation", "horizontal");
+      handle.setAttribute("aria-label", `Resize ${label}`);
+      handle.hidden = true;
+      return handle;
+    };
+    const pinResizer = makeResizer("pin", "pin box");
+    if (pinBox) pinBox.node.before(pinResizer);
+    const sideResizer = makeResizer("side", "side chat");
+    agentPanel.node.querySelector(".side-box")?.before(sideResizer);
+    const promptResizer = makeResizer("prompt", "prompt box");
+    agentPanel.node.querySelector(".prompt-box")?.before(promptResizer);
+
+    const dockStorageKey = `ama-dock:${closedId !== null ? `closed/${closedId}` : `${machine}/${pane}`}`;
+    const loadManual = (): DockManual => {
+      try {
+        const raw = sessionStorage.getItem(dockStorageKey);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const out: DockManual = {};
+        for (const id of ["pin", "side", "prompt"] as const) {
+          const v = parsed[id];
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) out[id] = v;
+        }
+        return out;
+      } catch {
+        return {};
+      }
+    };
+    let manualHeights: DockManual = loadManual();
+    const saveManual = (): void => {
+      try {
+        if (
+          manualHeights.pin === undefined &&
+          manualHeights.side === undefined &&
+          manualHeights.prompt === undefined
+        ) {
+          sessionStorage.removeItem(dockStorageKey);
+        } else {
+          sessionStorage.setItem(dockStorageKey, JSON.stringify(manualHeights));
+        }
+      } catch {
+        // Storage can be unavailable in private windows.
+      }
+    };
+
+    /** Sets or clears a CSS custom property on `node` without redundant DOM writes. */
+    function setCssVar(
       node: HTMLElement | null,
+      name: string,
       px: number | undefined,
     ): void {
       if (!node) return;
       const next = px === undefined ? "" : `${px}px`;
-      if (node.style.getPropertyValue("--pane-max") !== next) {
-        if (next) node.style.setProperty("--pane-max", next);
-        else node.style.removeProperty("--pane-max");
+      if (node.style.getPropertyValue(name) !== next) {
+        if (next) node.style.setProperty(name, next);
+        else node.style.removeProperty(name);
       }
     }
 
@@ -3382,33 +3453,41 @@ export function openConversation(
     const naturalHeight = (node: HTMLElement): number =>
       node.scrollHeight + (node.offsetHeight - node.clientHeight);
 
-    /**
-     * Shares #dock's height budget among its open scrollable panes (pin box,
-     * side chat, question form, completion list, and prompt box) so the
-     * conversation stays visible between the sticky header and #dock
-     * (dock-height.ts).
-     */
-    function fitDock(): void {
-      const windowHeight = view.clientHeight;
-      if (dock.hidden || windowHeight <= 0) return;
-      // On a phone (<= 480 px), header.page-head has display: contents and only
-      // its .mode-line stays sticky.
-      const headHeight =
-        bar.offsetHeight ||
-        (bar.querySelector<HTMLElement>(".mode-line")?.offsetHeight ?? 0);
+    /** Sticky top header height (on phones, header.page-head has display: contents). */
+    const stickyHeadHeight = (): number =>
+      bar.offsetHeight ||
+      (bar.querySelector<HTMLElement>(".mode-line")?.offsetHeight ?? 0);
+
+    /** Currently visible scrollable elements inside #dock. */
+    function visibleDockNodes() {
       const visible = (selector: string): HTMLElement | null => {
         const node = dock.querySelector<HTMLElement>(selector);
         return isLaidOut(node) ? node : null;
       };
-      const pinNode = visible(".pin-box.open:not([hidden])");
-      const sideNode = visible(".side-box:not([hidden]):not(.aside)");
-      const questionNode = visible(
-        ".question-form:not([hidden]) .question-pages",
-      );
-      const completionNode = visible(".completion:not([hidden])");
-      const promptEditor = visible(
-        "form.prompt-form:not([hidden]) .prompt-editor",
-      );
+      return {
+        pinNode: visible(".pin-box.open:not([hidden])"),
+        sideNode: visible(".side-box:not([hidden]):not(.aside)"),
+        questionNode: visible(".question-form:not([hidden]) .question-pages"),
+        completionNode: visible(".completion:not([hidden])"),
+        promptEditor: visible("form.prompt-form:not([hidden]) .prompt-editor"),
+      };
+    }
+
+    /**
+     * Shares #dock's height budget among its open scrollable panes (pin box,
+     * side chat, question form, completion list, and prompt box) and applies
+     * any heights set by dragging the horizontal resizers (dock-height.ts).
+     */
+    function fitDock(): void {
+      const windowHeight = view.clientHeight;
+      if (dock.hidden || windowHeight <= 0) return;
+      const headHeight = stickyHeadHeight();
+      const { pinNode, sideNode, questionNode, completionNode, promptEditor } =
+        visibleDockNodes();
+
+      pinResizer.hidden = !pinNode;
+      sideResizer.hidden = !sideNode;
+      promptResizer.hidden = !promptEditor;
 
       for (const node of dock.querySelectorAll<HTMLElement>(
         ".pin-box, .side-box, .question-pages, .completion",
@@ -3419,7 +3498,8 @@ export function openConversation(
           node !== questionNode &&
           node !== completionNode
         ) {
-          setPaneCap(node, undefined);
+          setCssVar(node, "--pane-max", undefined);
+          setCssVar(node, "--pane-height", undefined);
         }
       }
 
@@ -3448,7 +3528,9 @@ export function openConversation(
         transient,
       );
 
-      let prompt: { current: number; min: number; cap: number } | undefined;
+      let prompt:
+        | { current: number; min: number; cap: number; floor: number }
+        | undefined;
       if (promptEditor) {
         const limits = agentPanel.promptLimits();
         currentPanes += promptEditor.offsetHeight;
@@ -3456,6 +3538,7 @@ export function openConversation(
           current: promptEditor.offsetHeight,
           min: limits.min,
           cap: limits.max,
+          floor: limits.floor,
         };
       }
 
@@ -3469,17 +3552,27 @@ export function openConversation(
         prompt,
         panes,
         transient,
+        manual: manualHeights,
       });
 
-      const dockMax = `${plan.dockMax}px`;
-      if (dock.style.getPropertyValue("--dock-max") !== dockMax) {
-        dock.style.setProperty("--dock-max", dockMax);
-      }
-      setPaneCap(pinNode, plan.paneCaps.get("pin"));
-      setPaneCap(sideNode, plan.paneCaps.get("side"));
-      setPaneCap(questionNode, plan.paneCaps.get("question"));
-      setPaneCap(completionNode, plan.paneCaps.get("completion"));
-      if (plan.promptMax !== null) agentPanel.setMaxHeight(plan.promptMax);
+      setCssVar(dock, "--dock-max", plan.dockMax);
+      const applyPane = (id: string, node: HTMLElement | null) => {
+        const fixed = plan.paneHeights.get(id);
+        if (fixed !== undefined) {
+          setCssVar(node, "--pane-height", fixed);
+          // Raise max-height alongside height so a dragged pin or side box can
+          // grow past its default 42%/38% cap up to hardDockMaxHeight.
+          setCssVar(node, "--pane-max", fixed);
+        } else {
+          setCssVar(node, "--pane-height", undefined);
+          setCssVar(node, "--pane-max", plan.paneCaps.get(id));
+        }
+      };
+      applyPane("pin", pinNode);
+      applyPane("side", sideNode);
+      applyPane("question", questionNode);
+      applyPane("completion", completionNode);
+      if (plan.promptLimit !== null) agentPanel.setDockHeight(plan.promptLimit);
     }
 
     function scheduleFitDock(): void {
@@ -3489,6 +3582,142 @@ export function openConversation(
         fitDock();
       });
     }
+
+    // Dragging a .dock-resizer (or the top border of #dock in the margins)
+    // resizes that box directly, tracking the pointer 1:1. Double-clicking a
+    // handle resets that box back to automatic sizing.
+    dock.addEventListener(
+      "pointerdown",
+      (down) => {
+        if (down.button !== 0) return;
+        const nodes = visibleDockNodes();
+        const handle =
+          down.target instanceof Element
+            ? down.target.closest<HTMLElement>(".dock-resizer")
+            : null;
+        let target: ResizablePane | null =
+          (handle?.dataset.resize as ResizablePane | undefined) ?? null;
+        if (
+          !target &&
+          down.target === dock &&
+          down.clientY - dock.getBoundingClientRect().top <= 10
+        ) {
+          target = nodes.pinNode
+            ? "pin"
+            : nodes.sideNode
+              ? "side"
+              : nodes.promptEditor
+                ? "prompt"
+                : null;
+        }
+        if (!target) return;
+        const windowHeight = view.clientHeight;
+        if (windowHeight <= 0) return;
+        const active: DragPaneState[] = [];
+        let currentPanes = 0;
+        if (nodes.pinNode) {
+          currentPanes += nodes.pinNode.offsetHeight;
+          active.push({
+            id: "pin",
+            height: nodes.pinNode.offsetHeight,
+            floor: 64,
+            clamped:
+              nodes.pinNode.scrollHeight > nodes.pinNode.clientHeight + 2,
+          });
+        }
+        if (nodes.sideNode) {
+          currentPanes += nodes.sideNode.offsetHeight;
+          active.push({
+            id: "side",
+            height: nodes.sideNode.offsetHeight,
+            floor: 64,
+            clamped:
+              nodes.sideNode.scrollHeight > nodes.sideNode.clientHeight + 2,
+          });
+        }
+        if (nodes.questionNode) currentPanes += nodes.questionNode.offsetHeight;
+        if (nodes.completionNode)
+          currentPanes += nodes.completionNode.offsetHeight;
+        if (nodes.promptEditor) {
+          const ta =
+            nodes.promptEditor.querySelector<HTMLTextAreaElement>("textarea");
+          currentPanes += nodes.promptEditor.offsetHeight;
+          active.push({
+            id: "prompt",
+            height: nodes.promptEditor.offsetHeight,
+            floor: agentPanel.promptLimits().floor,
+            clamped: ta ? ta.scrollHeight > ta.clientHeight + 2 : false,
+          });
+        }
+        if (!active.some((p) => p.id === target)) return;
+
+        down.preventDefault();
+        const totalNaturalDock =
+          dock.scrollHeight + (dock.offsetHeight - dock.clientHeight);
+        const chromeHeight = Math.max(0, totalNaturalDock - currentPanes);
+        const otherNonResizable =
+          (nodes.questionNode?.offsetHeight ?? 0) +
+          (nodes.completionNode?.offsetHeight ?? 0);
+        const hardBudget = Math.max(
+          0,
+          hardDockMaxHeight(windowHeight, stickyHeadHeight()) -
+            chromeHeight -
+            otherNonResizable,
+        );
+        const startManual: DockManual = { ...manualHeights };
+        const captureEl = handle ?? dock;
+        const activeHandle =
+          handle ??
+          (target === "pin"
+            ? pinResizer
+            : target === "side"
+              ? sideResizer
+              : promptResizer);
+        activeHandle.classList.add("dragging");
+        captureEl.setPointerCapture(down.pointerId);
+        let moved = false;
+        const onMove = (e: PointerEvent) => {
+          const dy = e.clientY - down.clientY;
+          if (!moved && Math.abs(dy) < 1) return;
+          moved = true;
+          manualHeights = dragDockPane({
+            target,
+            dy,
+            startManual,
+            active,
+            hardBudget,
+          });
+          fitDock();
+        };
+        const end = () => {
+          activeHandle.classList.remove("dragging");
+          captureEl.removeEventListener("pointermove", onMove);
+          if (moved) saveManual();
+        };
+        captureEl.addEventListener("pointermove", onMove);
+        captureEl.addEventListener("lostpointercapture", end, { once: true });
+      },
+      { signal },
+    );
+
+    dock.addEventListener(
+      "dblclick",
+      (e) => {
+        const handle =
+          e.target instanceof Element
+            ? e.target.closest<HTMLElement>(".dock-resizer")
+            : null;
+        const target = handle?.dataset.resize as ResizablePane | undefined;
+        if (!target || manualHeights[target] === undefined) return;
+        e.preventDefault();
+        const next: DockManual = { ...manualHeights };
+        delete next[target];
+        manualHeights = next;
+        saveManual();
+        fitDock();
+      },
+      { signal },
+    );
 
     /**
      * The block of the pin `address` that the conversation holds: on the
@@ -3750,8 +3979,16 @@ export function openConversation(
     }
 
     /** C-x r n and C-x r p: the pin box shows the next pin, or the previous one, open or folded as it was. */
-    function stepPin(by: 1 | -1): void {
-      if (pinBox?.step(by)) return;
+    function stepPin(by: 1 | -1, arg?: PrefixArg): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const dir: 1 | -1 = n * by > 0 ? 1 : -1;
+      let moved = false;
+      for (let i = 0; i < Math.abs(n); i++) {
+        if (!pinBox?.step(dir)) break;
+        moved = true;
+      }
+      if (moved) return;
       echo(
         subagentId !== null
           ? "A subagent's page has no pins"
@@ -4031,7 +4268,7 @@ export function openConversation(
      * too: C-c C-n goes on into the box, and C-c C-p in the box goes to its
      * text's start, and from there to the last block.
      */
-    function blockMove(direction: "forward" | "backward"): void {
+    function blockMoveStep(direction: "forward" | "backward"): void {
       const box = focusedBox();
       const back = direction === "backward";
       if (box && !back) return;
@@ -4058,6 +4295,17 @@ export function openConversation(
       });
       // In the box, the cursor is at the conversation's end.
       if (focusedBox()) followBottom(false);
+    }
+
+    function blockMove(
+      direction: "forward" | "backward",
+      arg?: PrefixArg,
+    ): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const effective: "forward" | "backward" =
+        n < 0 ? (direction === "forward" ? "backward" : "forward") : direction;
+      for (let i = 0; i < Math.abs(n); i++) blockMoveStep(effective);
     }
 
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
@@ -5020,18 +5268,27 @@ export function openConversation(
      * PgDn and PgUp in the panel: scrolls one screen, as the wheel does. The
      * focus and the selection stay, so Robert can read back while he types.
      */
-    function scrollFromPanel(direction: 1 | -1): void {
+    function scrollFromPanel(direction: 1 | -1, arg?: PrefixArg): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const signed = direction * n;
       const { top, bottom } = readingArea();
-      if (direction < 0) pinned = false;
-      view.scrollTop += direction * (bottom - top);
+      if (signed < 0) pinned = false;
+      view.scrollTop += signed * (bottom - top);
     }
 
     /** C-v and M-v in the list. In a box, the cursor follows the scroll, and the conversation keeps its following of the bottom. */
-    function pageScroll(direction: 1 | -1): void {
+    function pageScroll(direction: 1 | -1, arg?: PrefixArg): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const dir: 1 | -1 = n * direction > 0 ? 1 : -1;
+      const steps = Math.abs(n);
       if ((point.part() ?? "conversation") === "conversation")
-        hold(() => scrollScreen(direction));
+        hold(() => {
+          for (let i = 0; i < steps; i++) scrollScreen(dir);
+        });
       else {
-        scrollScreen(direction);
+        for (let i = 0; i < steps; i++) scrollScreen(dir);
         point.follow();
       }
     }
@@ -5663,29 +5920,43 @@ export function openConversation(
     /** Collapse all, or Expand all when nothing is open. */
     const toggleAll = () => setAll(!container.querySelector(OPEN_BLOCK));
 
-    const RUN: Run<typeof CONVERSATION> = {
-      "next-block": () => hold(() => moveSelection("next-row")),
-      "previous-block": () => hold(() => moveSelection("previous-row")),
-      "backward-block": () => blockMove("backward"),
-      "forward-block": () => blockMove("forward"),
-      // The prompt box holds the prompt after the last one: M-n goes on into
-      // it, and M-p in the box goes to the last prompt.
-      "next-prompt": () => {
+    const stepPrompt = (dir: 1 | -1, arg?: PrefixArg): void => {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const forward = n * dir > 0;
+      const steps = Math.abs(n);
+      if (forward) {
         if (focusedBox()) return;
-        const block = selectedBlock();
-        hold(() => moveSelection("next-prompt"));
-        if (selectedBlock() !== block) return;
-        agentPanel.focus();
-        if (focusedBox()) followBottom(false);
-      },
-      "previous-prompt": () =>
-        hold(() => {
+        for (let i = 0; i < steps; i++) {
+          const block = selectedBlock();
+          hold(() => moveSelection("next-prompt"));
+          if (selectedBlock() !== block) continue;
+          agentPanel.focus();
+          if (focusedBox()) followBottom(false);
+          return;
+        }
+        return;
+      }
+      hold(() => {
+        for (let i = 0; i < steps; i++) {
           const box = focusedBox();
           box?.blur();
           if (box) moveSelection("last-row");
           if (!box || selectedBlock()?.dataset.prompt === undefined)
             moveSelection("previous-prompt");
-        }),
+        }
+      });
+    };
+
+    const RUN: Run<typeof CONVERSATION> = {
+      "next-block": (arg) => hold(() => moveSelection("next-row", arg)),
+      "previous-block": (arg) => hold(() => moveSelection("previous-row", arg)),
+      "backward-block": (arg) => blockMove("backward", arg),
+      "forward-block": (arg) => blockMove("forward", arg),
+      // The prompt box holds the prompt after the last one: M-n goes on into
+      // it, and M-p in the box goes to the last prompt.
+      "next-prompt": (arg) => stepPrompt(1, arg),
+      "previous-prompt": (arg) => stepPrompt(-1, arg),
       // M-<, as the start of the buffer, part by part (partOf): the start of
       // the part that holds the point, and from there the start of the part
       // above. The prompt box's M-< goes on into the part above it
@@ -5724,18 +5995,23 @@ export function openConversation(
         if (box instanceof HTMLTextAreaElement)
           box.setSelectionRange(box.value.length, box.value.length);
       },
-      "page-down": () => pageScroll(1),
-      "page-up": () => pageScroll(-1),
+      "page-down": (arg) => pageScroll(1, arg),
+      "page-up": (arg) => pageScroll(-1, arg),
       recenter: () => hold(recenter),
-      "scroll-down": () => scrollFromPanel(1),
-      "scroll-up": () => scrollFromPanel(-1),
+      "scroll-down": (arg) => scrollFromPanel(1, arg),
+      "scroll-up": (arg) => scrollFromPanel(-1, arg),
       // As the wheel does, wherever the focus is: it and the selection stay.
-      "scroll-line-down": () => {
-        view.scrollTop += LINES;
+      "scroll-line-down": (arg) => {
+        const n = checkedCount(arg);
+        if (!n) return;
+        if (n < 0) pinned = false;
+        view.scrollTop += n * LINES;
       },
-      "scroll-line-up": () => {
-        pinned = false;
-        view.scrollTop -= LINES;
+      "scroll-line-up": (arg) => {
+        const n = checkedCount(arg);
+        if (!n) return;
+        if (n > 0) pinned = false;
+        view.scrollTop -= n * LINES;
       },
 
       // At a block that folds, TAB clicks what a click would: the block's
@@ -5780,8 +6056,9 @@ export function openConversation(
       "view-block": () => void viewBlock(),
 
       "show-summary": (arg) => {
-        showSummary(!summaryShown, arg);
-        if (arg)
+        const everywhere = hasPrefixArg(arg);
+        showSummary(!summaryShown, everywhere);
+        if (everywhere)
           echo(
             summaryShown
               ? "Every conversation shows its summary"
@@ -5813,7 +6090,7 @@ export function openConversation(
         else echo("No agent link at the cursor");
       },
       back: goBack,
-      "mark-unread": (arg) => markUnread(arg),
+      "mark-unread": (arg) => markUnread(hasPrefixArg(arg)),
       "mark-unread-stay": () => markUnread(true),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
@@ -5861,8 +6138,8 @@ export function openConversation(
         else echo("No pin to go to");
       },
       "back-from-pinned": backFromPinned,
-      "next-pin": () => stepPin(1),
-      "previous-pin": () => stepPin(-1),
+      "next-pin": (arg) => stepPin(1, arg),
+      "previous-pin": (arg) => stepPin(-1, arg),
       // On a closed agent's page, R resumes the agent itself.
       resume: () => {
         if (closedId !== null) {
@@ -5921,14 +6198,14 @@ export function openConversation(
         withLiveAgent("switches the permission mode of", (a) =>
           switchMode(lastingNotice, signal, machine, a),
         ),
-      close: (arg) => closeAgent("close", arg),
+      close: (arg) => closeAgent("close", hasPrefixArg(arg)),
       "close-and-cleanup": () => closeAgent("cleanup"),
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),
       "answer-question": () => agentPanel.answerQuestion(),
       // The writing keys act on the block editor while it has the focus, and
       // else on the prompt box.
-      newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
+      newline: (arg) => (focusedEditor()?.text ?? agentPanel).newline(arg),
       ...agentPanel.immediateSend,
       // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {

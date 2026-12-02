@@ -249,6 +249,8 @@ export interface TargetInfo {
   /** When the next connection attempt starts, in ms since the epoch. */
   retryAt: number | null;
   workspaces: WorkspaceView[];
+  /** The last live sync to the machine: what its take said, or why it failed (src/live/sync.ts). */
+  live?: string;
 }
 
 export interface TargetView extends TargetInfo {
@@ -884,6 +886,10 @@ export class Store {
     retryAt: number | null = null,
   ): void {
     this.updateInfo(id, { status, error, retryAt });
+  }
+
+  setLive(id: string, live: string): void {
+    this.updateInfo(id, { live });
   }
 
   applySnapshot(id: string, snapshot: Snapshot, now = Date.now()): void {

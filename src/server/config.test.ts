@@ -517,6 +517,30 @@ test("a bad keys section is refused with each problem", () => {
     expect(message).toContain(problem);
 });
 
+test("legacy literal C-u sequences and non-digit digit-argument bindings are refused", () => {
+  const text = [
+    "keys:",
+    "  general:",
+    "    digit-argument: [C-a]",
+    "    pop-to-mark-command: [C-u C-SPC]",
+    "  conversation:",
+    "    mark-unread-stay: [C-u C-M-u]",
+  ].join("\n");
+  let message = "";
+  try {
+    parseConfig(text);
+  } catch (err) {
+    message = String(err);
+  }
+  expect(message).toContain('digit-argument key "C-a" must end in a digit 0-9');
+  expect(message).toContain(
+    '"C-u C-SPC" (pop-to-mark-command) starts with "C-u" (prefix-argument)',
+  );
+  expect(message).toContain(
+    '"C-u C-M-u" (mark-unread-stay) starts with "C-u" (prefix-argument)',
+  );
+});
+
 test("profiles replace the defaults of their names, and take the rest from their harness's", () => {
   expect(DEFAULT_CONFIG.profiles.claude).toEqual({
     harness: "claude",
@@ -597,13 +621,13 @@ test("profiles replace the defaults of their names, and take the rest from their
     expect(() => parseConfig(`profiles:\n  ${bad}\n`)).toThrow(problem);
 });
 
-test("machines lists the machines besides this one, each with a label, an SSH target, and a session", () => {
+test("machines lists the machines besides this one, each with a label, an SSH target, a session, and the live sync on or off", () => {
   expect(DEFAULT_CONFIG.machines).toEqual([]);
   const text =
-    "machines:\n  - {label: agent-1, ssh: robert@agent-1, session: main}\n  - {label: mac, ssh: mac, session: ama-2}\n";
+    "machines:\n  - {label: agent-1, ssh: robert@agent-1, session: main}\n  - {label: mac, ssh: mac, session: ama-2, live: false}\n";
   expect(parseConfig(text).machines).toEqual([
-    { label: "agent-1", ssh: "robert@agent-1", session: "main" },
-    { label: "mac", ssh: "mac", session: "ama-2" },
+    { label: "agent-1", ssh: "robert@agent-1", session: "main", live: true },
+    { label: "mac", ssh: "mac", session: "ama-2", live: false },
   ]);
   expect(parseConfig("machines:\n").machines).toEqual([]);
   for (const [bad, problem] of [
@@ -637,6 +661,10 @@ test("machines lists the machines besides this one, each with a label, an SSH ta
     [
       "machines: [{label: a, ssh: a}]",
       "machines[0].session must be a session name",
+    ],
+    [
+      "machines: [{label: a, ssh: a, session: s, live: no}]",
+      "machines[0].live must be true or false",
     ],
   ])
     expect(() => parseConfig(`${bad}\n`)).toThrow(problem);
@@ -693,7 +721,7 @@ test("readConfig gives the defaults for a missing file and throws for a broken o
     expect(readConfig(file)).toEqual(DEFAULT_CONFIG);
     await writeFile(file, "machines: [{label: a, ssh: a, session: main}]\n");
     expect(readConfig(file).machines).toEqual([
-      { label: "a", ssh: "a", session: "main" },
+      { label: "a", ssh: "a", session: "main", live: true },
     ]);
     await writeFile(file, "machines: nope\n");
     expect(() => readConfig(file)).toThrow("machines must be a list");
