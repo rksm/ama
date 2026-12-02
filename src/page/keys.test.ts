@@ -584,6 +584,16 @@ describe("lookup", () => {
       type: "undefined",
     });
     expect(lookup(OVERVIEW, ["C-u"], "z", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(CONVERSATION, ["C-u"], "C-M-u", LIST)).toEqual({
+      type: "run",
+      command: "mark-unread",
+      arg: true,
+    });
+    expect(lookup(CONVERSATION, ["C-u"], "C-M-u", PANEL)).toEqual({
+      type: "run",
+      command: "mark-unread-stay",
+      arg: false,
+    });
   });
 });
 

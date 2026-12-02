@@ -643,10 +643,20 @@ export function openConversation(
   let marking = false;
   /** The first agent message came: the page has opened. */
   let pageOpened = false;
+  /**
+   * The turn count at which C-u C-M-u marked this conversation unread while
+   * staying on it. While the agent stays at or below this turn count, this
+   * page does not mark it read again; a newer turn clears it.
+   */
+  let keptUnreadAt: number | null = null;
 
   async function markRead(): Promise<void> {
     const agent = gone ? null : agentMessage?.agent;
     if (readOnly || marking || !agent || !isUnread(agent)) return;
+    if (keptUnreadAt !== null) {
+      if ((agent.record.runner?.turns ?? 0) <= keptUnreadAt) return;
+      keptUnreadAt = null;
+    }
     if (document.visibilityState !== "visible" || !inActive()) return;
     if (!document.hasFocus()) return;
     marking = true;
@@ -5244,13 +5254,14 @@ export function openConversation(
     }
 
     /**
-     * Marks the agent unread and goes back, as to come back to it later. The
-     * page goes first: while it shows the agent, it marks it read at each
-     * change (markRead), so it would take the mark back at once. The tab's
-     * store takes the mark before the server does (setUnread), so the
-     * overview selects the agent also under "Unread only".
+     * Marks the agent unread and goes back, as to come back to it later. With
+     * `stay` (C-u C-M-u), stays on the page and holds markRead off for this
+     * turn count so the page does not take the mark back at once. Otherwise the
+     * page goes first, and the tab's store takes the mark before the server
+     * does (setUnread), so the overview selects the agent also under "Unread
+     * only".
      */
-    function markUnread(): void {
+    function markUnread(stay = false): void {
       const agent = gone ? null : agentMessage?.agent;
       if (readOnly || !agent) {
         echo("Only a live agent's page marks its agent unread");
@@ -5263,10 +5274,16 @@ export function openConversation(
         return;
       }
       const name = agent.record.name ?? pane;
+      const wasUnread = isUnread(agent);
+      const prevKept = keptUnreadAt;
+      if (stay) keptUnreadAt = agent.record.runner?.turns ?? 0;
       setUnread(machine, pane, true);
-      goBack();
+      if (!stay) goBack();
       void act(machine, pane, "unread").then((error) => {
-        if (error) setUnread(machine, pane, false);
+        if (error) {
+          if (stay) keptUnreadAt = prevKept;
+          if (!wasUnread) setUnread(machine, pane, false);
+        }
         echo(
           error
             ? `Marking ${name} unread failed: ${error}`
@@ -5522,7 +5539,8 @@ export function openConversation(
         else echo("No agent link at the cursor");
       },
       back: goBack,
-      "mark-unread": markUnread,
+      "mark-unread": (arg) => markUnread(arg),
+      "mark-unread-stay": () => markUnread(true),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),

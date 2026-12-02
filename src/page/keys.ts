@@ -1445,11 +1445,12 @@ const POINT: readonly string[] = [
 
 /**
  * Marks the agent unread and goes back to the overview, to come back to it
- * later. The conversation page binds it in the list and in the panel.
+ * later. With C-u, stays on the page. The conversation page binds it in the
+ * list and in the panel.
  */
 const MARK_UNREAD = {
   name: "mark-unread",
-  label: "Mark the agent unread, and go back to the overview",
+  label: "Mark the agent unread and go back to the overview (with C-u, stay)",
   keys: ["C-M-u"],
 } as const;
 
@@ -1787,7 +1788,7 @@ export const CONVERSATION = [
       {
         name: "prefix-argument",
         label:
-          "Prefix argument: the next t s applies to every conversation, the next resume-list picks a list",
+          "Prefix argument: the next t s applies to every conversation, the next C-M-u stays here, the next resume-list picks a list",
         keys: ["C-u"],
       },
     ],
@@ -1813,6 +1814,11 @@ export const CONVERSATION = [
         keys: ["C-c C-r"],
       },
       MARK_UNREAD,
+      {
+        name: "mark-unread-stay",
+        label: "Mark the agent unread and stay on this page",
+        keys: ["C-u C-M-u"],
+      },
       SEARCH_PROMPTS,
       INSERT_CONVERSATION,
       ...SENT_PROMPTS,
