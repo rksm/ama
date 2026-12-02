@@ -3,9 +3,9 @@
 // - context menu items for a link, a misspelled word in an editable field, an
 //   image, and selected text, read from the main process by patching
 //   Menu.prototype.popup via the eval path;
-// - shared zoom via C-=, C-+, C--, and C-0 across all tabs, new tabs, and the
-//   strip, persisted in host.dataDir across relaunches, with no duplicate
-//   listeners after a live logic swap;
+// - shared zoom via C-=, C-+, C--, and C-0 across all tabs and new tabs (also
+//   triggered from the strip while the strip stays at 100 %), persisted in
+//   host.dataDir across relaunches, with no leaked listeners after a live swap;
 // - real X11 mouse back and forward buttons (xdotool click 8 / 9) stepping
 //   exactly one entry per click over three history entries so frame.ts's
 //   popstate steps the active window.
@@ -1028,7 +1028,7 @@ describe("Ama Chrome features (phase 5)", () => {
   );
 
   test(
-    "zoom keys zoom all tabs and the strip together, apply to new tabs, survive relaunch and live swap",
+    "zoom keys zoom all tabs (keeping the strip at 100 %), apply to new tabs, survive relaunch and live swap",
     async () => {
       const readZooms = () =>
         runAppEval<{ strip: number; tabs: number[] }>(`
@@ -1093,35 +1093,35 @@ describe("Ama Chrome features (phase 5)", () => {
         `window.__amaZoomKeySawPage = false; window.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "=") window.__amaZoomKeySawPage = true; });`,
       );
 
-      // Press C-= -> 110 %.
+      // Press C-= -> tabs 110 %, strip stays 100 %.
       await sendKey("selected-tab", "=", ["control"]);
       await waitFor(async () => {
         const z = await readZooms();
         return (
-          Math.abs(z.strip - 1.1) < 1e-3 &&
+          Math.abs(z.strip - 1) < 1e-3 &&
           z.tabs.every((f) => Math.abs(f - 1.1) < 1e-3)
         );
-      }, "all tabs and strip zoomed to 1.1 after C-=");
+      }, "all tabs zoomed to 1.1 after C-= while strip stayed at 1.0");
       expect(await cdpEval<boolean>(tab2Ws, "window.__amaZoomKeySawPage")).toBe(
         false,
       );
 
-      // Press C-+ -> 125 %.
+      // Press C-+ -> tabs 125 %, strip stays 100 %.
       await sendKey("selected-tab", "+", ["control", "shift"]);
       await waitFor(async () => {
         const z = await readZooms();
         return (
-          Math.abs(z.strip - 1.25) < 1e-3 &&
+          Math.abs(z.strip - 1) < 1e-3 &&
           z.tabs.every((f) => Math.abs(f - 1.25) < 1e-3)
         );
-      }, "all tabs and strip zoomed to 1.25 after C-+");
+      }, "all tabs zoomed to 1.25 after C-+ while strip stayed at 1.0");
 
       // C-_ (Emacs undo) and C-M-= must not zoom.
       await sendKey("selected-tab", "_", ["control", "shift"]);
       await sendKey("selected-tab", "=", ["control", "alt"]);
       await Bun.sleep(150);
       const afterIgnoredKeys = await readZooms();
-      expect(afterIgnoredKeys.strip).toBeCloseTo(1.25, 3);
+      expect(afterIgnoredKeys.strip).toBeCloseTo(1, 3);
       for (const f of afterIgnoredKeys.tabs) expect(f).toBeCloseTo(1.25, 3);
 
       // A tab opened later inherits the shared 125 % zoom factor.
@@ -1136,19 +1136,21 @@ describe("Ama Chrome features (phase 5)", () => {
       await waitFor(async () => {
         const z = await readZooms();
         return (
-          z.tabs.length === 3 && z.tabs.every((f) => Math.abs(f - 1.25) < 1e-3)
+          Math.abs(z.strip - 1) < 1e-3 &&
+          z.tabs.length === 3 &&
+          z.tabs.every((f) => Math.abs(f - 1.25) < 1e-3)
         );
       }, "newly opened third tab inherited zoom factor 1.25");
 
-      // Press C-- from the strip view -> 110 % everywhere.
+      // Press C-- from the strip view -> tabs zoom to 110 %, strip stays 100 %.
       await sendKey("strip", "-", ["control"]);
       await waitFor(async () => {
         const z = await readZooms();
         return (
-          Math.abs(z.strip - 1.1) < 1e-3 &&
+          Math.abs(z.strip - 1) < 1e-3 &&
           z.tabs.every((f) => Math.abs(f - 1.1) < 1e-3)
         );
-      }, "C-- from strip zoomed all tabs and strip to 1.1");
+      }, "C-- from strip zoomed all tabs to 1.1 while strip stayed at 1.0");
 
       // Live logic swap: attachChrome re-wires without leaking listeners.
       const countListeners = () =>
@@ -1176,7 +1178,7 @@ describe("Ama Chrome features (phase 5)", () => {
       await waitFor(async () => {
         const z = await readZooms();
         return (
-          Math.abs(z.strip - 1.25) < 1e-3 &&
+          Math.abs(z.strip - 1) < 1e-3 &&
           z.tabs.every((f) => Math.abs(f - 1.25) < 1e-3)
         );
       }, "single zoom step after live logic swap");
@@ -1184,7 +1186,7 @@ describe("Ama Chrome features (phase 5)", () => {
       await waitFor(async () => {
         const z = await readZooms();
         return (
-          Math.abs(z.strip - 1.1) < 1e-3 &&
+          Math.abs(z.strip - 1) < 1e-3 &&
           z.tabs.every((f) => Math.abs(f - 1.1) < 1e-3)
         );
       }, "zoomed back to 1.1 before relaunch");
@@ -1197,11 +1199,11 @@ describe("Ama Chrome features (phase 5)", () => {
       await waitFor(async () => {
         const z = await readZooms();
         return (
-          Math.abs(z.strip - 1.1) < 1e-3 &&
+          Math.abs(z.strip - 1) < 1e-3 &&
           z.tabs.length >= 1 &&
           z.tabs.every((f) => Math.abs(f - 1.1) < 1e-3)
         );
-      }, "zoom factor 1.1 survived relaunch in strip and tab");
+      }, "zoom factor 1.1 survived relaunch in tab while strip stayed at 1.0");
 
       // Press C-0 -> back to 100 % everywhere.
       await sendKey("selected-tab", "0", ["control"]);

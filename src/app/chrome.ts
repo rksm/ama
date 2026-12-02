@@ -1,8 +1,9 @@
 // Chrome-like browser features for Ama (APP.org, Phase 5):
 // - tab context menu (spelling fixes + Add to dictionary, link actions, Copy
 //   image, Cut/Copy/Paste/Select all, Inspect), showing only applicable items;
-// - shared zoom across all tabs and the strip via C-+, C-=, C--, C-0 (and
-//   Ctrl+wheel), persisted in host.dataDir across launches;
+// - shared zoom across all tabs via C-+, C-=, C--, C-0 (and Ctrl+wheel),
+//   accepted from every tab and from the strip while keeping the strip at
+//   100 %, persisted in host.dataDir across launches;
 // - Electron's built-in spellchecker on non-macOS platforms using
 //   host.settings.spellcheck, skipping unknown language codes with a warning;
 // - mouse back and forward buttons stepping the tab's navigation history so
@@ -265,7 +266,6 @@ export function attachChrome(host: AppHost, _signal: AbortSignal): void {
   }
 
   function applyZoomToAll(): void {
-    applyZoomTo(host.strip.webContents);
     for (const view of host.views.values()) {
       applyZoomTo(view.webContents);
     }
@@ -275,6 +275,27 @@ export function attachChrome(host: AppHost, _signal: AbortSignal): void {
     zoomFactor = next;
     applyZoomToAll();
     saveZoomFactor(host.dataDir, zoomFactor);
+  }
+
+  function wireZoomInput(
+    on: <Args extends unknown[]>(
+      event: string,
+      listener: (...args: Args) => void,
+    ) => void,
+    guard?: () => boolean,
+  ): void {
+    on("before-input-event", (event: Event, input: Input) => {
+      if (guard && !guard()) return;
+      const action = matchZoomKey(input);
+      if (!action) return;
+      event.preventDefault();
+      setZoom(stepZoomFactor(zoomFactor, action));
+    });
+
+    on("zoom-changed", (_event: Event, direction: "in" | "out") => {
+      if (guard && !guard()) return;
+      setZoom(stepZoomFactor(zoomFactor, direction));
+    });
   }
 
   function wireZoom(
@@ -295,30 +316,23 @@ export function attachChrome(host: AppHost, _signal: AbortSignal): void {
     on("did-navigate", reapply);
     on("did-finish-load", reapply);
 
-    on("before-input-event", (event: Event, input: Input) => {
-      if (guard && !guard()) return;
-      const action = matchZoomKey(input);
-      if (!action) return;
-      event.preventDefault();
-      setZoom(stepZoomFactor(zoomFactor, action));
-    });
-
-    on("zoom-changed", (_event: Event, direction: "in" | "out") => {
-      if (guard && !guard()) return;
-      setZoom(stepZoomFactor(zoomFactor, direction));
-    });
+    wireZoomInput(on, guard);
   }
 
   function wireStrip(wc: WebContents): void {
     if (wired.has(wc) || wc.isDestroyed()) return;
     wired.add(wc);
+    // Keep the strip at 100 % (fixed height), while still accepting zoom keys.
+    if (Math.abs(wc.getZoomFactor() - 1) > ZOOM_EPSILON) {
+      wc.setZoomFactor(1);
+    }
     const on = <Args extends unknown[]>(
       event: string,
       listener: (...args: Args) => void,
     ) => {
       host.on(wc, event, listener);
     };
-    wireZoom(wc, on);
+    wireZoomInput(on);
   }
 
   function wireTab(wc: WebContents): void {
