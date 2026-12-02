@@ -294,8 +294,8 @@ export interface ProxyRoutingConfig {
   strategy: string | null;
   /** Whether universal session-sticky routing is enabled, or null when unknown. */
   sessionAffinity: boolean | null;
-  /** Session affinity TTL string (e.g. "24h", "1h"), or null when unknown. */
-  sessionAffinityTtl: string | null;
+  /** How long session affinity keeps a chat on its account, in ms, as the proxy runs it, or null when affinity is off or unknown. */
+  sessionAffinityTtlMs: number | null;
   /** Non-null when reading the proxy's config failed. */
   error?: string | null;
 }
@@ -345,7 +345,7 @@ export interface PoolEventSummary {
   credentialCooldowns: number;
   /** Model-scoped cooldown starts observed in the last 7 days. */
   modelCooldowns: number;
-  /** Net Codex credits spent (positive = consumed) in the last 7 days, or null if none observed. */
+  /** Net Codex credits spent (positive = consumed) in the last 7 days, or null when no balance was seen in the last 35 days. */
   creditsSpent: number | null;
 }
 

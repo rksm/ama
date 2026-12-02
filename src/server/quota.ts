@@ -260,19 +260,20 @@ export class Quota {
     const fetchedAt = Date.now();
     const [answer, proxyRouting] = await Promise.all([
       this.ask(config, target, { path: "auth-files" }),
-      this.ask(config, target, { path: "config" }).then(
-        readRouting,
-        (err): ProxyRoutingConfig => ({
-          strategy: null,
-          sessionAffinity: null,
-          sessionAffinityTtl: null,
-          // A parse error can quote the answer, which holds keys.
-          error:
-            err instanceof SyntaxError
-              ? "the proxy's config is no JSON"
-              : errorMessage(err),
-        }),
-      ),
+      this.ask(config, target, { path: "config" })
+        .then(readRouting)
+        .catch(
+          (err): ProxyRoutingConfig => ({
+            strategy: null,
+            sessionAffinity: null,
+            sessionAffinityTtlMs: null,
+            // A parse error can quote the answer, which holds keys.
+            error:
+              err instanceof SyntaxError
+                ? "the proxy's config is no JSON"
+                : errorMessage(err),
+          }),
+        ),
     ]);
     const accounts = readAccounts(answer, fetchedAt);
     const files = (answer as { files: Record<string, unknown>[] }).files;
@@ -463,20 +464,60 @@ export class Quota {
 }
 
 /**
- * The routing part of the proxy's config, and nothing else of it: the rest
- * holds keys. An answer without a routing section has the proxy's defaults:
- * round-robin, without session affinity, whose time to live is 1h.
+ * The routing that the proxy runs, from its config, and nothing else of the
+ * config: the rest holds keys. The proxy reads the routing as
+ * normalizedRoutingRuntimeState in its sdk/cliproxy/service_config.go does:
+ * a strategy's aliases name it, and any other runs as round-robin; a time
+ * to live of session affinity that is no positive Go duration runs as 1h,
+ * and one under a second as a second.
  */
 export function readRouting(data: unknown): ProxyRoutingConfig {
   if (!isObject(data)) throw new Error("the proxy's config is no object");
   const routing = isObject(data.routing) ? data.routing : {};
+  const strategy = text(routing.strategy).trim().toLowerCase();
   const affinity = routing["session-affinity"] === true;
+  const ttl = goDuration(text(routing["session-affinity-ttl"]).trim());
   return {
-    strategy: text(routing.strategy) || "round-robin",
+    strategy: ["weighted-round-robin", "weightedroundrobin", "wrr"].includes(
+      strategy,
+    )
+      ? "weighted-round-robin"
+      : ["fill-first", "fillfirst", "ff"].includes(strategy)
+        ? "fill-first"
+        : "round-robin",
     sessionAffinity: affinity,
-    sessionAffinityTtl:
-      text(routing["session-affinity-ttl"]) || (affinity ? "1h" : null),
+    sessionAffinityTtlMs: !affinity
+      ? null
+      : ttl === null || ttl <= 0
+        ? 3_600_000
+        : Math.max(1000, ttl),
   };
+}
+
+const GO_UNITS: Record<string, number> = {
+  ns: 1e-6,
+  us: 1e-3,
+  µs: 1e-3,
+  μs: 1e-3,
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+};
+
+/** A Go duration such as "24h", "1.5h", or "2h30m", in ms, as time.ParseDuration reads it, or null. */
+function goDuration(value: string): number | null {
+  const match = /^([-+]?)(.+)$/.exec(value);
+  if (!match) return null;
+  const [, sign, rest = ""] = match;
+  if (rest === "0") return 0;
+  const parts = [...rest.matchAll(/(\d+\.?\d*|\.\d+)(ns|us|µs|μs|ms|h|m|s)/g)];
+  if (!parts.length || parts.map((m) => m[0]).join("") !== rest) return null;
+  const ms = parts.reduce(
+    (sum, m) => sum + Number(m[1]) * (GO_UNITS[m[2] ?? ""] ?? 0),
+    0,
+  );
+  return sign === "-" ? -ms : ms;
 }
 
 /** The live part of an account: its windows, and its plan and credits where the provider names them. */

@@ -327,7 +327,7 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   await until(
     `document.querySelector("#routing .proxy-line")?.textContent.includes("weighted-round-robin")`,
   );
-  expect(await text("#routing .proxy-line")).toContain("affinity 24h");
+  expect(await text("#routing .proxy-line")).toContain("affinity 1 d");
   expect(
     await js<boolean>(
       `document.querySelector("#routing .proxy-line").classList.contains("drift")`,

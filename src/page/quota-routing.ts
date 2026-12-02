@@ -137,25 +137,6 @@ export function stalePools(
   );
 }
 
-/** A Go duration such as "24h", "30m", or "2h30m", in ms, or null when it does not parse. */
-function goDuration(text: string): number | null {
-  const unit: Record<string, number> = {
-    h: HOUR,
-    m: MINUTE,
-    s: 1000,
-    ms: 1,
-    us: 1e-3,
-    µs: 1e-3,
-    ns: 1e-6,
-  };
-  const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ns|us|µs|ms|h|m|s)/g)];
-  if (!parts.length || parts.map((m) => m[0]).join("") !== text) return null;
-  return parts.reduce(
-    (sum, m) => sum + Number(m[1]) * (unit[m[2] ?? ""] ?? 0),
-    0,
-  );
-}
-
 /**
  * What CLIProxyAPI says of its routing, on one line, and whether it differs
  * from what the policy assumes: weighted round-robin among tied accounts,
@@ -173,19 +154,19 @@ function proxyReadout(
     drift.push(
       `the strategy is ${r.strategy}, not weighted-round-robin, so tied accounts do not share by weight`,
     );
+  const ttl = r?.sessionAffinityTtlMs ?? null;
   if (r && !unknown) {
-    const ttl = r.sessionAffinityTtl ? goDuration(r.sessionAffinityTtl) : null;
     if (r.sessionAffinity !== true)
       drift.push("session affinity is off, so a chat can leave its cache");
     else if (ttl !== null && ttl < MIN_AFFINITY_MS)
       drift.push(
-        `session affinity lasts ${r.sessionAffinityTtl}, under ${dur(MIN_AFFINITY_MS)}, so a chat can leave its cache`,
+        `session affinity lasts ${dur(ttl)}, under ${dur(MIN_AFFINITY_MS)}, so a chat can leave its cache`,
       );
   }
   const shown = anyOn ? drift : [];
   const text = unknown
     ? "Proxy: unknown"
-    : `Proxy: ${r.strategy} · affinity ${r.sessionAffinity === true ? (r.sessionAffinityTtl ?? "on") : r.sessionAffinity === false ? "off" : "unknown"}`;
+    : `Proxy: ${r.strategy} · affinity ${r.sessionAffinity === true ? (ttl === null ? "on" : dur(ttl)) : r.sessionAffinity === false ? "off" : "unknown"}`;
   const title = [
     "CLIProxyAPI's routing, from GET /v0/management/config.",
     r?.error ? `Error: ${r.error}` : "",

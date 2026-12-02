@@ -488,7 +488,7 @@ describe("Quota", () => {
     expect(json.policy?.proxyRouting).toEqual({
       strategy: null,
       sessionAffinity: null,
-      sessionAffinityTtl: null,
+      sessionAffinityTtlMs: null,
       error: "no config route",
     });
   });
@@ -607,42 +607,69 @@ describe("the proxy's routing, the stale alarm, and the wake-ups", () => {
     autoRefresh: false,
   });
 
-  test("keeps only the routing of the proxy's config, with the proxy's defaults", () => {
+  test("keeps only the routing of the proxy's config, as the proxy runs it", () => {
+    const H = 3_600_000;
+    const routing = (r: Record<string, unknown>) =>
+      readRouting({ "api-keys": ["secret"], routing: { secret: "x", ...r } });
     expect(
-      readRouting({
-        "api-keys": ["secret"],
-        routing: {
-          strategy: "fill-first",
-          "session-affinity": true,
-          "session-affinity-ttl": "24h",
-          secret: "x",
-        },
+      routing({
+        strategy: "fill-first",
+        "session-affinity": true,
+        "session-affinity-ttl": "24h",
       }),
     ).toEqual({
       strategy: "fill-first",
       sessionAffinity: true,
-      sessionAffinityTtl: "24h",
+      sessionAffinityTtlMs: 24 * H,
     });
     expect(readRouting({ "api-keys": ["secret"] })).toEqual({
       strategy: "round-robin",
       sessionAffinity: false,
-      sessionAffinityTtl: null,
+      sessionAffinityTtlMs: null,
     });
-    expect(readRouting({ routing: { "session-affinity": true } })).toEqual({
-      strategy: "round-robin",
-      sessionAffinity: true,
-      sessionAffinityTtl: "1h",
-    });
+    // The proxy's aliases, and a strategy that it does not know.
+    for (const [given, runs] of [
+      [" WRR ", "weighted-round-robin"],
+      ["WeightedRoundRobin", "weighted-round-robin"],
+      ["ff", "fill-first"],
+      ["rr", "round-robin"],
+      ["", "round-robin"],
+    ] as const)
+      expect(routing({ strategy: given }).strategy).toBe(runs);
+    // A TTL that is no positive Go duration runs as 1h; under 1 s, as 1 s.
+    for (const [given, runs] of [
+      [undefined, H],
+      ["7d", H],
+      ["0", H],
+      ["-2h", H],
+      ["2h30m", 2.5 * H],
+      ["1.5h", 1.5 * H],
+      ["10ms", 1000],
+    ] as const)
+      expect(
+        routing({ "session-affinity": true, "session-affinity-ttl": given })
+          .sessionAffinityTtlMs,
+      ).toBe(runs);
     expect(() => readRouting("nope")).toThrow("no object");
   });
 
-  test("names the proxy's routing in the policy view", async () => {
+  test("names the proxy's routing in the policy view, and keeps the fetch when the config is strange", async () => {
     const quota = new Quota(config, [here], () => {}, cannedProxy());
     expect((await quota.get()).policy?.proxyRouting).toEqual({
       strategy: "weighted-round-robin",
       sessionAffinity: true,
-      sessionAffinityTtl: "24h",
+      sessionAffinityTtlMs: 24 * 3_600_000,
     });
+    const canned = cannedProxy();
+    const odd = new Quota(
+      config,
+      [here],
+      () => {},
+      async (...args) => (args[2].path === "config" ? null : canned(...args)),
+    );
+    expect((await odd.get()).policy?.proxyRouting?.error).toBe(
+      "the proxy's config is no object",
+    );
   });
 
   test("names an enabled pool stale once the proxy failed for more than two refreshes", async () => {
