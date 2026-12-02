@@ -9,7 +9,9 @@
 // The check's own are the session ama-test-<pid>-1, the state, runtime, and
 // dashboard folders and the config file in a temp dir, a free port, the
 // service ama-live-test-<pid>-1, and the units of the agents that it starts.
-// It stops exactly these, also when it fails.
+// It stops exactly these, also when it fails. For the live sync, a stand-in
+// for ssh first on the PATH reaches the machine b: state and runtime folders
+// of its own in the temp dir, without a dashboard service.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, realpathSync } from "node:fs";
@@ -49,6 +51,8 @@ const runDir = DARWIN
   : join(root, "run");
 const repo = join(root, "repo");
 const bin = join(root, "bin");
+/** The stand-in for ssh, which the service finds first on its PATH. */
+const sshBin = join(root, "ssh-bin");
 const session = `ama-test-${process.pid}-1`;
 const service = DARWIN
   ? `ama-live-test-${process.pid}-1`
@@ -72,6 +76,7 @@ const env: Record<string, string> = {
   AMA_CONFIG: join(root, "config.yaml"),
   AMA_UNIT: service,
   AMA_URL: url,
+  PATH: `${sshBin}:${process.env.PATH}`,
   // Robert's git config may sign commits or run hooks.
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
@@ -79,6 +84,15 @@ const env: Record<string, string> = {
   GIT_AUTHOR_EMAIL: "live@check",
   GIT_COMMITTER_NAME: "live check",
   GIT_COMMITTER_EMAIL: "live@check",
+};
+
+/** The machine b's own variables, which no service runs on. */
+const machineB = {
+  AMA_STATE_DIR: join(root, "b-state"),
+  AMA_RUNTIME_DIR: join(runDir, "b"),
+  AMA_UNIT: DARWIN
+    ? `ama-live-test-${process.pid}-none`
+    : `ama-live-test-${process.pid}-none.service`,
 };
 
 beforeAll(async () => {
@@ -109,6 +123,27 @@ beforeAll(async () => {
     join(CHECKOUT, "nix", "launchd-serve.sh"),
     join(bin, "launchd-serve"),
   );
+  await mkdir(sshBin);
+  // It drops ssh's options and the host, and runs the command here as the
+  // machine b, whose ama is the launcher.
+  await writeFile(
+    join(sshBin, "ssh"),
+    `#!/bin/sh
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift
+export ${Object.entries(machineB)
+      .map(([key, value]) => `${key}='${value}'`)
+      .join(" ")} PATH='${bin}':"$PATH"
+exec sh -c "$*"
+`,
+  );
+  await chmod(join(sshBin, "ssh"), 0o755);
   for (const file of ["ama", "rollback", "launchd-serve"]) {
     await chmod(join(bin, file), 0o755);
   }
@@ -612,6 +647,89 @@ test("an apply of a merge commit on top of live keeps the merge commit intact, a
   expect(await serverCode()).toBe(undone);
 }, 600_000);
 
+test("the live sync brings another machine to the live commit at each connect, --here keeps a commit here, and a take refuses a commit that lacks what runs", async () => {
+  const onB = { ...env, ...machineB };
+  const first = readPointer(env, "last-good") as string;
+  await writeFile(
+    env.AMA_CONFIG as string,
+    `summaries:\n  provider: none\nmachines:\n  - {label: b, ssh: b, session: ${session}-b}\n`,
+  );
+  // The server follows the change of config.yaml, connects to b, and
+  // pushes its live commit there.
+  await waitFor(
+    async () => readPointer(onB, "last-good") === first,
+    "the live sync of the first commit",
+    90_000,
+  );
+  expect(readPointer(onB, "current")).toBe(first);
+  await waitFor(
+    async () =>
+      (await live(repo, "status")).text.includes(
+        `machine b  ${first.slice(0, 7)} is live`,
+      ),
+    "the status of b",
+  );
+
+  // A commit applied with --here stays here.
+  await git(repo, ["reset", "--quiet", "--hard", "live"], env);
+  await change(repo, "src/live/gate.ts", "\n// Only here.\n");
+  const here = await commitAll(repo, "Only here");
+  const kept = await live(repo, "apply", "--here");
+  expect(kept.code, kept.text).toBe(0);
+  expect(readPointer(env, "here")).toBe(here);
+  await waitFor(async () => {
+    const state = (await (await fetch(`${url}/api/state`)).json()) as {
+      targets: { id: string; status: string }[];
+    };
+    return state.targets.some((t) => t.id === "b" && t.status === "online");
+  }, "b after the restart");
+  await Bun.sleep(5000);
+  expect(readPointer(onB, "last-good")).toBe(first);
+
+  // The next apply goes everywhere again, with the commit before it.
+  await change(repo, "src/live/gate.ts", "\n// Everywhere.\n");
+  const everywhere = await commitAll(repo, "Everywhere");
+  const out = await live(repo, "apply");
+  expect(out.code, out.text).toBe(0);
+  expect(readPointer(env, "here")).toBeNull();
+  await waitFor(
+    async () => readPointer(onB, "last-good") === everywhere,
+    "the live sync of the next commit",
+    90_000,
+  );
+  expect((await readLog(onB)).at(-1)).toMatchObject({
+    kind: "take",
+    from: first,
+    to: everywhere,
+    result: "live",
+  });
+
+  // A commit that b holds already changes nothing, and one that lacks what
+  // b runs is refused.
+  const behindB = Bun.spawn([join(bin, "ama"), "live", "take", here], {
+    env: onB,
+    stdout: "pipe",
+  });
+  expect(await behindB.exited).toBe(0);
+  expect(await new Response(behindB.stdout).text()).toContain(
+    `${everywhere.slice(0, 7)} is live, which holds ${here.slice(0, 7)}`,
+  );
+  await git(repo, ["reset", "--quiet", "--hard", first], env);
+  await change(repo, "src/live/gate.ts", "\n// Elsewhere.\n");
+  const elsewhere = await commitAll(repo, "Elsewhere");
+  const bRepo = join(machineB.AMA_STATE_DIR, "code", "repo.git");
+  await git(repo, ["push", "--quiet", bRepo, `${elsewhere}:refs/heads/x`], env);
+  const refused = Bun.spawn([join(bin, "ama"), "live", "take", elsewhere], {
+    env: onB,
+    stderr: "pipe",
+  });
+  expect(await refused.exited).toBe(1);
+  expect(await new Response(refused.stderr).text()).toContain(
+    `this machine runs ${everywhere.slice(0, 7)}, which ${elsewhere.slice(0, 7)} lacks`,
+  );
+  expect(readPointer(onB, "last-good")).toBe(everywhere);
+}, 600_000);
+
 /** Copies the worktree's files that git tracks or would track, as they are now. */
 async function copyWorktree(to: string) {
   const files = (
@@ -813,8 +931,12 @@ async function runCommand(...command: string[]): Promise<void> {
   }
 }
 
-async function waitFor(check: () => Promise<boolean>, what: string) {
-  for (const deadline = Date.now() + 20_000; Date.now() < deadline; ) {
+async function waitFor(
+  check: () => Promise<boolean>,
+  what: string,
+  ms = 20_000,
+) {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; ) {
     if (await check()) return;
     await Bun.sleep(100);
   }

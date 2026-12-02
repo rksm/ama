@@ -259,7 +259,7 @@ export async function startDashboard(options: DashboardOptions) {
    */
   function changeMachines(before: MachineConfig[], after: MachineConfig[]) {
     const key = (m: MachineConfig) =>
-      JSON.stringify([m.label, m.ssh, m.session]);
+      JSON.stringify([m.label, m.ssh, m.session, m.live]);
     const kept = new Set(
       after.filter((m) => before.some((b) => key(b) === key(m))).map(key),
     );

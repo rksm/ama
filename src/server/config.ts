@@ -125,6 +125,8 @@ export interface MachineConfig {
   /** The SSH target, such as a host name of Robert's SSH config. */
   ssh: string;
   session: string;
+  /** Whether the live sync brings the machine to this dashboard's live commit (BRIEF.org, "Live sync"). */
+  live: boolean;
 }
 
 export interface Config {
@@ -1040,8 +1042,9 @@ function ruleProblem(rule: unknown): string | null {
 
 /**
  * The machines section: a list that replaces the default's. Each machine has
- * a label, an SSH target, and a session. The label names the machine in the
- * pages and the API, as `<label>:<agent ID>`, so it is one plain word.
+ * a label, an SSH target, a session, and optionally `live: false`. The label
+ * names the machine in the pages and the API, as `<label>:<agent ID>`, so it
+ * is one plain word.
  */
 function parseMachines(value: unknown, problems: string[]): MachineConfig[] {
   if (value === null) return [];
@@ -1062,7 +1065,13 @@ function parseMachines(value: unknown, problems: string[]): MachineConfig[] {
       problems.push(`${where} must hold label, ssh, and session`);
       return;
     }
-    const { label, ssh, session, ...rest } = machine as Record<string, unknown>;
+    const {
+      label,
+      ssh,
+      session,
+      live = true,
+      ...rest
+    } = machine as Record<string, unknown>;
     const unknown = Object.keys(rest)[0];
     if (unknown !== undefined) {
       problems.push(`unknown key "${where}.${unknown}"`);
@@ -1081,10 +1090,12 @@ function parseMachines(value: unknown, problems: string[]): MachineConfig[] {
       problems.push(`${where}.ssh must be an SSH target, such as agent-1`);
     } else if (typeof session !== "string") {
       problems.push(`${where}.session must be a session name, such as main`);
+    } else if (typeof live !== "boolean") {
+      problems.push(`${where}.live must be true or false`);
     } else {
       try {
         checkName("session name", session);
-        machines.push({ label, ssh, session });
+        machines.push({ label, ssh, session, live });
       } catch (err) {
         problems.push(`${where}.session: ${(err as Error).message}`);
       }

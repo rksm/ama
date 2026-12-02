@@ -1,10 +1,12 @@
-// ama live apply and undo (BRIEF.org, "The live commit, the snapshots, and the
-// apply"). An apply takes the caller's worktree's HEAD, rebases it onto the
-// branch live, runs the gate, makes the snapshot, moves current, restarts
-// the server, and checks its health. A pass moves the branch live and
-// last-good to the commit. A failure turns current back to last-good. One
-// apply runs at a time on a machine. The apply is a plain process, so the
-// server's restart cannot end it.
+// ama live apply, undo, and take (BRIEF.org, "The live commit, the
+// snapshots, and the apply", and "Live sync"). An apply takes the caller's
+// worktree's HEAD, rebases it onto the branch live, runs the gate, makes the
+// snapshot, moves current, restarts the server, and checks its health. A
+// pass moves the branch live and last-good to the commit. A failure turns
+// current back to last-good. A take does the same with another machine's
+// live commit, without the gate. One apply or take runs at a time on a
+// machine. The apply is a plain process, so the server's restart cannot end
+// it.
 
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,10 +15,14 @@ import {
   LIVE_SUPPORTED,
   restartService,
   serviceLogHint,
+  serviceRuns,
 } from "../runner/units.ts";
+import { errorMessage } from "../shared/errors.ts";
 import {
   codeDir,
   git,
+  isAncestor,
+  liveRepo,
   movePointer,
   readPointer,
   snapshot,
@@ -36,11 +42,11 @@ export interface Service {
 /** One line of code/log.jsonl. */
 export type LogEntry = ApplyEntry | EvalEntry;
 
-/** An apply or an undo. */
+/** An apply, an undo, or a take. */
 export interface ApplyEntry {
   at: number;
-  kind: "apply" | "undo";
-  /** The live branch's head before. */
+  kind: "apply" | "undo" | "take";
+  /** The live branch's head before, or for a take last-good, or "" for none. */
   from: string;
   /** The commit that the apply tried. */
   to: string;
@@ -84,17 +90,21 @@ function supportedPlatform(): void {
   }
 }
 
-/** Applies the worktree's HEAD. Returns the exit code. */
+/**
+ * Applies the worktree's HEAD. With `here`, the live sync keeps the commit
+ * off the other machines. Returns the exit code.
+ */
 export async function apply(
   dir: string,
   service: Service,
   env: Env,
   say: (line: string) => void,
+  here = false,
 ): Promise<number> {
   supportedPlatform();
   const release = await lock(env, say);
   try {
-    return await applyLocked(dir, service, env, say, "apply");
+    return await applyLocked(dir, service, env, say, "apply", here);
   } finally {
     release();
   }
@@ -110,12 +120,15 @@ export async function undo(
   service: Service,
   env: Env,
   say: (line: string) => void,
+  here = false,
 ): Promise<number> {
   supportedPlatform();
   const release = await lock(env, say);
   try {
+    // A take is another machine's apply: undo it there.
     const last = (await readLog(env)).findLast(
-      (e): e is ApplyEntry => e.kind !== "eval" && e.result === "live",
+      (e): e is ApplyEntry =>
+        (e.kind === "apply" || e.kind === "undo") && e.result === "live",
     );
     if (!last) throw new LiveError("no apply went live yet");
     if (last.from === last.to) {
@@ -161,7 +174,7 @@ export async function undo(
       ],
       env,
     );
-    return await applyLocked(dir, service, env, say, "undo");
+    return await applyLocked(dir, service, env, say, "undo", here);
   } finally {
     release();
   }
@@ -172,7 +185,8 @@ async function applyLocked(
   service: Service,
   env: Env,
   say: (line: string) => void,
-  kind: ApplyEntry["kind"],
+  kind: "apply" | "undo",
+  here: boolean,
 ): Promise<number> {
   await checkWorktree(dir, env);
   const base = await applyBase(dir, env);
@@ -185,15 +199,7 @@ async function applyLocked(
   }
   // Skip rebase when the base is already an ancestor of HEAD so merge commits
   // (such as taking origin/main into live) keep their parents intact.
-  const ahead =
-    (
-      await tryRun(
-        ["git", "merge-base", "--is-ancestor", live, "HEAD"],
-        dir,
-        env,
-      )
-    ).code === 0;
-  if (!ahead) {
+  if (!(await isAncestor(dir, live, "HEAD", env))) {
     const merges = (
       await git(dir, ["rev-list", "--merges", `${live}..HEAD`], env)
     ).trim();
@@ -217,13 +223,21 @@ async function applyLocked(
   }
   const commit = (await git(dir, ["rev-parse", "HEAD"], env)).trim();
   const lastGood = readPointer(env, "last-good");
+  // A take may have brought a commit that this repo's live lacks, such as
+  // where no Syncthing syncs the checkout (BRIEF.org, "Live sync").
+  if (lastGood && !(await isAncestor(dir, lastGood, commit, env))) {
+    throw new LiveError(
+      `this machine runs ${short(lastGood)}, which ${short(commit)} lacks; merge it into this worktree (git fetch ${await liveRepo(env)} live && git merge FETCH_HEAD), and apply again`,
+    );
+  }
   // An apply that died after it moved current left a commit that no health
   // check passed. An apply of live's head then checks it again.
   if (
     base.exists &&
     commit === live &&
     readPointer(env, "current") === commit &&
-    lastGood === commit
+    lastGood === commit &&
+    readPointer(env, "here") === (here ? commit : null)
   ) {
     say(`${short(commit)} is live already`);
     return 0;
@@ -244,47 +258,194 @@ async function applyLocked(
     throw new LiveError("HEAD moved during the gate, so nothing changed");
   }
 
-  await snapshot(dir, commit, env).catch((err: Error) => {
+  const problem = await goLive(dir, commit, service, env, say);
+  if (problem !== null) {
+    await log(env, { ...entry, result: "health", detail: problem });
+    return 1;
+  }
+  // An empty oldvalue asserts refs/heads/live still does not exist.
+  const oldRef = base.exists ? live : "";
+  await git(dir, ["update-ref", "refs/heads/live", commit, oldRef], env);
+  await passed(dir, commit, here, env);
+  await log(env, { ...entry, result: "live", detail: "" });
+  say(
+    base.exists
+      ? `${short(commit)} is live`
+      : `started branch live from main (${short(live)}); ${short(commit)} is live`,
+  );
+  return 0;
+}
+
+/**
+ * Makes another machine's live commit live here, without the gate, which
+ * it passed there (BRIEF.org, "Live sync"). The commit must be in
+ * code/repo.git, and must hold last-good. A machine without the dashboard
+ * service only moves its runners. Returns the exit code.
+ */
+export async function take(
+  commit: string,
+  service: Service,
+  env: Env,
+  say: (line: string) => void,
+): Promise<number> {
+  supportedPlatform();
+  const repo = await liveRepo(env);
+  // A commit that runs here already needs no wait for the lock, which an
+  // apply here may hold for minutes. Under the lock, the check runs again.
+  if (await holds(repo, commit, env, say)) return 0;
+  const release = await lock(env, say);
+  try {
+    if (await holds(repo, commit, env, say)) return 0;
+    const taken = (
+      await git(repo, ["rev-parse", `${commit}^{commit}`], env)
+    ).trim();
+    const lastGood = readPointer(env, "last-good");
+    const entry = {
+      at: Date.now(),
+      kind: "take" as const,
+      from: lastGood ?? "",
+      to: taken,
+    };
+    const runs = await serviceRuns(service.unit, env).catch((err) => {
+      throw new LiveError(errorMessage(err));
+    });
+    const problem = await goLive(repo, taken, runs ? service : null, env, say);
+    if (problem !== null) {
+      await log(env, { ...entry, result: "health", detail: problem });
+      // On stderr, for the dashboard that runs the take (src/live/sync.ts).
+      throw new LiveError(`${short(taken)} failed here: ${problem}`);
+    }
+    await passed(repo, taken, false, env);
+    await log(env, { ...entry, result: "live", detail: "" });
+    say(`${short(taken)} is live`);
+    return 0;
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Whether this machine runs the commit already, or one that holds it.
+ * Throws when the repo lacks the commit, and when the commit lacks
+ * last-good: a take is a fast-forward only.
+ */
+async function holds(
+  repo: string,
+  commit: string,
+  env: Env,
+  say: (line: string) => void,
+): Promise<boolean> {
+  const found = await tryRun(
+    ["git", "rev-parse", "--verify", "--quiet", `${commit}^{commit}`],
+    repo,
+    env,
+  );
+  if (found.code !== 0) {
+    throw new LiveError(`${repo} has no commit ${commit}; push it first`);
+  }
+  const taken = found.stdout.trim();
+  const lastGood = readPointer(env, "last-good");
+  if (!lastGood) return false;
+  if (await isAncestor(repo, taken, lastGood, env)) {
+    say(
+      taken === lastGood
+        ? `${short(taken)} is live already`
+        : `${short(lastGood)} is live, which holds ${short(taken)}`,
+    );
+    return true;
+  }
+  if (!(await isAncestor(repo, lastGood, taken, env))) {
+    throw new LiveError(
+      `this machine runs ${short(lastGood)}, which ${short(taken)} lacks; merge the two in a worktree (git fetch ${repo} ${taken} && git merge FETCH_HEAD), and apply the merge`,
+    );
+  }
+  return false;
+}
+
+/**
+ * Makes the commit's snapshot current: the server restarts on it and passes
+ * its health check, or where no dashboard runs (a null service) the
+ * snapshot runs `ama live repo`, which the next take needs, and each runner
+ * takes its logic. A failure goes back to last-good. Returns what failed,
+ * or null.
+ *
+ * lessismore: where no dashboard runs, no rollback.sh guards current
+ * between takes, so a commit that passes these checks and breaks another
+ * command, such as `ama agent watch`, stays until a fix reaches the
+ * machine. Revisit when that happens.
+ */
+async function goLive(
+  repo: string,
+  commit: string,
+  service: Service | null,
+  env: Env,
+  say: (line: string) => void,
+): Promise<string | null> {
+  const dir = await snapshot(repo, commit, env).catch((err: Error) => {
     throw new LiveError(
       `the snapshot failed, so nothing changed: ${err.message}`,
     );
   });
-  say(`the server restarts on ${short(commit)}`);
-  const problem =
-    (await restart(service, commit, env)) ??
-    (await health(service, commit, env)) ??
-    (await moveRunners(commit, env, say));
-  if (problem === null) {
-    // An empty oldvalue asserts refs/heads/live still does not exist.
-    const oldRef = base.exists ? live : "";
-    await git(dir, ["update-ref", "refs/heads/live", commit, oldRef], env);
-    await movePointer(env, "last-good", commit);
-    await log(env, { ...entry, result: "live", detail: "" });
-    say(
-      base.exists
-        ? `${short(commit)} is live`
-        : `started branch live from main (${short(live)}); ${short(commit)} is live`,
+  const lastGood = readPointer(env, "last-good");
+  let problem: string | null;
+  if (service) {
+    say(`the server restarts on ${short(commit)}`);
+    problem =
+      (await restart(service, commit, env)) ??
+      (await health(service, commit, env)) ??
+      (await moveRunners(commit, env, say));
+  } else {
+    // Bun by name: a compiled ama runs no Bun commands.
+    const load = await tryRun(
+      ["bun", join(dir, "src", "main.ts"), "live", "repo"],
+      dir,
+      env,
     );
-    return 0;
+    if (load.code !== 0) {
+      return `the load check failed, so nothing changed: ${(load.stderr || load.stdout).trim()}`;
+    }
+    await movePointer(env, "current", commit);
+    problem = await moveRunners(commit, env, say);
   }
+  if (problem === null) return null;
 
+  const serverBack = service
+    ? ((await restart(service, lastGood, env)) ??
+      (await health(service, lastGood, env)))
+    : await movePointer(env, "current", lastGood).then(() => null);
   const back =
-    [
-      (await restart(service, lastGood, env)) ??
-        (await health(service, lastGood, env)),
-      // Also when the server's way back failed.
-      await moveRunnersBack(commit, env),
-    ]
+    // Also when the server's way back failed.
+    [serverBack, await moveRunnersBack(commit, env)]
       .filter(Boolean)
       .join("; ") || null;
-  await log(env, { ...entry, result: "health", detail: problem });
   say(`the health check failed: ${problem}`);
   say(
     back === null
-      ? `the server runs ${lastGood ? short(lastGood) : "the package's build"} again`
+      ? `this machine runs ${lastGood ? short(lastGood) : "the package's build"} again`
       : `the way back failed too: ${back}`,
   );
-  return 1;
+  return problem;
+}
+
+/**
+ * After a commit went live: records it in code/repo.git, which the live
+ * sync pushes from, marks it to stay here or not, and moves last-good to
+ * it. The server waits for last-good before it pushes, so it comes last.
+ */
+async function passed(
+  repo: string,
+  commit: string,
+  here: boolean,
+  env: Env,
+): Promise<void> {
+  const own = await liveRepo(env);
+  await git(
+    repo,
+    ["push", "--quiet", "--force", own, `${commit}:refs/heads/live`],
+    env,
+  );
+  await movePointer(env, "here", here ? commit : null);
+  await movePointer(env, "last-good", commit);
 }
 
 /**

@@ -1,9 +1,12 @@
 // The live code (BRIEF.org, "The live commit, the snapshots, and the apply").
 // The folder code/ under the state folder holds a snapshot of each commit
-// that went live, and two links that name a commit by its snapshot's folder:
-// current, which the launcher ama runs (nix/launcher.sh), and last-good, the
-// last commit that passed its health check. After a failed run of the
-// service, nix/rollback.sh turns current back to last-good.
+// that went live, and links that name a commit by its snapshot's folder:
+// current, which the launcher ama runs (nix/launcher.sh), last-good, the
+// last commit that passed its health check, and here, a commit that an
+// apply with --here keeps off the other machines. After a failed run of the
+// service, nix/rollback.sh turns current back to last-good. The bare repo
+// code/repo.git holds the commits that went live on this machine, for the
+// live sync (BRIEF.org, "Live sync").
 
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -11,7 +14,7 @@ import { join } from "node:path";
 import { type Env, stateDir } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 
-export type Pointer = "current" | "last-good";
+export type Pointer = "current" | "last-good" | "here";
 
 /** The file in a snapshot that names its commit. */
 const COMMIT_FILE = "commit";
@@ -21,6 +24,29 @@ const SNAPSHOT_PATHS = ["src", "package.json", "tsconfig.json"];
 
 export function codeDir(env: Env): string {
   return join(stateDir(env), "code");
+}
+
+/**
+ * The bare repo of the commits that went live on this machine, made at its
+ * first use. Its branch live names last-good, and the live sync pushes
+ * another machine's live commit into it. It sits in the state folder, so
+ * it stays this machine's own, also where Syncthing syncs the checkout.
+ */
+export async function liveRepo(env: Env): Promise<string> {
+  const repo = join(codeDir(env), "repo.git");
+  if (existsSync(repo)) return repo;
+  await mkdir(codeDir(env), { recursive: true });
+  const next = `${repo}.${process.pid}.new`;
+  await rm(next, { recursive: true, force: true });
+  await run(["git", "init", "--quiet", "--bare", next], "/", env);
+  try {
+    await rename(next, repo);
+  } catch (err) {
+    // Another process made it meanwhile.
+    await rm(next, { recursive: true, force: true });
+    if (!existsSync(repo)) throw err;
+  }
+  return repo;
 }
 
 /** The commit that the pointer names, or null when it is not there. */
@@ -151,6 +177,17 @@ async function installModules(
   );
   await rename(next, dir);
   return hash;
+}
+
+/** Whether `ancestor` is `commit` or one of its ancestors in the repo. False also when the repo lacks either. */
+export async function isAncestor(
+  repo: string,
+  ancestor: string,
+  commit: string,
+  env: Env,
+): Promise<boolean> {
+  const check = ["git", "merge-base", "--is-ancestor", ancestor, commit];
+  return (await tryRun(check, repo, env)).code === 0;
 }
 
 /** Runs git in the repo and returns its output. A failure throws with git's message. */

@@ -338,11 +338,18 @@ profiles:
 # The machines that run agents besides this one, each with a label, an SSH
 # target, and the session that the dashboard follows there. This machine is
 # always one, with the server's --session. The server follows a change of
-# this list without a restart. For example:
+# this list without a restart. At each connect, the live sync brings a
+# machine to the live commit that this dashboard runs, over SSH; `live:
+# false` keeps a machine out of it, on the package that its deploy brings.
+# For example:
 #   machines:
 #     - label: agent-1
 #       ssh: agent-1
 #       session: main
+#     - label: tuxedo
+#       ssh: tuxedo
+#       session: main
+#       live: false
 machines: []
 
 # After how many days without activity an agent counts as stale, which the

@@ -73,6 +73,7 @@ test("the skill live names only commands that ama live has", () => {
     "log",
     "merge",
     "status",
+    "take",
     "undo",
   ]);
   for (const command of commands) {
