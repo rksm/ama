@@ -139,14 +139,18 @@ export class Quota {
    * Fetches anew once the answer is older than config.yaml's
    * quota.refresh-minutes, while a page is open or any agent is working
    * and quota.auto-refresh holds, so pages and agents stay fresh without
-   * asking the providers when everything is idle. When any pool's routing
-   * policy is enabled, also schedules a wake-up right after the next account
-   * reset or cooldown end so priorities update even while idle.
+   * asking the providers when everything is idle. While any pool's routing
+   * policy is on or resetting, it fetches and applies anyway: clients that
+   * ama does not see, such as Herdr's agents, keep using the proxy. It also
+   * schedules a wake-up right after the next account reset or cooldown end.
    */
   start(active: () => boolean): void {
     this.started = true;
     const check = () => {
-      if (this.on && this.config().autoRefresh && active())
+      if (
+        this.on &&
+        (this.policy.hasActiveWork() || (this.config().autoRefresh && active()))
+      )
         this.get().catch(() => {});
     };
     check();

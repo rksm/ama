@@ -24,6 +24,7 @@ import {
   QuotaPusher,
   readAccounts,
 } from "./quota.ts";
+import { QuotaPolicyManager } from "./quota-policy.ts";
 
 // The proxy's answer of 2026-11-28 14:43 UTC, with made-up names.
 const answer = await Bun.file(
@@ -524,6 +525,50 @@ describe("Quota's fetch and its routing policy", () => {
       ["7d_oi", 0.97],
       ["7d_opus", 0.12],
     ]);
+  });
+
+  /** Starts a Quota with nothing active, auto-refresh off, and the policy's state; returns the requests that its first tick sent. */
+  async function firstTick(policy: QuotaPolicyManager): Promise<string[]> {
+    const requests: string[] = [];
+    const canned = cannedProxy();
+    const quota = new Quota(
+      config(false),
+      [here],
+      () => {},
+      (cfg, target, request) => {
+        if (request.path !== "api-call") requests.push(request.path);
+        return canned(cfg, target, request);
+      },
+      undefined,
+      policy,
+    );
+    quota.start(() => false);
+    await Bun.sleep(100);
+    quota.stop();
+    return requests;
+  }
+
+  test("fetches and applies while a pool's policy is on, with no page open and auto-refresh off", async () => {
+    const policy = new QuotaPolicyManager();
+    policy.setEnabled("claude", true);
+    const requests = await firstTick(policy);
+    expect(requests[0]).toBe("auth-files");
+    // claude-1.json cools down, so it goes to -2.
+    expect(requests).toContain("auth-files/fields");
+  });
+
+  test("fetches while a pool's reset is pending", async () => {
+    const policy = new QuotaPolicyManager({
+      enabled: {},
+      resetPending: { claude: true },
+      managedExclusions: {},
+    });
+    expect(await firstTick(policy)).toEqual(["auth-files"]);
+    expect(policy.saved().resetPending).toEqual({});
+  });
+
+  test("asks nothing with no policy work, no page open, and auto-refresh off", async () => {
+    expect(await firstTick(new QuotaPolicyManager())).toEqual([]);
   });
 });
 
