@@ -111,7 +111,7 @@ html, body {
   align-items: stretch;
   min-width: 0;
   flex: 0 1 auto;
-  overflow: hidden;
+  overflow: clip visible;
 }
 .strip.has-left-inset .tab:first-child {
   border-left: 1px solid var(--hdr-sep);
@@ -127,6 +127,7 @@ html, body {
   min-width: 0;
   max-width: 240px;
   flex: 0 1 auto;
+  overflow: hidden;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }

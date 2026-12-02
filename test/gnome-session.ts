@@ -487,7 +487,6 @@ export interface GnomeWindowFrame {
   maximizedH: boolean;
   maximizedV: boolean;
   frameRect: { x: number; y: number; w: number; h: number };
-  bufferRect: { x: number; y: number; w: number; h: number };
   shadow: { left: number; top: number; right: number; bottom: number };
 }
 
@@ -649,7 +648,6 @@ async function run(command) {
           maximizedH: Boolean(w.maximized_horizontally),
           maximizedV: Boolean(w.maximized_vertically),
           frameRect: { x: fr.x, y: fr.y, w: fr.width, h: fr.height },
-          bufferRect: { x: br.x, y: br.y, w: br.width, h: br.height },
           shadow: {
             left: fr.x - br.x,
             top: fr.y - br.y,

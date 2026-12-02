@@ -284,10 +284,14 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
       spacerWidth: number;
       noticeRight: number;
       wcoRight: number;
+      selectedCoversBottomBorder: boolean;
     }>(`export default (host) => host.strip.webContents.executeJavaScript(\`(() => {
       const strip = document.getElementById("strip");
       const tabs = [...document.querySelectorAll(".strip-tab")];
       const lastTab = tabs.at(-1).getBoundingClientRect();
+      const sel = document.querySelector(".strip-tab.selected");
+      const selRect = sel.getBoundingClientRect();
+      const hitBottom = document.elementFromPoint(selRect.left + selRect.width / 2, ${STRIP_HEIGHT} - 1);
       const plus = document.getElementById("new-tab").getBoundingClientRect();
       const spacer = document.getElementById("strip-spacer").getBoundingClientRect();
       const notice = document.getElementById("notice").getBoundingClientRect();
@@ -300,6 +304,7 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
         spacerWidth: spacer.width,
         noticeRight: notice.right,
         wcoRight: wco.right,
+        selectedCoversBottomBorder: Boolean(hitBottom && hitBottom.closest(".strip-tab.selected") === sel),
       };
     })()\`);`);
 
@@ -307,6 +312,7 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
     expect(narrow.lastTabRight).toBeLessThanOrEqual(narrow.plusLeft + 1);
     expect(narrow.spacerWidth).toBeGreaterThanOrEqual(47);
     expect(narrow.noticeRight).toBeLessThanOrEqual(narrow.wcoRight + 1);
+    expect(narrow.selectedCoversBottomBorder).toBe(true);
   } finally {
     await appEval(`export default (host) => {
       host.showNotice(null);
@@ -375,7 +381,6 @@ test("window button overlay colors follow ama's light and dark themes", async ()
   await appEval(`export default (host) => {
     const win = host.window;
     const orig = win.setTitleBarOverlay.bind(win);
-    globalThis.__origSetTitleBarOverlay = win.setTitleBarOverlay;
     globalThis.__overlayCalls = [];
     win.setTitleBarOverlay = (opts) => {
       globalThis.__overlayCalls.push(opts);
@@ -448,10 +453,7 @@ test("window button overlay colors follow ama's light and dark themes", async ()
     expect(afterAuto.at(-1)).toEqual(titleBarOverlayOptions(systemTheme));
   } finally {
     await appEval(`export default (host) => {
-      if (globalThis.__origSetTitleBarOverlay) {
-        host.window.setTitleBarOverlay = globalThis.__origSetTitleBarOverlay;
-        delete globalThis.__origSetTitleBarOverlay;
-      }
+      delete host.window.setTitleBarOverlay;
       delete globalThis.__overlayCalls;
       return true;
     };`);
