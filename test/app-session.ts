@@ -3,25 +3,37 @@
 // session (test/gnome-session.ts) against the real dashboard server
 // (startTestDashboard) and fake agents.
 //
+// Each test starts from a clean session file so tests can run independently.
 // Checks:
-// - quit and relaunch keep tabs, order, selected tab, names, and per-tab
-//   sessionStorage (splits and overview filters);
+// - quit and relaunch keep tabs, order, selected tab, names (via C-x t r),
+//   splits, overview filters (via `/`), quit-time storage capture without prior
+//   `saved`, and the reload snapshot (`ama-reload`);
 // - restored unselected tabs stay lazy (.unloaded, no WebContentsView created)
 //   and keep their saved storage across a second quit;
-// - reopen stack survives a relaunch and restores closed-tab storage;
+// - reopen stack survives relaunches and restores closed-tab storage;
+// - strip drag moves a tab leftward, rightward, and starts in a tab's right
+//   half without overshooting, selecting, or closing;
+// - real right-click tab menu (Reload, Rename, Close, Close other tabs) works
+//   end-to-end through Electron's native Menu.popup;
 // - `kill -9` crash restores the last saved session;
-// - strip drag moves a tab without selecting or closing it;
-// - strip tab menu actions (Reload, Rename -> AppEvent "rename" opening the
-//   frame's palette, Close, Close other tabs) work;
+// - launching with multiple CLI URLs keeps keyboard focus on the selected tab;
 // - a restored window on a closed agent shows its /closed/<id> page;
 // - closing the last tab saves first, quits, and the next launch reopens it.
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -192,7 +204,13 @@ describe("Ama sessions, strip drag, and tab menu", () => {
     return found;
   }
 
-  async function launchApp(): Promise<{ pid: number; stripWs: string }> {
+  function clearSavedSession(): void {
+    rmSync(join(userDataDir, "sessions"), { recursive: true, force: true });
+  }
+
+  async function launchApp(
+    cliUrls: string[] = [],
+  ): Promise<{ pid: number; stripWs: string }> {
     if (!gnome) throw new Error("GNOME session not started");
     currentCdpPort = await freePort();
     const pid = await gnome.spawn(
@@ -204,20 +222,27 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         `--remote-debugging-port=${currentCdpPort}`,
         "--no-sandbox",
         "--disable-gpu",
+        ...cliUrls,
       ],
       {
         AMA_BIN: fakeAma,
       },
     );
     currentPid = pid;
+    const expectedMinTabs = Math.max(1, cliUrls.length);
     await waitFor(async () => {
       const tabs = await listTabTargets();
-      if (tabs.length === 0 || !tabs[0]?.webSocketDebuggerUrl) return false;
-      return cdpEval<boolean>(
-        tabs[0].webSocketDebuggerUrl,
-        "Boolean(window.amaApp) && document.readyState === 'complete'",
-      );
-    }, "launched Electron app with dashboard tab");
+      if (tabs.length < expectedMinTabs) return false;
+      for (const tab of tabs) {
+        if (!tab.webSocketDebuggerUrl) return false;
+        const ready = await cdpEval<boolean>(
+          tab.webSocketDebuggerUrl,
+          "Boolean(window.amaApp) && document.readyState === 'complete'",
+        );
+        if (!ready) return false;
+      }
+      return true;
+    }, "launched Electron app with dashboard tabs");
     const strip = await findStripTarget();
     const stripWs = strip.webSocketDebuggerUrl;
     if (!stripWs) throw new Error("missing strip websocket");
@@ -226,7 +251,7 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         cdpEval<number>(
           stripWs,
           `document.querySelectorAll(".tab").length`,
-        ).then((n) => n >= 1),
+        ).then((n) => n >= expectedMinTabs),
       "strip rendered tabs",
     );
     return { pid, stripWs };
@@ -260,6 +285,63 @@ describe("Ama sessions, strip drag, and tab menu", () => {
     currentPid = undefined;
   }
 
+  async function dragTab(
+    stripWs: string,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+  ): Promise<void> {
+    await cdpSend(stripWs, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: fromX,
+      y: fromY,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await cdpSend(stripWs, "Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: toX,
+      y: toY,
+      button: "left",
+      buttons: 1,
+    });
+    await cdpSend(stripWs, "Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: toX,
+      y: toY,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+  }
+
+  async function openTabContextMenu(
+    stripWs: string,
+    tabIndex: number,
+  ): Promise<void> {
+    const ok = await cdpEval<boolean>(
+      stripWs,
+      `(() => {
+        const el = document.querySelectorAll(".tab")[${tabIndex}];
+        if (!el) return false;
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: r.left + r.width / 2,
+          clientY: r.top + r.height / 2,
+        }));
+        return true;
+      })()`,
+    );
+    if (!ok) throw new Error(`missing tab ${tabIndex} for contextmenu`);
+    // Allow native popup menu to map before sending navigation keys.
+    await Bun.sleep(200);
+  }
+
   beforeAll(async () => {
     session = fakeSession("app-session");
     session.start();
@@ -269,7 +351,6 @@ describe("Ama sessions, strip drag, and tab menu", () => {
 
     dashboard = await startTestDashboard(session, 0);
     await fetch(new URL("/", dashboard.url));
-    // Wait for both agents to appear in the dashboard store.
     await waitFor(
       () =>
         Boolean(dashboard.store.agent("local", "agent-alpha")) &&
@@ -299,6 +380,10 @@ describe("Ama sessions, strip drag, and tab menu", () => {
     gnome = await startGnome(gnomeDir);
   }, CHECK_MS);
 
+  afterEach(async () => {
+    await quitAppGracefully();
+  });
+
   afterAll(async () => {
     await cleanUp(
       () => quitAppGracefully(),
@@ -309,14 +394,15 @@ describe("Ama sessions, strip drag, and tab menu", () => {
   });
 
   test(
-    "quit/relaunch persists splits, filters, names, lazy tabs across second quit, and reopen stack",
+    "quit/relaunch persists splits, real overview filter, rename-tab, quit-only capture + reload snapshot, lazy tabs, and reopen stack",
     async () => {
+      clearSavedSession();
       const { stripWs } = await launchApp();
       const initialTabs = await listTabTargets();
       const tab1Ws = initialTabs[0]?.webSocketDebuggerUrl;
       if (!tab1Ws) throw new Error("missing tab1");
 
-      // Wait for overview frame to render, then split window with C-x 3 via GNOME compositor.
+      // Wait for overview frame to render, then split window with C-x 3.
       await waitFor(
         () =>
           cdpEval<boolean>(
@@ -335,16 +421,39 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         "split window via C-x 3",
       );
 
-      // Set a custom filter/storage marker and rename tab 1 via sessionStorage + title.
-      await cdpEval(
-        tab1Ws,
-        `sessionStorage.setItem("herdr-dashboard-tab-name", "Work Split");
-         sessionStorage.setItem("ama-session-filter", "status:working");
-         document.title = "Work Split";
-         window.amaApp.call("saved", {});`,
+      // Apply a real overview filter via `/` search and rename tab 1 via `C-x t r`.
+      await gnome?.press("/");
+      await gnome?.type("Alpha");
+      await gnome?.press("RET");
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            tab1Ws,
+            `location.search.includes("Alpha") || (sessionStorage.getItem("herdr-dashboard-tab-query") ?? "").includes("Alpha")`,
+          ),
+        "overview filter applied",
+      );
+      await gnome?.press("C-x t r");
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            tab1Ws,
+            `Boolean(document.getElementById("palette")?.open)`,
+          ),
+        "rename-tab palette opened",
+      );
+      await gnome?.type("Work Split");
+      await gnome?.press("RET");
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            stripWs,
+            `document.querySelector(".tab-title")?.textContent === "Work Split"`,
+          ),
+        "tab 1 renamed to Work Split",
       );
 
-      // Open Tab 2 (/closed), give it storage and a custom name.
+      // Open Tab 2 (/closed), rename it via C-x t r, and set storage to test lazy preservation.
       await cdpEval(
         tab1Ws,
         `window.amaApp.call("new-tab", { address: "/closed" })`,
@@ -367,13 +476,29 @@ describe("Ama sessions, strip drag, and tab menu", () => {
       );
       await cdpEval(
         tab2Ws,
-        `sessionStorage.setItem("herdr-dashboard-tab-name", "Closed Log");
-         sessionStorage.setItem("lazy-tab-key", "preserved");
-         document.title = "Closed Log";
-         window.amaApp.call("saved", {});`,
+        `sessionStorage.setItem("lazy-tab-key", "preserved");`,
+      );
+      await gnome?.press("C-x t r");
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            tab2Ws,
+            `Boolean(document.getElementById("palette")?.open)`,
+          ),
+        "tab2 rename palette opened",
+      );
+      await gnome?.type("Closed Log");
+      await gnome?.press("RET");
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            stripWs,
+            `document.querySelectorAll(".tab-title")[1]?.textContent === "Closed Log"`,
+          ),
+        "tab 2 renamed to Closed Log",
       );
 
-      // Open Tab 3 (/agents/local/agent-alpha), give it storage, then close it onto the reopen stack.
+      // Open Tab 3 (/agents/local/agent-alpha), give it storage, then close it onto reopen stack.
       await cdpEval(
         tab2Ws,
         `window.amaApp.call("new-tab", { address: "/agents/local/agent-alpha" })`,
@@ -406,21 +531,29 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         "tab3 closed onto reopen stack",
       );
 
-      // Select Tab 1 so Tab 2 is unselected before quitting.
+      // Select Tab 1 so Tab 2 is unselected, then set a key WITHOUT calling `saved`
+      // right before quit to prove quit-time capture + `snapshot` ran.
       await cdpEval(tab2Ws, `window.amaApp.call("select-tab", { step: -1 })`);
       await waitFor(
         () =>
           cdpEval<boolean>(
             stripWs,
-            `[...document.querySelectorAll(".tab")].map((el) => [el.querySelector(".tab-title")?.textContent, el.dataset.selected]).every(([t, s], i) => (i === 0 ? t === "Work Split" && s === "true" : t === "Closed Log" && s === "false"))`,
+            `document.querySelectorAll(".tab")[0]?.dataset.selected === "true"`,
           ),
-        "strip shows Work Split selected and Closed Log unselected",
+        "tab 1 selected before quit",
+      );
+      await cdpEval(
+        tab1Ws,
+        `sessionStorage.setItem("quit-only-key", "captured-at-quit");`,
       );
 
       // Quit #1 (graceful before-quit snapshot + save).
       await quitAppGracefully();
       const sFile = sessionFilePath(userDataDir, dashboard.url);
       expect(existsSync(sFile)).toBe(true);
+      const savedText = readFileSync(sFile, "utf8");
+      expect(savedText).toContain("captured-at-quit");
+      expect(savedText).toContain("ama-reload");
 
       // Relaunch #1: strip shows both saved titles; ONLY Tab 1 loaded, Tab 2 stays lazy (.unloaded).
       const run2 = await launchApp();
@@ -440,7 +573,7 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         { title: "Closed Log", selected: false, unloaded: true },
       ]);
 
-      // Tab 1 restored its 2 split windows, its name, and its filter storage.
+      // Tab 1 restored its 2 split windows, its real overview filter, and quit-only storage.
       const run2Tab1Ws = (await listTabTargets())[0]?.webSocketDebuggerUrl;
       if (!run2Tab1Ws) throw new Error("missing run2 tab1");
       await waitFor(
@@ -454,16 +587,21 @@ describe("Ama sessions, strip drag, and tab menu", () => {
       expect(
         await cdpEval<string | null>(
           run2Tab1Ws,
-          `sessionStorage.getItem("ama-session-filter")`,
+          `sessionStorage.getItem("quit-only-key")`,
         ),
-      ).toBe("status:working");
+      ).toBe("captured-at-quit");
+      expect(
+        await cdpEval<boolean>(
+          run2Tab1Ws,
+          `location.search.includes("Alpha") || (sessionStorage.getItem("herdr-dashboard-tab-query") ?? "").includes("Alpha")`,
+        ),
+      ).toBe(true);
 
       // Quit #2 without EVER selecting Tab 2, then Relaunch #2 and select Tab 2.
       await quitAppGracefully();
       const run3 = await launchApp();
       expect((await listTabTargets()).length).toBe(1);
 
-      // Click Tab 2 in the strip to load it lazily for the first time.
       await cdpEval(
         run3.stripWs,
         `document.querySelectorAll(".tab")[1]?.click()`,
@@ -491,7 +629,7 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         ),
       ).toBe("preserved");
 
-      // Reopen stack survived both relaunches!
+      // Reopen stack survived both relaunches.
       await cdpEval(run3Tab2Ws, `window.amaApp.call("reopen-tab", {})`);
       let afterReopen: CdpTarget[] = [];
       await waitFor(async () => {
@@ -524,11 +662,16 @@ describe("Ama sessions, strip drag, and tab menu", () => {
   );
 
   test(
-    "strip drag reorders without selecting or closing, tab menu works, and kill -9 restores last save",
+    "strip drag (left, right, right-half start), real right-click tab menu, and kill -9 restore work",
     async () => {
-      const { stripWs } = await launchApp();
-      // Currently 3 tabs from previous test: [Work Split, Closed Log, agent-alpha (selected)].
-      // Select tab 0 ("Work Split") so tab 2 is unselected.
+      clearSavedSession();
+      const { stripWs } = await launchApp([
+        new URL("/", dashboard.url).href,
+        new URL("/closed", dashboard.url).href,
+        new URL("/agents/local/agent-alpha", dashboard.url).href,
+      ]);
+
+      // Select tab 0 so tabs 1 and 2 are unselected.
       await cdpEval(stripWs, `document.querySelectorAll(".tab")[0]?.click()`);
       await waitFor(
         () =>
@@ -536,90 +679,117 @@ describe("Ama sessions, strip drag, and tab menu", () => {
             stripWs,
             `document.querySelectorAll(".tab")[0]?.dataset.selected === "true"`,
           ),
-        "first tab selected before drag",
+        "tab 0 selected",
       );
 
-      const beforeOrder = await cdpEval<string[]>(
-        stripWs,
-        `[...document.querySelectorAll(".tab")].map((el) => el.dataset.tabId ?? "")`,
-      );
-      expect(beforeOrder.length).toBe(3);
-
-      // Drag the unselected 3rd tab (index 2) to the left of the 1st tab (index 0).
-      const rects = await cdpEval<{ x: number; y: number; width: number }[]>(
-        stripWs,
-        `[...document.querySelectorAll(".tab")].map((el) => {
-          const r = el.getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width };
-        })`,
-      );
-      const from = rects[2];
-      const to = rects[0];
-      if (!from || !to) throw new Error("missing tab rects");
-
-      await cdpSend(stripWs, "Input.dispatchMouseEvent", {
-        type: "mousePressed",
-        x: from.x,
-        y: from.y,
-        button: "left",
-        clickCount: 1,
-      });
-      await cdpSend(stripWs, "Input.dispatchMouseEvent", {
-        type: "mouseMoved",
-        x: to.x - 10,
-        y: to.y,
-        button: "left",
-        buttons: 1,
-      });
-      await cdpSend(stripWs, "Input.dispatchMouseEvent", {
-        type: "mouseReleased",
-        x: to.x - 10,
-        y: to.y,
-        button: "left",
-        clickCount: 1,
-      });
-
-      await waitFor(async () => {
-        const order = await cdpEval<string[]>(
+      const getTabs = () =>
+        cdpEval<
+          {
+            id: string;
+            selected: boolean;
+            left: number;
+            width: number;
+            midX: number;
+            midY: number;
+          }[]
+        >(
           stripWs,
-          `[...document.querySelectorAll(".tab")].map((el) => el.dataset.tabId ?? "")`,
+          `[...document.querySelectorAll(".tab")].map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              id: el.dataset.tabId ?? "",
+              selected: el.dataset.selected === "true",
+              left: r.left,
+              width: r.width,
+              midX: r.left + r.width / 2,
+              midY: r.top + r.height / 2,
+            };
+          })`,
         );
-        return order[0] === beforeOrder[2];
-      }, "dragged tab moved to index 0");
 
-      const afterDrag = await cdpEval<{ id: string; selected: boolean }[]>(
+      const initial = await getTabs();
+      expect(initial.length).toBe(3);
+      const [tabA, tabB, tabC] = initial;
+      if (!tabA || !tabB || !tabC) throw new Error("expected 3 tabs");
+
+      // 1. Short drag starting in tab B's right half moving 8 px left must NOT jump B right.
+      await dragTab(
         stripWs,
-        `[...document.querySelectorAll(".tab")].map((el) => ({
-          id: el.dataset.tabId ?? "",
-          selected: el.dataset.selected === "true",
-        }))`,
+        tabB.left + tabB.width * 0.8,
+        tabB.midY,
+        tabB.left + tabB.width * 0.8 - 8,
+        tabB.midY,
       );
-      // Tab moved to front, nothing closed, and the originally selected tab stayed selected!
-      expect(afterDrag.map((t) => t.id)).toEqual([
-        beforeOrder[2] as string,
-        beforeOrder[0] as string,
-        beforeOrder[1] as string,
+      await Bun.sleep(100);
+      expect((await getTabs()).map((t) => t.id)).toEqual([
+        tabA.id,
+        tabB.id,
+        tabC.id,
       ]);
-      expect(afterDrag.find((t) => t.selected)?.id).toBe(beforeOrder[0]);
 
-      // Tab menu Rename: triggers AppEvent "rename" -> frame opens palette -> type new name + RET.
-      const selectedId = beforeOrder[0] as string;
-      const selectedTabWs = (await listTabTargets()).find(
-        (t) => !t.url.endsWith("/closed") && !t.url.includes("agent-alpha"),
-      )?.webSocketDebuggerUrl;
-      if (!selectedTabWs) throw new Error("missing selected tab");
-
-      await cdpEval(
-        stripWs,
-        `window.amaStrip.call("tab-rename", { id: ${JSON.stringify(selectedId)} })`,
+      // 2. Rightward drag: drag B past C's midpoint -> [A, C, B], A stays selected.
+      await dragTab(stripWs, tabB.midX, tabB.midY, tabC.midX + 10, tabC.midY);
+      await waitFor(
+        async () =>
+          (await getTabs()).map((t) => t.id).join(",") ===
+          `${tabA.id},${tabC.id},${tabB.id}`,
+        "rightward drag moved B to end",
       );
+      expect((await getTabs()).find((t) => t.selected)?.id).toBe(tabA.id);
+
+      // 3. Single-slot rightward drag of A past C's midpoint (before B's midpoint) -> [C, A, B] (no overshoot).
+      const beforeSingleRight = await getTabs();
+      const [curA, curC] = beforeSingleRight;
+      if (!curA || !curC) throw new Error("missing tabs");
+      await dragTab(stripWs, curA.midX, curA.midY, curC.midX + 8, curC.midY);
+      await waitFor(
+        async () =>
+          (await getTabs()).map((t) => t.id).join(",") ===
+          `${tabC.id},${tabA.id},${tabB.id}`,
+        "single-slot rightward drag moved A to index 1 without overshooting",
+      );
+
+      // 4. Leftward drag: drag B (index 2) to before C (index 0) -> [B, C, A], A stays selected.
+      const beforeLeft = await getTabs();
+      const [first, , last] = beforeLeft;
+      if (!first || !last) throw new Error("missing tabs");
+      await dragTab(stripWs, last.midX, last.midY, first.left + 4, first.midY);
+      await waitFor(
+        async () =>
+          (await getTabs()).map((t) => t.id).join(",") ===
+          `${tabB.id},${tabC.id},${tabA.id}`,
+        "leftward drag moved B to index 0",
+      );
+      expect((await getTabs()).find((t) => t.selected)?.id).toBe(tabA.id);
+
+      // 5. Real right-click native menu on tab A (index 2):
+      //    Item 1: Reload (↓ RET)
+      const tabAWs = (await listTabTargets()).find(
+        (t) => new URL(t.url).pathname === "/",
+      )?.webSocketDebuggerUrl;
+      if (!tabAWs) throw new Error("missing tab A");
+      await cdpEval(tabAWs, `window.__reloadSentinel = 1;`);
+      await openTabContextMenu(stripWs, 2);
+      await gnome?.press("↓ RET");
       await waitFor(
         () =>
           cdpEval<boolean>(
-            selectedTabWs,
+            tabAWs,
+            `window.__reloadSentinel === undefined && document.readyState === "complete"`,
+          ),
+        "Reload menu item reloaded tab A",
+      );
+
+      //    Item 2: Rename (↓ ↓ RET) -> sends AppEvent "rename" -> opens palette
+      await openTabContextMenu(stripWs, 2);
+      await gnome?.press("↓ ↓ RET");
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            tabAWs,
             `Boolean(document.getElementById("palette")?.open)`,
           ),
-        "rename-tab palette opened by AppEvent rename",
+        "Rename menu item opened palette",
       );
       await gnome?.type("Menu Renamed");
       await gnome?.press("RET");
@@ -627,29 +797,30 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         () =>
           cdpEval<boolean>(
             stripWs,
-            `[...document.querySelectorAll(".tab-title")].some((el) => el.textContent === "Menu Renamed")`,
+            `document.querySelectorAll(".tab-title")[2]?.textContent === "Menu Renamed"`,
           ),
-        "tab renamed via rename event",
+        "tab A renamed via native context menu",
       );
 
-      // Tab menu Reload reloads the tab cleanly.
-      await cdpEval(selectedTabWs, `window.__reloadSentinel = 1;`);
-      await cdpEval(
-        stripWs,
-        `window.amaStrip.call("tab-reload", { id: ${JSON.stringify(selectedId)} })`,
-      );
+      //    Item 3: Close (↓ ↓ ↓ RET) on tab 0 (tab B) -> 2 tabs remain
+      await openTabContextMenu(stripWs, 0);
+      await gnome?.press("↓ ↓ ↓ RET");
       await waitFor(
-        () =>
-          cdpEval<boolean>(
-            selectedTabWs,
-            `window.__reloadSentinel === undefined && document.readyState === "complete"`,
-          ),
-        "tab reloaded via tab-reload",
+        async () => (await getTabs()).length === 2,
+        "Close menu item closed tab 0",
       );
 
-      // Write a crash marker, trigger `saved`, wait until persisted to disk, then `kill -9`.
+      //    Item 4: Close other tabs (↓ ↓ ↓ ↓ RET) on tab A (now index 1) -> 1 tab remains
+      await openTabContextMenu(stripWs, 1);
+      await gnome?.press("↓ ↓ ↓ ↓ RET");
+      await waitFor(
+        async () => (await getTabs()).length === 1,
+        "Close other tabs menu item closed other tabs",
+      );
+
+      // 6. Crash recovery (`kill -9`): write storage + `saved`, wait for flush, then SIGKILL.
       await cdpEval(
-        selectedTabWs,
+        tabAWs,
         `sessionStorage.setItem("crash-marker", "survived");
          window.amaApp.call("saved", {});`,
       );
@@ -662,13 +833,12 @@ describe("Ama sessions, strip drag, and tab menu", () => {
 
       await killAppHard();
 
-      // Relaunch after crash: the saved session (including crash-marker and Menu Renamed) comes back.
       const afterCrash = await launchApp();
       const titlesAfterCrash = await cdpEval<string[]>(
         afterCrash.stripWs,
         `[...document.querySelectorAll(".tab-title")].map((el) => el.textContent ?? "")`,
       );
-      expect(titlesAfterCrash).toContain("Menu Renamed");
+      expect(titlesAfterCrash).toEqual(["Menu Renamed"]);
       const activeAfterCrashWs = (await listTabTargets())[0]
         ?.webSocketDebuggerUrl;
       if (!activeAfterCrashWs) throw new Error("missing tab after crash");
@@ -685,35 +855,51 @@ describe("Ama sessions, strip drag, and tab menu", () => {
   );
 
   test(
-    "restored window on a closed agent shows /closed/<id>, and closing the last tab saves and quits",
+    "multi-URL launch focuses the selected tab, restored closed agent shows /closed/<id>, and last-tab close saves and quits",
     async () => {
-      const { stripWs } = await launchApp();
-      const firstWs = (await listTabTargets())[0]?.webSocketDebuggerUrl;
-      if (!firstWs) throw new Error("missing initial tab");
+      clearSavedSession();
+      const { stripWs } = await launchApp([
+        new URL("/", dashboard.url).href,
+        new URL("/agents/local/agent-to-close", dashboard.url).href,
+      ]);
 
-      // Open a tab on agent-to-close and close all other tabs so only it remains.
-      await cdpEval(
-        firstWs,
-        `window.amaApp.call("new-tab", { address: "/agents/local/agent-to-close" })`,
+      const tabs = await listTabTargets();
+      expect(tabs.length).toBe(2);
+      const hiddenTab = tabs.find((t) => new URL(t.url).pathname === "/");
+      const selectedTabTarget = tabs.find((t) =>
+        t.url.includes("/agents/local/agent-to-close"),
       );
-      let convWs: string | undefined;
-      await waitFor(async () => {
-        const t = (await listTabTargets()).find((x) =>
-          x.url.includes("/agents/local/agent-to-close"),
-        );
-        convWs = t?.webSocketDebuggerUrl;
-        return Boolean(convWs);
-      }, "agent-to-close tab opened");
-      if (!convWs) throw new Error("missing convWs");
+      const hiddenWs = hiddenTab?.webSocketDebuggerUrl;
+      const selectedWs = selectedTabTarget?.webSocketDebuggerUrl;
+      if (!hiddenWs || !selectedWs) throw new Error("missing multi-URL tabs");
+
+      // Visible selected tab (the 2nd CLI URL) must have keyboard focus and receive compositor keys.
+      await waitFor(
+        () => cdpEval<boolean>(selectedWs, "document.hasFocus()"),
+        "selected tab has focus on multi-URL launch",
+      );
+      expect(await cdpEval<boolean>(hiddenWs, "document.hasFocus()")).toBe(
+        false,
+      );
+      await gnome?.press("C-x t r");
       await waitFor(
         () =>
           cdpEval<boolean>(
-            convWs as string,
-            "Boolean(window.amaApp) && document.readyState === 'complete'",
+            selectedWs,
+            `Boolean(document.getElementById("palette")?.open)`,
           ),
-        "agent-to-close tab loaded",
+        "compositor key reached selected tab on multi-URL launch",
       );
-      await cdpEval(convWs, `window.amaApp.call("close-other-tabs", {})`);
+      expect(
+        await cdpEval<boolean>(
+          hiddenWs,
+          `Boolean(document.getElementById("palette")?.open)`,
+        ),
+      ).toBe(false);
+      await gnome?.press("ESC");
+
+      // Keep only agent-to-close, quit, close the agent while app is stopped.
+      await cdpEval(selectedWs, `window.amaApp.call("close-other-tabs", {})`);
       await waitFor(
         () =>
           cdpEval<number>(
@@ -723,7 +909,6 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         "only agent-to-close tab remains",
       );
 
-      // Quit cleanly, then close the agent while the app is not running.
       await quitAppGracefully();
       await session.ama(["agent", "close", "agent-to-close"]);
       await waitFor(async () => {
@@ -735,8 +920,8 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         return Boolean(body.address?.startsWith("/closed/"));
       }, "dashboard reports /closed/<id> for closed agent");
 
-      // Relaunch: the restored window checks the agent and switches to /closed/<id>.
-      const afterClose = await launchApp();
+      // Relaunch: restored window on closed agent redirects to /closed/<id>.
+      await launchApp();
       const restoredWs = (await listTabTargets())[0]?.webSocketDebuggerUrl;
       if (!restoredWs) throw new Error("missing restored tab");
       await waitFor(
@@ -748,7 +933,7 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         "restored tab redirected to /closed/<id>",
       );
 
-      // Closing the last remaining tab saves it first and quits the app.
+      // Closing the last remaining tab saves first (without calling `saved`) and quits.
       await cdpEval(
         restoredWs,
         `sessionStorage.setItem("last-tab-key", "kept");`,
@@ -763,7 +948,7 @@ describe("Ama sessions, strip drag, and tab menu", () => {
       );
       currentPid = undefined;
 
-      // Relaunching brings back that last tab with its saved storage!
+      // Relaunching brings back that last tab with its saved storage.
       await launchApp();
       const lastReopenedWs = (await listTabTargets())[0]?.webSocketDebuggerUrl;
       if (!lastReopenedWs) throw new Error("missing reopened last tab");
@@ -776,7 +961,8 @@ describe("Ama sessions, strip drag, and tab menu", () => {
       expect(
         await cdpEval<string>(lastReopenedWs, "location.pathname"),
       ).toStartWith("/closed/");
-      void afterClose;
+
+      await quitAppGracefully();
     },
     CHECK_MS,
   );
