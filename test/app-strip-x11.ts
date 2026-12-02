@@ -1,12 +1,12 @@
 // Real pointer clicks on Ama's tab strip under a private Xvfb with xdotool
 // (ported from the Tauri trial's strip-x11.ts): Mutter's RemoteDesktop pointer
 // reaches no client in the headless GNOME session, so this check sends XTEST
-// clicks on X11 instead. Verifies left-clicking tabs to select, clicking + to
-// open a tab, clicking × to close a tab, middle-clicking a tab to close it,
-// and clicking empty strip space returning focus to the selected tab.
+// clicks on X11 instead. Verifies left-clicking tabs to select and focus them,
+// clicking + to open a tab, clicking × to close a tab, middle-clicking a tab to
+// close it, and clicking empty strip space returning focus to the selected tab.
 //
 // Run with `just app ./test/app-strip-x11.ts`.
-// Needs: Linux with Xvfb and xdotool (from nixpkgs), builds the app with
+// Needs: Linux with Xvfb and xdotool (pinned from nixpkgs), builds the app with
 // `bun build` and runs electron_45 (or $AMA_APP when set).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -16,8 +16,12 @@ import type { AgentsJson } from "../src/view/view.ts";
 import { startTestDashboard } from "./browser.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
 import {
+  appArgs,
   buildApp,
   cleanUp,
+  evalInPage,
+  framePages,
+  killProcess,
   tool,
   untilIs,
   writeFakeAma,
@@ -53,6 +57,17 @@ interface StripGeometry {
   emptyStrip: Point;
 }
 
+const pages = () => framePages(dashboard?.pages);
+const inPage = <T>(page: string, expression: string) =>
+  evalInPage<T>(dashboard?.pages, page, expression);
+
+async function appEval<T>(js: string): Promise<T> {
+  if (!dashboard) throw new Error("dashboard not started");
+  const answer = await dashboard.pages.evaluate(appId, js, "app");
+  if (!answer.ok) throw new Error(`app eval: ${answer.error}`);
+  return answer.result as T;
+}
+
 beforeAll(async () => {
   session = fakeSession("app-strip-x11");
   session.start();
@@ -68,7 +83,7 @@ beforeAll(async () => {
   await fetch(new URL("/", dashboard.url));
 
   const [xvfbBin, xdoBin, appCmd, fakeAma] = await Promise.all([
-    tool("xorg-server", "Xvfb").catch(() => "Xvfb"),
+    tool("xorg-server", "Xvfb"),
     tool("xdotool", "xdotool"),
     buildApp(session.dir),
     writeFakeAma(session.dir, dashboard.url.origin),
@@ -93,8 +108,6 @@ beforeAll(async () => {
   reader.releaseLock();
 
   const home = join(session.dir, "x11-home");
-  const userDataDir = join(session.dir, "user-data");
-  mkdirSync(userDataDir, { recursive: true });
   xenv = {
     PATH: process.env.PATH ?? "",
     LANG: process.env.LANG ?? "C.UTF-8",
@@ -117,15 +130,9 @@ beforeAll(async () => {
   }
 
   client = Bun.spawn(
-    [
-      ...appCmd,
-      "--ozone-platform=x11",
-      "--password-store=basic",
-      `--user-data-dir=${userDataDir}`,
-      "--no-sandbox",
-      "--disable-gpu",
+    appArgs(appCmd, join(session.dir, "user-data"), "x11", [
       new URL(conversation("a1"), dashboard.url).href,
-    ],
+    ]),
     {
       env: xenv,
       stdout: "ignore",
@@ -137,14 +144,14 @@ beforeAll(async () => {
     () => {
       const app = dashboard?.pages.list().open.find((p) => p.page === "app");
       if (app) appId = app.id;
-      return Boolean(appId) && framePages().length === 1;
+      return Boolean(appId) && pages().length === 1;
     },
     "app and first tab connected",
     30_000,
   );
 
   // Open a2 as the second tab and select a1 (index 0) so we start at [a1*, a2].
-  const a1Page = framePages()[0]?.id ?? "";
+  const a1Page = pages()[0]?.id ?? "";
   await waitFor(
     async () =>
       (await inPage<boolean>(
@@ -157,7 +164,7 @@ beforeAll(async () => {
     a1Page,
     `window.amaApp.call("new-tab", { address: ${JSON.stringify(conversation("a2"))} })`,
   );
-  await waitFor(() => framePages().length === 2, "second tab opened");
+  await waitFor(() => pages().length === 2, "second tab opened");
   await inPage(a1Page, `window.amaApp.call("select-tab", { step: -1 })`);
   await untilIs("tab 0 selected initially", selectedIndex, 0);
 }, 180_000);
@@ -165,77 +172,47 @@ beforeAll(async () => {
 afterAll(
   () =>
     cleanUp(
-      async () => {
-        if (client) {
-          client.kill();
-          await client.exited;
-        }
-      },
-      async () => {
-        if (xvfb) {
-          xvfb.kill();
-          await xvfb.exited;
-        }
-      },
+      () => killProcess(client),
+      () => killProcess(xvfb),
       () => dashboard?.stop(),
       () => session?.stop(),
     ),
   30_000,
 );
 
-const framePages = () =>
-  (dashboard?.pages.list().open ?? []).filter((p) => p.page === "frame");
-
-async function inPage<T>(page: string, expression: string): Promise<T> {
-  if (!dashboard) throw new Error("dashboard not started");
-  const answer = await dashboard.pages.evaluate(
-    page,
-    `export default async () => (${expression});`,
-  );
-  if (!answer.ok) throw new Error(`in page ${page}: ${answer.error}`);
-  return answer.result as T;
-}
-
 /** Reads screen-space click targets for the strip's tabs, close buttons, +, and empty area. */
-async function stripGeometry(): Promise<StripGeometry> {
-  if (!dashboard) throw new Error("dashboard not started");
-  const answer = await dashboard.pages.evaluate(
-    appId,
-    `export default async (host) => {
-      const bounds = host.window.getContentBounds();
-      const raw = await host.strip.webContents.executeJavaScript(\`(() => {
-        const mid = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-        const tabs = [...document.querySelectorAll(".strip-tab")].map((el) => {
-          const r = el.getBoundingClientRect();
-          const c = el.querySelector(".strip-close").getBoundingClientRect();
-          return {
-            id: el.dataset.tabId,
-            title: el.querySelector(".strip-title")?.textContent ?? "",
-            selected: el.classList.contains("selected"),
-            // Aim at the title area, well left of the × button.
-            center: { x: r.left + Math.max(12, (c.left - r.left) / 2), y: r.top + r.height / 2 },
-            close: mid(c),
-          };
-        });
-        const plus = document.getElementById("new-tab").getBoundingClientRect();
-        const strip = document.getElementById("strip").getBoundingClientRect();
+function stripGeometry(): Promise<StripGeometry> {
+  return appEval<StripGeometry>(`export default async (host) => {
+    const bounds = host.window.getContentBounds();
+    const raw = await host.strip.webContents.executeJavaScript(\`(() => {
+      const mid = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      const tabs = [...document.querySelectorAll(".strip-tab")].map((el) => {
+        const r = el.getBoundingClientRect();
+        const c = el.querySelector(".strip-close").getBoundingClientRect();
         return {
-          tabs,
-          newTab: mid(plus),
-          emptyStrip: { x: Math.min(strip.right - 20, plus.right + 40), y: strip.top + strip.height / 2 },
+          id: el.dataset.tabId,
+          title: el.querySelector(".strip-title")?.textContent ?? "",
+          selected: el.classList.contains("selected"),
+          // Aim at the title area, well left of the × button.
+          center: { x: r.left + Math.max(12, (c.left - r.left) / 2), y: r.top + r.height / 2 },
+          close: mid(c),
         };
-      })()\`);
-      const shift = (p) => ({ x: Math.round(bounds.x + p.x), y: Math.round(bounds.y + p.y) });
+      });
+      const plus = document.getElementById("new-tab").getBoundingClientRect();
+      const strip = document.getElementById("strip").getBoundingClientRect();
       return {
-        tabs: raw.tabs.map((t) => ({ ...t, center: shift(t.center), close: shift(t.close) })),
-        newTab: shift(raw.newTab),
-        emptyStrip: shift(raw.emptyStrip),
+        tabs,
+        newTab: mid(plus),
+        emptyStrip: { x: Math.min(strip.right - 20, plus.right + 40), y: strip.top + strip.height / 2 },
       };
-    };`,
-    "app",
-  );
-  if (!answer.ok) throw new Error(`strip geometry eval: ${answer.error}`);
-  return answer.result as StripGeometry;
+    })()\`);
+    const shift = (p) => ({ x: Math.round(bounds.x + p.x), y: Math.round(bounds.y + p.y) });
+    return {
+      tabs: raw.tabs.map((t) => ({ ...t, center: shift(t.center), close: shift(t.close) })),
+      newTab: shift(raw.newTab),
+      emptyStrip: shift(raw.emptyStrip),
+    };
+  };`);
 }
 
 async function selectedIndex(): Promise<number> {
@@ -250,33 +227,47 @@ async function click(point: Point, button = 1): Promise<void> {
     .quiet();
 }
 
-test("clicking a tab selects it and shows its page", async () => {
+test("clicking a tab selects it, shows its page, and gives it focus", async () => {
   const geo = await stripGeometry();
   expect(geo.tabs.length).toBe(2);
   expect(geo.tabs[0]?.selected).toBe(true);
 
   await click(geo.tabs[1]?.center as Point);
   await untilIs("tab 1 selected after click", selectedIndex, 1);
-  const a2 = framePages().find((p) => p.path === conversation("a2"))?.id ?? "";
-  expect(await inPage<string>(a2, "document.visibilityState")).toBe("visible");
+  const a2 = pages().find((p) => p.path === conversation("a2"))?.id ?? "";
+  await waitFor(
+    () =>
+      inPage<boolean>(
+        a2,
+        `document.visibilityState === "visible" && document.hasFocus()`,
+      ),
+    "a2 visible and focused after tab click",
+  );
 
   await click(geo.tabs[0]?.center as Point);
   await untilIs("tab 0 selected after click", selectedIndex, 0);
-  const a1 = framePages().find((p) => p.path === conversation("a1"))?.id ?? "";
-  expect(await inPage<string>(a1, "document.visibilityState")).toBe("visible");
+  const a1 = pages().find((p) => p.path === conversation("a1"))?.id ?? "";
+  await waitFor(
+    () =>
+      inPage<boolean>(
+        a1,
+        `document.visibilityState === "visible" && document.hasFocus()`,
+      ),
+    "a1 visible and focused after tab click",
+  );
 });
 
 test("clicking + opens a new selected tab, clicking × closes it, and middle-click closes a tab", async () => {
   const before = await stripGeometry();
   await click(before.newTab);
-  await waitFor(() => framePages().length === 3, "third tab opened by +");
+  await waitFor(() => pages().length === 3, "third tab opened by +");
   // New tab opens after the selected tab (index 0 -> inserted at index 1).
   await untilIs("new tab selected at index 1", selectedIndex, 1);
 
   const withThree = await stripGeometry();
   expect(withThree.tabs.length).toBe(3);
   await click(withThree.tabs[1]?.close as Point);
-  await waitFor(() => framePages().length === 2, "tab closed by ×");
+  await waitFor(() => pages().length === 2, "tab closed by ×");
   // Closing index 1 selects the next tab (a2, now at index 1).
   await untilIs("tab 1 selected after ×", selectedIndex, 1);
 
@@ -284,28 +275,37 @@ test("clicking + opens a new selected tab, clicking × closes it, and middle-cli
   const beforeMid = await stripGeometry();
   await click(beforeMid.newTab);
   await waitFor(
-    () => framePages().length === 3,
+    () => pages().length === 3,
     "third tab opened for middle-click",
   );
   await untilIs("new tab selected at index 2", selectedIndex, 2);
 
   const withMid = await stripGeometry();
   await click(withMid.tabs[2]?.center as Point, 2);
-  await waitFor(() => framePages().length === 2, "tab closed by middle-click");
+  await waitFor(() => pages().length === 2, "tab closed by middle-click");
   await untilIs("tab 1 selected after middle-click", selectedIndex, 1);
 });
 
-test("clicking empty strip space keeps the selected tab focused", async () => {
+test("clicking empty strip space returns focus from the strip to the selected tab", async () => {
+  const selectedPage =
+    pages().find((p) => p.path === conversation("a2"))?.id ?? "";
+  // Move focus to the strip first so we prove the click actually returns focus.
+  await appEval(
+    `export default (host) => { host.strip.webContents.focus(); return true; };`,
+  );
+  await waitFor(
+    async () => !(await inPage<boolean>(selectedPage, "document.hasFocus()")),
+    "tab lost focus to strip",
+  );
+
   const geo = await stripGeometry();
   await click(geo.emptyStrip);
-  const selectedPage =
-    framePages().find((p) => p.path === conversation("a2"))?.id ?? "";
   await waitFor(
-    async () =>
-      (await inPage<boolean>(
+    () =>
+      inPage<boolean>(
         selectedPage,
         `document.visibilityState === "visible" && document.hasFocus()`,
-      )) === true,
+      ),
     "focus returned to selected tab after clicking empty strip",
   );
 });

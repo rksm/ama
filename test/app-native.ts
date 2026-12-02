@@ -11,14 +11,16 @@
 // app with `bun build` and runs electron_45 (or $AMA_APP when set).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import { startTestDashboard } from "./browser.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
 import {
+  appArgs,
   buildApp,
   cleanUp,
+  evalInPage,
+  framePages,
   type Gnome,
   startGnome,
   untilIs,
@@ -56,11 +58,10 @@ beforeAll(async () => {
     return view.groups.flatMap((g) => g.agents).length === AGENTS.length;
   }, "the fake agents");
   await fetch(new URL("/", dashboard.url));
-  [appCmd, fakeAma, gnome] = await Promise.all([
-    buildApp(session.dir),
-    writeFakeAma(session.dir, dashboard.url.origin),
-    startGnome(join(session.dir, "gnome")),
-  ]);
+  // Start one after another so a failed build never leaks a running GNOME session.
+  appCmd = await buildApp(session.dir);
+  fakeAma = await writeFakeAma(session.dir, dashboard.url.origin);
+  gnome = await startGnome(join(session.dir, "gnome"));
   // What another program copies: plain text and a 2x2 PNG image.
   await Bun.write(join(session.dir, "copied.txt"), "text from outside");
   await Bun.write(
@@ -83,21 +84,12 @@ afterAll(
   30_000,
 );
 
-const framePages = () =>
-  (dashboard?.pages.list().open ?? []).filter((p) => p.page === "frame");
-
-async function inPage<T>(page: string, expression: string): Promise<T> {
-  if (!dashboard) throw new Error("dashboard not started");
-  const answer = await dashboard.pages.evaluate(
-    page,
-    `export default async () => (${expression});`,
-  );
-  if (!answer.ok) throw new Error(`in page ${page}: ${answer.error}`);
-  return answer.result as T;
-}
+const pages = () => framePages(dashboard?.pages);
+const inPage = <T>(page: string, expression: string) =>
+  evalInPage<T>(dashboard?.pages, page, expression);
 
 function pageAt(path: string): string {
-  const open = framePages().filter((p) => p.path === path);
+  const open = pages().filter((p) => p.path === path);
   if (open.length !== 1) {
     throw new Error(`${open.length} open pages at ${path}`);
   }
@@ -119,7 +111,7 @@ interface Seen {
 
 const seen = () =>
   Promise.all(
-    framePages().map(
+    pages().map(
       async (p): Promise<Seen> => ({
         id: p.id,
         ...(await inPage<{ path: string; visible: boolean; focus: boolean }>(
@@ -191,21 +183,11 @@ test.skip("launching with multiple CLI URLs focuses the selected tab (known bug 
 
 test("two tabs load on GNOME Wayland; only the selected one shows and has focus in its prompt box", async () => {
   if (!gnome) throw new Error("gnome not started");
-  const userDataDir = join(session.dir, "user-data");
-  mkdirSync(userDataDir, { recursive: true });
   client = await gnome.spawn(
-    [
-      ...appCmd,
-      "--ozone-platform=wayland",
-      "--password-store=basic",
-      `--user-data-dir=${userDataDir}`,
-      "--no-sandbox",
-      "--disable-gpu",
-      url("a1"),
-    ],
+    appArgs(appCmd, join(session.dir, "user-data"), "wayland", [url("a1")]),
     { AMA_BIN: fakeAma },
   );
-  await until("a1 page", () => framePages().length === 1, 30_000);
+  await until("a1 page", () => pages().length === 1, 30_000);
   await untilCurrent(conversation("a1"));
   const a1 = pageAt(conversation("a1"));
   // Open a2 in a second tab (so strip order is [a1, a2]) and switch back to a1.
@@ -213,7 +195,7 @@ test("two tabs load on GNOME Wayland; only the selected one shows and has focus 
     a1,
     `window.amaApp.call("new-tab", { address: ${JSON.stringify(conversation("a2"))} })`,
   );
-  await until("two pages", () => framePages().length === 2, 30_000);
+  await until("two pages", () => pages().length === 2, 30_000);
   await untilCurrent(conversation("a2"));
   await gnome.press("C-S-TAB");
   await untilCurrent(conversation("a1"));
@@ -399,8 +381,7 @@ test("a split stays in its tab, and the box keeps its text, cursor, and focus ac
   await inPage(a2, "setTimeout(() => location.reload(), 50) && null");
   await until(
     "a2 reloaded",
-    () =>
-      framePages().some((p) => p.path === conversation("a2") && p.id !== a2),
+    () => pages().some((p) => p.path === conversation("a2") && p.id !== a2),
     20_000,
   );
   await until(
@@ -432,7 +413,7 @@ test("rename-tab names the tab, the window's title follows it, and the name stay
   await untilIs("the window's title after switch", nativeTitle, "renamed");
   await inPage(a2, "setTimeout(() => location.reload(), 50) && null");
   await until("a2 reloaded", () =>
-    framePages().some((p) => p.path === conversation("a2") && p.id !== a2),
+    pages().some((p) => p.path === conversation("a2") && p.id !== a2),
   );
   await untilIs(
     "the name after reload",
@@ -459,12 +440,11 @@ test("a new tab opens by C-T, and an agent's draft shows in both of its tabs", a
   );
   await until(
     "a1 in two tabs",
-    () =>
-      framePages().filter((p) => p.path === conversation("a1")).length === 2,
+    () => pages().filter((p) => p.path === conversation("a1")).length === 2,
     20_000,
   );
   const other = (
-    framePages().find((p) => p.path === conversation("a1") && p.id !== a1) as {
+    pages().find((p) => p.path === conversation("a1") && p.id !== a1) as {
       id: string;
     }
   ).id;
@@ -482,7 +462,7 @@ test("C-PgDn and C-PgUp switch tabs from inside the prompt box, and wrap", async
   // Tabs in strip order: [a1 (0), other a1 (1, selected), a2 (2)].
   // (C-T opened the new tab right after the selected tab a1.)
   const second = (await current()).id;
-  const first = framePages().find(
+  const first = pages().find(
     (p) => p.path === conversation("a1") && p.id !== second,
   )?.id;
   if (!first) throw new Error("missing original a1 tab");
@@ -508,7 +488,7 @@ test("M-← and M-→ step back and forward in the selected tab only, and prefix
   if (!gnome) throw new Error("gnome not started");
   // Tabs in strip order: [a1 (0), other a1 (1, selected), a2 (2)].
   const second = (await current()).id;
-  const first = framePages().find(
+  const first = pages().find(
     (p) => p.path === conversation("a1") && p.id !== second,
   )?.id;
   const third = pageAt(conversation("a2"));
@@ -626,18 +606,15 @@ test("C-TAB / C-S-TAB wrap, C-x t 0 closes and selects a neighbor, and closing t
   await gnome.press("ESC q");
   await untilCurrent("/");
   await gnome.press("C-x t 0");
-  await until(
-    "first tab closed",
-    () => !framePages().some((p) => p.id === first),
-  );
+  await until("first tab closed", () => !pages().some((p) => p.id === first));
   await until(
     "second tab selected after close",
     async () => (await current()).id === second,
   );
 
-  for (let left = framePages().length; left > 0; left--) {
+  for (let left = pages().length; left > 0; left--) {
     await gnome.press("ESC C-x t 0");
-    await until(`${left - 1} tabs`, () => framePages().length === left - 1);
+    await until(`${left - 1} tabs`, () => pages().length === left - 1);
   }
   await until("app ended", async () => !(await gnome?.alive(client)));
   client = 0;

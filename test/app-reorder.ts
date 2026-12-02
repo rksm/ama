@@ -9,15 +9,17 @@
 // app with `bun build` and runs electron_45 (or $AMA_APP when set).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { TabInfo } from "../src/shared/app.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import { startTestDashboard } from "./browser.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
 import {
+  appArgs,
   buildApp,
   cleanUp,
+  evalInPage,
+  framePages,
   type Gnome,
   startGnome,
   untilIs,
@@ -51,36 +53,26 @@ beforeAll(async () => {
   }, "three fake agents");
   await fetch(new URL("/", dashboard.url));
 
-  const [appCmd, fakeAma, startedGnome] = await Promise.all([
-    buildApp(session.dir),
-    writeFakeAma(session.dir, dashboard.url.origin),
-    startGnome(join(session.dir, "gnome")),
-  ]);
-  gnome = startedGnome;
-  const userDataDir = join(session.dir, "user-data");
-  mkdirSync(userDataDir, { recursive: true });
+  // Start one after another so a failed build never leaks a running GNOME session.
+  const appCmd = await buildApp(session.dir);
+  const fakeAma = await writeFakeAma(session.dir, dashboard.url.origin);
+  gnome = await startGnome(join(session.dir, "gnome"));
   // Launch with a1 and open a2, a3 via new-tab to avoid the multi-URL CLI
   // launch focus bug in src/app/logic.ts (tracked in test/app-native.ts).
   client = await gnome.spawn(
-    [
-      ...appCmd,
-      "--ozone-platform=wayland",
-      "--password-store=basic",
-      `--user-data-dir=${userDataDir}`,
-      "--no-sandbox",
-      "--disable-gpu",
+    appArgs(appCmd, join(session.dir, "user-data"), "wayland", [
       new URL(conversation("a1"), dashboard.url).href,
-    ],
+    ]),
     { AMA_BIN: fakeAma },
   );
 
   await waitFor(() => {
     const app = dashboard?.pages.list().open.find((p) => p.page === "app");
     if (app) appId = app.id;
-    return Boolean(appId) && framePages().length === 1;
+    return Boolean(appId) && pages().length === 1;
   }, "app and first tab connected");
 
-  const a1Page = framePages()[0]?.id ?? "";
+  const a1Page = pages()[0]?.id ?? "";
   await waitFor(
     async () =>
       (await inPage<boolean>(
@@ -96,7 +88,7 @@ beforeAll(async () => {
       `window.amaApp.call("new-tab", { address: ${JSON.stringify(conversation(id))} })`,
     );
     await waitFor(
-      () => framePages().some((p) => p.path === conversation(id)),
+      () => pages().some((p) => p.path === conversation(id)),
       `${id} tab opened`,
     );
   }
@@ -115,7 +107,7 @@ afterAll(
       async () => {
         if (client) await gnome?.kill(client);
         await waitFor(
-          () => framePages().length === 0,
+          () => pages().length === 0,
           "all tabs closed",
           10_000,
         ).catch(() => {});
@@ -127,30 +119,21 @@ afterAll(
   30_000,
 );
 
-const framePages = () =>
-  (dashboard?.pages.list().open ?? []).filter((p) => p.page === "frame");
+const pages = () => framePages(dashboard?.pages);
+const inPage = <T>(page: string, expression: string) =>
+  evalInPage<T>(dashboard?.pages, page, expression);
 
 const pageIds = () =>
-  framePages()
+  pages()
     .map((p) => p.id)
     .sort();
 
 const pageOf = (agent: string) =>
   (
-    framePages().find((p) => p.path === conversation(agent)) as {
+    pages().find((p) => p.path === conversation(agent)) as {
       id: string;
     }
   ).id;
-
-async function inPage<T>(page: string, expression: string): Promise<T> {
-  if (!dashboard) throw new Error("dashboard not started");
-  const answer = await dashboard.pages.evaluate(
-    page,
-    `export default async () => (${expression});`,
-  );
-  if (!answer.ok) throw new Error(`in page ${page}: ${answer.error}`);
-  return answer.result as T;
-}
 
 async function stripTabs(): Promise<{ title: string; selected: boolean }[]> {
   if (!dashboard) throw new Error("dashboard not started");
@@ -170,8 +153,8 @@ async function stripTabs(): Promise<{ title: string; selected: boolean }[]> {
 }
 
 async function shownPage() {
-  const pages = await Promise.all(
-    framePages().map(async (p) => ({
+  const list = await Promise.all(
+    pages().map(async (p) => ({
       id: p.id,
       ...(await inPage<{ path: string; visible: boolean; focus: boolean }>(
         p.id,
@@ -179,16 +162,16 @@ async function shownPage() {
       )),
     })),
   );
-  const shown = pages.filter((p) => p.visible);
+  const shown = list.filter((p) => p.visible);
   if (shown.length !== 1) {
-    throw new Error(`not one shown page: ${JSON.stringify(pages)}`);
+    throw new Error(`not one shown page: ${JSON.stringify(list)}`);
   }
-  return shown[0] as (typeof pages)[number];
+  return shown[0] as (typeof list)[number];
 }
 
 async function selectedIndex(): Promise<number> {
   const tabs = await inPage<TabInfo[]>(
-    framePages()[0]?.id ?? "",
+    pages()[0]?.id ?? "",
     `window.amaApp.call("tabs", {})`,
   );
   return tabs.findIndex((t) => t.selected);
@@ -222,7 +205,7 @@ const untilSelected = (at: number, agent: string) =>
 async function walk(key: "C-PgDn" | "C-PgUp"): Promise<string[]> {
   if (!gnome) throw new Error("gnome not started");
   const order: string[] = [];
-  const count = framePages().length;
+  const count = pages().length;
   let at = await selectedIndex();
   for (let n = 0; n < count; n++) {
     order[at] = (await shownPage()).path.split("/").pop() ?? "";
@@ -281,7 +264,7 @@ test("C-S-PgUp, C-S-PgDn, and C-x t m move the selected tab and stop at the ends
 
   // At the left end, nothing moves.
   await gnome.press("C-S-PgUp");
-  await Bun.sleep(400);
+  await Bun.sleep(1_000);
   await untilSelected(0, "a1");
 
   // Move right with C-S-PgDn, then C-x t m, then C-S-PgDn again at the right end.
@@ -291,7 +274,7 @@ test("C-S-PgUp, C-S-PgDn, and C-x t m move the selected tab and stop at the ends
     ["C-S-PgDn", 2],
   ] as const) {
     await gnome.press(key);
-    if (at === 2) await Bun.sleep(400);
+    if (at === 2) await Bun.sleep(1_000);
     await untilSelected(at, "a1");
     expect(await boxFocused("a1")).toBe(true);
   }
@@ -322,7 +305,7 @@ test("closing the moved tab selects its neighbor in the new order", async () => 
   await untilIs("an empty box", () => boxValue("a1"), "");
   await gnome.press("ESC C-x t 0");
   await waitFor(
-    () => !framePages().some((p) => p.path === conversation("a1")),
+    () => !pages().some((p) => p.path === conversation("a1")),
     "a1's tab closed",
   );
   await untilSelected(1, "a3");

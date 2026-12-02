@@ -1,21 +1,22 @@
 // Four conversation tabs in Ama on the loopback HTTP address (ported from the
-// Tauri trial's four-tabs.ts): verifies that --ignore-connections-limit lets
-// all four tabs hold their SSE streams on 127.0.0.1 without stalling, a typed
-// prompt reaches the fake agent, its reply streams in, and every tab answers.
+// Tauri trial's four-tabs.ts): checks that four conversation tabs open at once
+// on http://127.0.0.1 receive live updates, send a typed prompt to the fake
+// agent, stream its reply, and all answer without stalling.
 //
 // Run with `just app ./test/app-four-tabs.ts`.
 // Needs: Linux with GNOME headless session (test/gnome-session.ts), builds the
 // app with `bun build` and runs electron_45 (or $AMA_APP when set).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import { startTestDashboard } from "./browser.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
 import {
+  appArgs,
   buildApp,
   cleanUp,
+  framePages,
   type Gnome,
   startGnome,
   writeFakeAma,
@@ -30,6 +31,7 @@ let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let gnome: Gnome | undefined;
 let appCmd: string[] = [];
 let fakeAma = "";
+let client = 0;
 
 beforeAll(async () => {
   session = fakeSession("app-four-tabs");
@@ -45,16 +47,16 @@ beforeAll(async () => {
   }, "the four fake agents");
   // Warm up Bun's page bundle before Electron opens four tabs at once.
   await fetch(new URL("/", dashboard.url));
-  [appCmd, fakeAma, gnome] = await Promise.all([
-    buildApp(session.dir),
-    writeFakeAma(session.dir, dashboard.url.origin),
-    startGnome(join(session.dir, "gnome")),
-  ]);
+  // Start one after another so a failed build never leaks a running GNOME session.
+  appCmd = await buildApp(session.dir);
+  fakeAma = await writeFakeAma(session.dir, dashboard.url.origin);
+  gnome = await startGnome(join(session.dir, "gnome"));
 }, 180_000);
 
 afterAll(
   () =>
     cleanUp(
+      () => (client ? gnome?.kill(client) : undefined),
       () => gnome?.stop(),
       () => dashboard?.stop(),
       () => session?.stop(),
@@ -62,8 +64,7 @@ afterAll(
   30_000,
 );
 
-const framePages = () =>
-  (dashboard?.pages.list().open ?? []).filter((p) => p.page === "frame");
+const pages = () => framePages(dashboard?.pages);
 
 /** Runs an expression in a page, or gives null when it does not answer within 5 s. */
 const inPage = (page: string, expression: string) =>
@@ -76,130 +77,105 @@ const inPage = (page: string, expression: string) =>
 
 test("four conversation tabs on loopback HTTP receive live updates and send prompts without stalling", async () => {
   if (!dashboard || !gnome) throw new Error("fixture not started");
-  const userDataDir = join(session.dir, "user-data");
-  mkdirSync(userDataDir, { recursive: true });
-  const urls = AGENTS.map(
-    (id) => new URL(`agents/local/${id}`, dashboard?.url).href,
-  );
+  const firstUrl = new URL(`agents/local/${AGENTS[0]}`, dashboard.url).href;
   // Launch with a1 and open a2..a4 via new-tab to avoid the multi-URL CLI
   // launch focus bug in src/app/logic.ts (tracked in test/app-native.ts).
-  const pid = await gnome.spawn(
-    [
-      ...appCmd,
-      "--ozone-platform=wayland",
-      "--password-store=basic",
-      `--user-data-dir=${userDataDir}`,
-      "--no-sandbox",
-      "--disable-gpu",
-      urls[0] as string,
-    ],
+  client = await gnome.spawn(
+    appArgs(appCmd, join(session.dir, "user-data"), "wayland", [firstUrl]),
     { AMA_BIN: fakeAma },
   );
 
-  try {
-    await waitFor(
-      () => framePages().length === 1,
-      "first conversation tab",
-      30_000,
-    );
-    const firstPage = framePages()[0]?.id ?? "";
-    await waitFor(
-      async () =>
-        (await inPage(
-          firstPage,
-          `Boolean(window.amaApp) && document.readyState === "complete"`,
-        )) === true,
-      "first tab bridge ready",
-      15_000,
-    );
-    for (let i = 1; i < AGENTS.length; i++) {
-      await inPage(
+  await waitFor(() => pages().length === 1, "first conversation tab", 30_000);
+  const firstPage = pages()[0]?.id ?? "";
+  await waitFor(
+    async () =>
+      (await inPage(
         firstPage,
-        `window.amaApp.call("new-tab", { address: ${JSON.stringify(`/agents/local/${AGENTS[i]}`)} })`,
-      );
-      await waitFor(
-        () => framePages().length === i + 1,
-        `tab ${i + 1} (${AGENTS[i]})`,
-        20_000,
-      );
-    }
-    const opened = framePages().length;
-
-    // The last opened tab (a4) is selected; verify its prompt box takes focus.
-    const activeAgent = AGENTS[AGENTS.length - 1] as string;
-    const activePath = `/agents/local/${activeAgent}`;
-    const activePage =
-      framePages().find((p) => p.path === activePath)?.id ?? "";
-    expect(activePage).not.toBe("");
-
+        `Boolean(window.amaApp) && document.readyState === "complete"`,
+      )) === true,
+    "first tab bridge ready",
+    15_000,
+  );
+  for (let i = 1; i < AGENTS.length; i++) {
+    await inPage(
+      firstPage,
+      `window.amaApp.call("new-tab", { address: ${JSON.stringify(`/agents/local/${AGENTS[i]}`)} })`,
+    );
     await waitFor(
-      async () =>
-        (await inPage(
-          activePage,
-          `document.visibilityState === "visible" && document.hasFocus() && document.activeElement?.tagName === "TEXTAREA"`,
-        )) === true,
-      `focus in ${activeAgent}'s prompt box`,
-      10_000,
-    ).catch(async (err) => {
-      const states = await Promise.all(
-        framePages().map(async (p) => ({
-          path: p.path,
-          state: await inPage(
-            p.id,
-            `({ vis: document.visibilityState, focus: document.hasFocus(), active: document.activeElement?.tagName })`,
-          ),
-        })),
-      );
-      throw new Error(
-        `${err instanceof Error ? err.message : err}; pages=${JSON.stringify(states)}`,
-      );
-    });
-
-    const start = Date.now();
-    await gnome.type("say s1 1500 loopback words arrive; work 3000", 20);
-    await gnome.press("RET");
-
-    let sent: number | null = null;
-    for (
-      const end = start + 10_000;
-      Date.now() < end && sent === null;
-      await Bun.sleep(100)
-    ) {
-      const log = await session.log(activeAgent).catch(() => "");
-      if (log.includes("got: say s1 1500 loopback words arrive")) {
-        sent = Date.now() - start;
-      }
-    }
-
-    let streamed = "";
-    for (
-      const end = Date.now() + 10_000;
-      Date.now() < end && !streamed.includes("arrive");
-      await Bun.sleep(200)
-    ) {
-      streamed = String(
-        (await inPage(
-          activePage,
-          `document.getElementById("streamed")?.textContent ?? ""`,
-        )) ?? "",
-      );
-    }
-
-    const answering = (
-      await Promise.all(
-        framePages().map((p) => inPage(p.id, "document.visibilityState")),
-      )
-    ).filter((state) => state !== null).length;
-
-    expect(opened).toBe(4);
-    expect(sent).not.toBeNull();
-    expect(streamed).toContain("loopback words arrive");
-    expect(answering).toBe(4);
-  } finally {
-    await gnome.kill(pid);
-    await waitFor(
-      async () => !(await gnome?.alive(pid)) && framePages().length === 0,
-      "app closed after four-tabs check",
+      () => pages().length === i + 1,
+      `tab ${i + 1} (${AGENTS[i]})`,
+      20_000,
     );
   }
+  const opened = pages().length;
+
+  // The last opened tab (a4) is selected; verify its prompt box takes focus.
+  const activeAgent = AGENTS[AGENTS.length - 1] as string;
+  const activePath = `/agents/local/${activeAgent}`;
+  const activePage = pages().find((p) => p.path === activePath)?.id ?? "";
+  expect(activePage).not.toBe("");
+
+  await waitFor(
+    async () =>
+      (await inPage(
+        activePage,
+        `document.visibilityState === "visible" && document.hasFocus() && document.activeElement?.tagName === "TEXTAREA"`,
+      )) === true,
+    `focus in ${activeAgent}'s prompt box`,
+    10_000,
+  ).catch(async (err) => {
+    const states = await Promise.all(
+      pages().map(async (p) => ({
+        path: p.path,
+        state: await inPage(
+          p.id,
+          `({ vis: document.visibilityState, focus: document.hasFocus(), active: document.activeElement?.tagName })`,
+        ),
+      })),
+    );
+    throw new Error(
+      `${err instanceof Error ? err.message : err}; pages=${JSON.stringify(states)}`,
+    );
+  });
+
+  const start = Date.now();
+  await gnome.type("say s1 1500 loopback words arrive; work 3000", 20);
+  await gnome.press("RET");
+
+  let sent: number | null = null;
+  for (
+    const end = start + 10_000;
+    Date.now() < end && sent === null;
+    await Bun.sleep(100)
+  ) {
+    const log = await session.log(activeAgent).catch(() => "");
+    if (log.includes("got: say s1 1500 loopback words arrive")) {
+      sent = Date.now() - start;
+    }
+  }
+
+  let streamed = "";
+  for (
+    const end = Date.now() + 10_000;
+    Date.now() < end && !streamed.includes("arrive");
+    await Bun.sleep(200)
+  ) {
+    streamed = String(
+      (await inPage(
+        activePage,
+        `document.getElementById("streamed")?.textContent ?? ""`,
+      )) ?? "",
+    );
+  }
+
+  const answering = (
+    await Promise.all(
+      pages().map((p) => inPage(p.id, "document.visibilityState")),
+    )
+  ).filter((state) => state !== null).length;
+
+  expect(opened).toBe(4);
+  expect(sent).not.toBeNull();
+  expect(streamed).toContain("loopback words arrive");
+  expect(answering).toBe(4);
 });

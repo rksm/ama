@@ -11,6 +11,7 @@
 
 import { chmodSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import type { PageStreams } from "../src/server/page-streams.ts";
 
 /**
  * Evdev key codes of the US layout, by character or name. The letter and
@@ -204,6 +205,62 @@ export async function untilIs<T>(
   throw new Error(
     `timed out waiting for ${what}: ${JSON.stringify(last)}, not ${JSON.stringify(expected)}`,
   );
+}
+
+/** Creates `userDataDir` and builds Electron's launch argv for a headless check. */
+export function appArgs(
+  cmd: string[],
+  userDataDir: string,
+  platform: "wayland" | "x11",
+  urls: string[] = [],
+): string[] {
+  mkdirSync(userDataDir, { recursive: true });
+  return [
+    ...cmd,
+    `--ozone-platform=${platform}`,
+    "--password-store=basic",
+    `--user-data-dir=${userDataDir}`,
+    "--no-sandbox",
+    "--disable-gpu",
+    ...urls,
+  ];
+}
+
+/** Lists open frame pages on a test dashboard (excluding `app/<id>` streams). */
+export function framePages(pages: PageStreams | undefined) {
+  return (pages?.list().open ?? []).filter((p) => p.page === "frame");
+}
+
+/** Evaluates a JS expression in an open dashboard frame page and returns its value. */
+export async function evalInPage<T>(
+  pages: PageStreams | undefined,
+  page: string,
+  expression: string,
+): Promise<T> {
+  if (!pages) throw new Error("dashboard not started");
+  const answer = await pages.evaluate(
+    page,
+    `export default async () => (${expression});`,
+  );
+  if (!answer.ok) throw new Error(`in page ${page}: ${answer.error}`);
+  return answer.result as T;
+}
+
+/** Stops a child process with SIGTERM, falling back to SIGKILL after `ms`. */
+export async function killProcess(
+  proc: Bun.Subprocess | undefined,
+  ms = 5_000,
+): Promise<void> {
+  if (!proc) return;
+  proc.kill("SIGTERM");
+  const exited = await Promise.race([
+    proc.exited.then(() => true),
+    Bun.sleep(ms).then(() => false),
+  ]);
+  if (!exited) {
+    proc.kill("SIGKILL");
+    await proc.exited;
+  }
 }
 
 /**

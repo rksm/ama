@@ -14,19 +14,23 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { NEEDS } from "../src/app/needs.ts";
 import type { OpenPage } from "../src/server/page-streams.ts";
 import { APP_ROUTES, type AppCode } from "../src/shared/app.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
 import {
+  appArgs,
   buildApp,
   cleanUp,
   type Gnome,
+  killProcess,
   startGnome,
   untilIs,
   writeFakeAma,
@@ -43,6 +47,10 @@ interface PagesResponse {
   served: Record<string, { script: string }> | null;
   app: AppCode | null;
   open: OpenPage[];
+}
+
+interface StateResponse {
+  code?: string;
 }
 
 function freePort(): number {
@@ -73,6 +81,7 @@ function testEnv(session: FakeSession): Record<string, string> {
 let session: FakeSession;
 let gnome: Gnome | undefined;
 let copyDir = "";
+let serverLog = "";
 let port = 0;
 let origin = "";
 let serverProc: Bun.Subprocess | undefined;
@@ -91,6 +100,13 @@ async function backend<T>(path: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/** Returns the tail of the test server's stderr log for failure messages. */
+function serverLogTail(): string {
+  if (!serverLog || !existsSync(serverLog)) return "(no server.log)";
+  const text = readFileSync(serverLog, "utf8").trim();
+  return text ? text.slice(-1500) : "(empty server.log)";
 }
 
 /** Runs `ama live ...` against our test dashboard and session folders. */
@@ -133,7 +149,7 @@ async function evalApp<T>(name: string, source: string): Promise<T> {
   return JSON.parse(res.stdout) as T;
 }
 
-async function startServer(): Promise<void> {
+async function startServer(expectedCommit: string): Promise<void> {
   serverProc = Bun.spawn(
     [
       process.execPath,
@@ -146,24 +162,48 @@ async function startServer(): Promise<void> {
       cwd: copyDir,
       env: { ...testEnv(session), NODE_ENV: "production" },
       stdout: "ignore",
-      stderr: Bun.file(join(session.dir, "server.log")),
+      stderr: Bun.file(serverLog),
     },
   );
-  await waitFor(async () => {
-    const pages = await backend<PagesResponse>("/api/pages");
-    return pages?.served != null && pages?.app != null;
-  }, "test dashboard with built app logic");
+  let exitedEarly: number | null = null;
+  try {
+    await waitFor(
+      async () => {
+        if (serverProc && serverProc.exitCode !== null) {
+          exitedEarly = serverProc.exitCode;
+          return true;
+        }
+        const [pages, state] = await Promise.all([
+          backend<PagesResponse>("/api/pages"),
+          backend<StateResponse>("/api/state"),
+        ]);
+        return (
+          pages?.served != null &&
+          pages?.app != null &&
+          state?.code === expectedCommit
+        );
+      },
+      `test dashboard on commit ${expectedCommit.slice(0, 7)}`,
+    );
+  } catch (err) {
+    throw new Error(
+      `${err instanceof Error ? err.message : err}\nserver.log:\n${serverLogTail()}`,
+    );
+  }
+  if (exitedEarly !== null) {
+    throw new Error(
+      `test dashboard exited early with code ${exitedEarly}\nserver.log:\n${serverLogTail()}`,
+    );
+  }
 }
 
 async function stopServer(): Promise<void> {
-  if (!serverProc) return;
-  serverProc.kill("SIGTERM");
-  await serverProc.exited;
+  await killProcess(serverProc);
   serverProc = undefined;
 }
 
-/** Patches the marker attribute on #new-tab in the scratch copy's strip.ts. */
-function setStripVersion(from: string, to: string): void {
+/** Patches visible text in the scratch copy's strip.ts. */
+function patchStrip(from: string, to: string): void {
   const stripFile = join(copyDir, "src", "app", "strip.ts");
   const before = readFileSync(stripFile, "utf8");
   const after = before.replace(from, to);
@@ -176,6 +216,7 @@ function setStripVersion(from: string, to: string): void {
 beforeAll(async () => {
   session = fakeSession("app-live");
   session.start();
+  serverLog = join(session.dir, "server.log");
   const ws = await session.workspace("w", "live");
   await session.agent("a1", ws, { name: "a1" });
 
@@ -213,35 +254,24 @@ process.on("SIGTERM", async () => {
 `,
   );
 
-  // Mark v1 in the scratch copy's strip so we prove the app loaded logic from
-  // the server rather than its packaged fallback logic.js.
-  setStripVersion(
-    'title="New tab (C-x t 2)">',
-    'title="New tab (C-x t 2)" data-live-version="v1">',
+  // Add visible text in the scratch copy's strip so we prove the app loaded
+  // v1 from the server (not its packaged fallback) and later swaps to v2.
+  patchStrip(
+    '<div class="tabs" id="tabs"></div>',
+    '<div class="tabs" id="tabs"></div><span id="live-label">strip-v1</span>',
   );
   writeFileSync(join(copyDir, "commit"), `${V1_COMMIT}\n`);
 
   port = freePort();
   origin = `http://127.0.0.1:${port}`;
-  await startServer();
+  await startServer(V1_COMMIT);
 
-  const [cmd, fakeAma] = await Promise.all([
-    buildApp(session.dir),
-    writeFakeAma(session.dir, origin),
-  ]);
+  const cmd = await buildApp(session.dir);
+  const fakeAma = await writeFakeAma(session.dir, origin);
   gnome = await startGnome(join(session.dir, "gnome"));
-  const userDataDir = join(session.dir, "user-data");
-  mkdirSync(userDataDir, { recursive: true });
 
   appPid = await gnome.spawn(
-    [
-      ...cmd,
-      "--ozone-platform=wayland",
-      "--password-store=basic",
-      `--user-data-dir=${userDataDir}`,
-      "--no-sandbox",
-      "--disable-gpu",
-    ],
+    appArgs(cmd, join(session.dir, "user-data"), "wayland"),
     { AMA_BIN: fakeAma },
   );
 }, 180_000);
@@ -263,7 +293,7 @@ test("the app loads v1 logic from the real server, appears in /api/pages and ama
   const headerHash = logicRes.headers.get("x-ama-hash");
   const headerNeeds = logicRes.headers.get("x-ama-needs");
   expect(headerHash).toMatch(/^[0-9a-f]{64}$/);
-  expect(headerNeeds).toBe("1");
+  expect(headerNeeds).toBe(String(NEEDS));
 
   let appEntry: OpenPage | undefined;
   await waitFor(async () => {
@@ -280,13 +310,14 @@ test("the app loads v1 logic from the real server, appears in /api/pages and ama
   appId = (appEntry as OpenPage).id;
   expect(appEntry?.bootstrap).toBe(1);
 
-  // `ama live status` reports app/<id> with the server's commit.
+  // `ama live status` reports app/<id> with the server's commit on its own line.
   const statusRes = await runAmaLive(["status"]);
   expect(statusRes.code).toBe(0);
-  expect(statusRes.stdout).toContain(`app/${appId}`);
-  expect(statusRes.stdout).toContain(V1_COMMIT.slice(0, 7));
+  expect(statusRes.stdout).toMatch(
+    new RegExp(`^app/${appId}  ${V1_COMMIT.slice(0, 7)}\\b`, "m"),
+  );
 
-  // Wait until the initial dashboard tab has loaded and attached window.amaApp.
+  // Wait until the initial dashboard tab has loaded and opened its event stream.
   await waitFor(async () => {
     const pages = await backend<PagesResponse>("/api/pages");
     return Boolean(pages?.open.some((p) => p.page === "frame"));
@@ -299,7 +330,7 @@ test("the app loads v1 logic from the real server, appears in /api/pages and ama
     platform: string;
     backend: string;
     tabCount: number;
-    stripVersion: string | null;
+    stripLabel: string | null;
   }>(
     "eval-v1",
     `import { app } from "electron";
@@ -312,8 +343,8 @@ export default async (host: AppHost) => ({
   platform: platform(),
   backend: host.backend.origin,
   tabCount: host.tabs.tabs.length,
-  stripVersion: await host.strip.webContents.executeJavaScript(
-    'document.getElementById("new-tab")?.dataset.liveVersion ?? null',
+  stripLabel: await host.strip.webContents.executeJavaScript(
+    'document.getElementById("live-label")?.textContent ?? null',
   ),
 });
 `,
@@ -323,13 +354,13 @@ export default async (host: AppHost) => ({
   expect(info.backend).toBe(origin);
   expect(info.tabCount).toBe(1);
   // Proves the app loaded logic from the server, not the packaged fallback.
-  expect(info.stripVersion).toBe("v1");
+  expect(info.stripLabel).toBe("strip-v1");
 });
 
 test("restarting the server on changed logic swaps it into the running app without restarting the app or its tabs", async () => {
-  // Open a second tab and mark the first tab's document so we can verify both survive.
+  // Open a second tab and mark both tabs' documents so we verify both survive.
   await evalApp(
-    "prepare-swap",
+    "prepare-swap-1",
     `import type { AppHost } from "${join(ROOT, "src", "app", "host.ts")}";
 
 export default async (host: AppHost) => {
@@ -338,7 +369,7 @@ export default async (host: AppHost) => {
   const firstView = host.views.get(firstId);
   if (!firstView) throw new Error("no first view");
   await firstView.webContents.executeJavaScript(\`
-    window.__liveKeep = "kept-across-swap";
+    window.__liveKeep = "tab1-kept";
     sessionStorage.setItem("live-swap-key", "kept");
     window.amaApp.call("new-tab", { address: "/closed" });
   \`);
@@ -357,11 +388,36 @@ export default async (host: AppHost) => {
     2,
   );
 
-  // Stop the server, change strip.ts to v2 and bump the commit, then restart on the same port.
+  // Wait for the second tab (/closed) to finish loading and mark its document too.
+  await waitFor(
+    () =>
+      evalApp<boolean>(
+        "mark-tab2",
+        `import type { AppHost } from "${join(ROOT, "src", "app", "host.ts")}";
+
+export default async (host: AppHost) => {
+  const secondId = host.tabs.tabs[1]?.id;
+  const secondView = secondId ? host.views.get(secondId) : undefined;
+  if (!secondView) return false;
+  return secondView.webContents.executeJavaScript(\`(() => {
+    if (location.pathname !== "/closed" || document.readyState !== "complete") return false;
+    window.__liveKeep = "tab2-kept";
+    return true;
+  })()\`);
+};
+`,
+      ),
+    "second tab loaded and marked",
+  );
+
+  // Stop the server, change the strip's visible text to v2 and bump the commit, then restart.
   await stopServer();
-  setStripVersion('data-live-version="v1">', 'data-live-version="v2">');
+  patchStrip(
+    '<span id="live-label">strip-v1</span>',
+    '<span id="live-label">strip-v2</span>',
+  );
   writeFileSync(join(copyDir, "commit"), `${V2_COMMIT}\n`);
-  await startServer();
+  await startServer(V2_COMMIT);
 
   // Wait for the running app to swap to v2 and reconnect its stream with the new hash.
   await waitFor(async () => {
@@ -379,29 +435,32 @@ export default async (host: AppHost) => {
 
   expect(v2Hash).not.toBe(v1Hash);
 
-  // Verify no restart, strip shows v2, and tabs + first tab's document stayed intact.
+  // Verify no restart, strip shows v2 text, and both tabs' documents stayed intact.
   const after = await evalApp<{
     pid: number;
     tabCount: number;
-    stripVersion: string | null;
-    docMarker: string | null;
+    stripLabel: string | null;
+    docMarkers: (string | null)[];
     storageMarker: string | null;
   }>(
     "verify-v2",
     `import type { AppHost } from "${join(ROOT, "src", "app", "host.ts")}";
 
 export default async (host: AppHost) => {
-  const firstId = host.tabs.tabs[0]?.id;
-  const firstView = firstId ? host.views.get(firstId) : undefined;
+  const views = host.tabs.tabs.map((t) => host.views.get(t.id));
+  const docMarkers = await Promise.all(
+    views.map((v) =>
+      v ? v.webContents.executeJavaScript("window.__liveKeep ?? null") : null,
+    ),
+  );
+  const firstView = views[0];
   return {
     pid: process.pid,
     tabCount: host.tabs.tabs.length,
-    stripVersion: await host.strip.webContents.executeJavaScript(
-      'document.getElementById("new-tab")?.dataset.liveVersion ?? null',
+    stripLabel: await host.strip.webContents.executeJavaScript(
+      'document.getElementById("live-label")?.textContent ?? null',
     ),
-    docMarker: firstView
-      ? await firstView.webContents.executeJavaScript("window.__liveKeep ?? null")
-      : null,
+    docMarkers,
     storageMarker: firstView
       ? await firstView.webContents.executeJavaScript('sessionStorage.getItem("live-swap-key")')
       : null,
@@ -412,8 +471,8 @@ export default async (host: AppHost) => {
 
   expect(after.pid).toBe(mainPid);
   expect(after.tabCount).toBe(2);
-  expect(after.stripVersion).toBe("v2");
-  expect(after.docMarker).toBe("kept-across-swap");
+  expect(after.stripLabel).toBe("strip-v2");
+  expect(after.docMarkers).toEqual(["tab1-kept", "tab2-kept"]);
   expect(after.storageMarker).toBe("kept");
 });
 
@@ -430,7 +489,7 @@ test("restarting the server on logic that throws in attach keeps the old logic r
   }
   writeFileSync(logicFile, logicBroken);
   writeFileSync(join(copyDir, "commit"), `${V3_COMMIT}\n`);
-  await startServer();
+  await startServer(V3_COMMIT);
 
   // Wait for the strip to display the error notice from the failed attach.
   await waitFor(async () => {
@@ -450,40 +509,43 @@ export default async (host: AppHost) =>
     );
   }, "error notice in strip after attach failure");
 
-  // Old v2 logic is still attached: strip keeps v2, bridge works, tab document stayed, PID unchanged.
+  // Old v2 logic is still attached: strip keeps v2 text, bridge works, both tabs' documents stayed, PID unchanged.
   const state = await evalApp<{
     pid: number;
-    stripVersion: string | null;
+    stripLabel: string | null;
     bridgeTabCount: number;
-    docMarker: string | null;
+    docMarkers: (string | null)[];
   }>(
     "verify-rollback",
     `import type { AppHost } from "${join(ROOT, "src", "app", "host.ts")}";
 
 export default async (host: AppHost) => {
-  const firstId = host.tabs.tabs[0]?.id;
-  const firstView = firstId ? host.views.get(firstId) : undefined;
+  const views = host.tabs.tabs.map((t) => host.views.get(t.id));
+  const firstView = views[0];
   const tabs = firstView
     ? await firstView.webContents.executeJavaScript('window.amaApp.call("tabs", {})')
     : [];
+  const docMarkers = await Promise.all(
+    views.map((v) =>
+      v ? v.webContents.executeJavaScript("window.__liveKeep ?? null") : null,
+    ),
+  );
   return {
     pid: process.pid,
-    stripVersion: await host.strip.webContents.executeJavaScript(
-      'document.getElementById("new-tab")?.dataset.liveVersion ?? null',
+    stripLabel: await host.strip.webContents.executeJavaScript(
+      'document.getElementById("live-label")?.textContent ?? null',
     ),
     bridgeTabCount: Array.isArray(tabs) ? tabs.length : -1,
-    docMarker: firstView
-      ? await firstView.webContents.executeJavaScript("window.__liveKeep ?? null")
-      : null,
+    docMarkers,
   };
 };
 `,
   );
 
   expect(state.pid).toBe(mainPid);
-  expect(state.stripVersion).toBe("v2");
+  expect(state.stripLabel).toBe("strip-v2");
   expect(state.bridgeTabCount).toBe(2);
-  expect(state.docMarker).toBe("kept-across-swap");
+  expect(state.docMarkers).toEqual(["tab1-kept", "tab2-kept"]);
 
   // Stream still reports the old v2 hash, so /api/pages has commit: null and `ama live status` says "older code".
   const pages = await backend<PagesResponse>("/api/pages");
@@ -493,6 +555,7 @@ export default async (host: AppHost) => {
 
   const statusRes = await runAmaLive(["status"]);
   expect(statusRes.code).toBe(0);
-  expect(statusRes.stdout).toContain(`app/${appId}`);
-  expect(statusRes.stdout).toContain("older code");
+  expect(statusRes.stdout).toMatch(
+    new RegExp(`^app/${appId}  older code\\b`, "m"),
+  );
 });

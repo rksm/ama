@@ -8,14 +8,16 @@
 // app with `bun build` and runs electron_45 (or $AMA_APP when set).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentsJson } from "../src/view/view.ts";
 import { startTestDashboard } from "./browser.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
 import {
+  appArgs,
   buildApp,
   cleanUp,
+  evalInPage,
+  framePages,
   type Gnome,
   startGnome,
   writeFakeAma,
@@ -75,6 +77,7 @@ let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let gnome: Gnome | undefined;
 let appCmd: string[] = [];
 let fakeAma = "";
+let client = 0;
 
 beforeAll(async () => {
   session = fakeSession("app-windmove");
@@ -93,16 +96,16 @@ beforeAll(async () => {
     return view.groups.flatMap((g) => g.agents).length === 1;
   }, "fake agent a1");
   await fetch(new URL("/", dashboard.url));
-  [appCmd, fakeAma, gnome] = await Promise.all([
-    buildApp(session.dir),
-    writeFakeAma(session.dir, dashboard.url.origin),
-    startGnome(join(session.dir, "gnome")),
-  ]);
+  // Start one after another so a failed build never leaks a running GNOME session.
+  appCmd = await buildApp(session.dir);
+  fakeAma = await writeFakeAma(session.dir, dashboard.url.origin);
+  gnome = await startGnome(join(session.dir, "gnome"));
 }, 180_000);
 
 afterAll(
   () =>
     cleanUp(
+      () => (client ? gnome?.kill(client) : undefined),
       () => gnome?.stop(),
       () => dashboard?.stop(),
       () => session?.stop(),
@@ -110,81 +113,54 @@ afterAll(
   30_000,
 );
 
-const framePages = () =>
-  (dashboard?.pages.list().open ?? []).filter((p) => p.page === "frame");
-
-async function inPage<T>(page: string, expression: string): Promise<T> {
-  if (!dashboard) throw new Error("dashboard not started");
-  const answer = await dashboard.pages.evaluate(
-    page,
-    `export default async () => (${expression});`,
-  );
-  if (!answer.ok) throw new Error(answer.error);
-  return answer.result as T;
-}
+const pages = () => framePages(dashboard?.pages);
+const inPage = <T>(page: string, expression: string) =>
+  evalInPage<T>(dashboard?.pages, page, expression);
 
 test("s-p, s-n, s-f, s-b, and C-x o move between split windows and prompt boxes, and C-s-p moves lines", async () => {
   if (!dashboard || !gnome) throw new Error("fixture not started");
-  const userDataDir = join(session.dir, "user-data");
-  mkdirSync(userDataDir, { recursive: true });
   const url = new URL("agents/local/a1", dashboard.url).href;
-  const pid = await gnome.spawn(
-    [
-      ...appCmd,
-      "--ozone-platform=wayland",
-      "--password-store=basic",
-      `--user-data-dir=${userDataDir}`,
-      "--no-sandbox",
-      "--disable-gpu",
-      url,
-    ],
+  client = await gnome.spawn(
+    appArgs(appCmd, join(session.dir, "user-data"), "wayland", [url]),
     { AMA_BIN: fakeAma },
   );
 
-  try {
-    await waitFor(() => framePages().length === 1, "the page", 30_000);
-    const page = framePages()[0]?.id ?? "";
-    await waitFor(
-      async () => (await inPage<boolean>(page, "document.hasFocus()")) === true,
-      "the page's focus",
-    );
-    await waitFor(
-      async () => (await inPage<string>(page, STATE)) === STEPS[0]?.[1],
-      "initial focused prompt box",
-    );
+  await waitFor(() => pages().length === 1, "the page", 30_000);
+  const page = pages()[0]?.id ?? "";
+  await waitFor(
+    async () => (await inPage<boolean>(page, "document.hasFocus()")) === true,
+    "the page's focus",
+  );
+  await waitFor(
+    async () => (await inPage<string>(page, STATE)) === STEPS[0]?.[1],
+    "initial focused prompt box",
+  );
 
-    const states: [string, string][] = [];
-    for (const [keys, expected] of STEPS) {
-      if (keys) await gnome.press(keys);
-      await Bun.sleep(250);
-      let state = "";
-      for (
-        const end = Date.now() + 3_000;
-        Date.now() < end;
-        await Bun.sleep(100)
-      ) {
-        state = await inPage<string>(page, STATE);
-        if (state === expected) break;
-      }
-      states.push([keys, state]);
+  const states: [string, string][] = [];
+  for (const [keys, expected] of STEPS) {
+    if (keys) await gnome.press(keys);
+    await Bun.sleep(400);
+    let state = "";
+    for (
+      const end = Date.now() + 3_000;
+      Date.now() < end;
+      await Bun.sleep(100)
+    ) {
+      state = await inPage<string>(page, STATE);
+      if (state === expected) break;
     }
-    expect(states).toEqual(STEPS);
-
-    const box = () =>
-      inPage<string>(page, `document.activeElement?.value ?? "(not a field)"`);
-    await gnome.type("p", 60);
-    await Bun.sleep(250);
-    const typed = await box();
-    await gnome.press("C-j");
-    await gnome.type("q", 60);
-    await gnome.press("C-s-p");
-    await Bun.sleep(250);
-    expect([typed, await box()]).toEqual(["p", "q\np"]);
-  } finally {
-    await gnome.kill(pid);
-    await waitFor(
-      async () => !(await gnome?.alive(pid)) && framePages().length === 0,
-      "app closed after windmove check",
-    );
+    states.push([keys, state]);
   }
+  expect(states).toEqual(STEPS);
+
+  const box = () =>
+    inPage<string>(page, `document.activeElement?.value ?? "(not a field)"`);
+  await gnome.type("p", 60);
+  await Bun.sleep(300);
+  const typed = await box();
+  await gnome.press("C-j");
+  await gnome.type("q", 60);
+  await gnome.press("C-s-p");
+  await Bun.sleep(300);
+  expect([typed, await box()]).toEqual(["p", "q\np"]);
 });
