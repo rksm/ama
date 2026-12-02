@@ -55,6 +55,8 @@ export const POLICY_RULES = {
   staleErrorMs: 15 * MINUTE,
   /** Delay after an account's reset or cooldown end before waking up to re-apply. */
   wakeAfterResetMs: MINUTE,
+  /** Lead before a weekly reset at which to wake up and fetch, so the history samples the week's last use. */
+  preResetWakeMs: 2 * MINUTE,
 } as const;
 
 export type PolicyTier =
@@ -236,6 +238,12 @@ export interface PoolPolicyRuntime {
   accountErrors?: Record<string, string>;
   /** The excluded_models that ama wrote and owns, by account id. */
   managedExclusions?: Record<string, string[]>;
+  /** When the pool's policy was last turned on, or null when unknown (turned on before ama recorded it). */
+  enabledSince?: number | null;
+  /** Whether the pool is on and eligible, but no apply succeeded within the stale limit. */
+  stale?: boolean;
+  /** The pool's routing events of the last 7 days. */
+  events?: PoolEventSummary;
 }
 
 export interface PoolPolicyView {
@@ -256,6 +264,12 @@ export interface PoolPolicyView {
   /** Whether idle accounts are being held back at -1 to avoid clustering within 18h of another reset. */
   declusterActive: boolean;
   notes: string[];
+  /** When the pool's policy was last turned on, or null when unknown. */
+  enabledSince: number | null;
+  /** Whether the pool is on and eligible, but no apply succeeded within the stale limit. */
+  stale: boolean;
+  /** The pool's routing events of the last 7 days. */
+  events?: PoolEventSummary;
 }
 
 export interface QuotaPolicyView {
@@ -266,6 +280,73 @@ export interface QuotaPolicyView {
   pools: PoolPolicyView[];
   /** Earliest scheduled wake-up across enabled eligible pools, or null. */
   nextWakeAt: number | null;
+  /** CLIProxyAPI's routing configuration, or null before the server asked. */
+  proxyRouting?: ProxyRoutingConfig | null;
+  /** How long an enabled pool may go without a successful apply before it counts as stale. */
+  staleAfterMs?: number;
+  /** The newest recorded routing events, newest first. */
+  recentEvents?: QuotaPolicyEvent[];
+}
+
+/** CLIProxyAPI's active routing configuration, as reported by GET /v0/management/config. */
+export interface ProxyRoutingConfig {
+  /** Active strategy: "round-robin", "weighted-round-robin", "fill-first", or null when unknown. */
+  strategy: string | null;
+  /** Whether universal session-sticky routing is enabled, or null when unknown. */
+  sessionAffinity: boolean | null;
+  /** Session affinity TTL string (e.g. "24h", "1h"), or null when unknown. */
+  sessionAffinityTtl: string | null;
+  /** Non-null when reading the proxy's config failed. */
+  error?: string | null;
+}
+
+/** One recorded routing policy event in quota-policy-events.jsonl. */
+export type QuotaPolicyEvent =
+  | {
+      at: number;
+      kind: "patch";
+      provider: string;
+      accountId: string;
+      label: string;
+      tier: PolicyTier;
+      fromPriority: number;
+      toPriority: number;
+      fromExcluded?: string[];
+      toExcluded?: string[];
+      reason: string;
+    }
+  | {
+      at: number;
+      kind: "cooldown";
+      provider: string;
+      accountId: string;
+      label: string;
+      scope: "credential" | "model";
+      model?: string;
+      reason?: string;
+      retryAt: number;
+    }
+  | {
+      at: number;
+      kind: "credits";
+      provider: string;
+      accountId: string;
+      label: string;
+      balance: number;
+      delta: number | null;
+      unlimited: boolean;
+    };
+
+/** Compact rolling 7-day summary of recorded routing events for one provider pool. */
+export interface PoolEventSummary {
+  /** Priority / exclusion patches applied in the last 7 days. */
+  patches: number;
+  /** Credential-wide cooldown starts observed in the last 7 days. */
+  credentialCooldowns: number;
+  /** Model-scoped cooldown starts observed in the last 7 days. */
+  modelCooldowns: number;
+  /** Net Codex credits spent (positive = consumed) in the last 7 days, or null if none observed. */
+  creditsSpent: number | null;
 }
 
 const POOL_ORDER = ["claude", "codex", "antigravity", "xai"];
@@ -780,20 +861,28 @@ export function evaluateAccountPolicy(
   return decide(0, "normal", reason);
 }
 
-/** Computes the next scheduled wake-up timestamp (ms) for a pool's enabled accounts. */
+/**
+ * Computes the next scheduled wake-up timestamp (ms) for a pool's enabled
+ * accounts: a minute after each reset or cooldown end, and for a weekly
+ * window also two minutes before its reset, so the history samples the
+ * week's last use. Once that pre-reset wake has passed, the reset's own
+ * wake follows.
+ */
 function poolNextWake(accounts: QuotaAccount[], now: number): number | null {
   let earliest: number | null = null;
-  const consider = (at: number | null) => {
+  const consider = (at: number | null, weekly = false) => {
     if (at === null || at <= now) return;
-    const wake = at + POLICY_RULES.wakeAfterResetMs;
+    const before = at - POLICY_RULES.preResetWakeMs;
+    const wake =
+      weekly && before > now ? before : at + POLICY_RULES.wakeAfterResetMs;
     if (earliest === null || wake < earliest) earliest = wake;
   };
   for (const a of accounts) {
     if (a.disabled) continue;
     consider(a.coolingUntil);
-    consider(fableQuota(a, now)?.resetAt ?? null);
+    consider(fableQuota(a, now)?.resetAt ?? null, true);
     const { weekly, short } = accountPolicyWindows(a, now);
-    consider(weekly?.resetAt ?? null);
+    consider(weekly?.resetAt ?? null, true);
     consider(short?.resetAt ?? null);
   }
   return earliest;
@@ -948,6 +1037,9 @@ export function evaluateQuotaPolicy(
       minLive5h: poolCtx.minLive5h,
       declusterActive: poolCtx.declusterActive,
       notes,
+      enabledSince: rt.enabledSince ?? null,
+      stale: rt.enabled && eligible && rt.stale === true,
+      ...(rt.events && { events: rt.events }),
     };
   });
 

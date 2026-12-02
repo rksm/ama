@@ -368,9 +368,8 @@ describe("evaluateQuotaPolicy", () => {
       ["codex-b", 2, "set"],
       ["codex-a", -2, "set"],
     ]);
-    expect(live.nextWakeAt).toBe(
-      NOW + 16 * HOUR + POLICY_RULES.wakeAfterResetMs,
-    );
+    // Two minutes before codex-a's weekly reset, to sample the week's end.
+    expect(live.nextWakeAt).toBe(NOW + 16 * HOUR - POLICY_RULES.preResetWakeMs);
 
     // Turning off with non-zero priorities sets action: "reset"
     const [codexA, codexB] = accounts;
@@ -669,9 +668,82 @@ describe("Fable's own week", () => {
       runtime(),
       NOW,
     );
-    expect(view.nextWakeAt).toBe(
-      NOW + 2 * HOUR + POLICY_RULES.wakeAfterResetMs,
+    expect(view.nextWakeAt).toBe(NOW + 2 * HOUR - POLICY_RULES.preResetWakeMs);
+  });
+});
+
+describe("the wake-ups and the stale flag", () => {
+  const on = (
+    over: Partial<PoolPolicyRuntime> = {},
+  ): Record<string, PoolPolicyRuntime> => ({
+    claude: {
+      enabled: true,
+      resetPending: false,
+      lastAppliedAt: null,
+      lastError: null,
+      ...over,
+    },
+  });
+  const reset = NOW + 16 * HOUR;
+  const accounts = (now: number) => [
+    acct("a", [win("7d", 0.5, reset - NOW)], { observedAt: now }),
+    acct("b", [win("7d", 0.3, 3 * DAY)], { observedAt: now }),
+  ];
+
+  test("wakes up two minutes before a weekly reset, and a minute after it once that passed", () => {
+    expect(evaluateQuotaPolicy(accounts(NOW), on(), NOW).nextWakeAt).toBe(
+      reset - POLICY_RULES.preResetWakeMs,
     );
+    // The fetch of the pre-reset wake-up runs at or after it.
+    for (const now of [reset - POLICY_RULES.preResetWakeMs, reset - MINUTE])
+      expect(evaluateQuotaPolicy(accounts(now), on(), now).nextWakeAt).toBe(
+        reset + POLICY_RULES.wakeAfterResetMs,
+      );
+  });
+
+  test("takes no pre-reset wake-up for a short window", () => {
+    const view = evaluateQuotaPolicy(
+      [
+        acct("a", [win("5h", 0.2, HOUR), win("7d", 0.5, 3 * DAY)]),
+        acct("b", [win("7d", 0.3, 3 * DAY)]),
+      ],
+      on(),
+      NOW,
+    );
+    expect(view.nextWakeAt).toBe(NOW + HOUR + POLICY_RULES.wakeAfterResetMs);
+  });
+
+  test("names a pool stale only while it is on and eligible, and passes enabledSince and events on", () => {
+    const events = {
+      patches: 2,
+      credentialCooldowns: 1,
+      modelCooldowns: 0,
+      creditsSpent: null,
+    };
+    const view = evaluateQuotaPolicy(
+      accounts(NOW),
+      on({ stale: true, enabledSince: NOW - DAY, events }),
+      NOW,
+    );
+    expect(view.pools[0]).toMatchObject({
+      stale: true,
+      enabledSince: NOW - DAY,
+      events,
+    });
+    const off = evaluateQuotaPolicy(
+      accounts(NOW),
+      on({ enabled: false, stale: true }),
+      NOW,
+    );
+    expect(off.pools[0]?.stale).toBe(false);
+    expect(off.pools[0]?.enabledSince).toBeNull();
+    const alone = evaluateQuotaPolicy(
+      accounts(NOW).slice(0, 1),
+      on({ stale: true }),
+      NOW,
+    );
+    expect(alone.pools[0]?.eligible).toBe(false);
+    expect(alone.pools[0]?.stale).toBe(false);
   });
 });
 
