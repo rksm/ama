@@ -56,7 +56,7 @@ What "without a restart" means for each component is a decision below. In short:
 - Live commit :: the commit whose code the running app's components run. One file names it.
 - Snapshot :: the files of one commit in a folder of their own. A component starts from a snapshot, never from a working tree.
 - Apply :: the command that checks a commit and makes it the live commit.
-- Live branch :: the git branch ~live~ on storm. Its head is the live commit.
+- Live branch :: the git branch ~live~ on a machine that applies live changes (storm or airy). Its head is the live commit.
 - Gate :: the checks that a commit must pass before an apply makes it live.
 - Health check :: what each component must answer after it took a commit.
 - Holder :: the main process of a runner's unit. It owns the agent's harness process and never changes while the agent runs.
@@ -128,6 +128,7 @@ Robert made the decisions on Ama, the desktop app, on 2026-12-01 (in six questio
 | No live way | When a change cannot go live into a running agent, the agent keeps its old code and shows "needs Restart". Robert decides. Nothing restarts an agent by itself. |
 | Artifacts | 2026-11-25: an artifact's page may load from remote URLs, such as a CDN's ([[*Artifacts]]). |
 | Live machines | storm first. The design covers other machines, and they keep the deploy of the Nix package until live changes on other machines are built (=docs/backlog.org=). |
+| Live machines | 2026-12-02: airy applies on its own too, from a worktree there with airy's own ~live~ branch in =~/projects/ai/all-my-agents=. storm's and airy's ~live~ branches may drift apart until a merge. ~ama live merge~ on airy merges into ~main~ and pushes, and stops without changing ~main~ when the push fails (such as while airy's GitHub key is locked). On macOS, ~launchd.agents.all-my-agents~ runs the server through a wrapper (=nix/launchd-serve.sh=) that calls =nix/rollback.sh= after a failed exit before launchd restarts it, and an apply restarts it with ~launchctl kickstart -k~. Pushing live commits to remote machines without a checkout (agent-1, tuxedo) stays on the backlog (=docs/backlog.org=). |
 | Harness switch, the way | 2026-11-25 (D1): the app writes each harness a history of its own, for every pair of harnesses. No route through CLIProxyAPI, in which the agent stays in its harness and picks another provider's model. This replaced the proposal to try that route first and to build the switch only where it served badly. |
 | Harness switch, the agent | 2026-11-25 (D2): an agent may change its harness. It keeps its ID, and the record's ~harness~ and ~profile~ change. This replaced the term "Agent", which was "one harness conversation that a runner keeps going". |
 | Harness switch, what crosses | 2026-11-25 (D3, D19): the next model gets the newest compaction's summary, then what the old harness kept next to it, then everything after: prompts, replies, tool calls with their results, and images. D19 refined D3, which said "everything since the last compaction". |
@@ -190,7 +191,7 @@ Robert confirmed these calls of the live changes' plan:
 - The components run from source snapshots, not from a compiled build, so that evaluated code and stack traces show the source's names.
 - After a reboot, the app starts from the last good live commit.
 - A failed health check moves every component back to the commit before, and the failed commit never reaches the live branch.
-- A meta agent can evaluate code in the server, in a runner's logic, and in a page. The live commands work on storm only, and a log keeps each evaluation.
+- A meta agent can evaluate code in the server, in a runner's logic, and in a page. The live commands work on Linux and macOS, and a log keeps each evaluation.
 - A meta agent starts through an action of its own, with a profile ~meta~ and instructions that explain the app and the live commands.
 - Once the base exists, every code change reaches the running app through an apply, also one of an ordinary agent.
 - A stray error in evaluated code can end the server. Robert accepted this on 2026-11-19: catching every error would also hide a broken commit's own.
@@ -307,7 +308,7 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 
 ** Operation
 
-- F90 :: Linux machines with systemd user units, and Macs with launchd jobs. The live changes run on Linux only.
+- F90 :: Linux machines with systemd user units, and Macs with launchd jobs. Live changes run on both.
 - F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
 - F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
 - F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab. It ran on 2026-11-22 (S7.12), and its code went with S9.2.
@@ -1352,8 +1353,8 @@ Each component names its commit. The server names it in =/api/state=. A runner n
 
 ** The branches
 
-- ~live~ :: the branch of the running app, on storm only. An apply moves it forward, one commit after the other. Nothing else commits to it.
-- ~main~ :: what other machines and the Nix package build from. ~ama live merge~ runs ~git merge --no-ff live~ and pushes ~main~. A meta agent runs it when that makes sense: before a NixOS switch, or when a piece of work is done and held in use. Robert can ask for it at any time.
+- ~live~ :: the branch of the running app on a machine that applies live changes (storm or airy). Each such machine keeps its own ~live~ branch locally, and nothing pushes ~live~. An apply moves it forward, one commit after the other, and nothing else commits to it. On a machine that has no ~live~ branch yet, the first apply starts ~live~ from ~main~ once the gate and health check pass (saying so in its output); a failed first apply does not create ~live~. When ~live~ is already an ancestor of ~HEAD~ (as when taking ~origin/main~ into ~live~), the apply skips ~git rebase~ so merge commits keep their parents; if ~live~ moved while the branch holds a merge commit, the apply stops and asks to merge ~live~ again rather than flattening the merge.
+- ~main~ :: what other machines and the Nix package build from. ~ama live merge~ fetches ~<remote>/main~ first, refuses without changing ~main~ when the remote cannot be reached or when ~<remote>/main~ holds commits that ~live~ lacks, fast-forwards ~main~ to ~<remote>/main~ once ~live~ has them, runs ~git merge --no-ff live~, and pushes ~main~. If the push fails (such as while airy's GitHub key is locked), it resets ~main~ back so nothing changed. A meta agent runs it when that makes sense: before a deploy, or when a piece of work is done and held in use. Robert can ask for it at any time.
 - A meta agent's branch :: a branch of its worktree, which starts at the live branch's head.
 
 Once the base exists, no change goes to ~main~ directly, also no change to a doc. An apply always restarts the server, also for a commit that changes no code: 0.2 s cost less than a rule for when to skip it.
@@ -1362,7 +1363,7 @@ Once the base exists, no change goes to ~main~ directly, also no change to a doc
 
 The service runs a launcher that Nix installs as ~ama~. The launcher starts Bun on the snapshot that =current= names, with ~NODE_ENV=production~. Without =current=, it runs the package's own build, as today. So a machine without live code works as before.
 
-The unit restarts on a failure, and an ~ExecStopPost~ script turns =current= back to =last-good= after a failed run. This covers a commit that does not start. A commit that passed its health check is the last good one, so a crash later starts the same commit again.
+On Linux, the systemd unit restarts on a failure, and an ~ExecStopPost~ script (=nix/rollback.sh=) turns =current= back to =last-good= after a failed run; an apply restarts it with ~systemctl --user restart~. On macOS, ~launchd.agents.all-my-agents~ runs the server through a wrapper (=nix/launchd-serve.sh=) that forwards ~SIGTERM~ on a clean stop (such as an apply's ~launchctl kickstart -k gui/<uid>/<label>~) and calls =nix/rollback.sh= with ~SERVICE_RESULT~ after a failed exit, before launchd's ~KeepAlive~ starts it again. Both cover a commit that does not start. A commit that passed its health check is the last good one, so a crash later starts the same commit again. All systemd and launchd knowledge for both runners and the dashboard service lives in =src/runner/units.ts=.
 
 These fixes hide a restart:
 
@@ -1460,19 +1461,26 @@ A scratch agent is a throwaway agent for a quick question, in a folder of its ow
 
 | Change | What it needs |
 |--------+---------------|
-| The holder | A new package through a NixOS switch, and then each agent's Restart. |
+| The holder | A new package through a deploy (NixOS switch on storm, macOS deploy by hand on airy), and then each agent's Restart. |
 | Ama's bootstrap, preload, or host shape | Raise ~BOOTSTRAP~ (and ~NEEDS~ when the logic needs the new bootstrap), deploy the new package, and restart Ama. While a running app's bootstrap is older than ~NEEDS~, it keeps its old logic and shows an update notice in the strip. |
 | A new Electron version | Update ~electron_45~ (or its pin) and the ~electron~ dev dependency together, deploy the new package, and restart Ama. |
 | A new version of ~claude~, ~codex~, ~pi~, or of an SDK that does not fit the running harness | Each agent's Restart. |
 | A harness's command line: the profile's arguments and environment, the SDK options that become flags | Each agent's Restart. |
-| A new Bun, the launcher, the service's unit | A NixOS switch, which restarts the server. |
+| A new Bun, the launcher, the launchd wrapper, the service's unit or plist | A deploy (NixOS switch on storm, macOS deploy by hand on airy), which restarts the server. |
 | A new dependency in =bun.lock= | Nothing more: the apply installs a new =node_modules= for the new lock. |
 | A changed field of the record | Only added fields. A renamed or removed field needs a new ~proto~, as [[*The record]] and [[*Versions]] say. |
 | The apply's own code | The next apply runs the new code. |
 
 ** Live changes on other machines
 
-The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21. Bringing live commits to other machines stays on the backlog (=docs/backlog.org=). The dashboard would then send the snapshot over the SSH prefix that it already has, and each machine's pointer would follow. The Macs run the installed build too, and ~ama live apply~ and ~undo~ refuse to run there, since no systemd service restarts on a new commit.
+storm and airy each run live changes locally, from a worktree of their own checkout, with their own ~live~ branch. Their ~live~ branches may drift apart until one machine merges into ~main~ with ~ama live merge~. To take the other machine's merged commits from ~origin/main~ into this machine's ~live~ while keeping the rule that ~live~ moves only by an apply:
+
+- When this machine's ~live~ has no unmerged commits of its own (~live~ is an ancestor of ~origin/main~): in a clean worktree, run ~git fetch origin main && git switch --detach origin/main && nix develop -c ama live apply~.
+- When this machine's ~live~ also has commits of its own: in a clean worktree, run ~git fetch origin main && git switch --detach live && git merge origin/main~ (resolve any conflicts and commit), and then ~nix develop -c ama live apply~.
+
+~ama live merge~ enforces this order: if ~origin/main~ has commits that ~live~ lacks, it stops without changing ~main~ and prints that step.
+
+agent-1 and tuxedo still get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21. Pushing live commits over SSH to remote machines without a local checkout stays on the backlog (=docs/backlog.org=): the dashboard would send the snapshot over the SSH prefix that it already has, and each machine's pointer would follow.
 
 * Design of the desktop app
 
@@ -3226,8 +3234,8 @@ The other commands need no dashboard:
 - The module also puts the package on Robert's ~PATH~, for the CLI and the machine commands.
 - It runs ~ama serve~ as a systemd user service on Linux and a launchd agent on macOS. The service must find ~codex~ and ~ssh~, and use Robert's SSH config and Codex login. The macOS agent uses the Nix profile's programs and starts at login. Its log is =~/Library/Logs/all-my-agents.log=. The Linux service starts and stops with the desktop session (~graphical-session.target~): the desktop's opener needs its display variables, and a service that started before the desktop, as at boot with lingering, lacks them.
 - Each agent's runner is a unit of its own, so a restart of the service touches no agent ([[*The runner]]). On Linux it is a systemd user unit. Without lingering, systemd stops the runners at the user's last logout, so the module warns when NixOS leaves lingering off. On macOS it is a launchd job of the user's Background domain, which needs nothing from the module.
-- ~ama live apply~ and ~undo~ refuse to run on macOS: the Macs run the installed build ([[*Live changes on other machines]]).
-- The service runs the live code through a launcher, and a rollback after a failed run ([[*The server across an apply]]).
+- ~ama live apply~ and ~undo~ run on both Linux and macOS ([[*Live changes on other machines]]). On macOS the default service label is home-manager's ~org.nix-community.home.all-my-agents~, restarted with ~launchctl kickstart -k gui/<uid>/<label>~.
+- The service runs the live code through a launcher (=nix/launcher.sh=), and a rollback (=nix/rollback.sh=) after a failed run: systemd's ~ExecStopPost~ on Linux, and the launchd wrapper (=nix/launchd-serve.sh=) on macOS ([[*The server across an apply]]).
 - The package includes the GNU tools that its transcript scripts need, also on macOS.
 - =/etc/nixos= enables the module for storm, with the machine's name as the session, and runs ~tailscale serve~ for it (see [[*Tailscale]]).
 - ~just deploy [HOST...]~ deploys a change to NixOS hosts, by default this machine. It deploys the pushed ~main~, which the flake input names, not the working tree. It updates the input in =/etc/nixos=, checks each host's =config.yaml= with the new code, switches, commits =flake.lock= there without pushing, and checks that the service restarted, answers, and took its config. Like any deploy, it runs only after Robert says so. The Macs deploy from =/etc/nixos/macos= by hand.
@@ -3248,7 +3256,7 @@ Robert opens the dashboard from his other machines at =https://storm.example.ts.
 
 - Unit tests run the runner's code in the test process with the fake harness, without a unit.
 - Unit tests of an adapter replay recorded protocol lines through a fake child process and check the record and the answers. The lines are fixtures under =src/runner/fixtures/<harness>/=.
-- The smoke check and the browser checks start fake agents as real units: systemd user units on Linux, and launchd jobs on macOS. ~just live~ runs on Linux only, as the live changes do.
+- The smoke check, the browser checks, and ~just live~ start fake agents (and for ~just live~, a test dashboard service) as real units: systemd user units on Linux, and launchd jobs on macOS.
 - ~just app~ (=test/app*.ts=) runs Ama against fake agents inside a private headless GNOME Wayland session with IBus (=test/gnome-session.ts=) or a private Xvfb display with =xdotool=, never on Robert's display, with temporary ~HOME~ and ~--user-data-dir~. The checks that use =test/gnome-session.ts='s ~buildApp~ run ~$AMA_APP~ when it is set (such as ~$(nix build .#app --print-out-paths)/libexec/all-my-agents/ama-app~), else build the app's files with ~bun build~ and run ~$AMA_ELECTRON~ or nixpkgs's ~electron_45~. =test/app.ts=, =test/app-chrome.ts=, and =test/app-session.ts= always build the files and take Electron from ~$AMA_ELECTRON~ or nixpkgs.
 - A test stops only the units that it started, by the names it gave them.
 - A live check runs a real harness in a scratch folder, with copies of the configs (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~), in a session of its own.
