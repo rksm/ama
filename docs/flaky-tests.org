@@ -6,20 +6,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
-** "an agent that closes itself closes at the end of its turn"
-
-- File :: =src/runner/commands.test.ts=, in ~just test~.
-- Seen :: [2026-12-02 Wed], three times in full runs of ~just test~, while the app's checks (~just app~, headless GNOME and Electron) and other agents' tests ran on storm.
-- Symptom :: the agent's record says ~closed: {by: "error", reason: "the runner died", turn: true}~ in place of ~{by: "request", reason: "closed itself at the end of its turn", turn: false}~ (line 567).
-- Passes :: alone, with its whole file (21 of 21), and in full runs at a load of about 1. It passed in full runs at =main= and at =live= in scratch worktrees the same day.
-- Suspected cause :: a race in the close at the end of a turn: under load the runner ends before it records why. The test came with the skill ~close~ (e12caab5) and the quota snapshots (6cbfae27). =docs/backlog.org= holds the item to fix it.
-
-** "the prompt box scrolls its cursor into view after a move that the page makes"
-
-- File :: =test/keys.ts=, in ~just keys~. Its full name goes on: "as M-> and M-<, and C-l scrolls the cursor's line to the center, the top, and the bottom".
-- Seen :: [2026-12-01 Tue], once, in a run of five ~test/keys*.ts~ files together. [2026-12-02 Wed], once, in ~just checks~, which runs eight checks side by side.
-- Symptom :: the prompt box's scroll position after the move differs from the expected one: OverType's scroll comes late.
-- Passes :: alone (~just keys ./test/keys.ts -t 'C-l'~), both times.
+None.
 
 * Failing every run, not flaky
 
@@ -36,6 +23,18 @@ These fail each time, so a rerun does not help. They are here so that nobody tak
 - Seen :: [2026-12-02 Wed]: it fails alone at =live= (9511ea82), since the quota policy's commits of that day (f792f241, d7975bd0).
 
 * Fixed
+
+** "an agent that closes itself closes at the end of its turn"
+
+- File :: =src/runner/commands.test.ts=, in ~just test~.
+- Seen :: [2026-12-02 Wed], three times in full runs of ~just test~ under load: the agent's record said ~closed: {by: "error", reason: "the runner died", turn: true}~ in place of ~{by: "request", reason: "closed itself at the end of its turn", turn: false}~.
+- Fix :: [2026-12-02 Wed], 45935767: a bug of the readers, not of the close. ~shownRecord~ (=src/runner/units.ts=) read the record and then asked whether the runner lives, so a runner that wrote its close and ended between the two showed as died, with its record from before the close. It now reads the record again once it finds the runner dead. The new test "a runner that writes its close and ends between a reader's read and its check shows its close" covers it. With a pause of 300 ms between the read and the check, the old code failed 2 of 15 runs, and the new code passed 22 of 22.
+
+** "the prompt box scrolls its cursor into view after a move that the page makes"
+
+- File :: =test/keys.ts=, in ~just keys~.
+- Seen :: [2026-12-01 Tue] and [2026-12-02 Wed], once each, in runs beside other checks: the preview's scroll position was still 0 while the box's was at its end (line 2597).
+- Fix :: [2026-12-02 Wed], 090a0fe6: the check read too early. OverType's preview follows the box at the box's scroll event, which Chrome fires at the next frame, before it paints, so the page shows no lag. The check now waits for the preview too. Beside four ~bun test~ runs as load, the old check failed 4 of 10 runs, at a load of 13 to 38, and the new one passed 10 of 10, at a load of 33 to 43.
 
 ** The cleanup of =test/app.ts= timed out
 
