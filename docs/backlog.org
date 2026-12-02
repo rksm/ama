@@ -66,7 +66,7 @@ Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
 
 - [ ] *Week-of-use check:* count runner reloads and fallbacks from the runners' logs after a week of real use.
 - [ ] *Meta-agent drill:* run a meta agent end-to-end across page, server, and runner applies while other agents work, a purposeful broken commit that rolls back, and two meta agents applying at once.
-- [ ] *Live sync's first deploy:* each machine takes live commits only with a package that knows ~ama live take~ (BRIEF.org, "Live sync"). With Robert's OK: ~ama live merge~, ~just deploy agent-1 agent-2 tuxedo~, and the macOS deploy on airy. Then check each machine's line in ~ama live status~, and that the take restarted the dashboards of airy and tuxedo (=just live='s second machine has no service).
+- [ ] *Live sync's first deploy on tuxedo:* each machine takes live commits only with a package that knows ~ama live take~ (BRIEF.org, "Live sync"). On 2026-12-02, with Robert's OK, main 48ba3fe went to agent-1 and agent-2 (~just deploy~, =/etc/nixos= f51b094) and to airy (=/etc/nixos= 59647d6). tuxedo was offline: run ~just deploy tuxedo~ once it is online, then check its line in ~ama live status~ and that the take restarted its dashboard (=just live='s second machine has no service).
 - [ ] *Live sync on a real Mac:* ~just live~ ran the sync on Linux only (2026-12-02). Run it on airy in a scratch folder, as AGENTS.md says for =src/live/=.
 
 ** Open design questions
