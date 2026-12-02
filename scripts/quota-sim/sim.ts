@@ -313,11 +313,15 @@ export function runWorld(
     );
     if (peers.length <= 1) return;
     const credit = creditsOf(peers);
-    for (const a of peers) credit.set(a.id, (credit.get(a.id) ?? 0) + 1);
-    credit.set(bound.id, (credit.get(bound.id) ?? 0) - peers.length);
+    const next = peers.map((a) => {
+      const change = a === bound ? 1 - peers.length : 1;
+      return [a.id, (credit.get(a.id) ?? 0) + change] as const;
+    });
+    // The proxy takes the whole charge only while every credit stays within
+    // 32 rounds of the set's weight, so the credits always sum to zero.
     const cap = 32 * peers.length;
-    for (const a of peers)
-      credit.set(a.id, Math.max(-cap, Math.min(cap, credit.get(a.id) ?? 0)));
+    if (next.every(([, c]) => Math.abs(c) <= cap))
+      for (const [id, c] of next) credit.set(id, c);
   }
 
   function poll(now: number): void {
