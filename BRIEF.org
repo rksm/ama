@@ -1592,7 +1592,7 @@ The tab and history commands are page commands in =src/page/keys.ts= and =config
 | Command | Default keys | Scope |
 |---------+--------------+-------|
 | ~new-tab~ | =s-T=, =C-T=, =C-x t 2= | app and browser |
-| ~close-tab~ | =C-x t 0= | app and browser |
+| ~close-tab~ | =C-x t 0=, =s-w= | app and browser |
 | ~rename-tab~ | =C-x t r= | app and browser |
 | ~next-tab~ | =C-TAB=, =C-PgDn=, =C-x t o= | app only |
 | ~previous-tab~ | =C-S-TAB=, =C-PgUp=, =C-x t O= | app only |
@@ -1892,7 +1892,7 @@ These rules hold on every page:
 - A key that the list or the panel binds runs that command there, even when a command for everywhere has the same key. Elsewhere the key keeps its everywhere meaning, and a cancel key still ends a waiting prefix.
 - The page calls ~preventDefault~ only for the keys that it binds where the focus is, and while a prefix waits for its next key. Every other key keeps its browser meaning. So does a single key whose command does not apply now, such as ~copilot-accept-completion~ without a suggestion.
 - Every key sequence that starts with =C-x= applies everywhere, also in text fields, whichever section of the help lists it, as Emacs's =C-x= map is global. So config.yaml can give any command such a key, such as =C-x d= for ~back~, and it works from the prompt box too. A page binds each =C-x= sequence once, and a text field's own, =C-x h= and =C-x C-x=, do nothing outside one.
-- In a text field, only the Emacs editing keys (see below), the =C-x= keys, =M-x=, =s-R=, =C-g=, =ESC=, =s-T=, =C-T=, in the Ama desktop app the app-only tab and history keys (=C-TAB=, =C-S-TAB=, =C-PgDn=, =C-PgUp=, =C-S-PgDn=, =C-S-PgUp=, =M-←=, =M-→=), the window keys without =C-x= (=s-f=, =s-b=, =s-p=, =s-n=, =s-t=), the panel keys, and on the conversation page =S-↓= and =S-↑= apply. =ESC= and =C-g= leave the field and keep its text, except in a search field, such as the overview's. There =ESC= and =C-g= first empty the field and keep the focus, and leave only an empty field. In any text field, they first drop selected text and keep the cursor and the focus. =RET= leaves a search field and keeps the search. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
+- In a text field, only the Emacs editing keys (see below), the =C-x= keys, =M-x=, =s-R=, =C-g=, =ESC=, =s-T=, =C-T=, =s-w=, in the Ama desktop app the app-only tab and history keys (=C-TAB=, =C-S-TAB=, =C-PgDn=, =C-PgUp=, =C-S-PgDn=, =C-S-PgUp=, =M-←=, =M-→=), the window keys without =C-x= (=s-f=, =s-b=, =s-p=, =s-n=, =s-t=), the panel keys, and on the conversation page =S-↓= and =S-↑= apply. =ESC= and =C-g= leave the field and keep its text, except in a search field, such as the overview's. There =ESC= and =C-g= first empty the field and keep the focus, and leave only an empty field. In any text field, they first drop selected text and keep the cursor and the focus. =RET= leaves a search field and keeps the search. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
 - A browser never passes =C-n= to a page in a normal window. A Chrome app window passes it. =n= and =↓= work everywhere.
 - Robert runs the dashboard in Ama, its desktop app, since 2026-12-02 ([[*Design of the desktop app]]): Electron with a tab strip of its own, whose window passes every key except the zoom keys to the page first, =C-w= and =C-n= too. Before, he ran it as a Chrome app with tabs, which retired that day, with storm's Chrome flags for it. A browser can still install the dashboard as a web app: the frame links the web app manifest =src/page/app.webmanifest=, and the server serves its icon at =/icon.svg=. =docs/keys.org= holds the tests of the Chrome app's time.
 - On macOS, Option composes characters. Outside text fields, an =M-= letter key takes its letter from the physical key. =M-<= and =M->= also use the physical keys: Option-Shift-comma and Option-Shift-period. In a text field, Option types as usual, so =ñ= or =π= never act as a key there. The palette's search field is the exception: there Option keys take their names from the physical keys too, so =M-n=, =M-p=, =M-<=, and =M->= work, and an Option key that the palette does not bind still types its character. In a page's list, =Home= and =End= also move to the first or last item. macOS takes =C-↑= and =C-↓= for Mission Control, so =M-n= and =M-p= move between group headers there.
@@ -1965,7 +1965,7 @@ These commands of the list have no default keys, so the palette is their way in:
 
 See [[*Agent actions]].
 
-Everywhere, also in text fields, =M-x= opens the command palette. =s-R= opens the palette's last list again (see the palette below). =C-g= and =ESC= cancel, in this order: a waiting prefix, the search field's text, a text field's selected text, the panel, and a text field. =s-T=, =C-T= (=Ctrl-Shift-T=), and =C-x t 2= open the overview in a new tab (~new-tab~); in the Ama desktop app it calls the bridge, and in a browser it opens a tab itself. =C-T= reaches the page only in an app window: a normal browser window keeps it to reopen a closed tab. On macOS, the menu of an installed Chrome app has no New Tab, so the page opens the tab itself. =C-T= opens a tab also from a text field, where =C-t= transposes characters. =C-x t 0= closes the tab, and the window with its last tab, as Emacs's =C-x t 0= closes a tab (~close-tab~); in the Ama desktop app it calls the bridge. A browser lets a page close only a tab with one page in its history, or one that a script opened. Otherwise the echo area says that the browser keeps the tab open. =C-x t r= (~rename-tab~) asks in the palette for a name of the tab. The tab then shows the name as its title on each page. The name takes the place of the page's own title, such as the conversation page's agent. An empty name brings the page's own title back. The tab's ~sessionStorage~ keeps the name, so it lasts through a reload and a restored tab, and a new tab starts without one. In the Ama desktop app, these app-only commands take their keys too: =C-TAB=, =C-PgDn=, and =C-x t o= (~next-tab~), =C-S-TAB=, =C-PgUp=, and =C-x t O= (~previous-tab~), =C-S-PgDn= and =C-x t m= (~move-tab-right~), =C-S-PgUp= (~move-tab-left~), =C-x t u= (~reopen-tab~), =C-x t RET= (~switch-to-tab~, which lists the app's tabs in the palette), =C-x t 1= (~close-other-tabs~), and =M-←= and =M-→= (~history-back~ and ~history-forward~). In a browser they take no keys, so the browser keeps =C-PgDn=, =C-TAB=, =M-←=, and the rest, and running one from the palette says that it needs the Ama app. ~edit-config~ and ~edit-snippet~, without default keys, open =config.yaml= and snippets in =$EDITOR= (see [[*Config file]] and [[*Snippets]]).
+Everywhere, also in text fields, =M-x= opens the command palette. =s-R= opens the palette's last list again (see the palette below). =C-g= and =ESC= cancel, in this order: a waiting prefix, the search field's text, a text field's selected text, the panel, and a text field. =s-T=, =C-T= (=Ctrl-Shift-T=), and =C-x t 2= open the overview in a new tab (~new-tab~); in the Ama desktop app it calls the bridge, and in a browser it opens a tab itself. =C-T= reaches the page only in an app window: a normal browser window keeps it to reopen a closed tab. On macOS, the menu of an installed Chrome app has no New Tab, so the page opens the tab itself. =C-T= opens a tab also from a text field, where =C-t= transposes characters. =C-x t 0= and =s-w= close the tab, and the window with its last tab, as Emacs's =C-x t 0= closes a tab (~close-tab~); in the Ama desktop app it calls the bridge. A browser lets a page close only a tab with one page in its history, or one that a script opened. Otherwise the echo area says that the browser keeps the tab open. =C-x t r= (~rename-tab~) asks in the palette for a name of the tab. The tab then shows the name as its title on each page. The name takes the place of the page's own title, such as the conversation page's agent. An empty name brings the page's own title back. The tab's ~sessionStorage~ keeps the name, so it lasts through a reload and a restored tab, and a new tab starts without one. In the Ama desktop app, these app-only commands take their keys too: =C-TAB=, =C-PgDn=, and =C-x t o= (~next-tab~), =C-S-TAB=, =C-PgUp=, and =C-x t O= (~previous-tab~), =C-S-PgDn= and =C-x t m= (~move-tab-right~), =C-S-PgUp= (~move-tab-left~), =C-x t u= (~reopen-tab~), =C-x t RET= (~switch-to-tab~, which lists the app's tabs in the palette), =C-x t 1= (~close-other-tabs~), and =M-←= and =M-→= (~history-back~ and ~history-forward~). In a browser they take no keys, so the browser keeps =C-PgDn=, =C-TAB=, =M-←=, and the rest, and running one from the palette says that it needs the Ama app. ~edit-config~ and ~edit-snippet~, without default keys, open =config.yaml= and snippets in =$EDITOR= (see [[*Config file]] and [[*Snippets]]).
 
 In the agent panel, =RET=, =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =M-RET= (~steer~) sends it into the agent's running turn (see [[*Agent actions]]). =C-c C-k= stops the agent's turn. =M-r= searches the prompts sent before, =C-M-s= stages the prompt, =C-M-S= (=Ctrl=, =Alt=, and =Shift= with =s=) takes the newest staged prompt back, =C-c u= takes the newest queued prompt out of the queue, and =M-↑= and =M-↓= step through the prompts sent before (see [[*Agent actions]]). In the question form, the keys of ~send~ go on to the next question, and on the last one they submit. =RET= there does the same through ~answer-question~ of its own, so that config.yaml can take =RET= off ~send~ and keep it in the form. =C-j= and =S-RET= start a new line in the prompt.
 
@@ -2180,7 +2180,7 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =C-M-u= | mark an idle agent unread and go back to the overview, also from the prompt box. The page goes first, since it marks its agent read while it shows it |
 | =k= | close the agent, after the Close dialog. =C-u k= also forgets it, so Recently closed does not list it |
 | =K= | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel |
-| =?=, =M-x=, =s-R=, =C-u=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~restart~, ~change-folder~, ~rename-agent~, ~move-agent~, ~permission-mode~, and ~recently-closed~ have no default keys here either. They act on the page's agent while it is open. Nor do the quota's commands: ~quota~ opens the quota page, ~fetch-quota~ asks the providers now, and ~quota-window~ opens the menu of the mode line's quota segment, which picks the window that it shows ([[*Quota]]).
 
@@ -2263,7 +2263,7 @@ The selected item is an entry, or a workspace header when grouped by workspace.
 | =t= then =g= | group by: pick Day or Workspace in the palette, with the current one checked |
 | =q= | back to the overview |
 | =t= then =a= | Show sub-agents on or off, as on the overview |
-| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~show-log~, without a default key, shows the end of the entry's runner log.
 
@@ -2434,7 +2434,7 @@ The selected item is a stat's row, or an agent's row under "Agents in this span"
 | =t= then =s= | count the sub-agents' turns, or leave them out |
 | =g= | read the transcripts again. The echo area says so, and then how many agents it read, since the numbers may stay as they are |
 | =q= | back to the overview |
-| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~reset-filters~, ~fetch-prices~, and ~recently-closed~ have no default keys. The palette lists the page's commands, one entry per range, and "Agents in this span: show all".
 
@@ -2458,7 +2458,7 @@ The selected item is a window's row of the Ledger.
 | =.= | show the span around now |
 | =g= | ask the providers now (~fetch-quota~), as the mode line's segment does |
 | =q= | back to the overview |
-| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~recently-closed~ and ~stats~ have no default keys.
 

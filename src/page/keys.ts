@@ -198,7 +198,7 @@ export const EVERYWHERE = {
     {
       name: "close-tab",
       label: "Close the tab or window",
-      keys: ["C-x t 0"],
+      keys: ["C-x t 0", "s-w"],
     },
     {
       name: "rename-tab",

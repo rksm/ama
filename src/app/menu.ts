@@ -11,7 +11,7 @@
 // preventDefault() — such as `s-z` for `undo` (src/page/keys.ts) — wins over
 // the Edit menu's undo role, while unbound keys (Cmd-C, Cmd-V, Cmd-X, Cmd-A,
 // Cmd-H, Cmd-Q) run the native menu roles. Because there is no File or Window
-// menu, Cmd-T (`s-t`), Cmd-Shift-T (`s-T`), Cmd-W, and Option keys are not
+// menu, Cmd-T (`s-t`), Cmd-Shift-T (`s-T`), Cmd-W (`s-w`), and Option keys are not
 // claimed by the menu.
 //
 // How to change it after hand checks:

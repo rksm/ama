@@ -203,6 +203,7 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
   for (const key of [
     "C-x t 2",
     "C-x t 0",
+    "s-w",
     "C-TAB",
     "C-PgDn",
     "C-x t o",
@@ -219,6 +220,7 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
   }
   expect(await bridgeCalls()).toEqual([
     { command: "new-tab", args: {} },
+    { command: "close-tab", args: {} },
     { command: "close-tab", args: {} },
     { command: "select-tab", args: { step: 1 } },
     { command: "select-tab", args: { step: 1 } },

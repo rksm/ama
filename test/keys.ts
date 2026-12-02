@@ -840,15 +840,19 @@ test("a tab saves only the settings it changed, so an older tab keeps another ta
   );
 });
 
-test("C-x t 0 closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
+test("C-x t 0 and s-w close the tab, also from a text field, and say so when the browser keeps it open", async () => {
   // A stand-in, since storm's Chrome lets the page close the test's tab.
   await js("window.closes = 0; window.close = () => { window.closes++; }");
   await press("C-x t 0");
   expect(await js<number>("window.closes")).toBe(1);
   expect(await text("#echo")).toBe("The browser keeps this tab open");
+  await press("s-w");
+  expect(await js<number>("window.closes")).toBe(2);
   await press("/");
   await press("C-x t 0");
-  expect(await js<number>("window.closes")).toBe(2);
+  expect(await js<number>("window.closes")).toBe(3);
+  await press("s-w");
+  expect(await js<number>("window.closes")).toBe(4);
 });
 
 test("1 to 5 switch the presets, and t d and the mode line's count toggle Done", async () => {
