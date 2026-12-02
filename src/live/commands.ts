@@ -6,7 +6,7 @@ import { readdir } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { DEFAULT_URL } from "../cli.ts";
 import { type Env, sessionsDir } from "../runner/paths.ts";
-import { shownRecord } from "../runner/units.ts";
+import { DEFAULT_SERVICE_UNIT, shownRecord } from "../runner/units.ts";
 import type { OpenPage } from "../server/page-streams.ts";
 import type { AppCode } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -46,7 +46,8 @@ export const USAGE = `Usage:
       Merge the branch live into main with a merge commit, and push main.
       The merge runs in the repo's worktree of main, from any of its worktrees.
 
---unit defaults to $AMA_UNIT, else all-my-agents.service.
+--unit defaults to $AMA_UNIT, else all-my-agents.service on Linux and
+       org.nix-community.home.all-my-agents on macOS.
 --url defaults to $AMA_URL, else ${DEFAULT_URL}.`;
 
 export async function liveCommand(args: string[], env: Env): Promise<number> {
@@ -61,7 +62,7 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
     return 2;
   }
   const service: Service = {
-    unit: flags.unit ?? env.AMA_UNIT ?? "all-my-agents.service",
+    unit: flags.unit ?? env.AMA_UNIT ?? DEFAULT_SERVICE_UNIT,
     url: flags.url ?? env.AMA_URL ?? DEFAULT_URL,
   };
   const dir = process.cwd();

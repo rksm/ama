@@ -1,11 +1,14 @@
-// A runner's unit, and whether a runner lives. A unit is what keeps a runner
-// alive on its machine apart from whoever started it: a transient systemd
-// user unit on Linux, and a launchd job in the user's Background domain on
-// macOS. Each runner runs as the unit ama-agent-<session>_<id>, which exists
-// once for the user. An agent's ID is unique only in its session, so the
-// name holds both, joined by "_", which neither can hold. This file is the
-// only one that knows systemd or launchd. BRIEF.org, "The runner", "systemd
-// and the machines", and "launchd and the Macs" hold the spec and facts.
+// A runner's unit, the dashboard's service, and whether a runner lives. A unit
+// is what keeps a runner alive on its machine apart from whoever started it: a
+// transient systemd user unit on Linux, and a launchd job in the user's
+// Background domain on macOS. Each runner runs as the unit
+// ama-agent-<session>_<id>, which exists once for the user. An agent's ID is
+// unique only in its session, so the name holds both, joined by "_", which
+// neither can hold. The dashboard service is a systemd user service on Linux
+// and a launchd agent in the GUI domain on macOS (nix/module.nix). This file is
+// the only one that knows systemd or launchd. BRIEF.org, "The runner", "systemd
+// and the machines", "launchd and the Macs", and "The server across an apply"
+// hold the spec and facts.
 
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -16,6 +19,21 @@ import { type AgentRecord, RECORD, readRecord } from "./record.ts";
 
 /** macOS runs each runner as a launchd job, and Linux as a systemd user unit. */
 const LAUNCHD = process.platform === "darwin";
+
+/**
+ * Whether this machine runs a supported service manager for the dashboard
+ * service and the live changes: systemd on Linux, or launchd on macOS.
+ */
+export const LIVE_SUPPORTED =
+  process.platform === "linux" || process.platform === "darwin";
+
+/**
+ * The default dashboard service name of nix/module.nix: the systemd user unit
+ * on Linux, and home-manager's launchd agent label on macOS.
+ */
+export const DEFAULT_SERVICE_UNIT = LAUNCHD
+  ? "org.nix-community.home.all-my-agents"
+  : "all-my-agents.service";
 
 /**
  * The agent's record as every reader shows it: an open record whose runner
@@ -506,6 +524,47 @@ async function systemState(env: Env): Promise<string | null> {
 const job = (session: string, id: string) =>
   `user/${process.getuid?.()}/${unitName(session, id)}`;
 
+/** The dashboard's agent in launchd: gui/<uid>/<label>. */
+const serviceJob = (label: string) => `gui/${process.getuid?.()}/${label}`;
+
+/**
+ * Restarts the dashboard service: a systemd user unit on Linux, or a launchd
+ * agent in the GUI domain on macOS. Returns what failed, or null.
+ */
+export async function restartService(
+  unit: string,
+  env: Env,
+): Promise<string | null> {
+  if (LAUNCHD) {
+    const target = serviceJob(unit);
+    const result = await launchctl(["kickstart", "-k", target], env);
+    return result.code === 0
+      ? null
+      : `launchctl could not restart ${target}: ${result.stderr.trim()}`;
+  }
+  const command = Bun.which("systemctl", { PATH: env.PATH ?? "" });
+  if (!command) return "systemctl is not in the PATH";
+  const child = Bun.spawn([command, "--user", "restart", unit], {
+    env: env as Record<string, string>,
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const [stderr, code] = await Promise.all([
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return code === 0
+    ? null
+    : `systemctl could not restart ${unit}: ${stderr.trim()}`;
+}
+
+/** Where to look for the dashboard service's log after a failed apply. */
+export function serviceLogHint(unit: string): string {
+  return LAUNCHD
+    ? "~/Library/Logs/all-my-agents.log"
+    : `journalctl --user -u ${unit}`;
+}
+
 /**
  * Runs launchctl and returns its exit code and output. A test's PATH can
  * leave it out, as it can systemd-run, and then nothing runs.
@@ -535,7 +594,7 @@ async function launchctl(
  * Writes a launchd property list of the JSON value, through macOS's plutil,
  * which takes JSON on stdin.
  */
-async function writePlist(file: string, value: object): Promise<void> {
+export async function writePlist(file: string, value: object): Promise<void> {
   const child = Bun.spawn(
     ["/usr/bin/plutil", "-convert", "xml1", "-o", file, "-"],
     {
