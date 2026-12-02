@@ -202,6 +202,11 @@ beforeAll(async () => {
 afterAll(async () => {
   if (DARWIN) {
     await runCommand("launchctl", "bootout", guiTarget).catch(() => {});
+    for (let i = 0; i < 100; i++) {
+      const check = await tryRun(["launchctl", "print", guiTarget], "/", env);
+      if (check.code !== 0) break;
+      await Bun.sleep(50);
+    }
   } else {
     await runCommand("systemctl", "--user", "stop", service).catch(() => {});
   }
@@ -248,7 +253,9 @@ test("the first apply starts branch live from main and makes it live, and the se
   await commitAll(repo, "Break before live exists");
   const badFirst = await live(repo, "apply");
   expect(badFirst.code, badFirst.text).toBe(1);
-  expect(badFirst.text).toContain("no branch live yet; starting it from main");
+  expect(badFirst.text).toContain(
+    "no branch live yet; an apply that goes live starts it from main",
+  );
   expect(
     (
       await tryRun(
@@ -263,7 +270,9 @@ test("the first apply starts branch live from main and makes it live, and the se
   // The package's build runs this apply, which creates branch live from main.
   const out = await live(repo, "apply");
   expect(out.code, out.text).toBe(0);
-  expect(out.text).toContain("no branch live yet; starting it from main");
+  expect(out.text).toContain(
+    "no branch live yet; an apply that goes live starts it from main",
+  );
   expect(out.text).toContain("started branch live from main");
   expect(await rev(repo, "live")).toBe(base);
   expect(readPointer(env, "current")).toBe(base);
@@ -457,15 +466,23 @@ test("a runner whose new logic does not start makes the apply go back", async ()
 test("after a kill, and after a commit that crashes at its start, the service runs last-good", async () => {
   const good = readPointer(env, "last-good") as string;
   const pid = await mainPid();
+  expect(pid).not.toBe("");
   if (DARWIN) {
-    await runCommand("launchctl", "kill", "SIGKILL", guiTarget);
+    // Kill the server child of the wrapper so launchd-serve sees SIGKILL and
+    // runs rollback, matching Linux where SIGKILL hits the server itself.
+    const childPid = await childOf(pid);
+    if (childPid) {
+      process.kill(childPid, "SIGKILL");
+    } else {
+      await runCommand("launchctl", "kill", "SIGKILL", guiTarget);
+    }
   } else {
     await runCommand("systemctl", "--user", "kill", "--signal=KILL", service);
   }
-  await waitFor(
-    async () => (await mainPid()) !== pid && (await serverCode()) === good,
-    "the server after a kill",
-  );
+  await waitFor(async () => {
+    const now = await mainPid();
+    return now !== "" && now !== pid && (await serverCode()) === good;
+  }, "the server after a kill");
   // No apply runs: the crashing commit's snapshot becomes current by hand.
   await movePointer(env, "current", crashing);
   const err = await restartService(service, env);
@@ -541,7 +558,7 @@ export default (live) => ({ same: live.store instanceof Store, copy: live.store 
   );
 }, 60_000);
 
-test("an apply of a merge commit on top of live keeps the merge commit intact", async () => {
+test("an apply of a merge commit on top of live keeps the merge commit intact, and undo reverts it", async () => {
   const before = await rev(repo, "live");
   const baseMain = await rev(repo, "main");
   // Simulate another machine's commit merged onto main and then merged into live.
@@ -573,6 +590,16 @@ test("an apply of a merge commit on top of live keeps the merge commit intact", 
       .split(" "),
   ).toEqual([before, otherCommit]);
   expect(await serverCode()).toBe(mergeCommit);
+
+  // Undo after applying a merge commit restores the tree before the merge.
+  const undoneOut = await live(repo, "undo");
+  expect(undoneOut.code, undoneOut.text).toBe(0);
+  const undone = await rev(repo, "live");
+  expect(await rev(repo, `${undone}^`)).toBe(mergeCommit);
+  expect(await rev(repo, `${undone}^{tree}`)).toBe(
+    await rev(repo, `${before}^{tree}`),
+  );
+  expect(await serverCode()).toBe(undone);
 }, 600_000);
 
 /** Copies the worktree's files that git tracks or would track, as they are now. */
@@ -716,6 +743,17 @@ async function mainPid(): Promise<string> {
     },
   );
   return (await new Response(child.stdout).text()).trim();
+}
+
+/** First direct child PID of `ppid`, or null. Used on macOS to signal the server under launchd-serve. */
+async function childOf(ppid: string): Promise<number | null> {
+  const res = await tryRun(["ps", "-ax", "-o", "pid=,ppid="], "/", env);
+  if (res.code !== 0) return null;
+  for (const line of res.stdout.split("\n")) {
+    const [p, parent] = line.trim().split(/\s+/);
+    if (parent === ppid && p) return Number(p);
+  }
+  return null;
 }
 
 /** Replaces text in a file. */
