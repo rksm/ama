@@ -72,7 +72,12 @@ export const IPC = {
   call: "ama:call",
   /** ipcRenderer.sendSync(SEED): the tab's saved sessionStorage, or null. */
   seed: "ama:seed",
-  /** webContents.send(EVENT, event): an AppEvent. */
+  /**
+   * webContents.send(EVENT, event, ack): an AppEvent. Once the page's
+   * listeners of the event settled, the preload answers
+   * ipcRenderer.send(EVENT, ack), so the app knows when a snapshot is
+   * written. A page without a listener of the event does not answer.
+   */
   event: "ama:event",
 } as const;
 
