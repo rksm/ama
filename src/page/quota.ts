@@ -48,7 +48,11 @@ import { bindReferences, esc } from "./html.ts";
 import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { QUOTA } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
-import { mountRoutingSection, routingRulesMarkup } from "./quota-routing.ts";
+import {
+  mountRoutingSection,
+  routingRulesMarkup,
+  stalePools,
+} from "./quota-routing.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -225,11 +229,25 @@ function range(values: number[]): string {
   return low === high ? low : `${low.slice(0, -1)}–${high}`;
 }
 
-/** Small bars of shares used, oldest first, such as past weeks; a null is a gap, and `next` a lighter bar at the end. */
-function bars(values: (number | null)[], next: number | null = null): string {
+/**
+ * Small bars of shares used, oldest first, such as past weeks; a null is a
+ * gap, and `next` a lighter bar at the end. The bars from index `routed` on
+ * ended after routing turned on, and a hairline parts them from the others.
+ */
+function bars(
+  values: (number | null)[],
+  next: number | null = null,
+  routed: number | null = null,
+): string {
   const bar = (v: number, cls = "") =>
     `<i class="${cls}" style="height:${Math.max(8, Math.min(100, v * 100))}%"></i>`;
-  return `<span class="bars">${values.map((v) => (v === null ? `<i class="gap"></i>` : bar(v))).join("")}${next === null ? "" : bar(next, "next")}</span>`;
+  const cls = (i: number) =>
+    routed === null || i < routed
+      ? ""
+      : i === routed && i
+        ? "routed since"
+        : "routed";
+  return `<span class="bars">${values.map((v, i) => (v === null ? `<i class="gap"></i>` : bar(v, cls(i)))).join("")}${next === null ? "" : bar(next, "next")}</span>`;
 }
 
 /** The pools of the answer, in the page's order. */
@@ -400,9 +418,16 @@ export function openQuota(
     function render(): void {
       const now = Date.now();
       renderFetch(now);
+      // A failed fetch outranks the routing's alarm: it is often its cause.
+      const stale = notice ? [] : stalePools(json?.policy, now);
       const noticeBox = find("notice");
-      noticeBox.textContent = notice;
-      noticeBox.hidden = !notice;
+      noticeBox.textContent =
+        notice ||
+        (stale.length
+          ? `Routing stale: ${stale.map((p) => `${poolName(p.provider)} ${p.lastAppliedAt === null ? "has no apply yet" : `last applied ${age(p.lastAppliedAt, now)}`}`).join(", ")}. The proxy keeps the old priorities; Routing below can retry.`
+          : "");
+      noticeBox.hidden = !noticeBox.textContent;
+      noticeBox.classList.toggle("warn", !notice && stale.length > 0);
       rows.innerHTML = json ? ledger(json, now) : "";
       find("windows").innerHTML = json ? windows(json, now) : "";
       find("span-7d").ariaPressed = String(span === "7d");
@@ -549,6 +574,21 @@ export function openQuota(
         json.history.find(
           (h) => h.provider === pool.provider && h.name === w.name,
         )?.ends ?? [];
+      // Routing went on at this time, so the weeks that ended since then ran
+      // under it. The marker says when, not what it changed.
+      const policy = json.policy?.pools.find(
+        (p) => p.provider === pool.provider,
+      );
+      const enabledSince = policy?.enabled
+        ? (policy.enabledSince ?? null)
+        : null;
+      const sinceDay =
+        enabledSince === null
+          ? ""
+          : new Date(enabledSince).toLocaleDateString("en-GB", {
+              day: "numeric",
+              month: "short",
+            });
       const atReset = (id: string) => {
         const i = f?.accounts.findIndex((a) => a.id === id) ?? -1;
         return i < 0 ? [] : paces.map((p) => p.atReset[i] ?? 0);
@@ -584,10 +624,22 @@ export function openQuota(
           .map((p, i) => `${paceNames(p.pace, weekly)[1]}: ${pct(end[i] ?? 0)}`)
           .join("\n");
         const past = ends.filter((e) => e.account === a.id).slice(-4);
+        const routed =
+          enabledSince === null
+            ? -1
+            : past.findIndex((e) => e.at >= enabledSince);
+        const pastTitle =
+          routed < 0
+            ? ""
+            : ` title="${esc(`Routing on since ${sinceDay}: the ${routed ? "bars right of the line" : "weeks"} ended after it.`)}"`;
         const pastCell = !weekly
           ? ""
           : past.length
-            ? `${bars(past.map((e) => e.used))} ${pct(past.reduce((sum, e) => sum + e.used, 0) / past.length)}`
+            ? `<span${pastTitle}>${bars(
+                past.map((e) => e.used),
+                null,
+                routed < 0 ? null : routed,
+              )} ${pct(past.reduce((sum, e) => sum + e.used, 0) / past.length)}</span>`
             : `<span class="dim" title="The history keeps each week's end from the next reset on.">—</span>`;
         html += `<span class="n ${over}">${pct(own.used)}</span>
           <span class="track col-bar"><i class="${over}" style="width:${used * 100}%"></i><i class="ahead" style="left:${used * 100}%;width:${ahead * 100}%"></i><span class="mean" style="left:${Math.min(100, w.used * 100)}%"></span></span>
@@ -612,7 +664,7 @@ export function openQuota(
       return `<div class="detail"><div class="accounts">
           <span class="head">Account</span><span class="head">Now</span><span class="head n">Used</span><span class="head col-bar">Dotted: the pool; lighter: the forecast</span><span class="head col-end">At reset</span><span class="head col-past">${weekly ? "Past weeks" : ""}</span><span class="head col-when">Resets</span><span class="head col-seen">Numbers</span>
           ${html}</div>
-          <p class="sum">Pool: <code>${sum} = ${pct(w.used)}</code>, the mean of the ${w.known} ${w.known === 1 ? "account that names" : "accounts that name"} the window.${capped} An account in cooldown counts with its use.${atEnd}</p></div>`;
+          <p class="sum">Pool: <code>${sum} = ${pct(w.used)}</code>, the mean of the ${w.known} ${w.known === 1 ? "account that names" : "accounts that name"} the window.${capped} An account in cooldown counts with its use.${atEnd}${weekly && enabledSince !== null ? ` Routing on since ${esc(sinceDay)}.` : ""}</p></div>`;
     }
 
     /** What else a pool's accounts say: cooldowns, credits, failed answers, and no quota. */
@@ -635,6 +687,12 @@ export function openQuota(
           facts.push([
             "Cooldown",
             `<span class="out" title="${esc(a.message)}">${esc(a.label)} until ${quotaTime(until, now)}</span>, in ${duration(until - now)}. It counts with its use.`,
+          ]);
+        const models = (a.modelCooldowns ?? []).filter((c) => c.retryAt > now);
+        if (models.length)
+          facts.push([
+            "Model cooldown",
+            `<span class="tight">${esc(a.label)}: ${models.map((c) => `<span title="${esc(c.reason ?? "")}">${esc(c.model)} until ${quotaTime(c.retryAt, now)}</span>`).join(", ")}</span>. Its other models go on.`,
           ]);
         const proxyErr = proxyErrorMessage(a, now);
         if (isAuthError(a, now) && proxyErr) {

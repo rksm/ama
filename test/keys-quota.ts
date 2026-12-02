@@ -323,6 +323,16 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
       `document.querySelectorAll("#routing .plane .acc").length`,
     ),
   ).toBeGreaterThanOrEqual(4);
+  // What the stand-in proxy says of its routing, from its config.
+  await until(
+    `document.querySelector("#routing .proxy-line")?.textContent.includes("weighted-round-robin")`,
+  );
+  expect(await text("#routing .proxy-line")).toContain("affinity 24h");
+  expect(
+    await js<boolean>(
+      `document.querySelector("#routing .proxy-line").classList.contains("drift")`,
+    ),
+  ).toBe(false);
   // Open "The rules" and toggle Claude routing on; rules stays open across the re-render.
   await js(`document.querySelector("#routing-rules summary").click()`);
   expect(
@@ -335,6 +345,27 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   expect(
     await js<boolean>(`document.getElementById("routing-rules").open`),
   ).toBe(true);
+  // The apply's patches show in the console's 7 days and in the routing
+  // log, which stays open across a re-render and fits the window.
+  await until(
+    `[...document.querySelectorAll("#routing .con-events")].some((e) => /Last 7 d: [1-9]/.test(e.textContent))`,
+  );
+  await until(`!document.querySelector("#routing .events-box").hidden`);
+  await js(`document.querySelector("#routing .events-box summary").click()`);
+  await until(`document.querySelector("#routing .events .ev-patch")`);
+  expect(await text("#routing .events .ev-patch")).toContain("priority");
+  await js(`document.querySelector("#routing .crow[data-id]").click()`);
+  await js(`document.querySelector("#routing .crow[data-id]").click()`);
+  expect(
+    await js<boolean>(`document.querySelector("#routing .events-box").open`),
+  ).toBe(true);
+  expect(
+    await js<number>(`(() => {
+      const box = document.querySelector("#routing .events-box");
+      return Math.max(box.scrollWidth - box.clientWidth, ${SCROLLER}.scrollWidth - ${SCROLLER}.clientWidth);
+    })()`),
+  ).toBeLessThanOrEqual(0);
+  await js(`document.querySelector("#routing .events-box summary").click()`);
   // Picking an account row opens its trace readout.
   await js(`document.querySelector('#routing .crow[data-id]').click()`);
   await until(`document.querySelector("#routing .readout .trace li")`);

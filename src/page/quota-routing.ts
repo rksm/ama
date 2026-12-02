@@ -20,18 +20,25 @@ import {
   type PolicyLookaheadPace,
   type PolicySimulation,
   type PolicyTrailPoint,
+  type PoolEventSummary,
   type PoolPolicyRuntime,
   type PoolPolicyView,
   paceAvailable,
+  type QuotaPolicyEvent,
   type QuotaPolicyView,
   simulateQuotaPolicy,
 } from "../view/quota-policy.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
+import { store } from "./store.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const MAX_AHEAD_HOURS = 240;
+/** The routing log shows this many of the newest events. */
+const EVENTS_SHOWN = 20;
+/** Under this session-affinity TTL, a bound chat loses its cached account too soon for the policy's assumptions. */
+const MIN_AFFINITY_MS = 4 * HOUR;
 const PLANE_WIDTH_KEY = "ama-quota-plane-width";
 const MIN_PLANE_PX = 280;
 const MIN_CONSOLE_PX = 280;
@@ -101,6 +108,147 @@ function ago(ms: number, now: number): string {
   const d = Math.max(0, now - ms);
   return d < 45_000 ? "just now" : `${dur(d)} ago`;
 }
+
+const plural = (n: number, word: string) =>
+  `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+const credits = (n: number) =>
+  n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+
+/**
+ * The pools whose routing is on but stopped applying. The server says so
+ * when it evaluates; the page also checks the age of the last apply itself,
+ * since a server that stopped applying may also stop sending new answers.
+ */
+export function stalePools(
+  policy: QuotaPolicyView | undefined,
+  now: number,
+): PoolPolicyView[] {
+  const limit = policy?.staleAfterMs;
+  return (policy?.pools ?? []).filter(
+    (p) =>
+      p.stale ||
+      Boolean(
+        p.enabled &&
+          p.eligible &&
+          limit &&
+          p.lastAppliedAt !== null &&
+          now - p.lastAppliedAt > limit,
+      ),
+  );
+}
+
+/** A Go duration such as "24h", "30m", or "2h30m", in ms, or null when it does not parse. */
+function goDuration(text: string): number | null {
+  const unit: Record<string, number> = {
+    h: HOUR,
+    m: MINUTE,
+    s: 1000,
+    ms: 1,
+    us: 1e-3,
+    µs: 1e-3,
+    ns: 1e-6,
+  };
+  const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ns|us|µs|ms|h|m|s)/g)];
+  if (!parts.length || parts.map((m) => m[0]).join("") !== text) return null;
+  return parts.reduce(
+    (sum, m) => sum + Number(m[1]) * (unit[m[2] ?? ""] ?? 0),
+    0,
+  );
+}
+
+/**
+ * What CLIProxyAPI says of its routing, on one line, and whether it differs
+ * from what the policy assumes: weighted round-robin among tied accounts,
+ * and session affinity that keeps a chat on its cached account for hours.
+ */
+function proxyReadout(
+  policy: QuotaPolicyView | undefined,
+  anyOn: boolean,
+): { text: string; drift: string[]; title: string } {
+  const r = policy?.proxyRouting;
+  const unknown = !r || Boolean(r.error) || r.strategy === null;
+  const drift: string[] = [];
+  if (unknown) drift.push("ama could not read the proxy's routing config");
+  else if (r.strategy !== "weighted-round-robin")
+    drift.push(
+      `the strategy is ${r.strategy}, not weighted-round-robin, so tied accounts do not share by weight`,
+    );
+  if (r && !unknown) {
+    const ttl = r.sessionAffinityTtl ? goDuration(r.sessionAffinityTtl) : null;
+    if (r.sessionAffinity !== true)
+      drift.push("session affinity is off, so a chat can leave its cache");
+    else if (ttl !== null && ttl < MIN_AFFINITY_MS)
+      drift.push(
+        `session affinity lasts ${r.sessionAffinityTtl}, under ${dur(MIN_AFFINITY_MS)}, so a chat can leave its cache`,
+      );
+  }
+  const shown = anyOn ? drift : [];
+  const text = unknown
+    ? "Proxy: unknown"
+    : `Proxy: ${r.strategy} · affinity ${r.sessionAffinity === true ? (r.sessionAffinityTtl ?? "on") : r.sessionAffinity === false ? "off" : "unknown"}`;
+  const title = [
+    "CLIProxyAPI's routing, from GET /v0/management/config.",
+    r?.error ? `Error: ${r.error}` : "",
+    shown.length
+      ? `Routing is on, and ${shown.join("; ")}.`
+      : anyOn
+        ? "It matches what the routing policy assumes."
+        : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return { text, drift: shown, title };
+}
+
+/** A pool's events of the last 7 days on one line, or "" without any while its routing is off. */
+function eventLine(e: PoolEventSummary | undefined, enabled: boolean): string {
+  const any =
+    e &&
+    (e.patches ||
+      e.credentialCooldowns ||
+      e.modelCooldowns ||
+      (e.creditsSpent ?? 0) > 0);
+  if (!e || (!any && !enabled)) return "";
+  return [
+    `Last 7 d: ${plural(e.patches, "patch")}`,
+    plural(e.credentialCooldowns, "cooldown"),
+    e.modelCooldowns ? plural(e.modelCooldowns, "model cooldown") : "",
+    e.creditsSpent !== null && e.creditsSpent > 0
+      ? `${credits(e.creditsSpent)} credits spent`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** What a routing event did, in a few words. */
+function eventWhat(e: QuotaPolicyEvent, now: number): string {
+  if (e.kind === "patch") {
+    const was = (e.fromExcluded ?? []).join(", ");
+    const to = (e.toExcluded ?? []).join(", ");
+    const priority =
+      e.fromPriority === e.toPriority
+        ? ""
+        : `priority ${sign(e.fromPriority)} → ${sign(e.toPriority)}`;
+    const excluded =
+      e.toExcluded === undefined || was === to
+        ? ""
+        : to
+          ? `excludes ${to}`
+          : `clears ${was || "exclusions"}`;
+    return [priority, excluded].filter(Boolean).join(", ") || "patch";
+  }
+  if (e.kind === "cooldown")
+    return `${e.scope === "model" ? `${e.model ?? "model"} cooldown` : "cooldown"} until ${quotaTime(e.retryAt, now)}`;
+  if (e.unlimited) return "credits unlimited";
+  return e.delta === null
+    ? `credits ${credits(e.balance)}`
+    : `credits ${e.delta < 0 ? "−" : "+"}${credits(Math.abs(e.delta))}, ${credits(e.balance)} left`;
+}
+
+/** Why the event happened, when it says. */
+const eventWhy = (e: QuotaPolicyEvent): string =>
+  e.kind === "credits" ? "" : (e.reason ?? "");
 
 interface PoolStateSummary {
   key:
@@ -667,6 +815,7 @@ export function mountRoutingSection(
   container.innerHTML = `
     <h2 class="section">Routing <span class="what" data-slot="states"></span>
       <span class="end" data-slot="apply"></span></h2>
+    <p class="proxy-line" data-slot="proxy"></p>
     <div class="deck">
       <div class="plane-col">
         <div class="ctl-bar">
@@ -685,7 +834,9 @@ export function mountRoutingSection(
       </div>
       <div class="deck-split" role="separator" aria-orientation="vertical" aria-label="Resize pace plane and account list" tabindex="0" title="Drag to resize; double-click to reset"></div>
       <div class="console-col" data-slot="consoles"></div>
-    </div>`;
+    </div>
+    <details class="events-box" data-slot="events-box" hidden><summary>Routing log <span data-slot="events-note"></span></summary>
+      <ol class="events" data-slot="events"></ol></details>`;
 
   const slot = <T extends HTMLElement = HTMLElement>(name: string) =>
     container.querySelector(`[data-slot="${name}"]`) as T;
@@ -701,6 +852,13 @@ export function mountRoutingSection(
   const planeEl = slot("plane");
   const hintEl = slot("hint");
   const consolesEl = slot("consoles");
+  const proxyEl = slot("proxy");
+  const eventsBox = slot("events-box");
+  const eventsNote = slot("events-note");
+  const eventsEl = slot("events");
+  /** The pools that stopped applying, and the live pools with what the look-ahead leaves out, by provider. */
+  let stale = new Set<string>();
+  let live = new Map<string, PoolPolicyView>();
 
   let lastPlaneW = 0;
   let lastPlaneArgs: {
@@ -774,18 +932,31 @@ export function mountRoutingSection(
       selectedId = null;
     }
 
+    stale = new Set(stalePools(json.policy, now).map((p) => p.provider));
+    live = new Map(json.policy?.pools.map((p) => [p.provider, p]));
     const states = eligible.length
       ? eligible
-          .map(
-            (p) =>
-              `${poolName(p.provider)} ${poolState(p, busy).label.toLowerCase()}`,
+          .map((p) =>
+            stale.has(p.provider)
+              ? `<span class="tight">${esc(poolName(p.provider))} stale</span>`
+              : esc(
+                  `${poolName(p.provider)} ${poolState(p, busy).label.toLowerCase()}`,
+                ),
           )
           .join(", ")
       : "no multi-account pools";
 
     const hasActiveWork = eligible.some((p) => p.enabled || p.resetPending);
 
-    statesEl.textContent = `${states}${view.nextWakeAt ? `, next check ${quotaTime(view.nextWakeAt, now)}` : ""}`;
+    statesEl.innerHTML = `${states}${view.nextWakeAt ? `, next check ${esc(quotaTime(view.nextWakeAt, now))}` : ""}`;
+    const proxy = proxyReadout(
+      json.policy,
+      eligible.some((p) => p.enabled),
+    );
+    proxyEl.textContent = `${proxy.text}${proxy.drift.length ? " · differs from what routing assumes" : ""}`;
+    proxyEl.title = proxy.title;
+    proxyEl.classList.toggle("drift", proxy.drift.length > 0);
+    renderEvents(json.policy?.recentEvents ?? [], now);
     applyEl.innerHTML = `<button type="button" class="tool" data-act="apply" data-focus="apply" ${busy || ahead || !hasActiveWork ? "disabled" : ""} title="${hasActiveWork ? "Fetch fresh quota and apply priorities to CLIProxyAPI now" : "Enable routing on at least one pool first"}">${busy === "all" ? `<span class="spin"></span> applying` : "Apply now"}</button>`;
     filterEl.innerHTML = `<span class="lab">show</span>${[
       "all",
@@ -836,6 +1007,19 @@ export function mountRoutingSection(
         .querySelector<HTMLElement>(`[data-focus="${CSS.escape(activeFocus)}"]`)
         ?.focus();
     }
+  }
+
+  /** The routing log: the newest events, in a disclosure that keeps its open state, since only its list renders again. */
+  function renderEvents(events: QuotaPolicyEvent[], now: number): void {
+    eventsBox.hidden = !events.length;
+    const shown = events.slice(0, EVENTS_SHOWN);
+    eventsNote.textContent = `the newest ${plural(shown.length, "event")}: patches, cooldowns, and credits`;
+    eventsEl.innerHTML = shown
+      .map((e) => {
+        const why = eventWhy(e);
+        return `<li class="ev ev-${e.kind}"><span class="when">${esc(quotaTime(e.at, now))}</span><span class="who"><span class="dot p-${esc(e.provider)}"></span>${esc(poolName(e.provider))} · ${esc(shortName(e.label))}</span><span class="what">${esc(eventWhat(e, now))}${why ? ` <span class="why">${esc(why)}</span>` : ""}</span></li>`;
+      })
+      .join("");
   }
 
   function plane(
@@ -1049,11 +1233,19 @@ export function mountRoutingSection(
       line = `${esc(s.line)} Dashed numbers are what it would set. Turning off sets every account back to 0.`;
     }
 
+    const livePool = live.get(p.provider);
+    const events = eventLine(livePool?.events, p.enabled);
+    // A stale pool's alarm leads its console; the others follow its line.
+    let staleAlert = "";
     let alert = "";
     if (!hidden) {
       if (isBusy)
         alert = `<div class="con-alert busy"><span class="spin"></span> ${esc(s.line)}</div>`;
-      else if (s.key === "error")
+      else if (stale.has(p.provider)) {
+        const since = livePool?.lastAppliedAt ?? null;
+        const why = livePool?.lastError ?? store.quotaError;
+        staleAlert = `<div class="con-alert stale"><span><b>Routing stale</b> — ${since === null ? "no apply succeeded yet" : `last applied ${esc(ago(since, now))}`}${why ? `: ${esc(why)}` : ""}.</span><button type="button" class="tool retry" data-act="apply" data-focus="stale-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Retry now</button></div>`;
+      } else if (s.key === "error")
         alert = `<div class="con-alert error"><span>${esc(s.line)}</span><button type="button" class="tool retry" data-act="apply" data-focus="retry-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Retry now</button></div>`;
       else if (s.key === "resetting")
         alert = `<div class="con-alert resetting"><span>${esc(s.line)}</span><button type="button" class="tool retry" data-act="apply" data-focus="reset-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Reset now</button></div>`;
@@ -1066,8 +1258,10 @@ export function mountRoutingSection(
         <span class="spacer"></span>
         <span class="segment"><span class="state s-${s.key}">${isBusy ? `<span class="spin"></span> ` : ""}${esc(s.label.toLowerCase())}</span>${s.key === "preview" || s.key === "pending" || s.key === "resetting" ? `<span class="what">${esc(s.word)}</span>` : ""}</span>
       </div>
+      ${staleAlert}
       <p class="con-line">${line}</p>
       ${alert}
+      ${events && !hidden ? `<p class="con-line con-events">${esc(events)}</p>` : ""}
       ${
         hidden
           ? ""

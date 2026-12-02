@@ -50,6 +50,10 @@
   .notice {
     margin: 8px 2ch;
   }
+  /* The routing's alarm, when no failed fetch outranks it. */
+  .notice.warn {
+    color: var(--needs);
+  }
   .tight {
     color: var(--needs);
   }
@@ -261,6 +265,23 @@
   .bars i.gap {
     height: 2px;
     background: var(--mark-soft);
+  }
+  /* The weeks that ended after routing turned on, and a hairline before
+     the first of them. */
+  .bars i.routed {
+    background: color-mix(in oklab, var(--done) 55%, var(--mark));
+  }
+  .bars i.since {
+    position: relative;
+  }
+  .bars i.since::before {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: -2px;
+    width: 1px;
+    height: 14px;
+    background: var(--done);
   }
   .weekly {
     white-space: nowrap;
@@ -1155,6 +1176,28 @@
   .routing .con-alert.busy {
     --b: var(--progress);
   }
+  .routing .con-alert.stale {
+    --b: var(--needs);
+  }
+  .routing .con-alert b {
+    font-weight: 600;
+  }
+  .routing .con-events {
+    padding-top: 0;
+  }
+  /* What CLIProxyAPI says of its routing, amber when it differs from what
+     the policy assumes. */
+  .routing .proxy-line {
+    margin: 0;
+    padding: 4px 2ch 6px;
+    font: 13px / 19px var(--mono);
+    color: var(--dim);
+    overflow-wrap: anywhere;
+  }
+  .routing .proxy-line.drift {
+    color: var(--needs);
+    background: color-mix(in oklab, var(--needs) 7%, transparent);
+  }
   .routing .con-alert .retry {
     height: 22px;
     font-size: 13px;
@@ -1331,16 +1374,50 @@
       padding-left: 2ch;
     }
   }
-  .routing .rules {
+  .routing :is(.rules, .events-box) {
     border-bottom: 1px solid var(--rule);
   }
-  .routing .rules summary {
+  .routing :is(.rules, .events-box) summary {
     padding: 8px 2ch;
     font: 600 14px / 20px var(--prose);
     cursor: pointer;
   }
-  .routing .rules summary span {
+  .routing :is(.rules, .events-box) summary span {
     font: 400 13px / 20px var(--mono);
+    color: var(--dim);
+  }
+  /* The routing log: a line per event, newest first. */
+  .routing .events {
+    margin: 0;
+    padding: 0 0 8px;
+    list-style: none;
+  }
+  .routing .ev {
+    display: grid;
+    grid-template-columns: 10ch minmax(0, 24ch) minmax(0, 1fr);
+    gap: 0 1.5ch;
+    align-items: baseline;
+    padding: 3px 2ch;
+    font: 13px / 19px var(--mono);
+    border-bottom: 1px solid var(--rule);
+  }
+  .routing .ev .when {
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .routing .ev .who {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .routing .ev .who .dot {
+    margin-right: 0.8ch;
+  }
+  .routing .ev .what {
+    overflow-wrap: anywhere;
+  }
+  .routing .ev .why {
+    font-family: var(--prose);
     color: var(--dim);
   }
   .routing .rules-body {
@@ -1460,6 +1537,12 @@
     }
     .tick .day {
       display: none;
+    }
+    .routing .ev {
+      grid-template-columns: 10ch minmax(0, 1fr);
+    }
+    .routing .ev .what {
+      grid-column: 2;
     }
   }
   @container (max-width: 480px) {
