@@ -106,8 +106,6 @@ interface Account {
   reset5h: number | null;
   coolingUntil: number | null;
   priority: number;
-  /** Smooth round-robin credit; every account has weight 1. */
-  wrr: number;
 }
 
 interface Session {
@@ -242,7 +240,6 @@ export function runWorld(
       reset5h: null,
       coolingUntil: null,
       priority: 0,
-      wrr: 0,
     });
   }
 
@@ -276,18 +273,36 @@ export function runWorld(
   let gapSamples = 0;
   let gapHours = 0;
 
+  /**
+   * Smooth round-robin credits, every account with weight 1. The proxy keeps
+   * them in memory per set of candidates, so a new set starts even, and a
+   * restart drops them all (selector_weighted.go).
+   */
+  const credits = new Map<string, Map<number, number>>();
+  function creditsOf(tier: Account[]): Map<number, number> {
+    const key = tier.map((a) => a.id).join(",");
+    let set = credits.get(key);
+    if (!set) {
+      set = new Map();
+      credits.set(key, set);
+    }
+    return set;
+  }
+
   /** The proxy's pick for a new or failed-over session. */
   function pickAccount(now: number): Account | null {
     const ready = accounts.filter((a) => isReady(a, now));
     if (ready.length === 0) return null;
     const top = Math.max(...ready.map((a) => a.priority));
     const tier = ready.filter((a) => a.priority === top);
+    const credit = creditsOf(tier);
     let best: Account | null = null;
     for (const a of tier) {
-      a.wrr += 1;
-      if (best === null || a.wrr > best.wrr) best = a;
+      credit.set(a.id, (credit.get(a.id) ?? 0) + 1);
+      if (best === null || (credit.get(a.id) ?? 0) > (credit.get(best.id) ?? 0))
+        best = a;
     }
-    if (best) best.wrr -= tier.length;
+    if (best) credit.set(best.id, (credit.get(best.id) ?? 0) - tier.length);
     return best;
   }
 
@@ -297,10 +312,12 @@ export function runWorld(
       (a) => a.priority === bound.priority && isReady(a, now),
     );
     if (peers.length <= 1) return;
-    for (const a of peers) a.wrr += 1;
-    bound.wrr -= peers.length;
+    const credit = creditsOf(peers);
+    for (const a of peers) credit.set(a.id, (credit.get(a.id) ?? 0) + 1);
+    credit.set(bound.id, (credit.get(bound.id) ?? 0) - peers.length);
     const cap = 32 * peers.length;
-    for (const a of peers) a.wrr = Math.max(-cap, Math.min(cap, a.wrr));
+    for (const a of peers)
+      credit.set(a.id, Math.max(-cap, Math.min(cap, credit.get(a.id) ?? 0)));
   }
 
   function poll(now: number): void {
@@ -356,6 +373,7 @@ export function runWorld(
     // 3. A proxy restart drops every session's affinity.
     if (world() < restartProb) {
       for (const s of sessions) s.accountId = null;
+      credits.clear();
     }
 
     // 4. New conversations, with an occasional burst of workers.
