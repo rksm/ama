@@ -3846,11 +3846,10 @@ export function openConversation(
      * at the end of the block's text. Returns whether that moved the
      * selection or the cursor.
      */
+    /** The end of the conversation's last block, and the page follows new entries again. Returns whether the point moved. */
     function toBottom(): boolean {
-      const block = selectedBlock();
-      moveSelection("last-row");
       followBottom(false);
-      return point.toEdge("forward") || selectedBlock() !== block;
+      return point.toPartEdge("conversation", "forward");
     }
 
     /** The prompt box while it has the focus. */
@@ -4711,6 +4710,55 @@ export function openConversation(
         .map(fieldText),
     ];
 
+    /**
+     * The part of the page that holds a block: the conversation, the pin box,
+     * or the side chat. M->, M-<, s-n, and s-p go from part to part, and on
+     * into the prompt box below them (stepPart).
+     */
+    function partOf(block: HTMLElement): string {
+      return block.closest(".pin-box")
+        ? "pins"
+        : block.closest(".side-box")
+          ? "side"
+          : "conversation";
+    }
+
+    /**
+     * s-n and s-p with config.yaml's windmove-prompts: a step from part to
+     * part, and from the last into the prompt box, where the point or the
+     * box's cursor goes back to where it last was. Returns false at the top
+     * part and in the prompt box going down, where windmove goes on to the
+     * window above or below.
+     */
+    function stepPart(direction: "up" | "down"): boolean {
+      const focus = document.activeElement;
+      const inPanel = agentPanel.node.contains(focus);
+      // Another text field, as the block editor, keeps windmove's keys.
+      if (
+        !inPanel &&
+        focus instanceof HTMLElement &&
+        focus.matches("input, textarea")
+      )
+        return false;
+      const parts = point.parts();
+      const all =
+        byId("dock").hidden || readOnly ? parts : [...parts, "prompt"];
+      const here = inPanel ? "prompt" : (point.part() ?? "conversation");
+      const next = all[all.indexOf(here) + (direction === "down" ? 1 : -1)];
+      if (next === undefined) return false;
+      if (next === "prompt") {
+        agentPanel.focus();
+        return true;
+      }
+      if (inPanel) (focus as HTMLElement).blur();
+      hold(
+        () =>
+          point.intoPart(next, direction === "down" ? "forward" : "backward"),
+        false,
+      );
+      return true;
+    }
+
     /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
@@ -4720,6 +4768,7 @@ export function openConversation(
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
       selectEdge: (edge) => moveSelection(`${edge}-row`),
+      part: partOf,
       below: () => followBottom(false),
       // A side block shows in the side chat's box, which scrolls by itself
       // below its sticky head, and the pin box's block in the pin box, which
@@ -5437,14 +5486,39 @@ export function openConversation(
           if (!box || selectedBlock()?.dataset.prompt === undefined)
             moveSelection("previous-prompt");
         }),
-      "first-block": () => hold(() => moveSelection("first-row")),
+      // M-<, as the start of the buffer, part by part (partOf): the start of
+      // the part that holds the point, and from there the start of the part
+      // above. The prompt box's M-< goes on into the part above it
+      // (fromPanel).
+      "first-block": () =>
+        hold(() => {
+          const here = point.part() ?? "conversation";
+          if (point.toPartEdge(here, "backward")) return;
+          const parts = point.parts();
+          const above = parts[parts.indexOf(here) - 1];
+          if (above) point.toPartEdge(above, "backward");
+        }, false),
       "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
       "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
       "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
-      // M->, as the end of the buffer: of the blocks, and from there of the
-      // prompt box, which stands below them.
+      // M->, as the end of the buffer, part by part (partOf): the end of the
+      // part that holds the point, and from there the end of the part below,
+      // and below the last part the end of the prompt box.
       "last-block": () => {
-        if (toBottom()) return;
+        const here = point.part() ?? "conversation";
+        if (
+          here === "conversation"
+            ? toBottom()
+            : point.toPartEdge(here, "forward")
+        )
+          return;
+        const parts = point.parts();
+        const below = parts[parts.indexOf(here) + 1];
+        if (below) {
+          point.toPartEdge(below, "forward");
+          return;
+        }
+        if (byId("dock").hidden || readOnly) return;
         agentPanel.focus();
         const box = document.activeElement;
         if (box instanceof HTMLTextAreaElement)
@@ -5726,10 +5800,11 @@ export function openConversation(
           boxed ? [] : agentStartEntries(view, lastingNotice, signal),
         panel: byId("dock"),
         focusPanel: () => {
-          if (byId("dock").hidden) return false;
+          if (byId("dock").hidden || readOnly) return false;
           agentPanel.focus();
           return true;
         },
+        stepPart,
         editor: ".block-editor",
         point,
         // A search goes through the blocks and on into the prompt box.

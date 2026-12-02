@@ -208,6 +208,11 @@ test("C-x r b opens the box from the prompt box, which keeps the focus and the d
   ).toEqual(["pin-box", "side-box", "prompt-box"]);
   const last = await keyWith("The salary is paid.");
   await press("ESC");
+  // M-> goes to the end of the conversation, of the pin, and of the side chat.
+  await press("M->");
+  expect(await selected()).toEqual([last]);
+  await press("M->");
+  expect(await selected()).toEqual(["pin"]);
   await press("M->");
   expect(await selected()).toEqual(["side-0"]);
   await press("p");
@@ -253,7 +258,110 @@ test("M-. goes to the pinned block, M-, comes back, and e on the pin's block edi
   await until(`!document.querySelector("#entries .block-editor")`);
 });
 
+/** The selected block's key, the point's text and offset, and whether the prompt box has the keys. */
+const where = () =>
+  js<{
+    key: string | undefined;
+    text: string;
+    offset: number;
+    atEnd: boolean;
+    box: boolean;
+    caret: number;
+  }>(`(() => {
+    const s = getSelection();
+    const box = document.querySelector("#dock textarea");
+    return {
+      key: document.querySelector(".selected")?.dataset.key,
+      text: s.focusNode?.textContent ?? "",
+      offset: s.focusOffset,
+      atEnd: s.focusOffset === (s.focusNode?.textContent ?? "").length,
+      box: document.activeElement === box,
+      caret: box.selectionStart,
+    };
+  })()`);
+
+test("M-> and M-< go to the end and the start of each part, and on through the pin box and the side chat into the prompt box", async () => {
+  const first = await js<string>(
+    `document.querySelector("#entries > .entry:not([hidden])").dataset.key`,
+  );
+  const last = await keyWith("The salary is paid.");
+  // From inside the conversation, M-> goes to its end first.
+  await press("M->");
+  expect(await where()).toMatchObject({ key: last, atEnd: true, box: false });
+  await press("M->");
+  expect(await where()).toMatchObject({ key: "pin", atEnd: true });
+  expect((await where()).text).toContain("Move the money");
+  // Inside a part, M-> goes to the part's end before the next part.
+  await press("<up>");
+  expect((await where()).key).toBe("pin");
+  await press("M->");
+  expect(await where()).toMatchObject({ key: "pin", atEnd: true });
+  await press("M->");
+  expect(await where()).toMatchObject({ key: "side-0", atEnd: true });
+  await press("M->");
+  const draft = "Next: the subscription";
+  expect(await where()).toMatchObject({ box: true, caret: draft.length });
+  // M-< in the box goes to its start, and from there through the parts' starts.
+  await press("M-<");
+  expect(await where()).toMatchObject({ box: true, caret: 0 });
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: "side-0", offset: 0, box: false });
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+  await press("<down>");
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: first, offset: 0 });
+});
+
+test("s-p and s-n step between the conversation, the pin box, the side chat, and the prompt box, back to where the cursor was, and windmove beyond them", async () => {
+  // The conversation's point, which s-n leaves and s-p comes back to.
+  await press("M->");
+  const inConversation = await where();
+  await press("RET");
+  await js(`document.querySelector("#dock textarea").setSelectionRange(4, 4)`);
+  await press("s-p");
+  expect(await where()).toMatchObject({ key: "side-0", box: false });
+  await press("s-p");
+  expect((await where()).key).toBe("pin");
+  // A place inside the pin's block, which the next visit comes back to.
+  await press("<down>");
+  await press("C-f");
+  await press("C-f");
+  const inPin = await where();
+  expect(inPin.key).toBe("pin");
+  await press("s-p");
+  expect(await where()).toMatchObject({
+    key: inConversation.key,
+    text: inConversation.text,
+    offset: inConversation.offset,
+  });
+  await press("s-p");
+  await until(
+    `document.getElementById("echo").textContent === "No window above"`,
+  );
+  await press("s-n");
+  expect(await where()).toMatchObject({
+    key: "pin",
+    text: inPin.text,
+    offset: inPin.offset,
+  });
+  await press("s-n");
+  expect((await where()).key).toBe("side-0");
+  await press("s-n");
+  expect(await where()).toMatchObject({ box: true, caret: 4 });
+  await press("s-n");
+  await until(
+    `document.getElementById("echo").textContent === "No window below"`,
+  );
+  await press("ESC");
+});
+
 test("a pin of a block on an older page shows in the box, and a pin of another conversation nowhere", async () => {
+  // A fresh page, since M-< above loaded the older pages.
+  await load(new URL("/agents/local/work", base).href);
+  await until(`${box} === document.activeElement`);
   const oldest = addressOf(WORK, 1);
   for (const block of [oldest, "9.0.zzzzzz"])
     expect(

@@ -1504,13 +1504,14 @@ export const CONVERSATION = [
       ...PROMPT_MOVES,
       {
         name: "first-block",
-        label: "First loaded block",
+        label:
+          "The start of this part: the conversation, the pin box, or the side chat. From there: the start of the part above",
         keys: ["M-<"],
       },
       {
         name: "last-block",
         label:
-          "The end of the last block, and follow new entries. From there: the end of the prompt box",
+          "The end of this part, and in the conversation follow new entries. From there: the end of the part below, and last of the prompt box",
         keys: ["M->"],
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },

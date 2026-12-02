@@ -143,6 +143,12 @@ export interface KeyPage<T extends Table> {
    * panel shows.
    */
   focusPanel?: () => boolean;
+  /**
+   * With windmove-prompts, a step of s-n or s-p between the page's own
+   * parts, such as the conversation page's boxes above its prompt box.
+   * Returns false where windmove goes on to the window above or below.
+   */
+  stepPart?: (direction: "up" | "down") => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
   /**
@@ -3516,6 +3522,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   // from the page to the window above. Where a window's focus lands is the
   // frame's (frame.ts, enter).
   "windmove-up": () => {
+    if (savedWindmovePrompts() && active()?.page.stepPart?.("up")) return;
     const focus = document.activeElement;
     if (
       savedWindmovePrompts() &&
@@ -3527,6 +3534,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   },
   "windmove-down": () => {
     const page = active()?.page;
+    if (savedWindmovePrompts() && page?.stepPart?.("down")) return;
     const inPanel = page?.panel?.contains(document.activeElement);
     if (!savedWindmovePrompts() || inPanel || !page?.focusPanel?.())
       windowCommand("windmove-down");

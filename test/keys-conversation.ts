@@ -1601,7 +1601,9 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
       `document.querySelector("#dock .side-exchange.selected")?.dataset.key`,
     );
   await press("ESC");
-  await press("M->");
+  // M-> goes to the end of the conversation, and from there of the side chat.
+  for (let i = 0; i < 3 && (await selectedSide()) !== "side-1"; i++)
+    await press("M->");
   expect(await selectedSide()).toBe("side-1");
   await js(`navigator.clipboard.writeText("")`);
   await press("w w");
