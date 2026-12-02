@@ -318,7 +318,7 @@ const NOTICE_MS = 6_000;
 /**
  * The steps that shorten a conversation's mode line where it would take two
  * lines, in their order (fitBar, conversation.css): the context's token
- * counts, its word "context", the MCP issues' words, and its gauge go; the folder shows its last
+ * counts, its word "context", the MCP issues' words (or the MCP button without issues), and its gauge go; the folder shows its last
  * part; the workspace goes; the model drops its effort, and then shows its
  * name short; the labels go; the status drops the agent's state, as on a
  * phone; and the agent's name ends in an ellipsis.
