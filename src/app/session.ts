@@ -8,7 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { RESTORED_KEY, type SavedStorage } from "../shared/app.ts";
 import { isDashboardUrl, isSavedStorage } from "./rules.ts";
@@ -195,24 +195,35 @@ export function readSessionSync(
 }
 
 /**
- * Atomically writes `session` to `filePath` (temp file + rename).
- * lessismore: skips fsync of file and parent dir; safe against process crashes
- * (`kill -9`), and a corrupt/empty file after power loss falls back cleanly to
- * a fresh overview tab.
+ * Atomically writes `session` to `filePath`: a temp file, flushed to disk,
+ * renamed over the old file, and the folder flushed too. So neither a crash
+ * of the process nor a power loss leaves a half-written file. (On macOS,
+ * Node's fsync is `F_FULLFSYNC`.)
  */
 export async function writeSession(
   filePath: string,
   session: SavedSession,
 ): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+  const dir = dirname(filePath);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tmp, `${JSON.stringify(session, null, 2)}\n`, {
-      mode: 0o600,
-    });
+    const file = await open(tmp, "w", 0o600);
+    try {
+      await file.writeFile(`${JSON.stringify(session, null, 2)}\n`);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(tmp, filePath);
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});
     throw err;
+  }
+  const folder = await open(dir, "r");
+  try {
+    await folder.sync();
+  } finally {
+    await folder.close();
   }
 }

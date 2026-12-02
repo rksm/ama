@@ -17,7 +17,6 @@ Carried over from Ama, the Electron desktop app, which installed on storm on 202
 - [ ] *Deploy tuxedo:* with Robert's OK, run ~just deploy tuxedo~ once tuxedo is online, so tuxedo gets Ama too.
 - [ ] *Test helper duplication:* deduplicate the Electron launch harness shared between =test/app.ts= and =test/app-chrome.ts=, and the ~gjs~ helper commands in ~startGnomeDesktop~ (=test/gnome-session.ts=). Also note that a hung ~gjs~ in =test/gnome-session.ts= can leave its children and ~dbus-daemon~ behind.
 - [ ] *App logic hash when importing npm packages:* =src/server/app-macro.ts= runs ~bun build~ with ~REPO_ROOT~ as ~cwd~, but Bun resolves symlinks before writing path comments, so if =src/app/logic.ts= ever imports an npm package, the hash would depend on =node_modules='s real path under =code/modules/<lock hash>/=. Revisit then.
-- [ ] *Session write fsync:* ~writeSession~ (=src/app/session.ts=) does atomic rename without ~fsync~ of the file and parent directory. That is safe against process crashes, and a corrupt or empty file after power loss falls back to a fresh overview tab. Revisit if power-loss durability is ever needed.
 
 * Harness switch
 
