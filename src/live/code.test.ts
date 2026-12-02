@@ -130,6 +130,24 @@ test("launchd-serve rolls current back on a failed exit, and leaves it alone on 
   expect(await termChild.exited).toBe(143);
   expect(readPointer(wenv, "current")).toBe(bad);
 
+  // Stop via SIGTERM when the child exits non-zero during stop rolls back.
+  const ready3 = join(root, "ready3");
+  const failOnTerm = Bun.spawn(
+    [
+      wrapper,
+      "bash",
+      "-c",
+      `trap 'exit 1' TERM; : > "${ready3}"; sleep 30 & wait $!`,
+    ],
+    { env: wenv, stdout: "ignore", stderr: "pipe" },
+  );
+  for (let i = 0; i < 200 && !existsSync(ready3); i++) await Bun.sleep(10);
+  expect(existsSync(ready3)).toBe(true);
+  failOnTerm.kill("SIGTERM");
+  expect(await failOnTerm.exited).toBe(1);
+  expect(readPointer(wenv, "current")).toBe(good);
+  await movePointer(wenv, "current", bad);
+
   // Non-zero exit rolls current back to last-good.
   const failed = Bun.spawn([wrapper, "bash", "-c", "exit 1"], {
     env: wenv,

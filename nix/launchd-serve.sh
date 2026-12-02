@@ -17,7 +17,6 @@ while :; do
   wait "$child"
   status=$?
   [ "$trapped" -eq 0 ] && break
-  kill -0 "$child" 2>/dev/null || break
 done
 if [ "$status" -eq 0 ] || { [ "$stopping" -eq 1 ] && { [ "$status" -eq 143 ] || [ "$status" -eq 130 ]; }; }; then
   result=success

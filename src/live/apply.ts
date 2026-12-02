@@ -134,15 +134,17 @@ export async function undo(
       );
     }
     await git(dir, ["merge", "--ff-only", "--quiet", live], env);
-    const revert = await tryRun(
-      ["git", "revert", "--no-commit", `${last.from}..${last.to}`],
+    // Restore last.from's tree directly rather than `git revert from..to`,
+    // which fails when the applied range holds a merge commit (such as after
+    // merging origin/main into live).
+    const restored = await tryRun(
+      ["git", "read-tree", "-u", "--reset", last.from],
       dir,
       env,
     );
-    if (revert.code !== 0) {
-      await tryRun(["git", "revert", "--abort"], dir, env);
+    if (restored.code !== 0) {
       throw new LiveError(
-        `the revert of ${short(last.from)}..${short(last.to)} conflicts: ${revert.stderr.trim()}`,
+        `could not restore ${short(last.from)}'s tree: ${restored.stderr.trim()}`,
       );
     }
     const subject = (
@@ -150,7 +152,13 @@ export async function undo(
     ).trim();
     await git(
       dir,
-      ["commit", "--quiet", "-m", `Undo the apply of "${subject}"`],
+      [
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        `Undo the apply of "${subject}"`,
+      ],
       env,
     );
     return await applyLocked(dir, service, env, say, "undo");
@@ -171,7 +179,9 @@ async function applyLocked(
   const live = base.commit;
   const baseName = base.exists ? "live" : "main";
   if (!base.exists) {
-    say(`no branch live yet; starting it from main (${short(live)})`);
+    say(
+      `no branch live yet; an apply that goes live starts it from main (${short(live)})`,
+    );
   }
   // Skip rebase when the base is already an ancestor of HEAD so merge commits
   // (such as taking origin/main into live) keep their parents intact.
@@ -330,7 +340,7 @@ export async function liveHead(dir: string, env: Env): Promise<string> {
   );
   if (head.code !== 0) {
     throw new LiveError(
-      "the repo has no branch live; start it at main with git branch live main",
+      "the repo has no branch live; run a first ama live apply from a worktree at main to start it",
     );
   }
   return head.stdout.trim();

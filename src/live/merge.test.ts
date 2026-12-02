@@ -119,6 +119,13 @@ test("merge stops without changing main when origin/main has commits that live l
   await git(repo, ["switch", "--quiet", "live"], env);
   await git(repo, ["merge", "--no-edit", "--quiet", remoteMain], env);
   await git(repo, ["switch", "--quiet", "main"], env);
+
+  // An untracked file in main's worktree blocking the fast-forward raises LiveError.
+  await writeFile(join(repo, "from-b"), "local untracked\n");
+  await expect(merge(repo, env)).rejects.toThrow("could not fast-forward main");
+  expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(before);
+  await rm(join(repo, "from-b"));
+
   const merged = await merge(repo, env);
   expect(merged).not.toBeNull();
   const parents = (await git(repo, ["log", "-1", "--format=%P", "main"], env))
