@@ -51,6 +51,15 @@ describe("keyName", () => {
     expect(name("<", { shiftKey: true, altKey: true })).toBe("M-<");
   });
 
+  test("a letter with Shift and Cmd or Ctrl is upper case, as macOS gives it lower case", () => {
+    expect(name("t", { shiftKey: true, metaKey: true })).toBe("s-T");
+    expect(name("T", { shiftKey: true, metaKey: true })).toBe("s-T");
+    expect(name("t", { shiftKey: true, ctrlKey: true })).toBe("C-T");
+    expect(name("t", { metaKey: true })).toBe("s-t");
+    // Caps Lock with Shift types a lower case letter, and stays so.
+    expect(name("t", { shiftKey: true })).toBe("t");
+  });
+
   test("Ctrl and Alt come first, in Emacs order", () => {
     expect(name("n", { ctrlKey: true })).toBe("C-n");
     expect(name("x", { altKey: true })).toBe("M-x");
@@ -196,6 +205,7 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x o" (other-window)',
       '"C-x" (refresh) starts "C-x b" (switch-to-buffer)',
       '"C-x" (refresh) starts "C-x 4 b" (switch-to-buffer-other-window)',
+      '"C-x" (refresh) starts "C-x r L" (all-pins)',
       '"C-x" (refresh) starts "C-x ←" (previous-buffer)',
       '"C-x" (refresh) starts "C-x →" (next-buffer)',
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
@@ -472,6 +482,11 @@ describe("lookup", () => {
           label:
             "Pick a buffer for the other window, which a split makes if needed",
         },
+        {
+          key: "r L",
+          label:
+            "List the pins of all agents, the newest block first, to open one in the window or unpin it",
+        },
         { key: "←", label: "Show the window's previous buffer" },
         {
           key: "→",
@@ -584,6 +599,16 @@ describe("lookup", () => {
       type: "undefined",
     });
     expect(lookup(OVERVIEW, ["C-u"], "z", LIST)).toEqual({ type: "undefined" });
+    expect(lookup(CONVERSATION, ["C-u"], "C-M-u", LIST)).toEqual({
+      type: "run",
+      command: "mark-unread",
+      arg: true,
+    });
+    expect(lookup(CONVERSATION, ["C-u"], "C-M-u", PANEL)).toEqual({
+      type: "run",
+      command: "mark-unread-stay",
+      arg: false,
+    });
   });
 });
 

@@ -38,6 +38,8 @@
   --done: light-dark(#276b43, #8ccb7e);
   /* An unread agent's dot, brighter than Working's blue. */
   --unread: light-dark(#0a6cff, #4c9dff);
+  /* Pins (conversation.css): the palette's cyan, which no status uses. */
+  --pin: light-dark(#0f7c86, #6fd3dc);
   /* The ANSI colors of a background task's output (ansi.ts). Red, green,
      yellow, blue, and magenta are the status colors. */
   --ansi-fg: var(--text);

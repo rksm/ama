@@ -1,0 +1,71 @@
+#+TITLE: Flaky tests
+
+This file lists the tests and checks that failed now and then, with the date and the conditions of each failure. Add a test here when it fails without a change that explains it and you cannot fix it right away (=AGENTS.md=, "Commands"). Remove its entry once a fix held, or move it to "Fixed", with the fix.
+
+Before you suspect a change, rerun the failed test alone, and look at the load with ~uptime~: most entries below fail only while other checks run on storm alongside them.
+
+* Open
+
+None.
+
+* Failing every run, not flaky
+
+These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes.
+
+None at the moment.
+
+* Fixed
+
+** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
+
+- File :: =test/keys-point.ts=, in ~just keys~.
+- Seen :: [2026-12-02 Wed]: it failed every run, alone too, at =main= from before the desktop app's merge, at =live='s head of 2026-12-01 (ecaf35d8), and at =live=. Robert found =C-l= during isearch working by hand the same day.
+- Fix :: [2026-12-02 Wed]: it passes in ~just keys~ at =live= 5b43bd7, after the text cursor's commits fe4e6ace and 1fbd6110 changed the check.
+
+** "names a pool stale at once when its applies in this run all failed"
+
+- File :: =src/server/quota-policy.test.ts= ("QuotaPolicyManager's enabledSince, stale flag, and events"), in ~just test~.
+- Seen :: [2026-12-02 Wed]: it failed every run, alone too, at =live= (9511ea82), since the quota policy's commits of that day (f792f241, d7975bd0).
+- Fix :: [2026-12-02 Wed], f7aa0b2c: the quota tests anchor the accounts' reset times to each test's clock.
+
+** "an agent that closes itself closes at the end of its turn"
+
+- File :: =src/runner/commands.test.ts=, in ~just test~.
+- Seen :: [2026-12-02 Wed], three times in full runs of ~just test~ under load: the agent's record said ~closed: {by: "error", reason: "the runner died", turn: true}~ in place of ~{by: "request", reason: "closed itself at the end of its turn", turn: false}~.
+- Fix :: [2026-12-02 Wed], aaba1ae5: a bug of the readers, not of the close. ~shownRecord~ (=src/runner/units.ts=) read the record and then asked whether the runner lives, so a runner that wrote its close and ended between the two showed as died, with its record from before the close. It now reads the record again once it finds the runner dead. The new test "a runner that writes its close and ends between a reader's read and its check shows its close" covers it. With a pause of 300 ms between the read and the check, the old code failed 2 of 15 runs, and the new code passed 22 of 22.
+
+** "the prompt box scrolls its cursor into view after a move that the page makes"
+
+- File :: =test/keys.ts=, in ~just keys~.
+- Seen :: [2026-12-01 Tue] and [2026-12-02 Wed], once each, in runs beside other checks: the preview's scroll position was still 0 while the box's was at its end (line 2597).
+- Fix :: [2026-12-02 Wed], e97edff7: the check read too early. OverType's preview follows the box at the box's scroll event, which Chrome fires at the next frame, before it paints, so the page shows no lag. The check now waits for the preview too. Beside four ~bun test~ runs as load, the old check failed 4 of 10 runs, at a load of 13 to 38, and the new one passed 10 of 10, at a load of 33 to 43.
+
+** The cleanup of =test/app.ts= timed out
+
+- Seen :: [2026-12-02 Wed], twice: its ~afterAll~, which quits Electron and stops D-Bus, Xvfb, the dashboard, and the units, passed Bun's default limit of 5 s.
+- Fix :: [2026-12-02 Wed]: an explicit limit of 30 s.
+
+** The spellcheck check of =test/app-chrome.ts= reached Google's CDN
+
+- Seen :: [2026-12-02 Wed], once: Electron fetches its Hunspell dictionaries from Google's CDN, and the fetch failed.
+- Fix :: [2026-12-02 Wed]: the check puts =en-US-10-2.bdic=, fetched once into the Nix store with a fixed hash, into the app's data folder first.
+
+** A tab of =test/app-four-tabs.ts= had no focus
+
+- Seen :: [2026-12-02 Wed], now and then: with four URLs on the command line, the fourth tab showed but had no keyboard focus.
+- Fix :: [2026-12-02 Wed]: a bug of the app. It opened every URL with a select before any view had loaded. It now selects the last one, and the selected tab keeps the focus.
+
+** The Codex question of ~just live-harnesses~
+
+- Seen :: [2026-11-26 Thu]: the check's model, ~gpt-6-luna~ at effort ~low~, named the codeword of the first prompt in place of the answer that the question asked for. The thread itself was whole.
+- Fix :: [2026-11-26 Thu], 0aaffd9: a question that the model cannot answer with the codeword.
+
+** A browser check lost its page in the middle
+
+- Seen :: about one run in twenty, before 2026-11-23: Bun's dev server bundles a page at its first request and then reloads the open pages, and Chrome asks for =/= by itself some time after a page load.
+- Fix :: by [2026-11-23 Mon]: ~startChrome~ in =test/browser.ts= requests the frame once before Chrome opens a page (=AGENTS.md=, "Lessons").
+
+* Conditions that make checks fail
+
+- Load :: under load, the waits of the browser checks, often 3 s and 15 s, run out one after the other, and many checks fail at once. Rerun the first failed check alone.
+- An edit during ~just keys~ :: Bun's dev server bundles the pages from the worktree and reloads them at each saved file, so unrelated checks fail in the middle of a run. Commit first, run, and edit only after the run.

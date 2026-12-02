@@ -1,5 +1,5 @@
 // The host that the bootstrap creates once and passes to each attached logic
-// (APP.org, "The bootstrap"). All long-lived objects and plain tab state live
+// (BRIEF.org, "The bootstrap and the host"). All long-lived objects and plain tab state live
 // here so they survive a hot swap of the logic.
 
 import type { EventEmitter } from "node:events";

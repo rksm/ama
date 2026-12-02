@@ -351,7 +351,9 @@ esac
     ssh: ["env", `PATH=${dir}`],
   };
   const client = followMachine(target, store, list, { retryMs: 1_000 });
-  await Bun.sleep(600);
+  for (let i = 0; i < 100 && list.ofMachine("box").length === 0; i++) {
+    await Bun.sleep(50);
+  }
   client.stop();
   expect(list.ofMachine("box").map((e) => e.workspaceLabel)).toEqual([
     "renamed",

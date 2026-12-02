@@ -1,0 +1,622 @@
+// Browser check of pins (BRIEF.org, "Pins"), in headless Chrome. Run it
+// with `just keys`.
+//
+// It starts a session of fake agents (test/fake-session.ts): "work", whose
+// Claude conversation the check writes, with more turns than the newest
+// page holds, and "old", which closes with a pin. C-x r m pins the
+// selected block, the gutter marks it, and the pin box above the prompt box
+// names it. C-x r b opens the box from the prompt box, which keeps the
+// focus and the draft, and the selection and the cursor in a block's text
+// go through the pin's block between the conversation's blocks and the side
+// chat's. M-. goes to the pinned block, M-, comes back, and e there edits
+// the conversation's block. A pin on an older page and a closed agent's pin
+// show too. It stops only its own units.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { ClosedAgentJson } from "../src/view/closed.ts";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  js,
+  load,
+  press,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+  untilClipboard,
+} from "./browser.ts";
+import {
+  CHECK_MS,
+  fakeConfigProfile,
+  fakeSession,
+  waitFor,
+} from "./fake-session.ts";
+
+const session = fakeSession("pins");
+const CLAUDE_DIR = join(session.dir, "claude");
+const workSession = crypto.randomUUID();
+const oldSession = crypto.randomUUID();
+
+setDefaultTimeout(CHECK_MS);
+
+/** Each line's time, a second apart, so that each line stamps apart. */
+let clock = Date.parse("2026-12-02T07:00:00Z");
+const line = (record: object) => {
+  clock += 1000;
+  return `${JSON.stringify({ timestamp: new Date(clock).toISOString(), ...record })}\n`;
+};
+const prompt = (text: string) =>
+  line({ type: "user", message: { role: "user", content: text } });
+const reply = (text: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+    },
+  });
+
+/** The address of the block that starts the line at `at`: its offset, its place, and its time in base 36. */
+const addressOf = (lines: string[], index: number) => {
+  const at = Buffer.byteLength(lines.slice(0, index).join(""));
+  const time = Date.parse(JSON.parse(lines[index] as string).timestamp);
+  return `${at}.0.${time.toString(36)}`;
+};
+
+/** The list to work through, long enough that the pin box scrolls when it is short. */
+const LIST = `Here is the list. Most urgent first.\n\n${[
+  "Pay the salary",
+  "Cancel the subscription",
+  ...Array.from({ length: 9 }, (_, i) => `Check invoice ${i + 1}`),
+  "Move the money",
+]
+  .map((item, i) => `${i + 1}. ${item}`)
+  .join("\n")}`;
+
+/** The oldest turn, a reply over 1 MB, 60 turns, more than the newest page's 100 entries, then the list to work through and two turns about it. */
+const WORK = [
+  prompt("The oldest question"),
+  reply("The oldest answer"),
+  // Over 1 MB, so the newest page, read back from the end, stops after it.
+  reply("x".repeat(1_100_000)),
+  ...Array.from({ length: 60 }, (_, i) => [
+    prompt(`Question ${i}`),
+    reply(`Answer ${i}`),
+  ]).flat(),
+  prompt("What needs doing now?"),
+  reply(LIST),
+  prompt("Do the first one."),
+  reply("The salary is paid."),
+];
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+let closedPage = "";
+
+beforeAll(async () => {
+  session.start();
+  const workspace = await session.workspace("pins", "pins", "/tmp");
+  for (const [id, conversation] of [
+    ["work", workSession],
+    ["old", oldSession],
+  ] as const)
+    await session.agent(id, workspace, {
+      folder: "/tmp",
+      continue: conversation,
+      transcript: { agent: "claude", configDir: CLAUDE_DIR },
+    });
+  const transcripts = join(CLAUDE_DIR, "projects", "-tmp");
+  mkdirSync(transcripts, { recursive: true });
+  await Bun.write(join(transcripts, `${workSession}.jsonl`), WORK.join(""));
+  const OLD = [prompt("Old question"), reply("Old answer to keep")];
+  await Bun.write(join(transcripts, `${oldSession}.jsonl`), OLD.join(""));
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `clippy-profile: fake\nemacs-selection: true\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
+  );
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    const agents = view.groups.flatMap((g) => g.agents);
+    return ["work", "old"].every(
+      (id) => agents.find((a) => a.agentId === id)?.session?.agent === "claude",
+    );
+  }, "the agents");
+  // The old agent's answer gets a pin of its own, which outlives its close.
+  const pinned = await fetch(new URL("api/agents/local/old/pins", base), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: dashboard.url.origin,
+    },
+    body: JSON.stringify({
+      action: "pin",
+      block: addressOf(OLD, 1),
+      title: "Old answer to keep",
+    }),
+  });
+  expect(pinned.status).toBe(200);
+  await session.ama(["agent", "close", "old"]);
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/closed", base));
+    const { entries } = (await res.json()) as { entries: ClosedAgentJson[] };
+    closedPage = entries.find((e) => e.name === "old")?.conversation ?? "";
+    return closedPage !== "";
+  }, "the closed agent");
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+const box = `document.querySelector("#dock textarea")`;
+/** The key of the conversation's block whose text holds `words`. */
+const keyWith = (words: string) =>
+  js<string | undefined>(
+    `[...document.querySelectorAll("#entries > .entry")].findLast((b) => b.textContent.includes(${JSON.stringify(words)}))?.dataset.key`,
+  );
+const pinLine = () => text("#dock .pin-box .pin-line .pin-name");
+const boxOpen = () =>
+  js<boolean>(`!!document.querySelector("#dock .pin-box.open .pin-block")`);
+
+test("C-x r m pins the selected block, its gutter says so, and the pin box names it", async () => {
+  await load(new URL("/agents/local/work", base).href);
+  await until(`${box} === document.activeElement`);
+  await until(
+    `[...document.querySelectorAll("#entries > .entry")].some((b) => b.textContent.includes("The salary is paid."))`,
+  );
+  expect(
+    await js<boolean>(`document.querySelector("#dock .pin-box").hidden`),
+  ).toBe(true);
+  await press("ESC");
+  // From the last reply, two blocks up: the list.
+  await press("M->");
+  await press("p");
+  await press("p");
+  const list = await keyWith("Here is the list");
+  expect(await selected()).toEqual([list]);
+  await press("C-x r m");
+  await until(`!!document.querySelector("#entries > .entry.pinned")`);
+  expect(
+    await js<string | undefined>(
+      `document.querySelector("#entries > .entry.pinned")?.dataset.key`,
+    ),
+  ).toBe(list);
+  await until(`!document.querySelector("#dock .pin-box").hidden`);
+  // The block's own command now unpins it.
+  expect(await text(".block-commands .pin")).toStartWith("unpin");
+  expect(await pinLine()).toBe("Here is the list.");
+  expect(await text("#dock .pin-box .pin-first")).toBe("Most urgent first.");
+  expect(await boxOpen()).toBe(false);
+});
+
+test("C-x r b opens the box from the prompt box, which keeps the focus and the draft, and the moves go through the pin's block", async () => {
+  // A side question with its answer, so the dock holds both boxes.
+  await press("RET");
+  await type("/btw Why so urgent?");
+  await press("RET");
+  await until(`!!document.querySelector("#dock .side-exchange")`);
+  await type("Next: the subscription");
+  await press("C-x r b");
+  await until(`!!document.querySelector("#dock .pin-box.open .pin-block")`);
+  expect(await js<boolean>(`${box} === document.activeElement`)).toBe(true);
+  expect(await js<string>(`${box}.value`)).toBe("Next: the subscription");
+  // The pin box sits above the side chat, and both above the prompt box.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#dock .pin-box, #dock .side-box, #dock .prompt-box")].map((n) => n.className.split(" ")[0])`,
+    ),
+  ).toEqual(["pin-box", "side-box", "prompt-box"]);
+  const last = await keyWith("The salary is paid.");
+  await press("ESC");
+  // M-> goes to the end of the conversation, of the pin, and of the side chat.
+  await press("M->");
+  expect(await selected()).toEqual([last]);
+  await press("M->");
+  expect(await selected()).toEqual(["pin"]);
+  await press("M->");
+  expect(await selected()).toEqual(["side-0"]);
+  await press("p");
+  expect(await selected()).toEqual(["pin"]);
+  await press("p");
+  expect(await selected()).toEqual([last]);
+  await press("n");
+  expect(await selected()).toEqual(["pin"]);
+  // w w copies the pinned block's text.
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w w");
+  await untilClipboard(LIST);
+  // The cursor in a block's text goes from the pin's block into the side
+  // chat's, and back up into the conversation.
+  for (let i = 0; i < 40 && (await selected())[0] !== "side-0"; i++)
+    await lineMove("<down>");
+  expect(await selected()).toEqual(["side-0"]);
+  for (let i = 0; i < 40 && (await selected())[0] !== last; i++)
+    await lineMove("<up>");
+  expect(await selected()).toEqual([last]);
+});
+
+test("M-. goes to the pinned block, M-, comes back, and e on the pin's block edits the conversation's", async () => {
+  await press("n");
+  expect(await selected()).toEqual(["pin"]);
+  const list = await keyWith("Here is the list");
+  await press("M-.");
+  await until(
+    `document.querySelector("#entries > .selected")?.dataset.key === ${JSON.stringify(list)}`,
+  );
+  await press("M-,");
+  expect(await selected()).toEqual(["pin"]);
+  await press("e");
+  await until(`!!document.querySelector("#entries .block-editor")`);
+  expect(
+    await js<string | undefined>(
+      `document.querySelector("#entries .block-editor")?.closest(".entry")?.dataset.key`,
+    ),
+  ).toBe(list);
+  await press("ESC");
+  await until(`!document.querySelector("#entries .block-editor")`);
+});
+
+/** The selected block's key, the point's text and offset, and whether the prompt box has the keys. */
+/** The point's place as text, which a line move changes. */
+const POINT = `(() => { const s = getSelection(); return [s.focusNode?.textContent, s.focusOffset].join("|"); })()`;
+
+/** Presses a key that moves the point by a line, and waits until the point moved. */
+async function lineMove(key: string) {
+  const before = await js<string>(POINT);
+  await press(key);
+  await until(`${POINT} !== ${JSON.stringify(before)}`);
+}
+
+const where = () =>
+  js<{
+    key: string | undefined;
+    text: string;
+    offset: number;
+    atEnd: boolean;
+    box: boolean;
+    caret: number;
+  }>(`(() => {
+    const s = getSelection();
+    const box = document.querySelector("#dock textarea");
+    return {
+      key: document.querySelector(".selected")?.dataset.key,
+      text: s.focusNode?.textContent ?? "",
+      offset: s.focusOffset,
+      atEnd: s.focusOffset === (s.focusNode?.textContent ?? "").length,
+      box: document.activeElement === box,
+      caret: box.selectionStart,
+    };
+  })()`);
+
+test("M-> and M-< go to the end and the start of each part, and on through the pin box and the side chat into the prompt box", async () => {
+  const first = await js<string>(
+    `document.querySelector("#entries > .entry:not([hidden])").dataset.key`,
+  );
+  const last = await keyWith("The salary is paid.");
+  // From inside the conversation, M-> goes to its end first.
+  await press("M->");
+  expect(await where()).toMatchObject({ key: last, atEnd: true, box: false });
+  await press("M->");
+  expect(await where()).toMatchObject({ key: "pin", atEnd: true });
+  expect((await where()).text).toContain("Move the money");
+  // Inside a part, M-> goes to the part's end before the next part.
+  await press("<up>");
+  expect((await where()).key).toBe("pin");
+  await press("M->");
+  expect(await where()).toMatchObject({ key: "pin", atEnd: true });
+  await press("M->");
+  expect(await where()).toMatchObject({ key: "side-0", atEnd: true });
+  await press("M->");
+  const draft = "Next: the subscription";
+  expect(await where()).toMatchObject({ box: true, caret: draft.length });
+  // M-< in the box goes to its start, and from there through the parts' starts.
+  await press("M-<");
+  expect(await where()).toMatchObject({ box: true, caret: 0 });
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: "side-0", offset: 0, box: false });
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+  await press("<down>");
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+  await press("M-<");
+  expect(await where()).toMatchObject({ key: first, offset: 0 });
+});
+
+test("s-p and s-n step between the conversation, the pin box, the side chat, and the prompt box, back to where the cursor was, and windmove beyond them", async () => {
+  // The conversation's point, which s-n leaves and s-p comes back to.
+  await press("M->");
+  const inConversation = await where();
+  await press("RET");
+  await js(`document.querySelector("#dock textarea").setSelectionRange(4, 4)`);
+  await press("s-p");
+  expect(await where()).toMatchObject({ key: "side-0", box: false });
+  await press("s-p");
+  expect((await where()).key).toBe("pin");
+  // A place inside the pin's block, which the next visit comes back to.
+  await press("<down>");
+  await press("C-f");
+  await press("C-f");
+  const inPin = await where();
+  expect(inPin.key).toBe("pin");
+  await press("s-p");
+  expect(await where()).toMatchObject({
+    key: inConversation.key,
+    text: inConversation.text,
+    offset: inConversation.offset,
+  });
+  await press("s-p");
+  await until(
+    `document.getElementById("echo").textContent === "No window above"`,
+  );
+  await press("s-n");
+  expect(await where()).toMatchObject({
+    key: "pin",
+    text: inPin.text,
+    offset: inPin.offset,
+  });
+  await press("s-n");
+  expect((await where()).key).toBe("side-0");
+  await press("s-n");
+  expect(await where()).toMatchObject({ box: true, caret: 4 });
+  await press("s-n");
+  await until(
+    `document.getElementById("echo").textContent === "No window below"`,
+  );
+  await press("ESC");
+});
+
+test("the cursor stands at its text in the pin box, also while the box scrolls", async () => {
+  const pinBox = `document.querySelector("#dock .pin-box")`;
+  // A box shorter than the pin's block, so that it scrolls.
+  await js(`${pinBox}.style.maxHeight = "160px"`);
+  try {
+    if (!(await where()).box) await press("RET");
+    await until(`${box} === document.activeElement`);
+    // From the prompt box, s-p goes into the side chat, and then the pin box.
+    await press("s-p");
+    await press("s-p");
+    expect((await where()).key).toBe("pin");
+    await press("M-<");
+    await press("M->");
+    expect(await where()).toMatchObject({ key: "pin", atEnd: true });
+    const at = await js<{ scrolled: number; off: number }>(`(() => {
+      const s = getSelection();
+      const range = document.createRange();
+      range.setStart(s.focusNode, s.focusOffset - 1);
+      range.setEnd(s.focusNode, s.focusOffset);
+      const text = range.getBoundingClientRect();
+      const cursor = ${pinBox}.querySelector(".point").getBoundingClientRect();
+      return { scrolled: ${pinBox}.scrollTop, off: Math.abs(cursor.top - text.top) };
+    })()`);
+    expect(at.scrolled).toBeGreaterThan(0);
+    expect(at.off).toBeLessThan(4);
+  } finally {
+    await js(`${pinBox}.style.maxHeight = ""`);
+  }
+});
+
+test("C-v and M-v scroll the part that holds the cursor: the pin box, and not the conversation", async () => {
+  const pinBox = `document.querySelector("#dock .pin-box")`;
+  const scrolls = () =>
+    js<[number, number]>(
+      `[${pinBox}.scrollTop, document.querySelector(".buffer.conversation").scrollTop]`,
+    );
+  await js(`${pinBox}.style.maxHeight = "160px"`);
+  try {
+    if (!(await where()).box) await press("RET");
+    await until(`${box} === document.activeElement`);
+    await press("s-p");
+    await press("s-p");
+    expect((await where()).key).toBe("pin");
+    await press("M-<");
+    expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+    const [, page] = await scrolls();
+    expect((await scrolls())[0]).toBe(0);
+    await press("C-v");
+    const [down, pageAfter] = await scrolls();
+    expect(down).toBeGreaterThan(0);
+    expect(pageAfter).toBe(page);
+    // The cursor came along into the box's view.
+    expect(
+      await js<boolean>(`(() => {
+        const box = ${pinBox}.getBoundingClientRect();
+        const line = ${pinBox}.querySelector(".pin-line").getBoundingClientRect();
+        const at = getSelection().getRangeAt(0).getBoundingClientRect();
+        return at.top >= box.top && at.bottom <= line.top;
+      })()`),
+    ).toBe(true);
+    expect((await where()).key).toBe("pin");
+    await press("M-v");
+    expect((await scrolls())[0]).toBe(0);
+    // At the top, M-v puts the cursor at the box's start.
+    await press("M-v");
+    expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+  } finally {
+    await js(`${pinBox}.style.maxHeight = ""`);
+  }
+});
+
+test("with emacs-selection, C-v and M-v scroll the prompt box's text, and the cursor comes along", async () => {
+  await press("RET");
+  await until(`${box} === document.activeElement`);
+  const text = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n");
+  await js(`(() => {
+    const field = ${box};
+    field.value = ${JSON.stringify(text)};
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.setSelectionRange(0, 0);
+    field.scrollTop = 0;
+  })()`);
+  const field = () =>
+    js<{ top: number; caret: number; shown: boolean }>(`(() => {
+      const field = ${box};
+      const line = parseFloat(getComputedStyle(field).lineHeight);
+      const row = field.value.slice(0, field.selectionStart).split("\\n").length - 1;
+      const y = row * line;
+      return {
+        top: field.scrollTop,
+        caret: field.selectionStart,
+        shown: y >= field.scrollTop - 1 && y + line <= field.scrollTop + field.clientHeight + 1,
+      };
+    })()`);
+  await until(`${box}.scrollHeight > ${box}.clientHeight`);
+  await press("C-v");
+  const down = await field();
+  expect(down.top).toBeGreaterThan(0);
+  expect(down.caret).toBeGreaterThan(0);
+  expect(down.shown).toBe(true);
+  await press("M-v");
+  expect(await field()).toMatchObject({ top: 0, shown: true });
+  // At the top, M-v goes to the text's start, and at the end C-v to its end.
+  await press("M-v");
+  expect((await field()).caret).toBe(0);
+  for (let i = 0; i < 30 && (await field()).caret < text.length; i++)
+    await press("C-v");
+  expect((await field()).caret).toBe(text.length);
+  await js(`(() => {
+    const field = ${box};
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+});
+
+test("a pin of a block on an older page shows in the box, and a pin of another conversation nowhere", async () => {
+  // A fresh page, since M-< above loaded the older pages.
+  await load(new URL("/agents/local/work", base).href);
+  await until(`${box} === document.activeElement`);
+  const oldest = addressOf(WORK, 1);
+  for (const [block, title] of [
+    [oldest, "The oldest answer"],
+    ["9.0.zzzzzz", undefined],
+  ])
+    expect(
+      (
+        await fetch(new URL("api/agents/local/work/pins", base), {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: new URL(base).origin,
+          },
+          body: JSON.stringify({ action: "pin", block, title }),
+        })
+      ).status,
+    ).toBe(200);
+  await until(
+    `document.querySelector("#dock .pin-step")?.textContent.includes("/2")`,
+  );
+  // C-x r l lists the two pins that the conversation holds.
+  await press("C-x r l");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+    ),
+  ).toEqual(["Here is the list.", "The oldest answer"]);
+  await press("<down>");
+  await press("RET");
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "The oldest answer"`,
+  );
+  expect(await boxOpen()).toBe(true);
+  // The list's block was not loaded: the page holds the newest 100 entries.
+  expect(await keyWith("The oldest answer")).toBeUndefined();
+  // The list starts on the pin that the box shows.
+  await press("C-x r l");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await text(`#palette-list li[aria-selected="true"] .label`),
+  ).toStartWith("The oldest answer");
+  await press("C-g");
+  await until(`!document.getElementById("palette").open`);
+});
+
+test("C-x r n and C-x r p show the next and the previous pin, round from the last to the first", async () => {
+  const name = () => text("#dock .pin-name");
+  expect(await name()).toBe("The oldest answer");
+  await press("C-x r n");
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "Here is the list."`,
+  );
+  // The box stays open, as it was.
+  expect(await boxOpen()).toBe(true);
+  await press("C-x r p");
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "The oldest answer"`,
+  );
+  await press("C-x r p");
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "Here is the list."`,
+  );
+});
+
+test("C-x r L lists the pins of all agents, the newest block first: Open shows a conversation at its block, and Unpin takes a pin off", async () => {
+  await load(new URL("/", base).href);
+  await until(`!!document.querySelector(".buffer.overview")`);
+  const labels = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+    );
+  await press("C-x r L");
+  await until(`document.getElementById("palette").open`);
+  // The old agent's lines were written last. A pin from before titles has none.
+  expect(await labels()).toEqual([
+    "Old answer to keep",
+    "Here is the list.",
+    "The oldest answer",
+    "A pinned block",
+  ]);
+  expect(await text("#palette-list li:first-child")).toContain("Closed");
+  // Open: the work agent's conversation, at the oldest answer, on an older page.
+  await press("<down>");
+  await press("<down>");
+  await press("RET");
+  await until(`location.pathname === "/agents/local/work"`);
+  await until(
+    `document.querySelector("#entries > .selected")?.textContent.includes("The oldest answer")`,
+  );
+  // Unpin, the second action, of the pin of no block.
+  await press("C-x r L");
+  await until(`document.getElementById("palette").open`);
+  for (let i = 0; i < 3; i++) await press("<down>");
+  await press("TAB");
+  await until(
+    `[...document.querySelectorAll("#palette-list li")].some((l) => l.textContent.includes("Unpin"))`,
+  );
+  await press("<down>");
+  await press("RET");
+  await until(`document.getElementById("echo").textContent === "Unpinned"`);
+  const pins = (await (await fetch(new URL("api/pins", base))).json()) as {
+    pins: { block: string }[];
+  };
+  expect(pins.pins.map((p) => p.block)).not.toContain("9.0.zzzzzz");
+});
+
+test("a closed agent's page shows its pins without a prompt box, and pins nothing", async () => {
+  await load(new URL(closedPage, base).href);
+  await until(`!document.getElementById("dock").hidden`);
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "Old answer to keep"`,
+  );
+  expect(
+    await js<boolean>(
+      `document.querySelector("#dock .prompt-box")?.checkVisibility() ?? false`,
+    ),
+  ).toBe(false);
+  await press("C-x r m");
+  await until(
+    `document.getElementById("echo").textContent.includes("only a live agent's change")`,
+  );
+});

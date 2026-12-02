@@ -1,7 +1,8 @@
 // Bundle-time macro helper and shared build arguments for `src/app/logic.ts`.
 //
-// Phase 0 check 7 (APP.org): Bun refuses `Bun.build()` inside a macro to avoid
-// a bundler deadlock, and recommends invoking the CLI with `Bun.spawnSync`.
+// Checked on 2026-12-01 (BRIEF.org, "Phase 0's results"): Bun refuses
+// `Bun.build()` inside a macro to avoid a bundler deadlock, and recommends
+// invoking the CLI with `Bun.spawnSync`.
 // `src/server/app-bundle.ts` calls `buildAppLogicSync()` with `{ type: "macro" }`,
 // and `src/server/app.ts` dynamically imports `app-bundle.ts` only when running
 // from a compiled executable (`import.meta.path.startsWith("/$bunfs/")`). That

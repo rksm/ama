@@ -13,6 +13,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
+import { changePins, type Pin, type PinChange } from "../view/pins.ts";
 import type { QuotaJson } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { labelsOf } from "../view/view.ts";
@@ -104,6 +105,8 @@ export interface Saved {
   labels: Record<string, string[]>;
   /** By summary key: the labels of the AI that Robert took off the agent, so its next summary does not give them again. */
   removedLabels: Record<string, string[]>;
+  /** By summary key: the agent's pins (src/view/pins.ts). Files from before pins have none. */
+  pins: Record<string, Pin[]>;
   /** The "auto" switch as Robert left it. Files from before it have none, and config.yaml's on-at-start applies. */
   autoSummaries?: boolean;
   /** The pending close-and-cleanups (cleanup.ts). */
@@ -156,6 +159,8 @@ export interface AgentView {
   ruleLabels: string[];
   /** The labels that the agent's summary gave it and that Robert did not take off. */
   aiLabels: string[];
+  /** The blocks that Robert pinned, of any of the agent's conversations: the page shows those of the one it shows (src/view/pins.ts). */
+  pins: Pin[];
   /** The oldest request of the agent's record, which a blocked agent waits on, or null. */
   question: PendingQuestion | RequestView | null;
   /** How full the model's context was after its newest call, from the agent's record. */
@@ -327,6 +332,8 @@ export class Store {
   private readonly storedLabels: Map<string, string[]>;
   /** By summary key. No entry is empty. */
   private readonly removedLabels: Map<string, string[]>;
+  /** By summary key. No entry is empty. */
+  private readonly pins: Map<string, Pin[]>;
   /** By summary key. The activity tracker reads them. */
   private readonly models = new Map<string, ModelSetting>();
   /** By summary key. The activity tracker reads them. */
@@ -359,6 +366,7 @@ export class Store {
       silences: {},
       labels: {},
       removedLabels: {},
+      pins: {},
     },
     /** Where the store records closed agents. The server always passes one. */
     private readonly closed?: ClosedList,
@@ -369,6 +377,7 @@ export class Store {
     this.silences = new Map(Object.entries(saved.silences));
     this.storedLabels = new Map(Object.entries(saved.labels));
     this.removedLabels = new Map(Object.entries(saved.removedLabels));
+    this.pins = new Map(Object.entries(saved.pins));
     this.clippyMark = saved.clippy ?? null;
     for (const { id, label } of targets) this.addEntry(id, label);
   }
@@ -482,6 +491,7 @@ export class Store {
       silences: Object.fromEntries(this.silences),
       labels: Object.fromEntries(this.storedLabels),
       removedLabels: Object.fromEntries(this.removedLabels),
+      pins: Object.fromEntries(this.pins),
       clippy: this.clippyMark,
     };
   }
@@ -627,6 +637,19 @@ export class Store {
     this.silences.clear();
     for (const key of keys) this.rebuild(key);
     return unsilenced;
+  }
+
+  /** The pins of the agent with the summary key `key`, also after it closed. */
+  pinsOf(key: string): Pin[] {
+    return this.pins.get(key) ?? [];
+  }
+
+  /** Changes the pins of the agent with the summary key `key`, and returns them. */
+  changePins(key: string, change: PinChange): Pin[] {
+    const pins = changePins(this.pinsOf(key), change);
+    setOrDelete(this.pins, key, pins);
+    this.rebuild(key);
+    return pins;
   }
 
   /**
@@ -1081,6 +1104,7 @@ export class Store {
       aiLabels: (summary?.summary.labels ?? []).filter(
         (l) => !this.removedLabels.get(key)?.includes(l),
       ),
+      pins: this.pinsOf(key),
       ...runnerUse(record, record.runner, this.models.get(key)),
       tasks: this.tasks.get(key) ?? null,
       cleanup: this.cleanups.get(key) ?? null,
@@ -1178,11 +1202,7 @@ export class Store {
 }
 
 /** Sets a key's list, or drops the key when the list is empty. */
-function setOrDelete(
-  map: Map<string, string[]>,
-  key: string,
-  list: string[],
-): void {
+function setOrDelete<T>(map: Map<string, T[]>, key: string, list: T[]): void {
   if (list.length) map.set(key, list);
   else map.delete(key);
 }

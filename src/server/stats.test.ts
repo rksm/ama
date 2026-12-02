@@ -102,7 +102,12 @@ test("a read takes only what a transcript got since the last one, and nothing of
   );
   await stats.refresh();
   sizes.one = 300;
-  await stats.refresh();
+  // A quick read ends before the page's request is answered.
+  const answer = await stats.respond(
+    new Request("http://x/api/stats?refresh"),
+    PRICES,
+  );
+  expect((await answer.json()).scan.running).toBe(false);
   expect(reads.sort()).toEqual(["one@0", "one@100", "two@0"]);
 
   const json = stats.json(PRICES);

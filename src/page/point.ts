@@ -79,6 +79,25 @@ export interface Point {
    */
   fromPanel(command: string): void;
   /**
+   * The parts of the page that show blocks, in the page's order, such as
+   * the conversation, the pin box, and the side chat (options.part).
+   */
+  parts(): string[];
+  /** The part that holds the selected block, or null without one. */
+  part(): string | null;
+  /**
+   * M-> and M-< in a part: puts the point at the end of the part's last
+   * block's text, or at the start of its first block's, and brings it into
+   * view. Returns whether that moved it.
+   */
+  toPartEdge(part: string, direction: Direction): boolean;
+  /**
+   * A step into a part, as windmove takes one: puts the point where it last
+   * was in the part, or else at the start of its first block (forward) or
+   * of its last block (backward). Returns whether the part shows a block.
+   */
+  intoPart(part: string, direction: Direction): boolean;
+  /**
    * TAB and S-TAB away from a fold, as in an Emacs help buffer: puts the
    * point at the start of the next or previous link after the point, or
    * after the selected block's start, and selects the link's block. Returns
@@ -100,6 +119,8 @@ export function createPoint(options: {
   moveBlock: (direction: Direction) => void;
   /** Selects the first block, or the last one. */
   selectEdge: (edge: "first" | "last") => void;
+  /** The part of the page that holds a block, such as its conversation or a box above the prompt box. */
+  part: (block: HTMLElement) => string;
   /** A move went on below the last text (EDGE), into the prompt box: the view goes to the bottom and follows it again. */
   below: () => void;
   /**
@@ -135,6 +156,11 @@ export function createPoint(options: {
   let ready = false;
   /** Where the point and any region last were in this view's text, which it comes back to when the keys do. */
   let last: { anchor: Place; focus: Place; marked: boolean } | null = null;
+  /** Where the point last was in each part (options.part), with its region, which a step into the part goes back to. */
+  const lastIn = new Map<
+    string,
+    { anchor: Place; focus: Place; marked: boolean }
+  >();
   /** Where `place` last put the point. There it only rests, and RET follows no link (node). */
   let resting: Place | null = null;
   /** Whether a pointer is down in the blocks: the mouse sets the point then, and no render takes it. */
@@ -175,6 +201,10 @@ export function createPoint(options: {
   const allBlocks = () => [
     ...view.querySelectorAll<HTMLElement>(options.blocks),
   ];
+
+  /** The blocks of a part, in the order of the page. */
+  const blocksOf = (part: string) =>
+    allBlocks().filter((block) => options.part(block) === part);
 
   /** The area that shows the block of a node (options.area). */
   const areaOf = (node: Node | null) => options.area(blockOf(node));
@@ -432,7 +462,11 @@ export function createPoint(options: {
     if (selection?.anchorNode && selection.focusNode) {
       const anchor = endPlace(selection.anchorNode, selection.anchorOffset);
       const focus = endPlace(selection.focusNode, selection.focusOffset);
-      if (anchor && focus) last = { anchor, focus, marked };
+      if (anchor && focus) {
+        last = { anchor, focus, marked };
+        const block = blockOf(focus[0]);
+        if (block) lastIn.set(options.part(block), last);
+      }
     } else if (
       here() &&
       !pressed &&
@@ -451,10 +485,16 @@ export function createPoint(options: {
     if (host && cursor.parentElement !== host) host.append(cursor);
     // The text moves under the point when its blocks change or wrap anew.
     if (block?.parentElement) moved.observe(block.parentElement);
-    // An element measures from its offset parent only while it shows.
-    const base = (cursor.offsetParent ?? view).getBoundingClientRect();
-    cursor.style.left = `${box.left - base.left}px`;
-    cursor.style.top = `${box.top - base.top}px`;
+    // An element measures from its offset parent only while it shows. It
+    // stands in that parent's content, inside its border, and in a parent
+    // that scrolls by itself, as the pin box and the side chat's box, it
+    // scrolls along with the text.
+    const parent = (cursor.offsetParent as HTMLElement | null) ?? view;
+    const base = parent.getBoundingClientRect();
+    const left = box.left - base.left - parent.clientLeft + parent.scrollLeft;
+    const top = box.top - base.top - parent.clientTop + parent.scrollTop;
+    cursor.style.left = `${left}px`;
+    cursor.style.top = `${top}px`;
     cursor.style.height = `${box.height}px`;
     cursor.style.setProperty("--char", `${box.width}px`);
   }
@@ -559,6 +599,29 @@ export function createPoint(options: {
     return at;
   }
 
+  function toEdge(direction: Direction): boolean {
+    pending = undefined;
+    const ends = blockEnds();
+    const selection = document.getSelection();
+    if (!ends || !selection) return false;
+    const text = direction === "forward" ? ends.last : ends.first;
+    const [node, offset] = edgeOf(text, direction);
+    const there =
+      selection.focusNode === node && selection.focusOffset === offset;
+    goTo(selection, [node, offset]);
+    settle();
+    return !there;
+  }
+
+  function toPartEdge(part: string, direction: Direction): boolean {
+    const blocks = blocksOf(part);
+    const block = direction === "forward" ? blocks.at(-1) : blocks[0];
+    if (block?.dataset.key === undefined) return false;
+    const before = options.block();
+    options.select(block.dataset.key);
+    return toEdge(direction) || before !== block;
+  }
+
   /** Puts the point at a place, and with an active mark or selected text selects up to it. */
   function goTo(selection: Selection, [node, offset]: Place): void {
     if (marked || !selection.isCollapsed) selection.extend(node, offset);
@@ -641,8 +704,16 @@ export function createPoint(options: {
       focusNode instanceof Text && rendered(focusNode) && !!blockOf(focusNode);
     if (landed && !(focusNode === old[0] && focusOffset === old[1])) return;
     const up = direction === "backward";
+    const scroller = areaOf(old[0]).scroller;
     for (const text of texts(old[0], direction)) {
       const edge = edgeOf(text, up ? "forward" : "backward");
+      // A text that scrolls apart, as the conversation's from a box above
+      // the prompt box, which stands over the conversation's bottom: the
+      // next line, wherever the screen shows it.
+      if (areaOf(text).scroller !== scroller) {
+        goTo(selection, edge);
+        return;
+      }
       const box = boxAt(...edge);
       if (!box || (up ? box.bottom > from.top + 1 : box.top < from.bottom - 1))
         continue;
@@ -680,9 +751,14 @@ export function createPoint(options: {
     if (focusNode)
       otherLine(selection, [focusNode, focusOffset], from, direction);
     if (!inText()) return;
+    // Places in parts that scroll apart do not compare on the screen.
+    const crossed =
+      focusNode !== null &&
+      areaOf(focusNode).scroller !== areaOf(selection.focusNode).scroller;
     // The scroll brings the room between the two places into view.
     const before = view.scrollTop;
     settle();
+    if (crossed) return;
     const to = focusBox();
     if (!to) return;
     const scrolled = view.scrollTop - before;
@@ -1405,18 +1481,38 @@ export function createPoint(options: {
     },
     restore,
     save,
-    toEdge(direction) {
+    toEdge,
+    parts: () => [...new Set(allBlocks().map(options.part))],
+    part: () => {
+      const block = options.block();
+      return block ? options.part(block) : null;
+    },
+    toPartEdge,
+    intoPart(part, direction) {
       pending = undefined;
-      const ends = blockEnds();
+      const blocks = blocksOf(part);
+      const block = direction === "forward" ? blocks[0] : blocks.at(-1);
+      if (block?.dataset.key === undefined) return false;
+      const saved = lastIn.get(part);
       const selection = document.getSelection();
-      if (!ends || !selection) return false;
-      const text = direction === "forward" ? ends.last : ends.first;
-      const [node, offset] = edgeOf(text, direction);
-      const there =
-        selection.focusNode === node && selection.focusOffset === offset;
-      goTo(selection, [node, offset]);
-      settle();
-      return !there;
+      const inPart = (place: Place) =>
+        isRendered(place) && blocks.includes(blockOf(place[0]) as HTMLElement);
+      if (selection && saved && inPart(saved.anchor) && inPart(saved.focus)) {
+        const [anchor, anchorAt] = saved.anchor;
+        const [focus, focusAt] = saved.focus;
+        selection.setBaseAndExtent(
+          anchor,
+          Math.min(anchorAt, anchor.length),
+          focus,
+          Math.min(focusAt, focus.length),
+        );
+        marked = saved.marked;
+        settle();
+        return true;
+      }
+      options.select(block.dataset.key);
+      toEdge("backward");
+      return true;
     },
     toLink(direction) {
       pending = undefined;
@@ -1443,9 +1539,13 @@ export function createPoint(options: {
     fromPanel: (command) =>
       options.hold(() => {
         pending = undefined;
-        // The hold then puts the point at the first block's start (follow).
-        if (command === "beginning-of-buffer")
-          return options.selectEdge("first");
+        // M-< goes to the start of the part above the prompt box, as at
+        // the start of each part (toPartEdge).
+        if (command === "beginning-of-buffer") {
+          const part = [...new Set(allBlocks().map(options.part))].at(-1);
+          if (part) toPartEdge(part, "backward");
+          return;
+        }
         options.selectEdge("last");
         const ends = blockEnds();
         const selection = document.getSelection();

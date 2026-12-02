@@ -2,7 +2,24 @@
 #+DATE: [2026-11-29 Sun]
 #+STARTUP: overview
 
-Open items carried over from completed change plans (the runners, the live changes, the harness switch, and the MCP servers). Active changes in progress still keep a plan of their own at the root, as =CLIPPY.org= does. Completed records live in git history.
+Open items carried over from completed change plans (the runners, the live changes, the harness switch, the MCP servers, and Ama, the desktop app). Active changes in progress still keep a plan of their own at the root, as =CLIPPY.org= does. Completed records live in git history.
+
+* Desktop app
+
+Carried over from Ama, the Electron desktop app, which installed on storm on 2026-12-02 (see =BRIEF.org=, "Design of the desktop app"):
+
+- [ ] *Phase 7 hand check on airy and install on the Macs:*
+  1. Copy the worktree without =.git= and =node_modules= to a scratch folder on airy, run ~git init -q && git add -A~, and build ~nix build .#packages.aarch64-darwin.app~.
+  2. Start Ama once with ~$OUT/bin/ama app~ and once with ~open $OUT/Applications/Ama.app~ (checking the Dock icon, name, and ~LSEnvironment~).
+  3. With Robert on airy (lid open), check: =C-SPC=, =Cmd-z=, =Cmd-c= and =Cmd-v= with the Edit menu, Option's text, Option as Meta, =Option-Left= and =Option-Right= in and outside the prompt box, =Cmd-W=, =Cmd-T=, =Cmd-Q=, =Cmd-H=, =C-y= of another app's text and image, the strip's clicks and keys, the menu bar showing only Ama and Edit, a second ~ama app URL~ opening a tab in the running app, and session restore across quit and relaunch.
+  4. Run a question round with Robert on Option as Meta and the Cmd keys (see =src/app/menu.ts= for changing menu precedence).
+  5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
+- [ ] *Deploy tuxedo:* with Robert's OK, run ~just deploy tuxedo~ once tuxedo is online, so tuxedo gets Ama too.
+- [ ] *Older test failures on airy:* =src/server/start.test.ts= and =src/server/direnv.test.ts= compare =/tmp= with =/private/tmp=, and =src/conversation/antigravity-store.test.ts= fails with ~SQLITE_CANTOPEN~ in ~VACUUM INTO~.
+- [ ] *Stale ~LSEnvironment.AMA_BIN~ after Nix garbage collection on macOS:* =Ama.app='s =Info.plist= pins ~AMA_BIN~ to a Nix store path. If LaunchServices caches an older store path after a garbage collection, the bootstrap logs the error and falls back to =http://127.0.0.1:4781=.
+- [ ] *Test helper duplication:* deduplicate the Electron launch harness shared between =test/app.ts= and =test/app-chrome.ts=, and the ~gjs~ helper commands in ~startGnomeDesktop~ (=test/gnome-session.ts=). Also note that a hung ~gjs~ in =test/gnome-session.ts= can leave its children and ~dbus-daemon~ behind.
+- [ ] *App logic hash when importing npm packages:* =src/server/app-macro.ts= runs ~bun build~ with ~REPO_ROOT~ as ~cwd~, but Bun resolves symlinks before writing path comments, so if =src/app/logic.ts= ever imports an npm package, the hash would depend on =node_modules='s real path under =code/modules/<lock hash>/=. Revisit then.
+- [ ] *Session write fsync:* ~writeSession~ (=src/app/session.ts=) does atomic rename without ~fsync~ of the file and parent directory. That is safe against process crashes, and a corrupt or empty file after power loss falls back to a fresh overview tab. Revisit if power-loss durability is ever needed.
 
 * Harness switch
 

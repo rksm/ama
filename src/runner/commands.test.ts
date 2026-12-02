@@ -53,6 +53,8 @@ beforeEach(async () => {
     AMA_STATE_DIR: join(root, "state"),
     AMA_RUNTIME_DIR: join(root, "run"),
     AMA_SESSION: `ama-test-${process.pid}-${++count}`,
+    // A wait's settle, short where no background task ends a turn.
+    AMA_SETTLE_MS: "200",
   };
 });
 afterEach(async () => {
@@ -581,7 +583,9 @@ test("wait waits for an idle agent's background tasks, and for the turn that the
   const early = await ama(["agent", "wait", id, "--timeout", "0.3"]);
   expect(early.code).toBe(3);
   expect(early.stderr).toContain("its background tasks still run: sleep 1500");
-  expect((await ama(["agent", "wait", id])).json()).toMatchObject({
+  // The whole settle: the task's end starts its turn a moment later.
+  const settled = await ama(["agent", "wait", id], "", { AMA_SETTLE_MS: "" });
+  expect(settled.json()).toMatchObject({
     activity: "idle",
     turns: 2,
     background: [],
@@ -889,6 +893,33 @@ test("an open record whose runner died shows as closed, and stays as it is", asy
     rev: 7,
     closed: null,
   });
+});
+
+test("a runner that writes its close and ends between a reader's read and its check shows its close", async () => {
+  const live = await startAgent("a1");
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), "a2");
+  await mkdir(dir);
+  await writeWhole(join(dir, RECORD), {
+    ...live,
+    id: "a2",
+    activity: "working",
+  });
+  const closed = {
+    at: Date.now(),
+    by: "request",
+    reason: "closed itself at the end of its turn",
+    turn: false,
+    call: null,
+  };
+  const last = join(root, "last.json");
+  await writeWhole(last, { ...live, id: "a2", activity: "closed", closed });
+  // The reader asks systemctl once it finds no socket: by then the runner
+  // wrote its close and ended. The PATH holds only the stand-ins.
+  await writeScript(
+    join(env.PATH as string, "systemctl"),
+    `${Bun.which("mv")} -f ${last} ${join(dir, RECORD)}; echo inactive`,
+  );
+  expect((await ama(["agent", "get", "a2"])).json().closed).toEqual(closed);
 });
 
 test("resume-after-boot tries the agents that a reboot closed, once per boot unless forced", async () => {

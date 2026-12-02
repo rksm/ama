@@ -31,6 +31,12 @@ const saved = (work: string): Saved => ({
   silences: { "local pane w1:p1": { at: 5, stateChangeSeq: 2 } },
   labels: { "local pane w1:p1": ["herdr"], "local workspace w1": ["urgent"] },
   removedLabels: { "local pane w1:p1": ["today"] },
+  pins: {
+    "local pane w1:p1": [
+      { block: "81234.0.mif3k2l9", name: "The plan" },
+      { block: "90000.2.mif3k2la", name: null },
+    ],
+  },
 });
 
 test("a missing file means no summaries", async () => {
@@ -42,6 +48,7 @@ test("a missing file means no summaries", async () => {
       silences: {},
       labels: {},
       removedLabels: {},
+      pins: {},
     });
   });
 });
@@ -74,6 +81,7 @@ test("an unreadable file is moved aside, not overwritten", async () => {
       silences: {},
       labels: {},
       removedLabels: {},
+      pins: {},
     });
     const names = readdirSync(dir);
     expect(names).toHaveLength(1);
@@ -135,6 +143,7 @@ test("entries of the wrong shape are dropped", async () => {
       silences: { "local pane w1:p1": { at: 5, stateChangeSeq: 2 } },
       labels: { "local pane w1:p1": ["herdr"] },
       removedLabels: {},
+      pins: {},
     });
   });
 });
@@ -151,6 +160,7 @@ test("a file from before manual statuses loads", async () => {
       silences: {},
       labels: {},
       removedLabels: {},
+      pins: {},
     });
   });
 });

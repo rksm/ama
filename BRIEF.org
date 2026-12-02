@@ -1,9 +1,9 @@
 #+TITLE: all-my-agents
 #+DATE: [2026-11-23 Mon]
 
-This file is the spec of all-my-agents (~ama~). It says what the app is, what it does, and why. It starts with the goal, the terms, and the decisions. The features, the facts behind the design, and the design of the runners and of the live changes follow. The last sections describe each part of the app as it runs today. Read this file before you change behavior, and treat its decisions as settled.
+This file is the spec of all-my-agents (~ama~). It says what the app is, what it does, and why. It starts with the goal, the terms, and the decisions. The features, the facts behind the design, and the design of the runners, the live changes, and Ama, the desktop app, follow. The last sections describe each part of the app as it runs today. Read this file before you change behavior, and treat its decisions as settled.
 
-=docs/backlog.org= holds the open items carried over from completed change plans (the runners, the live changes, and the harness switch), and completed records and experiment captures live in git history. =CLIPPY.org= holds the plan for Clippy while that change is still in progress.
+=docs/backlog.org= holds the open items carried over from completed change plans (the runners, the live changes, the harness switch, the MCP servers, and the desktop app), and completed records and experiment captures live in git history. =CLIPPY.org= holds the plan for Clippy while that change is still in progress.
 
 The app began on 2026-11-02 as ~herdr-dashboard~, a page of the agents that ran in Herdr. Since 2026-11-19 it runs agents itself, one runner per agent, and since 2026-11-22 no agent runs in Herdr. Herdr's name stays in a few places of the code. A model run drops the ~HERDR_*~ variables of the server's environment. The pages keep their browser storage under keys that start with =herdr-dashboard=. A link may still name the sort ~herdr~.
 
@@ -60,7 +60,9 @@ What "without a restart" means for each component is a decision below. In short:
 - Gate :: the checks that a commit must pass before an apply makes it live.
 - Health check :: what each component must answer after it took a commit.
 - Holder :: the main process of a runner's unit. It owns the agent's harness process and never changes while the agent runs.
-- Logic :: the runner's second process, which holds everything else of the runner. It can end and attach to the holder again.
+- Logic :: the runner's second process, which holds everything else of the runner. It can end and attach to the holder again. In Ama, the desktop app, it is the live module that the backend serves and that swaps in place over the fixed bootstrap.
+- Bootstrap :: the fixed main process of Ama, the desktop app, built into the package. It holds the window, the strip view, and the tab views while live logic swaps around them.
+- Ama :: the Electron desktop app of all-my-agents, started with ~ama app~ or =Ama.app=.
 - Meta agent :: an agent that Robert starts to change the app itself.
 
 * Decisions
@@ -70,6 +72,8 @@ Robert made the decisions on the runners on 2026-11-18, in a question round. Bef
 Robert made the decisions on the harness switch on 2026-11-25 (recorded as D1 to D20, with D13 to D16 covering the execution process). The rows that start with "Harness switch" are those. D1 is his own words, "Let's don't use the proxy route." He took D2 to D12 as proposed, "go with your recommendations", and said "OK!" to the picks of D20. The orchestrator of the change picked D17, D18, and D19 under D14, by which the work stops for Robert only when a step breaks the design, when a decision would have to change, and for the page's mockups.
 
 Robert made the decisions on the MCP servers on 2026-11-30. The rows that start with "MCP servers" are those.
+
+Robert made the decisions on Ama, the desktop app, on 2026-12-01 (in six question rounds) and on 2026-12-02 (the title bar, zoom of the tabs only, and the Switchboard icon). The rows that start with "Desktop app" are those.
 
 | Topic | Decision |
 |-------+----------|
@@ -141,6 +145,36 @@ Robert made the decisions on the MCP servers on 2026-11-30. The rows that start 
 | MCP servers, the files | 2026-11-30: a write follows the file's symlinks and replaces the file at the end of the chain at once, so a link of Home Manager stays a link. A file in the Nix store, or one that ama cannot write, shows as read-only. |
 | MCP servers, the scope | 2026-11-30: the servers of one agent, the global servers of each machine, and the CLI ~ama mcp~. An agent's servers show their state, reconnect, turn on and off, and reload, and a change that needs a start offers Restart. An agent whose servers need a sign-in or failed shows a badge before anybody asks. |
 | MCP servers, the sign-in | 2026-11-30: an OAuth sign-in runs from the dashboard: a link to click, and a field for the redirect URL that the browser could not reach. For another machine, the server forwards the callback port over SSH while the sign-in runs. |
+| Desktop app, engine | 2026-12-01: Electron, pinned to ~electron_45~ (45.2.1, Chromium 156). A bump is a change of its own, and the ~electron~ types package follows it. |
+| Desktop app, tabs | 2026-12-01: Electron owns them: one ~WebContentsView~ per tab, and so one frame document per tab, below a strip view. The frame keeps its rule of one tab per document. |
+| Desktop app, backend | 2026-12-01: one backend per app run, from =config.yaml='s ~app.url~. |
+| Desktop app, logic | 2026-12-01: the backend serves the app's logic, which it builds from its own code, as it builds the pages. The bootstrap swaps the logic in place after each apply, caches the last good logic, and falls back to the package's copy. |
+| Desktop app, old bootstrap | 2026-12-01: when the served logic needs a newer bootstrap, the app keeps its cached or packaged logic, and the strip says that the app needs an update. |
+| Desktop app, live tools | 2026-12-01: ~ama live status~ lists each connected app, and ~ama live eval app/<id>~ runs a module in the app's main process. |
+| Desktop app, strip | 2026-12-01: a local view, which shows also while the backend is down. Of three mockups, Robert picked the look of Emacs's ~tab-bar-mode~ (mockup 2, in =~/.local/share/ama-app-mockups/ama-strip-mockups/=): a 30 px strip of flat Iosevka segments on the inactive mode line's color, 1 px dividers, the selected tab in the mode line's color with a 2 px focus bar on top, the marks as =■= and =●= with counts, and the notices as flat segments on the right. |
+| Desktop app, title bar | 2026-12-02: the strip is the window's title bar, with no system title bar. On Linux Electron draws the window buttons at the strip's right end in the strip's colors, and on macOS the traffic lights sit at its left end. Empty strip space drags the window and toggles maximize on double-click, with at least 48 px kept free. Raised ~BOOTSTRAP~ and ~NEEDS~ to 2. |
+| Desktop app, tab keys | 2026-12-01: page commands in =keys.ts= and =config.yaml=, which call the bridge. The app handles a few keys itself, and only while a tab shows no page of the dashboard. |
+| Desktop app, key sets | 2026-12-01: default keys from Emacs's ~C-x t~ set, and Chrome's =C-TAB=, =C-PgUp=, =C-PgDn=, =C-S-PgUp=, and =C-S-PgDn=. No number keys. |
+| Desktop app, tab extras | 2026-12-01: a status mark per tab, and reopen of closed tabs. No tab list with buffers, and no move of a window into a new tab. |
+| Desktop app, OS windows | 2026-12-01: one window. |
+| Desktop app, Chrome features | 2026-12-01: a context menu, zoom of all tabs at once that lasts across launches, and spellcheck in English and German with Electron's own spellchecker. |
+| Desktop app, zoom | 2026-12-02: zoom applies to the tabs only, as Chrome zooms a page and not its tab strip, so the strip keeps its 30 px height. |
+| Desktop app, session content | 2026-12-01: everything that a reload keeps: the tabs, their order, the selected tab, and per tab its whole ~sessionStorage~ with the reload snapshot. |
+| Desktop app, session place | 2026-12-01: on the client, in the app's data folder, one session per backend. |
+| Desktop app, restore | 2026-12-01: automatic at each launch, from the last save at quit or before a crash. No named sessions. |
+| Desktop app, lazy tabs | 2026-12-01: a restored tab loads its page when Robert first selects it. |
+| Desktop app, closed agent | 2026-12-01: a window that comes back from a session or a reopened tab, and that shows an agent that closed meanwhile, shows the agent's page =/closed/<id>=. An agent that closes while a window shows it keeps today's rule. |
+| Desktop app, last tab | 2026-12-01: closing the last tab quits the app, on Linux and on the Mac. |
+| Desktop app, new tab | 2026-12-01: a new tab shows the overview, as ~new-tab~ does today. |
+| Desktop app, Chrome app | 2026-12-01: it retires once the app holds in use. Retired on 2026-12-02: the manifest's tab strip and storm's Chrome flags are gone. The pages keep working in any browser, the phone's included. |
+| Desktop app, rollout | 2026-12-01: storm first, then the Macs. Installed on storm on 2026-12-02. |
+| Desktop app, speed | 2026-12-01: Robert's feel in a work session decides. No measured bar. |
+| Desktop app, Chrome's data | 2026-12-01: the app starts with a profile of its own. Robert sends or copies the drafts that matter before he switches. |
+| Desktop app, Tauri trial | 2026-12-01: its checks get ported. Its branches and worktrees stay parked. |
+| Desktop app, delivery | 2026-12-01: each phase's page and server parts go live with ~ama live apply~. Installing the app on storm and on the Macs waits for Robert's OK. |
+| Desktop app, start | 2026-12-01: by hand, from the desktop entry or the Dock, without autostart. |
+| Desktop app, names | 2026-12-01: the command ~ama app~, the name "Ama" everywhere, and the Mac bundle =Ama.app=. |
+| Desktop app, icon | 2026-12-02: of five ideas that a Codex worker drew, Robert picked "Switchboard": four agents joined through one control point, one of them blue for unread, on a pale rounded square. =src/server/icon.svg= is the one icon of the app and the dashboard. |
 
 Robert confirmed these defaults, which follow from the decisions on the runners:
 
@@ -161,9 +195,20 @@ Robert confirmed these calls of the live changes' plan:
 - Once the base exists, every code change reaches the running app through an apply, also one of an ordinary agent.
 - A stray error in evaluated code can end the server. Robert accepted this on 2026-11-19: catching every error would also hide a broken commit's own.
 
+Robert confirmed these defaults for Ama, the desktop app, on 2026-12-01:
+
+- =config.yaml= has a section ~app~: ~url~, and ~spellcheck~ with the default ~[en-US, de-DE]~. Without ~url~, the app opens =http://127.0.0.1:4781=. A URL on the command line wins. The app reads the section at launch through ~ama app --settings~.
+- The flake output ~packages.<system>.app~ is the default package plus Electron. Its ~ama~ runs the app as ~ama app~. The home-manager option ~services.all-my-agents.app.enable~ installs it. The default package stays without Chromium, so agent-1 does not change.
+- For a backend on plain HTTP, the app passes Chromium's switch ~--ignore-connections-limit~ for the backend's host.
+- The Mac's menu holds Quit, Hide, and the Edit roles. Option as Meta and the Cmd keys get decided after checks by hand on airy (=docs/backlog.org=).
+- The app saves the session after each change of a tab's layout, at most once a second, after each change of the tabs, and at quit, with an atomic write. The reopen stack keeps the last 10 tabs.
+- One instance runs. A second ~ama app~ shows the window and opens the URLs that it names as tabs.
+- The app's checks run in a private headless GNOME session or Xvfb, never on Robert's display.
+- In a browser, ~new-tab~, ~close-tab~, and ~rename-tab~ work as before. The other tab and history commands take no keys there, and from the palette they say that they need the Ama app.
+
 * Features
 
-Each feature has an ID, which code comments also name. The runners' IDs start with F, and those of the live changes with L.
+Each feature has an ID, which code comments also name. The runners' IDs start with F, those of the live changes with L, and those of the desktop app with A.
 
 ** Machines and sessions
 
@@ -209,6 +254,7 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 - F37 :: The prompt box completes the commands and skills that work without the harness's terminal.
 - F38 :: A command or a skill in a prompt works: each adapter turns it into what its harness's protocol takes.
 - F39 :: Ask a side question about an agent's conversation, also during a turn. Its answer stays out of the conversation. A side chat takes follow-ups, can be set aside and opened again, and can become a fork whose first prompt holds it.
+- F106 :: Pin blocks of a conversation, such as a list that Robert works through, and keep one in view above the prompt box while he writes, without losing his place. See [[*Pins]].
 
 ** Requests
 
@@ -280,7 +326,7 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 
 - L1 :: ~ama live apply~ makes a commit live within seconds: it rebases the commit onto the live branch, runs the gate, and moves each component to the commit.
 - L2 :: An apply that fails its gate changes nothing. An apply whose health check fails goes back to the last good commit by itself.
-- L3 :: ~ama live status~ lists each running component with the commit that it runs: the server, each runner's logic, each runner's holder, and each open page.
+- L3 :: ~ama live status~ lists each running component with the commit that it runs: the server, each runner's logic, each runner's holder, each open page, and each connected desktop app.
 - L4 :: ~ama live undo~ reverts the last applied commit with a new commit and applies that.
 - L5 :: The server restarts into a new commit in about 0.2 s, and no page shows it, also over the tailnet.
 - L6 :: An action that Robert started during the server's restart still happens once.
@@ -289,10 +335,22 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 - L9 :: A runner takes new code while its agent works. The harness process, its background tasks, its MCP connections, a running turn, the pending requests, and the queue live on.
 - L10 :: A runner's new logic that does not start leaves the agent on the last good logic.
 - L11 :: An agent that cannot take a change live shows "needs Restart" with the reason.
-- L12 :: ~ama live eval~ runs a module against the live state of the server, of a runner's logic, or of a page, and prints the result.
+- L12 :: ~ama live eval~ runs a module against the live state of the server, of a runner's logic, of a page, or of a connected desktop app, and prints the result.
 - L13 :: Robert starts a meta agent with one action. It gets a worktree of the app, the profile ~meta~, and its instructions.
 - L14 :: ~ama live merge~ merges the live branch into ~main~ with a merge commit and pushes ~main~. A meta agent runs it when that makes sense, and Robert can ask for it.
 - L15 :: After a reboot, and after a crash of the server, the app runs the last good live commit.
+
+** Desktop app
+
+- A1 :: Ama runs the dashboard in one Electron window (~electron_45~) with its own 30 px Emacs ~tab-bar-mode~ tab strip as the window's title bar, showing each tab's title, unread and blocked counts, drag reorder, middle-click close, right-click menu, and notices.
+- A2 :: Every key except the zoom keys reaches the page first, including =C-n=, =C-w=, =C-t=, and =C-SPC=. Tab and history commands work through =window.amaApp= on Emacs and Chrome keys, while browsers keep their own keys for app-only commands.
+- A3 :: Sessions save automatically on the client per backend and restore lazily at launch: tabs, order, selected tab, each tab's ~sessionStorage~ and reload snapshot, and a 10-tab reopen stack. A restored or reopened window whose agent closed meanwhile opens =/closed/<id>=.
+- A4 :: The backend builds and serves the app's logic (~GET /api/app/logic~, ~GET /api/app/events~). After each apply, the fixed bootstrap swaps the logic in place without restarting the app or closing tabs, caches the last good logic, falls back on error or version mismatch, and shows a notice in the strip.
+- A5 :: ~ama live status~ lists each connected app as =app/<id>= with its commit and bootstrap version, and ~ama live eval app/<id> FILE~ runs a module in the app's main process against the host.
+- A6 :: Chrome features in the app: context menu (spelling fixes, link and image actions, edit actions, Inspect), shared tab-only zoom that lasts across launches, spellcheck in ~app.spellcheck~ languages on Linux and the system's checker on macOS, and mouse back and forward buttons.
+- A7 :: A permitted ~window.open~ of a dashboard URL opens a new tab after the opener, other web addresses open in the default browser, permissions allow only clipboard read and sanitized write for the backend's top frame, and a failed load shows a local offline page that retries every 2 s.
+- A8 :: One instance runs per data folder. A second ~ama app [URL...]~ focuses the window and opens its URLs as tabs. ~ama app --settings~ prints =config.yaml='s ~app~ section as JSON.
+- A9 :: ~packages.<system>.app~ packages Ama for Linux (desktop entry and Switchboard SVG icon) and macOS (ad hoc signed =Ama.app= with =ama.icns=), installed via ~services.all-my-agents.app.enable~, leaving the default package without Chromium.
 
 * Facts about the agents' programs
 
@@ -748,6 +806,68 @@ The design rests on these findings of 2026-11-19, with Bun 1.4.2 (original resea
 - A newer SDK in =node_modules= against a running older ~claude~.
 - A real ~tailscale serve~ and the installed Chrome app during a restart.
 
+* Facts about the desktop app
+
+** From the Tauri trial
+
+These come from =desktop/README.org= on the parked branch ~tauri-typing-latency~, measured on storm on 2026-11-29:
+
+- WebKitGTK showed a typed letter 32 ms after its key in the median, and Chrome 155 after 10 ms. While an agent worked, WebKitGTK took 50 ms, and Chrome stayed fast on storm's desktop.
+- Most of the Tauri client's code worked around WebKit: Super's ~metaKey~, Shift-Tab's key name, a block caret, the search's highlight, a block's relayout, a native clipboard bridge, NVIDIA's explicit sync, and GTK 3's frame buffers. Chromium needs none of these.
+- The work that any shell has: the strip, ~window.open~ and ~window.close~, the navigation rules, external links, the title, the tab keys, Back and Forward on Alt-Left and Alt-Right, the clipboard for =C-y=, and the streams of several tabs.
+- Over HTTP/1.1, a browser opens at most 6 connections to one host. Each tab holds ~/api/events~, and each open conversation holds a live stream of its own. Four conversation tabs passed over the tailnet's HTTP/2, and stalled on the loopback address.
+- An earlier test of Electron 43.7.11, without an application menu, passed =C-n=, =C-t=, =C-SPC=, =C-f=, =C-w=, =C-x C-f=, =M-x=, =C-y= from the system clipboard, and splits.
+
+** Of Electron and Nix
+
+Checked on 2026-12-01 against the nixpkgs of =flake.lock=:
+
+| Package | Electron | Chromium | cache.nixos.org |
+|---------+----------+----------+-----------------|
+| ~electron~ | 43.8.3 | 150 | x86_64-linux and aarch64-darwin |
+| ~electron_44~ | 44.9.3 | 152 | x86_64-linux and aarch64-darwin |
+| ~electron_45~ | 45.2.1 | 156 | x86_64-linux and aarch64-darwin |
+
+- On macOS, nixpkgs uses the upstream =Electron.app= (~electron.dist~).
+- Electron grants every permission unless the app sets a handler.
+- The app must add a context menu, the zoom keys, and the keys for Back and Forward itself, since Electron has none of them.
+- On Linux, Electron's spellchecker downloads its Hunspell dictionaries from Google's CDN once and keeps them in the data folder. On macOS it uses the system's checker. No text of Robert's leaves the machine.
+- On Wayland, Chromium logs a Vulkan initialization warning line at startup. It is harmless: GPU compositing and rasterization are on, checked in Robert's running app on 2026-12-02.
+- A new or restored ~WebContentsView~ flashes white before its page paints its first frame unless the app sets its background color to the page's background (~--bg~ in =src/page/style.css=).
+- Electron's package adds about 1.3 GiB to each machine's Nix store (from cache.nixos.org), each loaded tab runs a renderer process of its own (which lazy tabs keep down after a launch), and Electron's Chromium can lag a fix in Chrome (which the pin makes an explicit, tested bump).
+
+** Phase 0's results
+
+Checked on 2026-12-01 on storm, with Electron 45.2.1 in a private headless GNOME session with IBus, against a test dashboard of fake agents:
+
+- Keys from the compositor reach the page without an application menu: =C-n=, =C-t=, =C-w=, =C-SPC= (as key ~Unidentified~ and code ~Space~, which =keys.ts= already names), =C-x C-f=, =M-x=, =s-p=, =s-n=, =s-f=, =s-b= (with ~metaKey~), a fast =h ,= chord, =C-TAB=, and =C-PgDn=.
+- =C-y= pastes another program's text and image at the first press, through ~navigator.clipboard.read~ with the permission handler.
+- A view with ~setVisible(false)~ has ~document.visibilityState~ ~hidden~ and no focus, so its unread conversation stays unread until its tab is selected.
+- ~--ignore-connections-limit~ takes the host alone, such as =127.0.0.1=: four conversation tabs on the loopback address then get their live updates, and a prompt goes through in about 1 s. With =host:port= the tabs stall as without the switch.
+- A sandboxed CommonJS preload seeds ~sessionStorage~ before the frame's script runs, and the frame restores a split layout from it.
+- An ESM main process imports a second logic file, ends the first one's listeners, and keeps the views and their documents.
+- Bun refuses ~Bun.build()~ inside a Bun macro to avoid a bundler deadlock, so the macro for compiled builds spawns ~bun build~ with ~Bun.spawnSync~ instead (=src/server/app-macro.ts=).
+- GNOME matches the window to =ama.desktop= and shows its icon, with ~app.setDesktopName("ama.desktop")~.
+- A top-level ~await app.whenReady()~ in an ESM main file hangs Electron 45. The permission check handler gets ~requestingOrigin~ with a trailing =/=.
+
+** Of the Mac package
+
+Found on 2026-12-02 on airy, building =Ama.app= without a screen:
+
+- The four =Electron Helper*.app= bundles of the upstream =Electron.app= have no ~CFBundleExecutable~, so ~rcodesign~ skipped them. =nix/app.nix= sets it from ~CFBundleName~, and ~codesign --verify --deep --strict~ passes.
+- An app started from the Dock gets no =PATH= of the user's, so =Info.plist='s ~LSEnvironment~ names the package's ~ama~ as ~AMA_BIN~. If LaunchServices keeps an old store path after a garbage collection, the bootstrap logs the error and opens =http://127.0.0.1:4781= (=docs/backlog.org=).
+- Chromium sends a Cmd key to the page first, and Electron hands only a key that the page left alone to the menu. So ama's =s-z= wins over the Edit menu's undo. =src/app/menu.ts= says how to change that.
+
+** Of ama
+
+- Each tab keeps its state in ~sessionStorage~: ~ama-layout~, ~ama-active-window~, ~ama-buffers~, ~herdr-dashboard-tab-name~, the overview's filters with ~filters-per-tab~, the side chats, Clippy's box, and during a reload ~ama-reload~ (=src/page/reload.ts=, which writes it in ~saveSnapshot~).
+- ~GET /api/agents/<machine>/<agent>/address~ names an agent's page: its conversation, or =/closed/<id>= once it closed (=src/server/actions.ts=).
+- The frame's stream ~/api/events~ names the page's code. ~PageStreams~ (=src/server/page-streams.ts=) lists open pages and connected apps for ~ama live status~ and carries their evaluations.
+- A conversation counts as read only while its page is visible and has the focus.
+- =src/server/config.ts= reads =config.yaml= under Bun. Electron's main process runs Node and cannot use it directly, so the bootstrap runs ~ama app --settings~.
+- airy runs its own dashboard on =127.0.0.1:4781=, without the tailnet.
+- ama binds none of =C-+=, =C-==, =C--=, and =C-0=. Its keys name the arrows =←= and =→=.
+
 * Design of the runners
 
 ** The idea of the runners
@@ -1197,8 +1317,10 @@ meta agent, in its worktree           ama live apply
                                         5. each component moves to the commit
                                         6. the health check, or back to last-good
 
-server            restarts from the snapshot, 0.2 s      pages reconnect
+server            restarts from the snapshot, 0.2 s      pages and apps reconnect
 page              sees a new hash of its bundle           reloads at a pause, restores
+desktop app       sees a new hash of its logic            fetches bundle, swaps logic in place
+app's bootstrap   does not change                         owns the window and views
 runner's logic    ends, starts from the snapshot          attaches to its holder
 runner's holder   does not change                         owns the harness
 #+END_EXAMPLE
@@ -1215,7 +1337,7 @@ The folder =~/.local/state/all-my-agents/code/= holds the live code:
 ~ama live apply~ runs in the caller's worktree, under one lock for the machine:
 
 1. It takes the worktree's head. It refuses a dirty tree. It rebases the head onto the live branch, and stops with the conflict when the rebase fails.
-2. It runs the gate: ~just check~, the build of each page, the load check ~bun src/main.ts --help~, and the unit tests that sit next to the changed files. A failure stops the apply, and nothing changed.
+2. It runs the gate: ~just check~, the build of each page, the build of the desktop app's logic, the load check ~bun src/main.ts --help~, and the unit tests that sit next to the changed files. A failure stops the apply, and nothing changed.
 3. It makes the snapshot.
 4. It moves =current= to the commit. The move is one rename.
 5. Each component moves to the commit, as the sections below say. A component moves only when its code changed: the apply compares a hash of the component's bundle between the two commits. The server always restarts, since that costs 0.2 s.
@@ -1226,7 +1348,7 @@ The apply is a plain command. It does not run inside the server or inside a runn
 
 ~ama live undo~ makes a commit that reverts the last applied one, and applies it. The history only grows.
 
-Each component names its commit. The server names it in =/api/state=. A runner names it in ~run.version~ of its record, with the holder's version next to it. A page reports it to the server. ~ama live status~ reads these.
+Each component names its commit. The server names it in =/api/state=. A runner names it in ~run.version~ of its record, with the holder's version next to it. A page reports its script hash to the server, and a connected desktop app reports its logic hash and bootstrap version. ~ama live status~ reads these.
 
 ** The branches
 
@@ -1303,12 +1425,14 @@ Each component names its state in one object:
 - The server names the value that ~startDashboard~ builds, with the store, the machine clients, the refresher, the cleaner, and the config.
 - A runner's logic names its record, its adapter, its queue, and its requests.
 - A page names its view state and its connections.
+- A desktop app names the bootstrap's ~host~ object: the window, the strip and tab views, the tabs' state, the settings, and the backend.
 
 ~ama live eval <component> <file>~ runs a module's default export against that object and prints the result as JSON. The module is a file, so the evaluated code has a place in the log. What the module throws comes back as the answer. A stray error after it returned ends the component like any other, so that a broken commit still shows and goes back. So an evaluated module awaits each of its promises.
 
 - The server takes it on a Unix socket in the runtime folder, for Robert's processes only. No HTTP route evaluates code.
 - A runner's logic takes it as a request ~eval~ on its socket.
 - A page takes it as a message on its stream, imports the module from the server's own origin, and sends the result back. The CSP stays without ~'unsafe-eval'~. The experiment L0.6 checks this.
+- A desktop app (~app/<id>~) takes it as an ~eval~ event on ~/api/app/events~, fetches the transpiled JavaScript from ~/api/eval/<token>~, writes it to a temporary file under its data folder, imports it, calls its default export with the host, deletes the file, and posts the answer to ~/api/eval/<token>~ with ~Origin~ set to the backend's origin. Unlike a page's module, an app's module may import ~electron~ and Node's ~node:*~ built-ins.
 
 A holder takes no evaluation, since it has no logic to look into.
 
@@ -1337,6 +1461,8 @@ A scratch agent is a throwaway agent for a quick question, in a folder of its ow
 | Change | What it needs |
 |--------+---------------|
 | The holder | A new package through a NixOS switch, and then each agent's Restart. |
+| Ama's bootstrap, preload, or host shape | Raise ~BOOTSTRAP~ (and ~NEEDS~ when the logic needs the new bootstrap), deploy the new package, and restart Ama. While a running app's bootstrap is older than ~NEEDS~, it keeps its old logic and shows an update notice in the strip. |
+| A new Electron version | Update ~electron_45~ (or its pin) and the ~electron~ dev dependency together, deploy the new package, and restart Ama. |
 | A new version of ~claude~, ~codex~, ~pi~, or of an SDK that does not fit the running harness | Each agent's Restart. |
 | A harness's command line: the profile's arguments and environment, the SDK options that become flags | Each agent's Restart. |
 | A new Bun, the launcher, the service's unit | A NixOS switch, which restarts the server. |
@@ -1347,6 +1473,196 @@ A scratch agent is a throwaway agent for a quick question, in a folder of its ow
 ** Live changes on other machines
 
 The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21. Bringing live commits to other machines stays on the backlog (=docs/backlog.org=). The dashboard would then send the snapshot over the SSH prefix that it already has, and each machine's pointer would follow. The Macs run the installed build too, and ~ama live apply~ and ~undo~ refuse to run there, since no systemd service restarts on a new commit.
+
+* Design of the desktop app
+
+** The idea of the desktop app
+
+Ama is Chromium with a tab strip that all-my-agents owns. A small fixed bootstrap holds the window, the strip view, and each tab's view, as a runner's holder holds the harness. Everything else is code that the backend serves and that swaps around them without a restart: the logic, the strip, and the pages.
+
+** The desktop app's parts
+
+#+BEGIN_EXAMPLE
+ama app, Electron's main process
+  bootstrap    fixed, from the package     the window, the strip view, the tab views,
+                                           the session partitions, the backend's
+                                           stream, and the logic's loader
+  logic        live, from the backend      tabs, the strip, sessions, links,
+                                           permissions, menus, zoom, spellcheck,
+                                           and the keys of a tab without a page
+  strip view   a local page of the logic   titles, marks, clicks, drags, and notices
+  tab views    the dashboard's frame       one document per tab, with the bridge
+
+the backend, ama serve
+  /api/app/events   the logic's hash, the bootstrap it needs, and evaluations
+  /api/app/logic    the logic's bundle, by its hash
+#+END_EXAMPLE
+
+** The bootstrap and the host
+
+The bootstrap is =src/app/bootstrap.ts= with =src/app/preload.ts= and =src/app/host.ts=. The package builds the bootstrap and preload, and they change only with a deploy and a restart of Ama. At launch, the bootstrap:
+
+1. Sets the app name to "Ama" unless the caller passed ~--user-data-dir~, so the default data folder is =~/.config/Ama= on Linux and =~/Library/Application Support/Ama= on macOS.
+2. Takes the single-instance lock, passing any CLI URLs. A second launch hands its URLs to the first instance, which focuses the window and opens them as tabs, and exits.
+3. Reads settings from ~ama app --settings~ (using ~$AMA_BIN~ or ~ama~), which prints =config.yaml='s ~app~ section as JSON through =config.ts=. A trusted URL on the command line wins over ~app.url~, and both fall back to =http://127.0.0.1:4781=.
+4. Sets the Chromium switches that need a restart: ~--ignore-connections-limit=<host>~ for a backend on plain HTTP, and on Linux ~app.setDesktopName("ama.desktop")~ and ~--class=ama~ so GNOME matches the window to =ama.desktop= and shows its icon.
+5. Waits for ~app.whenReady()~ inside an async start function (not a top-level ~await~, which hangs Electron 45), clears the default menu bar on Linux, and creates the persistent tab session (~persist:ama~) and the strip session (~ama-strip~), both starting with deny-all permission handlers.
+6. Makes the single ~BaseWindow~ (1280x860, title "Ama", ~autoHideMenuBar: true~, background matching the strip) with no system title bar: on Linux ~titleBarStyle: "hidden"~ with a 30 px ~titleBarOverlay~ in the strip's colors, and on macOS ~titleBarStyle: "hiddenInset"~ with traffic lights at ~(10, 9)~. Adds the sandboxed strip ~WebContentsView~ (~--ama-strip~).
+7. Loads the initial logic: tries ~GET /api/app/logic~ if the backend answers within 1 s, else the cached last good logic named by =logic/last-good.json=, else the packaged =logic.js= next to =bootstrap.js=. Before importing any served bundle, it checks ~X-Ama-Needs~ against ~BOOTSTRAP~, checks ~X-Ama-Hash~ and the SHA-256 of the bytes, writes the bundle atomically to =logic/<hash>.mjs= in the data folder (Node imports no HTTP URL), and imports it.
+8. Calls the logic's ~attach(host, signal)~. On success with the backend's logic, saves =logic/last-good.json= and prunes stale =.mjs= cache files.
+9. Opens ~/api/app/events?app-id=<id>&code=<hash>&bootstrap=<n>~ and reconnects after the server's ~retry:~ delay (300 ms by default, or exponential backoff up to 30 s on HTTP errors). On a ~code~ event with a new hash:
+   - If ~needs > BOOTSTRAP~, keeps the running logic and shows an update notice in the strip.
+   - Otherwise fetches ~GET /api/app/logic?hash=<hash>~ (5 s timeout). Permanent errors (bad headers, hash mismatch, import error, or an ~attach~ throw) mark the hash failed so the bootstrap skips it. Transient fetch errors retry with exponential backoff (2 s to 30 s).
+   - Aborts the old logic's signal, clears core IPC channels, and attaches the new logic. On success, saves =last-good.json=, clears notices, and reconnects ~/api/app/events~ with the new ~code=<hash>~ so ~ama live status~ shows the new commit.
+   - If ~attach~ throws, aborts the new controller, re-attaches the previous logic (or packaged =logic.js= if that fails too), and shows the error in the strip.
+10. Answers ~eval~ events on ~/api/app/events~ by fetching ~/api/eval/<token>~, writing a mode-0600 temp file under =eval/= in the data folder, importing it with ~answerOf~ (=src/live/answer.ts=) against the host, removing the file, and posting the JSON answer to ~/api/eval/<token>~ with ~Origin~ set to the backend's origin.
+
+The host (~AppHost~ in =src/app/host.ts=) is the long-lived object that survives logic swaps: ~window~, ~strip~, ~views~ (map of tab ID to ~WebContentsView~), ~tabs~ (plain ~TabsState~), ~settings~, ~backend~, ~dataDir~, ~preload~, ~partition~, ~pendingUrls~, ~notice~, ~sessionWrite~ (a promise chain that serializes session writes across swaps), and an ~events~ emitter (~notice~ and ~open-urls~). It gives the logic three helpers:
+
+- ~host.showNotice(notice)~ sets or clears the strip notice and emits ~notice~.
+- ~host.on(emitter, event, listener)~ attaches a listener and removes it automatically when the logic's signal aborts, returning an early-cleanup function.
+- ~host.handle(channel, handler)~ registers an ~ipcMain.handle~ handler and removes it when the signal aborts.
+
+~BOOTSTRAP~ is an integer in =src/app/bootstrap.ts= (currently 2), and =src/app/needs.ts= exports the integer that the logic needs, ~NEEDS~ (currently 2). Any change to the bootstrap, the preload, or the host's shape raises ~BOOTSTRAP~. ~NEEDS~ rises only when the logic starts to use what the new bootstrap adds.
+
+** The app's logic
+
+The logic is =src/app/logic.ts= and its sibling modules. Modules with no Electron imports sit in their own files so ~bun test~ runs them directly:
+
+- =src/app/tabs.ts=: plain tab state (~TabsState~) and pure tab operations. Closing the selected tab moves selection to the next tab in strip order, or else the previous tab. Moves clamp at both ends, and the reopen stack keeps the last 10 closed tabs.
+- =src/app/session.ts=: session file format (version 1), path encoding, validation, restore state conversion, ~ama-restored~ flag helpers, and atomic writes.
+- =src/app/rules.ts=: URL checks (~isDashboardUrl~, ~isExternalWebUrl~, ~isTrustedBackendUrl~), sender checks, permission rules, offline-tab key matching, CLI URL and settings parsing, hash validation, and an incremental SSE parser for Node's ~fetch~ stream.
+- =src/app/needs.ts=: the ~NEEDS~ constant, separated so the server can read it without importing Electron.
+
+The remaining modules drive Electron:
+
+- =src/app/logic.ts=: wires window, strip, tab views, bridge and strip IPC, navigation, permissions, offline retries, session capture/restore, and quit handling.
+- =src/app/strip.ts=: local base64 ~data:text/html~ pages for the tab strip and the offline page.
+- =src/app/fonts.ts=: build-time Bun macro that embeds Iosevka weights 400, 500, and 600 from =src/page/fonts/= as base64 ~@font-face~ rules so the strip and offline page need no sibling files.
+- =src/app/chrome.ts=: context menu, shared tab-only zoom, spellcheck, and mouse back and forward buttons.
+- =src/app/menu.ts=: minimal macOS application menu (Ama and Edit). On Linux it removes the menu bar.
+
+** The bridge and the preload
+
+The package builds =src/app/preload.ts= as CommonJS for Electron's sandboxed preload. It runs only in the top frame (~window === window.top~) and holds no logic of its own:
+
+- In the strip view (~--ama-strip~), it exposes =window.amaStrip= (~call~ and ~on~ over ~ama:strip~).
+- In a tab view (~--ama-backend=<origin>~), only when the top frame's origin matches the backend and its path is neither ~/api~ nor ~/api/*~:
+  1. Seeds ~sessionStorage~ synchronously via ~ipcRenderer.sendSync("ama:seed")~ before the frame's script runs, clearing existing entries and setting each saved key/value pair so a restored or reopened tab starts as after a reload.
+  2. Exposes =window.amaApp= (~AppBridge~ from =src/shared/app.ts=) through ~contextBridge~, with ~call(command, args)~ over ~ama:call~ and ~on(event, listener)~ over ~ama:event~.
+  3. Acknowledges app-to-page events: when the main process sends ~webContents.send("ama:event", event, ackToken)~, the preload awaits all registered page listeners for that event (~Promise.allSettled~) and sends ~ipcRenderer.send("ama:event", ackToken)~ back so the app knows when a snapshot finished writing. A page without a listener for the event sends no acknowledgement.
+
+=src/shared/app.ts= holds the shared contract between main process, pages, and server without Bun, Node, DOM, or Electron imports. The logic verifies every IPC sender. Tab commands and ~ama:seed~ require a known tab view's main frame at a dashboard URL. Strip commands require the strip view's main frame. Artifact iframes get no bridge.
+
+Commands a page sends through =window.amaApp.call=:
+
+| Command | Arguments | What the app does |
+|---------+-----------+-------------------|
+| ~new-tab~ | ~{ address? }~ | opens a dashboard tab after the selected tab (default ~/~) and selects it |
+| ~close-tab~ | ~{}~ | closes the sending tab (saving and quitting if it is the last tab) |
+| ~select-tab~ | ~{ step }~ or ~{ id }~ | selects another tab, wrapping around on ~step~ |
+| ~move-tab~ | ~{ step }~ | moves the selected tab, stopping at either end |
+| ~reopen-tab~ | ~{}~ | reopens the newest closed tab after the selected tab and selects it |
+| ~close-other-tabs~ | ~{}~ | closes every tab except the sending tab |
+| ~tabs~ | ~{}~ | returns the tabs' IDs, titles, and selected flags in strip order |
+| ~saved~ | ~{}~ | schedules a debounced session save (and syncs theme) |
+| ~marks~ | ~{ unread, blocked }~ | updates the sending tab's status mark in the strip |
+
+Events the app sends to a page through =window.amaApp.on=:
+
+- ~snapshot~: write the reload snapshot into ~sessionStorage~ now (sent before quit, tab close, or tab reload).
+- ~rename~: run ~rename-tab~ in the tab's frame (sent by the strip's right-click Rename menu item).
+
+On the page, =src/page/app-bridge.ts= returns =window.amaApp= or ~null~. =src/page/keyboard.ts= calls it for tab commands, and =src/page/frame.ts= calls ~saved~ after each ~saveLayout~, calls ~marks~ whenever unread or blocked counts change, and handles ~snapshot~ and ~rename~.
+
+** Tabs and the strip
+
+- Each tab is a ~WebContentsView~ in partition ~persist:ama~, sharing ~localStorage~ and IndexedDB (drafts, attachments, kill ring) while keeping its own document, history, and ~sessionStorage~.
+- Each tab view gets the dashboard's page background color (~#f7f8fa~ light, ~#1f2329~ dark, matching ~--bg~ in =src/page/style.css=) at creation and on theme changes, so a new or restored tab does not flash white before its first frame.
+- Only the selected tab is visible and has keyboard focus. Hidden tabs stay invisible so their unread conversations stay unread until selected.
+- The strip is a 30 px local view across the top of the window, styled after Emacs's ~tab-bar-mode~ (mockup 2): flat Iosevka segments on the inactive mode line's color (~--hdr~), 1 px dividers, the selected tab in ~--ml~ with a 2 px ~--focus~ bar along the top, each tab's title, blocked (=■=) and unread (=●=) marks with counts (hidden on unloaded tabs), and close button, a muted style for unloaded restored tabs, a =+= button for a new tab, and flat notice segments on the right (dismissible for bootstrap errors and update notices, persistent while the backend is down). With 8 or more tabs, the strip switches to a compact layout (~many~, max 170 px per tab, without count numbers). The strip follows the dashboard's light or dark theme (read from the selected tab's ~data-theme~ attribute, else the OS theme).
+- The strip is the window's title bar. Empty space in the strip (~-webkit-app-region: drag~) drags the window and toggles maximize on double-click, with a spacer keeping at least 48 px draggable even with many tabs. Tabs, buttons, and notices are ~no-drag~. On Linux, Electron's Window Controls Overlay places the window buttons at the right end in the strip's colors. On macOS, the traffic lights sit at the left end with a 72 px inset (removed in fullscreen). Under GNOME on Wayland, the window keeps its drop shadow and edge/corner resizing.
+- Clicking a tab selects it, middle-clicking closes it, and dragging past 5 px reorders it without selecting or closing it. Right-clicking opens a native menu with Reload, Rename, Close, and Close other tabs. After clicks or drags in the strip, keyboard focus returns to the selected tab.
+- The window's title matches the selected tab's ~document.title~ (or "Ama" before load), so ~rename-tab~ sets both the strip tab and the window title.
+
+** App keys
+
+The tab and history commands are page commands in =src/page/keys.ts= and =config.yaml='s ~general~ section (see [[*Keyboard]]):
+
+| Command | Default keys | Scope |
+|---------+--------------+-------|
+| ~new-tab~ | =s-T=, =C-T=, =C-x t 2= | app and browser |
+| ~close-tab~ | =C-x t 0=, =s-w= | app and browser |
+| ~rename-tab~ | =C-x t r= | app and browser |
+| ~next-tab~ | =C-TAB=, =C-PgDn=, =C-x t o= | app only |
+| ~previous-tab~ | =C-S-TAB=, =C-PgUp=, =C-x t O= | app only |
+| ~move-tab-right~ | =C-S-PgDn=, =C-x t m= | app only |
+| ~move-tab-left~ | =C-S-PgUp= | app only |
+| ~reopen-tab~ | =C-x t u= | app only |
+| ~switch-to-tab~ | =C-x t RET= | app only (lists tabs in palette) |
+| ~close-other-tabs~ | =C-x t 1= | app only |
+| ~history-back~, ~history-forward~ | =M-←=, =M-→= | app only (~back~ is the conversation page's =q=) |
+
+- App-only commands bind their keys only when =window.amaApp= is present. In a browser, the browser keeps those keys, and invoking the command from the palette echoes "This command needs the Ama app".
+- While a tab does not show a dashboard page (such as the local offline page), the logic intercepts =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-T=, =C-r=, and =F5= in ~before-input-event~.
+- Zoom belongs to the app: =src/app/chrome.ts= intercepts =C-+=, =C-==, =C--=, and =C-0= (ignoring =C-_= and Alt/Meta chords) and Ctrl+wheel (~zoom-changed~) in every tab and in the strip. One zoom factor (25% to 500%, Chrome's preset steps) applies to all tab views, persists in =zoom.json= in the data folder, and keeps the strip at 100% so its 30 px height never changes. A =config.yaml= binding of one of these keys never reaches the page in Ama.
+- On Linux, the app removes the menu bar, so no menu shortcut takes a key before the page. Only the zoom keys never reach a dashboard page. On macOS, =src/app/menu.ts= installs Ama (Hide, Hide Others, Unhide, Quit) and Edit (Undo, Redo, Cut, Copy, Paste, Select All). Chromium delivers Cmd keys to the page first and hands unhandled keys to the menu.
+
+** App sessions
+
+- Each backend has one session file in the data folder: =sessions/<encodeURIComponent(origin)>.json=, format version 1, written atomically (temp file + rename, mode 0600, folder 0700). It stores the open tabs in strip order, the selected tab's index, each tab's URL, title, and saved ~sessionStorage~, and the reopen stack (up to 10 tabs).
+- Normal saves capture each loaded dashboard tab's ~sessionStorage~ via ~executeJavaScript("Object.entries(sessionStorage)")~ (500 ms timeout). Unloaded, failed, or timed-out tabs keep their last known ~lastStorage~. Tabs still holding ~ama-restored~ also keep ~lastStorage~ so an early quit does not overwrite saved storage before the frame restores.
+- Saves run immediately after tab structure changes (open, close, select, move, reopen), debounced at most once per second after a page's ~saved~ command or URL/title change, and before quit.
+- On quit (window close, ~before-quit~, or closing the last tab), the logic waits for any in-flight save, sends ~snapshot~ to every loaded tab and waits up to 2 s for each preload acknowledgement and storage read, writes the session file, and quits. Closing a single tab or other tabs also sends ~snapshot~ (500 ms timeout) before pushing each closed tab onto the reopen stack.
+- At launch, the logic restores tabs from the session file as lazy tabs: the strip shows all titles immediately, only the selected tab creates a ~WebContentsView~ and loads, and other tabs load on first select. Explicit non-root dashboard CLI URLs open on top of the restored session.
+- Restored and reopened tabs receive their saved ~sessionStorage~ with ~ama-restored=1~ added via ~ama:seed~ before page scripts run. Writing to disk strips the flag first. On the store's first full state, the frame checks conversation windows of online machines, replaces missing agents in place with ~/closed/<id>~ via ~GET /api/agents/<machine>/<agent>/address~ (leaving offline machines untouched), and drops ~ama-restored~ (see [[*Frame and buffers]]).
+- Closing the last tab saves the session with that tab first and then quits, so the next launch reopens it. After a crash, the next launch restores the last saved session.
+
+** Links, navigation, permissions, and Chrome features
+
+- ~window.open~ requires user input in that tab within the last 5 s (blocking unprompted popups from artifact iframes). A dashboard URL opens in a new tab after the opener and selects it. Another ~http~ or ~https~ URL opens in the client's default browser (~shell.openExternal~). ~open-links: desktop~ still routes through the server as in a browser.
+- The logic cancels main-frame navigations and redirects (~will-navigate~, ~will-redirect~) to another origin or to ~/api~ / ~/api/*~, and opens external ~http~/~https~ URLs in the default browser.
+- Permissions grant only ~clipboard-read~ and ~clipboard-sanitized-write~ to the backend's main frame, and deny every other permission and all device permissions.
+- Downloads use Electron's save dialog.
+- When a tab fails to load (a network error or HTTP 502/503/504 from a proxy), the logic loads the local offline page and probes the tab's URL with ~HEAD~ every 2 s, reloading automatically once the backend responds with another status.
+- Context menu (=src/app/chrome.ts=): shows only the groups that apply, separated by dividers. These are spelling suggestions and "Add to dictionary" on misspelled editable words, "Open link in browser" (for external web links) and "Copy link address" on links, "Copy image" on images, Cut/Copy/Paste/Select all in editable fields (or Copy on non-editable selections), and Inspect.
+- Spellcheck: on Linux, filters ~app.spellcheck~ against Electron's available languages (logging a warning for unknown codes), enables spellcheck on ~persist:ama~ when non-empty, and disables it for ~[]~. On macOS, uses the system spellchecker.
+- Mouse back and forward buttons: handled on ~before-mouse-event~ only (suppressing Chromium's default and ignoring ~app-command~, which fires 2 ms earlier on Linux and would step twice), stepping ~navigationHistory~ by -1 or +1 on ~mouseDown~ so the frame's ~popstate~ steps the active window. =test/app-chrome.ts= checks them under Xvfb, and Robert checked them by hand on storm's GNOME Wayland desktop on 2026-12-02.
+
+** The backend's side
+
+- =src/server/app.ts= builds =src/app/logic.ts= as a Node ES module with ~electron~ left external (~bun build src/app/logic.ts --target=node --format=esm --external=electron~) using the repo root as ~cwd~ so path comments and the SHA-256 depend only on the code. It runs asynchronously in the background at server start (or on first request) so server restarts stay around 0.2 s (L5), and caches the bundle for the run.
+- Compiled executables (~/$bunfs/~, such as on airy) have no source tree on disk. =src/server/app.ts= imports =src/server/app-bundle.ts= at run time only there, which embeds the bundle at compile time through =src/server/app-macro.ts='s ~buildAppLogicSync~ Bun macro (spawning ~bun build~ synchronously). Running from source never imports =app-bundle.ts=, so the macro does not slow source startup.
+- ~GET /api/app/logic~ serves the bundle with ~Cache-Control: no-store~, ~X-Ama-Needs~, and ~X-Ama-Hash~. With ~?hash=<sha256>~, it returns 404 on mismatch.
+- ~GET /api/app/events?app-id=<id>&code=<hash>&bootstrap=<n>~ writes ~retry: 300~, sends ~event: code~ (~{ hash, needs }~) once built, sends ~: ping~ every 60 s so idle streams do not time out, and sends ~event: eval~ with a single-use token.
+- ~PageStreams~ (=src/server/page-streams.ts=) tracks each connected app as kind ~"app"~, so ~GET /api/pages~ lists ~app~ (served ~AppCode~) and each connected app entry with its ~bootstrap~ and ~commit~, and ~ama live status~ prints ~app/<id>~ with its commit (or "older code") and bootstrap version.
+- ~ama live eval app/<id> FILE~ transpiles the TypeScript file, allows runtime imports only of ~electron~ and ~node:*~ built-ins, serves it at ~/api/eval/<token>~, and waits up to 60 s for the app's answer.
+- The live apply gate (=src/live/gate.ts=) builds =src/app/logic.ts= with the same arguments, so a broken logic stops an apply. The apply's health check does not wait for connected apps: an app that fails to attach keeps its old logic and shows as "older code" in ~ama live status~.
+
+** Config and ama app
+
+- =config.yaml='s ~app~ section holds ~url~ (default ~null~, meaning =http://127.0.0.1:4781=) and ~spellcheck~ (default ~[en-US, de-DE]~). See [[*Config file]].
+- ~ama app [URL...]~ (=src/server/app.ts=) spawns ~$AMA_APP~ with all arguments, failing when ~$AMA_APP~ is unset.
+- ~ama app --settings [--config FILE]~ parses only YAML syntax and the ~app~ section (so unrelated keys from newer live code do not block launch) and prints ~AppSettings~ as JSON for the bootstrap.
+- Electron's data folder is =~/.config/Ama= on Linux and =~/Library/Application Support/Ama= on macOS. Checks pass ~--user-data-dir~.
+
+** Packaging of the desktop app
+
+=nix/app.nix= builds ~packages.<system>.app~ (default package plus ~electron_45~), while ~packages.<system>.default~ stays without Chromium:
+
+- Builds =bootstrap.js= (ESM), =preload.cjs= (CommonJS), and the fallback =logic.js= (ESM) with ~bun build --target node --external electron~, and links ~libexec/all-my-agents/rollback~ from the default package so the systemd service's ~ExecStopPost~ stays reachable.
+- On Linux, installs the app folder at =libexec/all-my-agents/app/=, wraps ~electron_45~ as =libexec/all-my-agents/ama-app=, wraps =bin/ama= with ~AMA_APP~ and default ~AMA_BIN~, and installs =share/applications/ama.desktop= (~Exec=ama app~, ~StartupWMClass=ama~) and =share/icons/hicolor/scalable/apps/ama.svg= from =src/server/icon.svg=.
+- On macOS (~aarch64-darwin~), copies ~electron_45.dist/Electron.app~ to =$out/Applications/Ama.app=, removes =default_app.asar= and =electron.icns=, puts the app folder in =Contents/Resources/app=, renders =src/server/icon.svg= to =ama.icns= (16 to 1024 px via ~librsvg~ and ~libicns~), updates =Info.plist= (~CFBundleName~ / ~CFBundleDisplayName~ "Ama", ~CFBundleIdentifier~ ~org.all-my-agents.ama~, ~CFBundleIconFile~ =ama.icns=, removes ~ElectronAsarIntegrity~, sets ~LSEnvironment.AMA_BIN~), fills ~CFBundleExecutable~ from ~CFBundleName~ on nested =Electron Helper*.app= bundles, signs ad hoc with ~rcodesign~ (~dontFixup = true~), and wraps =bin/ama= pointing ~AMA_APP~ at =Ama.app/Contents/MacOS/Electron=.
+- =nix/module.nix='s ~services.all-my-agents.app.enable~ (off by default) switches the module's default package to ~packages.<system>.app~. On macOS, Home Manager links =Ama.app= into =~/Applications/Home Manager Apps=.
+- ~nix flake check~ runs ~checks.<system>.app~ to verify the package, wrapper, rollback symlink, and platform files (including Info.plist, helper executables, and sealed ~CodeResources~ on macOS).
+- =package.json= keeps ~electron~ at 45.2.1 as a dev dependency for types only. =flake.nix='s dev shell sets ~ELECTRON_SKIP_BINARY_DOWNLOAD=1~.
+
+** Security of the desktop app
+
+- The served logic runs with Robert's rights in Electron's main process. The app accepts only trusted backend URLs (~isTrustedBackendUrl~ in =src/app/rules.ts=): HTTPS (such as the tailnet with Tailscale's certificate and Robert's login), or plain HTTP on loopback only (=127.0.0.1=, =localhost=, =[::1]=). Storm can already run commands on the Macs over SSH, so trusting the served logic adds no new boundary.
+- Tab views and the strip view run with ~contextIsolation: true~, ~sandbox: true~, and ~nodeIntegration: false~.
+- Only the backend's top frame receives clipboard permissions, and only when its path is not ~/api~ or ~/api/*~ does it also receive =window.amaApp=. Only the strip view's top frame receives =window.amaStrip= and may call ~ama:strip~.
+- Artifact iframes keep their sandboxed unique origin, receive no bridge, and cannot trigger unprompted ~window.open~ tabs or external browser launches.
 
 * The app
 
@@ -1398,7 +1714,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~open-links~ | ~browser~ or ~desktop~ | ~browser~ | Who opens a link to another site: the page's browser, or the desktop's default on the server's machine (see [[*Links]]). |
 | ~key-hints~ | ~true~ or ~false~ | ~true~ | Whether the pages show keys: in their buttons and dialogs, such as =Refresh all='s and the Start dialog's profiles, the question form's option numbers, and the line of keys under the conversation page's prompt box, with Commands and Keys. ~false~ hides them all; that line hides as a whole, and each button keeps its text. Without a touch screen, ~false~ also hides the commands beside the conversation's selected block, such as copy and edit, since the keys and the palette reach them; on a touch screen they stay, without their keys. The command palette, the help, and the menus that a segment, a chip, or a status badge opens show their keys always. |
 | ~filters-per-tab~ | ~true~ or ~false~ | ~true~ | Whether each tab keeps the overview's filters, collapsed groups, and Compact switch for itself, or the overview without a query shows those that any tab saved last (see [[*Page]]). |
-| ~emacs-selection~ | ~true~ or ~false~ | ~false~ | Whether the agent panel's text fields have Emacs's mark: =C-SPC=, =C-u C-SPC=, and =C-x C-x= (see [[*Keyboard]]), and a steady block cursor in the accent color where the browser draws one: Chrome does, Firefox 158 does not. |
+| ~emacs-selection~ | ~true~ or ~false~ | ~false~ | Whether the agent panel's text fields have Emacs's mark: =C-SPC=, =C-u C-SPC=, and =C-x C-x= (see [[*Keyboard]]), and a steady block cursor in the accent color where the browser draws one: Chrome does, Firefox 158 does not. With it, =C-v= and =M-v= in the prompt box and the block editor scroll the text a screen and take the cursor along, as in Emacs, also to the text's end or start where it scrolls no further, and =C-y= pastes. |
 | ~windmove-prompts~ | ~true~ or ~false~ | ~true~ | Whether the prompt box is a step of =s-n= and =s-p= on their way between windows (see [[*Frame and buffers]]). ~false~ makes them go from window to window only, also from inside a prompt box, into the page of a window that remembers no focus. =RET= still goes to the box. |
 | ~avy.keys~ | two or more different characters | ~asdfghjkl~ | The keys of avy's labels on the conversation page, as Emacs's ~avy-keys~ (see [[*Avy]]). |
 | ~avy.timeout~ | a number of seconds up to 10 | ~0.5~ | How long ~avy-goto-char-timer~ waits for another character, as ~avy-timeout-seconds~. |
@@ -1485,13 +1801,14 @@ The pages are buffers of one document per browser tab, the frame, as in Emacs. E
 - One window is active, and takes the keys, the help, the palette, and the echo area, which sits at the bottom left of the active window, above its prompt box or thumb bar. The other windows' mode lines go gray, as Emacs's ~mode-line-inactive~. A click into a window makes it active, and so does the focus that enters it, as by =TAB=. A page in a window that is not active takes no focus by itself, also not when it opens or comes back after a reload. =s-f=, =s-b=, =s-p=, and =s-n= go to the window on the right, on the left, above, and below, and at the frame's edge they stop and say so. =C-x o= goes to the next window, from left to right and top to bottom, and after the last to the first. A window that becomes active takes no focus from the old one.
 - Each window remembers where its focus was when it stopped being the active one: in its prompt box, which is the conversation's or the overview's open agent panel, or in its list. When =s-f=, =s-b=, =s-p=, =s-n=, =C-x o=, or =C-x 0= makes it active again, it takes that focus back: the prompt box with its text and cursor as they were, or the list with its selection. A window that remembers nothing yet, a split's new window or one whose page changed, starts in its list. A click into a window focuses what it hits, and a =TAB= what it reaches. The tab keeps what each window remembers with its layout, so a reload keeps it, and a window forgets it when it shows another page.
 - The address bar and the tab's title name the active window's page. A link or a command such as =q= switches the page in the window of the page that it came from, also when that window is not the active one.
-- With =config.yaml='s ~windmove-prompts~, the prompt box is a step of =s-n= and =s-p=, on a conversation and on the overview while its agent panel is open: =s-n= goes from the page into its prompt box, and from the box to the window below, into its page. =s-p= goes from the box back to the page and keeps the prompt, and from the page to the window above, into its prompt box first, since the box sits at the window's bottom, and with another =s-p= to its page. A window that remembers its focus takes it back instead (see above): =s-p= into a window left in its list lands in its list, and =s-n= into a window left in its prompt box lands in its box. With ~windmove-prompts: false~, =s-n= and =s-p= go from window to window, also from inside a prompt box, and into a window that remembers no focus, at its page.
+- With =config.yaml='s ~windmove-prompts~, the prompt box is a step of =s-n= and =s-p=, on a conversation and on the overview while its agent panel is open: =s-n= goes from the page into its prompt box, and from the box to the window below, into its page. =s-p= goes from the box back to the page and keeps the prompt, and from the page to the window above, into its prompt box first, since the box sits at the window's bottom, and with another =s-p= to its page. On a conversation, the open pin box and the open side chat are steps of their own, between the conversation and the prompt box ([[*Pins]]): =s-p= goes from the box to the side chat, the pin box, and the conversation, and only from the conversation to the window above, and =s-n= the other way. Each part takes the cursor back to where it last was there, with its region, and the prompt box keeps its own. A window that remembers its focus takes it back instead (see above): =s-p= into a window left in its list lands in its list, and =s-n= into a window left in its prompt box lands in its box. With ~windmove-prompts: false~, =s-n= and =s-p= go from window to window, also from inside a prompt box, and into a window that remembers no focus, at its page.
 - Below 700 px, the width of a phone, the layout stays, but only the active window shows, over the whole screen. The window commands switch which window that is.
 - Each window keeps its previous and next pages, as Emacs's window does, each page once. A page's arguments, such as the overview's filters, do not make it another page, and the lists keep the arguments that the page had last. =C-x ←= (~previous-buffer~) and =C-x →= (~next-buffer~) step through them, and the echo area says when a window has no more. Back and Forward step through the active window's pages too: each page that the active window shows adds an entry to the browser's history, and Back and Forward step the active window as many pages as they moved through the history. The browser's list and a window's list can differ: the browser keeps a page twice where the window keeps it once, and a page that another window shows drops the browser's Forward entries.
 - The tab keeps the order in which its windows showed pages, and the place of each page that no window shows: its selected item, its scroll position, the item that was first in view, and for a conversation whether it followed the bottom, its block text selection or cursor, and its prompt box's cursor and selection. A page that no window shows comes back at its place, and a conversation with selected text in a block keeps the keys on the list so the selection stays. A split's new window, and a page that another window shows, start at that window's place. A conversation's place starts with the block that was first in view, at the same offset, also in a window of another width, or at the bottom, following it, when Robert left it there.
 - A window that goes from a conversation to the overview, by =q=, =C-x ←=, Back, Forward, or the buffer menu, selects the agent's row there, in place of the overview's place, scrolls it into view, and unfolds its workspace's group, in every window of the overview. A subagent's page selects its parent agent's row. When the filters hide the agent, as =unread= does once its page marked it read, the overview shows its row all the same, without a change of the filters, until another row is selected. When the agent closed, the overview selects the header of its workspace instead, as above.
 - =C-x b= and =s-t= (~switch-to-buffer~) open the buffer menu in the palette, and show the picked page in the active window. It lists the overview, the Recently closed page, every open agent of every status, the agents that closed in the last 7 days, and each Claude subagent's conversation that a window of the tab showed while its agent is open. It lists them in sections, as Helm's ~helm-multi-files~ does: Recent, Agents, Pages, Closed, and Subagents. Recent holds the pages shown before, the most recent first, and the pages that a window shows last, marked "shown", as in Helm's ~helm-buffers-list~. The other sections hold the pages never shown, each in its kind's section: the open agents in the overview's default order, the overview and the Recently closed page, the closed agents, newest first, and the subagents. A section without entries hides. Each entry shows a chip, its name, and at the end of the line the machine and the age, and under it the summary's work. The chip is an agent's status in its color, and "Page", "Closed", or "Subagent" for the others. An agent's name is its workspace and its own name, with a blue dot before it when it is unread, and its labels follow the name as chips, as on the overview, a closed agent's those it had when it closed. Typed words match the labels too. Its age is its last activity. A closed agent's age is when it closed. A subagent's name is its agent's, and it shows no status, age, or work. The menu lists sub-agents only while "Show sub-agents" is on, since the server tracks none while it is off. A picked page that another window shows shows here too. The menu opens at once, and the closed agents join it when the server lists them, with the typed words and the active entry kept.
 - =C-x 4 b= (~switch-to-buffer-other-window~) shows the picked page in the other window, the next one in the order of the windows, and makes it active. =C-o= (~display-other-window~) on a row of the overview or the Recently closed page shows the row's conversation there, and the row's window stays active, as ibuffer's =C-o= does. With one window, both split it side by side first.
+- =C-x r L= (~all-pins~) lists the pins of all agents in the palette, the newest block first ([[*Pins]]). Its first action, Open, shows the pin's conversation in the active window at its block, as an agent link to a block does, also a closed agent's, and its second, Unpin, takes the pin off.
 - =C-x k= (~kill-buffer~) kills the active window's page: each window that shows it shows its previous page, or else the overview, and the tab forgets the page's place and its place in the order.
 - Each window lays its page out by its own width. The tab keeps its windows, the page of each with its previous and next pages, and the pages' order and places in its =sessionStorage=, so a reload, also one for new code, brings them back, with the page of the address bar in the active window. A new tab starts with one window. In the Ama desktop app (=window.amaApp=), the frame also tells the app after each layout save (~saved~), sends the counts of distinct unread and blocked agents among its windows' buffers whenever they change (~marks~), writes its reload snapshot when the app sends ~snapshot~, and runs ~rename-tab~ when the app sends ~rename~. When a restored or reopened tab's ~sessionStorage~ holds ~ama-restored~, the frame checks each window showing a conversation once the store's first full state arrives: for an agent missing from an online machine, it asks ~GET /api/agents/<machine>/<agent>/address~ and replaces that window in place with ~/closed/<id>~ without adding a browser history entry, leaves windows of offline machines as they are, and removes ~ama-restored~. An agent that closes while a window already shows it keeps the rule above.
 
@@ -1576,9 +1893,9 @@ These rules hold on every page:
 - A key that the list or the panel binds runs that command there, even when a command for everywhere has the same key. Elsewhere the key keeps its everywhere meaning, and a cancel key still ends a waiting prefix.
 - The page calls ~preventDefault~ only for the keys that it binds where the focus is, and while a prefix waits for its next key. Every other key keeps its browser meaning. So does a single key whose command does not apply now, such as ~copilot-accept-completion~ without a suggestion.
 - Every key sequence that starts with =C-x= applies everywhere, also in text fields, whichever section of the help lists it, as Emacs's =C-x= map is global. So config.yaml can give any command such a key, such as =C-x d= for ~back~, and it works from the prompt box too. A page binds each =C-x= sequence once, and a text field's own, =C-x h= and =C-x C-x=, do nothing outside one.
-- In a text field, only the Emacs editing keys (see below), the =C-x= keys, =M-x=, =s-R=, =C-g=, =ESC=, =s-T=, =C-T=, in the Ama desktop app the app-only tab and history keys (=C-TAB=, =C-S-TAB=, =C-PgDn=, =C-PgUp=, =C-S-PgDn=, =C-S-PgUp=, =M-←=, =M-→=), the window keys without =C-x= (=s-f=, =s-b=, =s-p=, =s-n=, =s-t=), the panel keys, and on the conversation page =S-↓= and =S-↑= apply. =ESC= and =C-g= leave the field and keep its text, except in a search field, such as the overview's. There =ESC= and =C-g= first empty the field and keep the focus, and leave only an empty field. In any text field, they first drop selected text and keep the cursor and the focus. =RET= leaves a search field and keeps the search. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
+- In a text field, only the Emacs editing keys (see below), the =C-x= keys, =M-x=, =s-R=, =C-g=, =ESC=, =s-T=, =C-T=, =s-w=, in the Ama desktop app the app-only tab and history keys (=C-TAB=, =C-S-TAB=, =C-PgDn=, =C-PgUp=, =C-S-PgDn=, =C-S-PgUp=, =M-←=, =M-→=), the window keys without =C-x= (=s-f=, =s-b=, =s-p=, =s-n=, =s-t=), the panel keys, and on the conversation page =S-↓= and =S-↑= apply. =ESC= and =C-g= leave the field and keep its text, except in a search field, such as the overview's. There =ESC= and =C-g= first empty the field and keep the focus, and leave only an empty field. In any text field, they first drop selected text and keep the cursor and the focus. =RET= leaves a search field and keeps the search. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
 - A browser never passes =C-n= to a page in a normal window. A Chrome app window passes it. =n= and =↓= work everywhere.
-- Robert runs the dashboard in Ama, its desktop app, since 2026-12-02 (=APP.org=): Electron with a tab strip of its own, whose window passes every key to the page first, =C-w= and =C-n= too. Before, he ran it as a Chrome app with tabs, which retired that day, with storm's Chrome flags for it. A browser can still install the dashboard as a web app: the frame links the web app manifest =src/page/app.webmanifest=, and the server serves its icon at =/icon.svg=. =docs/keys.org= holds the tests of the Chrome app's time.
+- Robert runs the dashboard in Ama, its desktop app, since 2026-12-02 ([[*Design of the desktop app]]): Electron with a tab strip of its own, whose window passes every key except the zoom keys to the page first, =C-w= and =C-n= too. Before, he ran it as a Chrome app with tabs, which retired that day, with storm's Chrome flags for it. A browser can still install the dashboard as a web app: the frame links the web app manifest =src/page/app.webmanifest=, and the server serves its icon at =/icon.svg=. =docs/keys.org= holds the tests of the Chrome app's time.
 - On macOS, Option composes characters. Outside text fields, an =M-= letter key takes its letter from the physical key. =M-<= and =M->= also use the physical keys: Option-Shift-comma and Option-Shift-period. In a text field, Option types as usual, so =ñ= or =π= never act as a key there. The palette's search field is the exception: there Option keys take their names from the physical keys too, so =M-n=, =M-p=, =M-<=, and =M->= work, and an Option key that the palette does not bind still types its character. In a page's list, =Home= and =End= also move to the first or last item. macOS takes =C-↑= and =C-↓= for Mission Control, so =M-n= and =M-p= move between group headers there.
 
 *** The overview
@@ -1649,7 +1966,7 @@ These commands of the list have no default keys, so the palette is their way in:
 
 See [[*Agent actions]].
 
-Everywhere, also in text fields, =M-x= opens the command palette. =s-R= opens the palette's last list again (see the palette below). =C-g= and =ESC= cancel, in this order: a waiting prefix, the search field's text, a text field's selected text, the panel, and a text field. =s-T=, =C-T= (=Ctrl-Shift-T=), and =C-x t 2= open the overview in a new tab (~new-tab~); in the Ama desktop app it calls the bridge, and in a browser it opens a tab itself. =C-T= reaches the page only in an app window: a normal browser window keeps it to reopen a closed tab. On macOS, the menu of an installed Chrome app has no New Tab, so the page opens the tab itself. =C-T= opens a tab also from a text field, where =C-t= transposes characters. =C-x t 0= closes the tab, and the window with its last tab, as Emacs's =C-x t 0= closes a tab (~close-tab~); in the Ama desktop app it calls the bridge. A browser lets a page close only a tab with one page in its history, or one that a script opened. Otherwise the echo area says that the browser keeps the tab open. =C-x t r= (~rename-tab~) asks in the palette for a name of the tab. The tab then shows the name as its title on each page. The name takes the place of the page's own title, such as the conversation page's agent. An empty name brings the page's own title back. The tab's ~sessionStorage~ keeps the name, so it lasts through a reload and a restored tab, and a new tab starts without one. In the Ama desktop app, these app-only commands take their keys too: =C-TAB=, =C-PgDn=, and =C-x t o= (~next-tab~), =C-S-TAB=, =C-PgUp=, and =C-x t O= (~previous-tab~), =C-S-PgDn= and =C-x t m= (~move-tab-right~), =C-S-PgUp= (~move-tab-left~), =C-x t u= (~reopen-tab~), =C-x t RET= (~switch-to-tab~, which lists the app's tabs in the palette), =C-x t 1= (~close-other-tabs~), and =M-←= and =M-→= (~history-back~ and ~history-forward~). In a browser they take no keys, so the browser keeps =C-PgDn=, =C-TAB=, =M-←=, and the rest, and running one from the palette says that it needs the Ama app. ~edit-config~ and ~edit-snippet~, without default keys, open =config.yaml= and snippets in =$EDITOR= (see [[*Config file]] and [[*Snippets]]).
+Everywhere, also in text fields, =M-x= opens the command palette. =s-R= opens the palette's last list again (see the palette below). =C-g= and =ESC= cancel, in this order: a waiting prefix, the search field's text, a text field's selected text, the panel, and a text field. =s-T=, =C-T= (=Ctrl-Shift-T=), and =C-x t 2= open the overview in a new tab (~new-tab~); in the Ama desktop app it calls the bridge, and in a browser it opens a tab itself. =C-T= reaches the page only in an app window: a normal browser window keeps it to reopen a closed tab. On macOS, the menu of an installed Chrome app has no New Tab, so the page opens the tab itself. =C-T= opens a tab also from a text field, where =C-t= transposes characters. =C-x t 0= and =s-w= close the tab, and the window with its last tab, as Emacs's =C-x t 0= closes a tab (~close-tab~); in the Ama desktop app it calls the bridge. A browser lets a page close only a tab with one page in its history, or one that a script opened. Otherwise the echo area says that the browser keeps the tab open. =C-x t r= (~rename-tab~) asks in the palette for a name of the tab. The tab then shows the name as its title on each page. The name takes the place of the page's own title, such as the conversation page's agent. An empty name brings the page's own title back. The tab's ~sessionStorage~ keeps the name, so it lasts through a reload and a restored tab, and a new tab starts without one. In the Ama desktop app, these app-only commands take their keys too: =C-TAB=, =C-PgDn=, and =C-x t o= (~next-tab~), =C-S-TAB=, =C-PgUp=, and =C-x t O= (~previous-tab~), =C-S-PgDn= and =C-x t m= (~move-tab-right~), =C-S-PgUp= (~move-tab-left~), =C-x t u= (~reopen-tab~), =C-x t RET= (~switch-to-tab~, which lists the app's tabs in the palette), =s-1= to =s-9= (~select-tab-1~ to ~select-tab-9~, the tab at that place of the strip, or an echo that there is none), =C-x t 1= (~close-other-tabs~), and =M-←= and =M-→= (~history-back~ and ~history-forward~). In a browser they take no keys, so the browser keeps =C-PgDn=, =C-TAB=, =M-←=, and the rest, and running one from the palette says that it needs the Ama app. ~edit-config~ and ~edit-snippet~, without default keys, open =config.yaml= and snippets in =$EDITOR= (see [[*Config file]] and [[*Snippets]]).
 
 In the agent panel, =RET=, =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =M-RET= (~steer~) sends it into the agent's running turn (see [[*Agent actions]]). =C-c C-k= stops the agent's turn. =M-r= searches the prompts sent before, =C-M-s= stages the prompt, =C-M-S= (=Ctrl=, =Alt=, and =Shift= with =s=) takes the newest staged prompt back, =C-c u= takes the newest queued prompt out of the queue, and =M-↑= and =M-↓= step through the prompts sent before (see [[*Agent actions]]). In the question form, the keys of ~send~ go on to the next question, and on the last one they submit. =RET= there does the same through ~answer-question~ of its own, so that config.yaml can take =RET= off ~send~ and keep it in the form. =C-j= and =S-RET= start a new line in the prompt.
 
@@ -1721,7 +2038,7 @@ In the prompt box and the block editor, these keys join lines, as Robert's ~rk/j
 
 In a long text, =C-l= (~recenter-top-bottom~) scrolls the cursor's line to the center of the box, at the next =C-l= to its top, then to its bottom, and around again, as in Emacs. A move or a scroll in between starts the cycle again at the center. And after each move of the cursor, also a command's, the box scrolls just enough to show the cursor's line, since Chrome scrolls a text field only when the browser itself moves the cursor.
 
-A line is a line of the text, not a wrapped line on screen. In Chrome, =C-n= and =C-p= are the exception: they move by lines on screen, as the arrow keys do. Firefox cannot move a text field's cursor that way from a script. So there they move by lines of the text and keep the column. A normal browser window keeps =C-n= for a new window, so =C-n= works only in a Chrome app window. It also closes the tab on =C-w= before the page sees the key, so =C-w= kills only in a Chrome app window. The page still sees =Ctrl= go down. So while =Ctrl= is down in the panel, the browser asks before the page goes away. Then =C-w= there does not close the tab by mistake. =C-S-r= then asks too. A browser asks only after Robert typed or clicked on the page.
+A line is a line of the text, not a wrapped line on screen. In Chrome, =C-n= and =C-p= are the exception: they move by lines on screen, as the arrow keys do. Firefox cannot move a text field's cursor that way from a script. So there they move by lines of the text and keep the column. A normal browser window keeps =C-n= for a new window, so =C-n= works only in Ama or a Chrome app window. It also closes the tab on =C-w= before the page sees the key, so =C-w= kills only in Ama or a Chrome app window. The page still sees =Ctrl= go down. So while =Ctrl= is down in the panel, the browser asks before the page goes away. Then =C-w= there does not close the tab by mistake. =C-S-r= then asks too. A browser asks only after Robert typed or clicked on the page.
 
 =C-c '= opens the prompt in =$EDITOR= (see [[*Agent actions]]). With ~immediate-send~ off, =RET= starts a new line too, and the other keys of ~send~ and the Send button send. ~immediate-send~ turns that mode on or off, and ~immediate-send-on~ and ~immediate-send-off~ set it. They have no default keys (see [[*Agent actions]]). A focused button in the panel keeps =RET=, as in the list. =C-c= copies while text is selected, except with ~emacs-selection~: there it is a prefix, as in Emacs, and =M-w= copies. =C-x= is always a prefix, as in Emacs, also with selected text: =C-w= kills the text. =M-n= and =M-p= show the next or previous agent and move the selection with it. At the ends the panel stays as it is.
 
@@ -1826,9 +2143,9 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =C-s=, =C-r= | search the text of all loaded blocks, forward or backward |
 | =M-n= | next prompt, and after the last prompt the prompt box, which holds the next one |
 | =M-p= | previous prompt. In the prompt box: the last prompt |
-| =M-<= | first loaded block. Older entries load as before, when the top comes into view |
-| =M->= | the end of the last block's text, and the page follows new entries again. Pressed again there, the end of the prompt box's text |
-| =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
+| =M-<= | the start of the part that holds the cursor: the conversation's first loaded block, the pin box's block, or the side chat's first block (see [[*Pins]]). Pressed again there, the start of the part above. The prompt box's =M-<= at the box's start goes on to the start of the part above it. Older entries load as before, when the top comes into view |
+| =M->= | the end of the part that holds the cursor: the conversation's last block, and the page follows new entries again, the pin box's block, or the side chat's last block. Pressed again there, the end of the part below, and below the last part the end of the prompt box's text |
+| =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up, of the part that holds the cursor: the conversation, the pin box, or the side chat (see [[*Pins]]). The cursor comes along into the box's view, and a box that scrolls no further puts it at the box's end or start |
 | =C-l= | scroll the selected block to the center, then the top, then the bottom, between the fade under the bar and the panel, as on the overview |
 | =S-↓=, =S-↑= | scroll the conversation a few lines down or up, as the wheel does: the focus and the selection stay. Also in the panel and the other text fields |
 | =TAB= | fold or unfold the selected block. With the cursor on a link, or in a block that does not fold, go to the next link in the blocks' text, as in an Emacs help buffer; =RET= there follows it |
@@ -1837,6 +2154,12 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =C-c '= | open the selected block's text read-only with ~conversation.block-viewer~, on the server's machine |
 | =w= then =>= | put the selected text, or else the selected block, as a quote with a link to the block into the agent's prompt box, and keep the focus and the selection here |
 | =w= then =<= | copy that quote |
+| =C-x r m= | pin the selected block, or unpin it, also from the prompt box (see [[*Pins]]) |
+| =C-x r b= | open the pin box above the prompt box, or fold it, also from the prompt box |
+| =C-x r l= | list the pins in the palette: show one in the pin box, go to its block, rename it, or unpin it |
+| =C-x r n=, =C-x r p= | show the next or the previous pin in the pin box, round from the last to the first, open or folded as it was |
+| =M-.= | go to the pin box's block in the conversation, also on an older page |
+| =M-,= | go back to where =M-.= left: the scroll, the selection, and the prompt box's focus |
 | =t= then =s= | Show the summary on or off: the whole header line. Every conversation page keeps the choice |
 | =t= then =c= | Show context on or off |
 | =t= then =t= | Show tool calls on or off, with their runs |
@@ -1856,10 +2179,10 @@ The selected item is a block, as the page groups the entries. A block is a promp
 | =F= | fork the agent into a new agent of its workspace, after the Fork dialog |
 | =s-k= | start a new conversation for the agent, as ~/clear~ does, also from the prompt box (~new-conversation~, see "New conversation" in [[*Agent actions]]) |
 | =l= | edit the agent's labels in the label picker (see [[*Labels]]) |
-| =C-M-u= | mark an idle agent unread and go back to the overview, also from the prompt box. The page goes first, since it marks its agent read while it shows it |
+| =C-M-u= | mark an idle agent unread and go back to the overview, also from the prompt box. With =C-u= (=C-u C-M-u=, also from the prompt box), mark it unread and stay on the page: this page then leaves the mark alone until a new turn ends or the conversation opens again |
 | =k= | close the agent, after the Close dialog. =C-u k= also forgets it, so Recently closed does not list it |
 | =K= | clean up the agent, then close it, after the Close dialog. On an agent that cleans up: cancel |
-| =?=, =M-x=, =s-R=, =C-u=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~restart~, ~change-folder~, ~rename-agent~, ~move-agent~, ~permission-mode~, and ~recently-closed~ have no default keys here either. They act on the page's agent while it is open. Nor do the quota's commands: ~quota~ opens the quota page, ~fetch-quota~ asks the providers now, and ~quota-window~ opens the menu of the mode line's quota segment, which picks the window that it shows ([[*Quota]]).
 
@@ -1942,7 +2265,7 @@ The selected item is an entry, or a workspace header when grouped by workspace.
 | =t= then =g= | group by: pick Day or Workspace in the palette, with the current one checked |
 | =q= | back to the overview |
 | =t= then =a= | Show sub-agents on or off, as on the overview |
-| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~show-log~, without a default key, shows the end of the entry's runner log.
 
@@ -2113,7 +2436,7 @@ The selected item is a stat's row, or an agent's row under "Agents in this span"
 | =t= then =s= | count the sub-agents' turns, or leave them out |
 | =g= | read the transcripts again. The echo area says so, and then how many agents it read, since the numbers may stay as they are |
 | =q= | back to the overview |
-| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~reset-filters~, ~fetch-prices~, and ~recently-closed~ have no default keys. The palette lists the page's commands, one entry per range, and "Agents in this span: show all".
 
@@ -2137,7 +2460,7 @@ The selected item is a window's row of the Ledger.
 | =.= | show the span around now |
 | =g= | ask the providers now (~fetch-quota~), as the mode line's segment does |
 | =q= | back to the overview |
-| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0= | as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 ~recently-closed~ and ~stats~ have no default keys.
 
@@ -2199,7 +2522,7 @@ Each action that changes an agent sends one request to the agent's runner. The m
   - Until the transcript records the rewind, the page folds the loaded entries from the picked prompt on itself, as a rewind fold with the note "The agent records the rewind with your next prompt." A Claude or Antigravity rewind that no turn followed yet stays in the record, so every page of the agent shows the fold, also after a reload. Once the transcript records the rewind, the recorded fold takes its place. A prompt that a rewind dropped has no Rewind button, and =r= refuses it. So does a prompt of a stint before the newest harness switch, and =r= says where it ran. The dialog counts only entries that no earlier rewind dropped, and it and the fold count replies without progress notes.
 - Edit :: on a conversation page, =e= on a prompt or a reply opens its text in the block editor, in place of the block's text: the prompt box's editor, with its look and keys. On a live Claude, Codex, Pi, or Antigravity agent's page, Save (=C-c C-c=) asks the server to edit the conversation, and the agent goes on with the new text. Cancel (=ESC=, =C-c k=, =C-c C-k=) closes the editor and changes nothing. Elsewhere the field is read-only, to copy from, and its line says why: on a closed agent's or a subagent's page, for another program, on an entry that a rewind dropped, on an entry of a stint before the newest harness switch, and before a compaction, since the model then sees only the compaction's summary. Save checks these again. An unchanged text closes the editor, and an empty one does not save. The echo area says "Editing the conversation…" and then "Edited. The agent goes on in a copy of its conversation.". On an error, the notice shows "Edit failed: …" with the server's message, and the editor stays open. The page then shows the copy's conversation, as after a resume.
   - The transcript only grows, so the server never changes it (~POST edit~). It writes a copy of the conversation under a new session ID on the agent's machine, with the entry's text replaced, and sends the runner's ~switch~ to the copy ([[*The runner's requests]]). The runner refuses it while a turn runs or the queue holds a prompt. The page sends the session that it shows, and the server answers 409 when the agent runs another one now. For Claude, Codex, and Pi, only the message's one text that equals the entry's changes: its string content or one of its text blocks, and for a prompt that Claude got during a turn, its copy in the system reminder too; a text that the transcript keeps in a wrapper, or twice in one message, cannot change, and neither can a Codex prompt with images (=src/conversation/edited-copy.ts=). For Antigravity, the server runs ~ama agent edit-copy~ on the agent's machine (=src/conversation/antigravity-store.ts=), which copies the transcript, brain media, and SQLite database under a new UUID and rewrites the prompt's or reply's text in both the transcript line and the step's protobuf payload, refusing replies that carry thought/reply signatures, structured steps, or signed tool calls, entries dropped by a rewind or hidden behind a compaction, and edits while a rewind is pending.
-- Mark read :: the conversation page marks an unread agent read when it opens, when its window becomes the active one, when Robert comes back to its tab or clicks or types on it, and when the agent ends a turn while the page is in front. Each time the page must be visible, its window the active one, and the browser window must have the focus: Robert may work in another window next to the page, and a tab behind another window that reloads for new code marks nothing. Firefox may focus a new page a moment after the page learns the agent's state, without a focus event, so for 3 s after that the page looks for the focus itself, and marks once it has it. The server sends the runner's ~read~ with the turn count that the page shows, so an old page never marks a newer turn ([[*Status and unread]]). A read in any dashboard marks the agent read for all of them.
+- Mark read :: the conversation page marks an unread agent read when it opens, when its window becomes the active one, when Robert comes back to its tab or clicks or types on it, and when the agent ends a turn while the page is in front. Each time the page must be visible, its window the active one, and the browser window must have the focus: Robert may work in another window next to the page, and a tab behind another window that reloads for new code marks nothing. Firefox may focus a new page a moment after the page learns the agent's state, without a focus event, so for 3 s after that the page looks for the focus itself, and marks once it has it. The server sends the runner's ~read~ with the turn count that the page shows, so an old page never marks a newer turn ([[*Status and unread]]). After =C-u C-M-u= marked the agent unread while staying on the page, that page does not mark it read again until a new turn ends or the conversation opens again. A read in any dashboard marks the agent read for all of them.
 - Mark unread :: the status menu's entry "Mark unread", and =S u= on the overview. The server sends the runner's ~unread~. Only an idle agent can be marked unread, and for an unread one the server does nothing. The mark leaves the record's ~seq~ as it is, so the summary stays current and a silence holds. Its last activity stays, since the transcript gains no message.
 - Switch the model :: the model segment in the mode line of the conversation page, and =m= there. The page asks the server for the models of the agent's program, Claude Code, Codex, or Pi, and for the model and effort that the agent's record names (see [[*Facts about the agents' programs]]). The list starts on the current model, which has a check mark. After a pick, it lists that model's efforts, unless it has none, and starts on the agent's effort, which has a check mark, or else on the model's default, marked "default". The server checks that the model and the effort come from the program's list, and sends the runner's ~set~. A switch applies also during a turn ([[*The harness adapters]]). After the program's models, the list names each other profile of =config.yaml=, under "Move the conversation to another profile", for a harness switch.
 - Harness switch :: moves the agent to another profile of =config.yaml=, with a model and an effort that its program offers ([[*The harness switch]]). In the model switch (D6), a pick of another profile lists that program's models, a pick of a model its efforts, and the pick of an effort, or of a model without efforts, opens the confirmation. For an agent that holds nothing yet (D21), the pick sends the switch at once, without the confirmation, with the same echo and failure notice as a confirmed switch. The page then says that a new session started, since the conversation has no earlier stint to name. While the agent works or prompts wait in its queue, one line takes the place of the profiles, "The agent works, or prompts wait in its queue: stop it first", with the key of the stop (D8). ~ama agent harness~ switches on the agent's machine ([[*The machine commands]]).
@@ -2325,7 +2648,7 @@ Content:
 - A header line under it: the AI summary, its work in Ama Sans semibold and its next step in Ama Sans, with "summary 13:18" in the gutter. It takes a shade of the mode line's blue, with an edge of 2 px, and a bar beside the summary shows the agent's status in its color, so the summary stands apart from the conversation. While the conversation scrolls under the head, it fades out over 32 px there, and a key move keeps the selected block below the fade. It holds nothing else: the view's toggles are in the name's menu and on their keys. On a subagent's page, the header line holds its description and a link to its agent.
   - "summary 13:18" is a button that does what =g= does: it asks the server for a new summary of the agent, also without new activity, as =POST /api/refresh= with the scope =agent= and =force=. While the summary runs, it says "summarizing…", and while it waits, "waiting…", as the overview's mark does. After a failed refresh it says "refresh failed", with the error in its tooltip. An agent without a summary shows "summarize". On a closed agent's, a gone agent's, and a subagent's page, the time does nothing.
   - =t s= and the name's menu hide the whole header line, so the transcript gets its room, and =t s= or the name's menu shows it again. They change this conversation only, in every window that shows it, for as long as a window shows it, and a reload for new code keeps it. When the conversation opens again, it starts with the choice of =C-u t s=. =C-u t s= shows or hides the header line of every open conversation at once, also in the browser's other tabs, and keeps the choice, in ~localStorage~, for the conversations that open later.
-- The page is one column with a margin at each side (~conversation.column~), the frame, centered in the window. The column holds the summary, the transcript's prose, code blocks, tables, and images, the question form, and the prompt box with its line of keys, all between the column's two edges. The gutter at its left holds each entry's time and who speaks, next to the column. The right margin holds the selected block's commands beside its top: copy (=w w=), edit (=e=, on a prompt or a reply only), view (=C-c '=), and open a file (=o=), each a button with its key. A selected block's highlight spans the frame. An image shows at most as wide as the column, and a table or code block wider than the column scrolls sideways inside itself.
+- The page is one column with a margin at each side (~conversation.column~), the frame, centered in the window. The column holds the summary, the transcript's prose, code blocks, tables, and images, the question form, and the prompt box with its line of keys, all between the column's two edges. The gutter at its left holds each entry's time and who speaks, next to the column. The right margin holds the selected block's commands beside its top: pin (=C-x r m=, see [[*Pins]]), copy (=w w=), edit (=e=, on a prompt or a reply only), view (=C-c '=), and open a file (=o=), each a button with its key. A selected block's highlight spans the frame. An image shows at most as wide as the column, and a table or code block wider than the column scrolls sideways inside itself.
 - Both stay at the top. Narrower than the frame, as on a phone, the column takes the window, the right margin and its commands go (their keys and the palette still work), and the mode line takes two lines where one does not hold it, its first with back, the name, and the status, and the header line puts the summary's time on a line under the summary. The context shows its gauge without the word "context", so that the second line fits. Wider, the model, the context, the subagents, and the folder take a second line where the first has no room for them.
 - No page scrolls sideways, at any width. A long workspace, name, labels, model, or folder in a mode line, and a workspace's name and labels in its heading on the overview, end in an ellipsis where they do not fit, and their tooltip shows them in full.
 - On a phone, up to 480 px wide, the mode line is one top line that stays: back as =◀=, the name, the status without the agent's state, =Unread= while the agent is idle (which marks it unread and goes back), a Collapse all / Expand all button while the transcript has foldable blocks (also shown on touch screens), and =Commands=, which opens the palette. Under it, "reconnecting…" while the stream is down, and a closed or gone agent's status, on lines of their own. The folder is in the name's menu. The header line scrolls away with the transcript. While the prompt box or the question shows, the model, the context, the quota, and the subagents sit in a line of 44 px above it, which hides while the on-screen keyboard is open: the page takes the keyboard as open while the visual viewport (~window.visualViewport~) is over 100 px shorter than the window. The line of keys under the box hides. Each choice of the question is 44 px or more.
@@ -2421,6 +2744,28 @@ An agent links each other agent of ama that it names in its replies ([[*Machine 
 - =o= lists the conversation's agent links first, each with its text and the agent's name, such as =the reviewer: quiet-otter-k7m2x=. Open shows the agent's page as a click does, Open in other ama window shows it in the other window of the link's window, as =C-o= does: the next one in the order of =C-x o=, or a new one beside it when the window is alone, and the link's window keeps the keys. Open in the browser opens it in a tab of its own, and Copy copies the agent's name. With the cursor in a block's text on an agent link, =M-RET= (~agent-link-other-window~) shows the agent in the other window and focuses it.
 - A sub-agent's page while "Show sub-agents" is off says that the dashboard hides it, also when the page opens on it, as a link to a worker does. It shows the conversation once the switch goes on, and =t a= turns it on from that page too.
 
+** Pins
+
+Robert pins a block of a conversation that he keeps coming back to, such as the agent's list of things to do that he works through step by step ([[*Prompts][F106]]). The pin box shows a pinned block above the prompt box, so he reads it while he writes, and his place in the conversation, the selection, and the draft stay as they are. Of five mockups (a mode-line drop-down, this dock, marks on a scroll rail with a way back, sticky ghosts of pins out of view, and a floating note), Robert picked the dock on 2026-12-02.
+
+- A pin names a whole block by its address, as an agent link does ([[*Agent links]]): its line's offset, its place in the line, and its line's stamp. Any block that has a stamp can be pinned: a prompt, a reply, a tool call, thinking. A side answer cannot, since it stays out of the conversation.
+- The server keeps an agent's pins with its saved state, by its summary key, in =summaries.json= (=src/view/pins.ts=, =src/server/state.ts=), so every browser and the desktop app show the same pins. They reach the pages with the agent's view (~AgentView.pins~). ~GET /api/agents~ and the CLI leave them out: the agent neither sets nor sees them.
+- A pin belongs to the conversation that holds its block: its stamp tells its line from another one at the same offset. After Claude's ~/clear~ or a New conversation, the pins of the old conversation do not show, and a resume of it brings them back. An edit's copy keeps its lines' offsets and times, and a harness switch keeps the chain's offsets, so their pins stay. A rewind that drops a pinned block keeps its pin, and the pin box marks it "rewound".
+- A pin lasts as long as its agent's saved state. A closed agent's page shows its pins read-only: the pin box alone, without a prompt box. The list of all pins (=C-x r L=) can still unpin them: the pins route takes a closed agent too. Nothing removes them: a Forget leaves them in =summaries.json=, as it leaves the agent's labels and summary.
+- A pin's name is Robert's (C-x r l, Rename), or else the block's first heading or first sentence, up to 60 characters.
+
+The conversation page (=src/page/pins.ts=, =src/page/conversation.ts=):
+- A pinned block says "pinned" under its time in the gutter. The selected block's commands in the right margin start with "pin", which says "unpin" in the pins' cyan on a pinned block, and does what =C-x r m= does.
+- The pin box sits in the dock above the side chat's box, and both above the prompt box. Folded, it is one line: the pin's name, what and when, such as "reply at 08:08", the block's next words, and with several pins "‹ 1/2 ›" to step through them. Open, the pinned block shows above that line, as the conversation renders it, and scrolls inside the box. The line then offers "go to", "unpin", and "fold". =C-x r b= or a click on the line opens or folds it. Whether it is open, and which pin it shows, hold per agent for the browser tab, in ~sessionStorage~, as the side chat does, so every window of the agent shows the same.
+- The open box's block is one of the page's blocks, as a side answer is: the selection, the cursor in a block's text, and the search go from the conversation's last block into the pin's block, on into the side chat's blocks, and into the prompt box, and back. Opening the box from the prompt box leaves the focus there.
+- The block commands act on the pin's block as on the conversation's: copy (=w w=, =w b=), quote (=w >=, =w <=), view (=C-c '=), and unpin (=C-x r m=). Edit (=e=) and rewind (=r=) first go to the block in the conversation, and act there.
+- The conversation, the open pin box, and the open side chat are the page's parts, in that order above the prompt box. =M->= goes to the end of the part that holds the cursor, and from there to the end of the next part, and last to the end of the prompt box. =M-<= goes the other way, to the parts' starts. With ~windmove-prompts~, =s-n= and =s-p= step from part to part and into the prompt box, each part back to where its cursor last was, and go on to the window above or below only from the conversation or the prompt box (see [[*Frame and buffers]]).
+- =M-.= goes to the pinned block in the conversation, also when it sits on an older page, which it loads, as an agent link to a block does. =M-,= goes back to where =M-.= left: the scroll, the selection, and the focus of the prompt box.
+- The box shows a pin whose block the page did not load from its line, which it loads once (~GET entry?at=~).
+- =C-x r l= lists the pins in the palette, with Show it in the pin box (=RET=), Go to the block, Rename, and Unpin. The list starts on the pin that the box shows.
+- =C-x r n= and =C-x r p= show the next and the previous pin in the box, round from the last to the first, and leave the box open or folded.
+- =C-x r L= lists the pins of all agents, open and closed, the newest block first (~GET /api/pins~): Open shows the conversation at the pinned block in the active window, and Unpin takes the pin off, also a closed agent's. Each pin keeps its block's first words as its title from when it was pinned, which this list shows without reading the block. A pin from before titles shows as "A pinned block" until a name.
+
 ** Recently closed agents
 
 A page at =/closed= lists the agents that closed in the last 365 days, with what the dashboard knew about them when they closed. The menu of =ama= in the overview's mode line leads to it, and so does the command ~recently-closed~.
@@ -2485,7 +2830,7 @@ What counts:
 How the server reads them (=src/server/stats.ts=):
 - One script per transcript, on the agent's machine, prints the lines that the turns need: for Claude Code the model's lines, the prompts, and the tool results that failed, without the records of API requests, which fill most of a long transcript. The conversation page's parsers make the items, and =src/conversation/stats.ts= folds them into turns. For that, a ~usage~ item says what its model call spent, and Codex's turn context gives a ~model~ item with the turn's model and effort.
 - =stats.json= in ~--state-dir~ keeps each transcript's turns and the byte that the read reached. The next read takes only what the agent wrote since, for Claude Code and Codex, whose later lines parse without the earlier ones. A Pi, Grok, or Antigravity transcript is read whole each time. An agent that closed is read once, and so is a subagent's transcript that did not change since the last read.
-- ~GET /api/stats~ answers at once with what the file holds. With ~refresh~, it also starts a read, four transcripts at a time. The page asks again every 1.5 s until the read ended.
+- ~GET /api/stats~ answers at once with what the file holds. With ~refresh~, it also starts a read, four transcripts at a time, and answers when the read ended or after 0.5 s, whichever comes first, so a quick read shows its turns at once. The page asks again every 1.5 s until the read ended.
 - A line of more than 1 MB leaves the machine cut and counts nowhere, such as a prompt with large images.
 
 The page (=src/page/stats.ts=) does all the counting, so a filter asks the server nothing:
@@ -2685,10 +3030,13 @@ The state and the view:
 |--------+------+---------|
 | GET | ~/api/state~ | full state: targets, workspaces, agents, summaries, settings, and the code that the server runs ([[*The live commit, the snapshots, and the apply]]) |
 | GET | ~/api/agents~ | the page's view as JSON, for the filters in the query |
+| GET | ~/api/pins~ | ~{pins}~: the pins of every open and closed agent, with the agent's machine, ID, name, and workspace, whether it closed, and the block's time from its address, the newest first (see [[*Pins]]). The pins of a forgotten agent stay out |
 | GET | ~/api/events~ | Server-Sent Events with changes, and the frame's code, for the reload of a changed frame ([[*The pages across an apply]]) |
 | GET | ~/api/code~ | the stream of the code for a tab that still shows a page from before the frame, so that it reloads into the frame |
-| GET | ~/api/pages~ | the code that the server serves, and the open pages with their IDs, for ~ama live eval page/<id>~ |
-| GET, POST | ~/api/eval/<token>~ | The module of an evaluation that ~ama live eval page/<id>~ sent to an open page, as JavaScript, and the page's answer ~{ok, result}~ or ~{ok, error}~. Only a waiting evaluation has a token. No route evaluates code: the page imports the module itself |
+| GET | ~/api/pages~ | the code that the server serves (~served~ for the frame, ~app~ for Ama's logic), and the open pages and connected Ama apps (~page: "app"~, with ~bootstrap~) with their IDs, for ~ama live status~ and ~ama live eval~ |
+| GET | ~/api/app/logic~ | the desktop app's logic bundle as a Node ES module, with ~Cache-Control: no-store~, ~X-Ama-Needs~, and ~X-Ama-Hash~. With ~?hash=<sha256>~, answers 404 when the served hash differs ([[*The backend's side]]) |
+| GET | ~/api/app/events~ | Server-Sent Events for a connected Ama desktop app (~?app-id=<id>&code=<hash>&bootstrap=<n>~): writes ~retry: 300~, sends ~event: code~ (~{hash, needs}~), sends ~: ping~ every 60 s, and carries ~event: eval~ tokens ([[*The backend's side]]) |
+| GET, POST | ~/api/eval/<token>~ | The module of an evaluation that ~ama live eval page/<id>~ or ~ama live eval app/<id>~ sent to an open page or connected app, as JavaScript, and its answer ~{ok, result}~ or ~{ok, error}~. Only a waiting evaluation has a token. No route evaluates code: the page or app imports the module itself |
 | POST | ~/api/refresh~ | ~{scope: "all" or "workspace" or "agent", machine, workspace_id, agent_id, force, wait}~ |
 | POST | ~/api/settings~ | ~{showSubAgents, autoSummaries}~, either or both; answers with both |
 | POST | ~/api/unsilence~ | ~{}~: ends every silence. Answers ~{unsilenced}~, the number of agents it unsilenced |
@@ -2731,6 +3079,7 @@ An agent's actions, under ~/api/agents/<machine>/<agent>/~ (see [[*Agent actions
 | POST | ~reply~ | ~{draft}~: answers ~{text}~, a recommended reply for the agent, from its summary, its transcript excerpt, and the draft, written by the harness of =config.yaml='s reply section. 502 when the harness fails |
 | POST | ~status~ | ~{status}~: ~needs_you~, ~in_progress~, or ~done~, set by hand until the agent's next summary, or ~silenced~ until the agent does something |
 | POST | ~labels~ | ~{add, remove}~, either or both, each a list of label names: changes the labels stored on the agent (see [[*Labels]]). Answers ~{labels}~, the labels then stored on it. 400 for a bad name |
+| POST | ~pins~ | ~{action: "pin" \vert "unpin", block}~, or ~{action: "rename", block, name}~ with null for the block's first words: changes the agent's pins (see [[*Pins]]). ~block~ is a block's address, ~<offset>.<place>.<stamp>~. Answers ~{pins}~ |
 | GET | ~files~ | the files in the agent's working directory and below it, and their folders, as paths relative to it, a folder's with a "/" at the end, for the completion of files with =C-x C-f= (see [[*Agent actions]]). Up to 50,000 files. With =?folder=/…/=, what that folder holds, as absolute paths |
 | GET | ~words~ | ~{texts}~: the newest prompts and replies of the other conversations, for the completion of words (see [[*Agent actions]]). The least fitting come first: the conversations in other working directories before those in the agent's own, each group oldest first. Empty while ~completion.other-conversations~ is off. The answer is gzipped |
 | GET | ~live~ | Server-Sent Events: the newest page of entries, then each new entry, the agent's view, conversation changes, and the reply that the harness writes now |
@@ -2867,13 +3216,13 @@ The other commands need no dashboard:
 - ~ama mcp~ reads and changes the MCP servers in the harnesses' config files of this machine ([[*The MCP command]]).
 - ~ama show FILE [--title TITLE]~ shows an HTML page or a picture in the conversation of the agent that runs it ([[*Artifacts]]).
 - ~ama quota [--me | --agent ID] [--model MODEL] [--session NAME] [--format md|json]~ prints the model accounts' quota and forecasts from the snapshot pushed to this machine's runtime folder, and with ~--me~ or ~--agent ID~ adds that agent's and its local workers' spend and estimated quota window share ([[*Quota]]).
-- ~ama app [URL...]~ runs Ama, the desktop app, through ~$AMA_APP~ with any URLs to open, and fails when ~$AMA_APP~ is unset. ~ama app --settings~ prints =config.yaml='s ~app~ section as JSON, for the app's bootstrap.
+- ~ama app [URL...]~ runs Ama, the desktop app, through ~$AMA_APP~ with any URLs to open, and fails when ~$AMA_APP~ is unset. ~ama app --settings [--config FILE]~ prints =config.yaml='s ~app~ section as JSON, for the app's bootstrap ([[*Config and ama app]]).
 - ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, ~close~, which tells it how it closes itself, ~quota~, which tells it how it checks model pool quota and paces work, and ~live~, which tells a meta agent how it changes the running app.
 - ~ama run~ is an agent's runner, which only its unit starts.
 
 ** User service
 
-- The flake exports a home-manager module with options for ~enable~, ~package~, ~session~, ~port~, ~configFile~, and ~tailnet~ (=nix/module.nix=). ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
+- The flake exports a home-manager module with options for ~enable~, ~app.enable~, ~package~, ~session~, ~port~, ~configFile~, and ~tailnet~ (=nix/module.nix=). Turning on ~app.enable~ (off by default) changes ~package~'s default from ~packages.<system>.default~ to ~packages.<system>.app~, installing Ama (desktop entry and icon on Linux, =Ama.app= on macOS). ~configFile~ is a string, not a Nix path: a path would copy the file into the store, and edits would not reach the service.
 - The module also puts the package on Robert's ~PATH~, for the CLI and the machine commands.
 - It runs ~ama serve~ as a systemd user service on Linux and a launchd agent on macOS. The service must find ~codex~ and ~ssh~, and use Robert's SSH config and Codex login. The macOS agent uses the Nix profile's programs and starts at login. Its log is =~/Library/Logs/all-my-agents.log=. The Linux service starts and stops with the desktop session (~graphical-session.target~): the desktop's opener needs its display variables, and a service that started before the desktop, as at boot with lingering, lacks them.
 - Each agent's runner is a unit of its own, so a restart of the service touches no agent ([[*The runner]]). On Linux it is a systemd user unit. Without lingering, systemd stops the runners at the user's last logout, so the module warns when NixOS leaves lingering off. On macOS it is a launchd job of the user's Background domain, which needs nothing from the module.
@@ -2900,6 +3249,7 @@ Robert opens the dashboard from his other machines at =https://storm.example.ts.
 - Unit tests run the runner's code in the test process with the fake harness, without a unit.
 - Unit tests of an adapter replay recorded protocol lines through a fake child process and check the record and the answers. The lines are fixtures under =src/runner/fixtures/<harness>/=.
 - The smoke check and the browser checks start fake agents as real units: systemd user units on Linux, and launchd jobs on macOS. ~just live~ runs on Linux only, as the live changes do.
+- ~just app~ (=test/app*.ts=) runs Ama against fake agents inside a private headless GNOME Wayland session with IBus (=test/gnome-session.ts=) or a private Xvfb display with =xdotool=, never on Robert's display, with temporary ~HOME~ and ~--user-data-dir~. The checks that use =test/gnome-session.ts='s ~buildApp~ run ~$AMA_APP~ when it is set (such as ~$(nix build .#app --print-out-paths)/libexec/all-my-agents/ama-app~), else build the app's files with ~bun build~ and run ~$AMA_ELECTRON~ or nixpkgs's ~electron_45~. =test/app.ts=, =test/app-chrome.ts=, and =test/app-session.ts= always build the files and take Electron from ~$AMA_ELECTRON~ or nixpkgs.
 - A test stops only the units that it started, by the names it gave them.
 - A live check runs a real harness in a scratch folder, with copies of the configs (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~), in a session of its own.
 

@@ -45,6 +45,8 @@ beforeEach(async () => {
     AMA_SESSION: name(),
     // No file: the default profiles, never Robert's config.
     AMA_CONFIG: join(root, "config.yaml"),
+    // A wait's settle: no check here waits for a background task's turn.
+    AMA_SETTLE_MS: "200",
   };
   await ama([
     "workspace",

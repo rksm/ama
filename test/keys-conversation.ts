@@ -960,7 +960,7 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
   /** The room under the agent panel, at the dock's bottom. */
   const roomBelow = () =>
     js<number>(`(() => {
-      const panel = document.getElementById("dock-line").nextElementSibling;
+      const panel = document.querySelector("#dock .agent-panel");
       return document.getElementById("dock").getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
     })()`);
   /** Opens the palette, the help, and the name's menu, and says how many of their keys show. */
@@ -1006,6 +1006,7 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
         `[...document.querySelectorAll(".window button:has(kbd)")].map((b) => [...b.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("").trim())`,
       ),
     ).toEqual([
+      "pin",
       "copy",
       "edit",
       "view",
@@ -1600,7 +1601,9 @@ test("/btw asks a side question, the box asks follow-ups, C-c b sets the chat as
       `document.querySelector("#dock .side-exchange.selected")?.dataset.key`,
     );
   await press("ESC");
-  await press("M->");
+  // M-> goes to the end of the conversation, and from there of the side chat.
+  for (let i = 0; i < 3 && (await selectedSide()) !== "side-1"; i++)
+    await press("M->");
   expect(await selectedSide()).toBe("side-1");
   await js(`navigator.clipboard.writeText("")`);
   await press("w w");
@@ -4437,6 +4440,59 @@ test("C-M-u marks an idle agent unread and goes back to the overview, which sele
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
+});
+
+test("C-u C-M-u marks an idle agent unread and stays on the conversation page, from both the prompt box and the list, until a new turn ends", async () => {
+  await session.workspace("marked-stay", "marked-stay", "/tmp");
+  const stay = await session.agent("marked-stay", "marked-stay", {
+    folder: "/tmp",
+  });
+  const agentInfo = async () => {
+    const res = await fetch(new URL("api/agents", base));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === stay);
+  };
+  const unread = async () => (await agentInfo())?.unread;
+  await waitFor(async () => (await unread()) !== undefined, "stay");
+  await session.prompt(stay, "hello");
+  await waitFor(async () => (await unread()) === true, "first turn");
+
+  const pageUrl = new URL(`agents/local/${encodeURIComponent(stay)}`, base)
+    .href;
+  await load(pageUrl);
+  await waitFor(async () => (await unread()) === false, "read on open");
+
+  // Focus starts in the prompt box: C-u C-M-u marks unread and stays on the page.
+  await press("C-u C-M-u");
+  await waitFor(
+    async () => (await unread()) === true,
+    "unread from prompt box",
+  );
+  expect(await js<string>("location.pathname")).toBe(
+    `/agents/local/${encodeURIComponent(stay)}`,
+  );
+  // Leaving the prompt box and moving around must not mark it read again.
+  await leavePromptBox();
+  await press("p");
+  await Bun.sleep(400);
+  expect(await unread()).toBe(true);
+
+  // A new turn finishes while the page is focused, so markRead resumes and marks it read.
+  await session.prompt(stay, "second");
+  await waitFor(async () => {
+    const a = await agentInfo();
+    return a?.context?.tokens === 2000 && a.unread === false;
+  }, "second turn read");
+
+  // From the list (outside the prompt box), C-u C-M-u also marks unread and stays.
+  await press("C-u C-M-u");
+  await waitFor(async () => (await unread()) === true, "unread from list");
+  expect(await js<string>("location.pathname")).toBe(
+    `/agents/local/${encodeURIComponent(stay)}`,
+  );
+  await press("n");
+  await Bun.sleep(400);
+  expect(await unread()).toBe(true);
 });
 
 test("a click on the model's segment picks a model and then its effort in its menu, the agent gets its commands, and m lists the models in the palette", async () => {

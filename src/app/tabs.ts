@@ -1,10 +1,10 @@
-// The tabs' state and its rules (APP.org, "The logic"). Everything here is
+// The tabs' state and its rules (BRIEF.org, "The app's logic"). Everything here is
 // plain data and pure functions, with no Electron import, so `bun test` runs
 // it and the state survives a logic swap on the host.
 
 import type { SavedStorage, TabInfo, TabMarks } from "../shared/app.ts";
 
-/** How many closed tabs the reopen stack keeps (APP.org, "The logic"). */
+/** How many closed tabs the reopen stack keeps (BRIEF.org, "The app's logic"). */
 export const MAX_REOPEN = 10;
 
 /** Plain data for one open tab. */

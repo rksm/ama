@@ -162,7 +162,8 @@ filters-per-tab: true
 # from the mark to the cursor. C-u C-SPC jumps to the mark and takes the next
 # one off the field's mark ring, and C-x C-x swaps the cursor and the mark.
 # The cursor shows as a steady block where the browser can: Chrome, not
-# Firefox 158.
+# Firefox 158. C-v and M-v scroll the text a screen and take the cursor
+# along, as in Emacs, and C-y pastes.
 emacs-selection: false
 
 # Whether the prompt box is a step of s-n and s-p, the moves to the window
@@ -403,8 +404,8 @@ quota:
   refresh-minutes: 5
   auto-refresh: true
 
-# Ama, the desktop app (APP.org). The app reads this section at launch
-# through `ama app --settings`.
+# Ama, the desktop app (BRIEF.org, "Config and ama app"). The app reads this
+# section at launch through `ama app --settings`.
 app:
   # The dashboard backend that the app opens, an http or https URL, or null
   # for http://127.0.0.1:4781. A URL on `ama app`'s command line wins.
@@ -517,7 +518,7 @@ keys:
     resume-list: [s-R]
     cancel: [C-g, ESC]
     new-tab: [s-T, C-T, C-x t 2]
-    close-tab: [C-x t 0]
+    close-tab: [C-x t 0, s-w]
     rename-tab: [C-x t r]
     next-tab: [C-TAB, C-PgDn, C-x t o]
     previous-tab: [C-S-TAB, C-PgUp, C-x t O]
@@ -525,6 +526,15 @@ keys:
     move-tab-left: [C-S-PgUp]
     reopen-tab: [C-x t u]
     switch-to-tab: [C-x t RET]
+    select-tab-1: [s-1]
+    select-tab-2: [s-2]
+    select-tab-3: [s-3]
+    select-tab-4: [s-4]
+    select-tab-5: [s-5]
+    select-tab-6: [s-6]
+    select-tab-7: [s-7]
+    select-tab-8: [s-8]
+    select-tab-9: [s-9]
     close-other-tabs: [C-x t 1]
     history-back: [M-←]
     history-forward: [M-→]
@@ -542,6 +552,7 @@ keys:
     windmove-down: [s-n]
     switch-to-buffer: [C-x b, s-t]
     switch-to-buffer-other-window: [C-x 4 b]
+    all-pins: [C-x r L]
     previous-buffer: [C-x ←]
     next-buffer: [C-x →]
     kill-buffer: [C-x k]
@@ -704,9 +715,17 @@ keys:
     edit-block: [e]
     rewind: [r]
     mark-unread: [C-M-u]
+    mark-unread-stay: [C-u C-M-u]
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
     close-side-question: [C-c B]
+    pin-block: [C-x r m]
+    pin-box: [C-x r b]
+    pins: [C-x r l]
+    next-pin: [C-x r n]
+    previous-pin: [C-x r p]
+    go-to-pinned: [M-.]
+    back-from-pinned: ["M-,"]
     scroll-down: [PgDn]
     scroll-up: [PgUp]
     save-edit: [C-c C-c]

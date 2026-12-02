@@ -1,8 +1,9 @@
-// Browser checks of the page side of Ama, the desktop app (APP.org,
-// src/page/app-bridge.ts, keys.ts, keyboard.ts, frame.ts, reload.ts) in
-// headless Chrome with a stand-in window.amaApp injected before page scripts
-// run: app-only keys with and without the bridge, switch-to-tab, saved and
-// marks reports, snapshot capture, and restored tabs with closed agents.
+// Browser checks of the page side of Ama, the desktop app (BRIEF.org,
+// "The bridge and the preload", src/page/app-bridge.ts, keys.ts, keyboard.ts,
+// frame.ts, reload.ts) in headless Chrome with a stand-in window.amaApp
+// injected before page scripts run: app-only keys with and without the bridge,
+// switch-to-tab, saved and marks reports, snapshot capture, and restored tabs
+// with closed agents.
 // Run with `just keys ./test/keys-app.ts`.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -202,6 +203,7 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
   for (const key of [
     "C-x t 2",
     "C-x t 0",
+    "s-w",
     "C-TAB",
     "C-PgDn",
     "C-x t o",
@@ -218,6 +220,7 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
   }
   expect(await bridgeCalls()).toEqual([
     { command: "new-tab", args: {} },
+    { command: "close-tab", args: {} },
     { command: "close-tab", args: {} },
     { command: "select-tab", args: { step: 1 } },
     { command: "select-tab", args: { step: 1 } },
@@ -283,6 +286,19 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
     { command: "tabs", args: {} },
     { command: "select-tab", args: { id: "t2" } },
   ]);
+
+  // s-2 goes to the strip's second tab, and s-3 says that there is none.
+  await clearCalls();
+  await press("s-2");
+  await until(`window.__appCalls.some((c) => c.command === "select-tab")`);
+  expect(await bridgeCalls()).toEqual([
+    { command: "tabs", args: {} },
+    { command: "select-tab", args: { id: "t2" } },
+  ]);
+  await clearCalls();
+  await press("s-3");
+  await until(`document.getElementById("echo")?.textContent === "No tab 3"`);
+  expect(await bridgeCalls()).toEqual([{ command: "tabs", args: {} }]);
 
   // M-← and M-→ step through the tab's history, also from the conversation's prompt box.
   await js(

@@ -1,5 +1,5 @@
-// Local HTML pages owned by the logic (APP.org, "Tabs and the strip" and
-// "Links, navigation, and permissions"):
+// Local HTML pages owned by the logic (BRIEF.org, "Tabs and the strip" and
+// "Links, navigation, permissions, and Chrome features"):
 // 1. The Emacs tab-bar-mode strip (mockup 2): 30 px flat Iosevka segments on
 //    --hdr, 1 px dividers, selected tab in --ml with a 2 px --focus top bar,
 //    blocked/unread marks with counts, muted unloaded tabs without marks,

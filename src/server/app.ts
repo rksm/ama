@@ -1,5 +1,5 @@
-// The server's side of Ama, the desktop app (APP.org, "The backend's side"),
-// plus the local `ama app` CLI command (`APP.org`, "Config and `ama app`"):
+// The server's side of Ama, the desktop app (BRIEF.org, "The backend's side"),
+// plus the local `ama app` CLI command (BRIEF.org, "Config and ama app"):
 // builds `src/app/logic.ts` into a Node ES module with `electron` left
 // external, serves the bundle at `GET /api/app/logic` (`APP_ROUTES.logic`),
 // and serves the app's Server-Sent Events stream at `GET /api/app/events`
@@ -97,7 +97,7 @@ export const APP_USAGE = `Usage:
       --config defaults to $AMA_CONFIG, else ~/.config/all-my-agents/config.yaml.`;
 
 /**
- * `ama app [URL...]` and `ama app --settings` (APP.org, "Config and `ama app`").
+ * `ama app [URL...]` and `ama app --settings` (BRIEF.org, "Config and ama app").
  * Runs `$AMA_APP` with all arguments, or prints config.yaml's `app` section as JSON.
  */
 export async function appCommand(

@@ -67,6 +67,11 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
     else if (e.shiftKey && e.code === "Comma") key = "<";
     else if (e.shiftKey && e.code === "Period") key = ">";
   }
+  // Chrome on macOS gives Cmd-Shift-T the key "t", where Linux gives "T".
+  // A letter names its Shift by its case, so a chord with Shift takes the
+  // upper case. Plain Shift stays as it is, so Caps Lock still types.
+  if (e.shiftKey && (e.metaKey || e.ctrlKey) && /^[a-z]$/.test(key))
+    key = key.toUpperCase();
   const named = NAMED[key];
   const printable = named === undefined && [...key].length === 1;
   return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${e.shiftKey && !printable ? "S-" : ""}${e.metaKey ? "s-" : ""}${named ?? key}`;
@@ -173,6 +178,19 @@ const PREFIX_ARGUMENT = {
   keys: ["C-u"],
 } as const;
 
+/**
+ * The app-only command that goes to the tab at place `n` of the strip, on
+ * s-n, as Chrome's Ctrl-1 to Ctrl-9 and Emacs's tab-bar-select-tab do.
+ */
+function selectTab<N extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9>(n: N) {
+  return {
+    name: `select-tab-${n}`,
+    label: `Go to tab ${n}`,
+    keys: [`s-${n}`],
+    appOnly: true,
+  } as const;
+}
+
 export const EVERYWHERE = {
   title: "Everywhere, also in text fields",
   context: "everywhere",
@@ -198,7 +216,7 @@ export const EVERYWHERE = {
     {
       name: "close-tab",
       label: "Close the tab or window",
-      keys: ["C-x t 0"],
+      keys: ["C-x t 0", "s-w"],
     },
     {
       name: "rename-tab",
@@ -241,6 +259,15 @@ export const EVERYWHERE = {
       keys: ["C-x t RET"],
       appOnly: true,
     },
+    selectTab(1),
+    selectTab(2),
+    selectTab(3),
+    selectTab(4),
+    selectTab(5),
+    selectTab(6),
+    selectTab(7),
+    selectTab(8),
+    selectTab(9),
     {
       name: "close-other-tabs",
       label: "Close every other tab",
@@ -342,6 +369,12 @@ export const WINDOWS = {
       label:
         "Pick a buffer for the other window, which a split makes if needed",
       keys: ["C-x 4 b"],
+    },
+    {
+      name: "all-pins",
+      label:
+        "List the pins of all agents, the newest block first, to open one in the window or unpin it",
+      keys: ["C-x r L"],
     },
     {
       name: "previous-buffer",
@@ -894,12 +927,14 @@ export const MULTIPLE_CURSORS = {
     },
     {
       name: "mc/cycle-forward",
-      label: "Move to the next cursor, after the last to the first",
+      label:
+        "Move to the next cursor, after the last to the first. Without other cursors, with emacs-selection: scroll the text one screen down",
       keys: ["C-v"],
     },
     {
       name: "mc/cycle-backward",
-      label: "Move to the previous cursor, before the first to the last",
+      label:
+        "Move to the previous cursor, before the first to the last. Without other cursors, with emacs-selection: scroll the text one screen up",
       keys: ["M-v"],
     },
   ],
@@ -1445,11 +1480,12 @@ const POINT: readonly string[] = [
 
 /**
  * Marks the agent unread and goes back to the overview, to come back to it
- * later. The conversation page binds it in the list and in the panel.
+ * later. With C-u, stays on the page. The conversation page binds it in the
+ * list and in the panel.
  */
 const MARK_UNREAD = {
   name: "mark-unread",
-  label: "Mark the agent unread, and go back to the overview",
+  label: "Mark the agent unread and go back to the overview (with C-u, stay)",
   keys: ["C-M-u"],
 } as const;
 
@@ -1503,13 +1539,14 @@ export const CONVERSATION = [
       ...PROMPT_MOVES,
       {
         name: "first-block",
-        label: "First loaded block",
+        label:
+          "The start of this part: the conversation, the pin box, or the side chat. From there: the start of the part above",
         keys: ["M-<"],
       },
       {
         name: "last-block",
         label:
-          "The end of the last block, and follow new entries. From there: the end of the prompt box",
+          "The end of this part, and in the conversation follow new entries. From there: the end of the part below, and last of the prompt box",
         keys: ["M->"],
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
@@ -1563,6 +1600,53 @@ export const CONVERSATION = [
         name: "close-side-question",
         label: "Close the side question, with its answers",
         keys: ["C-c B"],
+      },
+    ],
+  },
+  {
+    title: "Pins, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "pin-block",
+        label: "Pin the selected block, or unpin it",
+        keys: ["C-x r m"],
+      },
+      {
+        name: "pin-box",
+        label: "Open the pin box above the prompt box, or fold it",
+        keys: ["C-x r b"],
+      },
+      {
+        name: "pins",
+        label: "List the pins, to show, rename, or unpin one",
+        keys: ["C-x r l"],
+      },
+      {
+        name: "next-pin",
+        label: "Show the next pin in the pin box",
+        keys: ["C-x r n"],
+      },
+      {
+        name: "previous-pin",
+        label: "Show the previous pin in the pin box",
+        keys: ["C-x r p"],
+      },
+    ],
+  },
+  {
+    title: "Pinned blocks",
+    context: "list",
+    commands: [
+      {
+        name: "go-to-pinned",
+        label: "Go to the pin box's block in the conversation",
+        keys: ["M-."],
+      },
+      {
+        name: "back-from-pinned",
+        label: "Go back to where M-. left",
+        keys: ["M-,"],
       },
     ],
   },
@@ -1750,7 +1834,7 @@ export const CONVERSATION = [
       {
         name: "prefix-argument",
         label:
-          "Prefix argument: the next t s applies to every conversation, the next resume-list picks a list",
+          "Prefix argument: the next t s applies to every conversation, the next C-M-u stays here, the next resume-list picks a list",
         keys: ["C-u"],
       },
     ],
@@ -1776,6 +1860,11 @@ export const CONVERSATION = [
         keys: ["C-c C-r"],
       },
       MARK_UNREAD,
+      {
+        name: "mark-unread-stay",
+        label: "Mark the agent unread and stay on this page",
+        keys: ["C-u C-M-u"],
+      },
       SEARCH_PROMPTS,
       INSERT_CONVERSATION,
       ...SENT_PROMPTS,

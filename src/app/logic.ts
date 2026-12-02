@@ -1,4 +1,4 @@
-// The app's live logic (APP.org, "The logic"). Served by the backend and
+// The app's live logic (BRIEF.org, "The app's logic"). Served by the backend and
 // swapped in place without restarting Ama, so all persistent state lives on
 // `host` as plain data and every listener/handler ends when `signal` aborts.
 
@@ -75,13 +75,22 @@ import {
 
 export { NEEDS } from "./needs.ts";
 
-/** How often a failed tab probes the backend before reloading (APP.org). */
+/**
+ * How often a failed tab probes the backend before reloading (BRIEF.org,
+ * "Links, navigation, permissions, and Chrome features").
+ */
 const RETRY_MS = 2_000;
 /** Maximum time to wait for a tab's sessionStorage capture during normal saves. */
 const CAPTURE_MS = 500;
-/** Maximum time to wait for a tab's snapshot + storage capture on quit (APP.org). */
+/**
+ * Maximum time to wait for a tab's snapshot + storage capture on quit
+ * (BRIEF.org, "App sessions").
+ */
 const QUIT_SNAPSHOT_MS = 2_000;
-/** Minimum interval between debounced session saves triggered by `saved` (APP.org). */
+/**
+ * Minimum interval between debounced session saves triggered by `saved`
+ * (BRIEF.org, "App sessions").
+ */
 const SAVE_DEBOUNCE_MS = 1_000;
 /** How recently a tab must have seen user input for `window.open` to take effect (matches Chrome's 5 s transient activation). */
 const USER_GESTURE_MS = 5_000;
@@ -735,7 +744,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   }
 
   // ---------------------------------------------------------------------------
-  // Session capture, save, and quit sequence (APP.org, "Sessions")
+  // Session capture, save, and quit sequence (BRIEF.org, "App sessions")
 
   /** Sends `snapshot` to a tab's top frame and waits for preload's ack up to `timeoutMs`. */
   function requestSnapshot(
@@ -964,7 +973,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 
   async function closeOneTab(tabId: string): Promise<void> {
     if (closingTabs.has(tabId) || !findTab(tabId)) return;
-    // Last tab: save the session with this tab first, then quit (APP.org).
+    // Last tab: save the session with this tab first, then quit (BRIEF.org, "App sessions").
     if (host.tabs.tabs.length === 1) {
       await saveAndQuit();
       return;

@@ -840,15 +840,19 @@ test("a tab saves only the settings it changed, so an older tab keeps another ta
   );
 });
 
-test("C-x t 0 closes the tab, also from a text field, and says so when the browser keeps it open", async () => {
+test("C-x t 0 and s-w close the tab, also from a text field, and say so when the browser keeps it open", async () => {
   // A stand-in, since storm's Chrome lets the page close the test's tab.
   await js("window.closes = 0; window.close = () => { window.closes++; }");
   await press("C-x t 0");
   expect(await js<number>("window.closes")).toBe(1);
   expect(await text("#echo")).toBe("The browser keeps this tab open");
+  await press("s-w");
+  expect(await js<number>("window.closes")).toBe(2);
   await press("/");
   await press("C-x t 0");
-  expect(await js<number>("window.closes")).toBe(2);
+  expect(await js<number>("window.closes")).toBe(3);
+  await press("s-w");
+  expect(await js<number>("window.closes")).toBe(4);
 });
 
 test("1 to 5 switch the presets, and t d and the mode line's count toggle Done", async () => {
@@ -2572,25 +2576,21 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
 test("the prompt box scrolls its cursor into view after a move that the page makes, as M-> and M-<, and C-l scrolls the cursor's line to the center, the top, and the bottom", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   const preview = `${box}.parentElement.querySelector(".overtype-preview")`;
-  const scroll = () =>
-    js<number[]>(
-      `[${box}.scrollTop, ${box}.scrollHeight - ${box}.clientHeight, ${preview}.scrollTop]`,
-    );
   await select(agentKey(pane.idle));
   await press("C-RET");
   const text = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
   await js(
     `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(text)})`,
   );
+  // OverType's preview follows the box at the box's scroll event, which
+  // Chrome fires at the next frame, before it paints: so the check waits
+  // for both.
   await press("M-<");
-  await until(`${box}.scrollTop === 0`);
-  expect((await scroll())[2]).toBe(0);
+  await until(`${box}.scrollTop === 0 && ${preview}.scrollTop === 0`);
   await press("M->");
   await until(
-    `${box}.scrollTop > 0 && ${box}.scrollTop === ${box}.scrollHeight - ${box}.clientHeight`,
+    `${box}.scrollTop > 0 && ${box}.scrollTop === ${box}.scrollHeight - ${box}.clientHeight && ${preview}.scrollTop === ${box}.scrollTop`,
   );
-  const [top, , previewTop] = await scroll();
-  expect(previewTop).toBe(top);
   // C-l scrolls the cursor's line to the center, then the top, then the
   // bottom of the box, inside its padding.
   const line = `[...${preview}.querySelectorAll("div")].find((d) => d.textContent === "line 30")`;
@@ -2805,12 +2805,15 @@ test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, C-v and M
       async () => (await value()) === "abab\ncdcd\nefefab\ncd\nef",
       "all kills after the cursors",
     );
-    // Without other cursors, C-v keeps the browser's paste.
-    expect(await prevented("C-v")).toBe(false);
+    // Without other cursors, with emacs-selection, C-v scrolls the text a
+    // screen, as M-v does, and C-y pastes.
+    expect(await prevented("C-v")).toBe(true);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
   await waitFor(async () => (await setting()) === false, "emacs-selection");
+  // Without emacs-selection, C-v keeps the browser's paste.
+  expect(await prevented("C-v")).toBe(false);
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });

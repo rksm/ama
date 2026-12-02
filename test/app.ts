@@ -1,4 +1,4 @@
-// End-to-end check of Ama, the Electron desktop app (APP.org, "Checks"):
+// End-to-end check of Ama, the Electron desktop app (BRIEF.org, "Checks"):
 // builds bootstrap.js, preload.cjs, and logic.js with `bun build`, runs
 // electron_45 inside a private Xvfb display (never Robert's display) with a
 // temporary HOME and --user-data-dir against a test dashboard of fake agents
@@ -580,7 +580,7 @@ describe("Ama desktop app", () => {
         ),
       ).toBe("two");
       // The seed set RESTORED_KEY, and the frame removes it once it checked
-      // the windows' agents (APP.org, "Sessions").
+      // the windows' agents (BRIEF.org, "App sessions").
       await waitFor(
         async () =>
           (await cdpEval<string | null>(

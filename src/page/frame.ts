@@ -125,6 +125,7 @@ import {
   windows,
 } from "./layout.ts";
 import { openOverview } from "./main.ts";
+import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
 import {
@@ -925,9 +926,15 @@ function switchToBufferOtherWindow(): void {
   );
 }
 
+/** C-x r L: the list of all pins, whose Open shows the pin's conversation at its block in the active window. */
+function allPins(): void {
+  void openPinList((address) => show(active, address), allPins);
+}
+
 /** The window commands that change what a window shows (BRIEF.org, "Frame and buffers"). */
 const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "switch-to-buffer": switchToBuffer,
+  "all-pins": allPins,
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "previous-buffer": () => {
     const window = activeWindow();

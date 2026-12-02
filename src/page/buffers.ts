@@ -474,7 +474,7 @@ export function closedBuffers(
 /**
  * Counts the distinct unread and blocked open agents among the buffers that a
  * tab's windows show, reading status and unread from the store as the overview
- * does (APP.org, "Tabs and the strip"). A subagent window counts its parent
+ * does (BRIEF.org, "Tabs and the strip"). A subagent window counts its parent
  * agent, and workers hidden while "Show sub-agents" is off are absent from the
  * store, as on the overview.
  */
@@ -504,7 +504,7 @@ export function tabMarks(
 
 /**
  * In a restored tab, the windows showing an agent's conversation whose machine
- * is online in `targets` and does not list that agent (APP.org, "Sessions").
+ * is online in `targets` and does not list that agent (BRIEF.org, "App sessions").
  * A window whose machine is offline or connecting keeps its address.
  */
 export function restoredMissingAgents<

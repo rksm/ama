@@ -143,6 +143,12 @@ export interface KeyPage<T extends Table> {
    * panel shows.
    */
   focusPanel?: () => boolean;
+  /**
+   * With windmove-prompts, a step of s-n or s-p between the page's own
+   * parts, such as the conversation page's boxes above its prompt box.
+   * Returns false where windmove goes on to the window above or below.
+   */
+  stepPart?: (direction: "up" | "down") => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
   /**
@@ -3167,21 +3173,50 @@ const markAndCycle = (step: 1 | -1) =>
 
 /**
  * mc/cycle-forward and mc/cycle-backward, round from the last cursor to the
- * first and back. Without other cursors, M-v in a page's prompt box scrolls
- * the page a screen up, as in Emacs and as PgUp does there (the page's
- * scroll-up), and C-v keeps its browser meaning, the paste.
+ * first and back. Without other cursors and with emacs-selection, C-v and
+ * M-v scroll the field's text a screen, as in Emacs (scrollText). Without
+ * emacs-selection, M-v in a page's prompt box scrolls the page a screen up,
+ * as PgUp does there (the page's scroll-up), and C-v keeps its browser
+ * meaning, the paste.
  */
 const cycleCursors = (step: 1 | -1) =>
   onCursor(({ field }) => {
     const cursors = cursorsOf(field);
     if (cursors)
       return setCarets(cursors.field, cycle(cursors.carets, step, true));
+    if (savedEmacsSelection() && field instanceof HTMLTextAreaElement)
+      return scrollText(field, step);
     const scroll =
       step === -1 && contexts()[0] === "panel"
         ? active()?.commands["scroll-up"]
         : undefined;
     return scroll ? scroll(false) : PASS;
   });
+
+/**
+ * C-v and M-v in a text field, as Emacs's scroll-up-command and
+ * scroll-down-command: the text scrolls by the field's height less two
+ * lines, and the cursor goes as many lines on, so that it keeps its place
+ * on the screen. With an active mark, it selects as it goes. Where the text
+ * scrolls no further, the cursor goes to the text's end or start, as Emacs
+ * does with scroll-error-top-bottom.
+ */
+function scrollText(field: HTMLTextAreaElement, step: 1 | -1): void {
+  const line = Number.parseFloat(getComputedStyle(field).lineHeight) || 20;
+  const screen = Math.max(1, Math.round(field.clientHeight / line) - 2);
+  const before = field.scrollTop;
+  field.scrollTop = before + step * screen * line;
+  const scrolled = field.scrollTop;
+  const lines = Math.round(Math.abs(scrolled - before) / line);
+  if (lines === 0) {
+    setPoint(field, step > 0 ? field.value.length : 0);
+    return;
+  }
+  const move = onMove((at) => lineMove(at, step > 0 ? "forward" : "backward"));
+  for (let i = 0; i < lines; i++) move();
+  // The cursor's moves scroll the field to show it: the screen's scroll stays.
+  field.scrollTop = scrolled;
+}
 
 /**
  * The last C-l in a text field, as recenter's on a page: the field, its
@@ -3413,6 +3448,22 @@ async function switchToTab(): Promise<void> {
   );
 }
 
+/** Goes to the tab at place `n` of the app's strip (s-1 to s-9). */
+async function selectTabAt(n: number): Promise<void> {
+  const bridge = appBridge();
+  if (!bridge) {
+    echo(NEEDS_APP);
+    return;
+  }
+  try {
+    const tab = (await bridge.call("tabs", {}))[n - 1];
+    if (tab) await bridge.call("select-tab", { id: tab.id });
+    else echo(`No tab ${n}`);
+  } catch (err) {
+    echo(`Going to tab ${n} failed: ${errorMessage(err)}`);
+  }
+}
+
 const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   help: () => {
     const page = active();
@@ -3483,6 +3534,15 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   "reopen-tab": () => callApp("reopen-tab", {}),
   "switch-to-tab": () => void switchToTab(),
   "close-other-tabs": () => callApp("close-other-tabs", {}),
+  "select-tab-1": () => void selectTabAt(1),
+  "select-tab-2": () => void selectTabAt(2),
+  "select-tab-3": () => void selectTabAt(3),
+  "select-tab-4": () => void selectTabAt(4),
+  "select-tab-5": () => void selectTabAt(5),
+  "select-tab-6": () => void selectTabAt(6),
+  "select-tab-7": () => void selectTabAt(7),
+  "select-tab-8": () => void selectTabAt(8),
+  "select-tab-9": () => void selectTabAt(9),
   "history-back": () => {
     if (!appBridge()) {
       echo(NEEDS_APP);
@@ -3516,6 +3576,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   // from the page to the window above. Where a window's focus lands is the
   // frame's (frame.ts, enter).
   "windmove-up": () => {
+    if (savedWindmovePrompts() && active()?.page.stepPart?.("up")) return;
     const focus = document.activeElement;
     if (
       savedWindmovePrompts() &&
@@ -3527,6 +3588,7 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   },
   "windmove-down": () => {
     const page = active()?.page;
+    if (savedWindmovePrompts() && page?.stepPart?.("down")) return;
     const inPanel = page?.panel?.contains(document.activeElement);
     if (!savedWindmovePrompts() || inPanel || !page?.focusPanel?.())
       windowCommand("windmove-down");

@@ -26,8 +26,9 @@ export function isExternalWebUrl(raw: string): boolean {
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
 /**
- * Whether `raw` is a trusted backend address (APP.org, "Security"): HTTPS, or
- * plain HTTP on the loopback interface only.
+ * Whether `raw` is a trusted backend address (BRIEF.org,
+ * "Security of the desktop app"): HTTPS, or plain HTTP on the loopback
+ * interface only.
  */
 export function isTrustedBackendUrl(raw: string): boolean {
   const url = URL.parse(raw);
@@ -52,7 +53,7 @@ export function resolveDashboardAddress(
 
 /**
  * Whether `permission` is granted in Electron's permission check/request
- * handlers (APP.org, "Links, navigation, and permissions"): only
+ * handlers (BRIEF.org, "Links, navigation, permissions, and Chrome features"): only
  * `clipboard-read` and `clipboard-sanitized-write` for the backend's top frame.
  */
 export function isAllowedPermission(
@@ -120,7 +121,7 @@ export type OfflineKeyAction =
 
 /**
  * Keys the app handles itself while a tab shows no page of the dashboard
- * (APP.org, "Keys"): C-TAB, C-S-TAB, C-PgUp, C-PgDn, C-T, C-r, and F5.
+ * (BRIEF.org, "App keys"): C-TAB, C-S-TAB, C-PgUp, C-PgDn, C-T, C-r, and F5.
  */
 export function matchOfflineKey(
   input: OfflineKeyInput,

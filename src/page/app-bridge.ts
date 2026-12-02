@@ -1,4 +1,4 @@
-// The page side of Ama, the desktop app (APP.org, "The bridge").
+// The page side of Ama, the desktop app (BRIEF.org, "The bridge and the preload").
 // Electron's preload gives window.amaApp to the dashboard's top frame only;
 // in a browser, or in an artifact's frame, it is absent and appBridge()
 // returns null.

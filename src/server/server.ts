@@ -15,6 +15,12 @@ import framePage from "../page/frame.html";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  type PinEntryJson,
+  type PinsJson,
+  pinTime,
+  readPinChange,
+} from "../view/pins.ts";
+import {
   type Filters,
   findMachine,
   labelError,
@@ -388,7 +394,7 @@ export async function startDashboard(options: DashboardOptions) {
     mcp,
   });
   // Build the desktop app's logic in the background so startup stays fast
-  // (BRIEF.org L5, APP.org "The backend's side").
+  // (BRIEF.org L5, "The backend's side").
   pages.readApp(app.code());
   // In dev mode, Bun builds a page again after each edit, in the same
   // process, and reloads the open pages itself. Hashes from the start would
@@ -632,7 +638,8 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
-      // Ama desktop app logic bundle and SSE stream (app.ts, APP.org).
+      // Ama desktop app logic bundle and SSE stream (app.ts; BRIEF.org,
+      // "The backend's side").
       [APP_ROUTES.logic]: (req, server) =>
         checkHost(req, server.port, tailnet) ??
         app?.logicRoute(req) ??
@@ -714,6 +721,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         changeLabels(req, req.params, store, targets, save),
+      "/api/agents/:machine/:pane/pins": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        changePins(req, req.params, store, closed, targets, save),
+      "/api/pins": (req, server) =>
+        checkHost(req, server.port, tailnet) ?? listPins(store, closed),
       "/api/workspaces/:machine/:workspace/rename": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1119,6 +1132,84 @@ async function changeLabels(
   }
   save();
   return Response.json({ labels });
+}
+
+/**
+ * Changes the pins of the agent <machine>/<pane> (src/view/pins.ts), also
+ * of one that closed: `{action: "pin", block, title}`, `{action: "unpin",
+ * block}`, or `{action: "rename", block, name}` with null for the block's
+ * first words. Answers the agent's pins: `{pins}`. The SSE streams tell
+ * every page.
+ */
+async function changePins(
+  req: Request,
+  path: { machine: string; pane: string },
+  store: Store,
+  closed: ClosedList,
+  targets: Target[],
+  save: () => void,
+): Promise<Response> {
+  const change = readPinChange(await req.json().catch(() => undefined));
+  if (typeof change === "string") return errorResponse(400, change);
+  const target = findMachine(targets, path.machine);
+  const record =
+    store
+      .state()
+      .targets.find((t) => t.id === target?.id)
+      ?.agents.find((a) => a.record.id === path.pane)?.record ??
+    (target &&
+      closed.ofMachine(target.id).find((e) => e.record.id === path.pane)
+        ?.record);
+  if (!target || !record) return errorResponse(404, "no such agent");
+  const pins = store.changePins(summaryKey(target.id, record), change);
+  save();
+  return Response.json({ pins });
+}
+
+/**
+ * GET /api/pins: the pins of every open and closed agent, with their agents,
+ * the newest block first (src/view/pins.ts). A pin of an agent that neither
+ * runs nor shows as closed, as after a Forget, stays out.
+ */
+function listPins(store: Store, closed: ClosedList): Response {
+  const pins: PinEntryJson[] = [];
+  const listed = new Set<string>();
+  const { targets } = store.state();
+  for (const target of targets)
+    for (const agent of target.agents) {
+      listed.add(summaryKey(target.id, agent.record));
+      const workspace =
+        target.workspaces.find((w) => w.id === agent.record.workspaceId)
+          ?.label ?? null;
+      for (const pin of agent.pins)
+        pins.push({
+          ...pin,
+          time: pinTime(pin.block),
+          machine: target.label,
+          agentId: agent.record.id,
+          agent: agent.record.name ?? null,
+          workspace,
+          closed: false,
+        });
+    }
+  for (const entry of closed.saved()) {
+    const key = summaryKey(entry.target, entry.record);
+    if (listed.has(key)) continue;
+    listed.add(key);
+    for (const pin of store.pinsOf(key))
+      pins.push({
+        ...pin,
+        time: pinTime(pin.block),
+        machine:
+          targets.find((t) => t.id === entry.target)?.label ?? entry.machine,
+        agentId: entry.record.id,
+        agent: entry.record.name ?? null,
+        workspace: entry.workspaceLabel,
+        closed: true,
+      });
+  }
+  pins.sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
+  return Response.json({ pins } satisfies PinsJson);
 }
 
 /**

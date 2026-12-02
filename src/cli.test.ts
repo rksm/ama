@@ -664,6 +664,7 @@ const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
   name: null,
   cwd: "/tmp",
   labels: [],
+  pins: [],
   session: { agent: "claude", kind: "id", value: "s1" },
   work: null,
   status: null,
