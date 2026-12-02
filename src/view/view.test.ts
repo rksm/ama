@@ -56,6 +56,7 @@ function agent(
     labels: [],
     ruleLabels: [],
     aiLabels: [],
+    pins: [],
     question: null,
     context: null,
     model: null,

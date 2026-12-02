@@ -5,6 +5,7 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { STATUSES } from "../ai/summary.ts";
+import { isPins } from "../view/pins.ts";
 import { labelError } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type {
@@ -28,6 +29,7 @@ export function loadSaved(file: string): Promise<Saved> {
     silences: {},
     labels: {},
     removedLabels: {},
+    pins: {},
   };
   return loadJson(file, empty, (data) => {
     const saved = data as Partial<Saved> | null;
@@ -48,6 +50,8 @@ export function loadSaved(file: string): Promise<Saved> {
       removedLabels: isRecord(saved.removedLabels)
         ? keep(saved.removedLabels, isLabels)
         : {},
+      // Files from before pins have none.
+      pins: isRecord(saved.pins) ? keep(saved.pins, isPins) : {},
       // Files from before these have none.
       ...(typeof saved.autoSummaries === "boolean" && {
         autoSummaries: saved.autoSummaries,

@@ -489,6 +489,41 @@ test("POST a workspace's status silences all its agents, only status=silenced li
   expect(await ids("")).toEqual(["storm:w1:p1 working", "storm:w2:p1 blocked"]);
 });
 
+test("POST pins pins, renames, and unpins a block of an agent, and its view and the saved file hold them", async () => {
+  const { store, post, saves } = setup();
+  store.applyAgents("local", [agent("w1:p1"), agent("w1:p2")]);
+  const pinsOf = (pane: string) =>
+    store.state().targets[0]?.agents.find((a) => a.record.id === pane)?.pins;
+  const block = "81234.0.mif3k2l9";
+  const pinned = await post("/api/agents/storm/w1:p1/pins", {
+    action: "pin",
+    block,
+  });
+  expect(await pinned.json()).toEqual({ pins: [{ block, name: null }] });
+  await post("/api/agents/storm/w1:p1/pins", {
+    action: "rename",
+    block,
+    name: "What needs doing now",
+  });
+  expect(pinsOf("w1:p1")).toEqual([{ block, name: "What needs doing now" }]);
+  expect(pinsOf("w1:p2")).toEqual([]);
+  expect(store.saved().pins).toEqual({
+    "local w1:p1": [{ block, name: "What needs doing now" }],
+  });
+  await post("/api/agents/storm/w1:p1/pins", { action: "unpin", block });
+  expect(pinsOf("w1:p1")).toEqual([]);
+  expect(store.saved().pins).toEqual({});
+  expect(saves.count).toBe(3);
+  for (const [path, body, status] of [
+    ["/api/agents/storm/w1:p1/pins", {}, 400],
+    ["/api/agents/storm/w1:p1/pins", { action: "pin", block: "1" }, 400],
+    ["/api/agents/storm/w9:p1/pins", { action: "pin", block }, 404],
+    ["/api/agents/nowhere/w1:p1/pins", { action: "pin", block }, 404],
+  ] as const) {
+    expect([path, (await post(path, body)).status]).toEqual([path, status]);
+  }
+});
+
 test("POST labels adds and removes labels of an agent and a workspace, and the filter reads them", async () => {
   const { store, get, post, saves } = setup();
   store.applyAgents("local", [

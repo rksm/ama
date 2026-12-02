@@ -276,6 +276,7 @@ test("a saved summary hangs on its agent's ID", () => {
     silences: {},
     labels: {},
     removedLabels: {},
+    pins: {},
   });
   store.applySnapshot("local", { workspaces: [], agents: [agent("w1:p9")] });
   expect(store.agent("local", "w1:p9")?.summary?.summary.work).toBe("w");
@@ -355,6 +356,7 @@ test("a saved silence holds after a restart until the agent did something", () =
       silences: { [key]: { at: 2_000, stateChangeSeq: 1 } },
       labels: {},
       removedLabels: {},
+      pins: {},
     });
     store.applySnapshot("local", {
       workspaces: [],

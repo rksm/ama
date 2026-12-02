@@ -44,6 +44,7 @@ function setup(
     silences: {},
     labels: {},
     removedLabels: {},
+    pins: {},
   });
   store.setSettings({ autoSummaries });
   const calls: string[] = [];

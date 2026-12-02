@@ -10,6 +10,7 @@ import type { ContextUse } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { ToolCall } from "../runner/record.ts";
 import type { ManualStatus } from "../server/state.ts";
+import type { Pin } from "./pins.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
 
 export const CLOSED_GROUPS = ["day", "workspace"] as const;
@@ -97,6 +98,8 @@ export interface ClosedAgentJson {
   cwd: string | null;
   /** The labels the agent had when it closed: its own and its workspace's. */
   labels: string[];
+  /** The agent's pins, which outlive its close (src/view/pins.ts). */
+  pins: Pin[];
   session: SessionJson | null;
   work: string | null;
   /** The status set by hand, else the summary's status. Null without either. */

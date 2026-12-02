@@ -748,6 +748,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     name: "porter",
     cwd: "/home/sample/projects/demo",
     labels: ["herdr"],
+    pins: [],
     session: { agent: "claude", kind: "id", value: "kept" },
     work: "Port the page",
     status: "needs_you",

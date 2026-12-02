@@ -14,6 +14,7 @@ import { runningCode } from "../live/code.ts";
 import framePage from "../page/frame.html";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { readPinChange } from "../view/pins.ts";
 import {
   type Filters,
   findMachine,
@@ -714,6 +715,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         changeLabels(req, req.params, store, targets, save),
+      "/api/agents/:machine/:pane/pins": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        changePins(req, req.params, store, targets, save),
       "/api/workspaces/:machine/:workspace/rename": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1119,6 +1124,32 @@ async function changeLabels(
   }
   save();
   return Response.json({ labels });
+}
+
+/**
+ * Changes the pins of the agent <machine>/<pane> (src/view/pins.ts):
+ * `{action: "pin" | "unpin", block}`, or `{action: "rename", block, name}`
+ * with null for the block's first words. Answers the agent's pins:
+ * `{pins}`. The SSE streams tell every page.
+ */
+async function changePins(
+  req: Request,
+  path: { machine: string; pane: string },
+  store: Store,
+  targets: Target[],
+  save: () => void,
+): Promise<Response> {
+  const change = readPinChange(await req.json().catch(() => undefined));
+  if (typeof change === "string") return errorResponse(400, change);
+  const target = findMachine(targets, path.machine);
+  const agent = store
+    .state()
+    .targets.find((t) => t.id === target?.id)
+    ?.agents.find((a) => a.record.id === path.pane);
+  if (!target || !agent) return errorResponse(404, "no such agent");
+  const pins = store.changePins(summaryKey(target.id, agent.record), change);
+  save();
+  return Response.json({ pins });
 }
 
 /**

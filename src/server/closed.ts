@@ -45,7 +45,12 @@ import type { RecordView } from "./records.ts";
 import { type Refresher, SummariesOff } from "./refresh.ts";
 import { reopenRunner } from "./resume.ts";
 import { isManualStatus, isStoredSummary, isTime, loadJson } from "./saved.ts";
-import type { ManualStatus, Store, StoredSummary } from "./state.ts";
+import {
+  type ManualStatus,
+  type Store,
+  type StoredSummary,
+  summaryKey,
+} from "./state.ts";
 
 /** An agent that closed, with what the store knew about it then. */
 export interface ClosedEntry {
@@ -674,6 +679,7 @@ async function entriesJson(
       name: record.name ?? null,
       cwd: record.cwd ?? null,
       labels: e.labels,
+      pins: store.pinsOf(summaryKey(e.target, record)),
       session: sessionJson(record.conversation),
       work: summary?.summary.work ?? null,
       status: e.manualStatus ?? summary?.summary.status ?? null,
