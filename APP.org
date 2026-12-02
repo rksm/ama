@@ -203,6 +203,7 @@ On the page, =src/page/app-bridge.ts= gives the bridge or null. =keyboard.ts='s 
 - The selected tab shows and has the keyboard focus. The others are hidden, so their conversations stay unread.
 - The strip is a page of the logic in a view of its own across the top. It shows each tab's title, its mark, and a close button, with a button for a new tab. The title is the page's ~document.title~, so ~rename-tab~ works as today.
 - A click selects a tab, and a middle-click closes it. Dragging moves a tab without selecting it, and never closes it. A right-click opens a menu: Reload, Rename, Close, and Close other tabs.
+- The strip is the window's title bar, as Robert decided on 2026-12-02 after his trial showed Electron's own dark title bar with a title he could hardly read. The window has no system title bar: on Linux Electron draws the window buttons at the strip's right end, in the strip's colors, and on macOS the traffic lights sit at its left end. The strip's empty space drags the window, a double-click on it toggles maximize, and at least 48 px of it stays free with many tabs. The tabs, their buttons, and the notices do not drag. On GNOME under Wayland the window keeps its shadow and its resizing at the edges and corners. This raised ~BOOTSTRAP~ and ~NEEDS~ to 2.
 - After a click into the strip, the keyboard focus goes back to the selected tab.
 - For the status mark, a tab's frame counts the unread and the blocked agents among the buffers of its windows, and sends the counts with ~marks~. The strip draws the mark that Robert picks in phase 3. A tab that has not loaded shows no mark.
 - The window's title is the selected tab's title.
@@ -399,6 +400,7 @@ Done when Robert uses the app on airy.
 - The strip's look: phase 3's mockups.
 - The Mac's keys: phase 7's question round.
 - On airy, ~just test~ has three failures that this change did not bring: =src/server/start.test.ts= and =src/server/direnv.test.ts= compare =/tmp= with =/private/tmp=, and =src/conversation/antigravity-store.test.ts= gets ~SQLITE_CANTOPEN~ in ~VACUUM INTO~. They go to =docs/backlog.org=.
+- A unit test of the runner, "an agent that closes itself closes at the end of its turn" (=src/runner/commands.test.ts=), failed three times in full runs of ~just test~ under load, with "the runner died", and passed alone and at low load. The change did not touch the runner. It goes to =docs/backlog.org=.
 - The mouse's back and forward buttons passed under Xvfb only. Robert's trial checks them on storm's Wayland desktop.
 
 * Risks
