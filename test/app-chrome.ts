@@ -14,9 +14,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -98,6 +98,38 @@ async function findNixBin(pkg: string, bin: string): Promise<string> {
 async function findElectron(): Promise<string> {
   if (process.env.AMA_ELECTRON) return process.env.AMA_ELECTRON;
   return findNixBin("electron_45", "electron");
+}
+
+/**
+ * Fetches Electron 45's pinned en-US Hunspell dictionary once into the Nix
+ * store (fixed-output by SRI hash) so later runs never touch Google's CDN.
+ */
+async function findEnUsBdic(): Promise<string> {
+  const proc = Bun.spawn(
+    [
+      "nix",
+      "store",
+      "prefetch-file",
+      "--json",
+      "--expected-hash",
+      "sha256-sNgOa2xUkYeTZeF27L2YB0YCpmNCm8/PsKWoN1wFHxM=",
+      "https://redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic",
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [code, out, err] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if (code !== 0) {
+    throw new Error(`nix store prefetch-file en-us-10-2.bdic failed: ${err}`);
+  }
+  const parsed = JSON.parse(out) as { storePath?: string };
+  if (!parsed.storePath || !existsSync(parsed.storePath)) {
+    throw new Error(`missing prefetched en-US dictionary: ${out}`);
+  }
+  return parsed.storePath;
 }
 
 /** Starts an isolated session dbus-daemon with no activatable service dirs. */
@@ -591,9 +623,11 @@ describe("Ama Chrome features (phase 5)", () => {
     );
     chmodSync(fakeAma, 0o755);
 
-    [electronBin, xdotoolBin] = await Promise.all([
+    let enUsBdic = "";
+    [electronBin, xdotoolBin, enUsBdic] = await Promise.all([
       findElectron(),
       findNixBin("xdotool", "xdotool"),
+      findEnUsBdic(),
     ]);
     xvfb = await startXvfb();
 
@@ -602,7 +636,11 @@ describe("Ama Chrome features (phase 5)", () => {
     userDataDir = join(session.dir, "user-data");
     mkdirSync(tempHome, { recursive: true });
     mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
-    mkdirSync(userDataDir, { recursive: true });
+    mkdirSync(join(userDataDir, "Dictionaries"), { recursive: true });
+    copyFileSync(
+      enUsBdic,
+      join(userDataDir, "Dictionaries", "en-US-10-2.bdic"),
+    );
 
     cleanEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
@@ -678,47 +716,9 @@ describe("Ama Chrome features (phase 5)", () => {
   test(
     "context menu shows only the items that apply to links, misspelled words, images, and selections",
     async () => {
-      // Patch Menu.prototype.popup and observe the tab's context-menu params in
-      // the main process so production code needs no test hook and no native
-      // GTK popup blocks the test.
-      await runAppEval(`
-        import { Menu } from "electron";
-        export default (host) => {
-          const view = host.views.get(host.tabs.selectedId);
-          if (!view) throw new Error("missing selected tab");
-          const state = {
-            origPopup: Menu.prototype.popup,
-            wc: view.webContents,
-            lastParams: null,
-            lastMenu: null,
-            rawMenu: null,
-            onContextMenu: (_ev, params) => {
-              state.lastParams = {
-                linkURL: params.linkURL,
-                mediaType: params.mediaType,
-                hasImageContents: params.hasImageContents,
-                isEditable: params.isEditable,
-                misspelledWord: params.misspelledWord,
-                suggestions: params.dictionarySuggestions,
-              };
-            },
-          };
-          view.webContents.prependListener("context-menu", state.onContextMenu);
-          Menu.prototype.popup = function () {
-            state.rawMenu = this;
-            state.lastMenu = {
-              params: state.lastParams,
-              items: this.items.map((item) => ({
-                label: item.label,
-                type: item.type,
-                enabled: item.enabled,
-              })),
-            };
-          };
-          globalThis.__amaChromeMenuTest = state;
-          return true;
-        };
-      `);
+      const tabs = await listTabTargets();
+      const ws = tabs[0]?.webSocketDebuggerUrl;
+      if (!ws) throw new Error("missing tab websocket");
 
       const clearLastMenu = () =>
         runAppEval(`
@@ -736,11 +736,48 @@ describe("Ama Chrome features (phase 5)", () => {
           export default () => globalThis.__amaChromeMenuTest?.lastMenu ?? null;
         `);
 
-      const tabs = await listTabTargets();
-      const ws = tabs[0]?.webSocketDebuggerUrl;
-      if (!ws) throw new Error("missing tab websocket");
-
       try {
+        // Patch Menu.prototype.popup and observe the tab's context-menu params in
+        // the main process so production code needs no test hook and no native
+        // GTK popup blocks the test.
+        await runAppEval(`
+          import { Menu } from "electron";
+          export default (host) => {
+            const view = host.views.get(host.tabs.selectedId);
+            if (!view) throw new Error("missing selected tab");
+            const state = {
+              origPopup: Menu.prototype.popup,
+              wc: view.webContents,
+              lastParams: null,
+              lastMenu: null,
+              rawMenu: null,
+              onContextMenu: (_ev, params) => {
+                state.lastParams = {
+                  linkURL: params.linkURL,
+                  mediaType: params.mediaType,
+                  hasImageContents: params.hasImageContents,
+                  isEditable: params.isEditable,
+                  misspelledWord: params.misspelledWord,
+                  suggestions: params.dictionarySuggestions,
+                };
+              },
+            };
+            view.webContents.prependListener("context-menu", state.onContextMenu);
+            Menu.prototype.popup = function () {
+              state.rawMenu = this;
+              state.lastMenu = {
+                params: state.lastParams,
+                items: this.items.map((item) => ({
+                  label: item.label,
+                  type: item.type,
+                  enabled: item.enabled,
+                })),
+              };
+            };
+            globalThis.__amaChromeMenuTest = state;
+            return true;
+          };
+        `);
         // Inject deterministic test fixtures (link, image, textarea, plain text).
         const coords = await cdpEval<{
           link: { x: number; y: number };
@@ -866,22 +903,9 @@ describe("Ama Chrome features (phase 5)", () => {
           .map((i) => i.label);
         expect(imgLabels).toEqual(["Copy image", "Inspect"]);
 
-        // 3. Text field with a misspelled word: wait for the en-US dictionary
-        //    to finish downloading before typing so we never wipe and cancel
-        //    an in-flight spellcheck request.
-        const dictDir = join(userDataDir, "Dictionaries");
-        await waitFor(
-          () =>
-            existsSync(dictDir) &&
-            readdirSync(dictDir).some(
-              (f) => f.startsWith("en-US") && f.endsWith(".bdic"),
-            ),
-          "en-US spellcheck dictionary downloaded",
-          25_000,
-        );
-        // Give Electron a moment to load the newly downloaded dictionary.
-        await Bun.sleep(300);
-
+        // 3. Text field with a misspelled word: en-US-10-2.bdic is pre-seeded
+        //    in userDataDir/Dictionaries from the Nix store, so spellcheck
+        //    works without downloading from Google's CDN.
         const typeMisspelled = async () => {
           await cdpClick(ws, coords.ta.x, coords.ta.y, "left");
           await cdpEval(
@@ -1126,8 +1150,19 @@ describe("Ama Chrome features (phase 5)", () => {
         );
       }, "C-- from strip zoomed all tabs and strip to 1.1");
 
-      // Live logic swap: attachChrome re-wires without duplicating listeners
-      // (one C-= steps 1.1 -> 1.25, not 1.5).
+      // Live logic swap: attachChrome re-wires without leaking listeners.
+      const countListeners = () =>
+        runAppEval<[number, number]>(`
+          export default (host) => {
+            const wc = host.views.get(host.tabs.selectedId)?.webContents;
+            if (!wc) throw new Error("missing selected tab");
+            return [
+              wc.listenerCount("before-input-event"),
+              host.strip.webContents.listenerCount("before-input-event"),
+            ];
+          };
+        `);
+      const listenersBeforeSwap = await countListeners();
       const swappedCode = `${baseLogicCode}\n// live-swap-check\n`;
       const swappedHash = sha256(swappedCode);
       bundles.set(swappedHash, swappedCode);
@@ -1136,6 +1171,7 @@ describe("Ama Chrome features (phase 5)", () => {
         () => [...sseClients].some((c) => c.code === swappedHash),
         "live logic swapped",
       );
+      expect(await countListeners()).toEqual(listenersBeforeSwap);
       await sendKey("selected-tab", "=", ["control"]);
       await waitFor(async () => {
         const z = await readZooms();

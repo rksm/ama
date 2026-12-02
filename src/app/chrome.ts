@@ -363,8 +363,7 @@ export function attachChrome(host: AppHost, _signal: AbortSignal): void {
     // Handle mouse back/forward on before-mouse-event only (not app-command,
     // which Electron emits 2 ms earlier on Linux and would step twice).
     // Calling preventDefault() suppresses Chromium's default mouse-back
-    // navigation so each click steps exactly once, and goToOffset avoids
-    // Chromium's history manipulation intervention on async pushState entries.
+    // navigation so each click steps exactly once on mouseDown.
     on("before-mouse-event", (event: Event, mouse: MouseInputEvent) => {
       const direction = matchMouseNavButton(mouse);
       if (!direction || !isTab()) return;
