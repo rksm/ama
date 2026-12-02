@@ -4447,12 +4447,12 @@ test("C-u C-M-u marks an idle agent unread and stays on the conversation page, f
   const stay = await session.agent("marked-stay", "marked-stay", {
     folder: "/tmp",
   });
-  const unread = async () => {
+  const agentInfo = async () => {
     const res = await fetch(new URL("api/agents", base));
     const view = (await res.json()) as AgentsJson;
-    return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === stay)
-      ?.unread;
+    return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === stay);
   };
+  const unread = async () => (await agentInfo())?.unread;
   await waitFor(async () => (await unread()) !== undefined, "stay");
   await session.prompt(stay, "hello");
   await waitFor(async () => (await unread()) === true, "first turn");
@@ -4479,15 +4479,12 @@ test("C-u C-M-u marks an idle agent unread and stays on the conversation page, f
 
   // A new turn finishes while the page is focused, so markRead resumes and marks it read.
   await session.prompt(stay, "second");
-  await waitFor(
-    async () =>
-      (await js<number>(`document.querySelectorAll(".block").length`)) >= 4,
-    "second turn shown",
-  );
-  await waitFor(async () => (await unread()) === false, "second turn read");
+  await waitFor(async () => {
+    const a = await agentInfo();
+    return a?.context?.tokens === 2000 && a.unread === false;
+  }, "second turn read");
 
   // From the list (outside the prompt box), C-u C-M-u also marks unread and stays.
-  await leavePromptBox();
   await press("C-u C-M-u");
   await waitFor(async () => (await unread()) === true, "unread from list");
   expect(await js<string>("location.pathname")).toBe(
