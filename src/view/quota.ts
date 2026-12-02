@@ -4,6 +4,8 @@
 // CLIProxyAPI (src/server/quota.ts). The pages and the CLI share this file,
 // so it uses no Bun or DOM API.
 
+import type { QuotaPolicyView } from "./quota-policy.ts";
+
 /** A limit window of an account, as the account's newest response that named it said. */
 export interface QuotaWindow {
   /** The window's name: Claude's own, such as "5h", "7d", or a model's "7d_oi", and for Codex its span, such as "7d", with a limit's name before it for a limit of its own. */
@@ -47,6 +49,10 @@ export interface QuotaAccount {
     failed: number;
     recent: { time: string; success: number; failed: number }[];
   };
+  /** The proxy's routing priority for this account (higher wins for new sessions; 0 is default). */
+  priority?: number;
+  /** The proxy's explicit routing weight for this account, or null when unset/default. */
+  weight?: number | null;
 }
 
 /** A window of a pool: the mean of its accounts' use. */
@@ -76,6 +82,105 @@ export interface QuotaJson {
   pools: QuotaPool[];
   /** What the server's saved answers say of each pool's windows, for the forecast. */
   history: WindowHistory[];
+  /** Evaluation and live state of the per-pool quota routing policy. */
+  policy?: QuotaPolicyView;
+}
+
+/** A model's price in dollars per million tokens, as pushed in quota.json for notional cost estimates. */
+export interface QuotaPrice {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/** What the server pushes to each machine's runtime folder (quota.json) and sends on /api/events. */
+export interface QuotaSnapshot {
+  quota: QuotaJson | null;
+  error: string | null;
+  /** Accounts used per unit token weight (weightOf), by "<provider> <window>" (from quota-seed calibration). */
+  rates?: Record<string, number>;
+  /** config.yaml's stats.prices overrides (checked before `prices`, matching Prices.of). */
+  ownPrices?: Record<string, QuotaPrice>;
+  /** Fetched model prices for main providers (dollars per million tokens) for local notional cost estimates. */
+  prices?: Record<string, QuotaPrice>;
+}
+
+/** A call's or turn's tokens, weighed by API price ratios: cache read 0.1, cache write 1.25, output 5. */
+export const weightOf = (t: {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}): number => t.input + 0.1 * t.cacheRead + 1.25 * t.cacheWrite + 5 * t.output;
+
+const AUTH_ERROR_PATTERN =
+  /\b(unauthori[sz]ed|invalid[_ -]?grant|refresh token|token.*(invalid|expired|revoked)|invalid.*token|re-?auth|authentication|account.*suspended)\b/i;
+
+/**
+ * Extracts a short, single-line error detail from a provider or proxy message
+ * (JSON error body or plain text), or null when empty.
+ */
+export function extractErrorDetail(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let text = trimmed;
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const nested =
+        parsed.error && typeof parsed.error === "object"
+          ? (parsed.error as Record<string, unknown>)
+          : null;
+      const picked =
+        (typeof nested?.message === "string" && nested.message) ||
+        (typeof parsed.message === "string" && parsed.message) ||
+        (typeof parsed.detail === "string" && parsed.detail) ||
+        (typeof parsed.error === "string" && parsed.error) ||
+        (typeof parsed.error_description === "string" &&
+          parsed.error_description);
+      if (picked) text = picked;
+    } catch {
+      // Keep raw text when not valid JSON.
+    }
+  }
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (!compact) return null;
+  return compact.length > 160 ? `${compact.slice(0, 159)}…` : compact;
+}
+
+/**
+ * The proxy's non-cooldown error message for an active account (e.g.
+ * "unauthorized (refresh token invalid)"), or null when the account is
+ * disabled, healthy, or merely resting in a quota cooldown.
+ */
+export function proxyErrorMessage(
+  account: Pick<
+    QuotaAccount,
+    "disabled" | "status" | "message" | "coolingUntil"
+  >,
+  now: number,
+): string | null {
+  if (account.disabled) return null;
+  if (account.status !== "error") return null;
+  if ((account.coolingUntil ?? 0) > now) return null;
+  return extractErrorDetail(account.message);
+}
+
+/**
+ * Whether CLIProxyAPI reports an authentication / credential error on this
+ * account (e.g. invalid refresh token), rather than a transient fetch failure
+ * or quota cooldown.
+ */
+export function isAuthError(
+  account: Pick<
+    QuotaAccount,
+    "disabled" | "status" | "message" | "coolingUntil"
+  >,
+  now: number,
+): boolean {
+  const msg = proxyErrorMessage(account, now);
+  return msg !== null && AUTH_ERROR_PATTERN.test(msg);
 }
 
 /**
@@ -185,7 +290,7 @@ export function poolName(provider: string): string {
  * "gemini 7d" and Codex's "<limit> 7d", the span, and the model after it, as
  * Claude's "7d_opus".
  */
-function parseWindow(name: string): {
+export function parseWindow(name: string): {
   before: string | null;
   count: number;
   unit: string;

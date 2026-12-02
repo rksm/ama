@@ -57,6 +57,7 @@ import {
   HARNESSES as AGENT_HARNESSES,
   type Harness as AgentHarness,
 } from "../runner/record.ts";
+import type { AppSettings } from "../shared/app.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
@@ -248,6 +249,12 @@ export interface Config {
     refreshMinutes: number;
     autoRefresh: boolean;
   };
+  /**
+   * Ama, the desktop app: the backend's address (or null for
+   * http://127.0.0.1:4781) and the spellchecker's languages. `ama app
+   * --settings` prints this section as JSON for the app's bootstrap (APP.org).
+   */
+  app: AppSettings;
 }
 
 /** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
@@ -317,6 +324,10 @@ export const DEFAULT_CONFIG: Config = {
     keyFile: null,
     refreshMinutes: 5,
     autoRefresh: true,
+  },
+  app: {
+    url: null,
+    spellcheck: ["en-US", "de-DE"],
   },
 };
 
@@ -419,6 +430,8 @@ export function parseConfig(text: string): Config {
       config.stats = parseStats(value, problems);
     } else if (key === "quota") {
       config.quota = parseQuota(value, problems);
+    } else if (key === "app") {
+      config.app = parseApp(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -453,6 +466,62 @@ export function parseConfig(text: string): Config {
     );
   if (problems.length) throw new Error(problems.join("; "));
   return config;
+}
+
+/** The app section: the backend URL and the spellchecker's languages. A missing key keeps its default. */
+function parseApp(value: unknown, problems: string[]): AppSettings {
+  const app: AppSettings = {
+    url: DEFAULT_CONFIG.app.url,
+    spellcheck: [...DEFAULT_CONFIG.app.spellcheck],
+  };
+  if (value === null) return app;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push(
+      "app must hold keys, such as url: https://storm.example.ts.net",
+    );
+    return app;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "url") {
+      if (v === null) {
+        app.url = null;
+      } else {
+        const parsed =
+          typeof v === "string" && !/\s/.test(v) ? URL.parse(v) : null;
+        if (
+          typeof v === "string" &&
+          parsed &&
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          !parsed.username &&
+          !parsed.password
+        ) {
+          app.url = v;
+        } else {
+          problems.push(
+            `app.url must be an http or https URL without credentials, or null, not ${JSON.stringify(v)}`,
+          );
+        }
+      }
+    } else if (key === "spellcheck") {
+      if (
+        Array.isArray(v) &&
+        v.every(
+          (item): item is string =>
+            typeof item === "string" &&
+            /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(item),
+        )
+      ) {
+        app.spellcheck = [...v];
+      } else {
+        problems.push(
+          `app.spellcheck must be a list of language codes, such as [en-US, de-DE], not ${JSON.stringify(v)}`,
+        );
+      }
+    } else {
+      problems.push(`unknown key "app.${key}"`);
+    }
+  }
+  return app;
 }
 
 /** The quota section. A missing key keeps its default. */
@@ -1272,6 +1341,34 @@ function parseCommands(
     }
   }
   return bound;
+}
+
+/**
+ * Reads only the `app` section of `file`, ignoring other sections so keys
+ * added by newer live code on another machine do not block `ama app --settings`.
+ * A missing or empty file returns the defaults. Throws on invalid YAML or an
+ * invalid `app` section.
+ */
+export function readAppSettings(file: string): AppSettings {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return parseApp(null, []);
+    throw err;
+  }
+  const data: unknown = Bun.YAML.parse(text);
+  if (data === null) return parseApp(null, []);
+  if (typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("the file must hold keys, such as app: {url: ...}");
+  }
+  const problems: string[] = [];
+  const app = parseApp(
+    Object.hasOwn(data, "app") ? (data as { app?: unknown }).app : null,
+    problems,
+  );
+  if (problems.length) throw new Error(problems.join("; "));
+  return app;
 }
 
 /**

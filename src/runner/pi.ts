@@ -10,6 +10,11 @@ import { piMessageId } from "../conversation/pi.ts";
 import { piSessionLines } from "../conversation/pi-writer.ts";
 import type { Answer } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
+import {
+  extractMcpIssues,
+  type LiveMcpServer,
+  type McpConnectionStatus,
+} from "../shared/mcp.ts";
 import type {
   Adapter,
   AdapterOptions,
@@ -35,11 +40,18 @@ const SIDE_REMINDER =
  * --no-extensions (E7), from a compiled executable as from `bun run`. Its
  * command goes back to before a prompt in the same session file: Pi moves
  * the session's leaf to the prompt's parent, and the label line keeps that
- * across a restart (E7).
+ * across a restart (E7). Its /ama-reload is Pi's /reload, which RPC mode
+ * lacks: Pi would send "/reload" to the model as a prompt.
  */
 const EXTENSION = `import { convertToLlm } from "@earendil-works/pi-coding-agent";
 
 export default function (pi) {
+  pi.registerCommand("ama-reload", {
+    description: "Reload extensions, skills, prompts, context files, and MCP servers (all-my-agents)",
+    handler: async (_args, ctx) => {
+      await ctx.reload();
+    },
+  });
   pi.registerCommand("ama-rewind", {
     description: "Go back to before a prompt, given by its entry ID (all-my-agents)",
     handler: async (args, ctx) => {
@@ -75,6 +87,16 @@ export default function (pi) {
   });
 }
 `;
+
+/**
+ * How Pi's MCP extension starts the notification of the servers that need
+ * Robert, which it sends after its start and after a reload. The adapter
+ * reads the servers then, and at each MCP request.
+ * lessismore: Pi tells no server that recovers by itself, so its issue stays
+ * in the record until the next MCP request. Revisit when Pi's RPC tells each
+ * server's change.
+ */
+const MCP_ATTENTION = "MCP servers need attention:";
 
 /** The dialogs of an extension that wait for an answer (rpc-extension-ui.md). */
 const DIALOGS = ["select", "confirm", "input", "editor"];
@@ -133,12 +155,20 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     string,
     { method: string; options: string[]; timer?: Timer }
   >();
-  /** The error of the newest /ama-rewind. */
-  let rewindError: string | null = null;
+  /**
+   * The error of the newest run of each of ama's own commands, such as
+   * /ama-rewind, by its name: Pi answers a command that failed as handled,
+   * and tells the error as an extension_error.
+   */
+  const commandErrors = new Map<string, string>();
   /** The answers of side questions, by their IDs, until their prompt's response. */
   const sideAnswers = new Map<string, { answer?: string; error?: string }>();
-  /** Whether the Pi that runs has /ama-side, which a Pi from before it lacks. */
-  let hasSide: boolean | undefined;
+  /** The commands that Pi offers, once asked, with the path of each one's source. */
+  let commands: Map<string, string> | null = null;
+  /** The notifications that come while an /mcp command runs, or null. */
+  let mcpNotes: { text: string; type: string }[] | null = null;
+  /** The MCP commands, one after the other (inMcpOrder). */
+  let mcpOrder: Promise<unknown> = Promise.resolve();
 
   async function write(line: Line): Promise<void> {
     if (exited) throw new Error("pi has ended");
@@ -207,7 +237,13 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     const method = String(line.method);
     if (method === "notify") {
       const message = String(line.message);
-      if (!message.startsWith(SIDE_MARK)) return log(`pi notes: ${message}`);
+      if (!message.startsWith(SIDE_MARK)) {
+        mcpNotes?.push({ text: message, type: String(line.notifyType) });
+        // Pi tells it after its start and after a reload, once the servers
+        // connected or failed.
+        if (message.startsWith(MCP_ATTENTION)) probeMcp();
+        return log(`pi notes: ${message}`);
+      }
       const { id: sideId, ...body } = JSON.parse(
         message.slice(SIDE_MARK.length),
       );
@@ -380,8 +416,11 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
           harnessId: String(line.toolCallId),
         });
       case "extension_error":
-        if (line.extensionPath === "command:ama-rewind") {
-          rewindError = String(line.error);
+        if (String(line.extensionPath).startsWith("command:ama-")) {
+          commandErrors.set(
+            String(line.extensionPath).slice("command:".length),
+            String(line.error),
+          );
         }
         return log(`pi: ${line.extensionPath}: ${line.error}`);
     }
@@ -485,6 +524,125 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     onEvent({ type: "exit", ...(await child.exited) }),
   );
 
+  /**
+   * Whether the Pi that runs offers the command. A Pi without it would send
+   * the command's text to the model as a prompt.
+   */
+  async function has(name: string): Promise<boolean> {
+    return (await commandSource(name)) !== undefined;
+  }
+
+  /** The path of the command's source, such as "builtin:mcp", or undefined without the command. */
+  async function commandSource(name: string): Promise<string | undefined> {
+    if (!commands) {
+      const { commands: list } = await call("get_commands");
+      commands = new Map();
+      // Pi lists the extension commands first, then the prompt templates and
+      // the skills, and runs the first one of a name.
+      for (const c of list as {
+        name: string;
+        sourceInfo?: { path?: string };
+      }[]) {
+        if (!commands.has(c.name))
+          commands.set(c.name, c.sourceInfo?.path ?? "");
+      }
+    }
+    return commands.get(name);
+  }
+
+  /**
+   * Whether Pi runs its built-in MCP, whose /mcp text the adapter reads:
+   * false when Pi runs without MCP. Throws for a /mcp of another extension,
+   * such as pi-mcp-adapter, which replaces the built-in one and prints
+   * another text.
+   */
+  async function builtinMcp(): Promise<boolean> {
+    const source = await commandSource("mcp");
+    if (source === undefined) return false;
+    if (source !== "builtin:mcp") {
+      throw new Error(
+        `this agent's Pi takes /mcp from ${source || "an extension"}, not from Pi's built-in MCP, and ama reads only the built-in one`,
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Runs Pi's MCP commands one after the other, each once Pi answered the
+   * one before, so that each gets its own notifications. Pi's /mcp waits for
+   * the servers' start anyway. The runner's time limit ends a caller's wait.
+   */
+  function inMcpOrder<T>(fn: () => Promise<T>): Promise<T> {
+    const run = mcpOrder.then(fn);
+    mcpOrder = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Runs Pi's /mcp with its arguments, and returns the notifications that
+   * came meanwhile: Pi's MCP extension tells its results only that way,
+   * before the prompt's response, and runs without a turn (rpc-commands.md).
+   * Another extension's notification can come too.
+   */
+  async function mcpCommand(
+    args: string,
+  ): Promise<{ text: string; type: string }[]> {
+    const notes: { text: string; type: string }[] = [];
+    mcpNotes = notes;
+    try {
+      await call("prompt", { message: `/mcp ${args}`.trim() });
+    } finally {
+      mcpNotes = null;
+    }
+    return notes;
+  }
+
+  const noMcp = () =>
+    new Error("this agent's Pi has no /mcp: its MCP support is off");
+
+  /**
+   * The MCP servers, as Pi's /mcp prints them, and none when Pi runs without
+   * MCP. A read whose notifications name no status fails, so that it clears
+   * no issue.
+   */
+  // A declaration, since a notice during the start can call it (probeMcp).
+  function mcpStatus(): Promise<LiveMcpServer[]> {
+    return inMcpOrder(async () => {
+      if (!(await builtinMcp())) return [];
+      const notes = await mcpCommand("");
+      // Without a valid server, Pi prints only the config's errors and
+      // overrides, or that it has none.
+      const status = notes.findLast(
+        (n) =>
+          n.type === "info" &&
+          (n.text.startsWith("No MCP servers") ||
+            /^(config error|overridden): /m.test(n.text) ||
+            parseMcpStatus(n.text).length > 0),
+      );
+      if (!status) throw new Error("Pi's /mcp told no status");
+      return parseMcpStatus(status.text);
+    });
+  }
+
+  /** Reads the MCP servers and reports their issues. A failed read goes to the log. */
+  function probeMcp(): void {
+    mcpStatus().then(
+      (servers) =>
+        onEvent({ type: "mcp-issues", issues: extractMcpIssues(servers) }),
+      (err) => log(`cannot read Pi's MCP servers: ${errorMessage(err)}`),
+    );
+  }
+
+  /**
+   * Pi takes an /mcp command also during a turn, but a reconnect or a reload
+   * then pulls the servers away from the turn's tool calls, and Pi cannot
+   * reload while it runs (extensions.md, "ctx.reload()"). So the check comes
+   * right before the command goes out.
+   */
+  function refuseInTurn(what: string): void {
+    if (running) throw new Error(`Pi cannot ${what} during a turn`);
+  }
+
   async function interrupt(): Promise<void> {
     // abort goes on with Pi's own queue, so it is emptied first.
     const queue = await call("clear_queue");
@@ -522,10 +680,11 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     },
     rewind: async (promptId, files) => {
       if (files) throw new Error("Pi cannot restore files");
-      rewindError = null;
+      commandErrors.delete("ama-rewind");
       const result = await call("prompt", {
         message: `/ama-rewind ${promptId}`,
       });
+      const rewindError = commandErrors.get("ama-rewind");
       if (rewindError) throw new Error(`Pi refused the rewind: ${rewindError}`);
       // Pi 1.5.2 ends with code 1 when an extension of -e fails to load, so
       // the start fails, and an agent always has the command (S5.4).
@@ -545,14 +704,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     // The extension's /ama-side, which runs at once, also during a turn,
     // and notifies its answer before the prompt's response (BRIEF.org, "Side question").
     side: async (question, history) => {
-      if (hasSide === undefined) {
-        const { commands } = await call("get_commands");
-        hasSide = (commands as { name: string }[]).some(
-          (c) => c.name === "ama-side",
-        );
-      }
-      // Pi would send the command's text to the model as a prompt.
-      if (!hasSide) {
+      if (!(await has("ama-side"))) {
         throw new Error(
           "this agent's Pi started before side questions: restart the agent",
         );
@@ -569,6 +721,47 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         sideAnswers.delete(id);
       }
     },
+    mcpStatus,
+    mcpReconnect: (name) =>
+      inMcpOrder(async () => {
+        if (!(await builtinMcp())) throw noMcp();
+        refuseInTurn("reconnect an MCP server");
+        const notes = await mcpCommand(`reconnect ${name}`);
+        // Pi confirms a reconnect, and refuses one in an error or a warning,
+        // such as for a disabled server.
+        if (
+          notes.some((n) =>
+            n.text.startsWith(`Reconnected to MCP server "${name}"`),
+          )
+        ) {
+          return;
+        }
+        const refusal = notes.filter(
+          (n) => n.type === "error" || n.type === "warning",
+        );
+        throw new Error(
+          refusal.map((n) => n.text).join("\n") ||
+            "Pi did not confirm the reconnect",
+        );
+      }),
+    mcpReload: () =>
+      inMcpOrder(async () => {
+        if (!(await has("ama-reload"))) {
+          throw new Error(
+            "this agent's Pi started before the reload: restart the agent",
+          );
+        }
+        // lessismore: Pi checks for a run only at the start of a reload, so a
+        // prompt that the runner sends meanwhile runs while Pi loads its
+        // extensions again. Revisit when a reload ever breaks such a run.
+        refuseInTurn("reload");
+        commandErrors.delete("ama-reload");
+        await call("prompt", { message: "/ama-reload" });
+        const error = commandErrors.get("ama-reload");
+        if (error) throw new Error(`Pi refused the reload: ${error}`);
+        // A reload loads the extensions and their commands again.
+        commands = null;
+      }),
     stop: async () => {
       const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
       // A closed stdin also aborts a turn (E7), but a later Pi may wait for
@@ -579,6 +772,46 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       clearTimeout(timer);
     },
   };
+}
+
+/**
+ * The MCP servers in the text of Pi's /mcp outside the terminal's UI: a line
+ * "<name>: <state>[, <n> tools] (<exposure>)" per server, with the error of
+ * one that is not connected on the indented lines below it, and lines of the config's errors and
+ * overrides. A text of another shape names no server.
+ * lessismore: the text of Pi 1.7.0, which says no more than this. Revisit
+ * when Pi's RPC lists the MCP servers as data.
+ */
+export function parseMcpStatus(text: string): LiveMcpServer[] {
+  const servers: LiveMcpServer[] = [];
+  /** The server whose error the indented lines continue, or null. */
+  let current: LiveMcpServer | null = null;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("    ") && current) {
+      const error = line.trim();
+      current.error = current.error ? `${current.error}\n${error}` : error;
+      continue;
+    }
+    current = null;
+    if (/^(config error|overridden): /.test(line)) continue;
+    const server = /^([A-Za-z0-9_-]+): (.+) \([^()]*\)$/.exec(line);
+    if (!server) continue;
+    const [, name, state] = server as unknown as [string, string, string];
+    current = { name, status: piMcpStatus(state) };
+    servers.push(current);
+  }
+  return servers;
+}
+
+/** The status of a server's state in Pi's /mcp. */
+function piMcpStatus(state: string): McpConnectionStatus {
+  if (state.startsWith("needs sign-in")) return "needs-auth";
+  if (state.startsWith("connected")) return "connected";
+  if (state.startsWith("failed")) return "failed";
+  if (state === "disabled") return "disabled";
+  if (state.startsWith("connecting") || state === "starting") return "pending";
+  // Such as "disconnected, reconnects on next call".
+  return "unknown";
 }
 
 /**

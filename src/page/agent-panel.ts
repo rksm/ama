@@ -489,7 +489,10 @@ export async function post(
 }
 
 /** GETs the JSON reply. Throws with the server's error. */
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+export async function getJson<T>(
+  url: string,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(url, { signal });
   const reply = await res.json().catch(() => undefined);
   if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);

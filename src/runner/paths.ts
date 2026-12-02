@@ -49,6 +49,11 @@ export function socketFile(paths: SessionPaths, id: string): string {
   return join(paths.sockets, `${id}.sock`);
 }
 
+/** The latest quota snapshot that the dashboard server pushed to this machine. */
+export function quotaFile(env: Env): string {
+  return join(runtimeDir(env), "quota.json");
+}
+
 /** This machine's state folder: the sessions and the dashboard's saved state. */
 export function stateDir(env: Env): string {
   return (

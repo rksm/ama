@@ -6,7 +6,13 @@
 // calls these functions. Each function returns new data and changes none.
 
 import type { AgentView, Change, TargetInfo } from "../server/state.ts";
-import { conversationAddress } from "../view/view.ts";
+import type { TabMarks } from "../shared/app.ts";
+import {
+  conversationAddress,
+  findMachine,
+  isUnread,
+  statusOf,
+} from "../view/view.ts";
 
 /** What a buffer shows, read from its address. */
 export type BufferKind =
@@ -287,6 +293,24 @@ export function showBuffer<W extends History>(window: W, address: string): W {
   return { ...window, address, back, forward: [] };
 }
 
+/**
+ * Replaces the window's shown buffer in place without pushing the old address
+ * onto its back list or clearing its forward list, as when a restored tab
+ * redirects a closed agent to /closed/<id>.
+ */
+export function replaceBuffer<W extends History>(
+  window: W,
+  address: string,
+): W {
+  const buffer = bufferOf(address);
+  return {
+    ...window,
+    address,
+    back: without(window.back, buffer),
+    forward: without(window.forward, buffer),
+  };
+}
+
 /** previous-buffer: shows the last buffer of the back list, if any. */
 export function previousBuffer<W extends History>(window: W): W {
   const address = window.back.at(-1);
@@ -445,4 +469,72 @@ export function closedBuffers(
         agent.record.id,
       ),
     );
+}
+
+/**
+ * Counts the distinct unread and blocked open agents among the buffers that a
+ * tab's windows show, reading status and unread from the store as the overview
+ * does (APP.org, "Tabs and the strip"). A subagent window counts its parent
+ * agent, and workers hidden while "Show sub-agents" is off are absent from the
+ * store, as on the overview.
+ */
+export function tabMarks(
+  addresses: readonly string[],
+  targets: StoreTargets,
+): TabMarks {
+  const infos = [...targets.values()].map((t) => t.info);
+  const seen = new Set<string>();
+  let unread = 0;
+  let blocked = 0;
+  for (const address of addresses) {
+    const ref = conversationAgent(address);
+    if (!ref) continue;
+    const machine = findMachine(infos, ref.machine);
+    if (!machine) continue;
+    const agent = targets.get(machine.id)?.agents.get(ref.id);
+    if (!agent) continue;
+    const key = `${machine.id}\0${agent.record.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (isUnread(agent)) unread += 1;
+    if (statusOf(agent) === "blocked") blocked += 1;
+  }
+  return { unread, blocked };
+}
+
+/**
+ * In a restored tab, the windows showing an agent's conversation whose machine
+ * is online in `targets` and does not list that agent (APP.org, "Sessions").
+ * A window whose machine is offline or connecting keeps its address.
+ */
+export function restoredMissingAgents<
+  W extends { id: string; address: string },
+>(
+  windows: readonly W[],
+  targets: StoreTargets,
+): { id: string; address: string; machine: string; agent: string }[] {
+  const infos = [...targets.values()].map((t) => t.info);
+  const missing: {
+    id: string;
+    address: string;
+    machine: string;
+    agent: string;
+  }[] = [];
+  for (const window of windows) {
+    const ref = conversationAgent(window.address);
+    if (!ref) continue;
+    const machine = findMachine(infos, ref.machine);
+    if (!machine) continue;
+    const target = targets.get(machine.id);
+    if (target?.info.status !== "online") continue;
+    if (!target.agents.has(ref.id)) {
+      missing.push({
+        id: window.id,
+        address: window.address,
+        machine: ref.machine,
+        agent: ref.id,
+      });
+    }
+  }
+  return missing;
 }

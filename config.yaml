@@ -403,6 +403,16 @@ quota:
   refresh-minutes: 5
   auto-refresh: true
 
+# Ama, the desktop app (APP.org). The app reads this section at launch
+# through `ama app --settings`.
+app:
+  # The dashboard backend that the app opens, an http or https URL, or null
+  # for http://127.0.0.1:4781. A URL on `ama app`'s command line wins.
+  url: null
+  # The languages for the app's spellchecker, as BCP 47 tags, or [] to turn
+  # spellcheck off.
+  spellcheck: [en-US, de-DE]
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and
@@ -459,6 +469,9 @@ keys:
   general:
     next-row: [n, C-n, ↓]
     previous-row: [p, C-p, ↑]
+    next-group: [M-n, C-↓]
+    previous-group: [M-p, C-↑]
+    group-header: [u]
     first-row: [M-<, Home]
     last-row: [M->, End]
     page-down: [C-v, PgDn]
@@ -479,6 +492,7 @@ keys:
     resume: [R]
     fork: [F, C-c f]
     restart: []
+    manage-mcp: []
     new-conversation: [s-k]
     change-folder: []
     rename-agent: []
@@ -488,10 +502,12 @@ keys:
     copy-session: [w s]
     copy-folder: [w d]
     open-link: [o]
+    group-by: [t g]
     search: [/, C-s]
     recently-closed: []
     stats: []
     quota: []
+    manage-global-mcp: []
     reset-filters: []
     reload: [g]
     overview: [q]
@@ -500,9 +516,18 @@ keys:
     palette: [M-x]
     resume-list: [s-R]
     cancel: [C-g, ESC]
-    new-tab: [s-T, C-T]
+    new-tab: [s-T, C-T, C-x t 2]
     close-tab: [C-x t 0]
-    rename-tab: []
+    rename-tab: [C-x t r]
+    next-tab: [C-TAB, C-PgDn, C-x t o]
+    previous-tab: [C-S-TAB, C-PgUp, C-x t O]
+    move-tab-right: [C-S-PgDn, C-x t m]
+    move-tab-left: [C-S-PgUp]
+    reopen-tab: [C-x t u]
+    switch-to-tab: [C-x t RET]
+    close-other-tabs: [C-x t 1]
+    history-back: [M-←]
+    history-forward: [M-→]
     edit-config: []
     edit-snippet: []
     split-window-right: [C-x 3]
@@ -610,9 +635,6 @@ keys:
     undo: [C-z, s-z]
   # The overview at /.
   overview:
-    next-group: [M-n, C-↓]
-    previous-group: [M-p, C-↑]
-    group-header: [u]
     next-waiting: [N]
     previous-waiting: [P]
     jump: [M-j]
@@ -648,7 +670,6 @@ keys:
     hide-stale: [t s]
     compact: [t c]
     filter-label: [t l]
-    group-by: [t g]
     sort-by: [t o]
     next-agent: [M-n]
     previous-agent: [M-p]

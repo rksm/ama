@@ -35,7 +35,7 @@ Which agents work on hyper PRs right now?
 
 - `ama agents [FILTERS] --format json` lists the open agents with their status, state, work, next step, links, labels, folder, model, and the question that a blocked agent waits on. The filters: `--show all|open|done|you|turn`, `--status`, `--machine`, `--workspace MACHINE:ID`, `--label`, `--search`, `--stale`, `--unread`, `--sort`, `--group`. `--format md` prints the tables that Robert knows.
 - `ama closed --search TEXT --format json` searches the agents that closed in the last 365 days, with their folder, conversation, summary, and resume command.
-- `ama agent get ID` prints an agent's record, also of a closed agent. `ama agent read ID --turns N` prints its last replies. Add `--machine LABEL` for an agent of another machine.
+- `ama agent get ID` prints an agent's record, also of a closed agent. `ama agent read ID --turns N` prints its last replies. `ama agent side ID QUESTION` asks an agent a read-only side question (`/btw`) about its conversation, also during a turn, without changing its transcript, files, or last activity. Add `--machine LABEL` for an agent of another machine.
 - An agent's transcript lies where its harness keeps it: the record's `conversation` names it.
 - `ama refresh --agent MACHINE:ID --wait` asks for a new summary of one agent. A summary costs a Codex call, so refresh only on request.
 

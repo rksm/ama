@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { MARKER_ID } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
+import type { McpIssue } from "../shared/mcp.ts";
 import type { HarnessRequest } from "./adapter.ts";
 import type { HolderInfo } from "./holder.ts";
 
@@ -83,6 +84,12 @@ export interface AgentRecord {
    * of an older runner.
    */
   background?: string[];
+  /**
+   * The harness's MCP servers that need a sign-in or that failed, as the
+   * harness last said. Absent when none does, for a harness that cannot
+   * say, and in a record of an older runner.
+   */
+  mcpIssues?: McpIssue[];
   /** Null while the agent is open. */
   closed: Closed | null;
 }
@@ -490,6 +497,15 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   // An added field: a record of an older runner has none.
   needsRestart: (v) => v === undefined || v === null || isText(v),
   background: (v) => v === undefined || isTextList(v),
+  mcpIssues: (v) =>
+    v === undefined ||
+    isList(
+      hasFields({
+        name: isText,
+        status: isOneOf(["needs-auth", "failed"]),
+        error: (e) => e === undefined || isText(e),
+      }),
+    )(v),
   closed: orNull(
     hasFields({
       at: isTime,

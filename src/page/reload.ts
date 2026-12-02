@@ -172,7 +172,8 @@ export function saveOnReload(
   });
 }
 
-function saveSnapshot(): void {
+/** Writes the reload snapshot into sessionStorage, for a live reload or Ama's quit capture. */
+export function saveSnapshot(): void {
   const parts: Record<string, unknown> = { focus: focusPlace() };
   for (const [name, save] of savers) {
     try {

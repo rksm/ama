@@ -143,6 +143,9 @@
   .mode-line.fit-tokens .tokens,
   .mode-line.fit-context .context-label,
   .mode-line.fit-quota .quota-label,
+  .mode-line.fit-mcp .mcp-detail,
+  /* Without issues, the MCP button only opens the dialog, which M-x also reaches. */
+  .mode-line.fit-mcp #mcp:not(.failed, .needs-auth),
   .mode-line.fit-gauge .gauge,
   .mode-line.fit-folder #folder-path,
   .mode-line:not(.fit-folder) #folder-short,
@@ -348,15 +351,31 @@
     align-self: center;
     max-width: none;
   }
-  /* The phone's Commands segment, and the line above the prompt box while it holds nothing. */
+  /* The phone's Unread, Fold all, and Commands segments, and the line above the prompt box while it holds nothing. */
+  #unread,
+  #fold-all,
   #commands,
   #dock-line:empty {
     display: none;
   }
+  #fold-all svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  @media (pointer: coarse) {
+    #fold-all:not([hidden]) {
+      display: flex;
+    }
+  }
   /*
    * On a phone (BRIEF.org, "Agent conversation page"), the mode line is one top
-   * line that stays: back, the name, the status, and Commands, and under it
-   * the connection while it is down.
+   * line that stays: back, the name, the status, Unread (while idle), fold all,
+   * and Commands, and under it the connection while it is down.
    * The folder is in the name's menu. The summary scrolls away. The model, the
    * context, and the subagents sit in a line above the prompt box (placeFacts
    * in conversation.ts), which hides while the on-screen keyboard is open. The
@@ -376,6 +395,8 @@
     .mode-line > .zone {
       display: contents;
     }
+    #unread:not([hidden]),
+    #fold-all:not([hidden]),
     #commands {
       display: flex;
     }
@@ -1271,6 +1292,8 @@
   :scope.box
     :is(
       #back,
+      #unread,
+      #fold-all,
       #commands,
       #folder,
       #subagents-button,

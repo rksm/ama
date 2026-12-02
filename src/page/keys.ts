@@ -126,7 +126,13 @@ const applies = (
 export interface Section {
   title: string;
   context: Context;
-  commands: readonly { name: string; label: string; keys: readonly string[] }[];
+  commands: readonly {
+    name: string;
+    label: string;
+    keys: readonly string[];
+    /** True when the command takes its keys only in the Ama desktop app. */
+    appOnly?: boolean;
+  }[];
 }
 
 /**
@@ -187,7 +193,7 @@ export const EVERYWHERE = {
     {
       name: "new-tab",
       label: "Open the overview in a new tab",
-      keys: ["s-T", "C-T"],
+      keys: ["s-T", "C-T", "C-x t 2"],
     },
     {
       name: "close-tab",
@@ -197,7 +203,61 @@ export const EVERYWHERE = {
     {
       name: "rename-tab",
       label: "Name the browser tab, or empty: the page's own title",
-      keys: [],
+      keys: ["C-x t r"],
+    },
+    {
+      name: "next-tab",
+      label: "Go to the next tab",
+      keys: ["C-TAB", "C-PgDn", "C-x t o"],
+      appOnly: true,
+    },
+    {
+      name: "previous-tab",
+      label: "Go to the previous tab",
+      keys: ["C-S-TAB", "C-PgUp", "C-x t O"],
+      appOnly: true,
+    },
+    {
+      name: "move-tab-right",
+      label: "Move the tab right",
+      keys: ["C-S-PgDn", "C-x t m"],
+      appOnly: true,
+    },
+    {
+      name: "move-tab-left",
+      label: "Move the tab left",
+      keys: ["C-S-PgUp"],
+      appOnly: true,
+    },
+    {
+      name: "reopen-tab",
+      label: "Reopen the last closed tab",
+      keys: ["C-x t u"],
+      appOnly: true,
+    },
+    {
+      name: "switch-to-tab",
+      label: "Switch to a tab by name",
+      keys: ["C-x t RET"],
+      appOnly: true,
+    },
+    {
+      name: "close-other-tabs",
+      label: "Close every other tab",
+      keys: ["C-x t 1"],
+      appOnly: true,
+    },
+    {
+      name: "history-back",
+      label: "Go back in the tab's history",
+      keys: ["M-←"],
+      appOnly: true,
+    },
+    {
+      name: "history-forward",
+      label: "Go forward in the tab's history",
+      keys: ["M-→"],
+      appOnly: true,
     },
     {
       name: "edit-config",
@@ -612,6 +672,26 @@ export const FORK = {
 export const RESTART = {
   name: "restart",
   label: "Restart the agent's runner with the current code",
+  keys: [],
+} as const;
+
+/**
+ * Opens the MCP servers of an agent (mcp-dialog.ts). The overview and the
+ * conversation page bind it, without default keys.
+ */
+export const MANAGE_MCP = {
+  name: "manage-mcp",
+  label: "Manage MCP servers for this agent",
+  keys: [],
+} as const;
+
+/**
+ * Opens the global MCP servers of a machine's harnesses (mcp-dialog.ts).
+ * Every page binds it, without default keys.
+ */
+export const MANAGE_GLOBAL_MCP = {
+  name: "manage-global-mcp",
+  label: "Manage global MCP servers",
   keys: [],
 } as const;
 
@@ -1162,12 +1242,21 @@ export const OVERVIEW = [
         label: "Start an agent in a new workspace after the row's workspace",
         keys: ["A"],
       },
-      CLOSE,
-      CLOSE_AND_CLEANUP,
+      {
+        ...CLOSE,
+        label:
+          "Close the agent or the workspace's agents, or with C-u close and forget them",
+      },
+      {
+        ...CLOSE_AND_CLEANUP,
+        label:
+          "Clean up the agent or the workspace's agents, then close them, or cancel that",
+      },
       STOP,
       RESUME,
       FORK,
       RESTART,
+      MANAGE_MCP,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
@@ -1276,6 +1365,7 @@ export const OVERVIEW = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
     ],
   },
   {
@@ -1579,7 +1669,7 @@ export const CONVERSATION = [
       {
         name: "agent-link-other-window",
         label:
-          "Show the agent of the agent link at the cursor in a block's text in the other window, or in a new one beside",
+          "Show the agent of the agent link at the cursor in a block's text in the other window, or in a new one beside, and focus it",
         keys: ["M-RET"],
       },
       {
@@ -1596,6 +1686,7 @@ export const CONVERSATION = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
       { ...FETCH_QUOTA, keys: [] },
       {
         name: "quota-window",
@@ -1639,6 +1730,7 @@ export const CONVERSATION = [
       RESUME,
       FORK,
       RESTART,
+      MANAGE_MCP,
       NEW_CONVERSATION,
       CHANGE_FOLDER,
       RENAME_AGENT,
@@ -1743,6 +1835,13 @@ export const CLOSED = [
         label: "Previous entry",
         keys: ["p", "C-p", "↑"],
       },
+      { name: "next-group", label: "Next group header", keys: ["M-n", "C-↓"] },
+      {
+        name: "previous-group",
+        label: "Previous group header",
+        keys: ["M-p", "C-↑"],
+      },
+      { name: "group-header", label: "This entry's group header", keys: ["u"] },
       { name: "first-row", label: "First loaded entry", keys: ["M-<", "Home"] },
       { name: "last-row", label: "Last loaded entry", keys: ["M->", "End"] },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
@@ -1758,8 +1857,28 @@ export const CLOSED = [
     title: "The selected entry",
     context: "list",
     commands: [
+      {
+        name: "toggle-fold",
+        label: "Fold or unfold the group",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Fold all groups, or unfold all when all are folded",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "fold",
+        label: "Fold the group, or go to its header",
+        keys: ["←"],
+      },
+      { name: "unfold", label: "Unfold the group", keys: ["→"] },
       { name: "refresh", label: "Refresh the agent's summary", keys: ["r"] },
-      { name: "resume", label: "Resume the agent", keys: ["R"] },
+      {
+        name: "resume",
+        label: "Resume the agent, or on a workspace header all of its agents",
+        keys: ["R"],
+      },
       { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
@@ -1791,10 +1910,12 @@ export const CLOSED = [
     context: "list",
     commands: [
       { name: "reload", label: "Load the list again", keys: ["g"] },
+      { name: "group-by", label: "Group by", keys: ["t g"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       STATS_PAGE,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
       PREFIX_ARGUMENT,
@@ -1873,6 +1994,7 @@ export const STATS = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
       HELP,
       PREFIX_ARGUMENT,
     ],
@@ -1973,6 +2095,7 @@ export const QUOTA = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       STATS_PAGE,
+      MANAGE_GLOBAL_MCP,
       HELP,
       PREFIX_ARGUMENT,
     ],
@@ -2080,13 +2203,17 @@ export type KeySection = keyof typeof TABLES;
 /** A section's configured keys: the key sequences of each command that config.yaml names. */
 export type KeyConfig = Record<string, readonly string[]>;
 
-/** The table with the configured keys. A command that `keys` leaves out keeps its keys. */
-export function withKeys(table: Table, keys: KeyConfig): Table {
+/**
+ * The table with the configured keys. A command that `keys` leaves out keeps
+ * its keys. With `app` false (in a browser), commands marked `appOnly` take
+ * no keys so the browser keeps them, and stay in the table for the palette.
+ */
+export function withKeys(table: Table, keys: KeyConfig, app = true): Table {
   return table.map((section) => ({
     ...section,
     commands: section.commands.map((c) => ({
       ...c,
-      keys: keys[c.name] ?? c.keys,
+      keys: !app && c.appOnly ? [] : (keys[c.name] ?? c.keys),
     })),
   }));
 }

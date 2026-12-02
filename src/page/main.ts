@@ -12,6 +12,7 @@
 
 import type { PendingQuestion } from "../conversation/question.ts";
 import type {
+  AgentView,
   Change,
   ManualStatus,
   Progress,
@@ -24,6 +25,7 @@ import { agentId, randomId } from "../shared/ids.ts";
 import {
   ALL_STATUSES,
   age,
+  agentAge,
   aiOnly,
   buildView,
   canMarkUnread,
@@ -75,7 +77,13 @@ import { agentStartEntries } from "./agent-starts.ts";
 import { agentEntry, line } from "./buffer-menu.ts";
 import { conversationAgent } from "./buffers.ts";
 import { soloChip, toggleGroup } from "./clicks.ts";
-import { askClose, cancelCleanup, closeDialogKey } from "./close-dialog.ts";
+import {
+  askClose,
+  askCloseWorkspace,
+  cancelCleanup,
+  cancelWorkspaceCleanup,
+  closeDialogKey,
+} from "./close-dialog.ts";
 import { completeFolders } from "./completion.ts";
 import { askAllowEnvrc, envrcDialogKey, envrcOf } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
@@ -116,6 +124,12 @@ import {
 } from "./keyboard.ts";
 import { move, OVERVIEW } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
+import { issueBadge, issuesOf } from "./mcp.ts";
+import {
+  managesMcp,
+  openAgentMcpDialog,
+  openGlobalMcpDialog,
+} from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
 import { moves } from "./motion.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
@@ -201,6 +215,14 @@ const MARKUP = `
   <form method="dialog">
     <strong id="start-title">Start an agent</strong>
     <p id="start-where" class="muted"></p>
+    <label id="start-machine-field">
+      Machine
+      <select id="start-machine"></select>
+    </label>
+    <label id="start-workspace-pick-field">
+      Workspace
+      <select id="start-workspace-pick"></select>
+    </label>
     <label id="start-workspace-field">
       Workspace name
       <input type="text" id="start-workspace" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
@@ -232,6 +254,7 @@ const MARKUP = `
       <strong id="panel-title"></strong>
       <div id="panel-sub" class="muted"></div>
     </div>
+    <button type="button" id="panel-mcp" class="mcp-issues" title="Manage the agent's MCP servers" hidden>MCP</button>
     <button type="button" id="panel-close" aria-label="Close">✕</button>
   </div>
 </dialog>`;
@@ -552,15 +575,25 @@ export function openOverview(
         ? `<span class="tag" title="${CLEANUP_TITLE}">${cleanupLabel(cleanup)}</span>`
         : "";
       // A narrow window shows the age without "ago".
+      const now = Date.now();
       const date =
         row.date === null
           ? `<span class="muted">—</span>`
-          : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, Date.now()).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
+          : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, now).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
+      const created =
+        record.createdAt !== undefined
+          ? `<span class="meta created" title="Created ${esc(when(record.createdAt))}">age ${esc(agentAge(record.createdAt, now))}</span>`
+          : "";
       const id = `${row.target.id}/${record.id}`;
       const ids = `data-id="${esc(id)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
       // A runner that was too old for an action, or did not answer.
       const restart = row.agent.restart
         ? `<div class="error">${esc(row.agent.restart)} <button type="button" class="button" data-act="restart" ${ids}>Restart</button></div>`
+        : "";
+      // MCP servers that need a sign-in or failed.
+      const mcpBadge = issueBadge(issuesOf(row.agent));
+      const mcp = mcpBadge
+        ? `<div><button type="button" class="button mcp-issues ${mcpBadge.kind}" data-act="mcp" ${ids} title="Manage the agent's MCP servers">${esc(mcpBadge.text)}</button></div>`
         : "";
       const session = record.conversation;
       // The session reference names the agent program, so the harness shows only without one.
@@ -643,9 +676,9 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane"><span class="name">${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${tasks}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
-      <td data-label="Last activity" class="when">${date}${stale ? `<span class="meta">stale</span>` : ""}</td>
+      <td data-label="Last activity" class="when">${date}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
     }
@@ -901,20 +934,22 @@ export function openOverview(
     /**
      * The phone's thumb bar, which takes the mode line's place at the bottom
      * (style.css): the agents that need attention, which toggles that preset,
-     * the filter words, the search, and the palette.
+     * the filter words, the buffer menu, and the palette.
      */
     function thumbBarHtml(): string {
       const { counts } = shownState;
       const waiting = counts.blocked + counts.needs_you;
       const on = presetOf(view.statuses) === "you";
       const status = counts.blocked ? "blocked" : "needs_you";
-      return `<button type="button" class="segment toggle" data-ctl="attention" aria-pressed="${on}" title="Show only the agents that need attention, or all again"><span class="square s-${status}${waiting ? "" : " off"}"></span>Needs attention ${waiting}</button><button type="button" class="segment" data-ctl="filters" aria-haspopup="menu" aria-expanded="false" title="The filter words">Filters</button><button type="button" class="segment" data-ctl="search" title="Type a filter word or search">Search</button><button type="button" class="segment" data-ctl="commands" title="The command palette">Commands</button>`;
+      return `<button type="button" class="segment toggle" data-ctl="attention" aria-pressed="${on}" title="Show only the agents that need attention, or all again"><span class="square s-${status}${waiting ? "" : " off"}"></span>Needs attention ${waiting}</button><button type="button" class="segment" data-ctl="filters" aria-haspopup="menu" aria-expanded="false" title="The filter words">Filters</button><button type="button" class="segment" data-ctl="buffers" title="Switch to a buffer">Buffers</button><button type="button" class="segment" data-ctl="commands" title="The command palette">Commands</button>`;
     }
 
     /** The names of the sorts: short in the sort chip, long in its menu and the palette. */
     const SORT_NAMES: Record<Sort, [short: string, long: string]> = {
       "date-desc": ["newest", "Newest activity first"],
       "date-asc": ["oldest", "Oldest activity first"],
+      "age-desc": ["oldest agent", "Oldest agent first"],
+      "age-asc": ["newest agent", "Newest agent first"],
       status: ["status", "Status"],
       workspace: ["workspace", "Workspace"],
       "workspace-order": ["workspace order", "Workspace order"],
@@ -1167,7 +1202,7 @@ export function openOverview(
       showOpenMenu();
       save(root);
       openStarted(table.rows, table.groups);
-      selectClosedIn(state, table.groups);
+      selectTargetWorkspace(state, table.rows, table.groups);
       selectCameFrom(table.rows, table.groups);
     }
 
@@ -1304,6 +1339,11 @@ export function openOverview(
         },
         { label: "Stats", key: keyOf("stats"), run: () => go(root, "/stats") },
         { label: "Quota", key: keyOf("quota"), run: () => go(root, "/quota") },
+        {
+          label: "Global MCP servers…",
+          key: keyOf("manage-global-mcp"),
+          run: () => openGlobalMcpDialog({ signal }),
+        },
         { label: "Keys", key: keyOf("help"), run: () => runCommand("help") },
       ];
     }
@@ -1609,9 +1649,7 @@ export function openOverview(
       keys: () => runCommand("help"),
       attention: () =>
         showPreset(presetOf(view.statuses) === "you" ? "all" : "you"),
-      // The text field sits in the chip line, which scrolls sideways on a
-      // phone: the focus brings it into view.
-      search: () => byId("q").focus(),
+      buffers: () => runCommand("switch-to-buffer"),
     };
 
     for (const bar of [byId("top"), byId("thumb-bar")])
@@ -1793,6 +1831,31 @@ export function openOverview(
         agent?.record.harness,
         agent?.record.runner,
       );
+      const mcp = byId("panel-mcp");
+      const issues = agent ? issueBadge(issuesOf(agent)) : null;
+      mcp.hidden = !agent || !managesMcp(agent.record.harness);
+      mcp.className = `mcp-issues ${issues?.kind ?? ""}`;
+      mcp.textContent = issues?.text ?? "MCP";
+    }
+
+    /** Opens the MCP servers of the agent in `pane`. */
+    function openMcp(machine: string, pane: string): void {
+      const agent = targets.get(machine)?.agents.get(pane);
+      if (!agent) return;
+      if (!managesMcp(agent.record.harness)) {
+        echo(
+          `ama manages no MCP servers of ${agent.record.harness ?? "this agent"}`,
+        );
+        return;
+      }
+      openAgentMcpDialog({
+        machine,
+        agentId: pane,
+        agentName: agent.record.name ?? pane,
+        harness: agent.record.harness,
+        onRestart: () => restartAgent(notice, signal, machine, agent),
+        signal,
+      });
     }
 
     byId("rows").addEventListener(
@@ -1832,6 +1895,7 @@ export function openOverview(
           const agent = targets.get(machine)?.agents.get(pane);
           return agent && restartAgent(notice, signal, machine, agent);
         }
+        if (action === "mcp") return openMcp(machine, pane);
       },
       { signal },
     );
@@ -1930,6 +1994,15 @@ export function openOverview(
           run: () => markUnread(machine, pane),
         },
         {
+          label: "MCP servers…",
+          key: keyOf("manage-mcp"),
+          disabled: !managesMcp(agent?.record.harness),
+          title: managesMcp(agent?.record.harness)
+            ? undefined
+            : "Only Claude Code, Codex, Pi, and Antigravity have MCP servers",
+          run: () => openMcp(machine, pane),
+        },
+        {
           label: "Close",
           key: keyOf("close"),
           className: "s-blocked",
@@ -1989,6 +2062,8 @@ export function openOverview(
     // page opens the agent's conversation once its row shows.
 
     const startDialog = byId<HTMLDialogElement>("start-dialog");
+    const machineField = byId<HTMLSelectElement>("start-machine");
+    const workspacePickField = byId<HTMLSelectElement>("start-workspace-pick");
     const workspaceField = byId<HTMLInputElement>("start-workspace");
     const tabField = byId<HTMLInputElement>("start-tab");
     const folderField = byId<HTMLInputElement>("start-folder");
@@ -2053,43 +2128,208 @@ export function openOverview(
     /** The data-key of the agent that the last start began, until its conversation opens, for a minute at most. */
     let started: { key: string; until: number } | null = null;
     /**
-     * Where the open Start dialog starts its agent: in a workspace, or in a new
-     * workspace after `after`. A new workspace's ID comes with the dialog, and
-     * the agent's ID with its first send, from the tab's name, so a start that
-     * is sent twice starts one agent.
+     * Where the open Start dialog starts its agent: in an existing workspace
+     * (`workspace` set), or in a new workspace after `after` (`workspace`
+     * null). A new workspace's ID comes with the dialog, and the agent's ID
+     * with its first send, from the tab's name, so a start that is sent twice
+     * starts one agent.
      */
-    let starting:
-      | { machine: string; workspace: string; id?: string }
-      | {
-          machine: string;
-          after: string | null;
-          id?: string;
-          workspaceId: string;
+    interface StartState {
+      mode: "new" | "agent";
+      machine: string;
+      workspace: string | null;
+      after: string | null;
+      id?: string;
+      workspaceId: string;
+      initialRow?: Row;
+      folderEdited: boolean;
+    }
+    let starting: StartState | null = null;
+
+    function machineOptionLabel(info: TargetInfo): string {
+      if (info.status === "offline") return `${info.label} (offline)`;
+      if (info.status === "connecting") return `${info.label} (connecting…)`;
+      return info.label;
+    }
+
+    function populateStartMachines(selected: string): void {
+      const options = [...targets.values()].map(({ info }) => {
+        const option = document.createElement("option");
+        option.value = info.id;
+        option.textContent = machineOptionLabel(info);
+        return option;
+      });
+      machineField.replaceChildren(...options);
+      machineField.value = selected;
+      byId("start-machine-field").hidden = targets.size <= 1;
+    }
+
+    function populateStartWorkspaces(
+      machine: string,
+      selected: string | null,
+    ): void {
+      const workspaces = targets.get(machine)?.info.workspaces ?? [];
+      const options = workspaces.map((w) => {
+        const option = document.createElement("option");
+        option.value = w.id;
+        option.textContent = w.label;
+        return option;
+      });
+      const create = document.createElement("option");
+      create.value = "";
+      create.textContent = "New workspace…";
+      options.push(create);
+      workspacePickField.replaceChildren(...options);
+      workspacePickField.value = selected ?? "";
+    }
+
+    function defaultFolderFor(
+      machine: string,
+      workspace: string | null,
+      initialRow?: Row,
+    ): string {
+      if (
+        initialRow &&
+        initialRow.target.id === machine &&
+        (workspace === null ||
+          initialRow.agent.record.workspaceId === workspace)
+      ) {
+        return initialRow.agent.record.cwd ?? "~";
+      }
+      if (workspace !== null) {
+        const agents = targets.get(machine)?.agents.values();
+        if (agents) {
+          for (const agent of agents) {
+            if (agent.record.workspaceId === workspace && agent.record.cwd) {
+              return agent.record.cwd;
+            }
+          }
         }
-      | null = null;
+      }
+      return "~";
+    }
+
+    /** Updates the dialog's title, subtitle, and visible fields for `starting`. */
+    function syncStartDialog(): void {
+      if (!starting) return;
+      const target = targets.get(starting.machine)?.info;
+      const machineLabel = target?.label ?? starting.machine;
+      const isNew = starting.workspace === null;
+      byId("start-title").textContent = isNew
+        ? "Start an agent in a new workspace"
+        : "Start an agent in this workspace";
+      if (isNew) {
+        byId("start-where").textContent =
+          starting.after &&
+          starting.initialRow &&
+          starting.machine === starting.initialRow.target.id
+            ? `On ${machineLabel}, after workspace "${starting.initialRow.workspaceLabel}".`
+            : `On ${machineLabel}, at the end.`;
+      } else {
+        const ws = target?.workspaces.find((w) => w.id === starting?.workspace);
+        const wsLabel =
+          ws?.label ??
+          (starting.initialRow?.agent.record.workspaceId === starting.workspace
+            ? starting.initialRow.workspaceLabel
+            : starting.workspace);
+        byId("start-where").textContent =
+          `In workspace "${wsLabel}" on ${machineLabel}.`;
+      }
+      byId("start-workspace-field").hidden = !isNew;
+      byId("start-labels-of").textContent = isNew
+        ? "of the workspace"
+        : "of the agent";
+    }
+
+    folderField.addEventListener(
+      "input",
+      () => {
+        if (starting) starting.folderEdited = true;
+      },
+      { signal },
+    );
+
+    machineField.addEventListener(
+      "change",
+      () => {
+        const machine = machineField.value;
+        if (!starting || !machine || machine === starting.machine) return;
+        starting.machine = machine;
+        const workspaces = targets.get(machine)?.info.workspaces ?? [];
+        if (starting.mode === "new") {
+          starting.workspace = null;
+          starting.after =
+            machine === starting.initialRow?.target.id
+              ? starting.initialRow.agent.record.workspaceId
+              : null;
+        } else {
+          const sameAsInitial =
+            machine === starting.initialRow?.target.id &&
+            workspaces.some(
+              (w) => w.id === starting?.initialRow?.agent.record.workspaceId,
+            );
+          starting.workspace = sameAsInitial
+            ? (starting.initialRow?.agent.record.workspaceId ?? null)
+            : (workspaces[0]?.id ?? null);
+          starting.after = null;
+          populateStartWorkspaces(machine, starting.workspace);
+        }
+        if (!starting.folderEdited) {
+          folderField.value = defaultFolderFor(
+            machine,
+            starting.workspace,
+            starting.initialRow,
+          );
+        }
+        syncStartDialog();
+        folderList.load(machine);
+      },
+      { signal },
+    );
+
+    workspacePickField.addEventListener(
+      "change",
+      () => {
+        if (!starting) return;
+        const picked = workspacePickField.value || null;
+        starting.workspace = picked;
+        starting.after =
+          picked === null && starting.machine === starting.initialRow?.target.id
+            ? starting.initialRow.agent.record.workspaceId
+            : null;
+        if (!starting.folderEdited) {
+          folderField.value = defaultFolderFor(
+            starting.machine,
+            picked,
+            starting.initialRow,
+          );
+        }
+        syncStartDialog();
+      },
+      { signal },
+    );
+
+    startDialog.addEventListener("close", () => folderList.abort(), { signal });
 
     /**
      * Opens the Start dialog with empty names, no labels, and the given folder.
      * For a new workspace, it asks for the workspace's name too. The first
-     * field has the focus: the workspace's name, or else the agent's.
+     * name field has the focus: the workspace's name, or else the agent's, so
+     * typing and RET work as before while S-TAB reaches Machine and Workspace.
      */
     function askStart(
-      start:
-        | { machine: string; workspace: string }
-        | { machine: string; after: string | null },
-      title: string,
-      where: string,
+      start: Omit<StartState, "workspaceId" | "folderEdited">,
       folder: string,
     ): void {
-      starting =
-        "workspace" in start
-          ? { ...start }
-          : { ...start, workspaceId: randomId() };
-      byId("start-title").textContent = title;
-      byId("start-where").textContent = where;
-      byId("start-workspace-field").hidden = "workspace" in start;
-      byId("start-labels-of").textContent =
-        "workspace" in start ? "of the agent" : "of the workspace";
+      starting = { ...start, workspaceId: randomId(), folderEdited: false };
+      populateStartMachines(start.machine);
+      const showWorkspacePick =
+        start.mode === "agent" && (targets.size > 1 || !start.initialRow);
+      byId("start-workspace-pick-field").hidden = !showWorkspacePick;
+      if (start.mode === "agent") {
+        populateStartWorkspaces(start.machine, start.workspace);
+      }
+      syncStartDialog();
       workspaceField.value = "";
       tabField.value = "";
       folderField.value = folder;
@@ -2097,26 +2337,49 @@ export function openOverview(
       labelsField.value = "";
       labelsField.setCustomValidity("");
       startDialog.showModal();
+      (start.workspace === null ? workspaceField : tabField).focus();
     }
 
     /** The new agent goes in the row's workspace, and starts in its agent's folder. */
-    function askNewAgent(row: Row): void {
+    function askNewAgent(row?: Row, fallbackMachine?: TargetInfo): void {
+      const machine = row?.target ?? fallbackMachine;
+      if (!machine) return;
+      const workspace =
+        row?.agent.record.workspaceId ??
+        targets.get(machine.id)?.info.workspaces[0]?.id ??
+        null;
       askStart(
-        { machine: row.target.id, workspace: row.agent.record.workspaceId },
-        "Start an agent in this workspace",
-        `In workspace "${row.workspaceLabel}" on ${row.target.label}.`,
-        row.agent.record.cwd ?? "~",
+        {
+          mode: "agent",
+          machine: machine.id,
+          workspace,
+          after: null,
+          initialRow: row,
+        },
+        defaultFolderFor(machine.id, workspace, row),
       );
     }
 
     /**
      * Where a new workspace goes: on the selected row's machine, after its
-     * workspace, or without such a row on this machine, at the end. Undefined
-     * before the state has arrived, which always names this machine.
+     * workspace, or without such a row on the filtered machine or this
+     * machine, at the end. Undefined before the state has arrived, which
+     * always names this machine.
      */
     function newWorkspacePlace() {
       const row = selectedAgent() ?? selectedWorkspaceHeader();
-      const machine = row?.target ?? targets.get("local")?.info;
+      const filtered =
+        view.machine !== "all"
+          ? findMachine(
+              [...targets.values()].map((t) => t.info),
+              view.machine,
+            )
+          : undefined;
+      const machine =
+        row?.target ??
+        filtered ??
+        targets.get("local")?.info ??
+        targets.values().next().value?.info;
       if (!machine) echo("The dashboard has no state yet");
       return machine && { row, machine };
     }
@@ -2127,11 +2390,13 @@ export function openOverview(
       if (!place) return;
       const { row, machine } = place;
       askStart(
-        { machine: machine.id, after: row?.agent.record.workspaceId ?? null },
-        "Start an agent in a new workspace",
-        row
-          ? `On ${machine.label}, after workspace "${row.workspaceLabel}".`
-          : `On ${machine.label}, at the end.`,
+        {
+          mode: "new",
+          machine: machine.id,
+          workspace: null,
+          after: row?.agent.record.workspaceId ?? null,
+          initialRow: row,
+        },
         row?.agent.record.cwd ?? "~",
       );
     }
@@ -2151,7 +2416,7 @@ export function openOverview(
         const folder = folderField.value.trim();
         const labels = typedLabels();
         const [url, body] =
-          "workspace" in start
+          start.workspace !== null
             ? [
                 `/api/workspaces/${machine}/${encodeURIComponent(start.workspace)}/agents`,
                 {
@@ -2224,23 +2489,31 @@ export function openOverview(
       const place = newWorkspacePlace();
       if (!place) return;
       const { row, machine } = place;
+      const ordered = [
+        machine,
+        ...[...targets.values()]
+          .map((t) => t.info)
+          .filter((info) => info.id !== machine.id),
+      ];
       openPalette(
         [],
         "The ID of a Claude, Codex, Pi, or Antigravity session, or a Pi session file",
         {
           forTyped: (typed) => {
             const session = typed.trim();
-            return session
-              ? {
-                  label: `Resume ${session} on ${machine.label}`,
-                  run: () =>
-                    void resumeSession(
-                      machine.id,
-                      session,
-                      row?.agent.record.workspaceId ?? null,
-                    ),
-                }
-              : undefined;
+            if (!session) return undefined;
+            return ordered.map((m) => ({
+              label: `Resume ${session} on ${m.label}`,
+              aside: m.status === "online" ? undefined : m.status,
+              run: () =>
+                void resumeSession(
+                  m.id,
+                  session,
+                  m.id === row?.target.id
+                    ? (row.agent.record.workspaceId ?? null)
+                    : null,
+                ),
+            }));
           },
           signal,
         },
@@ -2358,26 +2631,65 @@ export function openOverview(
       scheduleRender();
     }
 
+    const hashParams = new URLSearchParams(address.hash.slice(1));
+    const hashWorkspace = hashParams.get("workspace");
+    const openWorkspace = hashParams.get("open") === "1";
     /**
-     * The workspace of the agent that a conversation page closed, as
-     * "<machine>:<workspace ID>". That page returns to the overview with it in
-     * the URL's hash (leaveWhenClosed in conversation.ts).
+     * The workspace to select on the overview, as "<machine>:<workspace ID>",
+     * from the URL's hash: either from closing an agent on its conversation
+     * page (leaveClosed in conversation.ts), or with `open` from resurrecting
+     * a workspace on the Recently closed page (closed.ts).
      */
-    let closedIn = new URLSearchParams(address.hash.slice(1)).get("workspace");
+    let targetWorkspace: {
+      name: string;
+      open: boolean;
+      until: number;
+      relaxed: boolean;
+    } | null = hashWorkspace
+      ? {
+          name: hashWorkspace,
+          open: openWorkspace,
+          // Wait briefly if SSE has not delivered a resurrected workspace yet.
+          until: openWorkspace ? Date.now() + 10_000 : 0,
+          relaxed: false,
+        }
+      : null;
     // A reload or a copied link would select the workspace again.
     if (address.hash) setAddress(root, address.pathname + address.search);
 
     /**
-     * After the first render with the state: selects the header of the
-     * workspace in closedIn, and scrolls to it. When the workspace closed with
-     * its last agent, the filters hide it, or the view does not group by
-     * workspace, the selection stays as the page keeps it.
+     * Selects the header of `targetWorkspace` and scrolls to it. With `open`
+     * (after resurrecting a workspace), waits briefly for the resurrected
+     * agents to arrive over SSE, switches to grouping by workspace, relaxes
+     * filters that hide the workspace, and unfolds it if collapsed.
      */
-    function selectClosedIn(state: State, groups: RowGroup[]): void {
-      if (closedIn === null || !state.targets.length) return;
-      const found = findWorkspace(state.targets, closedIn);
-      closedIn = null;
-      if (!found || view.group !== "workspace") return;
+    function selectTargetWorkspace(
+      state: State,
+      rows: Row[],
+      groups: RowGroup[],
+    ): void {
+      if (!targetWorkspace || !state.targets.length) return;
+      const found = findWorkspace(state.targets, targetWorkspace.name);
+      const workspaceRows = found
+        ? rows.filter(
+            (r) =>
+              r.target.id === found.target.id &&
+              r.agent.record.workspaceId === found.workspace.id,
+          )
+        : [];
+      if (!found || (targetWorkspace.open && !workspaceRows.length)) {
+        if (Date.now() < targetWorkspace.until) return;
+        targetWorkspace = null;
+        return;
+      }
+      if (view.group !== "workspace") {
+        if (!targetWorkspace.open) {
+          targetWorkspace = null;
+          return;
+        }
+        setView({ group: "workspace" });
+        return;
+      }
       const group = groups.find((g) =>
         g.rows.some(
           (r) =>
@@ -2385,7 +2697,55 @@ export function openOverview(
             r.agent.record.workspaceId === found.workspace.id,
         ),
       );
-      if (group) select(`group ${group.key}`, true);
+      if (!group) {
+        if (targetWorkspace.open && !targetWorkspace.relaxed) {
+          targetWorkspace.relaxed = true;
+          const patch: Partial<View> = {};
+          if (
+            view.machine !== "all" &&
+            findMachine(state.targets, view.machine)?.id !== found.target.id
+          )
+            patch.machine = "all";
+          const filteredWs =
+            view.workspace === "all"
+              ? undefined
+              : findWorkspace(state.targets, view.workspace);
+          if (
+            view.workspace !== "all" &&
+            (filteredWs?.target.id !== found.target.id ||
+              filteredWs?.workspace.id !== found.workspace.id)
+          )
+            patch.workspace = "all";
+          if (view.search) patch.search = "";
+          if (view.unreadOnly && !workspaceRows.some((r) => isUnread(r.agent)))
+            patch.unreadOnly = false;
+          if (view.hideStale && workspaceRows.every((r) => r.stale))
+            patch.hideStale = false;
+          if (view.labels.length) patch.labels = [];
+          if (!workspaceRows.some((r) => view.statuses.includes(r.status))) {
+            const needed = new Set([
+              ...view.statuses,
+              ...workspaceRows.map((r) => r.status),
+            ]);
+            patch.statuses = ALL_STATUSES.filter((s) => needed.has(s));
+          }
+          if (Object.keys(patch).length) {
+            setView(patch);
+            return;
+          }
+        }
+        targetWorkspace = null;
+        return;
+      }
+      const needsUnfold =
+        targetWorkspace.open && view.collapsed.includes(group.key);
+      targetWorkspace = null;
+      if (needsUnfold) {
+        setView({
+          collapsed: view.collapsed.filter((g) => g !== group.key),
+        });
+      }
+      select(`group ${group.key}`, true);
     }
 
     /** Asks the server for summaries of the agents that the filters show. */
@@ -2412,6 +2772,11 @@ export function openOverview(
     }
 
     byId("panel-close").addEventListener("click", closePanel, { signal });
+    byId("panel-mcp").addEventListener(
+      "click",
+      () => panel && openMcp(panel.machine, panel.pane),
+      { signal },
+    );
 
     // ---------------------------------------------------------------------------
     // Keys. keys.ts holds the binding table OVERVIEW, keyboard.ts runs the keys
@@ -2496,6 +2861,13 @@ export function openOverview(
       const row = selectedItem();
       if (!row?.header || view.group !== "workspace") return undefined;
       return shownGroups.find((g) => g.key === row.group)?.rows[0];
+    }
+
+    /** All listed agents in the workspace of `row`, on its machine. */
+    function workspaceAgents(row: Row): AgentView[] {
+      return [...(targets.get(row.target.id)?.agents.values() ?? [])].filter(
+        (a) => a.record.workspaceId === row.agent.record.workspaceId,
+      );
     }
 
     /**
@@ -2758,22 +3130,46 @@ export function openOverview(
       },
       "new-agent": () => {
         const row = selectedAgent() ?? selectedWorkspaceHeader();
-        if (!row) return echo("Select an agent or a workspace header first");
-        askNewAgent(row);
+        if (row) return askNewAgent(row);
+        const place = newWorkspacePlace();
+        if (place) askNewAgent(undefined, place.machine);
       },
       "new-workspace": () => askNewWorkspace(),
-      close: (arg) =>
-        withAgent((r) =>
-          askClose(
+      close: (arg) => {
+        const agent = selectedAgent();
+        const workspace = selectedWorkspaceHeader();
+        if (agent) {
+          void askClose(
             notice,
             signal,
-            r.target.id,
-            r.agent.record.id,
+            agent.target.id,
+            agent.agent.record.id,
             "close",
-            r.target.label,
+            agent.target.label,
             arg,
-          ),
-        ),
+          );
+        } else if (workspace) {
+          const agents = workspaceAgents(workspace);
+          if (!agents.length) return echo("No agents in this workspace");
+          askCloseWorkspace(
+            notice,
+            signal,
+            workspace.target.id,
+            workspace.workspaceLabel,
+            agents.map((a) => ({
+              id: a.record.id,
+              name: a.record.name ?? null,
+              agent: a.record.harness ?? null,
+              work: a.summary?.summary.work ?? null,
+            })),
+            "close",
+            workspace.target.label,
+            arg,
+          );
+        } else if (selectedItem())
+          echo("Only agents and workspace headers close");
+        else echo("No row selected");
+      },
       // The panel's agent while the focus is in the panel, else the selected one.
       stop: () => {
         if (byId("panel").contains(document.activeElement)) agentPanel.stop();
@@ -2803,6 +3199,9 @@ export function openOverview(
         ),
       restart: () =>
         withAgent((r) => restartAgent(notice, signal, r.target.id, r.agent)),
+      "manage-mcp": () =>
+        withAgent((r) => openMcp(r.target.id, r.agent.record.id)),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       "new-conversation": () =>
         withAgent((r) => newConversation(notice, signal, r.target.id, r.agent)),
       "change-folder": () =>
@@ -2822,19 +3221,56 @@ export function openOverview(
       "restart-all": () =>
         restartAllThatNeedIt(notice, signal, targets.values()),
       "resume-after-restart": () => resumeAfterRestart(notice),
-      "close-and-cleanup": () =>
-        withAgent((r) =>
-          r.agent.cleanup
-            ? cancelCleanup(notice, r.target.id, r.agent.record.id)
-            : askClose(
-                notice,
-                signal,
-                r.target.id,
-                r.agent.record.id,
-                "cleanup",
-                r.target.label,
-              ),
-        ),
+      "close-and-cleanup": () => {
+        const agent = selectedAgent();
+        const workspace = selectedWorkspaceHeader();
+        if (agent) {
+          if (agent.agent.cleanup) {
+            void cancelCleanup(notice, agent.target.id, agent.agent.record.id);
+          } else {
+            void askClose(
+              notice,
+              signal,
+              agent.target.id,
+              agent.agent.record.id,
+              "cleanup",
+              agent.target.label,
+            );
+          }
+        } else if (workspace) {
+          const agents = workspaceAgents(workspace);
+          if (!agents.length) return echo("No agents in this workspace");
+          const toClean = agents.filter((a) => !a.cleanup);
+          if (!toClean.length) {
+            void cancelWorkspaceCleanup(
+              notice,
+              signal,
+              workspace.target.id,
+              workspace.workspaceLabel,
+              agents.map((a) => a.record.id),
+            );
+            return;
+          }
+          askCloseWorkspace(
+            notice,
+            signal,
+            workspace.target.id,
+            workspace.workspaceLabel,
+            toClean.map((a) => ({
+              id: a.record.id,
+              name: a.record.name ?? null,
+              agent: a.record.harness ?? null,
+              work: a.summary?.summary.work ?? null,
+            })),
+            "cleanup",
+            workspace.target.label,
+            false,
+            agents.length - toClean.length,
+          );
+        } else if (selectedItem())
+          echo("Only agents and workspace headers clean up and close");
+        else echo("No row selected");
+      },
       "copy-agent-id": () =>
         withAgent((r) =>
           copy(r.agent.record.id, copyButtonOf("copy-agent-id")),
@@ -3069,7 +3505,9 @@ export function openOverview(
         // cancels.
         dialogKey: (name) => {
           if (startDialog.open) {
-            const typing = document.activeElement instanceof HTMLInputElement;
+            const typing =
+              document.activeElement instanceof HTMLInputElement ||
+              document.activeElement instanceof HTMLSelectElement;
             const button = typing
               ? null
               : startDialog.querySelector<HTMLButtonElement>(

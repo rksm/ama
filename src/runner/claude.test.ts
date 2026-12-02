@@ -155,9 +155,12 @@ const requested = async () =>
     .map((l) => l.request)
     .filter(
       (r) =>
-        !["initialize", "get_context_usage", "get_settings"].includes(
-          (r as { subtype: string }).subtype,
-        ),
+        ![
+          "initialize",
+          "get_context_usage",
+          "get_settings",
+          "mcp_status",
+        ].includes((r as { subtype: string }).subtype),
     );
 
 /** The adapter's answers to Claude's requests, in order. */
@@ -201,7 +204,8 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   const id = (await args()).find((a) => a.startsWith("--session-id="));
   const value = id?.slice("--session-id=".length) as string;
   expect(value).toMatch(/^[0-9a-f-]{36}$/);
-  expect(events).toEqual([
+  // The read of the MCP servers at the start reports at its own time.
+  expect(events.filter((e) => e.type !== "mcp-issues")).toEqual([
     { type: "conversation", conversation: claudeConversation(value) },
     { type: "activity", activity: "idle" },
   ]);
@@ -375,7 +379,9 @@ test("each turn works from its init to its result, with the main thread's tool c
   await until(() => count(events, "turn-end") === 1);
   await adapter.prompt(text("Run the shell command `sleep 8` …"));
   await until(() => count(events, "turn-end") === 2);
-  expect(events.slice(2).map((e) => e.type)).toEqual([
+  // The read of the MCP servers at the start reports at its own time.
+  const turns = events.filter((e) => e.type !== "mcp-issues");
+  expect(turns.slice(2).map((e) => e.type)).toEqual([
     "activity",
     "turn-end",
     "activity",
@@ -383,8 +389,8 @@ test("each turn works from its init to its result, with the main thread's tool c
     "call-end",
     "turn-end",
   ]);
-  expect(events[4]).toEqual({ type: "activity", activity: "working" });
-  expect(events[5]).toEqual({
+  expect(turns[4]).toEqual({ type: "activity", activity: "working" });
+  expect(turns[5]).toEqual({
     type: "call-start",
     call: {
       tool: "Bash",
@@ -573,15 +579,108 @@ test("a stop during a turn interrupts the turn, then ends Claude's input", async
   await adapter.prompt(text("three"));
   await until(() => count(events, "call-start") === 2);
   await adapter.stop();
-  // Besides the reads of the context and the settings after each turn.
+  // Besides the reads of the context and the settings after each turn, and
+  // of the MCP servers at the start.
   const requests = (await sent())
     .filter((l) => l.type === "control_request")
     .map((r) => (r.request as { subtype: string }).subtype)
-    .filter((s) => s !== "get_context_usage" && s !== "get_settings");
+    .filter(
+      (s) =>
+        s !== "get_context_usage" && s !== "get_settings" && s !== "mcp_status",
+    );
   expect(requests).toEqual(["initialize", "interrupt"]);
   // The SDK passes on no message after the stop, so the turn's end goes
   // unseen: the runner has closed the agent by then.
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
+});
+
+test("the MCP servers' status maps to the dashboard's, the start reports their issues, and reconnect and toggle reach Claude", async () => {
+  // The shapes of the SDK's McpServerStatus, as Claude answers mcp_status.
+  const mcpServers = [
+    {
+      name: "docs",
+      status: "connected",
+      scope: "project",
+      serverInfo: { name: "docs-server", version: "1.2.0" },
+      config: { type: "http", url: "https://docs.example/mcp" },
+      tools: [
+        {
+          name: "search",
+          description: "Search the docs",
+          annotations: { readOnly: true, openWorld: false },
+        },
+      ],
+    },
+    { name: "linear", status: "needs-auth", scope: "user" },
+    {
+      name: "broken",
+      status: "failed",
+      scope: "local",
+      error: "spawn nope ENOENT",
+      config: { command: "nope" },
+    },
+    { name: "off", status: "disabled", scope: "user", source: "plugin" },
+    { name: "corp", status: "reconnecting", scope: "enterprise" },
+  ];
+  const status = {
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: "recorded",
+      response: { mcpServers },
+    },
+  };
+  // Right after the answer to the start's initialize, which the reads take
+  // from (fake-claude.ts).
+  const { adapter, events } = await start(
+    await recorded("turns", [[1, 1]], status, status),
+  );
+  await until(() => events.find((e) => e.type === "mcp-issues"));
+  expect(events.filter((e) => e.type === "mcp-issues")).toEqual([
+    {
+      type: "mcp-issues",
+      issues: [
+        { name: "linear", status: "needs-auth" },
+        { name: "broken", status: "failed", error: "spawn nope ENOENT" },
+      ],
+    },
+  ]);
+  await adapter.mcpReconnect?.("linear");
+  await adapter.mcpToggle?.("off", true);
+  expect(await requested()).toEqual([
+    { subtype: "mcp_reconnect", serverName: "linear" },
+    { subtype: "mcp_toggle", serverName: "off", enabled: true },
+  ]);
+  expect(await adapter.mcpStatus?.()).toEqual([
+    {
+      name: "docs",
+      status: "connected",
+      scope: "project",
+      serverInfo: { name: "docs-server", version: "1.2.0" },
+      tools: [
+        {
+          name: "search",
+          description: "Search the docs",
+          readOnly: true,
+          openWorld: false,
+        },
+      ],
+      url: "https://docs.example/mcp",
+    },
+    { name: "linear", status: "needs-auth", scope: "user" },
+    {
+      name: "broken",
+      status: "failed",
+      scope: "local",
+      error: "spawn nope ENOENT",
+    },
+    { name: "off", status: "disabled", scope: "plugin" },
+    // A status of a newer Claude, and a scope by another name.
+    { name: "corp", status: "unknown", scope: "managed" },
+  ]);
+  // Claude reloads no config in a session: a change needs a restart.
+  expect(adapter.mcpReload).toBeUndefined();
+  expect(adapter.mcpOAuthLogin).toBeUndefined();
 });
 
 test("a task notification starts a turn without a prompt", async () => {

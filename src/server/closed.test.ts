@@ -707,7 +707,22 @@ test("GET /api/closed lists the entries with their actions", async () => {
         runMs: 1,
       },
     },
-    { name: "porter" },
+    {
+      name: "porter",
+      runner: agentOf(
+        record({
+          activity: "closed",
+          closed: {
+            at: NOW - 1_000,
+            by: "request",
+            reason: "closed on request",
+            turn: false,
+            call: null,
+          },
+          context: { tokens: 120_000, window: 1_000_000 },
+        }),
+      ).runner,
+    },
   );
   const gone = entry({}, { conversation: session("claude", "gone") });
   const offline = entry(
@@ -727,6 +742,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     closedAt: new Date(kept.closedAt).toISOString(),
     reason: "closed on request",
     machine: "storm",
+    workspaceId: kept.record.workspaceId,
     workspaceLabel: "demo",
     agent: "claude",
     name: "porter",
@@ -743,6 +759,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     outdated: true,
     lastActivity: "2026-11-02T09:00:00.000Z",
     model: { model: "claude-opus-5-5", effort: "high" },
+    context: { tokens: 120_000, window: 1_000_000 },
     resume: "cd '/home/sample/projects/demo' && claude --resume 'kept'",
     resumable: true,
     log: null,

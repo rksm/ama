@@ -1085,6 +1085,7 @@ a.work:focus-visible {
 /* The prompt form and the question form of agent-panel.ts, in the overview's panel and on the conversation page. */
 .agent-panel input,
 #start-dialog input,
+#start-dialog select,
 #fork-dialog input {
   color: var(--text);
   background: var(--bg);
@@ -1651,6 +1652,7 @@ a.work:focus-visible {
   background: rgb(0 0 0 / 0.4);
 }
 #start-dialog input,
+#start-dialog select,
 #fork-dialog input {
   display: block;
   width: 100%;
@@ -1658,6 +1660,11 @@ a.work:focus-visible {
 }
 .confirm ul {
   padding-left: 20px;
+}
+#close-list {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 6px 0;
 }
 .confirm .close-work {
   font-weight: 600;

@@ -11,6 +11,7 @@ import {
   DEFAULT_CONFIG,
   handleEditConfig,
   parseConfig,
+  readAppSettings,
   readConfig,
   ruleLabels,
   watchConfig,
@@ -863,6 +864,98 @@ test("labels.ai turns the AI's labels off, and labels.ai-exclude names labels th
     expect(() => parseConfig(`labels: {ai-exclude: ${bad}}`)).toThrow(
       "labels.ai-exclude: ",
     );
+});
+
+test("the app section sets the backend URL and the spellchecker's languages", () => {
+  expect(DEFAULT_CONFIG.app).toEqual({
+    url: null,
+    spellcheck: ["en-US", "de-DE"],
+  });
+  expect(parseConfig("app:\n").app).toEqual(DEFAULT_CONFIG.app);
+  expect(
+    parseConfig(
+      [
+        "app:",
+        "  url: https://storm.example.ts.net",
+        "  spellcheck: [en-GB, fr]",
+      ].join("\n"),
+    ).app,
+  ).toEqual({
+    url: "https://storm.example.ts.net",
+    spellcheck: ["en-GB", "fr"],
+  });
+  expect(
+    parseConfig("app:\n  url: http://127.0.0.1:4781/\n  spellcheck: []\n").app,
+  ).toEqual({
+    url: "http://127.0.0.1:4781/",
+    spellcheck: [],
+  });
+  expect(parseConfig("app:\n  url: null\n").app).toEqual(DEFAULT_CONFIG.app);
+  for (const [text, problem] of [
+    ["app: true", "app must hold keys"],
+    [
+      "app: {url: ftp://storm.example.ts.net}",
+      "app.url must be an http or https URL",
+    ],
+    ["app: {url: javascript:alert(1)}", "app.url must be an http or https URL"],
+    ["app: {url: file:///etc/passwd}", "app.url must be an http or https URL"],
+    ["app: {url: not-a-url}", "app.url must be an http or https URL"],
+    [
+      "app: {url: https://user:pass@storm.example.ts.net}",
+      "app.url must be an http or https URL without credentials",
+    ],
+    [
+      'app: {url: "http://example.com/a b"}',
+      "app.url must be an http or https URL",
+    ],
+    ["app: {url: 4781}", "app.url must be an http or https URL"],
+    [
+      "app: {spellcheck: en-US}",
+      "app.spellcheck must be a list of language codes",
+    ],
+    [
+      'app: {spellcheck: [""]}',
+      "app.spellcheck must be a list of language codes",
+    ],
+    [
+      "app: {spellcheck: [en_US]}",
+      "app.spellcheck must be a list of language codes",
+    ],
+    [
+      "app: {spellcheck: [7]}",
+      "app.spellcheck must be a list of language codes",
+    ],
+    ["app: {zoom: 1}", 'unknown key "app.zoom"'],
+  ] as const) {
+    expect(() => parseConfig(text)).toThrow(problem);
+  }
+});
+
+test("readAppSettings reads only the app section and ignores unknown keys elsewhere", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-app-settings-"));
+  try {
+    expect(readAppSettings(join(dir, "missing.yaml"))).toEqual(
+      DEFAULT_CONFIG.app,
+    );
+    const file = join(dir, "config.yaml");
+    await writeFile(
+      file,
+      [
+        "future-key-from-newer-live-code: 123",
+        "app:",
+        "  url: https://storm.example.ts.net",
+        "  spellcheck: [en-US]",
+      ].join("\n"),
+    );
+    expect(readAppSettings(file)).toEqual({
+      url: "https://storm.example.ts.net",
+      spellcheck: ["en-US"],
+    });
+    await writeFile(file, "app:\n  url: ftp://bad\n");
+    expect(() => readAppSettings(file)).toThrow("app.url must be");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("edit-config makes a missing config file from the template, keeps one that exists, and opens it", async () => {

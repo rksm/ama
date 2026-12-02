@@ -8,6 +8,7 @@
 // takes it as a request eval on the agent's socket (runner.ts).
 
 import { chmod, mkdir, readFile, realpath, rm } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { createConnection, createServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { send } from "../runner/commands.ts";
@@ -90,7 +91,12 @@ export function importAnswer(
   return answerOf(() => import(real), live);
 }
 
-/** Runs the module at its real path in the server or in a page. */
+/** Whether `specifier` is an allowed runtime import in an `app/<id>` eval module. */
+const isAppImport = (specifier: string): boolean =>
+  specifier === "electron" ||
+  (specifier.startsWith("node:") && isBuiltin(specifier));
+
+/** Runs the module at its real path in the server, in a page, or in the desktop app. */
 function run(
   component: string,
   real: string,
@@ -99,25 +105,38 @@ function run(
 ): Promise<EvalAnswer> {
   if (component === "server") return importAnswer(real, () => live);
   const page = /^page\/(.+)$/.exec(component)?.[1];
-  if (page) {
-    // The page imports the module from the server's origin, so its own
-    // imports would resolve there: a page's module imports only types. The
-    // transpiler keeps an import whose names only types use, unless told.
+  const app = /^app\/(.+)$/.exec(component)?.[1];
+  if (page || app) {
+    // The transpiler keeps an import whose names only types use, unless told.
     const transpiler = new Bun.Transpiler({
       loader: "ts",
       trimUnusedImports: true,
     });
     const js = transpiler.transformSync(source);
     const imports = transpiler.scanImports(js).map((i) => i.path);
-    if (imports.length > 0) {
+    if (page) {
+      // The page imports the module from the server's origin, so its own
+      // imports would resolve there: a page's module imports only types.
+      if (imports.length > 0) {
+        throw new Error(
+          `a page's module imports only types, and this one imports ${imports.join(", ")}`,
+        );
+      }
+      return live.pages.evaluate(page, js, "frame");
+    }
+    // The app's bootstrap writes the fetched JS to a temp .mjs file and
+    // imports it in Electron's Node main process (protocol in src/server/app.ts),
+    // so only `electron` and `node:*` built-in modules may be imported.
+    const disallowed = imports.filter((i) => !isAppImport(i));
+    if (disallowed.length > 0) {
       throw new Error(
-        `a page's module imports only types, and this one imports ${imports.join(", ")}`,
+        `an app's module imports only types, electron, and node:* built-ins, and this one imports ${disallowed.join(", ")}`,
       );
     }
-    return live.pages.evaluate(page, js);
+    return live.pages.evaluate(app as string, js, "app");
   }
   throw new Error(
-    `no component ${component}; the server takes server or page/<id>`,
+    `no component ${component}; the server takes server, page/<id>, or app/<id>`,
   );
 }
 

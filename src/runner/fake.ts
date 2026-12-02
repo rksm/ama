@@ -1,11 +1,15 @@
 // The adapter of the fake harness (fake-harness.ts), for the tests. It turns
 // the fake's lines into the adapter's events, as the real adapters turn their
-// harness's protocol, and makes a question of each kind of request.
+// harness's protocol, and makes a question of each kind of request. It also
+// keeps fake MCP servers, which a check names in the profile's environment
+// as AMA_FAKE_MCP (fakeMcpServers).
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeLines } from "../conversation/claude-writer.ts";
 import type { Question } from "../conversation/question.ts";
+import { errorMessage } from "../shared/errors.ts";
+import { extractMcpIssues, type LiveMcpServer } from "../shared/mcp.ts";
 import type {
   Adapter,
   AdapterOptions,
@@ -179,6 +183,33 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     );
   }
 
+  const mcp = fakeMcpServers(options.env.AMA_FAKE_MCP, log);
+  /** The servers as the harness tells them, without the fake's own fields. */
+  const mcpStatus = async (): Promise<LiveMcpServer[]> =>
+    mcp.map(({ reconnectError, loginError, loginMs, ...server }) =>
+      structuredClone(server),
+    );
+  const reportMcp = async () =>
+    onEvent({
+      type: "mcp-issues",
+      issues: extractMcpIssues(await mcpStatus()),
+    });
+  const mcpServer = (name: string) => {
+    const server = mcp.find((s) => s.name === name);
+    if (!server) throw new Error(`the fake has no MCP server ${name}`);
+    return server;
+  };
+  /** Connects a server, or fails it with its reconnectError. */
+  const connect = (server: FakeMcpServer) => {
+    server.status = server.reconnectError ? "failed" : "connected";
+    if (server.reconnectError) server.error = server.reconnectError;
+    else delete server.error;
+  };
+  /** Set by stop(), after which a sign-in changes nothing. */
+  let stopped = false;
+  // As a real harness tells its servers' issues once it runs.
+  if (mcp.length > 0) await reportMcp();
+
   // Each harness takes some image types only. The fake takes PNG, so that a
   // test can make a send fail while the harness lives.
   const send = async (type: "prompt" | "steer", prompt: Prompt) => {
@@ -209,7 +240,53 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     // The answer names the question and how many came before it.
     side: async (question, history) =>
       `Side answer ${history.length + 1}: ${question}`,
+    mcpStatus,
+    mcpReconnect: async (name) => {
+      const server = mcpServer(name);
+      if (server.status === "disabled") {
+        throw new Error(`the MCP server ${name} is disabled`);
+      }
+      connect(server);
+      await reportMcp();
+      if (server.reconnectError) throw new Error(server.reconnectError);
+    },
+    mcpToggle: async (name, enabled) => {
+      const server = mcpServer(name);
+      if (enabled) connect(server);
+      else {
+        server.status = "disabled";
+        delete server.error;
+      }
+      await reportMcp();
+    },
+    // Connects the failed servers again. One that needs a sign-in still does.
+    mcpReload: async () => {
+      for (const server of mcp) {
+        if (server.status === "failed") connect(server);
+      }
+      await reportMcp();
+    },
+    // The sign-in ends by itself after the server's loginMs.
+    mcpOAuthLogin: async (name) => {
+      const server = mcpServer(name);
+      const loginId = crypto.randomUUID();
+      const done = Bun.sleep(server.loginMs ?? 100).then(async () => {
+        if (stopped) return { ok: false, error: "the fake has stopped" };
+        if (server.loginError) return { ok: false, error: server.loginError };
+        server.status = "connected";
+        server.authStatus = "oauth";
+        delete server.error;
+        await reportMcp();
+        return { ok: true };
+      });
+      return {
+        authUrl: `https://auth.example/fake-mcp/${encodeURIComponent(name)}?login=${loginId}`,
+        loginId,
+        done,
+      };
+    },
     stop: async () => {
+      stopped = true;
       // A closed stdin ends the fake, as it ends Pi.
       child.end();
       const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
@@ -217,6 +294,46 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
       clearTimeout(timer);
     },
   };
+}
+
+/**
+ * A fake MCP server: how the harness tells it, and how the fake's calls go
+ * for it.
+ */
+export interface FakeMcpServer extends LiveMcpServer {
+  /** A reconnect, an enable, and a reload fail the server with this. */
+  reconnectError?: string;
+  /** A sign-in fails with this. */
+  loginError?: string;
+  /** How long a sign-in takes to end, 100 ms by default. */
+  loginMs?: number;
+}
+
+/**
+ * The fake MCP servers of AMA_FAKE_MCP: a JSON list of FakeMcpServer, such
+ * as `[{"name":"docs","status":"needs-auth"}]`. None without it, and none,
+ * with a line in the log, for a value that is no such list.
+ */
+export function fakeMcpServers(
+  text: string | undefined,
+  log: (line: string) => void,
+): FakeMcpServer[] {
+  if (!text) return [];
+  try {
+    const servers = JSON.parse(text);
+    if (
+      Array.isArray(servers) &&
+      servers.every(
+        (s) => typeof s?.name === "string" && typeof s.status === "string",
+      )
+    ) {
+      return servers;
+    }
+    throw new Error("it is no list of servers with a name and a status");
+  } catch (err) {
+    log(`fake: AMA_FAKE_MCP is no list of MCP servers: ${errorMessage(err)}`);
+    return [];
+  }
 }
 
 /**

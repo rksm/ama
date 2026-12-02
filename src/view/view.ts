@@ -22,6 +22,7 @@ import type {
   TargetStatus,
   WorkspaceView,
 } from "../server/state.ts";
+import type { McpIssue } from "../shared/mcp.ts";
 
 export type Status =
   | "blocked"
@@ -104,6 +105,8 @@ export const stateLabel = (state: string, unread: boolean) =>
 export const SORTS = [
   "date-desc",
   "date-asc",
+  "age-desc",
+  "age-asc",
   "status",
   "workspace",
   "workspace-order",
@@ -536,6 +539,12 @@ const COMPARE: Record<
   "date-desc": byDateDesc,
   "date-asc": (a, b) =>
     (a.date ?? Infinity) - (b.date ?? Infinity) || byPane(a, b),
+  "age-desc": (a, b) =>
+    (a.agent.record.createdAt ?? Infinity) -
+      (b.agent.record.createdAt ?? Infinity) || byPane(a, b),
+  "age-asc": (a, b) =>
+    (b.agent.record.createdAt ?? -Infinity) -
+      (a.agent.record.createdAt ?? -Infinity) || byPane(a, b),
   status: (a, b) =>
     STATUS[a.status].order - STATUS[b.status].order || byDateDesc(a, b),
   workspace: (a, b) =>
@@ -818,6 +827,8 @@ export interface AgentJson {
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
   unread: boolean;
+  /** The agent's MCP servers that need a sign-in or failed, from its record. */
+  mcpIssues?: McpIssue[];
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
   session: SessionJson | null;
   /** The working directory. */
@@ -1041,6 +1052,9 @@ function agentJson(row: Row): AgentJson {
     summarizedAt: iso(summary?.ranAt ?? null),
     progress: row.agent.progress,
     error: row.agent.error,
+    ...(record.runner.mcpIssues?.length && {
+      mcpIssues: record.runner.mcpIssues,
+    }),
   };
 }
 
@@ -1067,3 +1081,12 @@ export function age(ms: number, now: number): string {
 /** An age without "ago", such as "3 h" or "now", for the compact view and the buffer menu. */
 export const shortAge = (ms: number, now: number): string =>
   age(ms, now).replace(" ago", "").replace("just now", "now");
+
+/** How long an agent has existed, such as "<1 min", "12 min", "3 h", or "2 d". */
+export function agentAge(ms: number, now: number): string {
+  const minutes = (now - ms) / 60_000;
+  if (minutes < 1) return "<1 min";
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h`;
+  return `${Math.round(minutes / (24 * 60))} d`;
+}

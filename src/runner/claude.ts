@@ -20,6 +20,7 @@ import type {
   CanUseTool,
   EffortLevel,
   ElicitationResult,
+  McpServerStatus,
   OnElicitation,
   Options,
   PermissionMode,
@@ -35,6 +36,11 @@ import { claudeLines, claudeProject } from "../conversation/claude-writer.ts";
 import { readMarker } from "../conversation/marker.ts";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
+import {
+  extractMcpIssues,
+  type LiveMcpServer,
+  type McpServerScope,
+} from "../shared/mcp.ts";
 import type { SideExchange } from "../shared/side.ts";
 import type {
   Adapter,
@@ -47,8 +53,7 @@ import type {
 } from "./adapter.ts";
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
-import { materializeWithOmni } from "./omnisession.ts";
-import { usesOmniSession } from "./profiles.ts";
+import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
 import type { Conversation, RequestQuestion } from "./record.ts";
 import { INSTRUCTIONS, pluginDir } from "./skills.ts";
 
@@ -65,6 +70,14 @@ export const CLAUDE_MODES = [
 /** The mode that asks nothing, which a new agent gets by default. */
 export const CLAUDE_MODE_ASKS_NOTHING =
   "bypassPermissions" satisfies PermissionMode;
+
+/**
+ * How often, and how far apart, the adapter reads the MCP servers at its
+ * start while one still connects: Claude connects them in the background,
+ * each within its own timeout. So for up to a minute.
+ */
+const MCP_PROBES = 12;
+const MCP_PROBE_MS = 5000;
 
 export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   // Loaded here, since loading it takes about 40 ms, and every ama command
@@ -95,6 +108,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   const onEvent = (event: AdapterEvent) => {
     if (started) options.onEvent(event);
   };
+  /** The MCP servers' states that the newest init named, as "name=status" words. */
+  let mcpSeen = "";
+  /** The next read of the MCP servers while one still connects, or null. */
+  let mcpTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set by stop(), after which no read of the MCP servers starts. */
+  let stopped = false;
 
   /** The requests that wait on Robert, by the tool call's ID, with what answers each. */
   const waiting = new Map<string, (answers: Answer[] | "chat") => void>();
@@ -454,6 +473,15 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
               model: message.model,
               permissionMode: message.permissionMode,
             });
+            // The init names how each MCP server is, without its error,
+            // so a change reads them again.
+            const seen = (message.mcp_servers ?? [])
+              .map((server) => `${server.name}=${server.status}`)
+              .join(" ");
+            if (seen !== mcpSeen) {
+              mcpSeen = seen;
+              probeMcp();
+            }
           }
           // A status names the mode after each change, also one that Claude
           // makes itself, as after a plan (E2, E9).
@@ -585,6 +613,42 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   if (!attach) {
     onEvent({ type: "conversation", conversation: conversation(current) });
     onEvent({ type: "activity", activity: "idle" });
+  }
+  probeMcp();
+
+  async function mcpStatus(): Promise<LiveMcpServer[]> {
+    // An answer without the list, as from an older Claude, names none.
+    const servers = (await live.q.mcpServerStatus()) ?? [];
+    return servers.map(liveMcpServer);
+  }
+
+  /**
+   * Reads the MCP servers and reports their issues, so that the record names
+   * a server that needs a sign-in or failed before anybody asks. While a
+   * server still connects, or after a failed read, as during a rewind's
+   * switch to a new query, it reads again, up to `tries` times in all. It
+   * never fails the start or a turn: a failed read goes to the log.
+   */
+  function probeMcp(tries = MCP_PROBES): void {
+    if (!started || stopped) return;
+    if (mcpTimer) clearTimeout(mcpTimer);
+    mcpTimer = null;
+    const again = () => {
+      if (tries <= 1 || stopped) return;
+      // An init's read can run beside this one: one timer is enough.
+      if (mcpTimer) clearTimeout(mcpTimer);
+      mcpTimer = setTimeout(() => probeMcp(tries - 1), MCP_PROBE_MS);
+    };
+    mcpStatus().then(
+      (servers) => {
+        onEvent({ type: "mcp-issues", issues: extractMcpIssues(servers) });
+        if (servers.some((s) => s.status === "pending")) again();
+      },
+      (err) => {
+        log(`cannot read Claude's MCP servers: ${errorMessage(err)}`);
+        again();
+      },
+    );
   }
 
   /**
@@ -837,11 +901,72 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       if (answer.synthetic) throw new Error(answer.response);
       return answer.response;
     },
+    mcpStatus,
+    mcpReconnect: (name) => live.q.reconnectMcpServer(name),
+    mcpToggle: (name, enabled) => live.q.toggleMcpServer(name, enabled),
     stop: async () => {
+      stopped = true;
+      if (mcpTimer) clearTimeout(mcpTimer);
       // A stop during a rewind would miss the query that the rewind starts.
       await rewinding.catch(() => {});
       await live.stop();
     },
+  };
+}
+
+const MCP_STATUSES = [
+  "connected",
+  "failed",
+  "needs-auth",
+  "pending",
+  "disabled",
+] as const;
+const MCP_SCOPES = [
+  "user",
+  "local",
+  "project",
+  "plugin",
+  "managed",
+  "claudeai",
+  "dynamic",
+] as const;
+
+/** Claude's status of an MCP server, as the runner shares it. */
+export function liveMcpServer(server: McpServerStatus): LiveMcpServer {
+  const { name, status, error, serverInfo, tools, config } = server;
+  // A server of a plugin names its source, and a scope of the plugin's.
+  const scope =
+    server.source === "plugin"
+      ? "plugin"
+      : server.scope === "enterprise"
+        ? "managed"
+        : server.scope;
+  return {
+    name,
+    // A status of a newer Claude is none that the dashboard knows.
+    status: MCP_STATUSES.find((s) => s === status) ?? "unknown",
+    ...(scope && {
+      scope: (MCP_SCOPES.find((s) => s === scope) ??
+        "unknown") satisfies McpServerScope,
+    }),
+    ...(error && { error }),
+    ...(serverInfo && { serverInfo }),
+    ...(tools && {
+      tools: tools.map(({ name, description, annotations }) => ({
+        name,
+        ...(description && { description }),
+        ...(annotations?.readOnly !== undefined && {
+          readOnly: annotations.readOnly,
+        }),
+        ...(annotations?.destructive !== undefined && {
+          destructive: annotations.destructive,
+        }),
+        ...(annotations?.openWorld !== undefined && {
+          openWorld: annotations.openWorld,
+        }),
+      })),
+    }),
+    ...(config && "url" in config && { url: config.url }),
   };
 }
 

@@ -35,6 +35,18 @@ import type { Harness } from "./record.ts";
 
 export type OmniTarget = "antigravity" | "claude" | "codex";
 
+/**
+ * Whether a harness switch between `from` and `to` converts through
+ * OmniSession: the four directions between Antigravity and Claude Code or
+ * Codex. All other pairs keep ama's own writers.
+ */
+export function usesOmniSession(from: Harness, to: Harness): boolean {
+  return (
+    (to === "antigravity" && (from === "claude" || from === "codex")) ||
+    (from === "antigravity" && (to === "claude" || to === "codex"))
+  );
+}
+
 type OmniProvider = "antigravity" | "claude" | "codex" | "pi";
 
 const PROVIDER_MAP: Record<string, OmniProvider> = {

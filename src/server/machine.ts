@@ -152,6 +152,11 @@ export interface MachineOptions {
 const MAX_RETRY_MS = 60_000;
 /** A runner answers when it took the request, so a call that takes longer hangs. */
 const CALL_TIMEOUT_MS = 30_000;
+/**
+ * An MCP request waits up to 30 s for the harness, and then up to 30 s
+ * more for its servers' status (src/runner/runner.ts).
+ */
+const MCP_CALL_TIMEOUT_MS = 75_000;
 /** A switch, a rewind, a clear, and a harness switch answer once the harness runs again, as a start does. */
 const SLOW_REQUESTS = ["switch", "rewind", "clear", "harness"];
 /** `ama agent start` waits up to 120 s for direnv and the harness (commands.ts). */
@@ -275,7 +280,9 @@ export function connectMachine(
           ? SIDE_MS + CALL_TIMEOUT_MS
           : SLOW_REQUESTS.includes(request.type as string)
             ? RUN_TIMEOUT_MS
-            : CALL_TIMEOUT_MS,
+            : String(request.type).startsWith("mcp-")
+              ? MCP_CALL_TIMEOUT_MS
+              : CALL_TIMEOUT_MS,
       );
       let answer: unknown;
       try {

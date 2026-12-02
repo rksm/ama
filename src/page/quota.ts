@@ -23,9 +23,11 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   type Forecast,
   forecast,
+  isAuthError,
   type PaceForecast,
   type PoolWindow,
   poolName,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
   type QuotaPool,
@@ -45,6 +47,8 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { QUOTA } from "./keys.ts";
+import { openGlobalMcpDialog } from "./mcp-dialog.ts";
+import { mountRoutingSection, routingRulesMarkup } from "./quota-routing.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -84,6 +88,10 @@ const MARKUP = `
     </h2>
     <div id="windows" class="time-axis"></div>
     <p class="legend"><span><i class="key current"></i>current window, filled to its use</span><span><i class="key elapsed"></i>elapsed</span><span><i class="key next"></i>next</span><span><i class="key cool"></i>cooldown</span><span><i class="key now"></i>now</span><span><i class="key dry"></i>forecast: the pool runs dry</span></p>
+  </section>
+  <section class="routing" id="routing-section" hidden>
+    <div id="routing"></div>
+    ${routingRulesMarkup()}
   </section>
 </main>`;
 
@@ -379,6 +387,15 @@ export function openQuota(
     const find = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const rows = find("rows");
+    const routing = mountRoutingSection(
+      root,
+      find("routing-section"),
+      find("routing"),
+      signal,
+      () => {
+        void load(false).then(update);
+      },
+    );
 
     function render(): void {
       const now = Date.now();
@@ -390,6 +407,7 @@ export function openQuota(
       find("windows").innerHTML = json ? windows(json, now) : "";
       find("span-7d").ariaPressed = String(span === "7d");
       find("span-5h").ariaPressed = String(span === "5h");
+      routing.render(json, now);
       updateSelection();
     }
 
@@ -538,11 +556,14 @@ export function openQuota(
       for (const a of accounts) {
         const own = a.windows.find((x) => x.name === w.name);
         const resting = (a.coolingUntil ?? 0) > now;
+        const proxyErr = proxyErrorMessage(a, now);
         const state = a.disabled
           ? `<span class="dim">disabled, not counted</span>`
           : resting
             ? `<span class="out">cooldown to ${quotaTime(a.coolingUntil ?? 0, now)}</span>`
-            : "usable";
+            : proxyErr
+              ? `<span class="out" title="${esc(proxyErr)}">${isAuthError(a, now) ? "auth error" : "error"}</span>`
+              : "usable";
         html += `<span class="who">${esc(a.label)}</span><span>${state}</span>`;
         if (!own) {
           html += `<span class="n dim">?</span><span class="unknown">names no such window</span><span class="col-seen dim">${a.observedAt ? `${shortAge(a.observedAt, now)} ago` : ""}</span>`;
@@ -615,11 +636,27 @@ export function openQuota(
             "Cooldown",
             `<span class="out" title="${esc(a.message)}">${esc(a.label)} until ${quotaTime(until, now)}</span>, in ${duration(until - now)}. It counts with its use.`,
           ]);
-        if (a.error)
+        const proxyErr = proxyErrorMessage(a, now);
+        if (isAuthError(a, now) && proxyErr) {
+          facts.push([
+            "Auth error",
+            `<span class="out">${esc(a.label)}: ${esc(proxyErr)}.</span> Re-authenticate or disable it in CLIProxyAPI.`,
+          ]);
+        } else if (a.error) {
+          const extra =
+            proxyErr && !a.error.includes(proxyErr)
+              ? ` (proxy: ${esc(proxyErr)})`
+              : "";
           facts.push([
             "No answer",
-            `<span class="tight">The provider did not answer for ${esc(a.label)}: ${esc(a.error)}.</span> ${a.observedAt ? `Its numbers are those of ${quotaTime(a.observedAt, now)}, ${shortAge(a.observedAt, now)} old.` : "It has no numbers."}`,
+            `<span class="tight">The provider did not answer for ${esc(a.label)}: ${esc(a.error)}${extra}.</span> ${a.observedAt ? `Its numbers are those of ${quotaTime(a.observedAt, now)}, ${shortAge(a.observedAt, now)} old.` : "It has no numbers."}`,
           ]);
+        } else if (proxyErr) {
+          facts.push([
+            "Proxy error",
+            `<span class="tight">${esc(a.label)}: ${esc(proxyErr)}.</span>`,
+          ]);
+        }
       }
       const credits = accounts.filter((a) => a.credits);
       if (credits.length)
@@ -888,6 +925,7 @@ export function openQuota(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 
     const {

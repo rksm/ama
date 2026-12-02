@@ -26,6 +26,7 @@ import {
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
+import type { McpIssue } from "../shared/mcp.ts";
 import { type ClosedList, KEEP_MS } from "./closed.ts";
 import {
   connectMachine,
@@ -119,6 +120,12 @@ export interface RunnerFields {
    * background shells and subagents. A harness switch ends them.
    */
   background: string[];
+  /**
+   * The MCP servers that need a sign-in or failed, as the harness told its
+   * runner last, for the agent's badge. Absent in closed.json entries from
+   * before 2026-11-30.
+   */
+  mcpIssues?: McpIssue[];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -154,8 +161,8 @@ export function followMachine(
   };
   // A workspace's rename writes only its own file, so the record may name
   // the workspace as it was when the agent started.
-  // A meta agent's worktree is on this machine, where the repo is, and so is
-  // a scratch agent's folder.
+  // A meta agent's worktree is on this machine, where the repo is; a scratch
+  // agent's folder lives on the agent's machine.
   const recordClosed = (record: AgentRecord) => {
     store.recordClosedRunner(
       target.id,
@@ -163,9 +170,9 @@ export function followMachine(
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
     );
     const { metaRepo, scratchDir } = store.getConfig();
-    if (target.ssh !== null) return;
-    if (metaRepo) void removeMetaWorktree(metaRepo, record, process.env);
-    void removeScratchFolder(scratchDir, record);
+    if (target.ssh === null && metaRepo)
+      void removeMetaWorktree(metaRepo, record, process.env);
+    void removeScratchFolder(scratchDir, record, target.ssh);
   };
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
@@ -340,6 +347,7 @@ export function agentOf(record: AgentRecord): RecordView {
       proto: record.proto,
       needsRestart: restartReason(record),
       background: record.background ?? [],
+      ...(record.mcpIssues?.length && { mcpIssues: record.mcpIssues }),
     },
   };
 }

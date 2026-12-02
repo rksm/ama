@@ -6,10 +6,14 @@
 // and page-safe code, and uses no server APIs.
 
 import type { Link } from "../ai/summary.ts";
+import type { ContextUse } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
 import type { ToolCall } from "../runner/record.ts";
 import type { ManualStatus } from "../server/state.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
+
+export const CLOSED_GROUPS = ["day", "workspace"] as const;
+export type ClosedGroup = (typeof CLOSED_GROUPS)[number];
 
 export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
 
@@ -83,6 +87,8 @@ export interface ClosedAgentJson {
   reason: string;
   /** The machine's label. */
   machine: string;
+  /** The workspace's ID on its machine. */
+  workspaceId: string;
   workspaceLabel: string | null;
   /** The agent program, such as claude or codex. */
   agent: string | null;
@@ -107,6 +113,8 @@ export interface ClosedAgentJson {
   lastActivity: string | null;
   /** The model and effort that the agent used when it closed, or null when none is known. */
   model: ModelSetting | null;
+  /** How full the model's context was when the agent closed, or null when unknown. */
+  context: ContextUse | null;
   /** A shell command for the entry's machine that resumes the session in its directory. */
   resume: string | null;
   /**
@@ -166,6 +174,61 @@ export function dayGroups<T extends { closedAt: string }>(
     groups.set(label, group);
   }
   return [...groups].map(([label, entries]) => ({ label, entries }));
+}
+
+/** A group of closed entries that belonged to one workspace on one machine. */
+export interface WorkspaceClosedGroup<T> {
+  /** Unique key across machines: "<machine>/<workspaceId>". */
+  key: string;
+  machine: string;
+  workspaceId: string;
+  /** The workspace's display name, falling back to its ID or "—". */
+  label: string;
+  /** The newest close time among the group's entries (ISO string). */
+  closedAt: string;
+  entries: T[];
+}
+
+/** The workspace group key of a closed entry. */
+export function workspaceGroupKey(
+  entry: Pick<ClosedAgentJson, "machine" | "workspaceId">,
+): string {
+  return `${entry.machine}/${entry.workspaceId}`;
+}
+
+/**
+ * The entries, newest first, grouped by workspace on its machine, ordered by
+ * each workspace's most recently closed entry.
+ */
+export function workspaceGroups<
+  T extends Pick<
+    ClosedAgentJson,
+    "machine" | "workspaceId" | "workspaceLabel" | "closedAt"
+  >,
+>(entries: readonly T[]): WorkspaceClosedGroup<T>[] {
+  const groups = new Map<string, WorkspaceClosedGroup<T>>();
+  for (const entry of entries) {
+    const key = workspaceGroupKey(entry);
+    const existing = groups.get(key);
+    if (existing) {
+      if (
+        !existing.entries.some((e) => e.workspaceLabel) &&
+        entry.workspaceLabel
+      )
+        existing.label = entry.workspaceLabel;
+      existing.entries.push(entry);
+    } else {
+      groups.set(key, {
+        key,
+        machine: entry.machine,
+        workspaceId: entry.workspaceId,
+        label: entry.workspaceLabel ?? (entry.workspaceId || "—"),
+        closedAt: entry.closedAt,
+        entries: [entry],
+      });
+    }
+  }
+  return [...groups.values()];
 }
 
 function dayLabel(ms: number, now: number): string {

@@ -84,12 +84,17 @@ function entry(
   summary: StoredSummary | null = null,
 ): ClosedEntry {
   const closedAt = NOW - minutes * 60_000;
+  const workspace = fields.workspace ?? {
+    id: "keys",
+    name: "keys",
+    folder: "/tmp",
+  };
   const closed = record({
     id,
     session: session.name,
     name: id,
     cwd: "/tmp",
-    workspace: { id: "keys", name: "keys", folder: "/tmp" },
+    workspace,
     activity: "closed",
     closed: {
       at: closedAt,
@@ -107,7 +112,7 @@ function entry(
     target: "local",
     machine: "local",
     record: agentOf(closed),
-    workspaceLabel: "keys",
+    workspaceLabel: workspace.name,
     labels: [],
     summary,
     manualStatus: null,
@@ -115,6 +120,8 @@ function entry(
     outdated: false,
   };
 }
+
+const TEAM_WORKSPACE = { id: "team", name: "team", folder: "/tmp" };
 
 const LINKS = [
   { label: "First", url: "https://example.com/1" },
@@ -129,6 +136,7 @@ const ENTRIES = [
       {
         harness: "pi",
         profile: { name: "pi", command: "pi", args: [], env: {} },
+        context: { tokens: 120_000, window: 1_000_000 },
         conversation: {
           source: "ama:pi",
           agent: "pi",
@@ -163,7 +171,31 @@ const ENTRIES = [
       configDir: "",
     },
   }),
-  ...Array.from({ length: 98 }, (_, i) => entry(`older-${i}`, 10 + i)),
+  ...Array.from({ length: 98 }, (_, i) => {
+    if (i === 1)
+      return entry("ws-one", 10 + i, {
+        workspace: TEAM_WORKSPACE,
+        conversation: {
+          source: "ama:fake",
+          agent: "fake",
+          kind: "id",
+          value: "11111111-1111-4111-8111-111111111111",
+          configDir: "",
+        },
+      });
+    if (i === 2)
+      return entry("ws-two", 10 + i, {
+        workspace: TEAM_WORKSPACE,
+        conversation: {
+          source: "ama:fake",
+          agent: "fake",
+          kind: "id",
+          value: "22222222-2222-4222-8222-222222222222",
+          configDir: "",
+        },
+      });
+    return entry(`older-${i}`, 10 + i);
+  }),
 ];
 
 const rows = () => keysOf("#rows tr[data-key]");
@@ -586,6 +618,15 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
       `(() => { const m = document.getElementById("model"); return [m.hidden, m.disabled, m.querySelector(".clip").title]; })()`,
     ),
   ).toEqual([false, true, "anthropic/claude-opus-5-5 high"]);
+  expect(
+    await js<[boolean, string, string]>(
+      `(() => { const c = document.getElementById("context"); return [c.hidden, c.textContent, c.title]; })()`,
+    ),
+  ).toEqual([
+    false,
+    "context12%120k of 1000k",
+    "Context: 120k of 1000k. 120,000 of 1,000,000 tokens in the model's context window, after its newest call",
+  ]);
   // No panel: RET has nowhere to go.
   await press("RET");
   expect(await js<boolean>("document.activeElement === document.body")).toBe(
@@ -809,4 +850,194 @@ test("R on a closed agent's conversation resumes the agent and opens its live co
     30_000,
   );
   expect((await closedJson()).entries.map((e) => e.id)).not.toContain(id);
+}, 45_000);
+
+test("group by workspace switches via chip menu and t g, hides the Workspace column, and folds and navigates headers", async () => {
+  expect(await text("#group")).toBe("group:day ▾");
+  expect(
+    await js<boolean>(
+      `document.querySelector('th[data-col="workspace"]').hidden`,
+    ),
+  ).toBe(false);
+  // Switch to workspace grouping via the group chip menu.
+  await js(`document.getElementById("group").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await press("C-n");
+  await press("RET");
+  await until(`location.search.includes("group=workspace")`);
+  expect(await text("#group")).toBe("group:workspace ▾");
+  expect(
+    await js<boolean>(
+      `document.querySelector('th[data-col="workspace"]').hidden`,
+    ),
+  ).toBe(true);
+  expect(await keysOf("#rows tr.group[data-header]")).toEqual([
+    "group local/keys",
+    "group local/team",
+  ]);
+  // M-n and M-p move between workspace headers; TAB folds and unfolds.
+  await press("n");
+  expect(await selected()).toEqual(["group local/keys"]);
+  await press("M-n");
+  expect(await selected()).toEqual(["group local/team"]);
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('#rows tr[data-key="ws-one"]')`,
+    ),
+  ).toBe(true);
+  await press("TAB");
+  expect(
+    await js<boolean>(`!document.querySelector('#rows tr[data-key="ws-one"]')`),
+  ).toBe(true);
+  await press("<right>");
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('#rows tr[data-key="ws-one"]')`,
+    ),
+  ).toBe(true);
+  await press("n");
+  expect(await selected()).toEqual(["ws-one"]);
+  await press("u");
+  expect(await selected()).toEqual(["group local/team"]);
+  // t g switches back to day grouping.
+  await press("t g");
+  await until(`document.getElementById("palette").open`);
+  await press("C-p");
+  await press("RET");
+  await until(`!location.search.includes("group=")`);
+  expect(await text("#group")).toBe("group:day ▾");
+  expect(
+    await js<boolean>(
+      `document.querySelector('th[data-col="workspace"]').hidden`,
+    ),
+  ).toBe(false);
+});
+
+test("Collapse all button folds and unfolds workspace groups, and collapse state persists across forward and back navigation", async () => {
+  const foldedGroups = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#rows tr.group.folded")].map((tr) => tr.dataset.group)`,
+    );
+  const foldButtonHidden = () =>
+    js<boolean>(`document.getElementById("fold-all").hidden`);
+  const foldButtonLabel = () => text("#fold-all-label");
+
+  // Hidden in day grouping.
+  expect(await foldButtonHidden()).toBe(true);
+
+  // Switch to workspace grouping.
+  await js(`document.getElementById("group").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await press("C-n");
+  await press("RET");
+  await until(`location.search.includes("group=workspace")`);
+
+  expect(await foldButtonHidden()).toBe(false);
+  expect(await foldButtonLabel()).toBe("Collapse all");
+  expect(await foldedGroups()).toEqual([]);
+
+  // Click Collapse all: every workspace folds and label switches to Expand all.
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await foldedGroups()).toEqual(["local/keys", "local/team"]);
+  expect(
+    await js<number>(`document.querySelectorAll("#rows tr.agent").length`),
+  ).toBe(0);
+  expect(await foldButtonLabel()).toBe("Expand all");
+
+  // Unfold only local/keys, leave local/team folded, and open an agent conversation.
+  await press("n");
+  expect(await selected()).toEqual(["group local/keys"]);
+  await press("TAB");
+  expect(await foldedGroups()).toEqual(["local/team"]);
+  expect(await foldButtonLabel()).toBe("Collapse all");
+
+  await press("n");
+  expect(await selected()).toEqual(["resumable"]);
+  await press("RET");
+  await until(`location.pathname === "/closed/resumable"`);
+
+  // Browser Back restores /closed?group=workspace with local/team still folded.
+  await js("history.back()");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  expect(await foldedGroups()).toEqual(["local/team"]);
+
+  // Browser Forward and Back again still preserve the collapsed state.
+  await js("history.forward()");
+  await until(`location.pathname === "/closed/resumable"`);
+  await js("history.back()");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  expect(await foldedGroups()).toEqual(["local/team"]);
+
+  // Pressing q on the closed agent page also returns to workspace view with folds kept.
+  await js("history.forward()");
+  await until(`location.pathname === "/closed/resumable"`);
+  await press("q");
+  await until(`location.pathname === "/closed"`);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  expect(await foldedGroups()).toEqual(["local/team"]);
+
+  // Collapse all, then Expand all restores everything.
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await foldedGroups()).toEqual(["local/keys", "local/team"]);
+  expect(await foldButtonLabel()).toBe("Expand all");
+  await js(`document.getElementById("fold-all").click()`);
+  expect(await foldedGroups()).toEqual([]);
+  expect(await foldButtonLabel()).toBe("Collapse all");
+
+  // Reset grouping to day for subsequent tests.
+  await press("t g");
+  await until(`document.getElementById("palette").open`);
+  await press("C-p");
+  await press("RET");
+  await until(`!location.search.includes("group=")`);
+});
+
+test("R on a workspace header resurrects all of its agents and opens the overview with that workspace selected and open", async () => {
+  // Pre-seed the overview with local team collapsed so we verify resurrection unfolds it.
+  await js(`(() => {
+    const collapsed = JSON.stringify(["workspace local team"]);
+    sessionStorage.setItem("herdr-dashboard-tab-collapsed", collapsed);
+    const saved = JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}");
+    saved.collapsed = ["workspace local team"];
+    localStorage.setItem("herdr-dashboard-view", JSON.stringify(saved));
+  })()`);
+  await load(new URL("closed?group=workspace", base).href);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  await press("n");
+  await press("M-n");
+  expect(await selected()).toEqual(["group local/team"]);
+  await press("R");
+  await waitFor(
+    () =>
+      js<boolean>(
+        `location.pathname === "/" && document.querySelector('#rows tr.group.selected')?.dataset.key === "group workspace local team"`,
+      ),
+    "overview with team workspace selected",
+    30_000,
+  );
+  // The workspace is open (not folded) and both resurrected agents are visible under it.
+  expect(
+    await js<boolean>(
+      `!document.querySelector('#rows tr.group[data-key="group workspace local team"]').classList.contains("folded")`,
+    ),
+  ).toBe(true);
+  await waitFor(
+    () =>
+      js<boolean>(
+        `!!document.querySelector('#rows tr[data-key="agent local/ws-one"]') && !!document.querySelector('#rows tr[data-key="agent local/ws-two"]')`,
+      ),
+    "both resurrected agents shown under the open workspace",
+    10_000,
+  );
+  const res = await fetch(new URL("api/agents", base));
+  const agents = ((await res.json()) as AgentsJson).groups.flatMap(
+    (g) => g.agents,
+  );
+  const team = agents
+    .filter((a) => a.workspaceLabel === "team")
+    .map((a) => a.agentId)
+    .sort();
+  expect(team).toEqual(["ws-one", "ws-two"]);
 }, 45_000);

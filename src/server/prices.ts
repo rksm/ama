@@ -149,4 +149,20 @@ export class Prices {
     if (mine) return { ...mine, from: "config.yaml" };
     return this.list ? priceOf(model, this.list.prices) : null;
   }
+
+  /**
+   * Compact fetched price table for runtime quota.json snapshots, limited to
+   * the main providers so the pushed file stays small.
+   */
+  forSnapshot(): Record<string, Price> {
+    const out: Record<string, Price> = {};
+    if (this.list) {
+      for (const [id, price] of Object.entries(this.list.prices)) {
+        if (/^(anthropic|openai|google|x-ai)\//.test(id)) {
+          out[id] = price;
+        }
+      }
+    }
+    return out;
+  }
 }

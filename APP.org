@@ -1,0 +1,398 @@
+#+TITLE: Ama: the desktop app
+#+DATE: [2026-12-01 Tue]
+
+This file is the plan of Ama, the desktop app of all-my-agents. It holds the decisions, the facts, the design, the phases, and the checks. At the end of the change, its design folds into =BRIEF.org=, its open items move to =docs/backlog.org=, and this file goes (=AGENTS.md=, "The spec").
+
+* Goal
+
+Robert wants the dashboard as a desktop app on storm (NixOS, GNOME on Wayland, NVIDIA, 4K at scale 1.25) and on his Macs (Apple silicon). The app must give him:
+
+- Typing as fast as in Chrome, with the animations on.
+- Tabs that ama controls: a visible strip, Emacs and Chrome tab keys, a status mark per tab, and reopen of closed tabs.
+- Sessions: each launch reopens the tabs, their order, the selected tab, and in each tab its windows and buffers as a reload keeps them.
+- Live changes as today: a commit that changes the app's logic reaches the running app without a restart.
+
+Electron replaces the Tauri trial. The trial's notes, =TAURI.org= and =desktop/README.org= on the branch ~tauri-typing-latency~, record why WebKitGTK typed too slowly.
+
+* The idea
+
+The app is Chromium with a tab strip that ama owns. A small fixed bootstrap holds the window and each tab's view, as a runner's holder holds the harness. Everything else is code that the backend serves and that restarts around them: the logic, the strip, and the pages.
+
+* Decisions
+
+Robert made these decisions on 2026-12-01 in six question rounds.
+
+| Topic           | Decision                                                                                                                                                                                                                       |
+|-----------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Engine          | Electron, pinned to ~electron_45~ (45.2.1, Chromium 156). A bump is a change of its own, and the ~electron~ types package follows it.                                                                                            |
+| Tabs            | Electron owns them: one ~WebContentsView~ per tab, and so one frame document per tab, below a strip view. The frame keeps its rule of one tab per document.                                                                       |
+| Backend         | One backend per app run, from =config.yaml='s ~app.url~.                                                                                                                                                                       |
+| Logic           | The backend serves the app's logic, which it builds from its own code, as it builds the pages. The bootstrap swaps the logic in place after each apply, caches the last good logic, and falls back to the package's copy. |
+| Old bootstrap   | When the served logic needs a newer bootstrap, the app keeps its cached or packaged logic, and the strip says that the app needs an update.                                                                                     |
+| Live tools      | ~ama live status~ lists each connected app, and ~ama live eval app/<id>~ runs a module in the app's main process.                                                                                                               |
+| Strip           | A local view, which shows also while the backend is down. Of three mockups, Robert picked the look of Emacs's ~tab-bar-mode~: a 30 px strip of flat Iosevka segments on the inactive mode line's color, 1 px dividers, the selected tab in the mode line's color with a 2 px focus bar on top, the marks as =■= and =●= with counts, and the notices as flat segments on the right. The mockups are in =~/.local/share/ama-app-mockups/ama-strip-mockups/=, mockup 2.                                                                                                                       |
+| Tab keys        | Page commands in =keys.ts= and =config.yaml=, which call the bridge. The app handles a few keys itself, and only while a tab shows no page of the dashboard.                                                                    |
+| Key sets        | Default keys from Emacs's ~C-x t~ set, and Chrome's =C-TAB=, =C-PgUp=, =C-PgDn=, =C-S-PgUp=, and =C-S-PgDn=. No number keys.                                                                                                   |
+| Tab extras      | A status mark per tab, and reopen of closed tabs. No tab list with buffers, and no move of a window into a new tab.                                                                                                            |
+| OS windows      | One window.                                                                                                                                                                                                                    |
+| Chrome features | A context menu, zoom of all tabs at once that lasts across launches, and spellcheck in English and German with Electron's own spellchecker.                                                                                    |
+| Session content | Everything that a reload keeps: the tabs, their order, the selected tab, and per tab its whole ~sessionStorage~ with the reload snapshot.                                                                                     |
+| Session place   | On the client, in the app's data folder, one session per backend.                                                                                                                                                              |
+| Restore         | Automatic at each launch, from the last save at quit or before a crash. No named sessions.                                                                                                                                     |
+| Lazy tabs       | A restored tab loads its page when Robert first selects it.                                                                                                                                                                    |
+| Closed agent    | A window that comes back from a session or a reopened tab, and that shows an agent that closed meanwhile, shows the agent's page =/closed/<id>=. An agent that closes while a window shows it keeps today's rule.             |
+| Last tab        | Closing the last tab quits the app, on Linux and on the Mac.                                                                                                                                                                   |
+| New tab         | A new tab shows the overview, as ~new-tab~ does today.                                                                                                                                                                         |
+| Chrome app      | It retires once the app holds in use: the manifest's tab strip and storm's Chrome flags go, with Robert's OK at that time. The pages keep working in any browser, the phone's included.                                       |
+| Rollout         | storm first, then the Macs.                                                                                                                                                                                                    |
+| Speed           | Robert's feel in a work session decides. No measured bar.                                                                                                                                                                      |
+| Chrome's data   | The app starts with a profile of its own. Robert sends or copies the drafts that matter before he switches.                                                                                                                    |
+| Tauri trial     | Its checks get ported. Its branches and worktrees stay parked.                                                                                                                                                                 |
+| Delivery        | Each phase's page and server parts go live with ~ama live apply~. Installing the app on storm and on the Macs waits for Robert's OK.                                                                                           |
+| Start           | By hand, from the desktop entry or the Dock, without autostart.                                                                                                                                                                     |
+| Names           | The command ~ama app~, the name "Ama" everywhere, and the Mac bundle =Ama.app=.                                                                                                                                                |
+
+Robert confirmed these defaults in the same session:
+
+1. =config.yaml= gets a section ~app~: ~url~, and ~spellcheck~ with the default ~[en-US, de-DE]~. Without ~url~, the app opens =http://127.0.0.1:4781=. A URL on the command line wins. The app reads the section at launch.
+2. The flake output ~packages.<system>.app~ is the default package plus Electron. Its ~ama~ runs the app as ~ama app~. The home-manager option ~services.all-my-agents.app.enable~ installs it. The default package stays without Chromium, so agent-1 does not change.
+3. For a backend on plain HTTP, the app passes Chromium's switch ~--ignore-connections-limit~ for the backend's host.
+4. The Mac's menu holds Quit, Hide, and the Edit roles. Option as Meta and the Cmd keys get decided in phase 7, after checks by hand.
+5. The app saves the session after each change of a tab's layout, at most once a second, after each change of the tabs, and at quit, with an atomic write. The reopen stack keeps the last 10 tabs.
+6. One instance runs. A second ~ama app~ shows the window and opens the URLs that it names as tabs.
+7. The checks run in a private headless GNOME session, never on Robert's display.
+8. In a browser, ~new-tab~, ~close-tab~, and ~rename-tab~ work as today. The other tab commands take no keys there, and from the palette they say that they need the Ama app.
+9. This plan is =APP.org= at the repo's root while the change runs.
+
+* Facts
+
+** From the Tauri trial
+
+These come from =desktop/README.org= on ~tauri-typing-latency~, measured on storm on 2026-11-29:
+
+- WebKitGTK showed a typed letter 32 ms after its key in the median, and Chrome 155 after 10 ms. While an agent worked, the client took 50 ms, and Chrome stayed fast on storm's own desktop.
+- Most of the client's code worked around WebKit: Super's ~metaKey~, Shift-Tab's key name, a block caret, the search's highlight, a block's relayout, a native clipboard bridge, NVIDIA's explicit sync, and GTK 3's frame buffers. Chromium needs none of these.
+- The work that any shell has: the strip, ~window.open~ and ~window.close~, the navigation rules, external links, the title, the tab keys, Back and Forward on Alt-Left and Alt-Right, the clipboard for =C-y=, and the streams of several tabs.
+- Over HTTP/1.1, a browser opens at most 6 connections to one host. Each tab holds ~/api/events~, and each open conversation holds a live stream of its own. Four conversation tabs passed over the tailnet's HTTP/2, and stalled on the loopback address.
+- An earlier test of Electron 43.7.11, without an application menu, passed =C-n=, =C-t=, =C-SPC=, =C-f=, =C-w=, =C-x C-f=, =M-x=, =C-y= from the system clipboard, and splits.
+
+** Of Electron and Nix
+
+Checked on 2026-12-01 against the nixpkgs of =flake.lock=:
+
+| Package       | Electron | Chromium | cache.nixos.org                |
+|---------------+----------+----------+--------------------------------|
+| ~electron~    | 43.8.3   |      150 | x86_64-linux and aarch64-darwin |
+| ~electron_44~ | 44.9.3   |      152 | x86_64-linux and aarch64-darwin |
+| ~electron_45~ | 45.2.1   |      156 | x86_64-linux and aarch64-darwin |
+
+- The Electron 43 binary holds the switch ~ignore-connections-limit~. Whether it still lifts the limit is unchecked (phase 0).
+- On macOS, nixpkgs uses the upstream =Electron.app= (~electron.dist~).
+- Electron grants every permission unless the app sets a handler.
+- The app must add a context menu, the zoom keys, and the keys for Back and Forward itself, since Electron has none of them.
+- On Linux, Electron's spellchecker downloads its Hunspell dictionaries from Google's CDN once and keeps them in the data folder. On macOS it uses the system's checker. No text of Robert's leaves the machine.
+
+** Phase 0's results
+
+A worker checked these on 2026-12-01 on storm, with Electron 45.2.1 in a private headless GNOME session with IBus, against a test dashboard of fake agents:
+
+- Keys from the compositor reach the page without an application menu: =C-n=, =C-t=, =C-w=, =C-SPC= (as key ~Unidentified~ and code ~Space~, which =keys.ts= already names), =C-x C-f=, =M-x=, =s-p=, =s-n=, =s-f=, =s-b= (with ~metaKey~), a fast =h ,= chord, =C-TAB=, and =C-PgDn=.
+- =C-y= pastes another program's text and image at the first press, through ~navigator.clipboard.read~ with the permission handler.
+- A view with ~setVisible(false)~ has ~document.visibilityState~ ~hidden~ and no focus, so its unread conversation stays unread until its tab is selected.
+- ~--ignore-connections-limit~ takes the host alone, such as =127.0.0.1=: four conversation tabs on the loopback address then get their live updates, and a prompt goes through in about 1 s. With =host:port= the tabs stall as without the switch.
+- A sandboxed CommonJS preload seeds ~sessionStorage~ before the frame's script runs, and the frame restores a split layout from it.
+- An ESM main process imports a second logic file, ends the first one's listeners, and keeps the views and their documents.
+- GNOME matches the window to =ama.desktop= and shows its icon, with ~app.setDesktopName("ama.desktop")~.
+- A top-level ~await app.whenReady()~ in an ESM main file hangs Electron 45. The permission check handler gets ~requestingOrigin~ with a trailing =/=.
+
+** Of ama
+
+- Each tab keeps its state in ~sessionStorage~: ~ama-layout~, ~ama-active-window~, ~ama-buffers~, ~herdr-dashboard-tab-name~, the overview's filters with ~filters-per-tab~, the side chats, Clippy's box, and during a reload ~ama-reload~ (=src/page/reload.ts=, which writes it in ~saveSnapshot~).
+- ~GET /api/agents/<machine>/<agent>/address~ names an agent's page: its conversation, or =/closed/<id>= once it closed (=src/server/actions.ts=).
+- The frame's stream ~/api/events~ names the page's code. ~PageStreams~ (=src/server/page-streams.ts=) lists the pages for ~ama live status~ and carries their evaluations.
+- A conversation counts as read only while its page is visible and has the focus.
+- =src/server/config.ts= reads =config.yaml= under Bun. Electron's main process runs Node and cannot use it.
+- airy runs its own dashboard on =127.0.0.1:4781=, without the tailnet. storm's Chrome app opens the tailnet's address.
+- ama binds none of =C-+=, =C-==, =C--=, and =C-0= today. Its keys name the arrows =←= and =→=.
+
+* Design
+
+** The parts
+
+#+BEGIN_EXAMPLE
+ama app, Electron's main process
+  bootstrap    fixed, from the package     the window, the strip view, the tab views,
+                                           the session partition, the backend's
+                                           stream, and the logic's loader
+  logic        live, from the backend      tabs, the strip, sessions, links,
+                                           permissions, menus, zoom, spellcheck,
+                                           and the keys of a tab without a page
+  strip view   a local page of the logic   titles, marks, clicks, and drags
+  tab views    the dashboard's frame       one document per tab, with the bridge
+
+the backend, ama serve
+  /api/app/events   the logic's hash, the bootstrap it needs, and evaluations
+  /api/app/logic    the logic's bundle, by its hash
+#+END_EXAMPLE
+
+** The bootstrap
+
+The bootstrap is =src/app/bootstrap.ts= with =src/app/preload.ts=. The package builds both, and they change only with a deploy and a restart of the app. At its start, the bootstrap:
+
+1. Takes the single-instance lock. A second launch hands its URLs to the first and ends.
+2. Reads the settings from ~ama app --settings~, which prints =config.yaml='s ~app~ section as JSON through =config.ts=. A URL on the command line wins.
+3. Sets the Chromium switches that need a restart: ~ignore-connections-limit~ for a backend on plain HTTP, and the desktop name, so that GNOME shows the app's icon.
+4. Makes the ~BaseWindow~, the persistent session partition ~persist:ama~, and the strip view.
+5. Loads the logic. It takes the backend's logic when the backend answers within 1 s, else the cached last good logic, else the package's copy. It writes the bundle to =logic/<hash>.mjs= in the data folder and imports that file, since Node imports no HTTP address.
+6. Calls the logic's ~attach(host, signal)~.
+7. Keeps ~/api/app/events~ open, and opens it again 300 ms after each cut. The server restarts at each apply, so the stream opens anew after each apply. Its first event names the logic's hash and the bootstrap that the logic needs. On a new hash, the bootstrap loads the new logic, aborts the old logic's signal, and attaches the new logic. When the new logic throws in ~attach~, the bootstrap aborts it, attaches the old logic again, and shows the error in the strip.
+
+The host is the long-lived part, as a runner's record is. It holds the window, the strip view, the tab views by ID, the tabs' state as plain data, the settings, and the backend. The tabs' state is the order, the selected tab, each tab's title and mark, and the reopen stack. The host also gives the logic two helpers:
+
+- ~host.on(emitter, event, listener)~ adds a listener, and removes it when the logic's signal aborts.
+- ~host.handle(channel, handler)~ answers an IPC channel, until the signal aborts.
+
+So a new logic can listen to any event of Electron without a new bootstrap.
+
+~BOOTSTRAP~ is a number in =bootstrap.ts=, and the logic exports the number that it needs, ~NEEDS~. A change to the bootstrap, the preload, or the host's shape raises ~BOOTSTRAP~. Until phase 6 installs the app, the bootstrap may change freely.
+
+** The logic
+
+The logic is =src/app/logic.ts= and the modules next to it. The parts that need no Electron sit in their own files, so that ~bun test~ runs them:
+
+- =src/app/tabs.ts=: the tabs' state and its rules. When the selected tab closes, the selection goes to the next tab in the strip's order, else to the one before. Moves stop at either end, as in Chrome, and the reopen stack keeps 10 tabs.
+- =src/app/session.ts=: the session file's shape and version, its check, and its atomic write.
+
+The rest drives Electron: the views, the strip, the bridge's commands, the links, the permissions, the menus, zoom, spellcheck, the keys of a tab without a page, and the session's capture and restore.
+
+** The bridge
+
+The preload gives =window.amaApp= to the dashboard's top frame, through ~contextBridge~. =src/shared/app.ts= holds the bridge's commands and events, so the page, the preload, and the logic share them. The logic checks each call's sender. A tab's commands come only from a tab view's top frame at the backend's origin, and the strip's commands only from the strip view. An artifact's frame gets no bridge.
+
+The page sends these commands:
+
+| Command            | Arguments                | What the app does                                  |
+|--------------------+--------------------------+----------------------------------------------------|
+| ~new-tab~          | an address, or none      | opens a tab after the selected one, and selects it |
+| ~close-tab~        |                          | closes the tab that sends it                       |
+| ~select-tab~       | a step, or a tab's ID    | selects another tab                                |
+| ~move-tab~         | a step                   | moves the selected tab                             |
+| ~reopen-tab~       |                          | reopens the newest closed tab                      |
+| ~close-other-tabs~ |                          | closes every tab but the one that sends it         |
+| ~tabs~             |                          | answers the tabs' IDs and titles                   |
+| ~saved~            |                          | the tab's state changed: save the session soon     |
+| ~marks~            | counts of unread and blocked agents | sets the tab's mark                     |
+
+The app sends the page one event, ~snapshot~: write the reload snapshot now.
+
+The preload holds no logic, since it changes only with the bootstrap. Besides the bridge, it seeds a tab's storage. A restored or reopened tab's first document asks the logic for the tab's saved storage (~ipcRenderer.sendSync~). The preload writes that storage into ~sessionStorage~ before the frame's script runs, so the frame starts as after a reload. Electron runs a sandboxed preload as CommonJS, so the package builds it as CommonJS.
+
+On the page, =src/page/app-bridge.ts= gives the bridge or null. =keyboard.ts='s tab commands call it, and =frame.ts= sends ~saved~ after each ~saveLayout~ and sends the marks.
+
+** Tabs and the strip
+
+- Each tab is a ~WebContentsView~ in the partition ~persist:ama~. So all tabs share ~localStorage~ and IndexedDB: the drafts, the attachments, and the kill ring. Each tab has its own document, history, and ~sessionStorage~.
+- The selected tab shows and has the keyboard focus. The others are hidden, so their conversations stay unread.
+- The strip is a page of the logic in a view of its own across the top. It shows each tab's title, its mark, and a close button, with a button for a new tab. The title is the page's ~document.title~, so ~rename-tab~ works as today.
+- A click selects a tab, and a middle-click closes it. Dragging moves a tab without selecting it, and never closes it. A right-click opens a menu: Reload, Rename, Close, and Close other tabs.
+- After a click into the strip, the keyboard focus goes back to the selected tab.
+- For the status mark, a tab's frame counts the unread and the blocked agents among the buffers of its windows, and sends the counts with ~marks~. The strip draws the mark that Robert picks in phase 3. A tab that has not loaded shows no mark.
+- The window's title is the selected tab's title.
+
+** Keys
+
+The tab commands are page commands in =keys.ts= and in =config.yaml='s ~general~ section, with these default keys:
+
+| Command            | Keys                               | Note                       |
+|--------------------+------------------------------------+----------------------------|
+| ~new-tab~          | =s-T=, =C-T=, =C-x t 2=            | =C-x t 2= is new           |
+| ~close-tab~        | =C-x t 0=                          | as today                   |
+| ~rename-tab~       | =C-x t r=                          | gets a key                 |
+| ~next-tab~         | =C-TAB=, =C-PgDn=, =C-x t o=       | app only                   |
+| ~previous-tab~     | =C-S-TAB=, =C-PgUp=, =C-x t O=     | app only                   |
+| ~move-tab-right~   | =C-S-PgDn=, =C-x t m=              | app only                   |
+| ~move-tab-left~    | =C-S-PgUp=                         | app only                   |
+| ~reopen-tab~       | =C-x t u=                          | app only                   |
+| ~switch-to-tab~    | =C-x t RET=                        | app only, with the tabs by name in the palette |
+| ~close-other-tabs~ | =C-x t 1=                          | app only                   |
+| ~history-back~, ~history-forward~ | =M-←=, =M-→= | app only, since ~back~ names the conversation page's =q= |
+
+- A command marked "app only" takes its keys only while the bridge exists. In a browser, the browser keeps those keys, as Chrome's app window does for =C-PgDn=. From the palette, the command says that it needs the Ama app.
+- While a tab shows no page of the dashboard, such as the page of a backend that is down, the logic takes =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-T=, =C-r=, and =F5= itself (~before-input-event~).
+- Zoom belongs to the app, as in Chrome. The logic takes =C-+=, =C-==, =C--=, and =C-0= in every tab and in the strip. One zoom factor holds for all tabs and lasts across launches. A key that =config.yaml= later binds to one of these never reaches the page in the app.
+
+** Sessions
+
+- The file is =sessions/<backend's origin>.json= in the data folder, with a version. It holds the tabs in their order, the selected tab, and per tab its address, its title, and its saved storage, plus the reopen stack.
+- The logic takes a loaded tab's ~sessionStorage~ through ~executeJavaScript~ in the tab's top frame, and only while the tab shows a page of the backend. A tab that never loaded keeps the storage that the file holds.
+- The logic saves after a tab's ~saved~, at most once a second, after each change of the tabs, and before quit.
+- Before quit, each loaded tab gets ~snapshot~. Its frame writes the reload snapshot (=reload.ts= exports ~saveSnapshot~). Then the logic reads the storage, writes the file, and quits. A tab that does not answer within 2 s keeps its last saved storage.
+- At launch, the logic makes the tabs from the file. The strip shows their titles at once, and a tab loads its address at its first select. The preload seeds its storage.
+- The seed also sets the flag ~ama-restored~. With the store's first full state, the frame checks each window that shows a conversation. When no online machine lists the agent, the frame asks ~GET /api/agents/<machine>/<agent>/address~ and shows the answer, =/closed/<id>=, in that window. Then it drops the flag. A window whose machine is offline keeps its address.
+- A tab that closes goes onto the reopen stack with its storage. ~reopen-tab~ opens it next to the selected tab, with the same seed and flag.
+- The last tab's close saves first, so the next launch reopens it, and then the app quits.
+- After a crash, the next launch reopens the last save.
+
+** Links, navigation, and permissions
+
+- ~window.open~ of a page of the dashboard opens it in a new tab after the opener, and selects it.
+- ~window.open~ of another web address opens it in the client's default browser (~shell.openExternal~). ~open-links: desktop~ still goes through the server, as today.
+- A navigation of a tab's top frame to another origin, or to =/api/=, stops, and the address opens in the default browser.
+- ama's ~close-tab~ calls the bridge in the app, and ~window.close~ in a browser.
+- The logic grants ~clipboard-read~ and ~clipboard-sanitized-write~ to the backend's top frame, and denies every other permission.
+- Downloads keep Electron's save dialog.
+- When a tab's page fails to load, the logic shows a local page that says the backend is down, tries again every 2 s, and then loads the tab's address again.
+- The mouse's back and forward buttons step Back and Forward (phase 5).
+
+** The backend's side
+
+- =src/server/app.ts= builds =src/app/logic.ts= for Node, with ~electron~ left external, at the server's start. It keeps the bundle with its SHA-256 and its ~NEEDS~, and serves it at ~GET /api/app/logic~.
+- ~/api/app/events~ starts with a retry time of 300 ms and the event ~code~: the hash and ~NEEDS~. The app names its ID, its logic's hash, and its ~BOOTSTRAP~ in the query. ~PageStreams~ lists the app as the page ~app~, so ~GET /api/pages~ and ~ama live status~ show =app/<id>= with its commit.
+- ~ama live eval app/<id> FILE~ goes as a page's evaluation goes. The server sends the event ~eval~ with a token. The bootstrap fetches the module's JavaScript, writes it to a temporary file, imports it, calls its default export with the host, and posts the answer. Unlike a page's module, it may import ~electron~ and Node's built-in modules. The bootstrap sends ~Origin~ itself, since Node's fetch sends none.
+- The gate builds the logic too, so a logic that does not build stops the apply.
+- The apply's health check does not wait for apps. An app that cannot attach the new logic keeps the old one and says so on its stream. ~ama live status~ then shows it on older code.
+- A compiled build, such as airy's dashboard, has no source to build from. Phase 0 checks a Bun macro that builds the bundle at bundle time, and so works the same from source. When it fails, =nix/package.nix= builds the bundle next to the executable, and the compiled server reads it there.
+
+** Config and ~ama app~
+
+- =config.yaml='s ~app~ section goes into =config.ts=, ~DEFAULT_CONFIG~, the repo's =config.yaml=, and BRIEF.org's "Config file".
+- ~ama app [URL...]~ runs the app through ~$AMA_APP~, which the app package's wrapper sets. Without it, ~ama app~ says that the app is not installed.
+- ~ama app --settings~ prints the ~app~ section as JSON, for the bootstrap.
+- The data folder is Electron's default for the name Ama: =~/.config/Ama= on Linux and =~/Library/Application Support/Ama= on macOS. A check passes ~--user-data-dir~.
+
+** Packaging
+
+=nix/app.nix= builds ~packages.<system>.app~:
+
+- On Linux, it builds =bootstrap.js=, =preload.cjs=, and the packaged =logic.js= with ~bun build~. It writes an app folder with a =package.json= that names Ama and its main file, and wraps ~electron_45~ with ~makeWrapper~. It adds a desktop entry =ama.desktop= (=Exec=ama app=) and the dashboard's icon. Its =bin/ama= wraps the default package's ~ama~ with ~AMA_APP~ set.
+- On macOS, it copies ~electron_45.dist~'s =Electron.app= to =$out/Applications/Ama.app=, puts the app folder into =Contents/Resources/app=, and sets the name, the identifier, and the icon in =Info.plist=. It makes the =.icns= icon from the SVG with librsvg and libicns, and signs the bundle ad hoc. =bin/ama= points ~AMA_APP~ into the bundle.
+- The home-manager module's ~services.all-my-agents.app.enable~, off by default, makes the module's package the app package. On the Mac, home-manager links =Ama.app= into =~/Applications/Home Manager Apps=.
+- ~nix flake check~ builds the app package too.
+- =package.json= gets the ~electron~ package at 45.2.1 for its types, as a dev dependency. The dev shell sets ~ELECTRON_SKIP_BINARY_DOWNLOAD=1~, so no install downloads Electron. AGENTS.md gets the rule that this version follows ~electron_45~, as ~@types/bun~ follows Bun.
+
+** Security
+
+- The logic runs with Robert's rights on the client. It comes only from ~app.url~'s backend, which the app trusts as it trusts the pages: the loopback address, or the tailnet's HTTPS with Tailscale's certificate and Robert's login. storm can already run commands on the Macs over SSH.
+- Tab views run with ~contextIsolation~ and ~sandbox~, and without ~nodeIntegration~. Only the backend's top frame gets the bridge, and only the strip view may send the strip's commands.
+- Artifacts keep their sandboxed frames with an origin of their own, and get no bridge.
+
+* Phases
+
+Work in the worktree =all-my-agents.app=, on the branch ~app~, in small commits that pass ~just check~ and ~just test~. At the end of each phase, ~ama live apply~ puts its page and server parts live. They change nothing until an app connects. The app package reaches ~main~ only through ~ama live merge~, and storm and the Macs only with Robert's OK.
+
+** Phase 0: Check the facts
+
+Use a scratch folder with ~electron_45~ from nixpkgs, and the headless GNOME session of the Tauri trial's checks, against a test dashboard of fake agents.
+
+1. Send keys through the compositor: =C-n=, =C-t=, =C-w=, =C-SPC= under IBus, =C-x C-f=, =M-x=, =s-p=, =s-n=, =s-f=, =s-b=, a fast =h ,= chord, =C-TAB=, and =C-PgDn=. Each must reach the page.
+2. Copy another program's text and then an image, and paste each with =C-y=, through ~navigator.clipboard.read~ with the permission handler.
+3. Hide a view. Check that its document is hidden, and that an unread conversation in it stays unread until its tab is selected.
+4. Pass ~--ignore-connections-limit~ for the loopback host. Open four conversation tabs, and check that live updates arrive and that a prompt goes through.
+5. Seed ~sessionStorage~ from a sandboxed CommonJS preload, and check that the frame restores a split layout from it.
+6. In an ESM main process, import a second logic file, abort the first one's listeners, and check that the views and their documents stay.
+7. Check that the compiled build can serve the logic: a Bun macro, or the package's file.
+8. Check that GNOME matches the window to the desktop entry and shows the icon.
+
+Done when each check has its result in this file's Facts. Stop and report to Robert when a decision cannot hold, such as a key that Chrome passes and Electron does not.
+
+** Phase 1: The package, the bootstrap, and plain tabs
+
+1. Write =src/shared/app.ts=, =src/app/bootstrap.ts=, =src/app/preload.ts= with the bridge and the seed, and =src/app/logic.ts=, loaded from the package only.
+2. Write =src/app/tabs.ts= with its unit tests.
+3. Build a plain strip: titles, close buttons, and a button for a new tab. Phase 3 replaces it.
+4. Add the links, the navigation rules, the permissions, the page of a failed load, and the single instance.
+5. Add =config.yaml='s ~app~ section, ~ama app~, and ~ama app --settings~.
+6. Write =nix/app.nix= and the flake output ~app~ for Linux, and add it to ~nix flake check~.
+7. Write =src/page/app-bridge.ts=. Send ~new-tab~, ~close-tab~, and ~rename-tab~ through the bridge in the app.
+8. Add ~just app~ with the first checks (see Checks), and port the Tauri trial's =native.ts= and =four-tabs.ts=.
+
+Done when the app from ~nix build .#app~ opens, switches, renames, and closes tabs against a test dashboard, and ~just app~ passes.
+
+** Phase 2: The live logic from the backend
+
+1. Write =src/server/app.ts=: the build, the hash, ~GET /api/app/logic~, and ~/api/app/events~. List the app in ~PageStreams~.
+2. In the bootstrap, add the stream, the loader, the cache with its last good logic, ~BOOTSTRAP~ and ~NEEDS~, the swap, the way back, and the notice in the strip.
+3. Have the gate build the logic.
+4. Add =app/<id>= to ~ama live status~ and ~ama live eval~.
+5. Add the app to the skill ~live~ (=src/runner/skills/live/SKILL.md=).
+6. Add a check, =test/app-live.ts=: a commit that changes the strip's text shows in a running app without a restart, and a logic that throws in ~attach~ leaves the old logic running.
+
+Done when the check passes and an apply on storm leaves Robert's running pages as they were.
+
+** Phase 3: The strip and the tab commands
+
+1. Make two or three static mockups of the strip with status marks, in ama's fonts and both themes, against fake agents, and show them with ~ama show~. Robert picks one.
+2. Build the picked strip: the marks, the drag, the middle-click, and the right-click menu.
+3. Add the tab commands to =keys.ts= and =config.yaml=, with the rule for app-only commands and the palette's list for ~switch-to-tab~.
+4. Have the frame send the marks.
+5. Add the reopen stack, in memory until phase 4.
+6. Add the keys of a tab without a page.
+7. Port the Tauri trial's =reorder.ts=, =strip-x11.ts=, and =windmove.ts=.
+
+Done when ~just app~ and ~just keys~ pass, and Robert has seen the strip against fake agents.
+
+** Phase 4: Sessions
+
+1. Write =src/app/session.ts= with its unit tests.
+2. Add the capture, its triggers, and the quit sequence. Export ~saveSnapshot~ from =reload.ts= and answer ~snapshot~ in the frame.
+3. Restore at launch, with lazy tabs.
+4. Add the rule for closed agents in the frame.
+5. Keep the reopen stack in the session file.
+6. Add checks. A quit and a relaunch keep the splits, the names, the filters, and a side chat. A closed agent's window shows =/closed/<id>=. After a ~kill -9~ of the app, the next launch reopens the last save.
+
+Done when the checks pass.
+
+** Phase 5: Chrome's features
+
+1. Add the context menu: Cut, Copy, Paste, Select all, the spelling fixes, "Add to dictionary", Open link in browser, Copy link address, Copy image, and Inspect.
+2. Add zoom.
+3. Turn on spellcheck with ~app.spellcheck~.
+4. The mouse's back and forward buttons. (~history-back~ and ~history-forward~ on =M-←= and =M-→= came with the tab commands.)
+
+Done when ~just app~ covers each feature.
+
+** Phase 6: Robert's trial on storm, then the install
+
+1. Robert runs the app from the worktree's build against his dashboard for a work session beside Chrome.
+2. Fix what he finds.
+3. Run ~ama live merge~.
+4. With Robert's OK, turn on ~services.all-my-agents.app~ in =/etc/nixos/shared/linux/all-my-agents.nix=, and run ~just deploy~.
+
+Done when Robert uses the installed app on storm.
+
+** Phase 7: The Macs
+
+1. Build ~packages.aarch64-darwin.app~ on airy, from a copy of the files without =.git=, as AGENTS.md says.
+2. Check by hand with Robert, on airy with the lid open: =C-SPC=, Cmd-z, Cmd-c and Cmd-v with the Edit menu, Option's text, Option as Meta, Option-Left and Option-Right in and outside the prompt box, Cmd-W, Cmd-T, Cmd-Q, =C-y= of another app's text and image, and the strip's clicks and keys.
+3. Ask Robert in a question round how Option and the Cmd keys behave.
+4. With his OK, turn on the app in =/etc/nixos/macos/all-my-agents.nix=. He deploys by hand.
+
+Done when Robert uses the app on airy.
+
+** Phase 8: Retire the Chrome app, and fold the plan
+
+1. With Robert's OK, drop ~display_override: ["tabbed"]~ from =src/page/app.webmanifest=, and the Chrome app's paragraph in BRIEF.org and =docs/keys.org=.
+2. With Robert's OK, drop ~all-my-agents-app~, ~--blink-settings=allowScriptsToCloseWindows=true~, and the tab-strip flag from =/etc/nixos=.
+3. Fold the design into BRIEF.org: the decision rows, a section on the app under "The app", the keys, the config file, the HTTP API, and the app as a component of the live changes.
+4. Update AGENTS.md: the layout (=src/app/=, =src/server/app.ts=, =src/page/app-bridge.ts=, =src/shared/app.ts=, =nix/app.nix=), the command ~just app~, the rule for the ~electron~ version, and the ground rule for the app's checks.
+5. Move the open items to =docs/backlog.org=, and remove this file.
+
+* Checks
+
+- Unit tests: =tabs.ts=, =session.ts=, the ~app~ section of =config.ts=, the bridge's sender checks, =src/server/app.ts='s build and hash, and the test that =config.yaml= says the code's default keys.
+- ~just app~, a new recipe, runs =test/app*.ts=. Each check runs the app package (~nix build .#app~, or ~$AMA_APP~) in a private headless GNOME session, with ~--user-data-dir~ and =HOME= in temporary folders. Each check runs against a test dashboard of fake agents, with its own port, config, state folder, and runtime folder. It reads the pages through ~--remote-debugging-port~, and sends keys through the compositor, as the Tauri trial's =native.ts= does. Checks of the app run one at a time, and never on Robert's display.
+- From ~tauri-typing-latency~, port =native.ts=, =four-tabs.ts=, =reorder.ts=, =strip-x11.ts=, =windmove.ts=, and the helper of the GNOME session. =scroll.ts=, =isearch.ts=, and =block-visibility.ts= checked WebKit's bugs, and ~just keys~ covers those pages in Chrome. =latency.ts= stays in the parked branch, since Robert's feel decides.
+- ~just keys~ keeps checking the pages in Chrome.
+
+* Open items
+
+- How the compiled build serves the logic: check 7 of phase 0, with the server's worker.
+- The strip's look: phase 3's mockups.
+- The Mac's keys: phase 7's question round.
+
+* Risks
+
+- Electron's Chromium can lag a fix in Chrome. The pin makes each bump a change that gets checked.
+- The app adds about 1.3 GiB to each machine's store, from cache.nixos.org.
+- Each loaded tab is a renderer process of its own. Lazy tabs keep the count down after a launch.
+- A broken served logic would stop the app's tabs from working. The bootstrap keeps the old logic when the new one fails to attach, and a launch falls back to the cached and then the packaged logic.

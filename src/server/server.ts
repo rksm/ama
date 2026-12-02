@@ -12,6 +12,7 @@ import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
 import framePage from "../page/frame.html";
+import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type Filters,
@@ -24,6 +25,7 @@ import {
 } from "../view/view.ts";
 import { agentAddress } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
+import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
 import {
@@ -68,17 +70,23 @@ import {
 import { Switcher } from "./harness.ts";
 import { openLink } from "./links.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
+import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
-import { type AskProxy, Quota } from "./quota.ts";
+import { type AskProxy, Quota, QuotaPusher } from "./quota.ts";
 import {
   loadQuotaHistory,
   QuotaHistory,
   quotaHistoryFile,
 } from "./quota-history.ts";
+import {
+  loadQuotaPolicy,
+  QuotaPolicyManager,
+  quotaPolicyFile,
+} from "./quota-policy.ts";
 import { type ReadCalls, readSpends } from "./quota-seed.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
@@ -171,6 +179,8 @@ export interface DashboardOptions {
   askQuota?: AskProxy;
   /** Reads a machine's model calls for the seed of the quota's history (quota-seed.ts). Tests pass a stand-in, so no check reads Robert's transcripts. */
   readCalls?: ReadCalls;
+  /** Runs `ama mcp`, its sign-ins, and their SSH tunnels on the machines (mcp.ts): realMcpBackend. Tests pass a stand-in (fixtures/mcp.ts), so no check reads or writes Robert's config files or signs in. */
+  mcp: McpBackend;
 }
 
 export async function startDashboard(options: DashboardOptions) {
@@ -279,7 +289,9 @@ export async function startDashboard(options: DashboardOptions) {
   const cleaner = new Cleaner(store, options.cleanup, machines, save);
   cleaner.restore(saved.cleanups ?? [], targets);
   const switcher = new Switcher(store, machines);
+  const mcp = new McpManager(store, targets, machines, options.mcp);
   const pages = new PageStreams();
+  const app = new AppLogic();
   const quotaHistoryPath = quotaHistoryFile(options.stateDir);
   const quotaHistorySaver = saver(quotaHistoryPath, () => quotaHistory.saved());
   const quotaHistory = new QuotaHistory(
@@ -287,15 +299,62 @@ export async function startDashboard(options: DashboardOptions) {
     quotaHistorySaver.save,
     () => readSpends(stats, targets, options.readCalls),
   );
+  const quotaPolicyPath = quotaPolicyFile(options.stateDir);
+  const quotaPolicySaver = saver(quotaPolicyPath, () => quotaPolicy.saved());
+  const quotaPolicy = new QuotaPolicyManager(
+    await loadQuotaPolicy(quotaPolicyPath),
+    quotaPolicySaver.save,
+  );
+  const quotaPusher = new QuotaPusher();
+  const onlineTargets = () => {
+    const online = new Set(
+      store
+        .state()
+        .targets.filter((t) => t.status === "online")
+        .map((t) => t.id),
+    );
+    return targets.filter((t) => t.ssh === null || online.has(t.id));
+  };
+  const wasOnline = new Set<string>();
+  const stopQuotaSync = store.listen((change) => {
+    if (change.type !== "target") return;
+    if (change.target.status === "online") {
+      if (!wasOnline.has(change.target.id)) {
+        wasOnline.add(change.target.id);
+        const target = targets.find((t) => t.id === change.target.id);
+        if (target) quotaPusher.sync(target);
+      }
+    } else {
+      wasOnline.delete(change.target.id);
+    }
+  });
   const quota = new Quota(
     () => store.getConfig().quota,
     targets,
-    (json, error) => store.setQuota(json, error),
+    (json, error) => {
+      store.setQuota(json, error);
+      const rates = quotaHistory.rates();
+      const ownPrices = store.getConfig().stats.prices;
+      const snapshotPrices = prices.forSnapshot();
+      quotaPusher.update(
+        {
+          quota: json,
+          error,
+          ...(Object.keys(rates).length > 0 && { rates }),
+          ...(Object.keys(ownPrices).length > 0 && { ownPrices }),
+          ...(Object.keys(snapshotPrices).length > 0 && {
+            prices: snapshotPrices,
+          }),
+        },
+        onlineTargets(),
+      );
+    },
     options.askQuota,
     quotaHistory,
+    quotaPolicy,
   );
-  quota.start(() => pages.list().open.length > 0);
   await machinesKnown(store, READY_MS);
+  quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
   const server = serve({
     port,
     tailnet: options.tailnet,
@@ -331,8 +390,13 @@ export async function startDashboard(options: DashboardOptions) {
     listSessions: options.listSessions,
     askCopilot: options.askCopilot,
     pages,
+    app,
     clippyFolder: join(options.stateDir, "clippy"),
+    mcp,
   });
+  // Build the desktop app's logic in the background so startup stays fast
+  // (BRIEF.org L5, APP.org "The backend's side").
+  pages.readApp(app.code());
   // In dev mode, Bun builds a page again after each edit, in the same
   // process, and reloads the open pages itself. Hashes from the start would
   // then reload each page again at each pause.
@@ -345,11 +409,14 @@ export async function startDashboard(options: DashboardOptions) {
     options,
     store,
     closed,
+    stats,
+    quota,
     machines,
     refresher,
     cleaner,
     server,
     pages,
+    app,
     /** config.yaml's settings now. */
     get config() {
       return store.getConfig();
@@ -358,11 +425,14 @@ export async function startDashboard(options: DashboardOptions) {
     async stop() {
       for (const machine of machines.values()) machine.stop();
       stopAuto();
+      stopQuotaSync();
       quota.stop();
+      quotaPusher.stop();
       refresher.stop();
       stopCopilot();
       cleaner.stop();
       switcher.stop();
+      mcp.stop();
       stopTracking();
       stopConfig();
       stopSnippets();
@@ -373,6 +443,8 @@ export async function startDashboard(options: DashboardOptions) {
         statsSaver.flushed(),
         pricesSaver.flushed(),
         quotaHistorySaver.flushed(),
+        quotaPolicySaver.flushed(),
+        quotaPusher.flushed(),
       ]);
     },
   };
@@ -436,8 +508,12 @@ export interface ServeOptions {
   askCopilot?: CopilotAsker;
   /** The code of the pages and the open pages. Without it, the streams name no code. */
   pages?: PageStreams;
+  /** Ama desktop app logic bundle and SSE stream (app.ts). Without it, /api/app/* answers 404. */
+  app?: AppLogic;
   /** Clippy's folder (clippy.ts). Without it, the server starts no Clippy. */
   clippyFolder?: string;
+  /** The MCP routes and sign-ins (mcp.ts). Without it, these routes answer 404. */
+  mcp?: McpManager;
 }
 
 /**
@@ -461,6 +537,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     opener,
     browser,
     pages,
+    app,
   } = options;
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
@@ -504,6 +581,7 @@ export function serve(options: ServeOptions): Server<undefined> {
           folder: options.clippyFolder,
         })
       : undefined;
+  const mcp = options.mcp;
   const closedEntry = (
     req: Request & { params: { id: string; action?: string } },
     server: Server<undefined>,
@@ -558,7 +636,16 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
-      // A module that ama live eval sent to a page, and the page's answer.
+      // Ama desktop app logic bundle and SSE stream (app.ts, APP.org).
+      [APP_ROUTES.logic]: (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        app?.logicRoute(req) ??
+        errorResponse(404, "Not found"),
+      [APP_ROUTES.events]: (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (app && pages ? app.eventStream(req, server, pages) : undefined) ??
+        errorResponse(404, "Not found"),
+      // A module that ama live eval sent to a page or app, and its answer.
       "/api/eval/:token": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         (req.method === "GET" ? undefined : checkAction(req)) ??
@@ -582,6 +669,16 @@ export function serve(options: ServeOptions): Server<undefined> {
               machines,
             )
           : runner(req, server, req.params.action)),
+      // Bun picks these two over the route above for /mcp and /mcp/<action>.
+      "/api/agents/:machine/:pane/mcp": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        mcp?.agentRoute(req, server, req.params, "list") ??
+        errorResponse(404, "Not found"),
+      "/api/agents/:machine/:pane/mcp/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        mcp?.agentRoute(req, server, req.params, req.params.action) ??
+        errorResponse(404, "Not found"),
       "/api/agents/:machine/:pane/subagents/:id/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         handleSubagentRequest(req, req.params, store, targets, conversations),
@@ -741,6 +838,30 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/quota": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.quota?.respond(req) ??
+        errorResponse(404, "Not found"),
+      "/api/quota/policy": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.quota?.respondPolicy(req) ??
+        errorResponse(404, "Not found"),
+      "/api/mcp": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        mcp?.globalRoute(req, server, "list") ??
+        errorResponse(404, "Not found"),
+      "/api/mcp/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        mcp?.globalRoute(req, server, req.params.action) ??
+        errorResponse(404, "Not found"),
+      "/api/mcp/logins/:loginId": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        mcp?.loginRoute(req, req.params.loginId, "get") ??
+        errorResponse(404, "Not found"),
+      "/api/mcp/logins/:loginId/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        (req.params.action === "callback" || req.params.action === "cancel"
+          ? mcp?.loginRoute(req, req.params.loginId, req.params.action)
+          : undefined) ??
         errorResponse(404, "Not found"),
       "/api/closed/:id": closedEntry,
       "/api/closed/:id/resume": (req, server) =>

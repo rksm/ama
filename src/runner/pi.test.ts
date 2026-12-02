@@ -22,7 +22,7 @@ import type {
   History,
 } from "./adapter.ts";
 import { holderHere } from "./held.ts";
-import { startPi } from "./pi.ts";
+import { parseMcpStatus, startPi } from "./pi.ts";
 import { INSTRUCTIONS } from "./skills.ts";
 
 const REPLAY = new URL("replay-harness.ts", import.meta.url).pathname;
@@ -764,6 +764,243 @@ test("a Pi without /ama-side refuses a side question, so that it sends no prompt
   await expect(pi.adapter.side("Why?", [])).rejects.toThrow(
     "this agent's Pi started before side questions",
   );
+  await pi.adapter.stop();
+});
+
+test("Pi's /mcp text maps to the MCP servers, and other text names none", () => {
+  // As Pi 1.7.0 printed it in a check on 2026-11-30, and the other states
+  // of its MCP extension.
+  const text = [
+    "broken: failed (codemode)",
+    "    ENOENT: no such file or directory, posix_spawn '/bin/false'",
+    "    and a second line",
+    "docs: connected, 3 tools (direct)",
+    "linear: needs sign-in, run /mcp login linear (codemode)",
+    "slow: connecting (deferred)",
+    "off: disabled (codemode)",
+    "flaky: disconnected, reconnects on next call (codemode)",
+    "config error: bad entry (x)",
+    // An indented line after a config error continues no server's error.
+    "    detail of the config error",
+    "overridden: tools (project)",
+  ].join("\n");
+  expect(parseMcpStatus(text)).toEqual([
+    {
+      name: "broken",
+      status: "failed",
+      error:
+        "ENOENT: no such file or directory, posix_spawn '/bin/false'\nand a second line",
+    },
+    { name: "docs", status: "connected" },
+    { name: "linear", status: "needs-auth" },
+    { name: "slow", status: "pending" },
+    { name: "off", status: "disabled" },
+    { name: "flaky", status: "unknown" },
+  ]);
+  expect(
+    parseMcpStatus("No MCP servers configured. Add them to /pi/mcp.json."),
+  ).toEqual([]);
+});
+
+test("Pi reads its MCP servers when they need attention, reconnects one through /mcp, and reloads through the extension", async () => {
+  // The start of side-question.jsonl, and then the lines of Pi 1.7.0's MCP
+  // extension in a check on 2026-11-30.
+  const recorded = (await readFile(fixture("side-question"), "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const opening = [0, 1, 2, 4].map((i) => recorded[i]);
+  const tag = "5526441b";
+  const notify = (message: string, notifyType: string) => ({
+    dir: "out",
+    msg: {
+      type: "extension_ui_request",
+      id: crypto.randomUUID(),
+      method: "notify",
+      message,
+      notifyType,
+    },
+  });
+  const command = (n: number, message: string) => ({
+    dir: "in",
+    msg: { id: `${tag}-${n}`, type: "prompt", message },
+  });
+  const handled = (n: number) => ({
+    dir: "out",
+    msg: {
+      id: `${tag}-${n}`,
+      type: "response",
+      command: "prompt",
+      success: true,
+      data: { disposition: "handled" },
+    },
+  });
+  const commands = (n: number) => [
+    { dir: "in", msg: { id: `${tag}-${n}`, type: "get_commands" } },
+    {
+      dir: "out",
+      msg: {
+        id: `${tag}-${n}`,
+        type: "response",
+        command: "get_commands",
+        success: true,
+        data: {
+          commands: [
+            {
+              name: "mcp",
+              source: "extension",
+              sourceInfo: { path: "builtin:mcp", source: "builtin" },
+            },
+            {
+              name: "ama-reload",
+              source: "extension",
+              sourceInfo: { path: "/agent/pi-extension.ts", source: "cli" },
+            },
+            // A prompt template of the same name, which Pi lists after the
+            // extension commands, and which /mcp does not run.
+            {
+              name: "mcp",
+              source: "prompt",
+              sourceInfo: { path: "/agent/prompts/mcp.md" },
+            },
+          ],
+        },
+      },
+    },
+  ];
+  const enoent = "ENOENT: no such file or directory, posix_spawn '/bin/false'";
+  const lines = [
+    ...opening,
+    notify(
+      `MCP servers need attention:\n  broken: failed: ${enoent}\n  linear: needs sign-in\nRun /mcp to fix.`,
+      "warning",
+    ),
+    ...commands(3),
+    command(4, "/mcp"),
+    notify(
+      `broken: failed (codemode)\n    ${enoent}\nlinear: needs sign-in, run /mcp login linear (codemode)\ndocs: connected, 2 tools (direct)`,
+      "info",
+    ),
+    // Another extension's notices, which tell no MCP status or error.
+    notify("Theme loaded.", "info"),
+    handled(4),
+    command(5, "/mcp reconnect broken"),
+    notify(`MCP server "broken" failed to connect: ${enoent}`, "error"),
+    handled(5),
+    command(6, "/mcp reconnect docs"),
+    notify("Another extension failed.", "error"),
+    notify('Reconnected to MCP server "docs" (connected · 2 tools).', "info"),
+    handled(6),
+    // Pi refuses a disabled server without its name.
+    command(7, "/mcp reconnect off"),
+    notify("No enabled MCP server to reconnect.", "error"),
+    handled(7),
+    // Pi answers a command that failed as handled, after its error.
+    command(8, "/ama-reload"),
+    {
+      dir: "out",
+      msg: {
+        type: "extension_error",
+        extensionPath: "command:ama-reload",
+        event: "command",
+        error: "Wait for compaction to finish before reloading.",
+      },
+    },
+    handled(8),
+    command(9, "/ama-reload"),
+    handled(9),
+    // The commands again, after the reload.
+    ...commands(10),
+    command(11, "/mcp"),
+    notify("docs: connected, 2 tools (direct)", "info"),
+    handled(11),
+    // Without a valid server, the status holds only the config's errors.
+    command(12, "/mcp"),
+    notify('config error: invalid server name "a.b"', "info"),
+    handled(12),
+  ];
+  const file = join(root, "mcp.jsonl");
+  await writeFile(file, lines.map((l) => JSON.stringify(l)).join("\n"));
+  const pi = await start(file, { model: null, effort: null });
+  expect(await Bun.file(join(root, "pi-extension.ts")).text()).toContain(
+    'registerCommand("ama-reload"',
+  );
+  expect(await pi.next("mcp-issues")).toEqual({
+    type: "mcp-issues",
+    issues: [
+      { name: "broken", status: "failed", error: enoent },
+      { name: "linear", status: "needs-auth" },
+    ],
+  });
+  await expect(pi.adapter.mcpReconnect?.("broken")).rejects.toThrow(
+    `MCP server "broken" failed to connect: ${enoent}`,
+  );
+  await pi.adapter.mcpReconnect?.("docs");
+  await expect(pi.adapter.mcpReconnect?.("off")).rejects.toThrow(
+    "No enabled MCP server to reconnect.",
+  );
+  await expect(pi.adapter.mcpReload?.()).rejects.toThrow(
+    "Pi refused the reload: Wait for compaction to finish before reloading.",
+  );
+  await pi.adapter.mcpReload?.();
+  expect(await pi.adapter.mcpStatus?.()).toEqual([
+    { name: "docs", status: "connected" },
+  ]);
+  expect(await pi.adapter.mcpStatus?.()).toEqual([]);
+  // No /mcp command started a turn.
+  expect(pi.events.filter((e) => e.type === "activity")).toEqual([
+    { type: "activity", activity: "idle" },
+  ]);
+  await pi.adapter.stop();
+});
+
+/** Starts the adapter on Pi's start and a list of the commands. */
+async function startWithCommands(commands: object[]) {
+  const recorded = (await readFile(fixture("side-question"), "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const lines = [
+    ...[0, 1, 2, 4].map((i) => recorded[i]),
+    { dir: "in", msg: { id: "5526441b-3", type: "get_commands" } },
+    {
+      dir: "out",
+      msg: {
+        id: "5526441b-3",
+        type: "response",
+        command: "get_commands",
+        success: true,
+        data: { commands },
+      },
+    },
+  ];
+  const file = join(root, `commands-${crypto.randomUUID()}.jsonl`);
+  await writeFile(file, lines.map((l) => JSON.stringify(l)).join("\n"));
+  return start(file, { model: null, effort: null });
+}
+
+test("a Pi without MCP has no servers, and refuses an MCP command that it lacks, so that it sends no prompt", async () => {
+  const pi = await startWithCommands([]);
+  // Without MCP, no server runs.
+  expect(await pi.adapter.mcpStatus?.()).toEqual([]);
+  await expect(pi.adapter.mcpReconnect?.("docs")).rejects.toThrow(
+    "this agent's Pi has no /mcp",
+  );
+  await expect(pi.adapter.mcpReload?.()).rejects.toThrow(
+    "this agent's Pi started before the reload",
+  );
+  await pi.adapter.stop();
+});
+
+test("a Pi whose /mcp comes from another extension, such as pi-mcp-adapter, refuses the MCP calls with the reason", async () => {
+  // pi-mcp-adapter replaces the built-in /mcp, and prints another text.
+  const path = "/home/u/.pi/agent/npm/node_modules/pi-mcp-adapter/index.ts";
+  const pi = await startWithCommands([
+    { name: "mcp", source: "extension", sourceInfo: { path, source: "npm" } },
+  ]);
+  const reason = `this agent's Pi takes /mcp from ${path}, not from Pi's built-in MCP`;
+  await expect(pi.adapter.mcpStatus?.()).rejects.toThrow(reason);
+  await expect(pi.adapter.mcpReconnect?.("docs")).rejects.toThrow(reason);
   await pi.adapter.stop();
 });
 

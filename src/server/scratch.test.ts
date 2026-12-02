@@ -9,7 +9,15 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Closed } from "../runner/record.ts";
-import { removeScratchFolder, scratchFolder } from "./scratch.ts";
+import { record } from "./fixtures/record.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import { agentOf } from "./records.ts";
+import {
+  removeScratchFolder,
+  scratchFolder,
+  startScratchAgent,
+} from "./scratch.ts";
+import { Store } from "./state.ts";
 
 let dir: string;
 
@@ -61,4 +69,132 @@ test("only a close on request deletes the agent's own scratch folder, with its f
   });
   expect(existsSync(folder)).toBe(false);
   expect(existsSync(dir)).toBe(true);
+});
+
+test("startScratchAgent starts on a named remote machine and removeScratchFolder cleans it up", async () => {
+  const remoteHome = join(dir, "home", "alice");
+  mkdirSync(remoteHome, { recursive: true });
+  const ssh = ["env", `HOME=${remoteHome}`];
+  const targets: Target[] = [
+    { id: "local", label: "storm", session: "s1", ssh: null },
+    { id: "worker", label: "worker", session: "s2", ssh },
+  ];
+  const store = new Store(targets);
+  const calls: { machine: string; args: string[]; stdin?: string }[] = [];
+  const fakeClient = (name: string): MachineClient => ({
+    call: async () => ({ ok: true }),
+    run: async (args, stdin) => {
+      const text = typeof stdin === "string" ? stdin : undefined;
+      calls.push({ machine: name, args, stdin: text });
+      if (args[0] === "agent" && args[1] === "start" && text) {
+        const parsed = JSON.parse(text) as {
+          id: string;
+          workspace: string;
+          folder: string;
+        };
+        store.applySnapshot(name, {
+          workspaces: [{ id: parsed.workspace, label: "*scratch*", number: 1 }],
+          agents: [
+            agentOf(
+              record({
+                id: parsed.id,
+                cwd: parsed.folder,
+                workspace: {
+                  id: parsed.workspace,
+                  name: "*scratch*",
+                  folder: parsed.folder,
+                },
+              }),
+            ),
+          ],
+        });
+      }
+      return "";
+    },
+    stream: () => ({ stop: () => {} }),
+    stop: () => {},
+  });
+  const machines = new Map<string, MachineClient>([
+    ["local", fakeClient("local")],
+    ["worker", fakeClient("worker")],
+  ]);
+  const server = { timeout: () => {} };
+  const post = (body: object) =>
+    startScratchAgent(
+      new Request("http://127.0.0.1/api/scratch-agents", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      server,
+      store,
+      targets,
+      machines,
+    );
+
+  // Unknown machine -> 404, non-string machine -> 400.
+  expect(
+    (
+      await post({
+        id: "s1",
+        workspaceId: "w1",
+        profile: "claude",
+        machine: "nope",
+      })
+    ).status,
+  ).toBe(404);
+  expect(
+    (
+      await post({
+        id: "s1",
+        workspaceId: "w1",
+        profile: "claude",
+        machine: 42,
+      })
+    ).status,
+  ).toBe(400);
+
+  // Remote scratch agent creates the folder under the remote HOME and runs on worker.
+  const scratchBase = join(remoteHome, ".cache/all-my-agents/scratch");
+  const expectedFolder = join(scratchBase, "scratch-a1");
+  const res = await post({
+    id: "scratch-a1",
+    workspaceId: "ws-scratch",
+    profile: "claude",
+    machine: "worker",
+  });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    workspace: "ws-scratch",
+    agentId: "scratch-a1",
+    conversation: "/agents/worker/scratch-a1",
+  });
+  expect(existsSync(expectedFolder)).toBe(true);
+  expect(calls.every((c) => c.machine === "worker")).toBe(true);
+  const createCall = calls.find((c) => c.args[0] === "workspace");
+  expect(JSON.parse(createCall?.stdin ?? "{}")).toMatchObject({
+    id: "ws-scratch",
+    name: "*scratch*",
+    folder: scratchBase,
+  });
+  const startCall = calls.find((c) => c.args[0] === "agent");
+  expect(JSON.parse(startCall?.stdin ?? "{}")).toMatchObject({
+    id: "scratch-a1",
+    workspace: "ws-scratch",
+    folder: expectedFolder,
+  });
+
+  // Remote removeScratchFolder keeps the folder on shutdown, removes it on request.
+  await removeScratchFolder(
+    "~/.cache/all-my-agents/scratch",
+    { id: "scratch-a1", cwd: expectedFolder, closed: closed("shutdown") },
+    ssh,
+  );
+  expect(existsSync(expectedFolder)).toBe(true);
+  await removeScratchFolder(
+    "~/.cache/all-my-agents/scratch",
+    { id: "scratch-a1", cwd: expectedFolder, closed: closed("request") },
+    ssh,
+  );
+  expect(existsSync(expectedFolder)).toBe(false);
+  expect(existsSync(scratchBase)).toBe(true);
 });

@@ -8,6 +8,7 @@
 
 import type { Answer } from "../conversation/question.ts";
 import type { Received } from "../conversation/received.ts";
+import type { LiveMcpServer, McpIssue } from "../shared/mcp.ts";
 import type { SideExchange } from "../shared/side.ts";
 import type { HarnessProcess } from "./held.ts";
 import type { HarnessSpec } from "./holder.ts";
@@ -129,6 +130,11 @@ export type AdapterEvent =
    * changed.
    */
   | { type: "state"; working: boolean | null; requests: string[] }
+  /**
+   * The MCP servers that need a sign-in or failed, all of them after each
+   * change, which the harness reports by itself, as at its start.
+   */
+  | { type: "mcp-issues"; issues: McpIssue[] }
   /** Something Robert should know, such as a request that the adapter declined. */
   | { type: "note"; text: string }
   /** The harness process ended. */
@@ -211,6 +217,27 @@ export interface Adapter {
   side(question: string, history: SideExchange[]): Promise<string>;
   /** Lists the conversations in the harness's data folder, when the runner supplies them. */
   sessions?(): Promise<HarnessSession[]>;
+  /**
+   * The MCP servers of the harness's session, with how each one is now.
+   * An adapter that cannot ask its harness lacks this and the other MCP
+   * calls (BRIEF.org, "MCP servers").
+   */
+  mcpStatus?(): Promise<LiveMcpServer[]>;
+  /** Connects an MCP server anew. Rejects with the harness's reason. */
+  mcpReconnect?(name: string): Promise<void>;
+  /** Turns an MCP server on or off for the session. */
+  mcpToggle?(name: string, enabled: boolean): Promise<void>;
+  /** Reads the MCP servers' config again, without a restart of the harness. */
+  mcpReload?(): Promise<void>;
+  /**
+   * Starts an OAuth sign-in to an MCP server. Resolves with the page that
+   * Robert opens, and with `done`, which resolves once the sign-in ended.
+   */
+  mcpOAuthLogin?(name: string): Promise<{
+    authUrl: string;
+    loginId: string;
+    done: Promise<{ ok: boolean; error?: string }>;
+  }>;
   /** Ends the harness. Resolves when its process has ended. */
   stop(): Promise<void>;
 }

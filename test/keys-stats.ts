@@ -192,6 +192,14 @@ test("the ledger counts the turns, alive agents, and the first stat's chart show
   expect(await text('#rows .fact[data-fact="peakConcurrent"] .value')).toBe(
     "2",
   );
+  expect(await text('#rows .stat[data-key="agentAge"] .value')).not.toBe("–");
+  expect(await text('#rows .fact[data-fact="openAge"] .value')).toBe("–");
+  expect(await text('#rows .fact[data-fact="longestLived"] .value')).not.toBe(
+    "–",
+  );
+  expect(await text('#rows .fact[data-fact="longestLived"] .note')).toContain(
+    "closed",
+  );
   expect(await text('#rows .stat[data-key="prompts"] .value')).toBe(
     String(mine.length),
   );

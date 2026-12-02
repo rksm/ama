@@ -258,7 +258,7 @@ test("o's Open in other ama window splits a lone window and shows the agent besi
   expect(await js<string>("location.pathname")).toBe(`/agents/local/${talker}`);
 });
 
-test("M-RET on an agent link at the cursor shows the agent in the other window", async () => {
+test("M-RET on an agent link at the cursor shows the agent in the other window and focuses it", async () => {
   await openTalker();
   const other = await splitWindow();
   await until(`!!${link("helper", other)}`);
@@ -273,6 +273,12 @@ test("M-RET on an agent link at the cursor shows the agent in the other window",
   );
   expect(await windowIds()).toHaveLength(2);
   expect(await shown("1")).toBe(`/agents/local/${talker}`);
+  expect(
+    await js<string | undefined>(
+      `document.querySelector(".window.active")?.dataset.window`,
+    ),
+  ).toBe(other);
+  expect(await js<string>("location.pathname")).toBe(closedPage);
 });
 
 test("a link in Clippy's box shows the agent in the layout's window, and the box stays", async () => {

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type QuotaAccount, quotaPools } from "../view/quota.ts";
 import { parseConfig } from "./config.ts";
 import {
@@ -16,7 +19,9 @@ import {
   antigravityWindows,
   claudeWindows,
   codexLive,
+  pushQuotaSnapshot,
   Quota,
+  QuotaPusher,
   readAccounts,
 } from "./quota.ts";
 
@@ -229,6 +234,7 @@ describe("Quota", () => {
     async (_, target, request) => {
       expect(target).toBe(here);
       if (request.path === "auth-files") return answer;
+      if (request.path === "auth-files/fields") return { status: "ok" };
       const { url, auth_index } = request.body;
       calls.push(new URL(url).host);
       const ok = (body: unknown) => ({
@@ -361,6 +367,90 @@ describe("Quota", () => {
     expect(res.status).toBe(502);
     expect((await res.json()).error).toContain("refused");
   });
+
+  test("skips live polling for disabled and auth-errored accounts, and includes JSON error details", async () => {
+    const asked: string[] = [];
+    const customProxy: AskProxy = async (_cfg, _target, request) => {
+      if (request.path === "auth-files") {
+        return {
+          files: [
+            {
+              id: "claude-broken.json",
+              provider: "claude",
+              email: "broken@example.com",
+              auth_index: "idx-broken",
+              disabled: false,
+              status: "error",
+              status_message: "unauthorized (refresh token invalid)",
+              quota: { cooldowns: [], snapshot: { headers: {} } },
+              usage: {
+                success_count: 0,
+                failure_count: 0,
+                recent_requests: [],
+              },
+            },
+            {
+              id: "claude-disabled.json",
+              provider: "claude",
+              email: "disabled@example.com",
+              auth_index: "idx-disabled",
+              disabled: true,
+              status: "active",
+              status_message: "",
+              quota: { cooldowns: [], snapshot: { headers: {} } },
+              usage: {
+                success_count: 0,
+                failure_count: 0,
+                recent_requests: [],
+              },
+            },
+            {
+              id: "claude-429.json",
+              provider: "claude",
+              email: "ratelimited@example.com",
+              auth_index: "idx-429",
+              disabled: false,
+              status: "error",
+              status_message: "upstream 503",
+              quota: { cooldowns: [], snapshot: { headers: {} } },
+              usage: {
+                success_count: 1,
+                failure_count: 2,
+                recent_requests: [],
+              },
+            },
+          ],
+        };
+      }
+      if (request.path === "auth-files/fields") return { status: "ok" };
+      asked.push(request.body.auth_index);
+      return {
+        status_code: 429,
+        body: JSON.stringify({
+          type: "error",
+          error: {
+            type: "rate_limit_error",
+            message: "Rate limited. Please try again later.",
+          },
+        }),
+      };
+    };
+
+    const quota = new Quota(config("/key"), [here], () => {}, customProxy);
+    const json = await quota.get();
+    const byId = (id: string) => json.accounts.find((a) => a.id === id);
+
+    // Only the non-auth-errored active account is polled live.
+    expect(asked).toEqual(["idx-429"]);
+    expect(byId("claude-broken.json")?.error).toBe(
+      "unauthorized (refresh token invalid)",
+    );
+    expect(byId("claude-disabled.json")?.error).toBeNull();
+    expect(byId("claude-429.json")?.error).toBe(
+      "api.anthropic.com answered 429: Rate limited. Please try again later.",
+    );
+    expect(byId("claude-429.json")?.message).toBe("upstream 503");
+  });
 });
 
 describe("config.yaml's quota", () => {
@@ -391,5 +481,87 @@ describe("config.yaml's quota", () => {
     expect(() => parseConfig("quota: {auto-refresh: 5}")).toThrow(
       "quota.auto-refresh",
     );
+  });
+});
+
+describe("QuotaPusher and pushQuotaSnapshot", () => {
+  test("writes quota.json atomically into a local machine's runtime folder", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ama-quota-push-"));
+    try {
+      const target: Target = { id: "local", label: "storm", ssh: null };
+      await pushQuotaSnapshot(
+        target,
+        { quota: null, error: "offline" },
+        { AMA_RUNTIME_DIR: dir },
+      );
+      const written = JSON.parse(
+        await readFile(join(dir, "quota.json"), "utf8"),
+      );
+      expect(written).toEqual({ quota: null, error: "offline" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("serializes per-target pushes, keeps the latest snapshot, and syncs newly online targets", async () => {
+    const a: Target = { id: "local", label: "storm", ssh: null };
+    const b: Target = {
+      id: "agent-1",
+      label: "agent-1",
+      ssh: ["ssh", "agent-1"],
+    };
+    let releaseFirst = () => {};
+    const firstGate = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+    const sent: { target: string; error: string | null }[] = [];
+    let blocked = true;
+    const pusher = new QuotaPusher(
+      async (target, snapshot) => {
+        if (target.id === "local" && blocked) {
+          blocked = false;
+          await firstGate;
+        }
+        sent.push({ target: target.id, error: snapshot.error });
+      },
+      () => {},
+    );
+    pusher.update({ quota: null, error: "first" }, [a]);
+    pusher.update({ quota: null, error: "second" }, [a]);
+    pusher.update({ quota: null, error: "third" }, [a]);
+    releaseFirst();
+    await pusher.flushed();
+    // First push completes, queued intermediate update is coalesced to "third".
+    expect(sent).toEqual([
+      { target: "local", error: "first" },
+      { target: "local", error: "third" },
+    ]);
+    // Machine b comes online later and receives the latest snapshot.
+    pusher.sync(b);
+    await pusher.flushed();
+    expect(sent[2]).toEqual({ target: "agent-1", error: "third" });
+    pusher.stop();
+  });
+
+  test("Quota.start fetches immediately when active() holds", async () => {
+    let calls = 0;
+    const quota = new Quota(
+      () => ({
+        machine: null,
+        url: "http://127.0.0.1:8317",
+        keyFile: "/key",
+        refreshMinutes: 5,
+        autoRefresh: true,
+      }),
+      [{ id: "local", label: "storm", ssh: null }],
+      () => {
+        calls += 1;
+      },
+      cannedProxy(),
+    );
+    quota.start(() => true);
+    await Bun.sleep(50);
+    quota.stop();
+    expect(calls).toBe(1);
   });
 });

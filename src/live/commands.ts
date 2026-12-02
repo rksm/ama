@@ -8,6 +8,7 @@ import { DEFAULT_URL } from "../cli.ts";
 import { type Env, sessionsDir } from "../runner/paths.ts";
 import { shownRecord } from "../runner/units.ts";
 import type { OpenPage } from "../server/page-streams.ts";
+import type { AppCode } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   apply,
@@ -30,14 +31,15 @@ export const USAGE = `Usage:
   ama live undo [--unit UNIT] [--url URL]
       Revert the commits of the last apply with a new commit here, and apply it.
   ama live status [--url URL]
-      The live commit, and the code that the server, each open page, and each
-      runner's logic and holder run. A page shows its path.
+      The live commit, and the code that the server, each open page, each
+      connected Ama app, and each runner's logic and holder run. A page shows
+      its path.
   ama live eval COMPONENT FILE [--url URL]
-      Import the module FILE in the server, an open page, or a runner's
-      logic, call its default export with that component's live object, and
-      print the result as JSON. COMPONENT is server, page/ID, or
-      runner/SESSION/ID as ama live status lists them, or runner/ID in this
-      machine's session.
+      Import the module FILE in the server, an open page, a connected Ama app,
+      or a runner's logic, call its default export with that component's live
+      object, and print the result as JSON. COMPONENT is server, page/ID,
+      app/ID, or runner/SESSION/ID as ama live status lists them, or runner/ID
+      in this machine's session.
   ama live log
       Each apply, undo, and evaluation, with its result.
   ama live merge
@@ -179,12 +181,27 @@ async function status(
     const res = await fetch(new URL("/api/pages", service.url), {
       signal: AbortSignal.timeout(2000),
     });
-    const { open } = (await res.json()) as { open: OpenPage[] };
-    for (const { id, page, path, commit } of open) {
-      // A page that runs older code reloads at its next pause.
-      say(
-        `page/${id} ${page} ${path ?? "-"}  ${commit ? shown(commit) : "older code"}`,
-      );
+    const { open, app: servedApp } = (await res.json()) as {
+      open: OpenPage[];
+      app?: AppCode | null;
+    };
+    for (const { id, page, path, bootstrap, commit } of open) {
+      if (page === "app") {
+        // An app that could not attach the new logic or needs a newer bootstrap
+        // keeps its old logic and shows as older code.
+        const needs =
+          servedApp && bootstrap != null && bootstrap < servedApp.needs
+            ? `, needs ${servedApp.needs}`
+            : "";
+        const boot =
+          bootstrap != null ? `  bootstrap ${bootstrap}${needs}` : "";
+        say(`app/${id}  ${commit ? shown(commit) : "older code"}${boot}`);
+      } else {
+        // A page that runs older code reloads at its next pause.
+        say(
+          `page/${id} ${page} ${path ?? "-"}  ${commit ? shown(commit) : "older code"}`,
+        );
+      }
     }
   } catch {
     // The server does not answer, as the line above says.

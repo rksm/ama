@@ -15,7 +15,9 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { TIMERS, type TimerName } from "../src/page/timers.ts";
+import { testMcpBackend } from "../src/server/fixtures/mcp.ts";
 import { cannedCalls, cannedProxy } from "../src/server/fixtures/quota.ts";
+import type { Target } from "../src/server/machine.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
 import { waitFor } from "./fake-session.ts";
@@ -24,9 +26,10 @@ import { waitFor } from "./fake-session.ts";
 export function startTestDashboard(
   session: Pick<FakeSession, "target" | "dir">,
   port = 0,
+  extraTargets: Target[] = [],
 ) {
   return startDashboard({
-    targets: [session.target],
+    targets: [session.target, ...extraTargets],
     port,
     concurrency: 1,
     stateDir: join(session.dir, "state"),
@@ -35,6 +38,8 @@ export function startTestDashboard(
     pollMs: 100,
     // A stand-in, so that no check opens Robert's editor.
     editor: "sed -i s/draft/edited/",
+    // A stand-in, so that no check reads or writes Robert's MCP configs.
+    mcp: testMcpBackend(join(session.dir, "mcp-home")),
     // A stand-in, so that no check opens a browser. It writes down each URL.
     opener: [
       "sh",

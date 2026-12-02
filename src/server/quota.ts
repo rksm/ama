@@ -7,14 +7,19 @@
 // from its own machine, so the server runs curl there, over SSH for another
 // machine, with the key on stdin and never on a command line.
 
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runScript, shellQuote } from "../conversation/read.ts";
+import { type Env, quotaFile } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  extractErrorDetail,
+  isAuthError,
+  proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
+  type QuotaSnapshot,
   type QuotaWindow,
   quotaPools,
 } from "../view/quota.ts";
@@ -22,14 +27,21 @@ import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
 import type { QuotaHistory } from "./quota-history.ts";
+import { QuotaPolicyManager } from "./quota-policy.ts";
 
 /** How often the server looks whether a page is open and the answer old. */
 const TICK_MS = 60_000;
+/** Cap for setTimeout so multi-day reset wake-ups never overflow 32-bit timers. */
+const MAX_WAKE_MS = 24 * 3_600_000;
 
-/** A request to the proxy's management API: the list of accounts, or a call to a provider. */
+/** A request to the proxy's management API: the list of accounts, a provider call, or an auth-file priority patch. */
 export type ProxyRequest =
   | { path: "auth-files" }
-  | { path: "api-call"; body: ApiCall };
+  | { path: "api-call"; body: ApiCall }
+  | {
+      path: "auth-files/fields";
+      body: { name: string; priority: number };
+    };
 
 /** What api-call sends for an account. The proxy puts the account's token in place of $TOKEN$. */
 interface ApiCall {
@@ -72,13 +84,21 @@ async function askProxy(
           `Authorization: Bearer ${key}`,
           "AMA_KEY",
         ]
-      : [
-          `${curl} -H 'Content-Type: application/json' --data-binary @- ${url} 3<<'AMA_KEY' <<'AMA_BODY'`,
-          `Authorization: Bearer ${key}`,
-          "AMA_KEY",
-          JSON.stringify(request.body),
-          "AMA_BODY",
-        ];
+      : request.path === "auth-files/fields"
+        ? [
+            `${curl} -X PATCH -H 'Content-Type: application/json' --data-binary @- ${url} 3<<'AMA_KEY' <<'AMA_BODY'`,
+            `Authorization: Bearer ${key}`,
+            "AMA_KEY",
+            JSON.stringify(request.body),
+            "AMA_BODY",
+          ]
+        : [
+            `${curl} -H 'Content-Type: application/json' --data-binary @- ${url} 3<<'AMA_KEY' <<'AMA_BODY'`,
+            `Authorization: Bearer ${key}`,
+            "AMA_KEY",
+            JSON.stringify(request.body),
+            "AMA_BODY",
+          ];
   const text = await runScript(
     `${script.join("\n")}\n`,
     target.ssh,
@@ -93,6 +113,8 @@ export class Quota {
   private last: QuotaJson | null = null;
   private running: Promise<QuotaJson> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private started = false;
 
   constructor(
     private readonly config: () => Config["quota"],
@@ -107,6 +129,8 @@ export class Quota {
     private readonly ask: AskProxy = askProxy,
     /** Takes a sample of each answer, for the forecast; without it, an answer has no history. */
     private readonly history?: QuotaHistory,
+    /** Per-pool routing policy toggles and patch runner. */
+    private readonly policy: QuotaPolicyManager = new QuotaPolicyManager(),
   ) {}
 
   get on(): boolean {
@@ -115,19 +139,50 @@ export class Quota {
 
   /**
    * Fetches anew once the answer is older than config.yaml's
-   * quota.refresh-minutes, while a page is open and quota.auto-refresh
-   * holds, so the pages show recent numbers without asking the providers
-   * for nobody.
+   * quota.refresh-minutes, while a page is open or any agent is working
+   * and quota.auto-refresh holds, so pages and agents stay fresh without
+   * asking the providers when everything is idle. When any pool's routing
+   * policy is enabled, also schedules a wake-up right after the next account
+   * reset or cooldown end so priorities update even while idle.
    */
-  start(pagesOpen: () => boolean): void {
-    this.timer = setInterval(() => {
-      if (this.on && this.config().autoRefresh && pagesOpen())
+  start(active: () => boolean): void {
+    this.started = true;
+    const check = () => {
+      if (this.on && this.config().autoRefresh && active())
         this.get().catch(() => {});
-    }, TICK_MS);
+    };
+    check();
+    this.timer = setInterval(check, TICK_MS);
+    this.scheduleWake();
   }
 
   stop(): void {
+    this.started = false;
     if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+  }
+
+  /** Schedules a one-shot refresh right after the next reset/cooldown of any enabled pool. */
+  private scheduleWake(): void {
+    if (this.wakeTimer) {
+      clearTimeout(this.wakeTimer);
+      this.wakeTimer = null;
+    }
+    if (!this.started || !this.on) return;
+    const wakeAt = this.last?.policy?.nextWakeAt ?? null;
+    if (wakeAt === null) return;
+    const delay = Math.min(MAX_WAKE_MS, Math.max(1000, wakeAt - Date.now()));
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = null;
+      if (!this.started || !this.on) return;
+      if (Date.now() < wakeAt - 500) {
+        this.scheduleWake();
+        return;
+      }
+      this.get(true).catch(() => {});
+    }, delay);
   }
 
   /** The accounts and pools, at most quota.refresh-minutes old, or new with `force`. Throws when the proxy cannot answer. */
@@ -140,6 +195,7 @@ export class Quota {
         (quota) => {
           this.last = quota;
           this.publish(quota, null);
+          this.scheduleWake();
           this.seed(quota);
           return quota;
         },
@@ -180,6 +236,15 @@ export class Quota {
     const files = (answer as { files: Record<string, unknown>[] }).files;
     await Promise.all(
       accounts.map(async (account, i) => {
+        // Disabled accounts are excluded from pools, and accounts with an
+        // invalid/revoked OAuth credential in CLIProxyAPI would only fail (or
+        // trigger 429s) on live polling and mask the underlying auth error.
+        if (account.disabled) return;
+        const proxyErr = proxyErrorMessage(account, fetchedAt);
+        if (isAuthError(account, fetchedAt)) {
+          account.error = proxyErr;
+          return;
+        }
         const file = files[i] as Record<string, unknown>;
         const ask = (call: Omit<ApiCall, "auth_index">) =>
           this.askProvider(config, target, {
@@ -195,10 +260,21 @@ export class Quota {
         }
       }),
     );
+    const policyView = await this.policy.apply(
+      accounts,
+      async (name, priority) => {
+        await this.ask(config, target, {
+          path: "auth-files/fields",
+          body: { name, priority },
+        });
+      },
+      Date.now(),
+    );
     const quota = {
       fetchedAt,
       accounts,
       pools: quotaPools(accounts, fetchedAt),
+      policy: policyView,
     };
     return { ...quota, history: this.history?.add(quota) ?? [] };
   }
@@ -217,10 +293,11 @@ export class Quota {
       body?: unknown;
     };
     const status = Number(answer?.status_code);
-    if (!(status >= 200 && status < 300))
-      throw new Error(
-        `${new URL(body.url).host} answered ${status || "nothing"}`,
-      );
+    if (!(status >= 200 && status < 300)) {
+      const detail = extractErrorDetail(text(answer?.body));
+      const base = `${new URL(body.url).host} answered ${status || "nothing"}`;
+      throw new Error(detail ? `${base}: ${detail}` : base);
+    }
     return JSON.parse(text(answer.body));
   }
 
@@ -242,6 +319,78 @@ export class Quota {
       return errorResponse(
         502,
         `Could not ask CLIProxyAPI: ${errorMessage(err)}`,
+      );
+    }
+  }
+
+  /**
+   * GET /api/quota/policy returns the evaluated policy view (rules, tiers,
+   * constraints, per-pool toggle state, and per-account recommendations).
+   * POST /api/quota/policy toggles a pool ({ provider, enabled }) or forces an
+   * immediate evaluation/application ({ action: "apply" }).
+   */
+  async respondPolicy(req: Request): Promise<Response> {
+    if (req.method === "POST") {
+      const refused = checkAction(req);
+      if (refused) return refused;
+    } else if (req.method !== "GET") {
+      return errorResponse(405, "Method not allowed");
+    }
+    if (!this.on) {
+      return errorResponse(
+        404,
+        "Quota is off: config.yaml's quota names no key-file",
+      );
+    }
+    if (req.method === "GET") {
+      try {
+        const quota = await this.get(false);
+        return Response.json(
+          quota.policy ?? this.policy.evaluate(quota.accounts, Date.now()),
+        );
+      } catch (err) {
+        return errorResponse(
+          502,
+          `Could not ask CLIProxyAPI: ${errorMessage(err)}`,
+        );
+      }
+    }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return errorResponse(400, "Invalid JSON body");
+    }
+    if (!isObject(body)) {
+      return errorResponse(400, "JSON body must be an object");
+    }
+    if (
+      typeof body.provider === "string" &&
+      typeof body.enabled === "boolean"
+    ) {
+      const provider = body.provider.trim();
+      if (!provider) return errorResponse(400, "provider must be non-empty");
+      this.policy.setEnabled(provider, body.enabled);
+    } else if (body.action !== "apply") {
+      return errorResponse(
+        400,
+        'Expected { "provider": string, "enabled": boolean } or { "action": "apply" }',
+      );
+    }
+    try {
+      // Wait for any fetch started before this toggle so the new toggle state
+      // is guaranteed to apply on a fresh fetch.
+      if (this.running) await this.running.catch(() => {});
+      const quota = await this.get(true);
+      return Response.json({
+        ok: true,
+        policy:
+          quota.policy ?? this.policy.evaluate(quota.accounts, Date.now()),
+      });
+    } catch (err) {
+      return errorResponse(
+        502,
+        `Could not apply quota policy: ${errorMessage(err)}`,
       );
     }
   }
@@ -505,6 +654,8 @@ export function readAccounts(data: unknown, now: number): QuotaAccount[] {
           failed: count(r.failed),
         })),
       },
+      priority: integer(file.priority) ?? 0,
+      weight: integer(file.weight),
     };
   });
 }
@@ -574,6 +725,13 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const count = (v: unknown): number => (typeof v === "number" && v >= 0 ? v : 0);
+/** A signed integer from a number or numeric string, or null. */
+function integer(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
+  if (typeof v === "string" && /^-?\d+$/.test(v.trim()))
+    return Number.parseInt(v.trim(), 10);
+  return null;
+}
 /** An ISO time, in ms, or null. */
 function time(v: unknown): number | null {
   const at = typeof v === "string" ? Date.parse(v) : Number.NaN;
@@ -586,4 +744,126 @@ function seconds(v: unknown): number | null {
       ? Number(v)
       : 0;
   return Number.isFinite(s) && s > 0 ? s * 1000 : null;
+}
+
+/** Writes one quota snapshot to a machine's runtime folder (quota.json). */
+export type PushQuota = (
+  target: Target,
+  snapshot: QuotaSnapshot,
+) => Promise<void>;
+
+/**
+ * Atomically writes the latest quota snapshot to the target's runtime folder
+ * so local and remote agents can read it without calling the dashboard HTTP API.
+ */
+export async function pushQuotaSnapshot(
+  target: Target,
+  snapshot: QuotaSnapshot,
+  env: Env = process.env,
+): Promise<void> {
+  const line = JSON.stringify(snapshot);
+  if (target.ssh === null) {
+    const file = quotaFile(env);
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${crypto.randomUUID()}`;
+    await writeFile(tmp, `${line}\n`, { mode: 0o600 });
+    await rename(tmp, file);
+    return;
+  }
+  // JSON.stringify produces one line with no unescaped newlines, so it cannot
+  // terminate the quoted here-document early.
+  const script = [
+    "set -e",
+    'if [ -n "$AMA_RUNTIME_DIR" ]; then',
+    '  dir="$AMA_RUNTIME_DIR"',
+    'elif [ "$(uname -s)" = "Darwin" ]; then',
+    '  dir="/tmp/ama-$(id -u)"',
+    'elif [ -n "$XDG_RUNTIME_DIR" ]; then',
+    '  dir="$XDG_RUNTIME_DIR/ama"',
+    "else",
+    "  exit 1",
+    "fi",
+    'mkdir -p -m 700 "$dir"',
+    '[ -d "$dir" ] && [ -O "$dir" ]',
+    'tmp="$dir/quota.json.$$"',
+    `trap 'rm -f "$tmp"' EXIT`,
+    "umask 077",
+    `cat >"$tmp" <<'AMA_QUOTA'`,
+    line,
+    "AMA_QUOTA",
+    'mv -f "$tmp" "$dir/quota.json"',
+    "trap - EXIT",
+  ].join("\n");
+  const out = await runScript(
+    `${script}\n`,
+    target.ssh,
+    undefined,
+    `pushing quota to ${target.label}`,
+    10_000,
+  );
+  if (out === null) {
+    throw new Error(`could not write quota.json on ${target.label}`);
+  }
+}
+
+/**
+ * Keeps each online machine's runtime quota.json up to date, serializing
+ * writes per machine so fast publishes never race.
+ */
+export class QuotaPusher {
+  private latest: QuotaSnapshot | null = null;
+  private stopped = false;
+  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly queued = new Map<string, Target>();
+
+  constructor(
+    private readonly push: PushQuota = pushQuotaSnapshot,
+    private readonly onError: (target: Target, err: unknown) => void = (
+      target,
+      err,
+    ) =>
+      console.error(
+        `ama: pushing quota to ${target.label} failed: ${errorMessage(err)}`,
+      ),
+  ) {}
+
+  /** Records the newest snapshot and pushes it to every online target. */
+  update(snapshot: QuotaSnapshot, online: readonly Target[]): void {
+    this.latest = snapshot;
+    for (const target of online) this.send(target);
+  }
+
+  /** Pushes the newest snapshot to a target that just came online. */
+  sync(target: Target): void {
+    if (this.latest) this.send(target);
+  }
+
+  private send(target: Target): void {
+    if (this.stopped || !this.latest) return;
+    if (this.inFlight.has(target.id)) {
+      this.queued.set(target.id, target);
+      return;
+    }
+    const snapshot = this.latest;
+    const task = this.push(target, snapshot)
+      .catch((err) => {
+        if (!this.stopped) this.onError(target, err);
+      })
+      .finally(() => {
+        this.inFlight.delete(target.id);
+        const next = this.queued.get(target.id);
+        this.queued.delete(target.id);
+        if (next && !this.stopped) this.send(next);
+      });
+    this.inFlight.set(target.id, task);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.queued.clear();
+  }
+
+  async flushed(): Promise<void> {
+    await Promise.all([...this.inFlight.values()]);
+  }
 }

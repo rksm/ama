@@ -67,8 +67,10 @@
 // the frame's document.
 
 import type { Change } from "../server/state.ts";
+import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentAddress } from "./agent-links.ts";
+import { appBridge } from "./app-bridge.ts";
 import { openBufferMenu } from "./buffer-menu.ts";
 import {
   addressIn,
@@ -84,8 +86,11 @@ import {
   previousBuffer,
   readTabBuffers,
   rememberPlace,
+  replaceBuffer,
+  restoredMissingAgents,
   showBuffer,
   type TabBuffers,
+  tabMarks,
   touchBuffer,
 } from "./buffers.ts";
 import { BOX, clippyCommand, startClippy, syncClippy } from "./clippy.ts";
@@ -97,6 +102,7 @@ import {
   inPanelOf,
   placeEcho,
   placeOf,
+  runRenameTab,
   setWindowCommand,
   showTitle,
 } from "./keyboard.ts";
@@ -120,7 +126,7 @@ import {
 } from "./layout.ts";
 import { openOverview } from "./main.ts";
 import { openQuota } from "./quota.ts";
-import { restored, savedPart, saveOnReload } from "./reload.ts";
+import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
 import {
   refuseFrame,
   savedKeyHints,
@@ -290,20 +296,35 @@ const linkWindow = (element: Element): string => {
  * Shows the page of the agent that an agent link names (agent-links.ts),
  * where a link in `element` shows its page, or with `otherWindow` in the
  * other window of that one, as displayOtherWindow does, once the server said
- * where the agent is now. The echo area says why when it found none.
+ * where the agent is now. With `focus`, the other window becomes active. The
+ * echo area says why when it found none.
  */
 export async function followAgent(
   element: Element,
   name: string,
   otherWindow = false,
+  focus = false,
 ): Promise<void> {
   try {
     const address = await agentAddress(name);
     const own = linkWindow(element);
-    show(
-      otherWindow ? otherWindowOf(own) : own,
-      addressOf(new URL(address, location.href)),
-    );
+    const target = otherWindow ? otherWindowOf(own) : own;
+    const url = addressOf(new URL(address, location.href));
+    if (otherWindow && focus) {
+      // As C-x 4 b (switchToBufferOtherWindow): the other window becomes
+      // active before show() so history gets its entry and the newly mounted
+      // view knows it is in the active window.
+      if (!boxActive) leave();
+      boxActive = false;
+      active = target;
+      const focused = document.activeElement;
+      const from = focused instanceof HTMLElement && windowOf(focused);
+      if (from && from !== target) focused.blur();
+      show(target, url);
+      activate(target);
+    } else {
+      show(target, url);
+    }
   } catch (err) {
     echo(`Cannot open ${name}: ${errorMessage(err)}`);
   }
@@ -412,6 +433,7 @@ function render(
   showTitle(bufferIn(active)?.title());
   placeEcho();
   saveLayout();
+  sendMarks();
 }
 
 /**
@@ -533,6 +555,95 @@ const NO_WINDOW = {
   down: "No window below",
 } as const;
 
+/** The last marks sent to the Ama app, so unchanged counts send nothing. */
+let lastMarks: TabMarks | undefined;
+
+/** Sends the tab's unread and blocked agent counts to the Ama app when they change. */
+function sendMarks(): void {
+  const bridge = appBridge();
+  if (!bridge || !store.loaded) return;
+  const next = tabMarks(
+    windows(layout).map((window) => window.address),
+    store.targets,
+  );
+  if (
+    lastMarks &&
+    lastMarks.unread === next.unread &&
+    lastMarks.blocked === next.blocked
+  )
+    return;
+  lastMarks = next;
+  void bridge.call("marks", next).catch(() => {
+    if (lastMarks === next) lastMarks = undefined;
+  });
+}
+
+/**
+ * For a restored or reopened tab (RESTORED_KEY in sessionStorage), checks
+ * each window showing an agent's conversation once the store's first full
+ * state arrives. When an online machine does not list the agent, asks the
+ * server for its address and replaces the window with /closed/<id> in place,
+ * without a new history entry. Removes RESTORED_KEY afterwards.
+ */
+async function checkRestoredTab(): Promise<void> {
+  let restoredTab = false;
+  try {
+    restoredTab = sessionStorage.getItem(RESTORED_KEY) !== null;
+    if (restoredTab) sessionStorage.removeItem(RESTORED_KEY);
+  } catch {
+    return;
+  }
+  if (!restoredTab) return;
+  const missing = restoredMissingAgents(windows(layout), store.targets);
+  if (!missing.length) return;
+  const unique = new Map<string, { machine: string; agent: string }>();
+  for (const item of missing)
+    unique.set(`${item.machine}\0${item.agent}`, {
+      machine: item.machine,
+      agent: item.agent,
+    });
+  const answers = new Map<string, string>();
+  await Promise.all(
+    [...unique].map(async ([key, { machine, agent }]) => {
+      try {
+        const address = await agentAddress(`${machine}:${agent}`);
+        if (bufferKind(bufferOf(address)) === "closed-agent")
+          answers.set(key, address);
+      } catch {
+        // Gone from history or network error: leave the window at its address.
+      }
+    }),
+  );
+  if (!answers.size) return;
+  const changed: Window[] = [];
+  const oldBuffers = new Set<string>();
+  for (const item of missing) {
+    const closed = answers.get(`${item.machine}\0${item.agent}`);
+    if (!closed) continue;
+    const current = windowById(item.id);
+    if (!current || bufferOf(current.address) !== bufferOf(item.address))
+      continue;
+    // Keep a block hash only for the agent's own transcript; a subagent window
+    // falls back to its parent's closed page, where a subagent hash does not apply.
+    const hash =
+      bufferKind(bufferOf(current.address)) === "agent"
+        ? new URL(current.address, location.href).hash
+        : "";
+    changed.push(replaceBuffer(current, closed + hash));
+    oldBuffers.add(bufferOf(current.address));
+  }
+  if (!changed.length) return;
+  setWindows(changed, true);
+  let forgot = false;
+  for (const name of oldBuffers) {
+    if (!viewed(name)) {
+      tab = forgetBuffer(tab, name);
+      forgot = true;
+    }
+  }
+  if (forgot) saveLayout();
+}
+
 /** Puts the active window's address into the address bar, and the layout and the buffers into sessionStorage. */
 function saveLayout(): void {
   const address = activeWindow()?.address;
@@ -545,6 +656,9 @@ function saveLayout(): void {
   } catch {
     // Storage is unavailable: a reload starts with one window.
   }
+  void appBridge()
+    ?.call("saved", {})
+    .catch(() => {});
 }
 
 /** One element per divider of the layout, in its order, so a drag keeps its element. */
@@ -1105,6 +1219,9 @@ queueMicrotask(() => {
   saveOnReload("places", () =>
     Object.fromEntries([...shown].map(([id, { root }]) => [id, placeOf(root)])),
   );
+  const bridge = appBridge();
+  bridge?.on("snapshot", saveSnapshot);
+  bridge?.on("rename", runRenameTab);
 
   // The stream of the store. It comes back by itself, and the server then
   // sends the full state again. It also names the frame's code, for the
@@ -1113,6 +1230,7 @@ queueMicrotask(() => {
   openStream("/api/events", {
     message: (e) => {
       const change = JSON.parse(e.data) as Change;
+      const firstState = !store.loaded && change.type === "state";
       const closed = closedBuffers(
         store.targets,
         store.settings.showSubAgents,
@@ -1122,6 +1240,8 @@ queueMicrotask(() => {
       for (const address of closed) dropClosed(address);
       for (const { buffer } of opened.values()) buffer.changed?.(change);
       syncClippy();
+      sendMarks();
+      if (firstState) void checkRestoredTab();
     },
     state: (up) => {
       store.down = !up;

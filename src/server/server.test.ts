@@ -2,6 +2,9 @@
 // test fills and a fake for Codex and the transcript reads.
 
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentSummary } from "../ai/summary.ts";
 import { parseSnippet } from "../view/snippets.ts";
 import type { AgentsJson } from "../view/view.ts";
@@ -9,9 +12,11 @@ import { Cleaner } from "./cleanup.ts";
 import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import type { ConversationReader } from "./conversation.ts";
+import { testMcpBackend } from "./fixtures/mcp.ts";
 import { record } from "./fixtures/record.ts";
 import { Switcher } from "./harness.ts";
 import type { MachineClient, Target } from "./machine.ts";
+import { McpManager } from "./mcp.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import { serve } from "./server.ts";
@@ -116,6 +121,14 @@ function setup(waitMs = 5_000) {
     ["local", machine],
     ["d8f90e", machine],
   ]);
+  // The MCP routes' config files, in a home folder of the test's own.
+  const home = mkdtempSync(join(tmpdir(), "ama-server-mcp-"));
+  const mcp = new McpManager(
+    store,
+    [local, remote],
+    machines,
+    testMcpBackend(home),
+  );
   const server = serve({
     port: 0,
     tailnet,
@@ -131,10 +144,13 @@ function setup(waitMs = 5_000) {
     waitMs,
     // A stand-in for $EDITOR.
     editor: "sed -i s/draft/edited/",
+    mcp,
   });
   stop = () => {
     refresher.stop();
+    mcp.stop();
     server.stop(true);
+    rmSync(home, { recursive: true, force: true });
   };
   const base = `http://127.0.0.1:${server.port}`;
   const get = (path: string) => fetch(`${base}${path}`);
@@ -198,7 +214,7 @@ test("bad filters get a 400 that names them", async () => {
     return ((await res.json()) as { error: string }).error;
   };
   expect(await error("sort=newest")).toBe(
-    'sort must be one of date-desc, date-asc, status, workspace, workspace-order, workspace-activity, not "newest"',
+    'sort must be one of date-desc, date-asc, age-desc, age-asc, status, workspace, workspace-order, workspace-activity, not "newest"',
   );
   expect(await error("machine=tuxedo&statuss=done")).toBe(
     'unknown parameter "statuss"; use show, status, machine, workspace, search, stale, unread, label, sort, group; no machine "tuxedo"; the machines are storm, agent-1',
@@ -354,6 +370,46 @@ test("POST prompt takes images of several MB, and only from the dashboard's own 
   });
   expect(elsewhere.status).toBe(403);
   expect(sent).toEqual([]);
+});
+
+test("the MCP routes go to the MCP manager, and the other agent routes where they went", async () => {
+  const { base, get, post, sent } = setup();
+  const list = await get("/api/agents/storm/w1:p1/mcp");
+  expect(list.status).toBe(200);
+  expect(await list.json()).toMatchObject({
+    machine: "local",
+    agentId: "w1:p1",
+    harness: "claude",
+    servers: [],
+  });
+  expect(sent).toEqual([{ type: "mcp-status" }]);
+  const reload = await post("/api/agents/storm/w1:p1/mcp/reload", {});
+  expect(await reload.json()).toEqual({ ok: true, reloaded: true });
+  expect(sent.at(-1)).toEqual({ type: "mcp-reload" });
+  expect((await post("/api/agents/storm/w1:p1/mcp/other", {})).status).toBe(
+    404,
+  );
+  expect((await get("/api/agents/storm/w1:p1/mcp/reload")).status).toBe(405);
+  const elsewhere = await fetch(`${base}/api/agents/storm/w1:p1/mcp/reload`, {
+    method: "POST",
+    headers: {
+      Origin: "https://evil.example",
+      "Content-Type": "application/json",
+    },
+    body: "{}",
+  });
+  expect(elsewhere.status).toBe(403);
+  expect(await (await get("/api/mcp")).json()).toMatchObject({
+    machine: "local",
+  });
+  expect((await get("/api/mcp/logins/nope")).status).toBe(404);
+  expect((await post("/api/mcp/logins/nope/cancel", {})).status).toBe(404);
+  expect((await post("/api/mcp/logins/nope/other", {})).status).toBe(404);
+  expect((await post("/api/mcp/other", {})).status).toBe(404);
+  // The runner's own actions keep their route.
+  const before = sent.length;
+  await post("/api/agents/storm/w1:p1/read", { turns: 1 });
+  expect(sent.length).toBe(before + 1);
 });
 
 test("POST /api/edit answers with the text that the editor saved", async () => {

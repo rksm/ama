@@ -1,0 +1,535 @@
+import { describe, expect, test } from "bun:test";
+import type { QuotaAccount, QuotaJson, QuotaWindow } from "./quota.ts";
+import {
+  accountPolicyWindows,
+  evaluateAccountPolicy,
+  evaluateQuotaPolicy,
+  POLICY_RULES,
+  paceAvailable,
+  simulateQuotaPolicy,
+} from "./quota-policy.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const NOW = Date.parse("2026-11-30T22:00:00Z");
+
+function win(
+  name: string,
+  used: number,
+  resetInMs: number | null,
+  observedAt = NOW,
+): QuotaWindow {
+  return {
+    name,
+    used,
+    resetAt: resetInMs === null ? null : NOW + resetInMs,
+    status: "allowed",
+    observedAt,
+  };
+}
+
+function acct(
+  id: string,
+  windows: QuotaWindow[],
+  overrides: Partial<QuotaAccount> = {},
+): QuotaAccount {
+  return {
+    id,
+    provider: "claude",
+    label: `${id}@example.com`,
+    plan: "max",
+    disabled: false,
+    coolingUntil: null,
+    status: "active",
+    message: "",
+    observedAt: NOW,
+    error: null,
+    windows,
+    credits: null,
+    requests: { success: 10, failed: 0, recent: [] },
+    priority: 0,
+    weight: null,
+    ...overrides,
+  };
+}
+
+describe("accountPolicyWindows", () => {
+  test("selects unqualified weekly and short windows and ignores model/group windows", () => {
+    const a = acct("c1", [
+      win("7d", 0.4, 3 * DAY),
+      win("7d_opus", 0.99, 3 * DAY),
+      win("5h", 0.25, 2 * HOUR),
+      win("gemini 7d", 0.8, 2 * DAY),
+    ]);
+    const { weekly, short } = accountPolicyWindows(a, NOW);
+    expect(weekly?.name).toBe("7d");
+    expect(weekly?.used).toBe(0.4);
+    expect(weekly?.elapsed).toBeCloseTo(4 / 7, 5);
+    expect(weekly?.deficit).toBeCloseTo(4 / 7 - 0.4, 5);
+    expect(short?.name).toBe("5h");
+    expect(short?.used).toBe(0.25);
+  });
+
+  test("returns null weekly for Antigravity group-qualified windows", () => {
+    const a = acct(
+      "ag1",
+      [win("gemini 7d", 0.3, 3 * DAY), win("gemini 5h", 0.1, 2 * HOUR)],
+      { provider: "antigravity" },
+    );
+    expect(accountPolicyWindows(a, NOW)).toEqual({ weekly: null, short: null });
+  });
+});
+
+describe("evaluateAccountPolicy", () => {
+  test("promotes by Urgency Wedge (+1 >= 1.25x, +2 >= 1.75x) and avoids Day-1 false positives / Day-6 blind spots", () => {
+    // Day 1 false positive: 6d left (elapsed 14.3%), 2% used -> 12.3 pts behind, but urgency 1.14x -> 0
+    const day1 = evaluateAccountPolicy(
+      acct("d1", [win("7d", 0.02, 6 * DAY)]),
+      NOW,
+    );
+    expect(day1.recommendedPriority).toBe(0);
+    expect(day1.tier).toBe("normal");
+
+    // Mid-week behind pace: 2d left (rem 28.6%), 55% used -> urgency = 0.45 / 0.286 = 1.57x -> +1
+    const behind = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.55, 2 * DAY)]),
+      NOW,
+    );
+    expect(behind.recommendedPriority).toBe(1);
+    expect(behind.tier).toBe("behind");
+
+    // Day-6 blind spot caught: 16h left (rem 9.52%), 82% used -> only 8.5 pts behind, but urgency = 0.18 / 0.0952 = 1.89x -> +2
+    const day6 = evaluateAccountPolicy(
+      acct("b", [win("7d", 0.82, 16 * HOUR)]),
+      NOW,
+    );
+    expect(day6.recommendedPriority).toBe(2);
+    expect(day6.tier).toBe("expiring");
+  });
+
+  test("applies urgency hysteresis via currentPriority (1.08x for +1, 1.35x for +2)", () => {
+    // 3d left (rem 42.9%), 50% used -> urgency = 0.50 / 0.429 = 1.167x (between 1.08x and 1.25x)
+    const w1 = [win("7d", 0.5, 3 * DAY)];
+    expect(
+      evaluateAccountPolicy(acct("a", w1, { priority: 0 }), NOW)
+        .recommendedPriority,
+    ).toBe(0);
+    expect(
+      evaluateAccountPolicy(acct("a", w1, { priority: 1 }), NOW)
+        .recommendedPriority,
+    ).toBe(1);
+    // Below 1.08x -> drops back to 0 even if currently +1 (56% used -> 0.44 / 0.429 = 1.03x)
+    expect(
+      evaluateAccountPolicy(
+        acct("a", [win("7d", 0.56, 3 * DAY)], { priority: 1 }),
+        NOW,
+      ).recommendedPriority,
+    ).toBe(0);
+
+    // 2d left (rem 28.6%), 57% used -> urgency = 0.43 / 0.286 = 1.505x (between 1.35x and 1.75x)
+    const w2 = [win("7d", 0.57, 2 * DAY)];
+    expect(
+      evaluateAccountPolicy(acct("b", w2, { priority: 1 }), NOW)
+        .recommendedPriority,
+    ).toBe(1);
+    expect(
+      evaluateAccountPolicy(acct("b", w2, { priority: 2 }), NOW)
+        .recommendedPriority,
+    ).toBe(2);
+  });
+
+  test("enforces 5h promotion gates (35% for +1, 50% for +2)", () => {
+    // +1 account (urgency 1.57x) gated at 5h = 38% (>= 35%) -> 0
+    const gated1 = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.55, 2 * DAY), win("5h", 0.38, 3 * HOUR)]),
+      NOW,
+    );
+    expect(gated1.recommendedPriority).toBe(0);
+    expect(gated1.tier).toBe("normal");
+    expect(gated1.reason).toContain("held at normal");
+
+    // +2 account (urgency 2.5x) still promotes at 5h = 42% (< 50%), held at 55% (>= 50%)
+    const ok2 = evaluateAccountPolicy(
+      acct("b", [win("7d", 0.2, 2 * DAY), win("5h", 0.42, 3 * HOUR)]),
+      NOW,
+    );
+    expect(ok2.recommendedPriority).toBe(2);
+
+    const gated2 = evaluateAccountPolicy(
+      acct("c", [win("7d", 0.2, 2 * DAY), win("5h", 0.55, 3 * HOUR)]),
+      NOW,
+    );
+    expect(gated2.recommendedPriority).toBe(0);
+    expect(gated2.reason).toContain("held at normal");
+  });
+
+  test("demotes to -1 when weekly >= 95% before 95% elapsed, and relaxes in final 5%", () => {
+    // 93% used at 57% elapsed now stays 0 (below 95%)
+    const below95 = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.93, 3 * DAY)]),
+      NOW,
+    );
+    expect(below95.recommendedPriority).toBe(0);
+
+    // 96% used at 57% elapsed -> -1
+    const earlyNear = evaluateAccountPolicy(
+      acct("b", [win("7d", 0.96, 3 * DAY)]),
+      NOW,
+    );
+    expect(earlyNear.recommendedPriority).toBe(-1);
+    expect(earlyNear.tier).toBe("near");
+
+    // 6h left -> elapsed = 96.4% >= 95%, used = 96% -> relaxes back to 0
+    const lateNear = evaluateAccountPolicy(
+      acct("c", [win("7d", 0.96, 6 * HOUR)]),
+      NOW,
+    );
+    expect(lateNear.recommendedPriority).toBe(0);
+    expect(lateNear.tier).toBe("normal");
+  });
+
+  test("demotes to -1 when 5h >= 65% with > 30m left, or via relative 5h pressure valve", () => {
+    const hot = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.3, 4 * DAY), win("5h", 0.68, 2 * HOUR)]),
+      NOW,
+    );
+    expect(hot.recommendedPriority).toBe(-1);
+    expect(hot.tier).toBe("near");
+
+    const soonReset = evaluateAccountPolicy(
+      acct("b", [win("7d", 0.5, 4 * DAY), win("5h", 0.9, 20 * MINUTE)]),
+      NOW,
+    );
+    expect(soonReset.recommendedPriority).toBe(0);
+    expect(soonReset.tier).toBe("normal");
+
+    // Relative 5h pressure valve: 45% vs coolest live peer at 0% (gap 45 pts >= 25 pts) -> -1
+    const valveHit = evaluateAccountPolicy(
+      acct("c", [win("7d", 0.4, 4 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      NOW,
+      { minLive5h: 0, declusterActive: false },
+    );
+    expect(valveHit.recommendedPriority).toBe(-1);
+    expect(valveHit.tier).toBe("near");
+    expect(valveHit.reason).toContain("hotter than coolest peer");
+
+    // No trigger when peer is close (45% vs 30% -> 15 pts < 25 pts)
+    const valveMiss = evaluateAccountPolicy(
+      acct("d", [win("7d", 0.4, 4 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      NOW,
+      { minLive5h: 0.3, declusterActive: false },
+    );
+    expect(valveMiss.recommendedPriority).toBe(0);
+  });
+
+  test("demotes over-limit and cooling accounts to -2 and warns on Codex credits", () => {
+    const cooling = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.4, 3 * DAY)], { coolingUntil: NOW + 2 * HOUR }),
+      NOW,
+    );
+    expect(cooling.recommendedPriority).toBe(-2);
+    expect(cooling.tier).toBe("over");
+
+    const codexCredits = evaluateAccountPolicy(
+      acct("c", [win("7d", 1, 16 * HOUR)], {
+        provider: "codex",
+        credits: { balance: 75000, unlimited: false },
+      }),
+      NOW,
+    );
+    expect(codexCredits.recommendedPriority).toBe(-2);
+    expect(codexCredits.tier).toBe("over");
+    expect(codexCredits.reason).toContain("credits");
+    expect(codexCredits.warnings.length).toBe(1);
+  });
+
+  test("holds current priority when live fetch errored and headers are stale", () => {
+    const stale = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.2, 12 * HOUR, NOW - 20 * MINUTE)], {
+        priority: 1,
+        error: "500",
+        observedAt: NOW - 20 * MINUTE,
+      }),
+      NOW,
+    );
+    expect(stale.tier).toBe("hold");
+    expect(stale.recommendedPriority).toBe(1);
+    expect(stale.reason).toContain("with stale numbers");
+
+    // Never-observed account with an error says "with no quota numbers"
+    const noNumbers = evaluateAccountPolicy(
+      acct("c", [], {
+        priority: 0,
+        error: "api.anthropic.com answered 429: Rate limited",
+        observedAt: null,
+      }),
+      NOW,
+    );
+    expect(noNumbers.tier).toBe("hold");
+    expect(noNumbers.reason).toContain("with no quota numbers");
+
+    // Proxy auth error surfaces directly and warns to re-authenticate or disable
+    const authErr = evaluateAccountPolicy(
+      acct("d", [], {
+        priority: 0,
+        status: "error",
+        message: "unauthorized (refresh token invalid)",
+        error: "unauthorized (refresh token invalid)",
+        observedAt: null,
+      }),
+      NOW,
+    );
+    expect(authErr.tier).toBe("hold");
+    expect(authErr.recommendedPriority).toBe(0);
+    expect(authErr.reason).toBe(
+      "Proxy auth error (unauthorized (refresh token invalid)); holding priority 0",
+    );
+    expect(authErr.warnings.some((w) => w.includes("re-authenticate"))).toBe(
+      true,
+    );
+
+    // Fresh headers despite transient error still evaluate normally
+    const freshError = evaluateAccountPolicy(
+      acct("b", [win("7d", 0.2, 12 * HOUR, NOW - 5 * MINUTE)], {
+        priority: 0,
+        error: "500",
+        observedAt: NOW - 5 * MINUTE,
+      }),
+      NOW,
+    );
+    expect(freshError.tier).toBe("expiring");
+    expect(freshError.recommendedPriority).toBe(2);
+  });
+
+  test("warns on proxy weight 0 without altering priority logic", () => {
+    const d = evaluateAccountPolicy(
+      acct("a", [win("7d", 0.5, 4 * DAY)], { weight: 0 }),
+      NOW,
+    );
+    expect(d.warnings.some((w) => w.includes("weight is 0"))).toBe(true);
+  });
+});
+
+describe("evaluateQuotaPolicy", () => {
+  test("previews would-set when disabled, set when enabled, and reset when resetPending", () => {
+    const accounts = [
+      acct("codex-a", [win("7d", 1, 16 * HOUR)], {
+        provider: "codex",
+        credits: { balance: 75000, unlimited: false },
+        priority: 0,
+      }),
+      acct("codex-b", [win("7d", 0.1, 38 * HOUR)], {
+        provider: "codex",
+        priority: 0,
+      }),
+      acct("ag-1", [win("gemini 7d", 0.3, 3 * DAY)], {
+        provider: "antigravity",
+      }),
+    ];
+
+    // Disabled (preview): codex-b needs 3.98x pace -> +2; codex-a at 100% -> -2
+    const preview = evaluateQuotaPolicy(accounts, {}, NOW);
+    const codex = preview.pools.find((p) => p.provider === "codex");
+    expect(codex?.eligible).toBe(true);
+    expect(codex?.enabled).toBe(false);
+    expect(codex?.pendingChanges).toBe(2);
+    expect(
+      codex?.accounts.map((a) => [a.id, a.recommendedPriority, a.action]),
+    ).toEqual([
+      ["codex-b", 2, "would-set"],
+      ["codex-a", -2, "would-set"],
+    ]);
+    expect(preview.nextWakeAt).toBeNull(); // no enabled pools
+
+    const ag = preview.pools.find((p) => p.provider === "antigravity");
+    expect(ag?.eligible).toBe(false);
+    expect(ag?.ineligibleReason).toBe("Only 1 enabled account");
+
+    // Enabled
+    const live = evaluateQuotaPolicy(
+      accounts,
+      {
+        codex: {
+          enabled: true,
+          resetPending: false,
+          lastAppliedAt: null,
+          lastError: null,
+        },
+      },
+      NOW,
+    );
+    const codexLive = live.pools.find((p) => p.provider === "codex");
+    expect(
+      codexLive?.accounts.map((a) => [a.id, a.targetPriority, a.action]),
+    ).toEqual([
+      ["codex-b", 2, "set"],
+      ["codex-a", -2, "set"],
+    ]);
+    expect(live.nextWakeAt).toBe(
+      NOW + 16 * HOUR + POLICY_RULES.wakeAfterResetMs,
+    );
+
+    // Turning off with non-zero priorities sets action: "reset"
+    const [codexA, codexB] = accounts;
+    const accountsPatched = [
+      ...(codexA ? [{ ...codexA, priority: -2 }] : []),
+      ...(codexB ? [{ ...codexB, priority: 2 }] : []),
+    ];
+    const resetting = evaluateQuotaPolicy(
+      accountsPatched,
+      {
+        codex: {
+          enabled: false,
+          resetPending: true,
+          lastAppliedAt: null,
+          lastError: null,
+        },
+      },
+      NOW,
+    );
+    expect(
+      resetting.pools[0]?.accounts.map((a) => [
+        a.id,
+        a.targetPriority,
+        a.action,
+      ]),
+    ).toEqual([
+      ["codex-b", 0, "reset"],
+      ["codex-a", 0, "reset"],
+    ]);
+  });
+
+  test("applies pool-wide 5h pressure valve (omitted 5h counts as 0) and 18h idle de-clustering", () => {
+    // Peer omits 5h (counts as 0%), hot account has 5h = 45% -> valve demotes hot to -1
+    const valvePool = evaluateQuotaPolicy(
+      [
+        acct("cool-peer", [win("7d", 0.4, 4 * DAY)]),
+        acct("hot-peer", [win("7d", 0.4, 4 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      ],
+      {},
+      NOW,
+    ).pools[0];
+    expect(valvePool?.minLive5h).toBe(0);
+    expect(
+      valvePool?.accounts.find((a) => a.id === "hot-peer")?.recommendedPriority,
+    ).toBe(-1);
+
+    // Idle account with active peer resetting in 10h (< 18h circular gap) -> held at -1
+    const clustered = evaluateQuotaPolicy(
+      [
+        acct("active-peer", [win("7d", 0.5, 10 * HOUR)]),
+        acct("idle-acct", [win("7d", 0, null)]),
+      ],
+      {},
+      NOW,
+    ).pools[0];
+    expect(clustered?.declusterActive).toBe(true);
+    expect(
+      clustered?.accounts.find((a) => a.id === "idle-acct")
+        ?.recommendedPriority,
+    ).toBe(-1);
+
+    // Separated by 3d (>= 18h) -> idle account stays 0
+    const separated = evaluateQuotaPolicy(
+      [
+        acct("active-peer", [win("7d", 0.5, 3 * DAY)]),
+        acct("idle-acct", [win("7d", 0, null)]),
+      ],
+      {},
+      NOW,
+    ).pools[0];
+    expect(separated?.declusterActive).toBe(false);
+    expect(
+      separated?.accounts.find((a) => a.id === "idle-acct")
+        ?.recommendedPriority,
+    ).toBe(0);
+
+    // Clustered (< 18h) but active peer has no room (>= 95% weekly) -> idle account stays 0
+    const noRoom = evaluateQuotaPolicy(
+      [
+        acct("full-peer", [win("7d", 0.96, 10 * HOUR)]),
+        acct("idle-acct", [win("7d", 0, null)]),
+      ],
+      {},
+      NOW,
+    ).pools[0];
+    expect(noRoom?.declusterActive).toBe(false);
+    expect(
+      noRoom?.accounts.find((a) => a.id === "idle-acct")?.recommendedPriority,
+    ).toBe(0);
+  });
+});
+
+describe("simulateQuotaPolicy", () => {
+  function quotaJson(
+    accounts: QuotaAccount[],
+    recent: number | null = 0.05,
+  ): QuotaJson {
+    return {
+      fetchedAt: NOW,
+      accounts,
+      pools: [],
+      history:
+        recent === null
+          ? []
+          : [
+              {
+                provider: "claude",
+                name: "7d",
+                recent,
+                usual: null,
+                past: [],
+                estimatedUntil: null,
+                weeks: [],
+                ends: [],
+              },
+            ],
+    };
+  }
+
+  test("routes simulated spend to +1/+2 account first before touching 0 accounts", () => {
+    const a = acct("a", [win("7d", 0.2, 2 * DAY)]);
+    const b = acct("b", [win("7d", 0.4, 4 * DAY)]);
+    const q = quotaJson([a, b], 0.05);
+
+    const sim = simulateQuotaPolicy(q, {}, NOW, 10 * HOUR, "recent");
+    const simA = sim.accounts.find((x) => x.id === "a");
+    const simB = sim.accounts.find((x) => x.id === "b");
+    const usedA = simA?.windows.find((w) => w.name === "7d")?.used ?? 0;
+    const usedB = simB?.windows.find((w) => w.name === "7d")?.used ?? 0;
+
+    expect(usedA).toBeCloseTo(0.7, 2);
+    expect(usedB).toBeCloseTo(0.4, 2);
+    expect(a.windows[0]?.used).toBe(0.2);
+    expect(sim.trails.a?.[0]?.length).toBeGreaterThan(2);
+  });
+
+  test("steers spend away from an account once it hits the -1 (95%) protection cut", () => {
+    const a = acct("a", [win("7d", 0.93, 4 * DAY)]);
+    const b = acct("b", [win("7d", 0.4, 4 * DAY)]);
+    const q = quotaJson([a, b], 0.06);
+
+    const sim = simulateQuotaPolicy(q, {}, NOW, 6 * HOUR, "recent");
+    const usedA = sim.accounts.find((x) => x.id === "a")?.windows[0]?.used ?? 0;
+    const usedB = sim.accounts.find((x) => x.id === "b")?.windows[0]?.used ?? 0;
+
+    // a shares the first hour (+0.03 -> 0.96 >= 0.95), then drops to -1 so b takes the remaining 5 hours.
+    expect(usedA).toBeCloseTo(0.96, 2);
+    expect(usedB).toBeCloseTo(0.73, 2);
+  });
+
+  test("splits polyline trails across weekly reset and reports paceAvailable", () => {
+    const a = acct("a", [win("7d", 0.8, 4 * HOUR)]);
+    const b = acct("b", [win("7d", 0.4, 4 * DAY)]);
+    const q = quotaJson([a, b], 0.02);
+
+    expect(paceAvailable(q, "idle", NOW)).toBe(true);
+    expect(paceAvailable(q, "window", NOW)).toBe(true);
+    expect(paceAvailable(q, "recent", NOW)).toBe(true);
+    expect(paceAvailable(q, "usual", NOW)).toBe(false);
+
+    const sim = simulateQuotaPolicy(q, {}, NOW, 8 * HOUR, "recent");
+    expect(sim.trails.a?.length).toBe(2);
+  });
+});

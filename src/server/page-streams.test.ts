@@ -177,3 +177,101 @@ test("an evaluation goes to the newest stream of a page's ID, and a stream witho
   open("?page-id=NOT/AN/ID", []);
   expect(pages.list().open.at(-1)?.id).toMatch(/^[0-9a-f]{8}$/);
 });
+
+test("an app stream lists as kind app with its bootstrap and commit, and isolates eval from pages", async () => {
+  const pages = new PageStreams();
+  const code = Promise.withResolvers<{ hash: string; needs: number } | null>();
+  const written: string[] = [];
+  const stream = pages.startApp(
+    new Request(
+      "http://127.0.0.1/api/app/events?app-id=a1&code=hash-new&bootstrap=2",
+    ),
+    (text) => written.push(text),
+    code.promise,
+  );
+  expect(written).toEqual(["retry: 300\n\n"]);
+  expect(pages.list().open).toMatchObject([
+    {
+      id: "a1",
+      page: "app",
+      path: null,
+      code: "hash-new",
+      bootstrap: 2,
+      commit: null,
+    },
+  ]);
+
+  code.resolve({ hash: "hash-new", needs: 1 });
+  await code.promise;
+  // Wait a microtask for startApp's .then handler.
+  await Promise.resolve();
+  expect(written[1]).toBe(
+    `event: code\ndata: ${JSON.stringify({ hash: "hash-new", needs: 1 })}\n\n`,
+  );
+  expect(pages.list().app).toEqual({ hash: "hash-new", needs: 1 });
+  expect(pages.list().open[0]).toMatchObject({
+    id: "a1",
+    page: "app",
+    bootstrap: 2,
+    commit: runningCode,
+  });
+
+  // An app running older code has commit: null, and an invalid bootstrap is null.
+  const older = pages.startApp(
+    new Request(
+      "http://127.0.0.1/api/app/events?app-id=a2&code=hash-old&bootstrap=nope",
+    ),
+    () => {},
+    code.promise,
+  );
+  expect(pages.list().open[1]).toMatchObject({
+    id: "a2",
+    page: "app",
+    bootstrap: null,
+    commit: null,
+  });
+  older.end();
+
+  // Evaluating page/a1 does not hit app/a1.
+  expect(await pages.evaluate("a1", "export default () => 1;")).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("no open page a1"),
+  });
+
+  // Evaluating app/a1 sends event: eval on the app's stream and takes its answer.
+  const pending = pages.evaluate(
+    "a1",
+    "export default () => 'from-app';",
+    "app",
+  );
+  const token =
+    written
+      .findLast((t) => t.startsWith("event: eval\n"))
+      ?.match(/^data: (.+)$/m)?.[1] ?? "";
+  expect(token).not.toBe("");
+  const served = await pages.evalRoute(
+    new Request(`http://127.0.0.1/api/eval/${token}`),
+    token,
+  );
+  expect(await served.text()).toBe("export default () => 'from-app';");
+  await pages.evalRoute(
+    new Request(`http://127.0.0.1/api/eval/${token}`, {
+      method: "POST",
+      body: JSON.stringify({ ok: true, result: "from-app" }),
+    }),
+    token,
+  );
+  expect(await pending).toEqual({ ok: true, result: "from-app" });
+
+  // Closing the app's stream fails an in-flight app evaluation with an app message.
+  const closing = pages.evaluate("a1", "export default () => 2;", "app");
+  stream.end();
+  expect(await closing).toEqual({
+    ok: false,
+    error: "the app's stream closed before it answered",
+  });
+  expect(await pages.evaluate("a1", "", "app")).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("no open app a1"),
+  });
+});

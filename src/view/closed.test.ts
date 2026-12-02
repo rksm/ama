@@ -4,6 +4,7 @@ import {
   cutOffText,
   dayGroups,
   parseClosedQuery,
+  workspaceGroups,
 } from "./closed.ts";
 
 const machines = [
@@ -70,6 +71,81 @@ test("entries group by the day they closed", () => {
     ["Yesterday", 2],
     ["Fri 30 Oct", 2],
     ["Mon 3 Nov", 1],
+  ]);
+});
+
+test("entries group by workspace and machine, newest closed workspace first", () => {
+  const entries = [
+    {
+      id: "a1",
+      machine: "storm",
+      workspaceId: "w1",
+      workspaceLabel: "alpha",
+      closedAt: "2026-11-02T12:00:00.000Z",
+    },
+    {
+      id: "b1",
+      machine: "agent-1",
+      workspaceId: "w1",
+      workspaceLabel: null,
+      closedAt: "2026-11-02T11:00:00.000Z",
+    },
+    {
+      id: "a2",
+      machine: "storm",
+      workspaceId: "w1",
+      workspaceLabel: "alpha",
+      closedAt: "2026-11-01T10:00:00.000Z",
+    },
+    {
+      id: "b2",
+      machine: "agent-1",
+      workspaceId: "w1",
+      workspaceLabel: "remote-alpha",
+      closedAt: "2026-11-01T09:00:00.000Z",
+    },
+    {
+      id: "c1",
+      machine: "storm",
+      workspaceId: "w2",
+      workspaceLabel: null,
+      closedAt: "2026-10-30T08:00:00.000Z",
+    },
+  ];
+  expect(
+    workspaceGroups(entries).map((g) => ({
+      key: g.key,
+      machine: g.machine,
+      workspaceId: g.workspaceId,
+      label: g.label,
+      closedAt: g.closedAt,
+      ids: g.entries.map((e) => e.id),
+    })),
+  ).toEqual([
+    {
+      key: "storm/w1",
+      machine: "storm",
+      workspaceId: "w1",
+      label: "alpha",
+      closedAt: "2026-11-02T12:00:00.000Z",
+      ids: ["a1", "a2"],
+    },
+    {
+      key: "agent-1/w1",
+      machine: "agent-1",
+      workspaceId: "w1",
+      label: "remote-alpha",
+      closedAt: "2026-11-02T11:00:00.000Z",
+      ids: ["b1", "b2"],
+    },
+    {
+      key: "storm/w2",
+      machine: "storm",
+      workspaceId: "w2",
+      label: "w2",
+      closedAt: "2026-10-30T08:00:00.000Z",
+      ids: ["c1"],
+    },
   ]);
 });
 

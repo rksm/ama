@@ -660,7 +660,7 @@ test("on a touch screen, a button opens the palette, and fields have 16 px text,
   }
 });
 
-test("on a phone, a thumb bar takes the mode line's counts: Needs attention shows that preset, Filters lists the filter words in a bottom sheet, and Search goes to the search", async () => {
+test("on a phone, a thumb bar takes the mode line's counts: Needs attention shows that preset, Filters lists the filter words in a bottom sheet, and Buffers opens the buffer menu", async () => {
   const shown = (selector: string) =>
     js<boolean>(
       `getComputedStyle(document.querySelector('${selector}')).display !== "none"`,
@@ -712,9 +712,13 @@ test("on a phone, a thumb bar takes the mode line's counts: Needs attention show
       `document.querySelector('[data-ctl="group"]').getAttribute("aria-expanded") === "true"`,
     );
     await press("ESC");
-    await clickCtl("search");
-    expect(await focused()).toBe("q");
-    await js(`document.activeElement.blur()`);
+    await clickCtl("buffers");
+    expect(await isOpen("palette")).toBe(true);
+    expect(
+      await js<string>(`document.getElementById("palette-input").placeholder`),
+    ).toBe("Switch to buffer");
+    await press("ESC");
+    expect(await isOpen("palette")).toBe(false);
     // A row's status and actions take 44 px targets.
     expect(
       await js<number[]>(
@@ -1857,6 +1861,7 @@ test("ama's menu switches the theme and compact rows, the chip line's buttons op
     "Recently closed",
     "Stats",
     "Quota",
+    "Global MCP servers…",
     "Keys",
   ]);
   await pick("Theme: dark");
@@ -3209,6 +3214,7 @@ test("an agent's ⋯ menu silences it, and Unsilence all brings it back", async 
     "Set the status…",
     "Silence",
     "Mark unread",
+    "MCP servers…",
     "Close",
   ]);
   await pick("Silence");
@@ -3759,6 +3765,107 @@ test("restart-all restarts the agents that offer Restart, and asks first when on
   } finally {
     await offer(pane.other, null);
     await session.reportAgent(pane.other, "omp", "idle");
+  }
+});
+
+test("non-compact rows show agent age, compact rows do not", async () => {
+  const created = await js<{ text: string; title: string }[]>(
+    `[...document.querySelectorAll('#rows tr.agent td.when .meta.created')].map((el) => ({ text: el.textContent, title: el.getAttribute("title") ?? "" }))`,
+  );
+  expect(created).toHaveLength(4);
+  for (const item of created) {
+    expect(item.text).toMatch(/^age (<1 min|\d+ (min|h|d))$/);
+    expect(item.title).toMatch(/^Created /);
+  }
+  // Compact mode leaves out the agent age.
+  await press("t");
+  await press("c");
+  await until(
+    `document.querySelectorAll('#rows tr.agent.compact').length === 4`,
+  );
+  expect(
+    await js<number>(
+      `document.querySelectorAll('#rows tr.agent .meta.created').length`,
+    ),
+  ).toBe(0);
+  await press("t");
+  await press("c");
+  await until(
+    `document.querySelectorAll('#rows tr.agent:not(.compact)').length === 4`,
+  );
+});
+
+test("k, C-u k, and K on a workspace header ask before acting on all its agents, and n cancels", async () => {
+  const header = (await rows()).find(
+    (k) => k === "group workspace local backend",
+  );
+  expect(header).toBe("group workspace local backend");
+  await select("group workspace local backend");
+
+  // k asks to close all agents in the workspace, listing them.
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe('Close all 2 agents in "backend"?');
+  expect(await text("#close-confirm")).toBe("Close");
+  const list = await js<string[]>(
+    `[...document.querySelectorAll("#close-list li")].map((li) => li.textContent)`,
+  );
+  expect(list).toHaveLength(2);
+  expect(list.join(" ")).toContain(pane.other);
+  expect(list.join(" ")).toContain(pane.closable);
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+
+  // C-u k asks to close and forget all agents in the workspace.
+  await press("C-u");
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe(
+    'Close and forget all 2 agents in "backend"?',
+  );
+  expect(await text("#close-confirm")).toBe("Close and forget");
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+
+  // K asks to clean up and close all agents in the workspace.
+  await press("K");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe(
+    'Clean up and close all 2 agents in "backend"?',
+  );
+  expect(await text("#close-confirm")).toBe("Clean up and close");
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+});
+
+test("k on a workspace header closes all agents in the workspace when confirmed", async () => {
+  await session.workspace("temp-close", "temp-close", "/tmp");
+  await session.agent("temp-a", "temp-close", { folder: "/tmp" });
+  await session.agent("temp-b", "temp-close", { folder: "/tmp" });
+  try {
+    await until(
+      `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 6`,
+    );
+    await select("group workspace local temp-close");
+    await press("k");
+    await until(`document.getElementById("close-dialog").open`);
+    expect(await text("#close-title")).toBe(
+      'Close all 2 agents in "temp-close"?',
+    );
+    await press("y");
+    await waitFor(
+      () =>
+        js<boolean>(
+          `!document.querySelector('${rowOf("temp-a")}') && !document.querySelector('${rowOf("temp-b")}')`,
+        ),
+      "both workspace agents to leave the page",
+    );
+    await until(
+      `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+    );
+  } finally {
+    await session.ama(["agent", "close", "--forget", "temp-a"]).catch(() => {});
+    await session.ama(["agent", "close", "--forget", "temp-b"]).catch(() => {});
   }
 });
 

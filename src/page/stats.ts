@@ -18,6 +18,11 @@
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  agentAgeByDimension,
+  agentAgeInSpan,
+  agentAgeOver,
+  agentAgeSeries,
+  agentAgeStats,
   agentsOf,
   aliveByDimension,
   aliveIntervals,
@@ -35,6 +40,7 @@ import {
   type Measure,
   type MeasureId,
   OTHER,
+  openAgentAgeStats,
   own,
   parseStatsQuery,
   RANGES,
@@ -70,6 +76,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { STATS } from "./keys.ts";
+import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
@@ -233,14 +240,25 @@ const FACTS = {
   },
 } satisfies Record<string, Fact>;
 
-type ConcurrencyId = "alive" | "working";
-type StatId = MeasureId | ConcurrencyId;
-type AgentFactId = "aliveNow" | "peakConcurrent";
+type AgentStatId = "alive" | "working" | "agentAge";
+type StatId = MeasureId | AgentStatId;
+type AgentFactId = "aliveNow" | "peakConcurrent" | "openAge" | "longestLived";
 type RowId = StatId | keyof typeof FACTS | AgentFactId;
 
 /** The ledger: each section's rows, a stat or a fact. */
 const LEDGER: [string, RowId[]][] = [
-  ["Agents", ["aliveNow", "alive", "working", "peakConcurrent"]],
+  [
+    "Agents",
+    [
+      "aliveNow",
+      "alive",
+      "working",
+      "peakConcurrent",
+      "agentAge",
+      "openAge",
+      "longestLived",
+    ],
+  ],
   [
     "Your prompts",
     [
@@ -262,9 +280,9 @@ const LEDGER: [string, RowId[]][] = [
   ["Tools", ["calls", "callsPerPrompt", "tools"]],
 ];
 const isMeasure = (id: string): id is MeasureId => Object.hasOwn(MEASURES, id);
-const isConcurrency = (id: string): id is ConcurrencyId =>
-  id === "alive" || id === "working";
-const isStat = (id: string): id is StatId => isMeasure(id) || isConcurrency(id);
+const isAgentStat = (id: string): id is AgentStatId =>
+  id === "alive" || id === "working" || id === "agentAge";
+const isStat = (id: string): id is StatId => isMeasure(id) || isAgentStat(id);
 const STATS_IDS = LEDGER.flatMap(([, rows]) => rows).filter(isStat);
 
 /** Each harness's name and the color of its marks, in a fixed order. */
@@ -624,6 +642,12 @@ export function openStats(
           ).avg
         : null;
       const workingOver = concurrencyOver(workingIvs, range, unit, now);
+      const ageSpan = agentAgeStats(filteredAgents, range[0], rangeEnd, now);
+      const ageBefore = hasBefore
+        ? agentAgeStats(filteredAgents, beforeRange[0], beforeEnd, now).median
+        : null;
+      const ageOver = agentAgeOver(filteredAgents, range, unit, now);
+      const openAges = openAgentAgeStats(filteredAgents, now);
 
       let html = "";
       for (const [title, ids] of LEDGER) {
@@ -637,6 +661,74 @@ export function openStats(
           if (id === "peakConcurrent") {
             const note = `peak ${fmt.num(workingSpan.peak)} actively working · ${fmt.num(aliveSpan.count)} ${aliveSpan.count === 1 ? "agent" : "agents"} existed in this span`;
             html += `<div class="fact" data-fact="peakConcurrent"><span class="name">Peak concurrent agents</span><span class="value">${esc(fmt.num(aliveSpan.peak))}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            continue;
+          }
+          if (id === "openAge") {
+            const note =
+              openAges.count === 0 || !openAges.oldest
+                ? "none"
+                : openAges.count === 1
+                  ? `${openAges.oldest.agent.name}, ${openAges.oldest.agent.project}`
+                  : `oldest ${fmt.span(openAges.oldest.age)} (${openAges.oldest.agent.name}, ${openAges.oldest.agent.project}) · p90 ${fmt.span(openAges.p90)}`;
+            html += `<div class="fact" data-fact="openAge"><span class="name">Age of open agents</span><span class="value">${esc(fmt.span(openAges.median))}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            continue;
+          }
+          if (id === "longestLived") {
+            const top = ageSpan.oldest;
+            let note = "";
+            if (top) {
+              const a = top.agent;
+              const state =
+                a.closedAt === null || a.closedAt > rangeEnd
+                  ? "open"
+                  : "closed";
+              const started =
+                a.createdAt !== null
+                  ? `started ${fmt.time(a.createdAt)} (${state})`
+                  : state;
+              const p90 =
+                ageSpan.count > 1 && ageSpan.p90 !== null
+                  ? ` · p90 ${fmt.span(ageSpan.p90)}`
+                  : "";
+              note = `${a.name}, ${a.project}, ${started}${p90}`;
+            }
+            html += `<div class="fact" data-fact="longestLived"><span class="name">Longest-lived agent</span><span class="value">${esc(fmt.span(top?.age ?? null))}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            continue;
+          }
+          if (id === "agentAge") {
+            const value = ageSpan.median;
+            const change =
+              value !== null && ageBefore
+                ? (value - ageBefore) / ageBefore
+                : null;
+            const by = agentAgeByDimension(
+              json.agents,
+              filter,
+              range,
+              now,
+              "harness",
+            );
+            const title = esc(
+              by
+                .map((g) => `${harnessName(g.key)} ${fmt.span(g.value)}`)
+                .join(", "),
+            );
+            const byHtml = `<span class="each" title="${title}">${by
+              .slice(0, 3)
+              .map(
+                (g) =>
+                  `<span><i class="key" style="--c:${harnessColor(g.key)}"></i>${esc(fmt.short(g.value))}</span>`,
+              )
+              .join("")}</span>`;
+            html += statRowHtml(
+              "agentAge",
+              "Median agent age",
+              fmt.span(value),
+              change,
+              "",
+              spark(ageOver.median, true),
+              byHtml,
+            );
             continue;
           }
           if (id === "alive") {
@@ -716,7 +808,7 @@ export function openStats(
         html += `<div class="fact"><span class="name">Models without a price</span><span class="value">${json.unpriced.length}</span><span class="note" title="${esc(json.unpriced.join(", "))}">${esc(json.unpriced.join(", "))}. Fetch prices, under Prices, gets a list.</span></div>`;
       rows.innerHTML = html;
       for (const detail of rows.querySelectorAll<HTMLElement>("[data-detail]"))
-        drawDetail(detail, range, shown, aliveOver, workingOver);
+        drawDetail(detail, range, shown, aliveOver, workingOver, ageOver);
     }
 
     /** Draws an open stat: its chart over time, and its split by each dimension. */
@@ -726,6 +818,7 @@ export function openStats(
       shown: readonly StatTurn[],
       aliveOver: ReturnType<typeof concurrencyOver>,
       workingOver: ReturnType<typeof concurrencyOver>,
+      ageOver: ReturnType<typeof agentAgeOver>,
     ): void {
       if (!json) return;
       const id = detail.dataset.detail as StatId;
@@ -882,6 +975,81 @@ export function openStats(
         return;
       }
 
+      if (id === "agentAge") {
+        const { buckets: all, groups } = agentAgeSeries(
+          json.agents,
+          filter,
+          range,
+          unit,
+          now,
+          "harness",
+        );
+        const marks = groups.map((g) => ({
+          label: g.key === OTHER ? "other" : harnessName(g.key),
+          color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
+          values: g.values,
+        }));
+        legend.innerHTML = `${marks.map((g) => `<span><i class="key stroke" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">Median agent age per ${unit}. Drag over the chart to pick a span.</span>`;
+        timeChart(
+          chartBox,
+          all,
+          marks,
+          {
+            format: fmt.span,
+            height: 170,
+            lines: true,
+            name: `Median agent age per ${unit}, by harness`,
+            tip,
+            tipRows: (i): TipRow[] => {
+              const list: TipRow[] = marks
+                .filter(
+                  (g) => g.values[i] !== null && g.values[i] !== undefined,
+                )
+                .map((g) => ({
+                  name: g.label,
+                  value: fmt.span(g.values[i] ?? null),
+                  ...(marks.length > 1 && { color: g.color }),
+                }));
+              const med = ageOver.median[i];
+              const p90 = ageOver.p90[i];
+              if (med !== null && med !== undefined) {
+                if (marks.length > 1)
+                  list.push({ name: "All agents", value: fmt.span(med) });
+                if (p90 !== null && p90 !== undefined)
+                  list.push({ name: "90th percentile", value: fmt.span(p90) });
+              }
+              return list;
+            },
+            onBrush,
+          },
+          drawn.signal,
+        );
+        for (const box of detail.querySelectorAll<HTMLElement>(
+          "[data-dimension]",
+        )) {
+          const dimension = box.dataset.dimension as Dimension;
+          const only = filter.only[dimension] ?? [];
+          const by = agentAgeByDimension(
+            json.agents,
+            filter,
+            range,
+            now,
+            dimension,
+          );
+          box.innerHTML = barsHtml(
+            by.slice(0, 6).map((g) => ({
+              key: g.key,
+              label: valueName(dimension, g.key),
+              value: g.value,
+              off: only.length > 0 && !only.includes(g.key),
+              ...(dimension === "harness" && { color: harnessColor(g.key) }),
+            })),
+            fmt.span,
+          );
+        }
+        return;
+      }
+
       const measure: Measure = MEASURES[id];
       const { buckets: all, groups } = series(
         shown,
@@ -1024,7 +1192,14 @@ export function openStats(
             })
             .join("");
           const harness = turns.at(-1)?.harness ?? "";
-          return `<div class="agent-row" data-key="agent:${esc(agent.id)}" data-page="${esc(agent.page)}"><span class="who" title="${esc(`${agent.name}, ${agent.project}, ${agent.machine}: ${turns.length} turns in ${fmt.span(worked)}`)}"><i class="key" style="--c:${harnessColor(harness)}"></i>${agent.page ? `<a href="${esc(agent.page)}">${esc(agent.name)}</a>` : `<span class="closed-sub">${esc(agent.name)}</span>`}<span class="project">${esc(agent.kind === "worker" ? `sub-agent, ${agent.project}` : agent.project)}</span><span class="worked">${esc(fmt.short(worked))}</span></span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${bars}</svg></div>`;
+          const life = agentAgeInSpan(
+            agent,
+            range[0],
+            Math.min(range[1], now),
+            now,
+          );
+          const lifeText = life !== null ? `, age ${fmt.span(life)}` : "";
+          return `<div class="agent-row" data-key="agent:${esc(agent.id)}" data-page="${esc(agent.page)}"><span class="who" title="${esc(`${agent.name}, ${agent.project}, ${agent.machine}: ${turns.length} turns in ${fmt.span(worked)}${lifeText}`)}"><i class="key" style="--c:${harnessColor(harness)}"></i>${agent.page ? `<a href="${esc(agent.page)}">${esc(agent.name)}</a>` : `<span class="closed-sub">${esc(agent.name)}</span>`}<span class="project">${esc(agent.kind === "worker" ? `sub-agent, ${agent.project}` : agent.project)}</span><span class="worked">${esc(fmt.short(worked))}</span></span><svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">${bars}</svg></div>`;
         })
         .join("");
     }
@@ -1241,6 +1416,7 @@ export function openStats(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       quota: () => go(root, "/quota"),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 
     /** The palette's entries after the commands. */

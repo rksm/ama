@@ -16,8 +16,11 @@ import {
   rankBuffers,
   readTabBuffers,
   rememberPlace,
+  replaceBuffer,
+  restoredMissingAgents,
   showBuffer,
   type TabBuffers,
+  tabMarks,
   touchBuffer,
 } from "./buffers.ts";
 
@@ -422,4 +425,173 @@ test("a buffer's address with its arguments comes from the first window whose li
   expect(addressIn([own, other], C)).toBe(`${C}?search=x`);
   expect(addressIn([own, other], "/")).toBe("/?status=done");
   expect(addressIn([own, other], B)).toBeUndefined();
+});
+
+test("replaceBuffer swaps a window's shown buffer in place and deduplicates history", () => {
+  const win = {
+    id: "w1",
+    address: A,
+    back: ["/", "/closed/c1"],
+    forward: [B, "/closed/c1#x"],
+    focus: "list" as const,
+  };
+  expect(replaceBuffer(win, "/closed/c1")).toEqual({
+    id: "w1",
+    address: "/closed/c1",
+    back: ["/"],
+    forward: [B],
+    focus: "list",
+  });
+  expect(
+    replaceBuffer(
+      { id: "w2", address: A, back: ["/"], forward: [B] },
+      "/closed/c2",
+    ),
+  ).toEqual({
+    id: "w2",
+    address: "/closed/c2",
+    back: ["/"],
+    forward: [B],
+  });
+});
+
+describe("tabMarks", () => {
+  const agent = (
+    id: string,
+    opts: {
+      status?: "idle" | "working" | "blocked";
+      unread?: boolean;
+      silenced?: boolean;
+      manualStatus?: "done" | "needs_you" | "in_progress" | null;
+    } = {},
+  ) =>
+    ({
+      record: {
+        id,
+        status: opts.status ?? "idle",
+        unread: opts.unread ?? false,
+      },
+      silenced: opts.silenced ?? false,
+      manualStatus: opts.manualStatus ?? null,
+      summary: null,
+    }) as unknown as AgentView;
+
+  const targets = new Map([
+    [
+      "local",
+      {
+        info: { id: "local", label: "storm", status: "online" } as TargetInfo,
+        agents: new Map([
+          ["u", agent("u", { status: "idle", unread: true })],
+          ["b", agent("b", { status: "blocked" })],
+          ["s", agent("s", { status: "blocked", silenced: true })],
+          ["m", agent("m", { status: "blocked", manualStatus: "done" })],
+          ["i", agent("i", { status: "idle" })],
+        ]),
+      },
+    ],
+  ]);
+
+  test("counts distinct unread and blocked agents among the shown buffers", () => {
+    expect(
+      tabMarks(["/", "/closed", "/stats", "/quota", "/closed/c1"], targets),
+    ).toEqual({ unread: 0, blocked: 0 });
+    expect(tabMarks(["/agents/storm/u", "/agents/storm/b"], targets)).toEqual({
+      unread: 1,
+      blocked: 1,
+    });
+    // Two splits on the same agent, by label and ID, or with its subagent, count once.
+    expect(
+      tabMarks(
+        [
+          "/agents/storm/u",
+          "/agents/local/u",
+          "/agents/storm/u/subagents/sub1",
+          "/agents/storm/b",
+          "/agents/storm/b#block=1.0.a",
+        ],
+        targets,
+      ),
+    ).toEqual({ unread: 1, blocked: 1 });
+  });
+
+  test("follows the overview's status rules: silenced and manual status override blocked", () => {
+    expect(
+      tabMarks(
+        ["/agents/storm/s", "/agents/storm/m", "/agents/storm/i"],
+        targets,
+      ),
+    ).toEqual({ unread: 0, blocked: 0 });
+    expect(
+      tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets),
+    ).toEqual({ unread: 0, blocked: 0 });
+  });
+});
+
+describe("restoredMissingAgents", () => {
+  const agent = (id: string) => ({ record: { id } }) as unknown as AgentView;
+  const targets = new Map([
+    [
+      "local",
+      {
+        info: { id: "local", label: "storm", status: "online" } as TargetInfo,
+        agents: new Map([["open", agent("open")]]),
+      },
+    ],
+    [
+      "remote",
+      {
+        info: {
+          id: "remote",
+          label: "agent-1",
+          status: "offline",
+        } as TargetInfo,
+        agents: new Map<string, AgentView>(),
+      },
+    ],
+    [
+      "booting",
+      {
+        info: {
+          id: "booting",
+          label: "mac",
+          status: "connecting",
+        } as TargetInfo,
+        agents: new Map<string, AgentView>(),
+      },
+    ],
+  ]);
+
+  test("finds conversations missing from an online machine and leaves offline or open ones alone", () => {
+    const windows = [
+      { id: "1", address: "/" },
+      { id: "2", address: "/agents/storm/open" },
+      { id: "3", address: "/agents/storm/closed-1" },
+      { id: "4", address: "/agents/local/closed-2#block=1.0.a" },
+      { id: "5", address: "/agents/storm/closed-1/subagents/s1" },
+      { id: "6", address: "/agents/agent-1/away" },
+      { id: "7", address: "/agents/mac/connecting-one" },
+      { id: "8", address: "/closed/c1" },
+    ];
+    expect(restoredMissingAgents(windows, targets)).toEqual([
+      {
+        id: "3",
+        address: "/agents/storm/closed-1",
+        machine: "storm",
+        agent: "closed-1",
+      },
+      {
+        id: "4",
+        address: "/agents/local/closed-2#block=1.0.a",
+        machine: "local",
+        agent: "closed-2",
+      },
+      {
+        id: "5",
+        address: "/agents/storm/closed-1/subagents/s1",
+        machine: "storm",
+        agent: "closed-1",
+      },
+    ]);
+  });
 });

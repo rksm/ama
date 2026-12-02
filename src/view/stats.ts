@@ -16,6 +16,8 @@ export interface StatsAgentJson {
   project: string;
   /** "worker" is a sub-agent: an agent that another agent started. */
   kind: "agent" | "meta" | "scratch" | "worker";
+  /** For a worker, its parent's ID (`<machine>:<agent ID>`), or null. */
+  parent: string | null;
   /** The path of its page: the conversation of an open agent, or the closed agent's. Empty for a sub-agent that closed, which has none. */
   page: string;
   /** The agent's current or final harness. */
@@ -281,13 +283,15 @@ export const fmt = {
       return `${Math.floor(s / 3600)} h ${two(Math.floor((s % 3600) / 60))} min`;
     return `${(s / 86400).toFixed(1)} d`;
   },
-  /** A span for a narrow place: "45s", "3m 05s", "2h 10m". */
+  /** A span for a narrow place: "45s", "3m 05s", "2h 10m", "1.5d". */
   short(seconds: number | null): string {
     if (seconds === null) return "–";
     const s = Math.round(seconds);
     if (s < 60) return `${s}s`;
     if (s < 3600) return `${Math.floor(s / 60)}m ${two(s % 60)}s`;
-    return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`;
+    if (s < 86400)
+      return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`;
+    return `${(s / 86400).toFixed(1)}d`;
   },
   usd(n: number | null): string {
     if (n === null) return "–";
@@ -1073,4 +1077,180 @@ export function workingSeries(
       : []),
   ];
   return { buckets: total.buckets, groups: seriesGroups, peaks: total.peak };
+}
+
+// ---- agent age and lifespan ----
+
+/**
+ * Age (in seconds) of `agent` within `[from, to]`, evaluated at
+ * `min(closedAt ?? now, to) - createdAt`. Returns null when `createdAt` is
+ * unknown or the agent was not alive during `[from, to]`.
+ */
+export function agentAgeInSpan(
+  agent: StatsAgentJson,
+  from: number,
+  to: number,
+  now: number,
+): number | null {
+  if (agent.createdAt === null) return null;
+  const end = agent.closedAt ?? now;
+  if (end <= from || agent.createdAt >= to || end <= agent.createdAt)
+    return null;
+  const at = Math.min(end, to);
+  return at > agent.createdAt ? (at - agent.createdAt) / 1000 : null;
+}
+
+export interface AgentAgeSummary {
+  /** Number of agents with a known age in the window. */
+  count: number;
+  /** Median age in seconds, or null when none. */
+  median: number | null;
+  /** 90th-percentile age in seconds, or null when none. */
+  p90: number | null;
+  /** The oldest agent in the window, with its age in seconds, or null when none. */
+  oldest: { agent: StatsAgentJson; age: number } | null;
+}
+
+/** Median, p90, and oldest age (in seconds) across `agents` alive during `[from, to]`. */
+export function agentAgeStats(
+  agents: readonly StatsAgentJson[],
+  from: number,
+  to: number,
+  now: number,
+): AgentAgeSummary {
+  const ages: number[] = [];
+  let oldest: { agent: StatsAgentJson; age: number } | null = null;
+  for (const agent of agents) {
+    const secs = agentAgeInSpan(agent, from, to, now);
+    if (secs === null) continue;
+    ages.push(secs);
+    if (oldest === null || secs > oldest.age) oldest = { agent, age: secs };
+  }
+  return {
+    count: ages.length,
+    median: quantile(ages, 0.5),
+    p90: quantile(ages, 0.9),
+    oldest,
+  };
+}
+
+/** Current age summary (median, p90, oldest) of open agents (`closedAt === null`). */
+export function openAgentAgeStats(
+  agents: readonly StatsAgentJson[],
+  now: number,
+): AgentAgeSummary {
+  const ages: number[] = [];
+  let oldest: { agent: StatsAgentJson; age: number } | null = null;
+  for (const agent of agents) {
+    if (agent.closedAt !== null || agent.createdAt === null) continue;
+    const secs = Math.max(0, (now - agent.createdAt) / 1000);
+    ages.push(secs);
+    if (oldest === null || secs > oldest.age) oldest = { agent, age: secs };
+  }
+  return {
+    count: ages.length,
+    median: quantile(ages, 0.5),
+    p90: quantile(ages, 0.9),
+    oldest,
+  };
+}
+
+/** Median and p90 agent age per bucket, clamped to `[span[0], min(span[1], now)]`. */
+export function agentAgeOver(
+  agents: readonly StatsAgentJson[],
+  span: Span,
+  unit: Unit,
+  now: number,
+): { buckets: Bucket[]; median: (number | null)[]; p90: (number | null)[] } {
+  const all = buckets(span, unit);
+  const end = Math.min(span[1], now);
+  const median: (number | null)[] = [];
+  const p90: (number | null)[] = [];
+  for (const b of all) {
+    const from = Math.max(b.from, span[0]);
+    const to = Math.min(b.to, end);
+    if (to <= from) {
+      median.push(null);
+      p90.push(null);
+      continue;
+    }
+    const stats = agentAgeStats(agents, from, to, now);
+    median.push(stats.median);
+    p90.push(stats.p90);
+  }
+  return { buckets: all, median, p90 };
+}
+
+/** Median agent age per value of `dimension`, largest first. */
+export function agentAgeByDimension(
+  agents: readonly StatsAgentJson[],
+  filter: StatsFilter,
+  span: Span,
+  now: number,
+  dimension: Dimension,
+): { key: string; value: number }[] {
+  const end = Math.min(span[1], now);
+  const groups = new Map<string, StatsAgentJson[]>();
+  for (const a of selectAgents(agents, filter, dimension)) {
+    const key = AGENT_DIMENSION[dimension](a);
+    const list = groups.get(key);
+    if (list) list.push(a);
+    else groups.set(key, [a]);
+  }
+  const picked = new Set(filter.only[dimension] ?? []);
+  return [...groups]
+    .map(([key, list]) => ({
+      key,
+      value: agentAgeStats(list, span[0], end, now).median,
+    }))
+    .filter(
+      (g): g is { key: string; value: number } =>
+        (g.value !== null && g.value > 0) ||
+        (picked.has(g.key) && g.value !== null),
+    )
+    .sort((a, b) => b.value - a.value);
+}
+
+/** Median agent age over the span's buckets, split by a dimension (top groups + OTHER). */
+export function agentAgeSeries(
+  agents: readonly StatsAgentJson[],
+  filter: StatsFilter,
+  span: Span,
+  unit: Unit,
+  now: number,
+  dimension: Dimension,
+  top = 5,
+): Series {
+  const filtered = selectAgents(agents, filter);
+  const all = buckets(span, unit);
+  const end = Math.min(span[1], now);
+  const groups = new Map<string, StatsAgentJson[]>();
+  for (const a of filtered) {
+    const key = AGENT_DIMENSION[dimension](a);
+    const list = groups.get(key);
+    if (list) list.push(a);
+    else groups.set(key, [a]);
+  }
+  const ranked = [...groups]
+    .map(([key, list]) => ({
+      key,
+      list,
+      median: agentAgeStats(list, span[0], end, now).median,
+    }))
+    .filter(
+      (g): g is { key: string; list: StatsAgentJson[]; median: number } =>
+        g.median !== null,
+    )
+    .sort((a, b) => b.median - a.median);
+  const rest = ranked.slice(top).flatMap((g) => g.list);
+  const seriesGroups = [
+    ...ranked.slice(0, top).map((g) => ({
+      key: g.key,
+      values: agentAgeOver(g.list, span, unit, now).median,
+    })),
+    ...(rest.length
+      ? [{ key: OTHER, values: agentAgeOver(rest, span, unit, now).median }]
+      : []),
+  ];
+  return { buckets: all, groups: seriesGroups };
 }

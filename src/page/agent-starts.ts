@@ -1,9 +1,10 @@
 // "Start meta agent" and "Start scratch agent" in the palette of every page.
-// The server starts the agent on this machine, a meta agent in a worktree of
-// config.yaml's meta-repo (BRIEF.org, "Meta agents", src/server/meta.ts), a
-// scratch agent in a new folder under its scratch-dir with the profile that
-// Robert picks (BRIEF.org, "Scratch agents", src/server/scratch.ts), and
-// answers once the store lists it. The window then shows its conversation.
+// The server starts a meta agent on this machine in a worktree of
+// config.yaml's meta-repo (BRIEF.org, "Meta agents", src/server/meta.ts), and a
+// scratch agent on the picked machine (or this machine when there is only one)
+// in a new folder under its scratch-dir with the profile that Robert picks
+// (BRIEF.org, "Scratch agents", src/server/scratch.ts), and answers once the
+// store lists it. The window then shows its conversation.
 
 import type { Config } from "../server/config.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -55,22 +56,39 @@ export function agentStartEntries(
       );
     },
   };
+  const pickScratchProfile = (machine?: string) =>
+    openPalette(
+      profileNames(config).map((profile) => ({
+        label: profile,
+        run: () =>
+          start("a scratch agent", "/api/scratch-agents", {
+            id: agentId("scratch"),
+            workspaceId: randomId(),
+            profile,
+            ...(machine ? { machine } : {}),
+          }),
+      })),
+      "Start a scratch agent with the profile",
+      { signal },
+    );
   const scratch: PaletteEntry = {
     label: "Start scratch agent",
-    run: () =>
+    run: () => {
+      const machines = [...store.targets.values()].map((t) => t.info);
+      if (machines.length <= 1) {
+        pickScratchProfile();
+        return;
+      }
       openPalette(
-        profileNames(config).map((profile) => ({
-          label: profile,
-          run: () =>
-            start("a scratch agent", "/api/scratch-agents", {
-              id: agentId("scratch"),
-              workspaceId: randomId(),
-              profile,
-            }),
+        machines.map((m) => ({
+          label: m.label,
+          aside: m.status === "online" ? undefined : m.status,
+          run: () => pickScratchProfile(m.id),
         })),
-        "Start a scratch agent with the profile",
+        "Start a scratch agent on the machine",
         { signal },
-      ),
+      );
+    },
   };
   return config.metaRepo ? [meta, scratch] : [scratch];
 }

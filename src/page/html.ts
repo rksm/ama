@@ -103,6 +103,9 @@ export const ICONS = {
   stop: `<rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor"/>`,
   // A shell prompt: opens the list of commands, as M-x does.
   commands: `<path d="m5 7 5 5-5 5"/><path d="M12 17h7"/>`,
+  // Chevrons pointing outward/inward: expand or collapse all folds.
+  expand: `<path d="m7 9 5-5 5 5"/><path d="m7 15 5 5 5-5"/>`,
+  collapse: `<path d="m7 4 5 5 5-5"/><path d="m7 20 5-5 5 5"/>`,
 };
 
 /** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */

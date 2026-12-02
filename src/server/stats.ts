@@ -384,6 +384,10 @@ export class Stats {
             : job.labels.includes("scratch")
               ? "scratch"
               : "agent",
+        parent:
+          record.runner.parent !== null
+            ? `${target.label}:${record.runner.parent}`
+            : null,
         page: job.page,
         harness: record.harness ?? conversation?.agent ?? "unknown",
         model: lastModel ?? record.runner.model ?? "unknown",
