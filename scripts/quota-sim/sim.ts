@@ -111,7 +111,12 @@ interface Account {
 }
 
 interface Session {
+  /** The account that affinity binds the conversation to, or null. */
   accountId: number | null;
+  /** The account that holds the conversation's prompt cache, which a restart does not change. */
+  cachedOn: number | null;
+  /** The due turn met a block and waits to retry, so its demand counts once. */
+  blocked: boolean;
   lastTurnAt: number;
   turnsLeft: number;
   turnCost: number;
@@ -369,6 +374,8 @@ export function runWorld(
       const turns = Math.round(3 + world() * 14);
       sessions.push({
         accountId: null,
+        cachedOn: null,
+        blocked: false,
         lastTurnAt: now,
         turnsLeft: turns,
         turnCost: cost / turns,
@@ -384,7 +391,7 @@ export function runWorld(
       const s = sessions[si];
       if (!s || s.nextTurnAt > now) continue;
       const demand = s.turnCost;
-      if (measuring) totalDemand += demand;
+      if (measuring && !s.blocked) totalDemand += demand;
 
       let target: Account | null;
       let failover: "5h" | "7d" | null = null;
@@ -401,20 +408,28 @@ export function runWorld(
       }
 
       if (target === null) {
-        if (measuring) blockedWork += demand;
+        if (measuring && !s.blocked) blockedWork += demand;
+        s.blocked = true;
         s.nextTurnAt = now + RETRY_GAP;
         if (luck() < RETRY_GIVE_UP) sessions.splice(si, 1);
         continue;
       }
 
-      // A failover reads the whole context again without the cache.
+      // A move to another account within the affinity's span, by a
+      // failover or after a restart, reads the whole context again without
+      // the cache.
+      s.blocked = false;
       let rebuild = 0;
-      if (failover && s.context > 0) {
+      const moved =
+        s.cachedOn !== null &&
+        s.cachedOn !== target.id &&
+        now - s.lastTurnAt <= regime.affinityTtlMs;
+      if (moved && s.context > 0) {
         rebuild = Math.min(0.0015, s.context * 0.08);
         if (measuring) {
           cacheOverhead += rebuild;
           if (failover === "5h") failovers5h++;
-          else failovers7d++;
+          else if (failover === "7d") failovers7d++;
         }
       }
 
@@ -428,6 +443,7 @@ export function runWorld(
       if (regime.has5h) target.used5h += charge / regime.cap5hOf7d;
 
       s.accountId = target.id;
+      s.cachedOn = target.id;
       s.lastTurnAt = now;
       s.context += demand;
       s.turnsLeft--;

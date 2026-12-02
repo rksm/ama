@@ -60,7 +60,8 @@ same reader that the live policy uses.
   bursts of workers, and conversations of heavy-tailed size
 - the proxy's routing: 24 h session affinity before priority, smooth
   round-robin within the top tier, and restarts that drop affinity
-- the prompt cache's rebuild cost when a conversation fails over
+- the prompt cache's rebuild cost when a conversation moves to another
+  account, by a failover or after a restart
 
 `validate.ts` defines 10 regimes: 7 Claude pools with fixed clocks, 1 Claude
 pool with on-use clocks over 12 weeks, and 2 Codex pools with credits.
@@ -77,7 +78,8 @@ the paired differences to `legacy`, and a `*` marks one whose interval
 leaves out 0. The tables pool the regimes into three groups:
 
 - served: subscription work served, in account-weeks (more is better)
-- blocked %: share of the demand that found every account cooling
+- blocked %: share of the turns' demand that found every account cooling,
+  each turn counted once however often it retries
 - dry h: hours in which every account was cooling
 - expired: weekly quota that went unused at a reset, in account-weeks
 - failovers 5h / 7d: conversations that moved to another account and
