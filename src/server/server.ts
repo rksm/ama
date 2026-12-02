@@ -633,7 +633,8 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
-      // Ama desktop app logic bundle and SSE stream (app.ts; BRIEF.org, "The backend's side").
+      // Ama desktop app logic bundle and SSE stream (app.ts; BRIEF.org,
+      // "The backend's side").
       [APP_ROUTES.logic]: (req, server) =>
         checkHost(req, server.port, tailnet) ??
         app?.logicRoute(req) ??

@@ -1,4 +1,5 @@
-// Chrome-like browser features for Ama (BRIEF.org, "Links, navigation, permissions, and Chrome features"):
+// Chrome-like browser features for Ama (BRIEF.org, "Links, navigation,
+// permissions, and Chrome features"):
 // - tab context menu (spelling fixes + Add to dictionary, link actions, Copy
 //   image, Cut/Copy/Paste/Select all, Inspect), showing only applicable items;
 // - shared zoom across all tabs via C-+, C-=, C--, C-0 (and Ctrl+wheel),

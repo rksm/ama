@@ -1,8 +1,9 @@
-// Browser checks of the page side of Ama, the desktop app (BRIEF.org, "The bridge and the preload",
-// src/page/app-bridge.ts, keys.ts, keyboard.ts, frame.ts, reload.ts) in
-// headless Chrome with a stand-in window.amaApp injected before page scripts
-// run: app-only keys with and without the bridge, switch-to-tab, saved and
-// marks reports, snapshot capture, and restored tabs with closed agents.
+// Browser checks of the page side of Ama, the desktop app (BRIEF.org,
+// "The bridge and the preload", src/page/app-bridge.ts, keys.ts, keyboard.ts,
+// frame.ts, reload.ts) in headless Chrome with a stand-in window.amaApp
+// injected before page scripts run: app-only keys with and without the bridge,
+// switch-to-tab, saved and marks reports, snapshot capture, and restored tabs
+// with closed agents.
 // Run with `just keys ./test/keys-app.ts`.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";

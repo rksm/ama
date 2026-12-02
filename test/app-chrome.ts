@@ -1,4 +1,5 @@
-// End-to-end check of Ama's Chrome features (BRIEF.org, "Links, navigation, permissions, and Chrome features"):
+// End-to-end check of Ama's Chrome features (BRIEF.org, "Links, navigation,
+// permissions, and Chrome features"):
 // - spellchecker languages from settings (with unknown codes skipped and logged);
 // - context menu items for a link, a misspelled word in an editable field, an
 //   image, and selected text, read from the main process by patching

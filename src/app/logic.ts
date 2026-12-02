@@ -75,13 +75,22 @@ import {
 
 export { NEEDS } from "./needs.ts";
 
-/** How often a failed tab probes the backend before reloading (BRIEF.org, "Links, navigation, permissions, and Chrome features"). */
+/**
+ * How often a failed tab probes the backend before reloading (BRIEF.org,
+ * "Links, navigation, permissions, and Chrome features").
+ */
 const RETRY_MS = 2_000;
 /** Maximum time to wait for a tab's sessionStorage capture during normal saves. */
 const CAPTURE_MS = 500;
-/** Maximum time to wait for a tab's snapshot + storage capture on quit (BRIEF.org, "App sessions"). */
+/**
+ * Maximum time to wait for a tab's snapshot + storage capture on quit
+ * (BRIEF.org, "App sessions").
+ */
 const QUIT_SNAPSHOT_MS = 2_000;
-/** Minimum interval between debounced session saves triggered by `saved` (BRIEF.org, "App sessions"). */
+/**
+ * Minimum interval between debounced session saves triggered by `saved`
+ * (BRIEF.org, "App sessions").
+ */
 const SAVE_DEBOUNCE_MS = 1_000;
 /** How recently a tab must have seen user input for `window.open` to take effect (matches Chrome's 5 s transient activation). */
 const USER_GESTURE_MS = 5_000;

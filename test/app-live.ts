@@ -1,9 +1,10 @@
 // End-to-end check of Ama's live logic against a real test dashboard
-// (BRIEF.org, "The backend's side"): the app loads logic from GET /api/app/logic, appears as
-// app/<id> with the server's commit in GET /api/pages and `ama live status`,
-// answers `ama live eval app/<id> FILE`, swaps to changed logic when the server
-// restarts without restarting the app or reloading its tabs, and keeps the old
-// logic with an error notice in the strip when a new logic throws in attach.
+// (BRIEF.org, "The backend's side"): the app loads logic from
+// GET /api/app/logic, appears as app/<id> with the server's commit in
+// GET /api/pages and `ama live status`, answers `ama live eval app/<id> FILE`,
+// swaps to changed logic when the server restarts without restarting the app or
+// reloading its tabs, and keeps the old logic with an error notice in the strip
+// when a new logic throws in attach.
 //
 // Run with `just app ./test/app-live.ts`.
 // Needs: Linux with GNOME headless session (test/gnome-session.ts), builds the

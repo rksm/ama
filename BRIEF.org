@@ -60,7 +60,7 @@ What "without a restart" means for each component is a decision below. In short:
 - Gate :: the checks that a commit must pass before an apply makes it live.
 - Health check :: what each component must answer after it took a commit.
 - Holder :: the main process of a runner's unit. It owns the agent's harness process and never changes while the agent runs.
-- Logic :: the runner's second process, which holds everything else of the runner. It can end and attach to the holder again. In Ama, the desktop app, the live module served by the backend that swaps in place on top of the fixed bootstrap.
+- Logic :: the runner's second process, which holds everything else of the runner. It can end and attach to the holder again. In Ama, the desktop app, it is the live module that the backend serves and that swaps in place over the fixed bootstrap.
 - Bootstrap :: the fixed main process of Ama, the desktop app, built into the package. It holds the window, the strip view, and the tab views while live logic swaps around them.
 - Ama :: the Electron desktop app of all-my-agents, started with ~ama app~ or =Ama.app=.
 - Meta agent :: an agent that Robert starts to change the app itself.
@@ -151,7 +151,7 @@ Robert made the decisions on Ama, the desktop app, on 2026-12-01 (in six questio
 | Desktop app, logic | 2026-12-01: the backend serves the app's logic, which it builds from its own code, as it builds the pages. The bootstrap swaps the logic in place after each apply, caches the last good logic, and falls back to the package's copy. |
 | Desktop app, old bootstrap | 2026-12-01: when the served logic needs a newer bootstrap, the app keeps its cached or packaged logic, and the strip says that the app needs an update. |
 | Desktop app, live tools | 2026-12-01: ~ama live status~ lists each connected app, and ~ama live eval app/<id>~ runs a module in the app's main process. |
-| Desktop app, strip | 2026-12-01: a local view, which shows also while the backend is down. Of three mockups, Robert picked the look of Emacs's ~tab-bar-mode~ (mockup 2): a 30 px strip of flat Iosevka segments on the inactive mode line's color, 1 px dividers, the selected tab in the mode line's color with a 2 px focus bar on top, the marks as =■= and =●= with counts, and the notices as flat segments on the right. |
+| Desktop app, strip | 2026-12-01: a local view, which shows also while the backend is down. Of three mockups, Robert picked the look of Emacs's ~tab-bar-mode~ (mockup 2, in =~/.local/share/ama-app-mockups/ama-strip-mockups/=): a 30 px strip of flat Iosevka segments on the inactive mode line's color, 1 px dividers, the selected tab in the mode line's color with a 2 px focus bar on top, the marks as =■= and =●= with counts, and the notices as flat segments on the right. |
 | Desktop app, title bar | 2026-12-02: the strip is the window's title bar, with no system title bar. On Linux Electron draws the window buttons at the strip's right end in the strip's colors, and on macOS the traffic lights sit at its left end. Empty strip space drags the window and toggles maximize on double-click, with at least 48 px kept free. Raised ~BOOTSTRAP~ and ~NEEDS~ to 2. |
 | Desktop app, tab keys | 2026-12-01: page commands in =keys.ts= and =config.yaml=, which call the bridge. The app handles a few keys itself, and only while a tab shows no page of the dashboard. |
 | Desktop app, key sets | 2026-12-01: default keys from Emacs's ~C-x t~ set, and Chrome's =C-TAB=, =C-PgUp=, =C-PgDn=, =C-S-PgUp=, and =C-S-PgDn=. No number keys. |
@@ -343,12 +343,12 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 ** Desktop app
 
 - A1 :: Ama runs the dashboard in one Electron window (~electron_45~) with its own 30 px Emacs ~tab-bar-mode~ tab strip as the window's title bar, showing each tab's title, unread and blocked counts, drag reorder, middle-click close, right-click menu, and notices.
-- A2 :: Every key reaches the page first, including =C-n=, =C-w=, =C-t=, and =C-SPC=. Tab and history commands work through =window.amaApp= on Emacs and Chrome keys, while browsers keep their own keys for app-only commands.
+- A2 :: Every key except the zoom keys reaches the page first, including =C-n=, =C-w=, =C-t=, and =C-SPC=. Tab and history commands work through =window.amaApp= on Emacs and Chrome keys, while browsers keep their own keys for app-only commands.
 - A3 :: Sessions save automatically on the client per backend and restore lazily at launch: tabs, order, selected tab, each tab's ~sessionStorage~ and reload snapshot, and a 10-tab reopen stack. A restored or reopened window whose agent closed meanwhile opens =/closed/<id>=.
 - A4 :: The backend builds and serves the app's logic (~GET /api/app/logic~, ~GET /api/app/events~). After each apply, the fixed bootstrap swaps the logic in place without restarting the app or closing tabs, caches the last good logic, falls back on error or version mismatch, and shows a notice in the strip.
 - A5 :: ~ama live status~ lists each connected app as =app/<id>= with its commit and bootstrap version, and ~ama live eval app/<id> FILE~ runs a module in the app's main process against the host.
-- A6 :: Chrome features in the app: context menu (spelling fixes, link and image actions, edit actions, Inspect), shared tab-only zoom that lasts across launches, spellcheck in ~app.spellcheck~ languages, and mouse back and forward buttons.
-- A7 :: Dashboard links open in a new tab after the opener, external links open in the default browser, permissions allow only clipboard read and sanitized write for the backend's top frame, and a failed load shows a local offline page that retries every 2 s.
+- A6 :: Chrome features in the app: context menu (spelling fixes, link and image actions, edit actions, Inspect), shared tab-only zoom that lasts across launches, spellcheck in ~app.spellcheck~ languages on Linux and the system's checker on macOS, and mouse back and forward buttons.
+- A7 :: A permitted ~window.open~ of a dashboard URL opens a new tab after the opener, other web addresses open in the default browser, permissions allow only clipboard read and sanitized write for the backend's top frame, and a failed load shows a local offline page that retries every 2 s.
 - A8 :: One instance runs per data folder. A second ~ama app [URL...]~ focuses the window and opens its URLs as tabs. ~ama app --settings~ prints =config.yaml='s ~app~ section as JSON.
 - A9 :: ~packages.<system>.app~ packages Ama for Linux (desktop entry and Switchboard SVG icon) and macOS (ad hoc signed =Ama.app= with =ama.icns=), installed via ~services.all-my-agents.app.enable~, leaving the default package without Chromium.
 
@@ -834,6 +834,7 @@ Checked on 2026-12-01 against the nixpkgs of =flake.lock=:
 - On Linux, Electron's spellchecker downloads its Hunspell dictionaries from Google's CDN once and keeps them in the data folder. On macOS it uses the system's checker. No text of Robert's leaves the machine.
 - On Wayland, Chromium logs a Vulkan initialization warning line at startup. It is harmless: GPU compositing and rasterization are on, checked in Robert's running app on 2026-12-02.
 - A new or restored ~WebContentsView~ flashes white before its page paints its first frame unless the app sets its background color to the page's background (~--bg~ in =src/page/style.css=).
+- Electron's package adds about 1.3 GiB to each machine's Nix store (from cache.nixos.org), each loaded tab runs a renderer process of its own (which lazy tabs keep down after a launch), and Electron's Chromium can lag a fix in Chrome (which the pin makes an explicit, tested bump).
 
 ** Phase 0's results
 
@@ -1460,7 +1461,7 @@ A scratch agent is a throwaway agent for a quick question, in a folder of its ow
 | Change | What it needs |
 |--------+---------------|
 | The holder | A new package through a NixOS switch, and then each agent's Restart. |
-| Ama's bootstrap, preload, or host shape | Raise ~BOOTSTRAP~ and ~NEEDS~, deploy the new package, and restart Ama. While the running app has an older bootstrap, it keeps its old logic and shows an update notice in the strip. |
+| Ama's bootstrap, preload, or host shape | Raise ~BOOTSTRAP~ (and ~NEEDS~ when the logic needs the new bootstrap), deploy the new package, and restart Ama. While a running app's bootstrap is older than ~NEEDS~, it keeps its old logic and shows an update notice in the strip. |
 | A new Electron version | Update ~electron_45~ (or its pin) and the ~electron~ dev dependency together, deploy the new package, and restart Ama. |
 | A new version of ~claude~, ~codex~, ~pi~, or of an SDK that does not fit the running harness | Each agent's Restart. |
 | A harness's command line: the profile's arguments and environment, the SDK options that become flags | Each agent's Restart. |
@@ -1508,7 +1509,7 @@ The bootstrap is =src/app/bootstrap.ts= with =src/app/preload.ts= and =src/app/h
 5. Waits for ~app.whenReady()~ inside an async start function (not a top-level ~await~, which hangs Electron 45), clears the default menu bar on Linux, and creates the persistent tab session (~persist:ama~) and the strip session (~ama-strip~), both starting with deny-all permission handlers.
 6. Makes the single ~BaseWindow~ (1280x860, title "Ama", ~autoHideMenuBar: true~, background matching the strip) with no system title bar: on Linux ~titleBarStyle: "hidden"~ with a 30 px ~titleBarOverlay~ in the strip's colors, and on macOS ~titleBarStyle: "hiddenInset"~ with traffic lights at ~(10, 9)~. Adds the sandboxed strip ~WebContentsView~ (~--ama-strip~).
 7. Loads the initial logic: tries ~GET /api/app/logic~ if the backend answers within 1 s, else the cached last good logic named by =logic/last-good.json=, else the packaged =logic.js= next to =bootstrap.js=. Before importing any served bundle, it checks ~X-Ama-Needs~ against ~BOOTSTRAP~, checks ~X-Ama-Hash~ and the SHA-256 of the bytes, writes the bundle atomically to =logic/<hash>.mjs= in the data folder (Node imports no HTTP URL), and imports it.
-8. Calls the logic's ~attach(host, signal)~. On success, saves =logic/last-good.json= and prunes stale =.mjs= cache files.
+8. Calls the logic's ~attach(host, signal)~. On success with the backend's logic, saves =logic/last-good.json= and prunes stale =.mjs= cache files.
 9. Opens ~/api/app/events?app-id=<id>&code=<hash>&bootstrap=<n>~ and reconnects after the server's ~retry:~ delay (300 ms by default, or exponential backoff up to 30 s on HTTP errors). On a ~code~ event with a new hash:
    - If ~needs > BOOTSTRAP~, keeps the running logic and shows an update notice in the strip.
    - Otherwise fetches ~GET /api/app/logic?hash=<hash>~ (5 s timeout). Permanent errors (bad headers, hash mismatch, import error, or an ~attach~ throw) mark the hash failed so the bootstrap skips it. Transient fetch errors retry with exponential backoff (2 s to 30 s).
@@ -1522,7 +1523,7 @@ The host (~AppHost~ in =src/app/host.ts=) is the long-lived object that survives
 - ~host.on(emitter, event, listener)~ attaches a listener and removes it automatically when the logic's signal aborts, returning an early-cleanup function.
 - ~host.handle(channel, handler)~ registers an ~ipcMain.handle~ handler and removes it when the signal aborts.
 
-~BOOTSTRAP~ is an integer in =src/app/bootstrap.ts= (currently 2), and =src/app/needs.ts= exports the integer that the logic needs, ~NEEDS~ (currently 2). Any change to the bootstrap, the preload, or the host's shape raises both.
+~BOOTSTRAP~ is an integer in =src/app/bootstrap.ts= (currently 2), and =src/app/needs.ts= exports the integer that the logic needs, ~NEEDS~ (currently 2). Any change to the bootstrap, the preload, or the host's shape raises ~BOOTSTRAP~. ~NEEDS~ rises only when the logic starts to use what the new bootstrap adds.
 
 ** The app's logic
 
@@ -1579,7 +1580,7 @@ On the page, =src/page/app-bridge.ts= returns =window.amaApp= or ~null~. =src/pa
 - Each tab is a ~WebContentsView~ in partition ~persist:ama~, sharing ~localStorage~ and IndexedDB (drafts, attachments, kill ring) while keeping its own document, history, and ~sessionStorage~.
 - Each tab view gets the dashboard's page background color (~#f7f8fa~ light, ~#1f2329~ dark, matching ~--bg~ in =src/page/style.css=) at creation and on theme changes, so a new or restored tab does not flash white before its first frame.
 - Only the selected tab is visible and has keyboard focus. Hidden tabs stay invisible so their unread conversations stay unread until selected.
-- The strip is a 30 px local view across the top of the window, styled after Emacs's ~tab-bar-mode~ (mockup 2): flat Iosevka segments on the inactive mode line's color (~--hdr~), 1 px dividers, the selected tab in ~--ml~ with a 2 px ~--focus~ bar along the top, blocked (=■=) and unread (=●=) marks with counts (hidden on unloaded tabs), a muted style for unloaded restored tabs, a =+= button for a new tab, and flat notice segments on the right (dismissible for bootstrap errors and update notices, persistent while the backend is down). With 8 or more tabs, the strip switches to a compact layout (~many~, max 170 px per tab, without count numbers). The strip follows the dashboard's light or dark theme (read from the selected tab's ~data-theme~ attribute, else the OS theme).
+- The strip is a 30 px local view across the top of the window, styled after Emacs's ~tab-bar-mode~ (mockup 2): flat Iosevka segments on the inactive mode line's color (~--hdr~), 1 px dividers, the selected tab in ~--ml~ with a 2 px ~--focus~ bar along the top, each tab's title, blocked (=■=) and unread (=●=) marks with counts (hidden on unloaded tabs), and close button, a muted style for unloaded restored tabs, a =+= button for a new tab, and flat notice segments on the right (dismissible for bootstrap errors and update notices, persistent while the backend is down). With 8 or more tabs, the strip switches to a compact layout (~many~, max 170 px per tab, without count numbers). The strip follows the dashboard's light or dark theme (read from the selected tab's ~data-theme~ attribute, else the OS theme).
 - The strip is the window's title bar. Empty space in the strip (~-webkit-app-region: drag~) drags the window and toggles maximize on double-click, with a spacer keeping at least 48 px draggable even with many tabs. Tabs, buttons, and notices are ~no-drag~. On Linux, Electron's Window Controls Overlay places the window buttons at the right end in the strip's colors. On macOS, the traffic lights sit at the left end with a 72 px inset (removed in fullscreen). Under GNOME on Wayland, the window keeps its drop shadow and edge/corner resizing.
 - Clicking a tab selects it, middle-clicking closes it, and dragging past 5 px reorders it without selecting or closing it. Right-clicking opens a native menu with Reload, Rename, Close, and Close other tabs. After clicks or drags in the strip, keyboard focus returns to the selected tab.
 - The window's title matches the selected tab's ~document.title~ (or "Ama" before load), so ~rename-tab~ sets both the strip tab and the window title.
@@ -1604,8 +1605,8 @@ The tab and history commands are page commands in =src/page/keys.ts= and =config
 
 - App-only commands bind their keys only when =window.amaApp= is present. In a browser, the browser keeps those keys, and invoking the command from the palette echoes "This command needs the Ama app".
 - While a tab does not show a dashboard page (such as the local offline page), the logic intercepts =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-T=, =C-r=, and =F5= in ~before-input-event~.
-- Zoom belongs to the app: =src/app/chrome.ts= intercepts =C-+=, =C-==, =C--=, and =C-0= (ignoring =C-_= and Alt/Meta chords) and Ctrl+wheel (~zoom-changed~) in every tab and in the strip. One zoom factor (25% to 500%, Chrome's preset steps) applies to all tab views, persists in =zoom.json= in the data folder, and keeps the strip at 100% so its 30 px height never changes.
-- On Linux, the app removes the menu bar so every key reaches the page. On macOS, =src/app/menu.ts= installs Ama (Hide, Hide Others, Unhide, Quit) and Edit (Undo, Redo, Cut, Copy, Paste, Select All). Chromium delivers Cmd keys to the page first and hands unhandled keys to the menu.
+- Zoom belongs to the app: =src/app/chrome.ts= intercepts =C-+=, =C-==, =C--=, and =C-0= (ignoring =C-_= and Alt/Meta chords) and Ctrl+wheel (~zoom-changed~) in every tab and in the strip. One zoom factor (25% to 500%, Chrome's preset steps) applies to all tab views, persists in =zoom.json= in the data folder, and keeps the strip at 100% so its 30 px height never changes. A =config.yaml= binding of one of these keys never reaches the page in Ama.
+- On Linux, the app removes the menu bar so no menu shortcut intercepts keys before the page (aside from the zoom keys and the offline-tab keys above). On macOS, =src/app/menu.ts= installs Ama (Hide, Hide Others, Unhide, Quit) and Edit (Undo, Redo, Cut, Copy, Paste, Select All). Chromium delivers Cmd keys to the page first and hands unhandled keys to the menu.
 
 ** App sessions
 
@@ -1638,7 +1639,7 @@ The tab and history commands are page commands in =src/page/keys.ts= and =config
 - ~ama live eval app/<id> FILE~ transpiles the TypeScript file, allows runtime imports only of ~electron~ and ~node:*~ built-ins, serves it at ~/api/eval/<token>~, and waits up to 60 s for the app's answer.
 - The live apply gate (=src/live/gate.ts=) builds =src/app/logic.ts= with the same arguments, so a broken logic stops an apply. The apply's health check does not wait for connected apps: an app that fails to attach keeps its old logic and shows as "older code" in ~ama live status~.
 
-** Config and ~ama app~
+** Config and ama app
 
 - =config.yaml='s ~app~ section holds ~url~ (default ~null~, meaning =http://127.0.0.1:4781=) and ~spellcheck~ (default ~[en-US, de-DE]~). See [[*Config file]].
 - ~ama app [URL...]~ (=src/server/app.ts=) spawns ~$AMA_APP~ with all arguments, failing when ~$AMA_APP~ is unset.
@@ -1658,9 +1659,9 @@ The tab and history commands are page commands in =src/page/keys.ts= and =config
 
 ** Security of the desktop app
 
-- The served logic runs with Robert's rights in Electron's main process. The app accepts only trusted backend URLs (~isTrustedBackendUrl~ in =src/app/rules.ts~): HTTPS (such as the tailnet with Tailscale's certificate and Robert's login), or plain HTTP on loopback only (=127.0.0.1=, =localhost=, =[::1]=).
+- The served logic runs with Robert's rights in Electron's main process. The app accepts only trusted backend URLs (~isTrustedBackendUrl~ in =src/app/rules.ts=): HTTPS (such as the tailnet with Tailscale's certificate and Robert's login), or plain HTTP on loopback only (=127.0.0.1=, =localhost=, =[::1]=). Storm can already run commands on the Macs over SSH, so trusting the served logic adds no new boundary.
 - Tab views and the strip view run with ~contextIsolation: true~, ~sandbox: true~, and ~nodeIntegration: false~.
-- Only the backend's top frame (excluding ~/api~ and ~/api/*~) receives =window.amaApp= and clipboard permissions. Only the strip view's top frame receives =window.amaStrip~ and may call ~ama:strip~.
+- Only the backend's top frame receives clipboard permissions, and only when its path is not ~/api~ or ~/api/*~ does it also receive =window.amaApp=. Only the strip view's top frame receives =window.amaStrip= and may call ~ama:strip~.
 - Artifact iframes keep their sandboxed unique origin, receive no bridge, and cannot trigger unprompted ~window.open~ tabs or external browser launches.
 
 * The app
@@ -3209,7 +3210,7 @@ The other commands need no dashboard:
 - ~ama mcp~ reads and changes the MCP servers in the harnesses' config files of this machine ([[*The MCP command]]).
 - ~ama show FILE [--title TITLE]~ shows an HTML page or a picture in the conversation of the agent that runs it ([[*Artifacts]]).
 - ~ama quota [--me | --agent ID] [--model MODEL] [--session NAME] [--format md|json]~ prints the model accounts' quota and forecasts from the snapshot pushed to this machine's runtime folder, and with ~--me~ or ~--agent ID~ adds that agent's and its local workers' spend and estimated quota window share ([[*Quota]]).
-- ~ama app [URL...]~ runs Ama, the desktop app, through ~$AMA_APP~ with any URLs to open, and fails when ~$AMA_APP~ is unset. ~ama app --settings [--config FILE]~ prints =config.yaml='s ~app~ section as JSON, for the app's bootstrap ([[*Config and ~ama app~]]).
+- ~ama app [URL...]~ runs Ama, the desktop app, through ~$AMA_APP~ with any URLs to open, and fails when ~$AMA_APP~ is unset. ~ama app --settings [--config FILE]~ prints =config.yaml='s ~app~ section as JSON, for the app's bootstrap ([[*Config and ama app]]).
 - ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, ~close~, which tells it how it closes itself, ~quota~, which tells it how it checks model pool quota and paces work, and ~live~, which tells a meta agent how it changes the running app.
 - ~ama run~ is an agent's runner, which only its unit starts.
 
@@ -3242,7 +3243,7 @@ Robert opens the dashboard from his other machines at =https://storm.example.ts.
 - Unit tests run the runner's code in the test process with the fake harness, without a unit.
 - Unit tests of an adapter replay recorded protocol lines through a fake child process and check the record and the answers. The lines are fixtures under =src/runner/fixtures/<harness>/=.
 - The smoke check and the browser checks start fake agents as real units: systemd user units on Linux, and launchd jobs on macOS. ~just live~ runs on Linux only, as the live changes do.
-- ~just app~ (=test/app*.ts=) runs Ama against fake agents inside a private headless GNOME Wayland session with IBus (=test/gnome-session.ts=) or a private Xvfb display with =xdotool=, never on Robert's display, with temporary ~HOME~ and ~--user-data-dir~.
+- ~just app~ (=test/app*.ts=) runs Ama against fake agents inside a private headless GNOME Wayland session with IBus (=test/gnome-session.ts=) or a private Xvfb display with =xdotool=, never on Robert's display, with temporary ~HOME~ and ~--user-data-dir~. Each check builds the app's files with ~bun build~ and runs ~electron_45~, or the program that ~$AMA_APP~ names (such as ~nix build .#app~).
 - A test stops only the units that it started, by the names it gave them.
 - A live check runs a real harness in a scratch folder, with copies of the configs (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~), in a session of its own.
 
