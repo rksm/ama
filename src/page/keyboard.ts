@@ -3448,6 +3448,22 @@ async function switchToTab(): Promise<void> {
   );
 }
 
+/** Goes to the tab at place `n` of the app's strip (s-1 to s-9). */
+async function selectTabAt(n: number): Promise<void> {
+  const bridge = appBridge();
+  if (!bridge) {
+    echo(NEEDS_APP);
+    return;
+  }
+  try {
+    const tab = (await bridge.call("tabs", {}))[n - 1];
+    if (tab) await bridge.call("select-tab", { id: tab.id });
+    else echo(`No tab ${n}`);
+  } catch (err) {
+    echo(`Going to tab ${n} failed: ${errorMessage(err)}`);
+  }
+}
+
 const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   help: () => {
     const page = active();
@@ -3518,6 +3534,15 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
   "reopen-tab": () => callApp("reopen-tab", {}),
   "switch-to-tab": () => void switchToTab(),
   "close-other-tabs": () => callApp("close-other-tabs", {}),
+  "select-tab-1": () => void selectTabAt(1),
+  "select-tab-2": () => void selectTabAt(2),
+  "select-tab-3": () => void selectTabAt(3),
+  "select-tab-4": () => void selectTabAt(4),
+  "select-tab-5": () => void selectTabAt(5),
+  "select-tab-6": () => void selectTabAt(6),
+  "select-tab-7": () => void selectTabAt(7),
+  "select-tab-8": () => void selectTabAt(8),
+  "select-tab-9": () => void selectTabAt(9),
   "history-back": () => {
     if (!appBridge()) {
       echo(NEEDS_APP);

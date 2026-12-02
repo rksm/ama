@@ -287,6 +287,19 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
     { command: "select-tab", args: { id: "t2" } },
   ]);
 
+  // s-2 goes to the strip's second tab, and s-3 says that there is none.
+  await clearCalls();
+  await press("s-2");
+  await until(`window.__appCalls.some((c) => c.command === "select-tab")`);
+  expect(await bridgeCalls()).toEqual([
+    { command: "tabs", args: {} },
+    { command: "select-tab", args: { id: "t2" } },
+  ]);
+  await clearCalls();
+  await press("s-3");
+  await until(`document.getElementById("echo")?.textContent === "No tab 3"`);
+  expect(await bridgeCalls()).toEqual([{ command: "tabs", args: {} }]);
+
   // M-← and M-→ step through the tab's history, also from the conversation's prompt box.
   await js(
     `document.querySelector('a[href="${agentAddress(agents.open)}"]').click()`,

@@ -173,6 +173,19 @@ const PREFIX_ARGUMENT = {
   keys: ["C-u"],
 } as const;
 
+/**
+ * The app-only command that goes to the tab at place `n` of the strip, on
+ * s-n, as Chrome's Ctrl-1 to Ctrl-9 and Emacs's tab-bar-select-tab do.
+ */
+function selectTab<N extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9>(n: N) {
+  return {
+    name: `select-tab-${n}`,
+    label: `Go to tab ${n}`,
+    keys: [`s-${n}`],
+    appOnly: true,
+  } as const;
+}
+
 export const EVERYWHERE = {
   title: "Everywhere, also in text fields",
   context: "everywhere",
@@ -241,6 +254,15 @@ export const EVERYWHERE = {
       keys: ["C-x t RET"],
       appOnly: true,
     },
+    selectTab(1),
+    selectTab(2),
+    selectTab(3),
+    selectTab(4),
+    selectTab(5),
+    selectTab(6),
+    selectTab(7),
+    selectTab(8),
+    selectTab(9),
     {
       name: "close-other-tabs",
       label: "Close every other tab",
