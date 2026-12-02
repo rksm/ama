@@ -67,6 +67,11 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
     else if (e.shiftKey && e.code === "Comma") key = "<";
     else if (e.shiftKey && e.code === "Period") key = ">";
   }
+  // Chrome on macOS gives Cmd-Shift-T the key "t", where Linux gives "T".
+  // A letter names its Shift by its case, so a chord with Shift takes the
+  // upper case. Plain Shift stays as it is, so Caps Lock still types.
+  if (e.shiftKey && (e.metaKey || e.ctrlKey) && /^[a-z]$/.test(key))
+    key = key.toUpperCase();
   const named = NAMED[key];
   const printable = named === undefined && [...key].length === 1;
   return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${e.shiftKey && !printable ? "S-" : ""}${e.metaKey ? "s-" : ""}${named ?? key}`;

@@ -51,6 +51,15 @@ describe("keyName", () => {
     expect(name("<", { shiftKey: true, altKey: true })).toBe("M-<");
   });
 
+  test("a letter with Shift and Cmd or Ctrl is upper case, as macOS gives it lower case", () => {
+    expect(name("t", { shiftKey: true, metaKey: true })).toBe("s-T");
+    expect(name("T", { shiftKey: true, metaKey: true })).toBe("s-T");
+    expect(name("t", { shiftKey: true, ctrlKey: true })).toBe("C-T");
+    expect(name("t", { metaKey: true })).toBe("s-t");
+    // Caps Lock with Shift types a lower case letter, and stays so.
+    expect(name("t", { shiftKey: true })).toBe("t");
+  });
+
   test("Ctrl and Alt come first, in Emacs order", () => {
     expect(name("n", { ctrlKey: true })).toBe("C-n");
     expect(name("x", { altKey: true })).toBe("M-x");
