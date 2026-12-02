@@ -9,7 +9,7 @@
 // RemoteDesktop API, so they pass through the compositor's keymap, focus,
 // and IBus. The keymap is US.
 
-import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -132,6 +132,78 @@ export async function tool(pkg: string, bin: string): Promise<string> {
   const out =
     await Bun.$`nix build --inputs-from ${repo} nixpkgs#${pkg} --no-link --print-out-paths`.text();
   return `${out.trim().split("\n")[0]}/bin/${bin}`;
+}
+
+/**
+ * Builds Ama's bootstrap.js, preload.cjs, and packaged logic.js with `bun build`
+ * into `dir/app` and returns `[electron_45, appDir]`, or `[AMA_APP]` when set.
+ */
+export async function buildApp(dir: string): Promise<string[]> {
+  if (process.env.AMA_APP) return [process.env.AMA_APP];
+  const appDir = join(dir, "app");
+  mkdirSync(appDir, { recursive: true });
+  await Bun.write(
+    join(appDir, "package.json"),
+    JSON.stringify({ name: "Ama", type: "module", main: "bootstrap.js" }),
+  );
+  const root = join(import.meta.dir, "..");
+  for (const [entry, out, format] of [
+    ["src/app/bootstrap.ts", "bootstrap.js", "esm"],
+    ["src/app/preload.ts", "preload.cjs", "cjs"],
+    ["src/app/logic.ts", "logic.js", "esm"],
+  ] as const) {
+    const res = Bun.spawnSync(
+      [
+        process.execPath,
+        "build",
+        join(root, entry),
+        "--target=node",
+        `--format=${format}`,
+        "--external=electron",
+        `--outfile=${join(appDir, out)}`,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    if (res.exitCode !== 0) {
+      throw new Error(`bun build ${entry}: ${res.stderr.toString().trim()}`);
+    }
+  }
+  const electron =
+    process.env.AMA_ELECTRON || (await tool("electron_45", "electron"));
+  return [electron, appDir];
+}
+
+/**
+ * Writes a stand-in `ama` script in `dir` that answers `ama app --settings`
+ * with `url` and default spellcheck languages, so checks never read Robert's
+ * config.yaml.
+ */
+export async function writeFakeAma(dir: string, url: string): Promise<string> {
+  const path = join(dir, "fake-ama");
+  const settings = JSON.stringify({ url, spellcheck: ["en-US", "de-DE"] });
+  await Bun.write(
+    path,
+    `#!/bin/sh\nif [ "$1" = "app" ] && [ "$2" = "--settings" ]; then\n  printf '%s\\n' '${settings}'\n  exit 0\nfi\nexit 1\n`,
+  );
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** Waits until `read` gives `expected`, and else names what it gave last. */
+export async function untilIs<T>(
+  what: string,
+  read: () => Promise<T>,
+  expected: T,
+  ms = 10_000,
+): Promise<void> {
+  let last: unknown;
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) {
+    last = await read().catch((err) => `(${err})`);
+    if (JSON.stringify(last) === JSON.stringify(expected)) return;
+  }
+  throw new Error(
+    `timed out waiting for ${what}: ${JSON.stringify(last)}, not ${JSON.stringify(expected)}`,
+  );
 }
 
 /**
