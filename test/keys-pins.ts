@@ -526,6 +526,14 @@ test("a pin of a block on an older page shows in the box, and a pin of another c
   expect(await boxOpen()).toBe(true);
   // The list's block was not loaded: the page holds the newest 100 entries.
   expect(await keyWith("The oldest answer")).toBeUndefined();
+  // The list starts on the pin that the box shows.
+  await press("C-x r l");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await text(`#palette-list li[aria-selected="true"] .label`),
+  ).toStartWith("The oldest answer");
+  await press("C-g");
+  await until(`!document.getElementById("palette").open`);
 });
 
 test("a closed agent's page shows its pins without a prompt box, and pins nothing", async () => {

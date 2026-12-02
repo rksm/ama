@@ -2760,7 +2760,7 @@ The conversation page (=src/page/pins.ts=, =src/page/conversation.ts=):
 - The conversation, the open pin box, and the open side chat are the page's parts, in that order above the prompt box. =M->= goes to the end of the part that holds the cursor, and from there to the end of the next part, and last to the end of the prompt box. =M-<= goes the other way, to the parts' starts. With ~windmove-prompts~, =s-n= and =s-p= step from part to part and into the prompt box, each part back to where its cursor last was, and go on to the window above or below only from the conversation or the prompt box (see [[*Frame and buffers]]).
 - =M-.= goes to the pinned block in the conversation, also when it sits on an older page, which it loads, as an agent link to a block does. =M-,= goes back to where =M-.= left: the scroll, the selection, and the focus of the prompt box.
 - The box shows a pin whose block the page did not load from its line, which it loads once (~GET entry?at=~).
-- =C-x r l= lists the pins in the palette, with Show it in the pin box (=RET=), Go to the block, Rename, and Unpin.
+- =C-x r l= lists the pins in the palette, with Show it in the pin box (=RET=), Go to the block, Rename, and Unpin. The list starts on the pin that the box shows.
 
 ** Recently closed agents
 

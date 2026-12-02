@@ -3493,7 +3493,7 @@ export function openConversation(
       }
     }
 
-    /** C-x r l: the pins, to show one in the box, go to it, rename it, or unpin it. */
+    /** C-x r l: the pins, to show one in the box, go to it, rename it, or unpin it, starting on the pin that the box shows. */
     function listPins(): void {
       const items = pinBox?.items() ?? [];
       if (!items.length) {
@@ -3535,7 +3535,14 @@ export function openConversation(
               ]
             : []),
         ],
-        { signal },
+        // The list starts on the pin that the box shows.
+        {
+          signal,
+          start: Math.max(
+            0,
+            items.findIndex((item) => item.block === pinBox?.current()),
+          ),
+        },
       );
     }
 
