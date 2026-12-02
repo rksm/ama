@@ -913,10 +913,14 @@ test("a runner that writes its close and ends between a reader's read and its ch
   };
   const last = join(root, "last.json");
   await writeWhole(last, { ...live, id: "a2", activity: "closed", closed });
-  // The reader asks systemctl once it finds no socket: by then the runner
-  // wrote its close and ended. The PATH holds only the stand-ins.
+  // The reader asks systemctl, or launchctl on macOS, once it finds no
+  // socket: by then the runner wrote its close and ended. The PATH holds
+  // only the stand-ins.
   await writeScript(
-    join(env.PATH as string, "systemctl"),
+    join(
+      env.PATH as string,
+      process.platform === "darwin" ? "launchctl" : "systemctl",
+    ),
     `${Bun.which("mv")} -f ${last} ${join(dir, RECORD)}; echo inactive`,
   );
   expect((await ama(["agent", "get", "a2"])).json().closed).toEqual(closed);

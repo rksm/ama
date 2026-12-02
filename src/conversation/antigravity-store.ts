@@ -34,6 +34,17 @@ import { isShown } from "./entries.ts";
  */
 export const AGENT_FOLDERS = "ama";
 
+/**
+ * Opens agy's SQLite store, also only to read it. Not `readonly`: Apple's
+ * SQLite, which Bun uses on macOS, cannot open a WAL database read-only while
+ * its `-wal` and `-shm` files are missing, as after agy exits (SQLITE_CANTOPEN).
+ * A read-write open creates them, as a read-only open does on Linux. It never
+ * creates the database itself.
+ */
+function openStore(dbPath: string): Database {
+  return new Database(dbPath, { readwrite: true });
+}
+
 /** SQLite step_type values observed in agy 1.5.17 (docs/antigravity/SHORTCOMINGS.org). */
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -105,13 +116,13 @@ function uriToPath(raw: string): string | null {
 
 /**
  * Reads the working folder of an Antigravity conversation from its SQLite
- * `trajectory_metadata_blob` ('main'), opening the database strictly read-only.
+ * `trajectory_metadata_blob` ('main'). It only reads the database.
  * Field 7 (repeated URI) and field 1.1 (workspace metadata URI) both record
  * the session's cwd first as a percent-encoded `file://` URI (BRIEF.org, "Antigravity's ACP mode").
  * Returns null when the blob has no workspace URI.
  */
 export function readAntigravityCwd(dbPath: string): string | null {
-  const db = new Database(dbPath, { readonly: true });
+  const db = openStore(dbPath);
   try {
     assertSchema(db, { trajectory_metadata_blob: ["id", "data"] });
     const meta = db
@@ -154,7 +165,7 @@ export function readAntigravityCwd(dbPath: string): string | null {
 /**
  * Looks for an Antigravity session under `geminiDir`: in agy's default data
  * folder (`antigravity-cli`, used by terminal `agy`) and in each agent's own
- * data folder (`ama/<agent ID>`). Opens only read-only; returns the newest
+ * data folder (`ama/<agent ID>`). It only reads the stores; returns the newest
  * matching data folder and its decoded working directory, or null if absent.
  */
 export function findAntigravitySession(
@@ -346,7 +357,7 @@ function rewindDb(
   if (!existsSync(dbPath)) {
     throw new Error(`Antigravity conversation store not found: ${dbPath}`);
   }
-  const db = new Database(dbPath, cut ? undefined : { readonly: true });
+  const db = openStore(dbPath);
   try {
     assertSchema(db, {
       steps: ["idx", "step_type"],
@@ -509,7 +520,7 @@ function copyConversation(
     // 2. Snapshot SQLite with VACUUM INTO (consistent even with an active WAL).
     mkdirSync(dirname(dst.db), { recursive: true, mode: 0o700 });
     rmSync(dstDbPart, { force: true });
-    const srcDb = new Database(src.db, { readonly: true });
+    const srcDb = openStore(src.db);
     try {
       assertSchema(srcDb, {
         trajectory_meta: ["trajectory_id", "cascade_id"],
@@ -619,7 +630,7 @@ export function writeAntigravitySwitchMarker(
   if (!existsSync(dbPath)) {
     throw new Error(`Antigravity conversation store not found: ${dbPath}`);
   }
-  const db = new Database(dbPath, { readonly: true });
+  const db = openStore(dbPath);
   let maxIdx: number;
   try {
     assertSchema(db, { steps: ["idx"] });
