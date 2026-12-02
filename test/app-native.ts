@@ -173,35 +173,31 @@ const url = (agent: string) =>
 // ---------------------------------------------------------------------------
 // The checks (run in order on one Ama instance, as a person uses it)
 
-// Known failure in src/app/logic.ts: drainPendingUrls() calls openDashboardTab()
-// with select: true for every CLI URL before any view finishes loading, and
-// did-finish-load never re-focuses the selected tab. Launching with two URLs
-// leaves the earlier hidden tab with document.hasFocus() === true and the
-// visible selected tab unfocused (["/agents/local/a2 hidden focus",
-// "/agents/local/a1 shown -"]).
-test.skip("launching with multiple CLI URLs focuses the selected tab (known bug in src/app/logic.ts)", () => {});
-
-test("two tabs load on GNOME Wayland; only the selected one shows and has focus in its prompt box", async () => {
+test("launching with multiple CLI URLs loads all tabs and focuses only the selected one", async () => {
   if (!gnome) throw new Error("gnome not started");
   client = await gnome.spawn(
-    appArgs(appCmd, join(session.dir, "user-data"), "wayland", [url("a1")]),
+    appArgs(appCmd, join(session.dir, "user-data"), "wayland", [
+      url("a1"),
+      url("a2"),
+    ]),
     { AMA_BIN: fakeAma },
   );
-  await until("a1 page", () => pages().length === 1, 30_000);
-  await untilCurrent(conversation("a1"));
-  const a1 = pageAt(conversation("a1"));
-  // Open a2 in a second tab (so strip order is [a1, a2]) and switch back to a1.
-  await inPage(
-    a1,
-    `window.amaApp.call("new-tab", { address: ${JSON.stringify(conversation("a2"))} })`,
-  );
   await until("two pages", () => pages().length === 2, 30_000);
+  // The last CLI URL (a2) is selected and focused; earlier a1 stays hidden and unfocused.
   await untilCurrent(conversation("a2"));
+  const a1 = pageAt(conversation("a1"));
+  const a2 = pageAt(conversation("a2"));
+  await until("focus in a2's box", () => boxFocused(a2));
+  expect(
+    (await seen()).find((p) => p.path === conversation("a1")),
+  ).toMatchObject({ visible: false, focus: false });
+  // Switch back to a1 so the remaining checks run on a1.
   await gnome.press("C-S-TAB");
   await untilCurrent(conversation("a1"));
   await until("focus in a1's box", () => boxFocused(a1));
-  const a2 = (await seen()).find((p) => p.path === conversation("a2"));
-  expect(a2).toMatchObject({ visible: false, focus: false });
+  expect(
+    (await seen()).find((p) => p.path === conversation("a2")),
+  ).toMatchObject({ visible: false, focus: false });
   expect(await inPage<string>(a1, "document.title")).toBe("a1 · desktop");
   await untilIs("native window title", nativeTitle, "a1 · desktop");
   expect(await gnome.processes()).toContain("ibus-daemon");

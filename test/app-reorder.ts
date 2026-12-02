@@ -2,7 +2,7 @@
 // trial's reorder.ts): C-S-PgUp, C-S-PgDn, and C-x t m move the selected tab
 // and stop at either end while preserving its document, focus, and draft;
 // C-PgDn / C-PgUp and close-tab follow the new order; a configured key binding
-// overrides C-S-PgDn. Strip drag is marked todo until drag lands on `app`.
+// overrides C-S-PgDn; dragging a tab in the strip reorders without selecting.
 //
 // Run with `just app ./test/app-reorder.ts`.
 // Needs: Linux with GNOME headless session (test/gnome-session.ts), builds the
@@ -311,4 +311,58 @@ test("closing the moved tab selects its neighbor in the new order", async () => 
   await untilSelected(1, "a3");
 });
 
-test.todo("dragging tabs in the strip reorders them (waiting for strip drag on app)", () => {});
+test("dragging a tab in the strip reorders it without selecting or closing it", async () => {
+  if (!dashboard) throw new Error("dashboard not started");
+  // Order is [a2, a3] with a3 selected at index 1. Drag unselected a2 right past a3.
+  const drag = async (fromIndex: number, toRightOfIndex: number) => {
+    const answer = await dashboard?.pages.evaluate(
+      appId,
+      `export default async (host) => {
+        const wc = host.strip.webContents;
+        const rects = await wc.executeJavaScript(\`
+          [...document.querySelectorAll(".strip-tab")].map((el) => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, width: r.width, midX: r.left + r.width / 2, midY: r.top + r.height / 2 };
+          })
+        \`);
+        const from = rects[${fromIndex}];
+        const to = rects[${toRightOfIndex}];
+        const toX = Math.round(${toRightOfIndex} > ${fromIndex} ? to.midX + 10 : to.left + 4);
+        const y = Math.round(from.midY);
+        wc.sendInputEvent({ type: "mouseDown", x: Math.round(from.midX), y, button: "left", clickCount: 1 });
+        wc.sendInputEvent({ type: "mouseMove", x: toX, y, modifiers: ["leftButtonDown"] });
+        wc.sendInputEvent({ type: "mouseUp", x: toX, y, button: "left", clickCount: 1 });
+        return true;
+      };`,
+      "app",
+    );
+    if (!answer?.ok) throw new Error(`strip drag eval: ${answer?.error}`);
+  };
+
+  await drag(0, 1);
+  await waitFor(
+    async () =>
+      (await stripTabs()).map((t) => t.title).join(",") ===
+      "a3 · desktop,a2 · desktop",
+    "dragged a2 right past a3",
+  );
+  // a3 stayed selected (now at index 0) and nothing closed.
+  expect(await stripTabs()).toEqual([
+    { title: "a3 · desktop", selected: true },
+    { title: "a2 · desktop", selected: false },
+  ]);
+  expect(pages().length).toBe(2);
+
+  // Drag a2 back left to index 0 -> [a2, a3], a3 still selected.
+  await drag(1, 0);
+  await waitFor(
+    async () =>
+      (await stripTabs()).map((t) => t.title).join(",") ===
+      "a2 · desktop,a3 · desktop",
+    "dragged a2 back left to index 0",
+  );
+  expect(await stripTabs()).toEqual([
+    { title: "a2 · desktop", selected: false },
+    { title: "a3 · desktop", selected: true },
+  ]);
+});

@@ -465,7 +465,7 @@ describe("Ama desktop app", () => {
       () => dashboard?.stop(),
       () => session?.stop(),
     );
-  });
+  }, 30_000);
 
   test(
     "tabs open, switch, close, keep independent sessionStorage, and reopen with seed",
