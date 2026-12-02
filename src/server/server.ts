@@ -126,16 +126,6 @@ import { loadStats, Stats, statsFile } from "./stats.ts";
 import { otherWords } from "./words.ts";
 import { workspaceRoute } from "./workspaces.ts";
 
-/**
- * The app's icon, which src/page/app.webmanifest names as /icon.svg. Chrome
- * ignores an SVG icon in a data: URL there, and Bun gives the manifest a
- * hashed name, so the icon needs a route of its own. It shows three agents
- * as rows, and the white dot is the one that needs Robert. Chrome takes a
- * changed icon for an installed app only from a new URL, so a change here
- * needs a new `v` in the manifest's src.
- */
-const ICON = iconSvg;
-
 export interface DashboardOptions {
   targets: Target[];
   port: number;
@@ -617,7 +607,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/closed/:id": framePage,
       "/stats": framePage,
       "/quota": framePage,
-      "/icon.svg": new Response(ICON, {
+      // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
+      // Chrome ignores an SVG data: URL in a manifest and takes a changed icon
+      // only from a new URL, so a change to icon.svg needs a new `v` there.
+      "/icon.svg": new Response(iconSvg, {
         headers: { "content-type": "image/svg+xml" },
       }),
       "/api/state": (req, server) =>
