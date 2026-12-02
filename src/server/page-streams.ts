@@ -40,7 +40,7 @@ export type BrowserPage = "frame";
 
 /**
  * The open streams that PageStreams tracks: the browser frame and each
- * connected Ama desktop app (`app`, APP.org). GET /api/pages and
+ * connected Ama desktop app (`app`, BRIEF.org, "The backend's side"). GET /api/pages and
  * `ama live status` list both.
  */
 export type PageName = BrowserPage | "app";
@@ -151,7 +151,7 @@ export class PageStreams {
   /**
    * Starts an Ama desktop app's stream (`/api/app/events`) with `write`:
    * the retry time, and `event: code` (`AppCode`) once the logic is built.
-   * Lists the app as kind `"app"` until `end` runs (APP.org, "The backend's side").
+   * Lists the app as kind `"app"` until `end` runs (BRIEF.org, "The backend's side").
    */
   startApp(
     req: Request,

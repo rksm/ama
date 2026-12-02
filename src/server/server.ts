@@ -389,7 +389,7 @@ export async function startDashboard(options: DashboardOptions) {
     mcp,
   });
   // Build the desktop app's logic in the background so startup stays fast
-  // (BRIEF.org L5, APP.org "The backend's side").
+  // (BRIEF.org L5, "The backend's side").
   pages.readApp(app.code());
   // In dev mode, Bun builds a page again after each edit, in the same
   // process, and reloads the open pages itself. Hashes from the start would
@@ -633,7 +633,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
-      // Ama desktop app logic bundle and SSE stream (app.ts, APP.org).
+      // Ama desktop app logic bundle and SSE stream (app.ts; BRIEF.org, "The backend's side").
       [APP_ROUTES.logic]: (req, server) =>
         checkHost(req, server.port, tailnet) ??
         app?.logicRoute(req) ??

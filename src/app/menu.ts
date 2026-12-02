@@ -1,4 +1,4 @@
-// The app's native application menu (APP.org, confirmed default 4).
+// The app's native application menu (BRIEF.org, "Decisions" and "App keys").
 //
 // On macOS, Electron needs an Edit menu for Cmd-C, Cmd-V, Cmd-X, Cmd-A,
 // Cmd-Z, and Shift-Cmd-Z to work in Chromium views, plus an application menu

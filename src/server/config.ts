@@ -252,7 +252,7 @@ export interface Config {
   /**
    * Ama, the desktop app: the backend's address (or null for
    * http://127.0.0.1:4781) and the spellchecker's languages. `ama app
-   * --settings` prints this section as JSON for the app's bootstrap (APP.org).
+   * --settings` prints this section as JSON for the app's bootstrap (BRIEF.org, "Config and `ama app`").
    */
   app: AppSettings;
 }

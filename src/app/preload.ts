@@ -1,4 +1,4 @@
-// Sandboxed preload script (APP.org, "The bridge"). Built as CommonJS by the
+// Sandboxed preload script (BRIEF.org, "The bridge and the preload"). Built as CommonJS by the
 // package and changed only with the bootstrap, so it holds no logic of its own:
 // - For the backend's top frame only: seeds sessionStorage synchronously from
 //   IPC.seed before page scripts run, and exposes window.amaApp (AppBridge).

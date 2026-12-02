@@ -1,4 +1,4 @@
-# Ama: the Electron desktop app of all-my-agents (APP.org, "Packaging").
+# Ama: the Electron desktop app of all-my-agents (BRIEF.org, "Packaging of the desktop app").
 # Builds bootstrap.js, preload.cjs, and the packaged logic.js with Bun, wraps
 # electron_45 on Linux or builds Applications/Ama.app on macOS, adds the
 # dashboard's icon, and wraps the default package's bin/ama with AMA_APP

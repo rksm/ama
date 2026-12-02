@@ -1,4 +1,4 @@
-// Session persistence for Ama (APP.org, "Sessions"). Kept free of Electron
+// Session persistence for Ama (BRIEF.org, "App sessions"). Kept free of Electron
 // imports so `bun test` runs its tests directly.
 //
 // Each backend has one session file in the app's data folder:

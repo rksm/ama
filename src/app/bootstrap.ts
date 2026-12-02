@@ -1,4 +1,4 @@
-// The app's fixed bootstrap (APP.org, "The bootstrap"). Built into the
+// The app's fixed bootstrap (BRIEF.org, "The bootstrap and the host"). Built into the
 // package alongside preload.cjs and the fallback logic.js; changes only with a
 // deploy and a restart of Ama.
 //

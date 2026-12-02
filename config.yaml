@@ -403,7 +403,7 @@ quota:
   refresh-minutes: 5
   auto-refresh: true
 
-# Ama, the desktop app (APP.org). The app reads this section at launch
+# Ama, the desktop app (BRIEF.org, "Config and `ama app`"). The app reads this section at launch
 # through `ama app --settings`.
 app:
   # The dashboard backend that the app opens, an http or https URL, or null

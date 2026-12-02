@@ -42,7 +42,7 @@ export async function gate(
     // and logs nothing (BRIEF.org, "The source and the snapshots").
     ["the build of the pages", [bun, "build", ...pages, "--outdir", out]],
     // The server builds src/app/logic.ts for Node with electron left external
-    // (APP.org, "The backend's side").
+    // (BRIEF.org, "The backend's side").
     [
       "the build of the app's logic",
       [

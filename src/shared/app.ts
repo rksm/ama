@@ -1,4 +1,4 @@
-// What the three sides of Ama, the desktop app, share (APP.org, "Design"):
+// What the three sides of Ama, the desktop app, share (BRIEF.org, "Design of the desktop app"):
 // the app's main process (src/app/), the dashboard's pages (src/page/), and
 // the server (src/server/app.ts). The pages reach the app through the
 // bridge, window.amaApp, which the app's preload gives the dashboard's top
@@ -83,8 +83,8 @@ export const IPC = {
 
 /**
  * The sessionStorage key that a restored or reopened tab's seed sets. The
- * frame checks its windows' agents once, and then removes it (APP.org,
- * "Sessions").
+ * frame checks its windows' agents once, and then removes it (BRIEF.org,
+ * "App sessions").
  */
 export const RESTORED_KEY = "ama-restored";
 
