@@ -257,13 +257,15 @@ export class Quota {
           const live = await askLive(account.provider, file, ask, fetchedAt);
           if (live) {
             // The usage APIs can leave out a model's own window that the
-            // headers name, as Anthropic's does Fable's 7d_oi, so it stays.
+            // headers name, as Anthropic's does Fable's 7d_oi, so it stays
+            // until its reset.
             const kept = account.windows.filter((w) => {
               const parsed = parseWindow(w.name);
               return (
                 (parsed?.before || parsed?.after) &&
                 !live.windows.some((l) => l.name === w.name) &&
-                (w.resetAt === null || w.resetAt > fetchedAt)
+                w.resetAt !== null &&
+                w.resetAt > fetchedAt
               );
             });
             Object.assign(account, live, {

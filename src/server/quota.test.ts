@@ -508,6 +508,7 @@ describe("Quota's fetch and its routing policy", () => {
                     "Anthropic-Ratelimit-Unified-7d_xx-Reset": seconds(
                       now - 60_000,
                     ),
+                    "Anthropic-Ratelimit-Unified-7d_yy-Utilization": "1",
                   },
                 },
               },
@@ -519,7 +520,7 @@ describe("Quota's fetch and its routing policy", () => {
     };
     const quota = new Quota(config(true), [here], () => {}, proxy);
     const json = await quota.get();
-    // 7d_xx's reset passed, so it goes.
+    // 7d_xx's reset passed, and 7d_yy names none, so both go.
     expect(json.accounts[0]?.windows.map((w) => [w.name, w.used])).toEqual([
       ["7d", 0.04],
       ["7d_oi", 0.97],
@@ -531,10 +532,14 @@ describe("Quota's fetch and its routing policy", () => {
   async function firstTick(policy: QuotaPolicyManager): Promise<string[]> {
     const requests: string[] = [];
     const canned = cannedProxy();
+    let fetched = () => {};
+    const published = new Promise<void>((resolve) => {
+      fetched = resolve;
+    });
     const quota = new Quota(
       config(false),
       [here],
-      () => {},
+      () => fetched(),
       (cfg, target, request) => {
         if (request.path !== "api-call") requests.push(request.path);
         return canned(cfg, target, request);
@@ -543,7 +548,8 @@ describe("Quota's fetch and its routing policy", () => {
       policy,
     );
     quota.start(() => false);
-    await Bun.sleep(100);
+    // A tick that fetches asks the proxy at once, before its first await.
+    if (requests.length) await published;
     quota.stop();
     return requests;
   }
