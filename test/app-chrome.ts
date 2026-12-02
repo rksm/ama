@@ -1,10 +1,13 @@
 // End-to-end check of Ama's Chrome features (APP.org, Phase 5):
 // - spellchecker languages from settings (with unknown codes skipped and logged);
 // - context menu items for a link, a misspelled word in an editable field, an
-//   image, and selected text, read from the main process via the eval path;
+//   image, and selected text, read from the main process by patching
+//   Menu.prototype.popup via the eval path;
 // - shared zoom via C-=, C-+, C--, and C-0 across all tabs, new tabs, and the
-//   strip, persisted in host.dataDir across relaunches;
-// - mouse back and forward buttons stepping the tab's history so frame.ts's
+//   strip, persisted in host.dataDir across relaunches, with no duplicate
+//   listeners after a live logic swap;
+// - real X11 mouse back and forward buttons (xdotool click 8 / 9) stepping
+//   exactly one entry per click over three history entries so frame.ts's
 //   popstate steps the active window.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -13,6 +16,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -49,7 +53,7 @@ interface RecordedContextMenu {
     isEditable: boolean;
     misspelledWord: string;
     suggestions: string[];
-  };
+  } | null;
   items: RecordedMenuItem[];
 }
 
@@ -71,40 +75,29 @@ async function freePort(): Promise<number> {
   });
 }
 
-/** Locates electron_45 from AMA_ELECTRON or nixpkgs pinned by flake.lock. */
-async function findElectron(): Promise<string> {
-  if (process.env.AMA_ELECTRON) return process.env.AMA_ELECTRON;
+/** Locates a binary from nixpkgs pinned by flake.lock (building it if not in the store). */
+async function findNixBin(pkg: string, bin: string): Promise<string> {
   const evalProc = Bun.spawn(
-    [
-      "nix",
-      "eval",
-      "--raw",
-      "--inputs-from",
-      ROOT,
-      "nixpkgs#electron_45.outPath",
-    ],
+    ["nix", "eval", "--raw", "--inputs-from", ROOT, `nixpkgs#${pkg}.outPath`],
     { stdout: "pipe", stderr: "pipe" },
   );
   const outPath = (await new Response(evalProc.stdout).text()).trim();
   if ((await evalProc.exited) === 0 && outPath) {
-    const bin = join(outPath, "bin", "electron");
-    if (existsSync(bin)) return bin;
+    const binPath = join(outPath, "bin", bin);
+    if (existsSync(binPath)) return binPath;
     const buildProc = Bun.spawn(
-      [
-        "nix",
-        "build",
-        "--no-link",
-        "--inputs-from",
-        ROOT,
-        "nixpkgs#electron_45",
-      ],
+      ["nix", "build", "--no-link", "--inputs-from", ROOT, `nixpkgs#${pkg}`],
       { stdout: "ignore", stderr: "pipe" },
     );
-    if ((await buildProc.exited) === 0 && existsSync(bin)) return bin;
+    if ((await buildProc.exited) === 0 && existsSync(binPath)) return binPath;
   }
-  throw new Error(
-    "electron_45 not found; set AMA_ELECTRON or build nixpkgs#electron_45",
-  );
+  throw new Error(`${pkg} (${bin}) not found in nixpkgs`);
+}
+
+/** Locates electron_45 from AMA_ELECTRON or nixpkgs pinned by flake.lock. */
+async function findElectron(): Promise<string> {
+  if (process.env.AMA_ELECTRON) return process.env.AMA_ELECTRON;
+  return findNixBin("electron_45", "electron");
 }
 
 /** Starts an isolated session dbus-daemon with no activatable service dirs. */
@@ -297,24 +290,25 @@ async function cdpEval<T>(wsUrl: string, expression: string): Promise<T> {
   return res.result?.value as T;
 }
 
-/** Sends a right-click at (x, y) via CDP. */
-async function cdpRightClick(
+/** Sends a left-click or right-click at (x, y) via CDP. */
+async function cdpClick(
   wsUrl: string,
   x: number,
   y: number,
+  button: "left" | "right",
 ): Promise<void> {
   await cdpSend(wsUrl, "Input.dispatchMouseEvent", {
     type: "mousePressed",
     x,
     y,
-    button: "right",
+    button,
     clickCount: 1,
   });
   await cdpSend(wsUrl, "Input.dispatchMouseEvent", {
     type: "mouseReleased",
     x,
     y,
-    button: "right",
+    button,
     clickCount: 1,
   });
 }
@@ -326,8 +320,10 @@ describe("Ama Chrome features (phase 5)", () => {
   let xvfb: { display: string; proc: Bun.Subprocess } | undefined;
   let dbus: { address: string; proc: Bun.Subprocess } | undefined;
   let electronBin = "";
+  let xdotoolBin = "";
   let appDir = "";
   let userDataDir = "";
+  let baseLogicCode = "";
   let cleanEnv: Record<string, string> = {};
   let electronProc: Bun.Subprocess | undefined;
   let electronStderr = "";
@@ -337,12 +333,19 @@ describe("Ama Chrome features (phase 5)", () => {
   const bundles = new Map<string, string>();
   let currentCode: { hash: string; needs: number } = { hash: "", needs: 1 };
   const sseClients = new Set<{
+    code: string | null;
     send: (text: string) => void;
   }>();
   const pendingEvals = new Map<
     string,
     { js: string; resolve: (ans: EvalAnswer) => void }
   >();
+
+  function broadcastCode(hash: string, needs: number): void {
+    currentCode = { hash, needs };
+    const msg = `event: code\ndata: ${JSON.stringify(currentCode)}\n\n`;
+    for (const client of sseClients) client.send(msg);
+  }
 
   async function runAppEval<T = unknown>(js: string): Promise<T> {
     await waitFor(() => sseClients.size > 0, "connected app SSE stream");
@@ -475,7 +478,7 @@ describe("Ama Chrome features (phase 5)", () => {
 
     appDir = join(session.dir, "app");
     await buildApp(appDir);
-    const baseLogicCode = readFileSync(join(appDir, "logic.js"), "utf8");
+    baseLogicCode = readFileSync(join(appDir, "logic.js"), "utf8");
     const baseHash = sha256(baseLogicCode);
     bundles.set(baseHash, baseLogicCode);
     currentCode = { hash: baseHash, needs: 1 };
@@ -500,7 +503,9 @@ describe("Ama Chrome features (phase 5)", () => {
         }
         if (url.pathname === APP_ROUTES.events) {
           const encoder = new TextEncoder();
-          let entry: { send: (text: string) => void } | undefined;
+          let entry:
+            | { code: string | null; send: (text: string) => void }
+            | undefined;
           const body = new ReadableStream<Uint8Array>({
             start(controller) {
               const send = (text: string) => {
@@ -510,7 +515,7 @@ describe("Ama Chrome features (phase 5)", () => {
                   if (entry) sseClients.delete(entry);
                 }
               };
-              entry = { send };
+              entry = { code: url.searchParams.get("code"), send };
               sseClients.add(entry);
               send("retry: 300\n\n");
               send(`event: code\ndata: ${JSON.stringify(currentCode)}\n\n`);
@@ -577,15 +582,19 @@ describe("Ama Chrome features (phase 5)", () => {
     );
     chmodSync(fakeXdg, 0o755);
 
-    // Include one unknown language ("xx-INVALID") to verify it is skipped and logged.
+    // Include one unknown language ("xx-INVALID") and a duplicate to verify
+    // unknown codes are skipped with a log and valid ones are deduplicated.
     const fakeAma = join(fakeBin, "ama");
     writeFileSync(
       fakeAma,
-      `#!/bin/sh\nif [ "$1" = "app" ] && [ "$2" = "--settings" ]; then\n  printf '%s\\n' '${JSON.stringify({ url: proxyOrigin, spellcheck: ["en-US", "xx-INVALID", "de-DE"] })}'\n  exit 0\nfi\nexit 1\n`,
+      `#!/bin/sh\nif [ "$1" = "app" ] && [ "$2" = "--settings" ]; then\n  printf '%s\\n' '${JSON.stringify({ url: proxyOrigin, spellcheck: ["en-US", "xx-INVALID", "de-DE", "en-US"] })}'\n  exit 0\nfi\nexit 1\n`,
     );
     chmodSync(fakeAma, 0o755);
 
-    electronBin = await findElectron();
+    [electronBin, xdotoolBin] = await Promise.all([
+      findElectron(),
+      findNixBin("xdotool", "xdotool"),
+    ]);
     xvfb = await startXvfb();
 
     const tempHome = join(session.dir, "home");
@@ -669,194 +678,215 @@ describe("Ama Chrome features (phase 5)", () => {
   test(
     "context menu shows only the items that apply to links, misspelled words, images, and selections",
     async () => {
-      // Intercept context-menu via host.events so we read the real Electron Menu
-      // items without blocking on a native GTK popup.
+      // Patch Menu.prototype.popup and observe the tab's context-menu params in
+      // the main process so production code needs no test hook and no native
+      // GTK popup blocks the test.
       await runAppEval(`
+        import { Menu } from "electron";
         export default (host) => {
-          if (!host.events.__amaChromeTestHooked) {
-            host.events.__amaChromeTestHooked = true;
-            host.events.__amaChromeLastMenu = null;
-            host.events.__amaChromeRawMenu = null;
-            host.events.on("context-menu", (detail) => {
-              detail.preventPopup();
-              host.events.__amaChromeRawMenu = detail.menu;
-              host.events.__amaChromeLastMenu = {
-                params: {
-                  linkURL: detail.params.linkURL,
-                  mediaType: detail.params.mediaType,
-                  hasImageContents: detail.params.hasImageContents,
-                  isEditable: detail.params.isEditable,
-                  misspelledWord: detail.params.misspelledWord,
-                  suggestions: detail.params.dictionarySuggestions,
-                },
-                items: detail.menu.items.map((item) => ({
-                  label: item.label,
-                  type: item.type,
-                  enabled: item.enabled,
-                })),
+          const view = host.views.get(host.tabs.selectedId);
+          if (!view) throw new Error("missing selected tab");
+          const state = {
+            origPopup: Menu.prototype.popup,
+            wc: view.webContents,
+            lastParams: null,
+            lastMenu: null,
+            rawMenu: null,
+            onContextMenu: (_ev, params) => {
+              state.lastParams = {
+                linkURL: params.linkURL,
+                mediaType: params.mediaType,
+                hasImageContents: params.hasImageContents,
+                isEditable: params.isEditable,
+                misspelledWord: params.misspelledWord,
+                suggestions: params.dictionarySuggestions,
               };
-            });
-          }
+            },
+          };
+          view.webContents.prependListener("context-menu", state.onContextMenu);
+          Menu.prototype.popup = function () {
+            state.rawMenu = this;
+            state.lastMenu = {
+              params: state.lastParams,
+              items: this.items.map((item) => ({
+                label: item.label,
+                type: item.type,
+                enabled: item.enabled,
+              })),
+            };
+          };
+          globalThis.__amaChromeMenuTest = state;
           return true;
         };
       `);
 
       const clearLastMenu = () =>
         runAppEval(`
-          export default (host) => {
-            host.events.__amaChromeLastMenu = null;
-            host.events.__amaChromeRawMenu = null;
+          export default () => {
+            const state = globalThis.__amaChromeMenuTest;
+            state.lastParams = null;
+            state.lastMenu = null;
+            state.rawMenu = null;
             return true;
           };
         `);
 
       const readLastMenu = () =>
         runAppEval<RecordedContextMenu | null>(`
-          export default (host) => host.events.__amaChromeLastMenu;
+          export default () => globalThis.__amaChromeMenuTest?.lastMenu ?? null;
         `);
 
       const tabs = await listTabTargets();
       const ws = tabs[0]?.webSocketDebuggerUrl;
       if (!ws) throw new Error("missing tab websocket");
 
-      // Inject deterministic test fixtures (link, image, textarea, plain text).
-      const coords = await cdpEval<{
-        link: { x: number; y: number };
-        img: { x: number; y: number };
-        ta: { x: number; y: number };
-        text: { x: number; y: number };
-      }>(
-        ws,
-        `(() => {
-          const box = document.createElement("div");
-          box.id = "ama-chrome-test-box";
-          box.style.cssText = "position:fixed;top:16px;left:16px;z-index:99999;background:#fff;color:#000;padding:12px;display:flex;flex-direction:column;gap:12px;font:16px/1.4 sans-serif;";
+      try {
+        // Inject deterministic test fixtures (link, image, textarea, plain text).
+        const coords = await cdpEval<{
+          link: { x: number; y: number };
+          img: { x: number; y: number };
+          ta: { x: number; y: number };
+          text: { x: number; y: number };
+        }>(
+          ws,
+          `(() => {
+            const box = document.createElement("div");
+            box.id = "ama-chrome-test-box";
+            box.style.cssText = "position:fixed;top:16px;left:16px;z-index:99999;background:#fff;color:#000;padding:12px;display:flex;flex-direction:column;gap:12px;font:16px/1.4 sans-serif;";
 
-          const link = document.createElement("a");
-          link.id = "ama-test-link";
-          link.href = "https://example.com/ama-ctx-link";
-          link.textContent = "External Link Target";
-          box.appendChild(link);
+            const link = document.createElement("a");
+            link.id = "ama-test-link";
+            link.href = "https://example.com/ama-ctx-link";
+            link.textContent = "External Link Target";
+            box.appendChild(link);
 
-          const img = document.createElement("img");
-          img.id = "ama-test-img";
-          img.width = 48;
-          img.height = 48;
-          img.src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-          box.appendChild(img);
+            const img = document.createElement("img");
+            img.id = "ama-test-img";
+            img.width = 48;
+            img.height = 48;
+            img.src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+            box.appendChild(img);
 
-          const ta = document.createElement("textarea");
-          ta.id = "ama-test-ta";
-          ta.setAttribute("spellcheck", "true");
-          ta.setAttribute("lang", "en-US");
-          ta.style.cssText = "width:220px;height:48px;font:16px/1.4 monospace;padding:4px;";
-          box.appendChild(ta);
+            const ta = document.createElement("textarea");
+            ta.id = "ama-test-ta";
+            ta.setAttribute("spellcheck", "true");
+            ta.setAttribute("lang", "en-US");
+            ta.style.cssText = "width:220px;height:48px;font:16px/1.4 monospace;padding:4px;";
+            box.appendChild(ta);
 
-          const text = document.createElement("p");
-          text.id = "ama-test-text";
-          text.textContent = "Selectable plain text";
-          box.appendChild(text);
+            const text = document.createElement("p");
+            text.id = "ama-test-text";
+            text.textContent = "Selectable plain text";
+            box.appendChild(text);
 
-          document.body.appendChild(box);
-          const center = (el) => {
-            const r = el.getBoundingClientRect();
-            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+            document.body.appendChild(box);
+            const center = (el) => {
+              const r = el.getBoundingClientRect();
+              return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+            };
+            const taRect = ta.getBoundingClientRect();
+            return {
+              link: center(link),
+              img: center(img),
+              ta: { x: Math.round(taRect.left + 18), y: Math.round(taRect.top + 14) },
+              text: center(text),
+            };
+          })()`,
+        );
+
+        await waitFor(
+          () =>
+            cdpEval<boolean>(
+              ws,
+              `(() => { const img = document.getElementById("ama-test-img"); return Boolean(img && img.complete && img.naturalWidth > 0); })()`,
+            ),
+          "test image decoded",
+        );
+
+        // 1. Link context menu: Open link in browser, Copy link address, Inspect.
+        await clearLastMenu();
+        await cdpClick(ws, coords.link.x, coords.link.y, "right");
+        let linkMenu: RecordedContextMenu | null = null;
+        await waitFor(async () => {
+          linkMenu = await readLastMenu();
+          return linkMenu !== null;
+        }, "link context menu");
+        const linkLabels = (linkMenu as unknown as RecordedContextMenu).items
+          .filter((i) => i.type !== "separator")
+          .map((i) => i.label);
+        expect(linkLabels).toEqual([
+          "Open link in browser",
+          "Copy link address",
+          "Inspect",
+        ]);
+
+        // Clicking "Open link in browser" invokes shell.openExternal (fake xdg-open).
+        rmSync(openedLinksFile, { force: true });
+        await runAppEval(`
+          export default () => {
+            const item = globalThis.__amaChromeMenuTest.rawMenu.items.find(
+              (i) => i.label === "Open link in browser",
+            );
+            item.click();
+            return true;
           };
-          const taRect = ta.getBoundingClientRect();
-          return {
-            link: center(link),
-            img: center(img),
-            ta: { x: Math.round(taRect.left + 18), y: Math.round(taRect.top + 14) },
-            text: center(text),
+        `);
+        await waitFor(
+          () =>
+            existsSync(openedLinksFile) &&
+            readFileSync(openedLinksFile, "utf8").includes(
+              "https://example.com/ama-ctx-link",
+            ),
+          "Open link in browser launched xdg-open",
+        );
+
+        // Clicking "Copy link address" writes the URL to the clipboard.
+        const copiedLink = await runAppEval<string>(`
+          import { clipboard } from "electron";
+          export default () => {
+            const item = globalThis.__amaChromeMenuTest.rawMenu.items.find(
+              (i) => i.label === "Copy link address",
+            );
+            item.click();
+            return clipboard.readText();
           };
-        })()`,
-      );
+        `);
+        expect(copiedLink).toBe("https://example.com/ama-ctx-link");
 
-      // Wait for the data-URI image to finish decoding.
-      await waitFor(
-        () =>
-          cdpEval<boolean>(
-            ws,
-            `(() => { const img = document.getElementById("ama-test-img"); return Boolean(img && img.complete && img.naturalWidth > 0); })()`,
-          ),
-        "test image decoded",
-      );
+        // 2. Image context menu: Copy image, Inspect.
+        await clearLastMenu();
+        await cdpClick(ws, coords.img.x, coords.img.y, "right");
+        let imgMenu: RecordedContextMenu | null = null;
+        await waitFor(async () => {
+          imgMenu = await readLastMenu();
+          return imgMenu !== null;
+        }, "image context menu");
+        const imgLabels = (imgMenu as unknown as RecordedContextMenu).items
+          .filter((i) => i.type !== "separator")
+          .map((i) => i.label);
+        expect(imgLabels).toEqual(["Copy image", "Inspect"]);
 
-      // 1. Link context menu: Open link in browser, Copy link address, Inspect.
-      await clearLastMenu();
-      await cdpRightClick(ws, coords.link.x, coords.link.y);
-      let linkMenu: RecordedContextMenu | null = null;
-      await waitFor(async () => {
-        linkMenu = await readLastMenu();
-        return linkMenu !== null;
-      }, "link context menu");
-      const linkLabels = (linkMenu as unknown as RecordedContextMenu).items
-        .filter((i) => i.type !== "separator")
-        .map((i) => i.label);
-      expect(linkLabels).toEqual([
-        "Open link in browser",
-        "Copy link address",
-        "Inspect",
-      ]);
+        // 3. Text field with a misspelled word: wait for the en-US dictionary
+        //    to finish downloading before typing so we never wipe and cancel
+        //    an in-flight spellcheck request.
+        const dictDir = join(userDataDir, "Dictionaries");
+        await waitFor(
+          () =>
+            existsSync(dictDir) &&
+            readdirSync(dictDir).some(
+              (f) => f.startsWith("en-US") && f.endsWith(".bdic"),
+            ),
+          "en-US spellcheck dictionary downloaded",
+          25_000,
+        );
+        // Give Electron a moment to load the newly downloaded dictionary.
+        await Bun.sleep(300);
 
-      // Clicking "Open link in browser" invokes shell.openExternal (fake xdg-open).
-      rmSync(openedLinksFile, { force: true });
-      await runAppEval(`
-        export default (host) => {
-          const item = host.events.__amaChromeRawMenu.items.find(
-            (i) => i.label === "Open link in browser",
-          );
-          item.click();
-          return true;
-        };
-      `);
-      await waitFor(
-        () =>
-          existsSync(openedLinksFile) &&
-          readFileSync(openedLinksFile, "utf8").includes(
-            "https://example.com/ama-ctx-link",
-          ),
-        "Open link in browser launched xdg-open",
-      );
-
-      // Clicking "Copy link address" writes the URL to the clipboard.
-      const copiedLink = await runAppEval<string>(`
-        import { clipboard } from "electron";
-        export default (host) => {
-          const item = host.events.__amaChromeRawMenu.items.find(
-            (i) => i.label === "Copy link address",
-          );
-          item.click();
-          return clipboard.readText();
-        };
-      `);
-      expect(copiedLink).toBe("https://example.com/ama-ctx-link");
-
-      // 2. Image context menu: Copy image, Inspect.
-      await clearLastMenu();
-      await cdpRightClick(ws, coords.img.x, coords.img.y);
-      let imgMenu: RecordedContextMenu | null = null;
-      await waitFor(async () => {
-        imgMenu = await readLastMenu();
-        return imgMenu !== null;
-      }, "image context menu");
-      const imgLabels = (imgMenu as unknown as RecordedContextMenu).items
-        .filter((i) => i.type !== "separator")
-        .map((i) => i.label);
-      expect(imgLabels).toEqual(["Copy image", "Inspect"]);
-
-      // 3. Text field with a misspelled word: spelling fixes + Add to dictionary
-      //    + Cut, Copy, Paste, Select all + Inspect.
-      let spellMenu: RecordedContextMenu | null = null;
-      await waitFor(
-        async () => {
+        const typeMisspelled = async () => {
+          await cdpClick(ws, coords.ta.x, coords.ta.y, "left");
           await cdpEval(
             ws,
-            `(() => {
-              const ta = document.getElementById("ama-test-ta");
-              ta.focus();
-              ta.value = "";
-            })()`,
+            `(() => { const ta = document.getElementById("ama-test-ta"); ta.focus(); ta.value = ""; })()`,
           );
           for (const ch of "helo ") {
             await cdpSend(ws, "Input.dispatchKeyEvent", {
@@ -869,87 +899,112 @@ describe("Ama Chrome features (phase 5)", () => {
               key: ch,
             });
           }
-          await Bun.sleep(250);
-          await clearLastMenu();
-          await cdpRightClick(ws, coords.ta.x, coords.ta.y);
-          await waitFor(async () => {
-            spellMenu = await readLastMenu();
-            return spellMenu !== null;
-          }, "textarea context menu");
-          return Boolean(spellMenu?.params.misspelledWord);
-        },
-        "misspelled word detected in textarea",
-        25_000,
-      );
-
-      const resolvedSpell = spellMenu as unknown as RecordedContextMenu;
-      expect(resolvedSpell.params.misspelledWord).toBe("helo");
-      expect(resolvedSpell.params.suggestions.length).toBeGreaterThan(0);
-      const firstSuggestion = resolvedSpell.params.suggestions[0];
-      expect(firstSuggestion).toBeDefined();
-      const spellLabels = resolvedSpell.items
-        .filter((i) => i.type !== "separator")
-        .map((i) => i.label);
-      expect(spellLabels).toContain(firstSuggestion as string);
-      expect(spellLabels).toContain("Add to dictionary");
-      expect(spellLabels).toContain("Cut");
-      expect(spellLabels).toContain("Copy");
-      expect(spellLabels).toContain("Paste");
-      expect(spellLabels).toContain("Select all");
-      expect(spellLabels).toContain("Inspect");
-      expect(spellLabels).not.toContain("Open link in browser");
-      expect(spellLabels).not.toContain("Copy link address");
-      expect(spellLabels).not.toContain("Copy image");
-
-      // Clicking "Add to dictionary" persists the word in the session dictionary.
-      const dictWords = await runAppEval<string[]>(`
-        import { session } from "electron";
-        export default async (host) => {
-          const item = host.events.__amaChromeRawMenu.items.find(
-            (i) => i.label === "Add to dictionary",
-          );
-          item.click();
-          const ses = session.fromPartition(host.partition);
-          return ses.listWordsInSpellCheckerDictionary();
         };
-      `);
-      expect(dictWords).toContain("helo");
 
-      // 4. Non-editable selected text: Copy, Inspect.
-      await cdpEval(
-        ws,
-        `(() => {
-          const el = document.getElementById("ama-test-text");
-          const range = document.createRange();
-          range.selectNodeContents(el);
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-        })()`,
-      );
-      await clearLastMenu();
-      await cdpRightClick(ws, coords.text.x, coords.text.y);
-      let selMenu: RecordedContextMenu | null = null;
-      await waitFor(async () => {
-        selMenu = await readLastMenu();
-        return selMenu !== null;
-      }, "selection context menu");
-      const selLabels = (selMenu as unknown as RecordedContextMenu).items
-        .filter((i) => i.type !== "separator")
-        .map((i) => i.label);
-      expect(selLabels).toEqual(["Copy", "Inspect"]);
+        await typeMisspelled();
+        let spellMenu: RecordedContextMenu | null = null;
+        let lastRetype = Date.now();
+        await waitFor(
+          async () => {
+            await clearLastMenu();
+            await cdpClick(ws, coords.ta.x, coords.ta.y, "right");
+            await waitFor(async () => {
+              spellMenu = await readLastMenu();
+              return spellMenu !== null;
+            }, "textarea context menu");
+            if (spellMenu?.params?.misspelledWord) return true;
+            // Only re-type occasionally (e.g. if dictionary initialized right after typing).
+            if (Date.now() - lastRetype >= 1_500) {
+              lastRetype = Date.now();
+              await typeMisspelled();
+            }
+            return false;
+          },
+          "misspelled word detected in textarea",
+          20_000,
+        );
 
-      // Remove injected fixtures so later checks see the clean dashboard.
-      await cdpEval(
-        ws,
-        `document.getElementById("ama-chrome-test-box")?.remove()`,
-      );
+        const resolvedSpell = spellMenu as unknown as RecordedContextMenu;
+        expect(resolvedSpell.params?.misspelledWord).toBe("helo");
+        const firstSuggestion = resolvedSpell.params?.suggestions[0];
+        expect(firstSuggestion).toBeDefined();
+        const spellLabels = resolvedSpell.items
+          .filter((i) => i.type !== "separator")
+          .map((i) => i.label);
+        expect(spellLabels).toContain(firstSuggestion as string);
+        expect(spellLabels).toContain("Add to dictionary");
+        expect(spellLabels).toContain("Cut");
+        expect(spellLabels).toContain("Copy");
+        expect(spellLabels).toContain("Paste");
+        expect(spellLabels).toContain("Select all");
+        expect(spellLabels).toContain("Inspect");
+        expect(spellLabels).not.toContain("Open link in browser");
+        expect(spellLabels).not.toContain("Copy link address");
+        expect(spellLabels).not.toContain("Copy image");
+
+        // Clicking "Add to dictionary" persists the word in the session dictionary.
+        const dictWords = await runAppEval<string[]>(`
+          import { session } from "electron";
+          export default async (host) => {
+            const item = globalThis.__amaChromeMenuTest.rawMenu.items.find(
+              (i) => i.label === "Add to dictionary",
+            );
+            item.click();
+            const ses = session.fromPartition(host.partition);
+            return ses.listWordsInSpellCheckerDictionary();
+          };
+        `);
+        expect(dictWords).toContain("helo");
+
+        // 4. Non-editable selected text: Copy, Inspect.
+        await cdpEval(
+          ws,
+          `(() => {
+            const el = document.getElementById("ama-test-text");
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+          })()`,
+        );
+        await clearLastMenu();
+        await cdpClick(ws, coords.text.x, coords.text.y, "right");
+        let selMenu: RecordedContextMenu | null = null;
+        await waitFor(async () => {
+          selMenu = await readLastMenu();
+          return selMenu !== null;
+        }, "selection context menu");
+        const selLabels = (selMenu as unknown as RecordedContextMenu).items
+          .filter((i) => i.type !== "separator")
+          .map((i) => i.label);
+        expect(selLabels).toEqual(["Copy", "Inspect"]);
+      } finally {
+        await cdpEval(
+          ws,
+          `document.getElementById("ama-chrome-test-box")?.remove()`,
+        ).catch(() => {});
+        await runAppEval(`
+          import { Menu } from "electron";
+          export default () => {
+            const state = globalThis.__amaChromeMenuTest;
+            if (state) {
+              Menu.prototype.popup = state.origPopup;
+              if (!state.wc.isDestroyed()) {
+                state.wc.removeListener("context-menu", state.onContextMenu);
+              }
+              delete globalThis.__amaChromeMenuTest;
+            }
+            return true;
+          };
+        `).catch(() => {});
+      }
     },
     CHECK_MS,
   );
 
   test(
-    "zoom keys zoom all tabs and the strip together, apply to new tabs, and survive a relaunch",
+    "zoom keys zoom all tabs and the strip together, apply to new tabs, survive relaunch and live swap",
     async () => {
       const readZooms = () =>
         runAppEval<{ strip: number; tabs: number[] }>(`
@@ -957,6 +1012,23 @@ describe("Ama Chrome features (phase 5)", () => {
             strip: host.strip.webContents.getZoomFactor(),
             tabs: [...host.views.values()].map((v) => v.webContents.getZoomFactor()),
           });
+        `);
+
+      const sendKey = (
+        target: "selected-tab" | "strip",
+        keyCode: string,
+        modifiers: string[],
+      ) =>
+        runAppEval(`
+          export default (host) => {
+            const wc = ${JSON.stringify(target)} === "strip"
+              ? host.strip.webContents
+              : host.views.get(host.tabs.selectedId)?.webContents;
+            if (!wc) throw new Error("missing target webContents");
+            wc.sendInputEvent({ type: "keyDown", keyCode: ${JSON.stringify(keyCode)}, modifiers: ${JSON.stringify(modifiers)} });
+            wc.sendInputEvent({ type: "keyUp", keyCode: ${JSON.stringify(keyCode)}, modifiers: ${JSON.stringify(modifiers)} });
+            return true;
+          };
         `);
 
       const initialTabs = await listTabTargets();
@@ -991,23 +1063,6 @@ describe("Ama Chrome features (phase 5)", () => {
       expect(z0.tabs.length).toBe(2);
       for (const z of z0.tabs) expect(z).toBeCloseTo(1, 3);
 
-      const sendKey = (
-        target: "selected-tab" | "strip",
-        keyCode: string,
-        modifiers: string[],
-      ) =>
-        runAppEval(`
-          export default (host) => {
-            const wc = ${JSON.stringify(target)} === "strip"
-              ? host.strip.webContents
-              : host.views.get(host.tabs.selectedId)?.webContents;
-            if (!wc) throw new Error("missing target webContents");
-            wc.sendInputEvent({ type: "keyDown", keyCode: ${JSON.stringify(keyCode)}, modifiers: ${JSON.stringify(modifiers)} });
-            wc.sendInputEvent({ type: "keyUp", keyCode: ${JSON.stringify(keyCode)}, modifiers: ${JSON.stringify(modifiers)} });
-            return true;
-          };
-        `);
-
       // Verify C-= never reaches the page's own keydown listener.
       await cdpEval(
         tab2Ws,
@@ -1037,12 +1092,13 @@ describe("Ama Chrome features (phase 5)", () => {
         );
       }, "all tabs and strip zoomed to 1.25 after C-+");
 
-      // C-_ (Emacs undo, shifted "-") must not zoom out.
+      // C-_ (Emacs undo) and C-M-= must not zoom.
       await sendKey("selected-tab", "_", ["control", "shift"]);
+      await sendKey("selected-tab", "=", ["control", "alt"]);
       await Bun.sleep(150);
-      const afterUndoKey = await readZooms();
-      expect(afterUndoKey.strip).toBeCloseTo(1.25, 3);
-      for (const f of afterUndoKey.tabs) expect(f).toBeCloseTo(1.25, 3);
+      const afterIgnoredKeys = await readZooms();
+      expect(afterIgnoredKeys.strip).toBeCloseTo(1.25, 3);
+      for (const f of afterIgnoredKeys.tabs) expect(f).toBeCloseTo(1.25, 3);
 
       // A tab opened later inherits the shared 125 % zoom factor.
       await cdpEval(
@@ -1069,6 +1125,33 @@ describe("Ama Chrome features (phase 5)", () => {
           z.tabs.every((f) => Math.abs(f - 1.1) < 1e-3)
         );
       }, "C-- from strip zoomed all tabs and strip to 1.1");
+
+      // Live logic swap: attachChrome re-wires without duplicating listeners
+      // (one C-= steps 1.1 -> 1.25, not 1.5).
+      const swappedCode = `${baseLogicCode}\n// live-swap-check\n`;
+      const swappedHash = sha256(swappedCode);
+      bundles.set(swappedHash, swappedCode);
+      broadcastCode(swappedHash, 1);
+      await waitFor(
+        () => [...sseClients].some((c) => c.code === swappedHash),
+        "live logic swapped",
+      );
+      await sendKey("selected-tab", "=", ["control"]);
+      await waitFor(async () => {
+        const z = await readZooms();
+        return (
+          Math.abs(z.strip - 1.25) < 1e-3 &&
+          z.tabs.every((f) => Math.abs(f - 1.25) < 1e-3)
+        );
+      }, "single zoom step after live logic swap");
+      await sendKey("selected-tab", "-", ["control"]);
+      await waitFor(async () => {
+        const z = await readZooms();
+        return (
+          Math.abs(z.strip - 1.1) < 1e-3 &&
+          z.tabs.every((f) => Math.abs(f - 1.1) < 1e-3)
+        );
+      }, "zoomed back to 1.1 before relaunch");
 
       // Relaunch Electron with the same userDataDir: zoom factor survives.
       expect(existsSync(join(userDataDir, "zoom.json"))).toBe(true);
@@ -1098,7 +1181,7 @@ describe("Ama Chrome features (phase 5)", () => {
   );
 
   test(
-    "mouse back and forward buttons step Back and Forward in the tab",
+    "mouse back and forward buttons step exactly one entry per click in the tab",
     async () => {
       const tabs = await listTabTargets();
       const ws = tabs[0]?.webSocketDebuggerUrl;
@@ -1106,69 +1189,102 @@ describe("Ama Chrome features (phase 5)", () => {
 
       expect(await cdpEval<string>(ws, "location.pathname")).toBe("/");
 
-      // Navigate inside the frame to /closed so frame.ts pushes a history entry.
-      await waitFor(
-        () =>
-          cdpEval<boolean>(
-            ws,
-            `(() => {
-              const hostEl = document.querySelector(".window.active .buffer main") ?? document.querySelector(".buffer main");
-              if (!hostEl) return false;
-              const link = document.createElement("a");
-              link.href = "/closed";
-              hostEl.append(link);
-              link.click();
-              link.remove();
-              return true;
-            })()`,
-          ),
-        "navigated active window to /closed",
-      );
+      // Build three history entries (/, /closed, /stats) so a double-step bug
+      // would skip /closed and land straight on /.
+      const goInFrame = async (path: string) => {
+        await waitFor(
+          () =>
+            cdpEval<boolean>(
+              ws,
+              `(() => {
+                const hostEl = document.querySelector(".window.active .buffer main") ?? document.querySelector(".buffer main");
+                if (!hostEl) return false;
+                const link = document.createElement("a");
+                link.href = ${JSON.stringify(path)};
+                hostEl.append(link);
+                link.click();
+                link.remove();
+                return true;
+              })()`,
+            ),
+          `navigated active window to ${path}`,
+        );
+        await waitFor(
+          async () => (await cdpEval<string>(ws, "location.pathname")) === path,
+          `location.pathname became ${path}`,
+        );
+      };
+
+      await goInFrame("/closed");
+      await goInFrame("/stats");
+
+      // Position pointer inside the selected tab view on the private Xvfb
+      // display and send real X11 mouse buttons 8 (Back) and 9 (Forward) so
+      // both the native window (app-command) and WebContents paths run.
+      const point = await runAppEval<{ x: number; y: number }>(`
+        export default (host) => {
+          const cb = host.window.getContentBounds();
+          const view = host.views.get(host.tabs.selectedId);
+          if (!view) throw new Error("missing selected tab view");
+          const vb = view.getBounds();
+          return {
+            x: Math.round(cb.x + vb.x + vb.width / 2),
+            y: Math.round(cb.y + vb.y + vb.height / 2),
+          };
+        };
+      `);
+
+      const xdo = async (...args: string[]) => {
+        const proc = Bun.spawn([xdotoolBin, ...args], {
+          env: cleanEnv,
+          stdout: "ignore",
+          stderr: "pipe",
+        });
+        const [code, err] = await Promise.all([
+          proc.exited,
+          new Response(proc.stderr).text(),
+        ]);
+        if (code !== 0) {
+          throw new Error(`xdotool ${args.join(" ")} failed: ${err}`);
+        }
+      };
+
+      await xdo("mousemove", String(point.x), String(point.y));
+
+      // One Back click: /stats -> /closed (must not double-step to /).
+      await xdo("click", "8");
       await waitFor(
         async () =>
           (await cdpEval<string>(ws, "location.pathname")) === "/closed",
-        "navigated to /closed",
+        "first mouse Back click stepped /stats -> /closed",
       );
+      // Confirm no delayed second step lands on "/".
+      await Bun.sleep(200);
+      expect(await cdpEval<string>(ws, "location.pathname")).toBe("/closed");
 
-      // Mouse Back button steps Back -> frame.ts's popstate returns to "/".
-      await cdpSend(ws, "Input.dispatchMouseEvent", {
-        type: "mousePressed",
-        x: 100,
-        y: 100,
-        button: "back",
-        clickCount: 1,
-      });
-      await cdpSend(ws, "Input.dispatchMouseEvent", {
-        type: "mouseReleased",
-        x: 100,
-        y: 100,
-        button: "back",
-        clickCount: 1,
-      });
+      // Second Back click: /closed -> /.
+      await xdo("click", "8");
       await waitFor(
         async () => (await cdpEval<string>(ws, "location.pathname")) === "/",
-        "mouse Back button stepped active window back to /",
+        "second mouse Back click stepped /closed -> /",
       );
 
-      // Mouse Forward button steps Forward -> frame.ts's popstate returns to "/closed".
-      await cdpSend(ws, "Input.dispatchMouseEvent", {
-        type: "mousePressed",
-        x: 100,
-        y: 100,
-        button: "forward",
-        clickCount: 1,
-      });
-      await cdpSend(ws, "Input.dispatchMouseEvent", {
-        type: "mouseReleased",
-        x: 100,
-        y: 100,
-        button: "forward",
-        clickCount: 1,
-      });
+      // One Forward click: / -> /closed (must not double-step to /stats).
+      await xdo("click", "9");
       await waitFor(
         async () =>
           (await cdpEval<string>(ws, "location.pathname")) === "/closed",
-        "mouse Forward button stepped active window forward to /closed",
+        "first mouse Forward click stepped / -> /closed",
+      );
+      await Bun.sleep(200);
+      expect(await cdpEval<string>(ws, "location.pathname")).toBe("/closed");
+
+      // Second Forward click: /closed -> /stats.
+      await xdo("click", "9");
+      await waitFor(
+        async () =>
+          (await cdpEval<string>(ws, "location.pathname")) === "/stats",
+        "second mouse Forward click stepped /closed -> /stats",
       );
     },
     CHECK_MS,

@@ -30,45 +30,34 @@ import {
   session,
   shell,
   type WebContents,
+  type WebContentsView,
 } from "electron";
 import { errorMessage } from "../shared/errors.ts";
 import type { AppHost } from "./host.ts";
 import { isExternalWebUrl } from "./rules.ts";
 
 /** File under `host.dataDir` that persists the shared zoom factor. */
-export const ZOOM_FILE = "zoom.json";
+const ZOOM_FILE = "zoom.json";
 
 /** Chrome's preset zoom factors, from 25 % to 500 %. */
-export const ZOOM_FACTORS = [
+const ZOOM_FACTORS = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4,
   5,
 ] as const;
 
-export const MIN_ZOOM: number = ZOOM_FACTORS[0];
-export const MAX_ZOOM: number = ZOOM_FACTORS[ZOOM_FACTORS.length - 1] ?? 5;
+const MIN_ZOOM: number = ZOOM_FACTORS[0];
+const MAX_ZOOM: number = ZOOM_FACTORS[ZOOM_FACTORS.length - 1] ?? 5;
 
 /** Tolerance for comparing floating-point zoom factors. */
 const ZOOM_EPSILON = 1e-4;
 
-/** Window (ms) in which an `app-command` after a mouse nav event is deduplicated. */
-const MOUSE_NAV_DEDUP_MS = 50;
-
-export type ZoomAction = "in" | "out" | "reset";
-
-export interface ZoomKeyInput {
-  type: string;
-  key: string;
-  control: boolean;
-  shift: boolean;
-  alt: boolean;
-  meta: boolean;
-}
+type ZoomAction = "in" | "out" | "reset";
 
 /**
  * Matches Chrome's zoom shortcuts (`C-+`, `C-=`, `C--`, `C-0`) on `keyDown`.
  * Ignores shifted `-` (`C-_`, Emacs undo) and any chord with Alt or Meta.
  */
-export function matchZoomKey(input: ZoomKeyInput): ZoomAction | null {
+function matchZoomKey(input: Input): ZoomAction | null {
   if (input.type !== "keyDown") return null;
   if (!input.control || input.alt || input.meta) return null;
   if (input.key === "+" || (!input.shift && input.key === "=")) return "in";
@@ -78,7 +67,7 @@ export function matchZoomKey(input: ZoomKeyInput): ZoomAction | null {
 }
 
 /** Steps `current` along Chrome's preset zoom factors, or resets to 1.0. */
-export function stepZoomFactor(current: number, action: ZoomAction): number {
+function stepZoomFactor(current: number, action: ZoomAction): number {
   if (action === "reset") return 1;
   if (action === "in") {
     return ZOOM_FACTORS.find((f) => f > current + ZOOM_EPSILON) ?? MAX_ZOOM;
@@ -91,7 +80,7 @@ export function stepZoomFactor(current: number, action: ZoomAction): number {
 }
 
 /** Parses `zoom.json` content, clamping to `[MIN_ZOOM, MAX_ZOOM]` or falling back to 1.0. */
-export function parseZoomFactor(raw: string): number {
+function parseZoomFactor(raw: string): number {
   try {
     const data = JSON.parse(raw) as unknown;
     if (!data || typeof data !== "object") return 1;
@@ -104,7 +93,7 @@ export function parseZoomFactor(raw: string): number {
 }
 
 /** Filters configured spellcheck language codes against Electron's available list. */
-export function filterSpellcheckLanguages(
+function filterSpellcheckLanguages(
   requested: readonly string[],
   available: ReadonlySet<string>,
 ): { valid: string[]; unknown: string[] } {
@@ -124,47 +113,14 @@ export function filterSpellcheckLanguages(
 }
 
 /** Matches mouse back/forward buttons on Electron 45's `before-mouse-event`. */
-export function matchMouseNavButton(
-  mouse: Pick<MouseInputEvent, "type" | "button">,
+function matchMouseNavButton(
+  mouse: MouseInputEvent,
 ): "back" | "forward" | null {
   // Electron's runtime delivers "back" / "forward" even though electron.d.ts
   // only lists "left" | "middle" | "right".
   const button: string | undefined = mouse.button;
   if (button === "back" || button === "forward") return button;
   return null;
-}
-
-/** Minimal context-menu params needed to decide which items apply. */
-export interface ContextMenuInput {
-  x: number;
-  y: number;
-  linkURL: string;
-  mediaType: string;
-  hasImageContents: boolean;
-  isEditable: boolean;
-  selectionText: string;
-  misspelledWord: string;
-  dictionarySuggestions: readonly string[];
-  editFlags: {
-    canCut: boolean;
-    canCopy: boolean;
-    canPaste: boolean;
-    canSelectAll: boolean;
-  };
-}
-
-/** Callbacks invoked by context-menu items. */
-export interface ContextMenuActions {
-  replaceMisspelling(word: string): void;
-  addToDictionary(word: string): void;
-  openLink(url: string): void;
-  copyLink(url: string): void;
-  copyImage(x: number, y: number): void;
-  cut(): void;
-  copy(): void;
-  paste(): void;
-  selectAll(): void;
-  inspect(x: number, y: number): void;
 }
 
 /** Escapes `&` so dynamic menu labels (like spelling suggestions) are not treated as mnemonics. */
@@ -176,9 +132,9 @@ function escapeMenuLabel(text: string): string {
  * Builds a Chrome-style context menu template containing only the items that
  * apply to what was clicked, separated into logical groups.
  */
-export function buildContextMenuTemplate(
-  params: ContextMenuInput,
-  actions: ContextMenuActions,
+function buildContextMenuTemplate(
+  params: ContextMenuParams,
+  wc: WebContents,
 ): MenuItemConstructorOptions[] {
   const sections: MenuItemConstructorOptions[][] = [];
 
@@ -187,12 +143,18 @@ export function buildContextMenuTemplate(
     for (const suggestion of params.dictionarySuggestions) {
       spelling.push({
         label: escapeMenuLabel(suggestion),
-        click: () => actions.replaceMisspelling(suggestion),
+        click: () => {
+          if (!wc.isDestroyed()) wc.replaceMisspelling(suggestion);
+        },
       });
     }
     spelling.push({
       label: "Add to dictionary",
-      click: () => actions.addToDictionary(params.misspelledWord),
+      click: () => {
+        if (!wc.isDestroyed()) {
+          wc.session.addWordToSpellCheckerDictionary(params.misspelledWord);
+        }
+      },
     });
     sections.push(spelling);
   }
@@ -202,12 +164,16 @@ export function buildContextMenuTemplate(
     if (isExternalWebUrl(params.linkURL)) {
       link.push({
         label: "Open link in browser",
-        click: () => actions.openLink(params.linkURL),
+        click: () => {
+          void shell.openExternal(params.linkURL);
+        },
       });
     }
     link.push({
       label: "Copy link address",
-      click: () => actions.copyLink(params.linkURL),
+      click: () => {
+        clipboard.writeText(params.linkURL);
+      },
     });
     sections.push(link);
   }
@@ -216,7 +182,9 @@ export function buildContextMenuTemplate(
     sections.push([
       {
         label: "Copy image",
-        click: () => actions.copyImage(params.x, params.y),
+        click: () => {
+          if (!wc.isDestroyed()) wc.copyImageAt(params.x, params.y);
+        },
       },
     ]);
   }
@@ -226,29 +194,39 @@ export function buildContextMenuTemplate(
       {
         label: "Cut",
         enabled: params.editFlags.canCut,
-        click: () => actions.cut(),
+        click: () => {
+          if (!wc.isDestroyed()) wc.cut();
+        },
       },
       {
         label: "Copy",
         enabled: params.editFlags.canCopy,
-        click: () => actions.copy(),
+        click: () => {
+          if (!wc.isDestroyed()) wc.copy();
+        },
       },
       {
         label: "Paste",
         enabled: params.editFlags.canPaste,
-        click: () => actions.paste(),
+        click: () => {
+          if (!wc.isDestroyed()) wc.paste();
+        },
       },
       {
         label: "Select all",
         enabled: params.editFlags.canSelectAll,
-        click: () => actions.selectAll(),
+        click: () => {
+          if (!wc.isDestroyed()) wc.selectAll();
+        },
       },
     ]);
   } else if (params.selectionText.length > 0 && params.editFlags.canCopy) {
     sections.push([
       {
         label: "Copy",
-        click: () => actions.copy(),
+        click: () => {
+          if (!wc.isDestroyed()) wc.copy();
+        },
       },
     ]);
   }
@@ -256,7 +234,9 @@ export function buildContextMenuTemplate(
   sections.push([
     {
       label: "Inspect",
-      click: () => actions.inspect(params.x, params.y),
+      click: () => {
+        if (!wc.isDestroyed()) wc.inspectElement(params.x, params.y);
+      },
     },
   ]);
 
@@ -269,30 +249,13 @@ export function buildContextMenuTemplate(
   return template;
 }
 
-/** Event payload emitted on `host.events` ("context-menu") before popping up the menu. */
-export interface ContextMenuEventDetail {
-  menu: Menu;
-  params: ContextMenuParams;
-  preventPopup: () => void;
-}
-
 /** Attaches context menu, shared zoom, spellcheck, and mouse history navigation to `host`. */
-export function attachChrome(host: AppHost, signal: AbortSignal): void {
+export function attachChrome(host: AppHost, _signal: AbortSignal): void {
   const tabSession = session.fromPartition(host.partition);
   const wired = new WeakSet<WebContents>();
-  const trackedTabs = new Set<WebContents>();
   let zoomFactor = loadZoomFactor(host.dataDir);
-  let lastMouseNavAt = 0;
 
   configureSpellcheck(tabSession, host.settings.spellcheck);
-
-  signal.addEventListener(
-    "abort",
-    () => {
-      trackedTabs.clear();
-    },
-    { once: true },
-  );
 
   function applyZoomTo(wc: WebContents): void {
     if (wc.isDestroyed()) return;
@@ -305,9 +268,6 @@ export function attachChrome(host: AppHost, signal: AbortSignal): void {
     applyZoomTo(host.strip.webContents);
     for (const view of host.views.values()) {
       applyZoomTo(view.webContents);
-    }
-    for (const wc of trackedTabs) {
-      applyZoomTo(wc);
     }
   }
 
@@ -325,7 +285,7 @@ export function attachChrome(host: AppHost, signal: AbortSignal): void {
     ) => void,
     guard?: () => boolean,
   ): void {
-    applyZoomTo(wc);
+    if (!guard || guard()) applyZoomTo(wc);
 
     const reapply = () => {
       if (guard && !guard()) return;
@@ -364,7 +324,6 @@ export function attachChrome(host: AppHost, signal: AbortSignal): void {
   function wireTab(wc: WebContents): void {
     if (wired.has(wc) || wc.isDestroyed()) return;
     wired.add(wc);
-    trackedTabs.add(wc);
 
     const cleanups: (() => void)[] = [];
     const on = <Args extends unknown[]>(
@@ -375,97 +334,46 @@ export function attachChrome(host: AppHost, signal: AbortSignal): void {
     };
 
     on("destroyed", () => {
-      trackedTabs.delete(wc);
       for (const cleanup of cleanups.splice(0)) cleanup();
     });
 
-    const isTab = () => isTabWebContents(host, wc);
+    const isTab = () => findTabView(host, wc) !== undefined;
     wireZoom(wc, on, isTab);
 
     on("context-menu", (_event: Event, params: ContextMenuParams) => {
-      if (wc.isDestroyed() || !isTab()) return;
-      const template = buildContextMenuTemplate(params, {
-        replaceMisspelling: (word) => {
-          if (!wc.isDestroyed()) wc.replaceMisspelling(word);
-        },
-        addToDictionary: (word) => {
-          if (!wc.isDestroyed()) {
-            wc.session.addWordToSpellCheckerDictionary(word);
-          }
-        },
-        openLink: (url) => {
-          if (isExternalWebUrl(url)) void shell.openExternal(url);
-        },
-        copyLink: (url) => {
-          clipboard.writeText(url);
-        },
-        copyImage: (x, y) => {
-          if (!wc.isDestroyed()) wc.copyImageAt(x, y);
-        },
-        cut: () => {
-          if (!wc.isDestroyed()) wc.cut();
-        },
-        copy: () => {
-          if (!wc.isDestroyed()) wc.copy();
-        },
-        paste: () => {
-          if (!wc.isDestroyed()) wc.paste();
-        },
-        selectAll: () => {
-          if (!wc.isDestroyed()) wc.selectAll();
-        },
-        inspect: (x, y) => {
-          if (!wc.isDestroyed()) wc.inspectElement(x, y);
-        },
+      if (wc.isDestroyed() || host.window.isDestroyed()) return;
+      const view = findTabView(host, wc);
+      if (!view) return;
+      const template = buildContextMenuTemplate(params, wc);
+      const pos =
+        params.menuSourceType === "keyboard"
+          ? {
+              x: Math.round(view.getBounds().x + params.x),
+              y: Math.round(view.getBounds().y + params.y),
+            }
+          : {};
+      Menu.buildFromTemplate(template).popup({
+        window: host.window,
+        frame: params.frame ?? undefined,
+        sourceType: params.menuSourceType,
+        ...pos,
       });
-
-      const menu = Menu.buildFromTemplate(template);
-      let popupPrevented = false;
-      const detail: ContextMenuEventDetail = {
-        menu,
-        params,
-        preventPopup: () => {
-          popupPrevented = true;
-        },
-      };
-      host.events.emit("context-menu", detail);
-
-      if (!popupPrevented && !host.window.isDestroyed()) {
-        menu.popup({
-          window: host.window,
-          frame: params.frame ?? undefined,
-          sourceType: params.menuSourceType,
-        });
-      }
     });
 
+    // Handle mouse back/forward on before-mouse-event only (not app-command,
+    // which Electron emits 2 ms earlier on Linux and would step twice).
+    // Calling preventDefault() suppresses Chromium's default mouse-back
+    // navigation so each click steps exactly once, and goToOffset avoids
+    // Chromium's history manipulation intervention on async pushState entries.
     on("before-mouse-event", (event: Event, mouse: MouseInputEvent) => {
       const direction = matchMouseNavButton(mouse);
       if (!direction || !isTab()) return;
       event.preventDefault();
       if (mouse.type === "mouseDown") {
-        lastMouseNavAt = Date.now();
         stepHistory(wc, direction);
       }
     });
   }
-
-  // Fallback for OS/window-manager app commands (e.g. X11 button 8/9 or
-  // XF86Back/XF86Forward routed to the window rather than WebContents).
-  host.on(host.window, "app-command", (_event: Event, command: string) => {
-    if (command !== "browser-backward" && command !== "browser-forward") {
-      return;
-    }
-    if (Date.now() - lastMouseNavAt < MOUSE_NAV_DEDUP_MS) return;
-    const selectedId = host.tabs.selectedId;
-    if (!selectedId) return;
-    const view = host.views.get(selectedId);
-    if (!view) return;
-    stepHistory(
-      view.webContents,
-      command === "browser-backward" ? "back" : "forward",
-    );
-  });
 
   // Wire the strip, any already-open tabs (e.g. across a live logic swap), and
   // every tab created later in the shared tab session.
@@ -480,18 +388,18 @@ export function attachChrome(host: AppHost, signal: AbortSignal): void {
   });
 }
 
-function isTabWebContents(host: AppHost, wc: WebContents): boolean {
+function findTabView(
+  host: AppHost,
+  wc: WebContents,
+): WebContentsView | undefined {
   for (const view of host.views.values()) {
-    if (view.webContents === wc) return true;
+    if (view.webContents === wc) return view;
   }
-  return false;
+  return undefined;
 }
 
 function stepHistory(wc: WebContents, direction: "back" | "forward"): void {
   if (wc.isDestroyed()) return;
-  // Use goToOffset rather than goBack/goForward so Chromium's history
-  // manipulation intervention does not skip pushState entries added by
-  // frame.ts after async callbacks (matching history.back/forward).
   const offset = direction === "back" ? -1 : 1;
   if (wc.navigationHistory.canGoToOffset(offset)) {
     wc.navigationHistory.goToOffset(offset);
