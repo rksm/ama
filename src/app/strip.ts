@@ -453,7 +453,11 @@ html, body {
       });
       el.addEventListener("contextmenu", (e) => {
         e.preventDefault();
-        void bridge.call("tab-menu", { id: tab.id });
+        void bridge.call("tab-menu", {
+          id: tab.id,
+          x: Math.round(e.clientX),
+          y: Math.round(e.clientY),
+        });
       });
       tabsEl.appendChild(el);
     }
@@ -479,8 +483,30 @@ html, body {
   dismissBtn.addEventListener("click", () => {
     void bridge.call("dismiss-notice", {});
   });
+  function endDrag(refocus) {
+    if (!drag) return false;
+    const wasDrag = drag.moved;
+    drag = null;
+    stripEl.classList.remove("is-dragging");
+    for (const el of tabsEl.querySelectorAll(".tab.dragging")) {
+      el.classList.remove("dragging");
+    }
+    if (wasDrag) {
+      suppressClick = true;
+      setTimeout(() => {
+        suppressClick = false;
+      }, 0);
+      if (refocus) void bridge.call("focus-tab", {});
+    }
+    return wasDrag;
+  }
+
   window.addEventListener("mousemove", (e) => {
     if (!drag) return;
+    if ((e.buttons & 1) === 0) {
+      endDrag(true);
+      return;
+    }
     if (!drag.moved) {
       if (Math.abs(e.clientX - drag.startX) < DRAG_THRESHOLD) return;
       drag.moved = true;
@@ -490,14 +516,17 @@ html, body {
       );
       if (active) active.classList.add("dragging");
     }
-    const tabEls = [...tabsEl.querySelectorAll(".tab")];
-    if (tabEls.length < 2) return;
-    let target = tabEls.length - 1;
-    for (let i = 0; i < tabEls.length; i++) {
-      const rect = tabEls[i].getBoundingClientRect();
-      if (e.clientX < rect.left + rect.width / 2) {
-        target = i;
-        break;
+    // Count only the OTHER tabs whose midpoint lies left of the pointer so
+    // moveTabTo (which removes the dragged tab before reinserting) lands cleanly.
+    const others = [...tabsEl.querySelectorAll(".tab")].filter(
+      (el) => el.dataset.tabId !== drag.id,
+    );
+    if (others.length === 0) return;
+    let target = 0;
+    for (const el of others) {
+      const rect = el.getBoundingClientRect();
+      if (e.clientX > rect.left + rect.width / 2) {
+        target++;
       }
     }
     if (target !== drag.currentIndex) {
@@ -508,20 +537,7 @@ html, body {
 
   window.addEventListener("mouseup", (e) => {
     if (drag) {
-      const wasDrag = drag.moved;
-      drag = null;
-      stripEl.classList.remove("is-dragging");
-      for (const el of tabsEl.querySelectorAll(".tab.dragging")) {
-        el.classList.remove("dragging");
-      }
-      if (wasDrag) {
-        suppressClick = true;
-        setTimeout(() => {
-          suppressClick = false;
-        }, 0);
-        void bridge.call("focus-tab", {});
-        return;
-      }
+      if (endDrag(true)) return;
     }
     if (
       e.button === 0 &&
@@ -532,12 +548,7 @@ html, body {
   });
 
   window.addEventListener("blur", () => {
-    if (!drag) return;
-    drag = null;
-    stripEl.classList.remove("is-dragging");
-    for (const el of tabsEl.querySelectorAll(".tab.dragging")) {
-      el.classList.remove("dragging");
-    }
+    endDrag(false);
   });
 
   bridge.on(render);

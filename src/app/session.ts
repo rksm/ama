@@ -76,7 +76,7 @@ export function parseSession(raw: string, backend: URL): SavedSession | null {
   if (!Array.isArray(obj.tabs)) return null;
 
   const tabs: SavedTab[] = [];
-  let rawSelected =
+  const rawSelected =
     typeof obj.selected === "number" && Number.isInteger(obj.selected)
       ? obj.selected
       : 0;
@@ -85,13 +85,14 @@ export function parseSession(raw: string, backend: URL): SavedSession | null {
   for (let i = 0; i < obj.tabs.length; i++) {
     const item = parseSavedEntry(obj.tabs[i], backend);
     if (!item) continue;
-    if (i === rawSelected) adjustedSelected = tabs.length;
+    if (adjustedSelected < 0 && i >= rawSelected) {
+      adjustedSelected = tabs.length;
+    }
     tabs.push(item);
   }
   if (tabs.length === 0) return null;
   if (adjustedSelected < 0) {
-    rawSelected = Math.max(0, Math.min(tabs.length - 1, rawSelected));
-    adjustedSelected = rawSelected;
+    adjustedSelected = tabs.length - 1;
   }
 
   const reopen: ClosedTab[] = [];
@@ -193,7 +194,12 @@ export function readSessionSync(
   }
 }
 
-/** Atomically writes `session` to `filePath` (temp file + rename). */
+/**
+ * Atomically writes `session` to `filePath` (temp file + rename).
+ * lessismore: skips fsync of file and parent dir; safe against process crashes
+ * (`kill -9`), and a corrupt/empty file after power loss falls back cleanly to
+ * a fresh overview tab.
+ */
 export async function writeSession(
   filePath: string,
   session: SavedSession,

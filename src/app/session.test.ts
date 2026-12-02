@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RESTORED_KEY } from "../shared/app.ts";
@@ -207,5 +207,26 @@ describe("session persistence", () => {
   test("readSessionSync returns null when file is missing or corrupted", () => {
     const dir = tempDir();
     expect(readSessionSync(join(dir, "missing.json"), BACKEND)).toBeNull();
+    const corrupt = join(dir, "corrupt.json");
+    writeFileSync(corrupt, "{not valid json");
+    expect(readSessionSync(corrupt, BACKEND)).toBeNull();
+  });
+
+  test("parseSession selects nearest surviving tab when the saved selected tab is dropped", () => {
+    const parsed = parseSession(
+      JSON.stringify({
+        version: SESSION_VERSION,
+        tabs: [
+          { url: "http://127.0.0.1:4781/", title: "First", storage: null },
+          { url: "https://other.example/", title: "Dropped", storage: null },
+          { url: "http://127.0.0.1:4781/closed", title: "Next", storage: null },
+        ],
+        selected: 1,
+        reopen: [],
+      }),
+      BACKEND,
+    );
+    expect(parsed?.tabs.map((t) => t.title)).toEqual(["First", "Next"]);
+    expect(parsed?.selected).toBe(1);
   });
 });

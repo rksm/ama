@@ -43,6 +43,8 @@ export interface AppHost {
   readonly pendingUrls: string[];
   /** Current bootstrap notice shown in the strip, or null. */
   notice: AppNotice | null;
+  /** Serializes session file writes across logic swaps. */
+  sessionWrite: Promise<void>;
   /**
    * Internal emitter for bootstrap-to-logic notifications:
    * - `"notice"`: `host.notice` changed

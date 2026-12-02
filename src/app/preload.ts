@@ -66,9 +66,10 @@ if (window === window.top) {
             typeof received === "string"
               ? listeners.get(received as AppEvent)
               : undefined;
-          if (set) {
-            await Promise.allSettled([...set].map((fn) => fn()));
-          }
+          if (!set || set.size === 0) return;
+          await Promise.allSettled(
+            [...set].map((fn) => Promise.resolve().then(() => fn())),
+          );
           if (typeof ackToken === "string") {
             ipcRenderer.send(IPC.event, ackToken);
           }

@@ -217,6 +217,7 @@ async function start(
   const pendingUrls = [...initialUrls];
   let tabsState: TabsState = emptyTabsState();
   let noticeState: AppNotice | null = null;
+  let sessionWrite: Promise<void> = Promise.resolve();
 
   let current: AttachedLogic | null = null;
   let failedHash: string | null = null;
@@ -251,6 +252,12 @@ async function start(
       },
       set notice(next: AppNotice | null) {
         noticeState = next;
+      },
+      get sessionWrite() {
+        return sessionWrite;
+      },
+      set sessionWrite(next: Promise<void>) {
+        sessionWrite = next;
       },
       events,
 
@@ -438,8 +445,17 @@ async function start(
     // Check X-Ama-Needs before reading or importing an incompatible bundle.
     const headerNeedsRaw = res.headers.get("x-ama-needs");
     if (headerNeedsRaw !== null) {
-      const headerNeeds = Number.parseInt(headerNeedsRaw.trim(), 10);
-      if (Number.isInteger(headerNeeds) && headerNeeds > BOOTSTRAP) {
+      const trimmed = headerNeedsRaw.trim();
+      if (!/^\d+$/.test(trimmed)) {
+        await res.body?.cancel().catch(() => {});
+        throw new PermanentLogicError("invalid X-Ama-Needs header");
+      }
+      const headerNeeds = Number.parseInt(trimmed, 10);
+      if (headerNeeds < 1) {
+        await res.body?.cancel().catch(() => {});
+        throw new PermanentLogicError("invalid X-Ama-Needs header");
+      }
+      if (headerNeeds > BOOTSTRAP) {
         await res.body?.cancel().catch(() => {});
         return { kind: "needs-update", needs: headerNeeds };
       }
