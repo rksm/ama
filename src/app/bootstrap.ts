@@ -26,6 +26,7 @@ import {
   type IpcMainInvokeEvent,
   ipcMain,
   Menu,
+  nativeTheme,
   type Session,
   session,
   WebContentsView,
@@ -38,7 +39,14 @@ import {
   IPC,
 } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { type AppHost, type AppNotice, PARTITION, STRIP_IPC } from "./host.ts";
+import {
+  type AppHost,
+  type AppNotice,
+  MAC_TRAFFIC_LIGHT_POSITION,
+  PARTITION,
+  STRIP_IPC,
+  titleBarOverlayOptions,
+} from "./host.ts";
 import {
   isSha256Hex,
   parseAppCode,
@@ -50,7 +58,7 @@ import {
 import { emptyTabsState, type TabsState } from "./tabs.ts";
 
 /** Incremented whenever bootstrap, preload, or the host's shape changes. */
-export const BOOTSTRAP = 1;
+export const BOOTSTRAP = 2;
 
 /** How long startup waits for the backend's logic before falling back (ms). */
 const STARTUP_FETCH_MS = 1_000;
@@ -192,11 +200,24 @@ async function start(
   denyAllPermissions(tabSession);
   denyAllPermissions(stripSession);
 
+  const initialOverlay = titleBarOverlayOptions(
+    nativeTheme.shouldUseDarkColors ? "dark" : "light",
+  );
   const window = new BaseWindow({
     width: 1280,
     height: 860,
     title: "Ama",
     autoHideMenuBar: true,
+    backgroundColor: initialOverlay.color,
+    ...(process.platform === "darwin"
+      ? {
+          titleBarStyle: "hiddenInset" as const,
+          trafficLightPosition: { ...MAC_TRAFFIC_LIGHT_POSITION },
+        }
+      : {
+          titleBarStyle: "hidden" as const,
+          titleBarOverlay: initialOverlay,
+        }),
   });
 
   const strip = new WebContentsView({

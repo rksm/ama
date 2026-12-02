@@ -8,10 +8,9 @@
 
 import type { TabMarks } from "../shared/app.ts";
 import { iosevkaFontFaces } from "./fonts.ts" with { type: "macro" };
-import type { AppNotice } from "./host.ts";
+import { type AppNotice, STRIP_HEIGHT } from "./host.ts";
 
-/** Height of the Emacs tab-bar-mode strip in pixels (mockup 2). */
-export const STRIP_HEIGHT = 30;
+export { STRIP_HEIGHT } from "./host.ts";
 
 /** One tab's data as rendered in the strip. */
 export interface StripTab {
@@ -28,6 +27,8 @@ export interface StripState {
   notice: AppNotice | null;
   backendDown: boolean;
   theme: "light" | "dark" | null;
+  /** Extra left padding in pixels (e.g. for macOS traffic lights when not fullscreen). */
+  leftInset: number;
 }
 
 const IOSEVKA_CSS = iosevkaFontFaces();
@@ -87,6 +88,12 @@ html, body {
   display: flex;
   align-items: stretch;
   position: relative;
+  -webkit-app-region: drag;
+  padding-left: max(var(--left-inset, 0px), env(titlebar-area-x, 0px));
+  padding-right: max(
+    0px,
+    calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%))
+  );
 }
 .strip button {
   font: inherit;
@@ -102,10 +109,9 @@ html, body {
   align-items: stretch;
   min-width: 0;
   flex: 0 1 auto;
-  max-width: 100%;
 }
-.strip.many .tabs {
-  flex: 1 1 0;
+.strip.has-left-inset .tab:first-child {
+  border-left: 1px solid var(--hdr-sep);
 }
 .tab {
   position: relative;
@@ -119,9 +125,10 @@ html, body {
   max-width: 240px;
   flex: 0 1 auto;
   cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 .strip.many .tab {
-  flex: 1 1 0;
+  flex: 1 1 170px;
   min-width: 0;
   max-width: 170px;
   padding: 0 4px 0 7px;
@@ -228,6 +235,7 @@ html, body {
   align-items: center;
   justify-content: center;
   color: var(--dim-raised);
+  -webkit-app-region: no-drag;
 }
 .strip.many .tab-close {
   width: 16px;
@@ -250,6 +258,7 @@ html, body {
   justify-content: center;
   color: var(--dim-raised);
   border-right: 1px solid var(--hdr-sep);
+  -webkit-app-region: no-drag;
 }
 .new-tab:hover {
   color: var(--text);
@@ -260,17 +269,24 @@ html, body {
   height: 14px;
 }
 
+.strip-spacer {
+  flex: 1 0 48px;
+  min-width: 48px;
+  -webkit-app-region: drag;
+}
+
 .strip-notice {
-  margin-left: auto;
   flex: none;
   display: none;
   align-items: center;
   gap: 0.7ch;
   padding: 0 1.4ch;
   border-left: 1px solid var(--hdr-sep);
+  border-right: 1px solid var(--hdr-sep);
   font: 600 13px / 1 var(--mono);
   white-space: nowrap;
   max-width: 45%;
+  -webkit-app-region: no-drag;
 }
 .strip-notice[data-kind="down"],
 .strip-notice[data-kind="error"] {
@@ -299,6 +315,7 @@ html, body {
   align-items: center;
   justify-content: center;
   opacity: 0.85;
+  -webkit-app-region: no-drag;
 }
 .strip-dismiss:hover { opacity: 1; }
 .strip-dismiss .icon-svg { width: 11px; height: 11px; }
@@ -311,6 +328,7 @@ html, body {
   <button type="button" class="new-tab strip-new" id="new-tab" aria-label="New tab" title="New tab (C-x t 2)">
     <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
   </button>
+  <div class="strip-spacer" id="strip-spacer" aria-hidden="true"></div>
   <div class="strip-notice" id="notice" role="status">
     <span class="strip-notice-text" id="notice-text"></span>
     <button type="button" class="strip-dismiss" id="notice-dismiss" aria-label="Dismiss notice" title="Dismiss" hidden>
@@ -332,6 +350,7 @@ html, body {
   const DRAG_THRESHOLD = 5;
   let drag = null;
   let suppressClick = false;
+  let lastLeftInset = 0;
 
   function applyTheme(theme) {
     if (theme === "light" || theme === "dark") {
@@ -339,6 +358,21 @@ html, body {
     } else {
       delete document.documentElement.dataset.theme;
     }
+  }
+
+  function applyInsets(leftInset) {
+    const px = Number.isFinite(leftInset) && leftInset > 0 ? Math.round(leftInset) : 0;
+    lastLeftInset = px;
+    stripEl.style.setProperty("--left-inset", px + "px");
+    const wco = navigator.windowControlsOverlay;
+    const wcoLeft = wco && wco.visible ? wco.getTitlebarAreaRect().x : 0;
+    stripEl.classList.toggle("has-left-inset", px > 0 || wcoLeft > 0);
+  }
+
+  if (navigator.windowControlsOverlay) {
+    navigator.windowControlsOverlay.addEventListener("geometrychange", () => {
+      applyInsets(lastLeftInset);
+    });
   }
 
   function appendMarks(parent, tab, many) {
@@ -379,6 +413,7 @@ html, body {
   function render(state) {
     if (!state) return;
     applyTheme(state.theme);
+    applyInsets(state.leftInset || 0);
     const tabs = state.tabs || [];
     const many = tabs.length >= 8;
     stripEl.classList.toggle("many", many);

@@ -13,6 +13,44 @@ export const PARTITION = "persist:ama";
 /** The IPC channel used strictly between the strip view and the logic. */
 export const STRIP_IPC = "ama:strip";
 
+/** Height of the Emacs tab-bar-mode strip (and Linux title bar overlay) in pixels. */
+export const STRIP_HEIGHT = 30;
+
+/** Concrete theme used for the window background and Linux title bar overlay. */
+export type ResolvedTheme = "light" | "dark";
+
+/**
+ * Colors for the Linux Window Controls Overlay, matching `--hdr` and `--text`
+ * in `src/app/strip.ts`.
+ */
+export const TITLEBAR_OVERLAY_COLORS: Record<
+  ResolvedTheme,
+  { color: string; symbolColor: string }
+> = {
+  light: { color: "#e8ecf1", symbolColor: "#1c222a" },
+  dark: { color: "#272c33", symbolColor: "#d5dbe2" },
+};
+
+/** Builds the `titleBarOverlay` / `setTitleBarOverlay` options for a theme. */
+export function titleBarOverlayOptions(theme: ResolvedTheme): {
+  color: string;
+  symbolColor: string;
+  height: number;
+} {
+  const { color, symbolColor } = TITLEBAR_OVERLAY_COLORS[theme];
+  return { color, symbolColor, height: STRIP_HEIGHT };
+}
+
+/**
+ * Position of the macOS traffic lights inside the 30 px strip: the 12 px
+ * buttons sit vertically centered at y = 9 (`(30 - 12) / 2`), 10 px from
+ * the left edge.
+ */
+export const MAC_TRAFFIC_LIGHT_POSITION = { x: 10, y: 9 } as const;
+
+/** Horizontal room reserved at the left of the strip for macOS traffic lights. */
+export const MAC_TRAFFIC_LIGHT_INSET = 72;
+
 /** A notice shown in the strip by the bootstrap (e.g. attach failure or outdated bootstrap). */
 export interface AppNotice {
   kind: "error" | "update";

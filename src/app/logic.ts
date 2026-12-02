@@ -13,6 +13,7 @@ import {
   ipcMain,
   Menu,
   type MenuItemConstructorOptions,
+  nativeTheme,
   type Session,
   session,
   shell,
@@ -28,7 +29,14 @@ import {
   type TabMarks,
 } from "../shared/app.ts";
 import { attachChrome } from "./chrome.ts";
-import { type AppHost, STRIP_IPC } from "./host.ts";
+import {
+  type AppHost,
+  MAC_TRAFFIC_LIGHT_INSET,
+  type ResolvedTheme,
+  STRIP_HEIGHT,
+  STRIP_IPC,
+  titleBarOverlayOptions,
+} from "./host.ts";
 import { installMenu } from "./menu.ts";
 import {
   checkStripSender,
@@ -49,12 +57,7 @@ import {
   withRestoredFlag,
   writeSession,
 } from "./session.ts";
-import {
-  offlinePageUrl,
-  STRIP_HEIGHT,
-  type StripState,
-  stripPageUrl,
-} from "./strip.ts";
+import { offlinePageUrl, type StripState, stripPageUrl } from "./strip.ts";
 import {
   closeTab,
   closeTabs,
@@ -109,6 +112,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     { sender: Electron.WebContents; resolve: () => void }
   >();
   let currentTheme: "light" | "dark" | null = null;
+  let lastOverlayTheme: ResolvedTheme | null = null;
 
   // Session save state.
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -121,6 +125,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   installPermissions(tabSession, host.backend, signal);
   installMenu();
   attachChrome(host, signal);
+  syncTitleBarOverlay();
 
   // Cleanup timers, pending snapshot waits, and non-EventEmitter handlers on abort.
   signal.addEventListener(
@@ -178,6 +183,17 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   });
   host.on(host.window, "show", () => {
     focusSelectedTab();
+  });
+  if (process.platform === "darwin") {
+    host.on(host.window, "enter-full-screen", () => {
+      pushStrip();
+    });
+    host.on(host.window, "leave-full-screen", () => {
+      pushStrip();
+    });
+  }
+  host.on(nativeTheme, "updated", () => {
+    syncTitleBarOverlay();
   });
   host.on(host.window, "close", (event: Event) => {
     if (quitSaved) return;
@@ -302,7 +318,29 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       notice: host.notice,
       backendDown: Boolean(selected?.failed),
       theme: currentTheme,
+      leftInset:
+        process.platform === "darwin" &&
+        !host.window.isDestroyed() &&
+        !host.window.isFullScreen()
+          ? MAC_TRAFFIC_LIGHT_INSET
+          : 0,
     };
+  }
+
+  function resolvedTheme(): ResolvedTheme {
+    return currentTheme ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light");
+  }
+
+  function syncTitleBarOverlay(): void {
+    if (host.window.isDestroyed()) return;
+    const theme = resolvedTheme();
+    if (theme === lastOverlayTheme) return;
+    lastOverlayTheme = theme;
+    const options = titleBarOverlayOptions(theme);
+    host.window.setBackgroundColor(options.color);
+    if (process.platform === "linux") {
+      host.window.setTitleBarOverlay(options);
+    }
   }
 
   function syncThemeFrom(wc: Electron.WebContents): void {
@@ -315,6 +353,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         if (next !== currentTheme) {
           currentTheme = next;
           pushStrip();
+          syncTitleBarOverlay();
         }
       })
       .catch(() => {});
