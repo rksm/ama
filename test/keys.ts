@@ -2576,25 +2576,21 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
 test("the prompt box scrolls its cursor into view after a move that the page makes, as M-> and M-<, and C-l scrolls the cursor's line to the center, the top, and the bottom", async () => {
   const box = `document.querySelector("${PROMPT}")`;
   const preview = `${box}.parentElement.querySelector(".overtype-preview")`;
-  const scroll = () =>
-    js<number[]>(
-      `[${box}.scrollTop, ${box}.scrollHeight - ${box}.clientHeight, ${preview}.scrollTop]`,
-    );
   await select(agentKey(pane.idle));
   await press("C-RET");
   const text = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
   await js(
     `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(text)})`,
   );
+  // OverType's preview follows the box at the box's scroll event, which
+  // Chrome fires at the next frame, before it paints: so the check waits
+  // for both.
   await press("M-<");
-  await until(`${box}.scrollTop === 0`);
-  expect((await scroll())[2]).toBe(0);
+  await until(`${box}.scrollTop === 0 && ${preview}.scrollTop === 0`);
   await press("M->");
   await until(
-    `${box}.scrollTop > 0 && ${box}.scrollTop === ${box}.scrollHeight - ${box}.clientHeight`,
+    `${box}.scrollTop > 0 && ${box}.scrollTop === ${box}.scrollHeight - ${box}.clientHeight && ${preview}.scrollTop === ${box}.scrollTop`,
   );
-  const [top, , previewTop] = await scroll();
-  expect(previewTop).toBe(top);
   // C-l scrolls the cursor's line to the center, then the top, then the
   // bottom of the box, inside its padding.
   const line = `[...${preview}.querySelectorAll("div")].find((d) => d.textContent === "line 30")`;
