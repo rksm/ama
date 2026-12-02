@@ -12,18 +12,21 @@ None.
 
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes.
 
+None at the moment.
+
+* Fixed
+
 ** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
 
 - File :: =test/keys-point.ts=, in ~just keys~.
-- Seen :: [2026-12-02 Wed]: it fails alone at =main= (from before the desktop app's merge), at =live='s head of 2026-12-01 (ecaf35d8), and at =live=. It belongs to the text cursor's trial. =docs/backlog.org= holds the item.
-- By hand :: [2026-12-02 Wed]: Robert found =C-l= during isearch working as it should. So the check, not the page, needs the fix: its expectation no longer matches how =C-l= recenters.
+- Seen :: [2026-12-02 Wed]: it failed every run, alone too, at =main= from before the desktop app's merge, at =live='s head of 2026-12-01 (ecaf35d8), and at =live=. Robert found =C-l= during isearch working by hand the same day.
+- Fix :: [2026-12-02 Wed]: it passes in ~just keys~ at =live= 5b43bd7, after the text cursor's commits fe4e6ace and 1fbd6110 changed the check.
 
 ** "names a pool stale at once when its applies in this run all failed"
 
 - File :: =src/server/quota-policy.test.ts= ("QuotaPolicyManager's enabledSince, stale flag, and events"), in ~just test~.
-- Seen :: [2026-12-02 Wed]: it fails alone at =live= (9511ea82), since the quota policy's commits of that day (f792f241, d7975bd0).
-
-* Fixed
+- Seen :: [2026-12-02 Wed]: it failed every run, alone too, at =live= (9511ea82), since the quota policy's commits of that day (f792f241, d7975bd0).
+- Fix :: [2026-12-02 Wed], f7aa0b2c: the quota tests anchor the accounts' reset times to each test's clock.
 
 ** "an agent that closes itself closes at the end of its turn"
 
