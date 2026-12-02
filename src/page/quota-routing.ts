@@ -115,25 +115,16 @@ const credits = (n: number) =>
   n.toLocaleString("en-US", { maximumFractionDigits: 0 });
 
 /**
- * The pools whose routing is on but stopped applying. The server says so
- * when it evaluates; the page also checks the age of the last apply itself,
- * since a server that stopped applying may also stop sending new answers.
+ * The pools whose routing is on but stopped applying. The page checks each
+ * pool's deadline itself, since a server that stopped applying may also
+ * stop sending new answers.
  */
 export function stalePools(
   policy: QuotaPolicyView | undefined,
   now: number,
 ): PoolPolicyView[] {
-  const limit = policy?.staleAfterMs;
   return (policy?.pools ?? []).filter(
-    (p) =>
-      p.stale ||
-      Boolean(
-        p.enabled &&
-          p.eligible &&
-          limit &&
-          p.lastAppliedAt !== null &&
-          now - p.lastAppliedAt > limit,
-      ),
+    (p) => p.stale || (p.staleAt !== null && now >= p.staleAt),
   );
 }
 

@@ -139,7 +139,11 @@ export class QuotaPolicyManager {
   /** Enables or disables the policy for one provider pool and persists the change. */
   setEnabled(provider: string, enabled: boolean): void {
     if (enabled) {
-      if (!this.enabled[provider]) this.enabledSince[provider] = Date.now();
+      if (!this.enabled[provider]) {
+        this.enabledSince[provider] = Date.now();
+        // An apply before, such as the last turn-off's reset, says nothing of this run.
+        this.lastAppliedAt.delete(provider);
+      }
       this.enabled[provider] = true;
       delete this.resetPending[provider];
     } else {
@@ -154,9 +158,11 @@ export class QuotaPolicyManager {
 
   /**
    * Evaluates the current policy view without patching the proxy. A pool
-   * whose policy is on counts as stale while its last successful apply, or
-   * else its start, is older than `staleAfterMs`, or while its applies of
-   * this run all failed; the view says so only for an eligible pool.
+   * turns stale `staleAfterMs` after its last successful apply, or else
+   * after its start: when it was turned on, or when the server started,
+   * whichever is later. While its applies since that start all failed, it
+   * is stale at once. The view says so only for a pool that is on and
+   * eligible.
    */
   evaluate(
     accounts: QuotaAccount[],
@@ -175,6 +181,7 @@ export class QuotaPolicyManager {
       const lastError = this.lastError.get(provider) ?? null;
       const enabledSince = this.enabledSince[provider] ?? null;
       const since = Math.max(enabledSince ?? 0, this.startedAt);
+      const failing = lastError !== null && lastAppliedAt === null;
       runtime[provider] = {
         enabled: this.enabled[provider] === true,
         resetPending: this.resetPending[provider] === true,
@@ -183,9 +190,7 @@ export class QuotaPolicyManager {
         accountErrors: this.accountErrors.get(provider),
         managedExclusions: this.managedExclusions,
         enabledSince,
-        stale:
-          (lastError !== null && lastAppliedAt === null) ||
-          now - Math.max(lastAppliedAt ?? since, since) > staleAfterMs,
+        staleAt: failing ? since : (lastAppliedAt ?? since) + staleAfterMs,
         ...(events && {
           events: events.byProvider[provider] ?? emptyEventSummary(),
         }),
@@ -193,7 +198,6 @@ export class QuotaPolicyManager {
     }
     return {
       ...evaluateQuotaPolicy(accounts, runtime, now),
-      staleAfterMs,
       ...(events && { recentEvents: events.recent }),
     };
   }

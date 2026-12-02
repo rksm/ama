@@ -240,8 +240,8 @@ export interface PoolPolicyRuntime {
   managedExclusions?: Record<string, string[]>;
   /** When the pool's policy was last turned on, or null when unknown (turned on before ama recorded it). */
   enabledSince?: number | null;
-  /** Whether the pool is on and eligible, but no apply succeeded within the stale limit. */
-  stale?: boolean;
+  /** When the pool turns stale unless an apply succeeds first, or null when unknown. */
+  staleAt?: number | null;
   /** The pool's routing events of the last 7 days. */
   events?: PoolEventSummary;
 }
@@ -266,7 +266,9 @@ export interface PoolPolicyView {
   notes: string[];
   /** When the pool's policy was last turned on, or null when unknown. */
   enabledSince: number | null;
-  /** Whether the pool is on and eligible, but no apply succeeded within the stale limit. */
+  /** When the pool turns stale unless an apply succeeds first, or null while it is off or ineligible. The page checks it against its own clock, since a server that stopped applying may stop sending answers too. */
+  staleAt: number | null;
+  /** Whether staleAt had passed when the server evaluated the view. */
   stale: boolean;
   /** The pool's routing events of the last 7 days. */
   events?: PoolEventSummary;
@@ -282,8 +284,6 @@ export interface QuotaPolicyView {
   nextWakeAt: number | null;
   /** CLIProxyAPI's routing configuration, or null before the server asked. */
   proxyRouting?: ProxyRoutingConfig | null;
-  /** How long an enabled pool may go without a successful apply before it counts as stale. */
-  staleAfterMs?: number;
   /** The newest recorded routing events, newest first. */
   recentEvents?: QuotaPolicyEvent[];
 }
@@ -1038,7 +1038,13 @@ export function evaluateQuotaPolicy(
       declusterActive: poolCtx.declusterActive,
       notes,
       enabledSince: rt.enabledSince ?? null,
-      stale: rt.enabled && eligible && rt.stale === true,
+      staleAt: rt.enabled && eligible ? (rt.staleAt ?? null) : null,
+      stale:
+        rt.enabled &&
+        eligible &&
+        rt.staleAt !== undefined &&
+        rt.staleAt !== null &&
+        now >= rt.staleAt,
       ...(rt.events && { events: rt.events }),
     };
   });

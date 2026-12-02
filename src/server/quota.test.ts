@@ -694,8 +694,7 @@ describe("the proxy's routing, the stale alarm, and the wake-ups", () => {
       published.at(-1)?.[0]?.policy?.pools.find((p) => p.provider === "claude")
         ?.stale;
     try {
-      const first = await quota.get();
-      expect(first.policy?.staleAfterMs).toBe(10 * 60_000);
+      await quota.get();
       expect(claudeStale()).toBe(false);
       fail = true;
       // Each get fetches anew, since the answer is older than 5 minutes.

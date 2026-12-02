@@ -722,24 +722,26 @@ describe("the wake-ups and the stale flag", () => {
     };
     const view = evaluateQuotaPolicy(
       accounts(NOW),
-      on({ stale: true, enabledSince: NOW - DAY, events }),
+      on({ staleAt: NOW - 1, enabledSince: NOW - DAY, events }),
       NOW,
     );
     expect(view.pools[0]).toMatchObject({
+      staleAt: NOW - 1,
       stale: true,
       enabledSince: NOW - DAY,
       events,
     });
     const off = evaluateQuotaPolicy(
       accounts(NOW),
-      on({ enabled: false, stale: true }),
+      on({ enabled: false, staleAt: NOW - 1 }),
       NOW,
     );
     expect(off.pools[0]?.stale).toBe(false);
+    expect(off.pools[0]?.staleAt).toBeNull();
     expect(off.pools[0]?.enabledSince).toBeNull();
     const alone = evaluateQuotaPolicy(
       accounts(NOW).slice(0, 1),
-      on({ stale: true }),
+      on({ staleAt: NOW - 1 }),
       NOW,
     );
     expect(alone.pools[0]?.eligible).toBe(false);

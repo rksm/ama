@@ -232,11 +232,25 @@ describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
     expect(stale(start + STALE + 1000)).toBe(true);
     const applied = start + 20 * MINUTE;
     await manager.apply(codexAccounts(), async () => {}, applied, STALE);
-    expect(stale(applied + STALE)).toBe(false);
-    expect(stale(applied + STALE + 1)).toBe(true);
-    expect(manager.evaluate(codexAccounts(), applied, STALE).staleAfterMs).toBe(
-      STALE,
+    expect(stale(applied + STALE - 1)).toBe(false);
+    expect(stale(applied + STALE)).toBe(true);
+    expect(
+      codexPool(manager.evaluate(codexAccounts(), applied, STALE)).staleAt,
+    ).toBe(applied + STALE);
+  });
+
+  test("counts a pool turned on again from then, not from the turn-off's reset", async () => {
+    const manager = new QuotaPolicyManager();
+    const start = Date.now();
+    manager.setEnabled("codex", false);
+    await manager.apply(codexAccounts(), async () => {}, start, STALE);
+    manager.setEnabled("codex", true);
+    const pool = codexPool(
+      manager.evaluate(codexAccounts(), start + 5 * MINUTE, STALE),
     );
+    expect(pool.lastAppliedAt).toBeNull();
+    expect(pool.stale).toBe(false);
+    expect(pool.staleAt).toBeGreaterThanOrEqual(start + STALE);
   });
 
   test("names a pool stale at once when its applies in this run all failed", async () => {
