@@ -1627,7 +1627,7 @@ The tab and history commands are page commands in =src/page/keys.ts= and =config
 - When a tab fails to load (a network error or HTTP 502/503/504 from a proxy), the logic loads the local offline page and probes the tab's URL with ~HEAD~ every 2 s, reloading automatically once the backend responds with another status.
 - Context menu (=src/app/chrome.ts=): shows only the groups that apply, separated by dividers. These are spelling suggestions and "Add to dictionary" on misspelled editable words, "Open link in browser" (for external web links) and "Copy link address" on links, "Copy image" on images, Cut/Copy/Paste/Select all in editable fields (or Copy on non-editable selections), and Inspect.
 - Spellcheck: on Linux, filters ~app.spellcheck~ against Electron's available languages (logging a warning for unknown codes), enables spellcheck on ~persist:ama~ when non-empty, and disables it for ~[]~. On macOS, uses the system spellchecker.
-- Mouse back and forward buttons: handled on ~before-mouse-event~ only (suppressing Chromium's default and ignoring ~app-command~, which fires 2 ms earlier on Linux and would step twice), stepping ~navigationHistory~ by -1 or +1 on ~mouseDown~ so the frame's ~popstate~ steps the active window.
+- Mouse back and forward buttons: handled on ~before-mouse-event~ only (suppressing Chromium's default and ignoring ~app-command~, which fires 2 ms earlier on Linux and would step twice), stepping ~navigationHistory~ by -1 or +1 on ~mouseDown~ so the frame's ~popstate~ steps the active window. =test/app-chrome.ts= checks them under Xvfb, and Robert checked them by hand on storm's GNOME Wayland desktop on 2026-12-02.
 
 ** The backend's side
 

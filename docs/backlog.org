@@ -15,7 +15,6 @@ Carried over from Ama, the Electron desktop app, which installed on storm on 202
   4. Run a question round with Robert on Option as Meta and the Cmd keys (see =src/app/menu.ts= for changing menu precedence).
   5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
 - [ ] *Deploy tuxedo:* with Robert's OK, run ~just deploy tuxedo~ once tuxedo is online, so tuxedo gets Ama too.
-- [ ] *Mouse back and forward buttons on storm's Wayland desktop:* the mouse buttons passed under Xvfb with ~xdotool~ (=test/app-chrome.ts=). Check them by hand on storm's Wayland desktop.
 - [ ] *Older test failures on airy:* =src/server/start.test.ts= and =src/server/direnv.test.ts= compare =/tmp= with =/private/tmp=, and =src/conversation/antigravity-store.test.ts= fails with ~SQLITE_CANTOPEN~ in ~VACUUM INTO~.
 - [ ] *Flaky runner test under load:* "an agent that closes itself closes at the end of its turn" (=src/runner/commands.test.ts=) failed three times in full runs of ~just test~ under load with "the runner died", and passed alone and at low load.
 - [ ] *Browser check failure in =test/keys-point.ts=:* "C-l during isearch recenters the current match line through center, top, and bottom without ending the search" already failed on ~main~ before the desktop app merged.
