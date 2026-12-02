@@ -248,25 +248,37 @@ describe("QuotaEventLog", () => {
     expect(log.summary(NOW + 36 * DAY)).toEqual({ byProvider: {}, recent: [] });
   });
 
-  test("starts when it cannot write its file anew at the load, and writes it anew at the next event", async () => {
+  test("starts when it cannot write its file anew, and writes it anew once a write works again", async () => {
     await withDir(async (dir) => {
       const file = quotaPolicyEventsFile(dir);
+      const cool = (log: QuotaEventLog, id: string) =>
+        log.observe([account(id, { coolingUntil: NOW + MINUTE })], NOW);
       const first = await QuotaEventLog.load(file, NOW);
-      first.observe([account("a", { coolingUntil: NOW + MINUTE })], NOW);
+      cool(first, "a");
       await first.flushed();
       await writeFile(file, `${await readFile(file, "utf8")}{"at":`);
+      // The folder takes no write, as on a full disk, for the load and for
+      // the next two events.
       await chmod(dir, 0o500);
       let log: QuotaEventLog;
       try {
         log = await QuotaEventLog.load(file, NOW);
+        expect(log.summary(NOW).recent).toHaveLength(1);
+        cool(log, "b");
+        cool(log, "c");
+        await log.flushed();
       } finally {
         await chmod(dir, 0o700);
       }
-      expect(log.summary(NOW).recent).toHaveLength(1);
-      log.observe([account("b", { coolingUntil: NOW + MINUTE })], NOW);
+      cool(log, "d");
       await log.flushed();
       const lines = (await readFile(file, "utf8")).trim().split("\n");
-      expect(lines.map((l) => JSON.parse(l).accountId)).toEqual(["a", "b"]);
+      expect(lines.map((l) => JSON.parse(l).accountId)).toEqual([
+        "a",
+        "b",
+        "c",
+        "d",
+      ]);
     });
   });
 });

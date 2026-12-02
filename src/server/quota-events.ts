@@ -2,8 +2,8 @@
 // the patches that the proxy took, the cooldowns seen at a fetch, and the
 // changes of a Codex account's credits. Each event is one JSON line, appended
 // as it happens. The log keeps the last 35 days in memory, and its state of
-// what it saw last comes from them, so a restart logs no cooldown or balance
-// twice. It writes the file anew with those days only at a load that dropped
+// what it saw last comes from them, so a restart logs no balance twice, and
+// a cooldown only when the proxy extended it (see BRIEF.org). It writes the file anew with those days only at a load that dropped
 // a line, and once the file holds twice the kept events and 5000 lines.
 
 import { appendFile, readFile, rename, writeFile } from "node:fs/promises";
@@ -65,14 +65,18 @@ export class QuotaEventLog {
   private fileLines: number;
   private writing: Promise<void> = Promise.resolve();
 
-  /** `file` is null in tests that keep the log in memory only. */
+  /**
+   * `file` is null in tests that keep the log in memory only. `broken` says
+   * that a write failed, so the file may end in a torn line: the next write
+   * then writes it anew.
+   */
   constructor(
     private readonly file: string | null,
     loaded: QuotaPolicyEvent[] = [],
-    fileLines = loaded.length,
+    private broken = false,
   ) {
     this.events = loaded;
-    this.fileLines = fileLines;
+    this.fileLines = loaded.length;
     for (const e of loaded) this.remember(e);
   }
 
@@ -101,16 +105,15 @@ export class QuotaEventLog {
       })
       .filter((e) => now - e.at <= KEEP_MS)
       .sort((a, b) => a.at - b.at);
-    let fileLines = events.length;
+    let broken = false;
     if (events.length < lines.length || (text && !text.endsWith("\n")))
       try {
         await rewrite(file, events);
       } catch (err) {
         console.error(`ama: writing ${file} failed: ${errorMessage(err)}`);
-        // So many lines that the next event writes the file anew.
-        fileLines = Number.POSITIVE_INFINITY;
+        broken = true;
       }
-    return new QuotaEventLog(file, events, fileLines);
+    return new QuotaEventLog(file, events, broken);
   }
 
   /** Records a patch that the proxy took. */
@@ -192,7 +195,8 @@ export class QuotaEventLog {
    * Keeps the event, and queues its append, or a rewrite with the events
    * kept now once the file holds twice as many lines and at least 5000.
    * Writes run one after another, and each rewrite holds exactly the events
-   * before the appends queued after it.
+   * before the appends queued after it. After a failed write, the next one
+   * rewrites, whatever it was queued as.
    */
   private add(event: QuotaPolicyEvent): void {
     this.remember(event);
@@ -205,15 +209,16 @@ export class QuotaEventLog {
     const whole =
       this.fileLines + 1 >= Math.max(MAX_FILE_LINES, 2 * kept.length);
     this.fileLines = whole ? kept.length : this.fileLines + 1;
-    this.writing = this.writing
-      .then(() =>
-        whole
-          ? rewrite(file, kept)
-          : appendFile(file, `${JSON.stringify(event)}\n`),
-      )
-      .catch((err) =>
-        console.error(`ama: writing ${file} failed: ${errorMessage(err)}`),
-      );
+    this.writing = this.writing.then(async () => {
+      try {
+        if (whole || this.broken) await rewrite(file, kept);
+        else await appendFile(file, `${JSON.stringify(event)}\n`);
+        this.broken = false;
+      } catch (err) {
+        this.broken = true;
+        console.error(`ama: writing ${file} failed: ${errorMessage(err)}`);
+      }
+    });
   }
 
   /** Resolves once every write so far ended. */
