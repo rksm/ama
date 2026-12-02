@@ -82,9 +82,7 @@ async function repoOf(client: MachineClient): Promise<string> {
       // An older ama refuses the command, or the --session that the
       // client adds.
       if (/^ama live: (no command|Unknown option)/.test(err.message)) {
-        throw new Error(
-          `its ama has no live sync yet (${err.message.split("\n")[0]}); deploy it there once`,
-        );
+        throw new Error("its ama has no live sync yet; deploy it there once");
       }
       if (tries === REPO_TRIES) throw err;
     }
