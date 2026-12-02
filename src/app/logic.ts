@@ -32,6 +32,7 @@ import { attachChrome } from "./chrome.ts";
 import {
   type AppHost,
   MAC_TRAFFIC_LIGHT_INSET,
+  PAGE_BACKGROUND,
   type ResolvedTheme,
   STRIP_HEIGHT,
   STRIP_IPC,
@@ -338,6 +339,9 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     lastOverlayTheme = theme;
     const options = titleBarOverlayOptions(theme);
     host.window.setBackgroundColor(options.color);
+    for (const view of host.views.values()) {
+      view.setBackgroundColor(PAGE_BACKGROUND[theme]);
+    }
     if (process.platform === "linux") {
       host.window.setTitleBarOverlay(options);
     }
@@ -403,6 +407,8 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         additionalArguments: [`--ama-backend=${host.backend.origin}`],
       },
     });
+    // Until its page paints, the view shows the page's background, not white.
+    view.setBackgroundColor(PAGE_BACKGROUND[resolvedTheme()]);
     // Hide background views before attaching or loading so they never steal focus.
     view.setVisible(tab.id === host.tabs.selectedId);
     host.window.contentView.addChildView(view);

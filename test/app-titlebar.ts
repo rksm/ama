@@ -7,7 +7,7 @@
 //   close buttons, +, and notices are no-drag;
 // - room is reserved on the right for the Window Controls Overlay and a grab
 //   gap remains even with many tabs;
-// - window button overlay colors follow ama's light and dark themes;
+// - window button overlay colors and the tab views' background follow ama's light and dark themes;
 // - double-clicking empty strip space toggles maximize, while double-clicking
 //   a tab does not.
 //
@@ -16,6 +16,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import {
+  PAGE_BACKGROUND,
   STRIP_HEIGHT,
   TITLEBAR_OVERLAY_COLORS,
   titleBarOverlayOptions,
@@ -376,9 +377,11 @@ test("strip empty space is a drag region, interactive parts are no-drag, overlay
   }, "back to 1 tab");
 });
 
-test("window button overlay colors follow ama's light and dark themes", async () => {
-  // Record setTitleBarOverlay calls while still applying them to the window.
-  await appEval(`export default (host) => {
+test("window button overlay colors and the tab views' background follow ama's light and dark themes", async () => {
+  // Record setTitleBarOverlay calls while still applying them to the window,
+  // and each view's setBackgroundColor, so a new tab never shows white.
+  await appEval(`import { WebContentsView } from "electron";
+  export default (host) => {
     const win = host.window;
     const orig = win.setTitleBarOverlay.bind(win);
     globalThis.__overlayCalls = [];
@@ -386,8 +389,23 @@ test("window button overlay colors follow ama's light and dark themes", async ()
       globalThis.__overlayCalls.push(opts);
       return orig(opts);
     };
+    // The newest background color of each view.
+    globalThis.__setBackground = WebContentsView.prototype.setBackgroundColor;
+    globalThis.__viewColors = new Map();
+    WebContentsView.prototype.setBackgroundColor = function (color) {
+      globalThis.__viewColors.set(this, color);
+      return globalThis.__setBackground.call(this, color);
+    };
+    for (const view of host.views.values()) {
+      globalThis.__viewColors.set(view, null);
+    }
     return true;
   };`);
+  /** The newest background color of each tab view that the app has now. */
+  const viewColors = () =>
+    appEval<(string | null)[]>(
+      `export default (host) => [...host.views.values()].map((view) => globalThis.__viewColors.get(view) ?? null);`,
+    );
 
   try {
     const setAndSyncTheme = async (theme: "light" | "dark" | null) => {
@@ -428,6 +446,28 @@ test("window button overlay colors follow ama's light and dark themes", async ()
       { color?: string; symbolColor?: string; height?: number }[]
     >(`export default () => globalThis.__overlayCalls;`);
     expect(afterFirst.at(-1)).toEqual(titleBarOverlayOptions(first));
+    expect(new Set(await viewColors())).toEqual(
+      new Set([PAGE_BACKGROUND[first]]),
+    );
+    // A tab that opens now starts on the page's background, not white.
+    const before = (await viewColors()).length;
+    await inPage(pages()[0]?.id ?? "", `window.amaApp.call("new-tab", {})`);
+    await waitFor(
+      async () => (await viewColors()).length === before + 1,
+      "the new tab's view",
+    );
+    expect(new Set(await viewColors())).toEqual(
+      new Set([PAGE_BACKGROUND[first]]),
+    );
+    await appEval(`export default (host) => {
+      const id = host.tabs.selectedId;
+      host.views.get(id)?.webContents.executeJavaScript('window.amaApp.call("close-tab", {})');
+      return true;
+    };`);
+    await waitFor(
+      async () => (await viewColors()).length === before,
+      "the new tab closed",
+    );
     expect(afterFirst.at(-1)?.color).toBe(TITLEBAR_OVERLAY_COLORS[first].color);
     expect(afterFirst.at(-1)?.symbolColor).toBe(
       TITLEBAR_OVERLAY_COLORS[first].symbolColor,
@@ -438,6 +478,9 @@ test("window button overlay colors follow ama's light and dark themes", async ()
       { color?: string; symbolColor?: string; height?: number }[]
     >(`export default () => globalThis.__overlayCalls;`);
     expect(afterSecond.at(-1)).toEqual(titleBarOverlayOptions(second));
+    expect(new Set(await viewColors())).toEqual(
+      new Set([PAGE_BACKGROUND[second]]),
+    );
     expect(afterSecond.at(-1)?.color).toBe(
       TITLEBAR_OVERLAY_COLORS[second].color,
     );
@@ -452,9 +495,13 @@ test("window button overlay colors follow ama's light and dark themes", async ()
     >(`export default () => globalThis.__overlayCalls;`);
     expect(afterAuto.at(-1)).toEqual(titleBarOverlayOptions(systemTheme));
   } finally {
-    await appEval(`export default (host) => {
+    await appEval(`import { WebContentsView } from "electron";
+    export default (host) => {
       delete host.window.setTitleBarOverlay;
       delete globalThis.__overlayCalls;
+      WebContentsView.prototype.setBackgroundColor = globalThis.__setBackground;
+      delete globalThis.__setBackground;
+      delete globalThis.__viewColors;
       return true;
     };`);
   }

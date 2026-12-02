@@ -31,6 +31,15 @@ export const TITLEBAR_OVERLAY_COLORS: Record<
   dark: { color: "#272c33", symbolColor: "#d5dbe2" },
 };
 
+/**
+ * The dashboard's page background, `--bg` in src/page/style.css. A tab view
+ * shows it until its page paints its first frame, which would be white.
+ */
+export const PAGE_BACKGROUND: Record<ResolvedTheme, string> = {
+  light: "#f7f8fa",
+  dark: "#1f2329",
+};
+
 /** Builds the `titleBarOverlay` / `setTitleBarOverlay` options for a theme. */
 export function titleBarOverlayOptions(theme: ResolvedTheme): {
   color: string;
