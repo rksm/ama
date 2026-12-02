@@ -2830,7 +2830,7 @@ What counts:
 How the server reads them (=src/server/stats.ts=):
 - One script per transcript, on the agent's machine, prints the lines that the turns need: for Claude Code the model's lines, the prompts, and the tool results that failed, without the records of API requests, which fill most of a long transcript. The conversation page's parsers make the items, and =src/conversation/stats.ts= folds them into turns. For that, a ~usage~ item says what its model call spent, and Codex's turn context gives a ~model~ item with the turn's model and effort.
 - =stats.json= in ~--state-dir~ keeps each transcript's turns and the byte that the read reached. The next read takes only what the agent wrote since, for Claude Code and Codex, whose later lines parse without the earlier ones. A Pi, Grok, or Antigravity transcript is read whole each time. An agent that closed is read once, and so is a subagent's transcript that did not change since the last read.
-- ~GET /api/stats~ answers at once with what the file holds. With ~refresh~, it also starts a read, four transcripts at a time. The page asks again every 1.5 s until the read ended.
+- ~GET /api/stats~ answers at once with what the file holds. With ~refresh~, it also starts a read, four transcripts at a time, and answers when the read ended or after 0.5 s, whichever comes first, so a quick read shows its turns at once. The page asks again every 1.5 s until the read ended.
 - A line of more than 1 MB leaves the machine cut and counts nowhere, such as a prompt with large images.
 
 The page (=src/page/stats.ts=) does all the counting, so a filter asks the server nothing:

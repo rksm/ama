@@ -7,8 +7,8 @@
 // --state-dir keeps each transcript's turns and the byte that the read
 // reached, so the next read takes only what an agent wrote since, and
 // nothing at all for an agent that closed. GET /api/stats answers with what
-// the file holds, at once, and with `refresh` also starts a read: the page
-// asks again until the read ended.
+// the file holds, and with `refresh` also starts a read, and waits a moment
+// for its end: the page asks again until the read ended.
 
 import { readChain } from "../conversation/chain.ts";
 import type { ConversationRef, Stint } from "../conversation/read.ts";
@@ -69,6 +69,13 @@ interface Job {
 
 /** How many transcripts a read reads at once. */
 const AT_ONCE = 4;
+
+/**
+ * How long GET /api/stats?refresh waits for its read: a read that ends by
+ * then, as one with little new does, answers with its turns at once, and the
+ * page need not ask again.
+ */
+const QUICK_MS = 500;
 
 export function statsFile(stateDir: string): string {
   return `${stateDir}/stats.json`;
@@ -419,9 +426,11 @@ export class Stats {
     };
   }
 
-  /** Answers GET /api/stats. With `refresh`, it also starts a read. */
-  respond(req: Request, own: Record<string, Price>): Response {
-    if (new URL(req.url).searchParams.has("refresh")) void this.refresh();
+  /** Answers GET /api/stats. With `refresh`, it also starts a read, and waits QUICK_MS for its end. */
+  async respond(req: Request, own: Record<string, Price>): Promise<Response> {
+    if (new URL(req.url).searchParams.has("refresh")) {
+      await Promise.race([this.refresh(), Bun.sleep(QUICK_MS)]);
+    }
     return Response.json(this.json(own));
   }
 
