@@ -12,6 +12,8 @@ import {
   type IpcMainInvokeEvent,
   ipcMain,
   Menu,
+  type MenuItemConstructorOptions,
+  nativeTheme,
   type Session,
   session,
   shell,
@@ -26,7 +28,17 @@ import {
   type SavedStorage,
   type TabMarks,
 } from "../shared/app.ts";
-import { type AppHost, STRIP_IPC } from "./host.ts";
+import { attachChrome } from "./chrome.ts";
+import {
+  type AppHost,
+  MAC_TRAFFIC_LIGHT_INSET,
+  PAGE_BACKGROUND,
+  type ResolvedTheme,
+  STRIP_HEIGHT,
+  STRIP_IPC,
+  titleBarOverlayOptions,
+} from "./host.ts";
+import { installMenu } from "./menu.ts";
 import {
   checkStripSender,
   checkTabSender,
@@ -38,15 +50,20 @@ import {
   resolveDashboardAddress,
 } from "./rules.ts";
 import {
-  offlinePageUrl,
-  STRIP_HEIGHT,
-  type StripState,
-  stripPageUrl,
-} from "./strip.ts";
+  buildSavedSession,
+  readSessionSync,
+  restoreSessionState,
+  sessionFilePath,
+  stripRestoredFlag,
+  withRestoredFlag,
+  writeSession,
+} from "./session.ts";
+import { offlinePageUrl, type StripState, stripPageUrl } from "./strip.ts";
 import {
   closeTab,
   closeTabs,
   moveTab,
+  moveTabTo,
   openTab,
   reopenTab,
   selectedTab,
@@ -60,8 +77,12 @@ export { NEEDS } from "./needs.ts";
 
 /** How often a failed tab probes the backend before reloading (APP.org). */
 const RETRY_MS = 2_000;
-/** Maximum time to wait for a tab's sessionStorage capture before closing it. */
+/** Maximum time to wait for a tab's sessionStorage capture during normal saves. */
 const CAPTURE_MS = 500;
+/** Maximum time to wait for a tab's snapshot + storage capture on quit (APP.org). */
+const QUIT_SNAPSHOT_MS = 2_000;
+/** Minimum interval between debounced session saves triggered by `saved` (APP.org). */
+const SAVE_DEBOUNCE_MS = 1_000;
 /** How recently a tab must have seen user input for `window.open` to take effect (matches Chrome's 5 s transient activation). */
 const USER_GESTURE_MS = 5_000;
 /** HTTP gateway/unavailability statuses treated as "backend down" (e.g. 502 from tailscale serve). */
@@ -80,25 +101,49 @@ const GESTURE_INPUT_TYPES = new Set<InputEvent["type"]>([
 /** Attaches the logic to the bootstrap's host, until `signal` aborts. */
 export function attach(host: AppHost, signal: AbortSignal): void {
   const tabSession = session.fromPartition(host.partition);
+  const sessionPath = sessionFilePath(host.dataDir, host.backend);
   const retryTimers = new Map<string, ReturnType<typeof setInterval>>();
   const tabCleanups = new Map<string, (() => void)[]>();
   const lastInputAt = new Map<string, number>();
   const serverErrorTabs = new Set<string>();
+  const pendingRenameTabs = new Set<string>();
   const closingTabs = new Set<string>();
+  const pendingSnapshots = new Map<
+    string,
+    { sender: Electron.WebContents; resolve: () => void }
+  >();
   let currentTheme: "light" | "dark" | null = null;
+  let lastOverlayTheme: ResolvedTheme | null = null;
+
+  // Session save state.
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastSaveStartedAt = 0;
+  let saveInFlight: Promise<void> | null = null;
+  let saveDirty = false;
+  let quitSaved = false;
+  let quittingInProgress = false;
 
   installPermissions(tabSession, host.backend, signal);
   installMenu();
+  attachChrome(host, signal);
+  syncTitleBarOverlay();
 
-  // Cleanup timers and non-EventEmitter handlers on abort.
+  // Cleanup timers, pending snapshot waits, and non-EventEmitter handlers on abort.
   signal.addEventListener(
     "abort",
     () => {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      for (const entry of pendingSnapshots.values()) entry.resolve();
+      pendingSnapshots.clear();
       for (const timer of retryTimers.values()) clearInterval(timer);
       retryTimers.clear();
       tabCleanups.clear();
       lastInputAt.clear();
       serverErrorTabs.clear();
+      pendingRenameTabs.clear();
       for (const view of host.views.values()) {
         try {
           if (!view.webContents.isDestroyed()) {
@@ -137,13 +182,48 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   host.on(host.window, "focus", () => {
     focusSelectedTab();
   });
+  host.on(host.window, "show", () => {
+    focusSelectedTab();
+  });
+  if (process.platform === "darwin") {
+    host.on(host.window, "enter-full-screen", () => {
+      pushStrip();
+    });
+    host.on(host.window, "leave-full-screen", () => {
+      pushStrip();
+    });
+  }
+  host.on(nativeTheme, "updated", () => {
+    syncTitleBarOverlay();
+  });
+  host.on(host.window, "close", (event: Event) => {
+    if (quitSaved) return;
+    event.preventDefault();
+    void saveAndQuit();
+  });
+
+  // App quit sequence: snapshot each loaded tab (up to 2 s), capture, save, quit.
+  host.on(app, "before-quit", (event: Event) => {
+    if (quitSaved) return;
+    event.preventDefault();
+    void saveAndQuit();
+  });
 
   // Host events from bootstrap (notices and second-instance URLs).
   host.on(host.events, "notice", () => {
     pushStrip();
   });
   host.on(host.events, "open-urls", () => {
-    drainPendingUrls();
+    drainPendingUrls(false);
+  });
+
+  // IPC: acknowledgment from preload after a tab finishes handling an AppEvent.
+  host.on(ipcMain, IPC.event, (event: IpcMainEvent, token: unknown) => {
+    if (typeof token !== "string") return;
+    const entry = pendingSnapshots.get(token);
+    if (!entry || entry.sender !== event.sender) return;
+    pendingSnapshots.delete(token);
+    entry.resolve();
   });
 
   // IPC: synchronous sessionStorage seed for restored/reopened tabs.
@@ -197,11 +277,22 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     if (tab?.failed) startRetry(tabId);
   }
 
-  // Open any pending launch/second-instance URLs, or the overview on first launch.
-  drainPendingUrls();
+  // First launch: restore saved session (lazy tabs), else open CLI URLs or overview.
   if (host.tabs.tabs.length === 0) {
-    openDashboardTab(new URL("/", host.backend).href);
+    const saved = readSessionSync(sessionPath, host.backend);
+    if (saved) {
+      host.tabs = restoreSessionState(saved, () => randomUUID().slice(0, 8));
+      // Open explicit non-root CLI URLs on top of the restored session.
+      drainPendingUrls(true);
+      syncSelection();
+    } else {
+      drainPendingUrls(false);
+      if (host.tabs.tabs.length === 0) {
+        openDashboardTab(new URL("/", host.backend).href);
+      }
+    }
   } else {
+    drainPendingUrls(false);
     syncSelection();
   }
 
@@ -228,7 +319,32 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       notice: host.notice,
       backendDown: Boolean(selected?.failed),
       theme: currentTheme,
+      leftInset:
+        process.platform === "darwin" &&
+        !host.window.isDestroyed() &&
+        !host.window.isFullScreen()
+          ? MAC_TRAFFIC_LIGHT_INSET
+          : 0,
     };
+  }
+
+  function resolvedTheme(): ResolvedTheme {
+    return currentTheme ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light");
+  }
+
+  function syncTitleBarOverlay(): void {
+    if (host.window.isDestroyed()) return;
+    const theme = resolvedTheme();
+    if (theme === lastOverlayTheme) return;
+    lastOverlayTheme = theme;
+    const options = titleBarOverlayOptions(theme);
+    host.window.setBackgroundColor(options.color);
+    for (const view of host.views.values()) {
+      view.setBackgroundColor(PAGE_BACKGROUND[theme]);
+    }
+    if (process.platform === "linux") {
+      host.window.setTitleBarOverlay(options);
+    }
   }
 
   function syncThemeFrom(wc: Electron.WebContents): void {
@@ -241,6 +357,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         if (next !== currentTheme) {
           currentTheme = next;
           pushStrip();
+          syncTitleBarOverlay();
         }
       })
       .catch(() => {});
@@ -290,6 +407,10 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         additionalArguments: [`--ama-backend=${host.backend.origin}`],
       },
     });
+    // Until its page paints, the view shows the page's background, not white.
+    view.setBackgroundColor(PAGE_BACKGROUND[resolvedTheme()]);
+    // Hide background views before attaching or loading so they never steal focus.
+    view.setVisible(tab.id === host.tabs.selectedId);
     host.window.contentView.addChildView(view);
     host.views.set(tab.id, view);
     wireTabView(tab.id, view);
@@ -318,18 +439,51 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       ensureTabView(created);
     }
     syncSelection();
+    scheduleSave(true);
     return id;
   }
 
-  function drainPendingUrls(): void {
+  function drainPendingUrls(skipBareRoot: boolean): void {
     const urls = host.pendingUrls.splice(0);
+    const dashboardUrls: string[] = [];
     for (const url of urls) {
       if (isDashboardUrl(url, host.backend)) {
-        openDashboardTab(url);
+        if (skipBareRoot) {
+          const parsed = URL.parse(url);
+          if (
+            parsed &&
+            parsed.pathname === "/" &&
+            !parsed.search &&
+            !parsed.hash
+          ) {
+            continue;
+          }
+        }
+        dashboardUrls.push(url);
       } else if (isExternalWebUrl(url)) {
         void shell.openExternal(url);
       }
     }
+    if (dashboardUrls.length === 0) return;
+    // Open all queued URLs in order, ending with the last one selected so
+    // earlier hidden views never keep keyboard focus while loading.
+    let anchor = host.tabs.selectedId;
+    for (let i = 0; i < dashboardUrls.length; i++) {
+      const url = dashboardUrls[i];
+      if (!url) continue;
+      const id = randomUUID().slice(0, 8);
+      const isLast = i === dashboardUrls.length - 1;
+      host.tabs = openTab(
+        host.tabs,
+        { id, url },
+        { afterId: anchor, select: isLast },
+      );
+      anchor = id;
+      const created = findTab(id);
+      if (created) ensureTabView(created);
+    }
+    syncSelection();
+    scheduleSave(true);
   }
 
   function stopRetry(tabId: string): void {
@@ -346,6 +500,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     targetUrl: string,
     reason: string,
   ): void {
+    pendingRenameTabs.delete(tabId);
     host.tabs = updateTab(host.tabs, tabId, {
       url: targetUrl,
       failed: true,
@@ -411,6 +566,18 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       }
     });
 
+    // Keep focus strictly on the visible selected tab.
+    onTab("focus", () => {
+      if (tabId !== host.tabs.selectedId) {
+        focusSelectedTab();
+      }
+    });
+    onTab("dom-ready", () => {
+      if (tabId === host.tabs.selectedId) {
+        focusSelectedTab();
+      }
+    });
+
     wc.setWindowOpenHandler((details) => {
       const lastInput = lastInputAt.get(tabId) ?? 0;
       if (Date.now() - lastInput <= USER_GESTURE_MS) {
@@ -452,10 +619,12 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       const tab = findTab(tabId);
       if (!tab || tab.failed) return;
       const clean = title.trim() || "Ama";
+      if (clean === tab.title) return;
       host.tabs = updateTab(host.tabs, tabId, { title: clean });
       syncTitle();
       pushStrip();
       syncThemeFrom(wc);
+      scheduleSave(false);
     });
 
     onTab(
@@ -479,6 +648,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         }
         serverErrorTabs.delete(tabId);
         host.tabs = updateTab(host.tabs, tabId, { url });
+        scheduleSave(false);
       },
     );
 
@@ -487,6 +657,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       (_event: Event, url: string, isMainFrame: boolean) => {
         if (!isMainFrame || !isDashboardUrl(url, host.backend)) return;
         host.tabs = updateTab(host.tabs, tabId, { url });
+        scheduleSave(false);
       },
     );
 
@@ -505,6 +676,12 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       syncTitle();
       pushStrip();
       syncThemeFrom(wc);
+      if (tabId === host.tabs.selectedId) {
+        focusSelectedTab();
+      }
+      if (pendingRenameTabs.delete(tabId)) {
+        wc.send(IPC.event, "rename");
+      }
     });
 
     onTab(
@@ -547,6 +724,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       if (action.type === "select-tab") {
         host.tabs = selectTab(host.tabs, { step: action.step });
         syncSelection();
+        scheduleSave(true);
       } else if (action.type === "new-tab") {
         openDashboardTab(new URL("/", host.backend).href);
       } else if (action.type === "reload" && tab) {
@@ -556,35 +734,214 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Session capture, save, and quit sequence (APP.org, "Sessions")
+
+  /** Sends `snapshot` to a tab's top frame and waits for preload's ack up to `timeoutMs`. */
+  function requestSnapshot(
+    wc: Electron.WebContents,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    if (wc.isDestroyed()) return Promise.resolve(false);
+    const token = randomUUID();
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        pendingSnapshots.delete(token);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => done(false), timeoutMs);
+      pendingSnapshots.set(token, {
+        sender: wc,
+        resolve: () => done(true),
+      });
+      try {
+        wc.send(IPC.event, "snapshot", token);
+      } catch {
+        done(false);
+      }
+    });
+  }
+
+  /**
+   * Reads a loaded dashboard tab's `sessionStorage` from its top frame.
+   * Returns `tab.lastStorage` when the tab never loaded, is offline, or times out.
+   */
   async function captureTabStorage(
     tabId: string,
+    {
+      withSnapshot = false,
+      timeoutMs = CAPTURE_MS,
+    }: { withSnapshot?: boolean; timeoutMs?: number } = {},
   ): Promise<SavedStorage | null> {
     const tab = findTab(tabId);
     const view = host.views.get(tabId);
     if (!tab || !view || view.webContents.isDestroyed()) {
-      return tab?.seed ?? null;
+      return tab?.lastStorage ?? null;
     }
+    const wc = view.webContents;
     if (
       tab.failed ||
-      !isDashboardUrl(view.webContents.getURL(), host.backend)
+      tab.seed !== null ||
+      wc.isLoading() ||
+      !isDashboardUrl(wc.getURL(), host.backend)
     ) {
-      return tab.seed;
+      return tab.lastStorage;
     }
+    const deadline = Date.now() + timeoutMs;
+    // A restored/reopened tab keeps RESTORED_KEY until the frame receives its
+    // first full state from the store. Conservatively keep lastStorage while
+    // that flag is still set so an early quit does not overwrite saved storage.
+    if (tab.lastStorage !== null) {
+      const probeRemaining = Math.max(50, deadline - Date.now());
+      try {
+        const stillRestoring = await Promise.race<unknown>([
+          wc.executeJavaScript(
+            `sessionStorage.getItem(${JSON.stringify(RESTORED_KEY)}) !== null`,
+          ),
+          new Promise((resolve) =>
+            setTimeout(() => resolve(true), probeRemaining),
+          ),
+        ]);
+        if (stillRestoring === true) {
+          return findTab(tabId)?.lastStorage ?? tab.lastStorage;
+        }
+      } catch {
+        return findTab(tabId)?.lastStorage ?? tab.lastStorage;
+      }
+    }
+    if (withSnapshot) {
+      const snapRemaining = Math.max(50, deadline - Date.now());
+      const answered = await requestSnapshot(wc, snapRemaining);
+      if (!answered || signal.aborted || wc.isDestroyed()) {
+        return findTab(tabId)?.lastStorage ?? tab.lastStorage;
+      }
+    }
+    const remaining = Math.max(50, deadline - Date.now());
     try {
       const result = await Promise.race<unknown>([
-        view.webContents.executeJavaScript("Object.entries(sessionStorage)"),
-        new Promise((resolve) => setTimeout(() => resolve(null), CAPTURE_MS)),
+        wc.executeJavaScript("Object.entries(sessionStorage)"),
+        new Promise((resolve) => setTimeout(() => resolve(null), remaining)),
       ]);
-      return isSavedStorage(result) ? result : tab.seed;
+      if (isSavedStorage(result)) {
+        const cleaned = stripRestoredFlag(result);
+        if (!signal.aborted && findTab(tabId)) {
+          host.tabs = updateTab(host.tabs, tabId, { lastStorage: cleaned });
+        }
+        return cleaned;
+      }
     } catch {
-      return tab.seed;
+      // Keep last known storage when execution fails.
+    }
+    return findTab(tabId)?.lastStorage ?? tab.lastStorage;
+  }
+
+  function scheduleSave(immediate: boolean): void {
+    if (signal.aborted || quitSaved || quittingInProgress) return;
+    if (immediate) {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      void triggerSave();
+      return;
+    }
+    if (saveTimer) return;
+    const elapsed = Date.now() - lastSaveStartedAt;
+    const delay = Math.max(0, SAVE_DEBOUNCE_MS - elapsed);
+    if (delay === 0) {
+      void triggerSave();
+      return;
+    }
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      if (!signal.aborted && !quitSaved && !quittingInProgress) {
+        void triggerSave();
+      }
+    }, delay);
+  }
+
+  function triggerSave(): Promise<void> {
+    if (saveInFlight) {
+      saveDirty = true;
+      return saveInFlight;
+    }
+    lastSaveStartedAt = Date.now();
+    const run = performSave(false)
+      .catch(() => {})
+      .finally(() => {
+        saveInFlight = null;
+        if (saveDirty && !signal.aborted && !quitSaved && !quittingInProgress) {
+          saveDirty = false;
+          void triggerSave();
+        }
+      });
+    saveInFlight = run;
+    return run;
+  }
+
+  async function performSave(withSnapshot: boolean): Promise<void> {
+    const tabsSnapshot = host.tabs.tabs;
+    if (tabsSnapshot.length === 0) return;
+    const captured = new Map<string, SavedStorage | null>();
+    await Promise.all(
+      tabsSnapshot.map(async (tab) => {
+        const storage = await captureTabStorage(tab.id, {
+          withSnapshot,
+          timeoutMs: withSnapshot ? QUIT_SNAPSHOT_MS : CAPTURE_MS,
+        });
+        captured.set(tab.id, storage);
+      }),
+    );
+    if (signal.aborted) return;
+    const sessionData = buildSavedSession(
+      host.tabs,
+      (tab) => captured.get(tab.id) ?? tab.lastStorage,
+      host.backend,
+    );
+    if (sessionData) {
+      // Serialize writes on host so an aborted logic's rename can never land
+      // after a newer logic's save.
+      const next = host.sessionWrite.then(async () => {
+        if (signal.aborted) return;
+        await writeSession(sessionPath, sessionData);
+      });
+      host.sessionWrite = next.catch(() => {});
+      await next;
     }
   }
+
+  async function saveAndQuit(): Promise<void> {
+    if (quitSaved || quittingInProgress) return;
+    quittingInProgress = true;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    saveDirty = false;
+    try {
+      await saveInFlight?.catch(() => {});
+      await performSave(true);
+    } catch {
+      // Never block quit on a session write error.
+    } finally {
+      quitSaved = true;
+      quittingInProgress = false;
+      app.quit();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tab destruction, closing, and strip tab menu
 
   function destroyTabView(tabId: string): void {
     stopRetry(tabId);
     lastInputAt.delete(tabId);
     serverErrorTabs.delete(tabId);
+    pendingRenameTabs.delete(tabId);
     const cleanups = tabCleanups.get(tabId);
     if (cleanups) {
       tabCleanups.delete(tabId);
@@ -607,20 +964,29 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 
   async function closeOneTab(tabId: string): Promise<void> {
     if (closingTabs.has(tabId) || !findTab(tabId)) return;
+    // Last tab: save the session with this tab first, then quit (APP.org).
+    if (host.tabs.tabs.length === 1) {
+      await saveAndQuit();
+      return;
+    }
     closingTabs.add(tabId);
     try {
-      // Phase 4 will send `snapshot` before capturing sessionStorage.
-      const storage = await captureTabStorage(tabId);
+      const storage = await captureTabStorage(tabId, {
+        withSnapshot: true,
+        timeoutMs: CAPTURE_MS,
+      });
       if (signal.aborted || !findTab(tabId)) return;
+      // Re-check in case other tabs closed while capturing.
+      if (host.tabs.tabs.length === 1) {
+        await saveAndQuit();
+        return;
+      }
       const result = closeTab(host.tabs, tabId, storage);
       if (!result.closed) return;
       host.tabs = result.state;
       destroyTabView(tabId);
-      if (host.tabs.tabs.length === 0) {
-        app.quit();
-        return;
-      }
       syncSelection();
+      scheduleSave(true);
     } finally {
       closingTabs.delete(tabId);
     }
@@ -637,7 +1003,13 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       const captured = new Map<string, SavedStorage | null>();
       await Promise.all(
         toClose.map(async (id) => {
-          captured.set(id, await captureTabStorage(id));
+          captured.set(
+            id,
+            await captureTabStorage(id, {
+              withSnapshot: true,
+              timeoutMs: CAPTURE_MS,
+            }),
+          );
         }),
       );
       if (signal.aborted || !findTab(keepId)) return;
@@ -653,10 +1025,100 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         destroyTabView(closed.id);
       }
       syncSelection();
+      scheduleSave(true);
     } finally {
       for (const id of toClose) closingTabs.delete(id);
     }
   }
+
+  async function reloadTab(tabId: string): Promise<void> {
+    const tab = findTab(tabId);
+    if (!tab) return;
+    const view = host.views.get(tabId);
+    if (!view) {
+      ensureTabView(tab);
+      layoutViews();
+      pushStrip();
+      return;
+    }
+    if (view.webContents.isDestroyed()) return;
+    serverErrorTabs.delete(tabId);
+    if (
+      tab.failed ||
+      !isDashboardUrl(view.webContents.getURL(), host.backend)
+    ) {
+      void view.webContents.loadURL(tab.url);
+    } else {
+      await requestSnapshot(view.webContents, CAPTURE_MS);
+      if (signal.aborted || view.webContents.isDestroyed()) return;
+      view.webContents.reload();
+    }
+    focusSelectedTab();
+  }
+
+  function renameTab(tabId: string): void {
+    const tab = findTab(tabId);
+    if (!tab || tab.failed) return;
+    const hadView = host.views.has(tabId);
+    if (host.tabs.selectedId !== tabId) {
+      host.tabs = selectTab(host.tabs, { id: tabId });
+      syncSelection();
+      scheduleSave(true);
+    } else {
+      focusSelectedTab();
+    }
+    const view = host.views.get(tabId);
+    if (!view || view.webContents.isDestroyed()) return;
+    if (
+      hadView &&
+      !view.webContents.isLoading() &&
+      isDashboardUrl(view.webContents.getURL(), host.backend)
+    ) {
+      view.webContents.send(IPC.event, "rename");
+    } else {
+      pendingRenameTabs.add(tabId);
+    }
+  }
+
+  function showTabMenu(tabId: string, pos?: { x: number; y: number }): void {
+    const tab = findTab(tabId);
+    if (!tab || host.window.isDestroyed()) return;
+    const template: MenuItemConstructorOptions[] = [
+      {
+        label: "Reload",
+        click: () => {
+          void reloadTab(tabId);
+        },
+      },
+      {
+        label: "Rename",
+        enabled: !tab.failed,
+        click: () => renameTab(tabId),
+      },
+      { type: "separator" },
+      {
+        label: "Close",
+        click: () => {
+          void closeOneTab(tabId);
+        },
+      },
+      {
+        label: "Close other tabs",
+        enabled: host.tabs.tabs.length > 1,
+        click: () => {
+          void closeOthers(tabId);
+        },
+      },
+    ];
+    Menu.buildFromTemplate(template).popup({
+      window: host.window,
+      ...(pos ? { x: pos.x, y: pos.y } : {}),
+      callback: () => focusSelectedTab(),
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // IPC dispatch
 
   async function handleTabCommand(
     senderTabId: string,
@@ -695,6 +1157,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
           throw new Error("select-tab requires { step } or { id }");
         }
         syncSelection();
+        scheduleSave(true);
         return undefined;
       }
       case "move-tab": {
@@ -706,18 +1169,20 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         }
         host.tabs = moveTab(host.tabs, payload.step);
         pushStrip();
+        scheduleSave(true);
         return undefined;
       }
       case "reopen-tab": {
         const id = randomUUID().slice(0, 8);
         const result = reopenTab(host.tabs, id);
         if (!result.reopened) return undefined;
-        const seed: SavedStorage = [
-          ...(result.reopened.seed ?? []).filter(([k]) => k !== RESTORED_KEY),
-          [RESTORED_KEY, "1"],
-        ];
-        host.tabs = updateTab(result.state, id, { seed });
+        const baseStorage = stripRestoredFlag(result.reopened.lastStorage);
+        host.tabs = updateTab(result.state, id, {
+          seed: withRestoredFlag(baseStorage),
+          lastStorage: baseStorage,
+        });
         syncSelection();
+        scheduleSave(true);
         return undefined;
       }
       case "close-other-tabs": {
@@ -728,9 +1193,9 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         return tabList(host.tabs);
       }
       case "saved": {
-        // Phase 4 hooks the debounced session writer here.
         const view = host.views.get(senderTabId);
         if (view) syncThemeFrom(view.webContents);
+        scheduleSave(false);
         return undefined;
       }
       case "marks": {
@@ -762,6 +1227,30 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         if (typeof payload.id === "string") {
           host.tabs = selectTab(host.tabs, { id: payload.id });
           syncSelection();
+          scheduleSave(true);
+        }
+        return undefined;
+      case "move-tab-to":
+        if (
+          typeof payload.id === "string" &&
+          typeof payload.toIndex === "number" &&
+          Number.isInteger(payload.toIndex)
+        ) {
+          host.tabs = moveTabTo(host.tabs, payload.id, payload.toIndex);
+          pushStrip();
+          scheduleSave(true);
+        }
+        return undefined;
+      case "tab-menu":
+        if (typeof payload.id === "string") {
+          const pos =
+            typeof payload.x === "number" &&
+            Number.isFinite(payload.x) &&
+            typeof payload.y === "number" &&
+            Number.isFinite(payload.y)
+              ? { x: Math.round(payload.x), y: Math.round(payload.y) }
+              : undefined;
+          showTabMenu(payload.id, pos);
         }
         return undefined;
       case "close-tab":
@@ -858,35 +1347,4 @@ function installPermissions(
     },
     { once: true },
   );
-}
-
-function installMenu(): void {
-  if (process.platform === "darwin") {
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        {
-          label: "Ama",
-          submenu: [
-            { role: "hide" },
-            { role: "hideOthers" },
-            { role: "unhide" },
-            { type: "separator" },
-            { role: "quit" },
-          ],
-        },
-        {
-          label: "Edit",
-          submenu: [
-            { role: "undo" },
-            { role: "redo" },
-            { type: "separator" },
-            { role: "cut" },
-            { role: "copy" },
-            { role: "paste" },
-            { role: "selectAll" },
-          ],
-        },
-      ]),
-    );
-  }
 }

@@ -13,20 +13,25 @@ import {
 } from "../view/quota.ts";
 import {
   type AccountPolicyDecision,
+  fableQuota,
   POLICY_CONSTRAINTS,
   POLICY_RULES,
   POLICY_TIERS,
   type PolicyLookaheadPace,
   type PolicySimulation,
   type PolicyTrailPoint,
+  type PoolEventSummary,
   type PoolPolicyRuntime,
   type PoolPolicyView,
   paceAvailable,
+  type QuotaPolicyEvent,
   type QuotaPolicyView,
+  routingDrift,
   simulateQuotaPolicy,
 } from "../view/quota-policy.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
+import { store } from "./store.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -100,6 +105,106 @@ function ago(ms: number, now: number): string {
   const d = Math.max(0, now - ms);
   return d < 45_000 ? "just now" : `${dur(d)} ago`;
 }
+
+const plural = (n: number, word: string, words = `${word}s`) =>
+  `${n.toLocaleString("en-US")} ${n === 1 ? word : words}`;
+/** Credits, to the cent that the log records changes by. */
+const credits = (n: number) =>
+  n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/**
+ * The pools whose routing is on but stopped applying. The page checks each
+ * pool's deadline itself, since a server that stopped applying may also
+ * stop sending new answers.
+ */
+export function stalePools(
+  policy: QuotaPolicyView | undefined,
+  now: number,
+): PoolPolicyView[] {
+  return (policy?.pools ?? []).filter(
+    (p) => p.stale || (p.staleAt !== null && now >= p.staleAt),
+  );
+}
+
+/**
+ * What CLIProxyAPI says of its routing, on one line, and whether it differs
+ * from what the policy assumes: weighted round-robin among tied accounts,
+ * and session affinity that keeps a chat on its cached account for hours.
+ */
+function proxyReadout(
+  policy: QuotaPolicyView | undefined,
+  anyOn: boolean,
+): { text: string; drift: string[]; title: string } {
+  const r = policy?.proxyRouting;
+  const unknown = !r || Boolean(r.error) || r.strategy === null;
+  const ttl = r?.sessionAffinityTtlMs ?? null;
+  const shown = anyOn ? routingDrift(r) : [];
+  const text = unknown
+    ? "Proxy: unknown"
+    : `Proxy: ${r.strategy} · affinity ${r.sessionAffinity === true ? (ttl === null ? "on" : dur(ttl)) : r.sessionAffinity === false ? "off" : "unknown"}`;
+  const title = [
+    "CLIProxyAPI's routing, from GET /v0/management/config.",
+    r?.error ? `Error: ${r.error}` : "",
+    shown.length
+      ? `Routing is on, and ${shown.join("; ")}.`
+      : anyOn
+        ? "It matches what the routing policy assumes."
+        : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return { text, drift: shown, title };
+}
+
+/** A pool's events of the last 7 days on one line, or "" without any while its routing is off. */
+function eventLine(e: PoolEventSummary | undefined, enabled: boolean): string {
+  const any =
+    e &&
+    (e.patches ||
+      e.credentialCooldowns ||
+      e.modelCooldowns ||
+      (e.creditsSpent ?? 0) > 0);
+  if (!e || (!any && !enabled)) return "";
+  return [
+    `Last 7 d: ${plural(e.patches, "patch", "patches")}`,
+    plural(e.credentialCooldowns, "cooldown"),
+    e.modelCooldowns ? plural(e.modelCooldowns, "model cooldown") : "",
+    e.creditsSpent !== null && e.creditsSpent > 0
+      ? `${credits(e.creditsSpent)} credits spent`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** What a routing event did, in a few words. */
+function eventWhat(e: QuotaPolicyEvent, now: number): string {
+  if (e.kind === "patch") {
+    const was = (e.fromExcluded ?? []).join(", ");
+    const to = (e.toExcluded ?? []).join(", ");
+    const priority =
+      e.fromPriority === e.toPriority
+        ? ""
+        : `priority ${sign(e.fromPriority)} → ${sign(e.toPriority)}`;
+    const excluded =
+      e.toExcluded === undefined || was === to
+        ? ""
+        : to
+          ? `excludes ${to}`
+          : `clears ${was || "exclusions"}`;
+    return [priority, excluded].filter(Boolean).join(", ") || "patch";
+  }
+  if (e.kind === "cooldown")
+    return `${e.scope === "model" ? `${e.model ?? "model"} cooldown` : "cooldown"} until ${quotaTime(e.retryAt, now)}`;
+  if (e.unlimited) return "credits unlimited";
+  return e.delta === null
+    ? `credits ${credits(e.balance)}`
+    : `credits ${e.delta < 0 ? "−" : "+"}${credits(Math.abs(e.delta))}, ${credits(e.balance)} left`;
+}
+
+/** Why the event happened, when it says. */
+const eventWhy = (e: QuotaPolicyEvent): string =>
+  e.kind === "credits" ? "" : (e.reason ?? "");
 
 interface PoolStateSummary {
   key:
@@ -207,16 +312,26 @@ function shortWarning(d: AccountPolicyDecision, acc?: QuotaAccount): string {
 function wakeCause(
   pool: PoolPolicyView,
   byId: Map<string, QuotaAccount>,
+  now: number,
 ): string | null {
   if (!pool.nextWakeAt) return null;
   const at = pool.nextWakeAt - POLICY_RULES.wakeAfterResetMs;
+  const before = pool.nextWakeAt + POLICY_RULES.preResetWakeMs;
   for (const d of pool.accounts) {
     const acc = byId.get(d.id);
     const who = shortName(d.label);
-    if (acc?.coolingUntil === at) return `${who}'s cooldown ends`;
-    if (d.weekly?.resetAt === at) return `${who}'s week resets`;
+    if (acc?.coolingUntil === at)
+      return `a minute after ${who}'s cooldown ends`;
+    if (d.weekly?.resetAt === at) return `a minute after ${who}'s week resets`;
+    if (d.weekly?.resetAt === before)
+      return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s week resets, so the history keeps the week's last use`;
+    const fable = acc ? fableQuota(acc, now)?.resetAt : null;
+    // Fable's week, or its cooldown for quota, which ends with it.
+    if (fable === at) return `a minute after ${who}'s Fable quota resets`;
+    if (fable === before)
+      return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s Fable quota resets`;
     if (d.short?.resetAt === at)
-      return `${who}'s ${d.short.name} window resets`;
+      return `a minute after ${who}'s ${d.short.name} window resets`;
   }
   return null;
 }
@@ -349,6 +464,21 @@ function trace(
   const activeW = Boolean(w && w.resetAt !== null && w.urgency !== null);
   const wants2 = activeW && (w?.urgency ?? 0) >= u2Need;
   const wants1 = activeW && (w?.urgency ?? 0) >= u1Need;
+  const fable = acc ? fableQuota(acc, t) : null;
+  const fableCap = Boolean(
+    fable && fable.used >= R.nearWeekly && !d.recommendedExcludedModels,
+  );
+  if (fable) {
+    add(
+      fableCap,
+      d.recommendedExcludedModels
+        ? `${fable.detail}: Fable excluded here, other models use the shared week`
+        : fableCap
+          ? `${fable.detail}: no promotion above 0`
+          : fable.detail,
+      null,
+    );
+  }
 
   add(
     wants2 || wants1,
@@ -358,19 +488,21 @@ function trace(
     null,
   );
   if (wants2 && w) {
-    const allows = shortUsed < R.shortPromote2Max;
+    const shortOk = shortUsed < R.shortPromote2Max;
+    const allows = shortOk && !fableCap;
     add(
       true,
-      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromote2Max)}${allows ? ", promotes to +2" : ", holds promotion at 0"}`,
+      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${shortOk ? "under" : "at or past"} ${pct(R.shortPromote2Max)}${allows ? ", promotes to +2" : ", holds promotion at 0"}`,
       allows ? "+2" : "0",
     );
     return steps;
   }
   if (wants1 && w) {
-    const allows = shortUsed < R.shortPromote1Max;
+    const shortOk = shortUsed < R.shortPromote1Max;
+    const allows = shortOk && !fableCap;
     add(
       true,
-      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromote1Max)}${allows ? ", promotes to +1" : ", holds promotion at 0"}`,
+      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${shortOk ? "under" : "at or past"} ${pct(R.shortPromote1Max)}${allows ? ", promotes to +1" : ", holds promotion at 0"}`,
       allows ? "+1" : "0",
     );
     return steps;
@@ -520,8 +652,11 @@ function runtimeFrom(json: QuotaJson): Record<string, PoolPolicyRuntime> {
   const runtime: Record<string, PoolPolicyRuntime> = {};
   for (const p of json.policy?.pools ?? []) {
     const accountErrors: Record<string, string> = {};
+    const managedExclusions: Record<string, string[]> = {};
     for (const d of p.accounts) {
       if (d.lastError) accountErrors[d.id] = d.lastError;
+      if (d.managedExcludedModels)
+        managedExclusions[d.id] = d.managedExcludedModels;
     }
     runtime[p.provider] = {
       enabled: p.enabled,
@@ -529,6 +664,7 @@ function runtimeFrom(json: QuotaJson): Record<string, PoolPolicyRuntime> {
       lastAppliedAt: p.lastAppliedAt,
       lastError: p.lastError,
       accountErrors,
+      managedExclusions,
     };
   }
   return runtime;
@@ -645,6 +781,7 @@ export function mountRoutingSection(
   container.innerHTML = `
     <h2 class="section">Routing <span class="what" data-slot="states"></span>
       <span class="end" data-slot="apply"></span></h2>
+    <p class="proxy-line" data-slot="proxy"></p>
     <div class="deck">
       <div class="plane-col">
         <div class="ctl-bar">
@@ -663,7 +800,9 @@ export function mountRoutingSection(
       </div>
       <div class="deck-split" role="separator" aria-orientation="vertical" aria-label="Resize pace plane and account list" tabindex="0" title="Drag to resize; double-click to reset"></div>
       <div class="console-col" data-slot="consoles"></div>
-    </div>`;
+    </div>
+    <details class="events-box" data-slot="events-box" hidden><summary>Routing log <span data-slot="events-note"></span></summary>
+      <ol class="events" data-slot="events"></ol></details>`;
 
   const slot = <T extends HTMLElement = HTMLElement>(name: string) =>
     container.querySelector(`[data-slot="${name}"]`) as T;
@@ -679,6 +818,13 @@ export function mountRoutingSection(
   const planeEl = slot("plane");
   const hintEl = slot("hint");
   const consolesEl = slot("consoles");
+  const proxyEl = slot("proxy");
+  const eventsBox = slot("events-box");
+  const eventsNote = slot("events-note");
+  const eventsEl = slot("events");
+  /** The pools that stopped applying, and the live pools with what the look-ahead leaves out, by provider. */
+  let stale = new Set<string>();
+  let live = new Map<string, PoolPolicyView>();
 
   let lastPlaneW = 0;
   let lastPlaneArgs: {
@@ -752,18 +898,31 @@ export function mountRoutingSection(
       selectedId = null;
     }
 
+    stale = new Set(stalePools(json.policy, now).map((p) => p.provider));
+    live = new Map(json.policy?.pools.map((p) => [p.provider, p]));
     const states = eligible.length
       ? eligible
-          .map(
-            (p) =>
-              `${poolName(p.provider)} ${poolState(p, busy).label.toLowerCase()}`,
+          .map((p) =>
+            stale.has(p.provider)
+              ? `<span class="tight">${esc(poolName(p.provider))} stale</span>`
+              : esc(
+                  `${poolName(p.provider)} ${poolState(p, busy).label.toLowerCase()}`,
+                ),
           )
           .join(", ")
       : "no multi-account pools";
 
     const hasActiveWork = eligible.some((p) => p.enabled || p.resetPending);
 
-    statesEl.textContent = `${states}${view.nextWakeAt ? `, next check ${quotaTime(view.nextWakeAt, now)}` : ""}`;
+    statesEl.innerHTML = `${states}${view.nextWakeAt ? `, next check ${esc(quotaTime(view.nextWakeAt, now))}` : ""}`;
+    const proxy = proxyReadout(
+      json.policy,
+      eligible.some((p) => p.enabled),
+    );
+    proxyEl.textContent = `${proxy.text}${proxy.drift.length ? " · differs from what routing assumes" : ""}`;
+    proxyEl.title = proxy.title;
+    proxyEl.classList.toggle("drift", proxy.drift.length > 0);
+    renderEvents(json.policy?.recentEvents ?? [], now);
     applyEl.innerHTML = `<button type="button" class="tool" data-act="apply" data-focus="apply" ${busy || ahead || !hasActiveWork ? "disabled" : ""} title="${hasActiveWork ? "Fetch fresh quota and apply priorities to CLIProxyAPI now" : "Enable routing on at least one pool first"}">${busy === "all" ? `<span class="spin"></span> applying` : "Apply now"}</button>`;
     filterEl.innerHTML = `<span class="lab">show</span>${[
       "all",
@@ -806,7 +965,7 @@ export function mountRoutingSection(
     lastPlaneW = Math.round(planeEl.clientWidth);
     planeEl.innerHTML = plane(decisions, sim.trails, byId, now);
     hintEl.hidden = Boolean(selectedId);
-    consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
+    consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now, view.evaluatedAt)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
 
     measure();
     if (activeFocus) {
@@ -814,6 +973,18 @@ export function mountRoutingSection(
         .querySelector<HTMLElement>(`[data-focus="${CSS.escape(activeFocus)}"]`)
         ?.focus();
     }
+  }
+
+  /** The routing log: the newest events, in a disclosure that keeps its open state, since only its list renders again. */
+  function renderEvents(events: QuotaPolicyEvent[], now: number): void {
+    eventsBox.hidden = !events.length;
+    eventsNote.textContent = `the newest ${plural(events.length, "event")}: patches, cooldowns, and credits`;
+    eventsEl.innerHTML = events
+      .map((e) => {
+        const why = eventWhy(e);
+        return `<li class="ev ev-${e.kind}"><span class="when">${esc(quotaTime(e.at, now))}</span><span class="who"><span class="dot p-${esc(e.provider)}"></span>${esc(poolName(e.provider))} · ${esc(shortName(e.label))}</span><span class="what">${esc(eventWhat(e, now))}${why ? ` <span class="why">${esc(why)}</span>` : ""}</span></li>`;
+      })
+      .join("");
   }
 
   function plane(
@@ -1006,32 +1177,42 @@ export function mountRoutingSection(
     return `${html}</svg>`;
   }
 
+  /** A pool's console; `at` is the time of its view, later than `now` while the look-ahead runs. */
   function consoleOf(
     p: PoolPolicyView,
     byId: Map<string, QuotaAccount>,
     now: number,
+    at: number,
   ): string {
     const s = poolState(p, busy);
     const isBusy = s.key === "busy";
-    const cause = wakeCause(p, byId);
+    const cause = wakeCause(p, byId, at);
     const hidden = filter !== "all" && filter !== p.provider;
 
     let line: string;
     if (hidden) {
       line = `${p.accounts.length} accounts hidden by the filter. <button type="button" class="linkish" data-filter="all" data-focus="all-${esc(p.provider)}">Show all pools</button>`;
     } else if (p.enabled) {
-      line = `${s.key === "live" ? "Every account has its tier's priority." : s.key === "pending" ? esc(s.line) : ""} ${p.lastAppliedAt ? `Applied <b>${esc(ago(p.lastAppliedAt, now))}</b>.` : ""} ${p.nextWakeAt ? `Next check <b>${esc(quotaTime(p.nextWakeAt, now))}</b>${cause ? `, a minute after ${esc(cause)}` : ""}.` : ""}`;
+      line = `${s.key === "live" ? "Every account has its tier's priority." : s.key === "pending" ? esc(s.line) : ""} ${p.lastAppliedAt ? `Applied <b>${esc(ago(p.lastAppliedAt, now))}</b>.` : ""} ${p.nextWakeAt ? `Next check <b>${esc(quotaTime(p.nextWakeAt, now))}</b>${cause ? `, ${esc(cause)}` : ""}.` : ""}`;
     } else if (p.resetPending) {
       line = "The proxy keeps these priorities until the reset runs.";
     } else {
       line = `${esc(s.line)} Dashed numbers are what it would set. Turning off sets every account back to 0.`;
     }
 
+    const livePool = live.get(p.provider);
+    const events = eventLine(livePool?.events, p.enabled);
+    // A stale pool's alarm leads its console; the others follow its line.
+    let staleAlert = "";
     let alert = "";
     if (!hidden) {
       if (isBusy)
         alert = `<div class="con-alert busy"><span class="spin"></span> ${esc(s.line)}</div>`;
-      else if (s.key === "error")
+      else if (stale.has(p.provider)) {
+        const since = livePool?.lastAppliedAt ?? null;
+        const why = livePool?.lastError ?? store.quotaError;
+        staleAlert = `<div class="con-alert stale"><span><b>Routing stale</b> — ${since === null ? "no apply succeeded yet" : `last applied ${esc(ago(since, now))}`}${why ? `: ${esc(why)}` : ""}.</span><button type="button" class="tool retry" data-act="apply" data-focus="stale-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Retry now</button></div>`;
+      } else if (s.key === "error")
         alert = `<div class="con-alert error"><span>${esc(s.line)}</span><button type="button" class="tool retry" data-act="apply" data-focus="retry-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Retry now</button></div>`;
       else if (s.key === "resetting")
         alert = `<div class="con-alert resetting"><span>${esc(s.line)}</span><button type="button" class="tool retry" data-act="apply" data-focus="reset-${esc(p.provider)}" ${ahead ? "disabled" : ""}>Reset now</button></div>`;
@@ -1044,8 +1225,10 @@ export function mountRoutingSection(
         <span class="spacer"></span>
         <span class="segment"><span class="state s-${s.key}">${isBusy ? `<span class="spin"></span> ` : ""}${esc(s.label.toLowerCase())}</span>${s.key === "preview" || s.key === "pending" || s.key === "resetting" ? `<span class="what">${esc(s.word)}</span>` : ""}</span>
       </div>
+      ${staleAlert}
       <p class="con-line">${line}</p>
       ${alert}
+      ${events && !hidden ? `<p class="con-line con-events">${esc(events)}</p>` : ""}
       ${
         hidden
           ? ""

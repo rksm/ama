@@ -29,10 +29,12 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { NEEDS } from "../src/app/needs.ts";
 import type { EvalAnswer } from "../src/live/answer.ts";
 import { APP_ROUTES, RESTORED_KEY } from "../src/shared/app.ts";
 import { startTestDashboard } from "./browser.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
+import { cleanUp, type Gnome, startGnome, tool } from "./gnome-session.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const CHECK_MS = 60_000;
@@ -66,130 +68,7 @@ async function freePort(): Promise<number> {
 /** Locates electron_45 from AMA_ELECTRON or nixpkgs pinned by flake.lock. */
 async function findElectron(): Promise<string> {
   if (process.env.AMA_ELECTRON) return process.env.AMA_ELECTRON;
-  const evalProc = Bun.spawn(
-    [
-      "nix",
-      "eval",
-      "--raw",
-      "--inputs-from",
-      ROOT,
-      "nixpkgs#electron_45.outPath",
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const outPath = (await new Response(evalProc.stdout).text()).trim();
-  if ((await evalProc.exited) === 0 && outPath) {
-    const bin = join(outPath, "bin", "electron");
-    if (existsSync(bin)) return bin;
-    const buildProc = Bun.spawn(
-      [
-        "nix",
-        "build",
-        "--no-link",
-        "--inputs-from",
-        ROOT,
-        "nixpkgs#electron_45",
-      ],
-      { stdout: "ignore", stderr: "pipe" },
-    );
-    if ((await buildProc.exited) === 0 && existsSync(bin)) return bin;
-  }
-  throw new Error(
-    "electron_45 not found; set AMA_ELECTRON or build nixpkgs#electron_45",
-  );
-}
-
-/** Starts an isolated session dbus-daemon with no activatable service dirs. */
-async function startDbus(
-  runtimeDir: string,
-  env: Record<string, string>,
-): Promise<{
-  address: string;
-  proc: Bun.Subprocess;
-}> {
-  const confPath = join(runtimeDir, "dbus.conf");
-  writeFileSync(
-    confPath,
-    `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:dir=${runtimeDir}</listen>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-`,
-  );
-  const proc = Bun.spawn(
-    [
-      "dbus-daemon",
-      `--config-file=${confPath}`,
-      "--nofork",
-      "--print-address=1",
-    ],
-    { env, stdout: "pipe", stderr: "ignore" },
-  );
-  const reader = proc.stdout.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done)
-        throw new Error("dbus-daemon exited before reporting an address");
-      buf += decoder.decode(value, { stream: true });
-      const nl = buf.indexOf("\n");
-      if (nl >= 0) {
-        const address = buf.slice(0, nl).trim();
-        if (!address) throw new Error("empty dbus-daemon address");
-        return { address, proc };
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-/** Starts a private Xvfb server and returns its display number and process. */
-async function startXvfb(): Promise<{
-  display: string;
-  proc: Bun.Subprocess;
-}> {
-  const proc = Bun.spawn(
-    [
-      "Xvfb",
-      "-displayfd",
-      "1",
-      "-screen",
-      "0",
-      "1280x900x24",
-      "-nolisten",
-      "tcp",
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const reader = proc.stdout.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) throw new Error("Xvfb exited before reporting a display");
-      buf += decoder.decode(value, { stream: true });
-      const nl = buf.indexOf("\n");
-      if (nl >= 0) {
-        const num = buf.slice(0, nl).trim();
-        if (!/^\d+$/.test(num)) {
-          throw new Error(`unexpected Xvfb displayfd output: ${num}`);
-        }
-        return { display: `:${num}`, proc };
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
+  return tool("electron_45", "electron");
 }
 
 /** Builds bootstrap.js, preload.cjs, and logic.js into `dir` using `bun build`. */
@@ -293,16 +172,15 @@ describe("Ama desktop app", () => {
   let session: FakeSession;
   let dashboard: Awaited<ReturnType<typeof startTestDashboard>>;
   let proxy: Bun.Server<undefined>;
-  let xvfb: { display: string; proc: Bun.Subprocess } | undefined;
-  let dbus: { address: string; proc: Bun.Subprocess } | undefined;
-  let electronProc: Bun.Subprocess | undefined;
+  let gnome: Gnome | undefined;
+  let electronPid: number | undefined;
   let cdpPort = 0;
   let openedLinksFile = "";
   let baseLogicCode = "";
 
   // Stand-in app server state for /api/app/logic, /api/app/events, /api/eval/:token.
-  const bundles = new Map<string, string>();
-  let currentCode: { hash: string; needs: number } = { hash: "", needs: 1 };
+  const bundles = new Map<string, { js: string; needs: number }>();
+  let currentCode: { hash: string; needs: number } = { hash: "", needs: NEEDS };
   let failPath502: string | null = null;
   const sseClients = new Set<{
     appId: string;
@@ -393,8 +271,8 @@ describe("Ama desktop app", () => {
     await buildApp(appDir);
     baseLogicCode = readFileSync(join(appDir, "logic.js"), "utf8");
     const baseHash = sha256(baseLogicCode);
-    bundles.set(baseHash, baseLogicCode);
-    currentCode = { hash: baseHash, needs: 1 };
+    bundles.set(baseHash, { js: baseLogicCode, needs: NEEDS });
+    currentCode = { hash: baseHash, needs: NEEDS };
 
     // Reverse proxy in front of startTestDashboard that also serves the app routes.
     proxy = Bun.serve({
@@ -406,12 +284,14 @@ describe("Ama desktop app", () => {
         if (url.pathname === APP_ROUTES.logic) {
           const requested = url.searchParams.get("hash");
           const hash = requested ?? currentCode.hash;
-          const js = bundles.get(hash);
-          if (!js) return new Response("not found", { status: 404 });
-          return new Response(js, {
+          const entry = bundles.get(hash);
+          if (!entry) return new Response("not found", { status: 404 });
+          return new Response(entry.js, {
             headers: {
               "Content-Type": "text/javascript; charset=utf-8",
               "Cache-Control": "no-store",
+              "X-Ama-Needs": String(entry.needs),
+              "X-Ama-Hash": hash,
             },
           });
         }
@@ -523,51 +403,18 @@ describe("Ama desktop app", () => {
     chmodSync(fakeAma, 0o755);
 
     const electronBin = await findElectron();
-    xvfb = await startXvfb();
+    const gnomeDir = join(session.dir, "gnome");
+    mkdirSync(gnomeDir, { recursive: true });
+    gnome = await startGnome(gnomeDir);
     cdpPort = await freePort();
 
-    const tempHome = join(session.dir, "home");
-    const runtimeDir = join(session.dir, "xdg-runtime");
     const userDataDir = join(session.dir, "user-data");
-    mkdirSync(tempHome, { recursive: true });
-    mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
     mkdirSync(userDataDir, { recursive: true });
 
-    const cleanEnv: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v === undefined) continue;
-      if (
-        k === "DISPLAY" ||
-        k === "WAYLAND_DISPLAY" ||
-        k === "XAUTHORITY" ||
-        k === "XDG_SESSION_TYPE" ||
-        k === "XDG_RUNTIME_DIR" ||
-        k === "DBUS_SESSION_BUS_ADDRESS" ||
-        k.startsWith("HERDR_") ||
-        k.startsWith("AMA_")
-      ) {
-        continue;
-      }
-      cleanEnv[k] = v;
-    }
-    cleanEnv.DISPLAY = xvfb.display;
-    cleanEnv.XDG_SESSION_TYPE = "x11";
-    cleanEnv.XDG_RUNTIME_DIR = runtimeDir;
-    cleanEnv.HOME = tempHome;
-    cleanEnv.XDG_CONFIG_HOME = join(tempHome, ".config");
-    cleanEnv.XDG_CACHE_HOME = join(tempHome, ".cache");
-    cleanEnv.XDG_DATA_HOME = join(tempHome, ".local", "share");
-    cleanEnv.PATH = `${fakeBin}:${cleanEnv.PATH ?? ""}`;
-    cleanEnv.AMA_BIN = fakeAma;
-
-    dbus = await startDbus(runtimeDir, cleanEnv);
-    cleanEnv.DBUS_SESSION_BUS_ADDRESS = dbus.address;
-
-    electronProc = Bun.spawn(
+    electronPid = await gnome.spawn(
       [
         electronBin,
         appDir,
-        "--ozone-platform=x11",
         "--password-store=basic",
         `--user-data-dir=${userDataDir}`,
         `--remote-debugging-port=${cdpPort}`,
@@ -575,9 +422,8 @@ describe("Ama desktop app", () => {
         "--disable-gpu",
       ],
       {
-        env: cleanEnv,
-        stdout: "ignore",
-        stderr: "pipe",
+        PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+        AMA_BIN: fakeAma,
       },
     );
 
@@ -596,33 +442,31 @@ describe("Ama desktop app", () => {
   }, CHECK_MS);
 
   afterAll(async () => {
-    if (electronProc) {
-      if (sseClients.size > 0) {
-        await runAppEval(
-          `import { app } from "electron"; export default () => { setImmediate(() => app.quit()); return true; };`,
-        ).catch(() => {});
-      }
-      const exited = await Promise.race([
-        electronProc.exited.then(() => true),
-        Bun.sleep(3_000).then(() => false),
-      ]);
-      if (!exited) {
-        electronProc.kill();
-        await electronProc.exited.catch(() => {});
-      }
-    }
-    if (dbus) {
-      dbus.proc.kill();
-      await dbus.proc.exited.catch(() => {});
-    }
-    if (xvfb) {
-      xvfb.proc.kill();
-      await xvfb.proc.exited.catch(() => {});
-    }
-    proxy?.stop(true);
-    await dashboard?.stop();
-    await session?.stop();
-  });
+    await cleanUp(
+      async () => {
+        if (
+          electronPid !== undefined &&
+          gnome &&
+          (await gnome.alive(electronPid))
+        ) {
+          if (sseClients.size > 0) {
+            await runAppEval(
+              `import { app } from "electron"; export default () => { setImmediate(() => app.quit()); return true; };`,
+            ).catch(() => {});
+          }
+          await waitFor(
+            async () => !(await gnome?.alive(electronPid as number)),
+            "Electron exit",
+            3_000,
+          ).catch(() => gnome?.kill(electronPid as number));
+        }
+      },
+      () => gnome?.stop(),
+      () => proxy?.stop(true),
+      () => dashboard?.stop(),
+      () => session?.stop(),
+    );
+  }, 30_000);
 
   test(
     "tabs open, switch, close, keep independent sessionStorage, and reopen with seed",
@@ -901,7 +745,7 @@ describe("Ama desktop app", () => {
   test(
     "live logic swap, attach-error rollback, needs-update notice, and eval work without a restart",
     async () => {
-      const pidBefore = electronProc?.pid;
+      const pidBefore = electronPid;
 
       // 1. Live swap: serve a modified logic whose strip adds a custom marker.
       const v2Code = baseLogicCode.replace(
@@ -910,8 +754,8 @@ describe("Ama desktop app", () => {
       );
       expect(v2Code).not.toBe(baseLogicCode);
       const v2Hash = sha256(v2Code);
-      bundles.set(v2Hash, v2Code);
-      broadcastCode(v2Hash, 1);
+      bundles.set(v2Hash, { js: v2Code, needs: NEEDS });
+      broadcastCode(v2Hash, NEEDS);
 
       await waitFor(async () => {
         const strip = await findStripTarget();
@@ -923,7 +767,8 @@ describe("Ama desktop app", () => {
       }, "v2 logic swapped into strip without restart");
 
       // Process never restarted and the existing tab survived.
-      expect(electronProc?.pid).toBe(pidBefore);
+      expect(electronPid).toBe(pidBefore);
+      expect(await gnome?.alive(electronPid as number)).toBe(true);
       expect((await listTabTargets()).length).toBe(1);
 
       // SSE stream reconnected reporting the new logic hash.
@@ -933,10 +778,10 @@ describe("Ama desktop app", () => {
       );
 
       // 2. Broken logic: throws in attach -> rolls back to v2 and shows error notice.
-      const brokenCode = `export const NEEDS = 1;\nexport function attach() { throw new Error("boom-from-broken-logic"); }\n`;
+      const brokenCode = `export const NEEDS = ${NEEDS};\nexport function attach() { throw new Error("boom-from-broken-logic"); }\n`;
       const brokenHash = sha256(brokenCode);
-      bundles.set(brokenHash, brokenCode);
-      broadcastCode(brokenHash, 1);
+      bundles.set(brokenHash, { js: brokenCode, needs: NEEDS });
+      broadcastCode(brokenHash, NEEDS);
 
       await waitFor(async () => {
         const strip = await findStripTarget();

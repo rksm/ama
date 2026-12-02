@@ -24,12 +24,10 @@
           pkgs = nixpkgs.legacyPackages.${system};
           omnisession = pkgs.callPackage ./nix/omnisession.nix { };
           default = pkgs.callPackage ./nix/package.nix { inherit omnisession; };
+          app = pkgs.callPackage ./nix/app.nix { all-my-agents = default; };
         in
         {
-          inherit default omnisession;
-        }
-        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-          app = pkgs.callPackage ./nix/app.nix { all-my-agents = default; };
+          inherit default omnisession app;
         }
       );
 
@@ -39,30 +37,98 @@
 
       homeManagerModules.default = import ./nix/module.nix self;
 
-      # `nix flake check` builds the package (and the app package on Linux)
-      # and checks that ama serves the page.
+      # `nix flake check` builds the default and app packages and checks that
+      # ama serves the page and the app package has its expected files.
       checks = forAllSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
         in
         {
           default = pkgs.callPackage ./nix/check.nix {
             all-my-agents = self.packages.${system}.default;
             omnisession = self.packages.${system}.omnisession;
           };
-        }
-        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           # `nix flake check` does not build `packages` outputs on its own, so
           # this check builds `packages.<system>.app` and verifies its wrapper,
-          # rollback symlink, and desktop entry.
-          app = pkgs.runCommand "all-my-agents-app-check" { } ''
-            app=${self.packages.${system}.app}
-            test -x "$app/libexec/all-my-agents/rollback"
-            grep -F "AMA_APP" "$app/bin/ama"
-            grep -F "Exec=ama app" "$app/share/applications/ama.desktop"
-            touch "$out"
-          '';
+          # rollback symlink, and platform integration files.
+          app = pkgs.runCommand "all-my-agents-app-check"
+            {
+              nativeBuildInputs = pkgs.lib.optionals isDarwin [ pkgs.python3 ];
+            }
+            (
+              ''
+                app=${self.packages.${system}.app}
+                test -x "$app/libexec/all-my-agents/rollback"
+                grep -F "AMA_APP" "$app/bin/ama"
+                grep -F "AMA_BIN" "$app/bin/ama"
+              ''
+              + (
+                if isDarwin then
+                  ''
+                    bundle="$app/Applications/Ama.app"
+                    test -x "$bundle/Contents/MacOS/Electron"
+                    test -f "$bundle/Contents/Resources/app/bootstrap.js"
+                    test -f "$bundle/Contents/Resources/app/preload.cjs"
+                    test -f "$bundle/Contents/Resources/app/logic.js"
+                    test -f "$bundle/Contents/Resources/app/package.json"
+                    test -s "$bundle/Contents/Resources/ama.icns"
+                    test ! -e "$bundle/Contents/Resources/default_app.asar"
+                    test ! -e "$bundle/Contents/Resources/electron.icns"
+                    python3 - "$bundle" <<'PY'
+                    import glob, os, plistlib, sys
+
+                    bundle = sys.argv[1]
+                    with open(os.path.join(bundle, "Contents/Info.plist"), "rb") as f:
+                        plist = plistlib.load(f)
+
+                    assert plist["CFBundleName"] == "Ama", plist.get("CFBundleName")
+                    assert plist["CFBundleDisplayName"] == "Ama", plist.get("CFBundleDisplayName")
+                    assert plist["CFBundleIdentifier"] == "org.all-my-agents.ama", plist.get("CFBundleIdentifier")
+                    assert plist["CFBundleIconFile"] == "ama.icns", plist.get("CFBundleIconFile")
+                    assert plist["CFBundleExecutable"] == "Electron", plist.get("CFBundleExecutable")
+                    assert "ElectronAsarIntegrity" not in plist
+                    env = plist["LSEnvironment"]
+                    assert env["MallocNanoZone"] == "0", env
+                    ama_bin = env["AMA_BIN"]
+                    assert os.path.isfile(ama_bin) and os.access(ama_bin, os.X_OK), ama_bin
+
+                    helpers = sorted(glob.glob(os.path.join(bundle, "Contents/Frameworks/*.app")))
+                    assert helpers, "expected nested helper apps"
+                    for helper in helpers:
+                        with open(os.path.join(helper, "Contents/Info.plist"), "rb") as f:
+                            hp = plistlib.load(f)
+                        exe = os.path.join(helper, "Contents/MacOS", hp["CFBundleExecutable"])
+                        assert os.path.isfile(exe) and os.access(exe, os.X_OK), exe
+
+                    with open(os.path.join(bundle, "Contents/_CodeSignature/CodeResources"), "rb") as f:
+                        resources = plistlib.load(f)
+                    files2 = resources["files2"]
+                    for name in (
+                        "Resources/ama.icns",
+                        "Resources/app/bootstrap.js",
+                        "Resources/app/logic.js",
+                        "Resources/app/package.json",
+                        "Resources/app/preload.cjs",
+                    ):
+                        assert name in files2, f"missing sealed file: {name}"
+                    for helper in helpers:
+                        rel = os.path.relpath(helper, os.path.join(bundle, "Contents"))
+                        assert rel in files2, f"missing sealed helper: {rel}"
+                    PY
+                    HOME=$TMPDIR "$app/bin/ama" app --settings --config "$TMPDIR/missing.yaml" | grep -F '"spellcheck"'
+                  ''
+                else
+                  ''
+                    grep -F "Exec=ama app" "$app/share/applications/ama.desktop"
+                    test -s "$app/share/icons/hicolor/scalable/apps/ama.svg"
+                  ''
+              )
+              + ''
+                touch "$out"
+              ''
+            );
         }
       );
 

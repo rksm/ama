@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Ama</title>
+  <path d="M20 6H44C54 6 58 10 58 20V44C58 54 54 58 44 58H20C10 58 6 54 6 44V20C6 10 10 6 20 6Z" fill="#e8eef5"/>
+  <path d="M20 20L44 44M44 20L20 44" fill="none" stroke="#46607f" stroke-width="4"/>
+  <g fill="#2e4057">
+    <rect x="15" y="15" width="10" height="10" rx="3"/>
+    <rect x="15" y="39" width="10" height="10" rx="3"/>
+    <rect x="39" y="39" width="10" height="10" rx="3"/>
+  </g>
+  <rect x="39" y="15" width="10" height="10" rx="3" fill="#0a6cff"/>
+  <path d="M32 24L40 32L32 40L24 32Z" fill="#2e4057"/>
+</svg>

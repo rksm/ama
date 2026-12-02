@@ -1202,9 +1202,21 @@ queueMicrotask(() => {
     boxActive: () => boxActive,
     showInLayout: (address) => show(active, address),
   });
-  // The next reload waits until every view restored its part.
-  void Promise.allSettled(
-    [...shown.values()].map(({ view }) => view.restored),
+  // The next reload waits until every view restored its part, and so does
+  // the app's snapshot: a snapshot taken before would lose a part that a
+  // view had not restored yet, such as the block editor's text. A view that
+  // ends first counts as done, as a restored tab's window on a closed agent
+  // does when it shows the agent's closed page. The app waits 2 s for the
+  // snapshot, so the snapshot waits for the views 1 s at most.
+  const viewsRestored = Promise.allSettled(
+    [...shown.values()].map(({ view, unmount }) =>
+      Promise.race([
+        view.restored,
+        new Promise((resolve) =>
+          unmount.signal.addEventListener("abort", resolve, { once: true }),
+        ),
+      ]),
+    ),
   ).then(restored);
   saveOnReload("buffers", () =>
     Object.fromEntries(
@@ -1220,7 +1232,12 @@ queueMicrotask(() => {
     Object.fromEntries([...shown].map(([id, { root }]) => [id, placeOf(root)])),
   );
   const bridge = appBridge();
-  bridge?.on("snapshot", saveSnapshot);
+  bridge?.on("snapshot", () =>
+    Promise.race([
+      viewsRestored,
+      new Promise((resolve) => setTimeout(resolve, 1_000)),
+    ]).then(saveSnapshot),
+  );
   bridge?.on("rename", runRenameTab);
 
   // The stream of the store. It comes back by itself, and the server then

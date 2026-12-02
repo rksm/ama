@@ -20,6 +20,8 @@ export interface TabData {
   loaded: boolean;
   /** Saved sessionStorage waiting to seed the tab's first document, or null. */
   seed: SavedStorage | null;
+  /** Last known sessionStorage for session saves when unloaded, offline, or timed out. */
+  lastStorage: SavedStorage | null;
   /** Whether the tab currently shows the local failed-load page. */
   failed: boolean;
 }
@@ -46,6 +48,7 @@ export interface NewTabInput {
   marks?: TabMarks | null;
   loaded?: boolean;
   seed?: SavedStorage | null;
+  lastStorage?: SavedStorage | null;
   failed?: boolean;
 }
 
@@ -71,6 +74,7 @@ export function openTab(
     marks: input.marks ?? null,
     loaded: input.loaded ?? false,
     seed: input.seed ?? null,
+    lastStorage: input.lastStorage ?? null,
     failed: input.failed ?? false,
   };
   const anchor =
@@ -116,7 +120,7 @@ export function closeTab(
   const entry: ClosedTab = {
     url: closed.url,
     title: closed.title,
-    storage: storage !== undefined ? storage : closed.seed,
+    storage: storage !== undefined ? storage : closed.lastStorage,
   };
   const reopen = [...state.reopen, entry].slice(-MAX_REOPEN);
   return { state: { tabs, selectedId, reopen }, closed };
@@ -163,7 +167,7 @@ export function closeTabs(
   const entries: ClosedTab[] = closed.map((tab) => ({
     url: tab.url,
     title: tab.title,
-    storage: storageOf ? storageOf(tab.id) : tab.seed,
+    storage: storageOf ? storageOf(tab.id) : tab.lastStorage,
   }));
   const reopen = [...state.reopen, ...entries].slice(-MAX_REOPEN);
   return { state: { tabs, selectedId, reopen }, closed };
@@ -266,6 +270,7 @@ export function reopenTab(
     title: entry.title,
     loaded: false,
     seed: entry.storage,
+    lastStorage: entry.storage,
   });
   const reopened = next.tabs.find((t) => t.id === newId) ?? null;
   return { state: next, reopened };
@@ -276,7 +281,10 @@ export function updateTab(
   state: TabsState,
   id: string,
   patch: Partial<
-    Pick<TabData, "url" | "title" | "marks" | "loaded" | "seed" | "failed">
+    Pick<
+      TabData,
+      "url" | "title" | "marks" | "loaded" | "seed" | "lastStorage" | "failed"
+    >
   >,
 ): TabsState {
   const index = state.tabs.findIndex((t) => t.id === id);

@@ -3,10 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QuotaAccount } from "../view/quota.ts";
+import type { PoolPolicyView } from "../view/quota-policy.ts";
 import { cannedProxy } from "./fixtures/quota.ts";
 import type { Target } from "./machine.ts";
 import { type AskProxy, Quota } from "./quota.ts";
+import { QuotaEventLog } from "./quota-events.ts";
 import {
+  type AuthFileFields,
   loadQuotaPolicy,
   QuotaPolicyManager,
   quotaPolicyFile,
@@ -87,17 +90,27 @@ describe("loadQuotaPolicy", () => {
       expect(await loadQuotaPolicy(file)).toEqual({
         enabled: {},
         resetPending: {},
+        managedExclusions: {},
+        enabledSince: {},
       });
       await writeFile(
         file,
         JSON.stringify({
           enabled: { claude: true, codex: false, bad: "yes" },
           resetPending: { codex: true },
+          managedExclusions: {
+            "claude-1.json": ["claude-fable-*"],
+            "claude-2.json": [],
+            "claude-3.json": "claude-fable-*",
+          },
+          enabledSince: { claude: NOW, codex: "yesterday", xai: -1 },
         }),
       );
       expect(await loadQuotaPolicy(file)).toEqual({
         enabled: { claude: true },
         resetPending: { codex: true },
+        managedExclusions: { "claude-1.json": ["claude-fable-*"] },
+        enabledSince: { claude: NOW },
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -111,9 +124,9 @@ describe("QuotaPolicyManager", () => {
     const manager = new QuotaPolicyManager(undefined, () => {
       saves++;
     });
-    const patches: [string, number][] = [];
-    const patch = async (name: string, priority: number) => {
-      patches.push([name, priority]);
+    const patches: [string, number | undefined][] = [];
+    const patch = async (name: string, fields: AuthFileFields) => {
+      patches.push([name, fields.priority]);
     };
 
     // Disabled initially: zero patches, preview only.
@@ -157,6 +170,7 @@ describe("QuotaPolicyManager", () => {
     const manager = new QuotaPolicyManager({
       enabled: {},
       resetPending: { codex: true },
+      managedExclusions: {},
     });
     const accounts = codexAccounts().map((a, i) => ({
       ...a,
@@ -172,12 +186,378 @@ describe("QuotaPolicyManager", () => {
   });
 });
 
+describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
+  const MINUTE = 60_000;
+  const STALE = 10 * MINUTE;
+  const codexPool = (view: { pools: { provider: string }[] }) =>
+    view.pools.find((p) => p.provider === "codex") as PoolPolicyView;
+
+  test("records when a pool was turned on, keeps it while it stays on, and drops it when turned off", () => {
+    const manager = new QuotaPolicyManager();
+    const before = Date.now();
+    manager.setEnabled("codex", true);
+    const since = manager.saved().enabledSince?.codex ?? 0;
+    expect(since).toBeGreaterThanOrEqual(before);
+    manager.setEnabled("codex", true);
+    expect(manager.saved().enabledSince).toEqual({ codex: since });
+    expect(codexPool(manager.evaluate(codexAccounts(), NOW)).enabledSince).toBe(
+      since,
+    );
+    manager.setEnabled("codex", false);
+    expect(manager.saved().enabledSince).toEqual({});
+  });
+
+  test("leaves enabledSince unknown for a pool turned on before ama recorded it", () => {
+    const manager = new QuotaPolicyManager({
+      enabled: { codex: true },
+      resetPending: {},
+      managedExclusions: {},
+    });
+    expect(
+      codexPool(manager.evaluate(codexAccounts(), NOW)).enabledSince,
+    ).toBeNull();
+  });
+
+  test("names a pool stale once no apply succeeded within the limit", async () => {
+    const start = Date.now();
+    const manager = new QuotaPolicyManager({
+      enabled: { codex: true },
+      resetPending: {},
+      managedExclusions: {},
+    });
+    const stale = (now: number) =>
+      codexPool(manager.evaluate(codexAccounts(), now, STALE)).stale;
+    // Never applied in this run: counted from the run's start.
+    expect(stale(start + STALE - 1000)).toBe(false);
+    expect(stale(start + STALE + 1000)).toBe(true);
+    const applied = start + 20 * MINUTE;
+    await manager.apply(codexAccounts(), async () => {}, applied, STALE);
+    expect(stale(applied + STALE - 1)).toBe(false);
+    expect(stale(applied + STALE)).toBe(true);
+    expect(
+      codexPool(manager.evaluate(codexAccounts(), applied, STALE)).staleAt,
+    ).toBe(applied + STALE);
+  });
+
+  test("keeps a turn-on that came while a reset was applying from the reset's result", async () => {
+    const manager = new QuotaPolicyManager();
+    manager.setEnabled("codex", false);
+    const accounts = codexAccounts().map((a) => ({ ...a, priority: 1 }));
+    let turned = false;
+    await manager.apply(
+      accounts,
+      async () => {
+        if (!turned) manager.setEnabled("codex", true);
+        turned = true;
+      },
+      Date.now(),
+      STALE,
+    );
+    const pool = codexPool(manager.evaluate(accounts, Date.now(), STALE));
+    expect(pool.enabled).toBe(true);
+    expect(pool.lastAppliedAt).toBeNull();
+    expect(manager.saved().resetPending).toEqual({});
+  });
+
+  test("counts a pool turned on again from then, not from the turn-off's reset", async () => {
+    const manager = new QuotaPolicyManager();
+    const start = Date.now();
+    manager.setEnabled("codex", false);
+    await manager.apply(codexAccounts(), async () => {}, start, STALE);
+    manager.setEnabled("codex", true);
+    const pool = codexPool(
+      manager.evaluate(codexAccounts(), start + 5 * MINUTE, STALE),
+    );
+    expect(pool.lastAppliedAt).toBeNull();
+    expect(pool.stale).toBe(false);
+    expect(pool.staleAt).toBeGreaterThanOrEqual(start + STALE);
+  });
+
+  test("names a pool stale at once when its applies in this run all failed", async () => {
+    const manager = new QuotaPolicyManager({
+      enabled: { codex: true },
+      resetPending: {},
+      managedExclusions: {},
+    });
+    const now = Date.now();
+    const view = await manager.apply(
+      codexAccounts(),
+      async () => {
+        throw new Error("proxy down");
+      },
+      now,
+      STALE,
+    );
+    expect(codexPool(view).lastError).toContain("proxy down");
+    expect(codexPool(view).stale).toBe(true);
+  });
+
+  test("logs each patch that the proxy took, with the observations, into the view", async () => {
+    const events = new QuotaEventLog(null);
+    const manager = new QuotaPolicyManager(undefined, () => {}, events);
+    manager.setEnabled("codex", true);
+    const accounts = codexAccounts();
+    const view = await manager.apply(accounts, async () => {}, NOW);
+    expect(view.recentEvents?.map((e) => [e.kind, e.accountId])).toEqual([
+      ["patch", "codex-a.json"],
+      ["patch", "codex-b.json"],
+      ["credits", "codex-b.json"],
+      ["credits", "codex-a.json"],
+    ]);
+    expect(view.recentEvents?.[0]).toMatchObject({
+      kind: "patch",
+      provider: "codex",
+      tier: "over",
+      fromPriority: 0,
+      toPriority: -2,
+    });
+    expect(codexPool(view).events).toEqual({
+      patches: 2,
+      credentialCooldowns: 0,
+      modelCooldowns: 0,
+      creditsSpent: 0,
+    });
+    // A failed patch logs nothing.
+    manager.setEnabled("codex", false);
+    await manager.apply(
+      accounts,
+      async () => {
+        throw new Error("proxy down");
+      },
+      NOW,
+    );
+    expect(events.summary(NOW).byProvider.codex?.patches).toBe(2);
+  });
+});
+
+describe("QuotaPolicyManager and Fable's exclusion", () => {
+  const DAY = 24 * HOUR;
+  /** A Claude account as the proxy lists it: with no excluded_models, which its list never reports. */
+  const claude = (
+    id: string,
+    fableUsed: number,
+    overrides: Partial<QuotaAccount> = {},
+  ): QuotaAccount => ({
+    ...(codexAccounts()[1] as QuotaAccount),
+    id,
+    provider: "claude",
+    label: id,
+    credits: null,
+    windows: [
+      {
+        name: "7d",
+        used: 0.55,
+        resetAt: NOW + 2 * DAY,
+        status: null,
+        observedAt: NOW,
+      },
+      {
+        name: "7d_oi",
+        used: fableUsed,
+        resetAt: NOW + 2 * DAY,
+        status: null,
+        observedAt: NOW,
+      },
+    ],
+    ...overrides,
+  });
+
+  test("writes ama's exclusion once, owns it, and clears it once Fable has room", async () => {
+    const manager = new QuotaPolicyManager();
+    manager.setEnabled("claude", true);
+    const patches: [string, AuthFileFields][] = [];
+    const patch = async (name: string, fields: AuthFileFields) => {
+      patches.push([name, fields]);
+    };
+    // Each round reads the accounts anew, as each fetch does.
+    await manager.apply([claude("a", 1), claude("b", 0.2)], patch, NOW);
+    // a keeps +1 from the shared week; b is behind as well.
+    expect(patches).toEqual([
+      ["a", { priority: 1, excluded_models: ["claude-fable-*"] }],
+      ["b", { priority: 1 }],
+    ]);
+    expect(manager.saved().managedExclusions).toEqual({
+      a: ["claude-fable-*"],
+    });
+
+    // The exclusion holds: no patch, although the list shows none.
+    patches.length = 0;
+    const prioritized = { priority: 1 };
+    await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 0.2, prioritized)],
+      patch,
+      NOW,
+    );
+    expect(patches).toEqual([]);
+
+    // b's Fable runs out too, so no peer serves Fable: ama clears its own.
+    const view = await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 1, prioritized)],
+      patch,
+      NOW,
+    );
+    expect(patches).toEqual([
+      ["a", { priority: 0, excluded_models: [] }],
+      ["b", { priority: 0 }],
+    ]);
+    expect(manager.saved().managedExclusions).toEqual({});
+    expect(view.pools[0]?.pendingChanges).toBe(0);
+  });
+
+  test("owns an exclusion before the write, and writes it again after a failure", async () => {
+    let saved = {};
+    const manager = new QuotaPolicyManager(undefined, () => {
+      saved = manager.saved().managedExclusions;
+    });
+    manager.setEnabled("claude", true);
+    const accounts = () => [claude("a", 1), claude("b", 0.2)];
+    const failing = async (name: string) => {
+      expect(saved).toEqual({ a: ["claude-fable-*"] });
+      if (name === "a") throw new Error("lost answer");
+    };
+    const view = await manager.apply(accounts(), failing, NOW);
+    expect(view.pools[0]?.lastError).toContain("lost answer");
+    expect(manager.saved().managedExclusions).toEqual({
+      a: ["claude-fable-*"],
+    });
+    const patches: [string, AuthFileFields][] = [];
+    await manager.apply(
+      accounts(),
+      async (name, fields) => {
+        patches.push([name, fields]);
+      },
+      NOW,
+    );
+    expect(patches[0]).toEqual([
+      "a",
+      { priority: 1, excluded_models: ["claude-fable-*"] },
+    ]);
+  });
+
+  test("turning the pool off clears priorities and ama's exclusions before the reset ends", async () => {
+    const manager = new QuotaPolicyManager({
+      enabled: {},
+      resetPending: { claude: true },
+      managedExclusions: { a: ["claude-fable-*"] },
+    });
+    const accounts = () => [
+      claude("a", 1, { priority: 1 }),
+      claude("b", 0.2, { disabled: true }),
+    ];
+    let fail = true;
+    const patches: [string, AuthFileFields][] = [];
+    const patch = async (name: string, fields: AuthFileFields) => {
+      if (fail) throw new Error("proxy down");
+      patches.push([name, fields]);
+    };
+    await manager.apply(accounts(), patch, NOW);
+    expect(manager.saved().resetPending).toEqual({ claude: true });
+    expect(manager.saved().managedExclusions).toEqual({
+      a: ["claude-fable-*"],
+    });
+    fail = false;
+    await manager.apply(accounts(), patch, NOW);
+    expect(patches).toEqual([["a", { priority: 0, excluded_models: [] }]]);
+    expect(manager.saved()).toEqual({
+      enabled: {},
+      resetPending: {},
+      managedExclusions: {},
+      enabledSince: {},
+    });
+  });
+
+  test("ends the reset of a pool that left the proxy, but keeps the record of a missing account", async () => {
+    const manager = new QuotaPolicyManager({
+      enabled: {},
+      resetPending: { claude: true },
+      managedExclusions: { gone: ["claude-fable-*"] },
+    });
+    await manager.apply(codexAccounts(), async () => {}, NOW);
+    expect(manager.saved()).toEqual({
+      enabled: {},
+      resetPending: {},
+      managedExclusions: { gone: ["claude-fable-*"] },
+      enabledSince: {},
+    });
+    expect(manager.hasActiveWork()).toBe(false);
+  });
+
+  test("sends a clear before a new exclusion, and the exclusion again after a clear whose answer was lost", async () => {
+    // b owns an exclusion whose Fable came back; a's Fable runs out.
+    const manager = new QuotaPolicyManager({
+      enabled: { claude: true },
+      resetPending: {},
+      managedExclusions: { b: ["claude-fable-*"] },
+    });
+    const prioritized = { priority: 1 };
+    const patches: [string, AuthFileFields][] = [];
+    let lose = false;
+    const patch = async (name: string, fields: AuthFileFields) => {
+      patches.push([name, fields]);
+      if (lose) throw new Error("lost answer");
+    };
+    await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 0.2, prioritized)],
+      patch,
+      NOW,
+    );
+    expect(patches).toEqual([
+      ["b", { excluded_models: [] }],
+      ["a", { excluded_models: ["claude-fable-*"] }],
+    ]);
+
+    // b's Fable runs out too: a's clear lands, but its answer is lost.
+    patches.length = 0;
+    lose = true;
+    await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 1, prioritized)],
+      patch,
+      NOW,
+    );
+    // b's Fable comes back, so a's exclusion is wanted again and goes out.
+    lose = false;
+    patches.length = 0;
+    await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 0.2, prioritized)],
+      patch,
+      NOW,
+    );
+    expect(patches).toEqual([["a", { excluded_models: ["claude-fable-*"] }]]);
+  });
+
+  test("after a restart, sends each owned exclusion that it still wants once", async () => {
+    const before = new QuotaPolicyManager();
+    before.setEnabled("claude", true);
+    const accounts = () => [
+      claude("a", 1, { priority: 1 }),
+      claude("b", 0.2, { priority: 1 }),
+    ];
+    await before
+      .apply(
+        accounts(),
+        async () => {
+          throw new Error("proxy down");
+        },
+        NOW,
+      )
+      .catch(() => {});
+    const after = new QuotaPolicyManager(before.saved());
+    const patches: [string, AuthFileFields][] = [];
+    const patch = async (name: string, fields: AuthFileFields) => {
+      patches.push([name, fields]);
+    };
+    await after.apply(accounts(), patch, NOW);
+    await after.apply(accounts(), patch, NOW);
+    expect(patches).toEqual([["a", { excluded_models: ["claude-fable-*"] }]]);
+  });
+});
+
 describe("Quota /api/quota/policy", () => {
   test("toggles pool on and off against cannedProxy and publishes updated QuotaJson", async () => {
     const published: number[] = [];
     const manager = new QuotaPolicyManager();
     const proxy = cannedProxy();
-    const seenPatches: { name: string; priority: number }[] = [];
+    const seenPatches: { name: string; priority?: number }[] = [];
     const spyProxy: AskProxy = (cfg, target, req) => {
       if (req.path === "auth-files/fields") seenPatches.push(req.body);
       return proxy(cfg, target, req);

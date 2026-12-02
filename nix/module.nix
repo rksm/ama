@@ -36,11 +36,7 @@ in
         let
           packages = self.packages.${pkgs.stdenv.hostPlatform.system};
         in
-        if cfg.app.enable then
-          packages.app
-            or (throw "services.all-my-agents.app.enable: the Ama app package exists only on Linux so far.")
-        else
-          packages.default;
+        if cfg.app.enable then packages.app else packages.default;
       defaultText = lib.literalExpression "all-my-agents.packages.\${system}.\${if config.services.all-my-agents.app.enable then \"app\" else \"default\"}";
       description = "The all-my-agents package.";
     };

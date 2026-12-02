@@ -8,10 +8,11 @@
 
 import type { TabMarks } from "../shared/app.ts";
 import { iosevkaFontFaces } from "./fonts.ts" with { type: "macro" };
-import type { AppNotice } from "./host.ts";
-
-/** Height of the Emacs tab-bar-mode strip in pixels (mockup 2). */
-export const STRIP_HEIGHT = 30;
+import {
+  type AppNotice,
+  STRIP_HEIGHT,
+  TITLEBAR_OVERLAY_COLORS,
+} from "./host.ts";
 
 /** One tab's data as rendered in the strip. */
 export interface StripTab {
@@ -28,6 +29,8 @@ export interface StripState {
   notice: AppNotice | null;
   backendDown: boolean;
   theme: "light" | "dark" | null;
+  /** Extra left padding in pixels (e.g. for macOS traffic lights when not fullscreen). */
+  leftInset: number;
 }
 
 const IOSEVKA_CSS = iosevkaFontFaces();
@@ -48,7 +51,7 @@ ${IOSEVKA_CSS}
 :root {
   color-scheme: light dark;
   --bg: light-dark(#f7f8fa, #1f2329);
-  --text: light-dark(#1c222a, #d5dbe2);
+  --text: light-dark(${TITLEBAR_OVERLAY_COLORS.light.symbolColor}, ${TITLEBAR_OVERLAY_COLORS.dark.symbolColor});
   --dim: light-dark(#5f6874, #868f9b);
   --dim-raised: light-dark(#5f6874, #959eaa);
   --ml: light-dark(#a6bcd5, #2e4057);
@@ -56,7 +59,7 @@ ${IOSEVKA_CSS}
   --ml-dim: light-dark(#27384b, #b4c1d0);
   --ml-sep: light-dark(#859fbe, #46607f);
   --ml-hover: light-dark(#b6c8dd, #37506d);
-  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr: light-dark(${TITLEBAR_OVERLAY_COLORS.light.color}, ${TITLEBAR_OVERLAY_COLORS.dark.color});
   --hdr-sep: light-dark(#cdd4dd, #3a424c);
   --sel: light-dark(#e1e8f1, #2a3441);
   --focus: light-dark(#14202e, #e8eef5);
@@ -87,6 +90,12 @@ html, body {
   display: flex;
   align-items: stretch;
   position: relative;
+  -webkit-app-region: drag;
+  padding-left: max(var(--left-inset, 0px), env(titlebar-area-x, 0px));
+  padding-right: max(
+    0px,
+    calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%))
+  );
 }
 .strip button {
   font: inherit;
@@ -102,10 +111,10 @@ html, body {
   align-items: stretch;
   min-width: 0;
   flex: 0 1 auto;
-  max-width: 100%;
+  overflow: clip visible;
 }
-.strip.many .tabs {
-  flex: 1 1 0;
+.strip.has-left-inset .tab:first-child {
+  border-left: 1px solid var(--hdr-sep);
 }
 .tab {
   position: relative;
@@ -115,13 +124,15 @@ html, body {
   padding: 0 6px 0 11px;
   border-right: 1px solid var(--hdr-sep);
   color: var(--text);
-  min-width: 64px;
+  min-width: 0;
   max-width: 240px;
   flex: 0 1 auto;
+  overflow: hidden;
   cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 .strip.many .tab {
-  flex: 1 1 0;
+  flex: 1 1 170px;
   min-width: 0;
   max-width: 170px;
   padding: 0 4px 0 7px;
@@ -129,6 +140,16 @@ html, body {
 }
 .tab:hover:not(.selected) {
   background: var(--sel);
+}
+.strip.is-dragging,
+.strip.is-dragging .tab {
+  cursor: grabbing;
+}
+.strip.is-dragging .tab-close {
+  pointer-events: none;
+}
+.tab.dragging {
+  opacity: 0.72;
 }
 .tab.selected {
   background: var(--ml);
@@ -240,6 +261,7 @@ html, body {
   justify-content: center;
   color: var(--dim-raised);
   border-right: 1px solid var(--hdr-sep);
+  -webkit-app-region: no-drag;
 }
 .new-tab:hover {
   color: var(--text);
@@ -250,17 +272,23 @@ html, body {
   height: 14px;
 }
 
+.strip-spacer {
+  flex: 1 0 48px;
+  min-width: 48px;
+}
+
 .strip-notice {
-  margin-left: auto;
   flex: none;
   display: none;
   align-items: center;
   gap: 0.7ch;
   padding: 0 1.4ch;
   border-left: 1px solid var(--hdr-sep);
+  border-right: 1px solid var(--hdr-sep);
   font: 600 13px / 1 var(--mono);
   white-space: nowrap;
   max-width: 45%;
+  -webkit-app-region: no-drag;
 }
 .strip-notice[data-kind="down"],
 .strip-notice[data-kind="error"] {
@@ -301,6 +329,7 @@ html, body {
   <button type="button" class="new-tab strip-new" id="new-tab" aria-label="New tab" title="New tab (C-x t 2)">
     <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
   </button>
+  <div class="strip-spacer" id="strip-spacer" aria-hidden="true"></div>
   <div class="strip-notice" id="notice" role="status">
     <span class="strip-notice-text" id="notice-text"></span>
     <button type="button" class="strip-dismiss" id="notice-dismiss" aria-label="Dismiss notice" title="Dismiss" hidden>
@@ -319,6 +348,10 @@ html, body {
   const noticeText = document.getElementById("notice-text");
   const dismissBtn = document.getElementById("notice-dismiss");
   const CLOSE_SVG = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  const DRAG_THRESHOLD = 5;
+  let drag = null;
+  let suppressClick = false;
+  let lastLeftInset = 0;
 
   function applyTheme(theme) {
     if (theme === "light" || theme === "dark") {
@@ -326,6 +359,21 @@ html, body {
     } else {
       delete document.documentElement.dataset.theme;
     }
+  }
+
+  function applyInsets(leftInset) {
+    const px = Number.isFinite(leftInset) && leftInset > 0 ? Math.round(leftInset) : 0;
+    lastLeftInset = px;
+    stripEl.style.setProperty("--left-inset", px + "px");
+    const wco = navigator.windowControlsOverlay;
+    const wcoLeft = wco && wco.visible ? wco.getTitlebarAreaRect().x : 0;
+    stripEl.classList.toggle("has-left-inset", px > 0 || wcoLeft > 0);
+  }
+
+  if (navigator.windowControlsOverlay) {
+    navigator.windowControlsOverlay.addEventListener("geometrychange", () => {
+      applyInsets(lastLeftInset);
+    });
   }
 
   function appendMarks(parent, tab, many) {
@@ -366,12 +414,14 @@ html, body {
   function render(state) {
     if (!state) return;
     applyTheme(state.theme);
+    applyInsets(state.leftInset || 0);
     const tabs = state.tabs || [];
     const many = tabs.length >= 8;
     stripEl.classList.toggle("many", many);
 
     tabsEl.textContent = "";
-    for (const tab of tabs) {
+    for (let index = 0; index < tabs.length; index++) {
+      const tab = tabs[index];
       const unloaded = !tab.loaded;
       const blocked = !unloaded && tab.marks ? tab.marks.blocked : 0;
       const unread = !unloaded && tab.marks ? tab.marks.unread : 0;
@@ -382,6 +432,9 @@ html, body {
       if (unloaded) el.classList.add("unloaded");
       if (blocked > 0) el.classList.add("has-blocked");
       if (unread > 0) el.classList.add("has-unread");
+      if (drag && drag.moved && drag.id === tab.id) {
+        el.classList.add("dragging");
+      }
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", tab.selected ? "true" : "false");
       el.dataset.tabId = tab.id;
@@ -405,21 +458,42 @@ html, body {
       close.innerHTML = CLOSE_SVG;
       close.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (suppressClick) return;
         void bridge.call("close-tab", { id: tab.id });
       });
       el.appendChild(close);
 
       el.addEventListener("click", () => {
+        if (suppressClick) return;
         void bridge.call("select-tab", { id: tab.id });
       });
       el.addEventListener("mousedown", (e) => {
-        if (e.button === 1) e.preventDefault();
+        if (e.button === 1) {
+          e.preventDefault();
+          return;
+        }
+        if (e.button === 0 && !e.target.closest(".tab-close")) {
+          drag = {
+            id: tab.id,
+            startX: e.clientX,
+            moved: false,
+            currentIndex: index,
+          };
+        }
       });
       el.addEventListener("auxclick", (e) => {
         if (e.button === 1) {
           e.preventDefault();
           void bridge.call("close-tab", { id: tab.id });
         }
+      });
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        void bridge.call("tab-menu", {
+          id: tab.id,
+          x: Math.round(e.clientX),
+          y: Math.round(e.clientY),
+        });
       });
       tabsEl.appendChild(el);
     }
@@ -445,13 +519,72 @@ html, body {
   dismissBtn.addEventListener("click", () => {
     void bridge.call("dismiss-notice", {});
   });
-  document.addEventListener("mouseup", (e) => {
+  function endDrag(refocus) {
+    if (!drag) return false;
+    const wasDrag = drag.moved;
+    drag = null;
+    stripEl.classList.remove("is-dragging");
+    for (const el of tabsEl.querySelectorAll(".tab.dragging")) {
+      el.classList.remove("dragging");
+    }
+    if (wasDrag) {
+      suppressClick = true;
+      setTimeout(() => {
+        suppressClick = false;
+      }, 0);
+      if (refocus) void bridge.call("focus-tab", {});
+    }
+    return wasDrag;
+  }
+
+  window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    if ((e.buttons & 1) === 0) {
+      endDrag(true);
+      return;
+    }
+    if (!drag.moved) {
+      if (Math.abs(e.clientX - drag.startX) < DRAG_THRESHOLD) return;
+      drag.moved = true;
+      stripEl.classList.add("is-dragging");
+      const active = tabsEl.querySelector(
+        '.tab[data-tab-id="' + CSS.escape(drag.id) + '"]',
+      );
+      if (active) active.classList.add("dragging");
+    }
+    // Count only the OTHER tabs whose midpoint lies left of the pointer so
+    // moveTabTo (which removes the dragged tab before reinserting) lands cleanly.
+    const others = [...tabsEl.querySelectorAll(".tab")].filter(
+      (el) => el.dataset.tabId !== drag.id,
+    );
+    if (others.length === 0) return;
+    let target = 0;
+    for (const el of others) {
+      const rect = el.getBoundingClientRect();
+      if (e.clientX > rect.left + rect.width / 2) {
+        target++;
+      }
+    }
+    if (target !== drag.currentIndex) {
+      drag.currentIndex = target;
+      void bridge.call("move-tab-to", { id: drag.id, toIndex: target });
+    }
+  });
+
+  window.addEventListener("mouseup", (e) => {
+    if (drag) {
+      if (endDrag(true)) return;
+    }
     if (
       e.button === 0 &&
       !e.target.closest(".tab, .new-tab, .strip-dismiss")
     ) {
       void bridge.call("focus-tab", {});
     }
+  });
+
+  window.addEventListener("blur", () => {
+    endDrag(false);
   });
 
   bridge.on(render);

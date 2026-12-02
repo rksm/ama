@@ -28,6 +28,7 @@ runCommand "all-my-agents-check"
     script=$(grep -o '<script[^>]* src="/[^"]*"' page.html | sed 's/.* src="//; s/"$//')
     curl -sSf "$url$script" -o script.js
     test -s script.js
+    curl -sSf "$url/icon.svg" | grep -F '<svg'
     # The same executable is the CLI.
     ama agents --format json --url $url | grep '"total": 0'
     kill %1

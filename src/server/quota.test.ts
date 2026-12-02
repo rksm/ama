@@ -1,8 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type QuotaAccount, quotaPools } from "../view/quota.ts";
+import {
+  type QuotaAccount,
+  type QuotaJson,
+  quotaPools,
+} from "../view/quota.ts";
 import { parseConfig } from "./config.ts";
 import {
   ANSWERED_AT,
@@ -23,7 +27,9 @@ import {
   Quota,
   QuotaPusher,
   readAccounts,
+  readRouting,
 } from "./quota.ts";
+import { QuotaPolicyManager } from "./quota-policy.ts";
 
 // The proxy's answer of 2026-11-28 14:43 UTC, with made-up names.
 const answer = await Bun.file(
@@ -60,6 +66,27 @@ describe("readAccounts", () => {
     ]);
     expect(limited.coolingUntil).toBe(Date.parse("2026-11-28T16:20:16.041Z"));
     expect(limited.status).toBe("error");
+    // The cooldowns of single models stay apart from the account's.
+    expect(limited.modelCooldowns?.map((c) => [c.model, c.reason])).toEqual([
+      ["claude-fable-5-2", "credential_quota"],
+      ["claude-opus-5-5", "quota"],
+    ]);
+    expect(limited.excludedModels).toEqual([]);
+  });
+
+  test("reads excluded_models from the file, its metadata, or its attributes", () => {
+    const excluded = (file: Record<string, unknown>) =>
+      readAccounts({ files: [{ id: "c", provider: "claude", ...file }] }, at)[0]
+        ?.excludedModels;
+    expect(excluded({ excluded_models: ["claude-fable-*"] })).toEqual([
+      "claude-fable-*",
+    ]);
+    expect(excluded({ metadata: { excluded_models: ["gpt-*", 3] } })).toEqual([
+      "gpt-*",
+    ]);
+    expect(
+      excluded({ attributes: { excluded_models: "claude-fable-*, gpt-*" } }),
+    ).toEqual(["claude-fable-*", "gpt-*"]);
   });
 
   test("reads Codex's weekly window by its minutes, its plan, and its credits", () => {
@@ -235,6 +262,7 @@ describe("Quota", () => {
       expect(target).toBe(here);
       if (request.path === "auth-files") return answer;
       if (request.path === "auth-files/fields") return { status: "ok" };
+      if (request.path === "config") return {};
       const { url, auth_index } = request.body;
       calls.push(new URL(url).host);
       const ok = (body: unknown) => ({
@@ -362,7 +390,12 @@ describe("Quota", () => {
     const first = await quota.get();
     fail = true;
     await expect(quota.get(true)).rejects.toThrow("refused");
-    expect(published[1]).toEqual([first, "refused"]);
+    // The same answer, with the policy evaluated anew for its stale flags.
+    expect(published[1]?.[0]).toMatchObject({
+      fetchedAt: first.fetchedAt,
+      accounts: first.accounts,
+    });
+    expect(published[1]?.[1]).toBe("refused");
     const res = await quota.respond(post());
     expect(res.status).toBe(502);
     expect((await res.json()).error).toContain("refused");
@@ -423,6 +456,7 @@ describe("Quota", () => {
         };
       }
       if (request.path === "auth-files/fields") return { status: "ok" };
+      if (request.path === "config") throw new Error("no config route");
       asked.push(request.body.auth_index);
       return {
         status_code: 429,
@@ -450,6 +484,276 @@ describe("Quota", () => {
       "api.anthropic.com answered 429: Rate limited. Please try again later.",
     );
     expect(byId("claude-429.json")?.message).toBe("upstream 503");
+    // A proxy without the config route still answers the quota.
+    expect(json.policy?.proxyRouting).toEqual({
+      strategy: null,
+      sessionAffinity: null,
+      sessionAffinityTtlMs: null,
+      error: "no config route",
+    });
+  });
+});
+
+describe("Quota's fetch and its routing policy", () => {
+  const here: Target = { id: "local", label: "storm", ssh: null };
+  const config = (autoRefresh: boolean) => () => ({
+    machine: null,
+    url: "http://127.0.0.1:8317",
+    keyFile: "/key",
+    refreshMinutes: 5,
+    autoRefresh,
+  });
+
+  test("keeps a model's own window from the headers that the usage API leaves out", async () => {
+    const now = Date.now();
+    const seconds = (ms: number) => String(Math.floor(ms / 1000));
+    const proxy: AskProxy = async (_cfg, _target, request) => {
+      if (request.path === "auth-files")
+        return {
+          files: [
+            {
+              id: "c",
+              provider: "claude",
+              auth_index: "c",
+              model_quotas: {
+                "claude-fable-5-2": {
+                  observed_at: new Date(now - 60_000).toISOString(),
+                  signals: {
+                    "Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.97",
+                    "Anthropic-Ratelimit-Unified-7d_oi-Reset": seconds(
+                      now + 86_400_000,
+                    ),
+                    "Anthropic-Ratelimit-Unified-7d_xx-Utilization": "0.5",
+                    "Anthropic-Ratelimit-Unified-7d_xx-Reset": seconds(
+                      now - 60_000,
+                    ),
+                    "Anthropic-Ratelimit-Unified-7d_yy-Utilization": "1",
+                  },
+                },
+              },
+            },
+          ],
+        };
+      if (request.path === "auth-files/fields") return { status: "ok" };
+      return { status_code: 200, body: JSON.stringify(claudeUsage) };
+    };
+    const quota = new Quota(config(true), [here], () => {}, proxy);
+    const json = await quota.get();
+    // 7d_xx's reset passed, and 7d_yy names none, so both go.
+    expect(json.accounts[0]?.windows.map((w) => [w.name, w.used])).toEqual([
+      ["7d", 0.04],
+      ["7d_oi", 0.97],
+      ["7d_opus", 0.12],
+    ]);
+  });
+
+  /** Starts a Quota with nothing active, auto-refresh off, and the policy's state; returns the requests that its first tick sent. */
+  async function firstTick(policy: QuotaPolicyManager): Promise<string[]> {
+    const requests: string[] = [];
+    const canned = cannedProxy();
+    let fetched = () => {};
+    const published = new Promise<void>((resolve) => {
+      fetched = resolve;
+    });
+    const quota = new Quota(
+      config(false),
+      [here],
+      () => fetched(),
+      (cfg, target, request) => {
+        if (request.path !== "api-call") requests.push(request.path);
+        return canned(cfg, target, request);
+      },
+      undefined,
+      policy,
+    );
+    quota.start(() => false);
+    // A tick that fetches asks the proxy at once, before its first await.
+    if (requests.length) await published;
+    quota.stop();
+    return requests;
+  }
+
+  test("fetches and applies while a pool's policy is on, with no page open and auto-refresh off", async () => {
+    const policy = new QuotaPolicyManager();
+    policy.setEnabled("claude", true);
+    const requests = await firstTick(policy);
+    expect(requests[0]).toBe("auth-files");
+    // claude-1.json cools down, so it goes to -2.
+    expect(requests).toContain("auth-files/fields");
+  });
+
+  test("fetches while a pool's reset is pending", async () => {
+    const policy = new QuotaPolicyManager({
+      enabled: {},
+      resetPending: { claude: true },
+      managedExclusions: {},
+    });
+    expect(await firstTick(policy)).toEqual(["auth-files", "config"]);
+    expect(policy.saved().resetPending).toEqual({});
+  });
+
+  test("asks nothing with no policy work, no page open, and auto-refresh off", async () => {
+    expect(await firstTick(new QuotaPolicyManager())).toEqual([]);
+  });
+});
+
+describe("the proxy's routing, the stale alarm, and the wake-ups", () => {
+  const here: Target = { id: "local", label: "storm", ssh: null };
+  const config = () => ({
+    machine: null,
+    url: "http://127.0.0.1:8317",
+    keyFile: "/key",
+    refreshMinutes: 5,
+    autoRefresh: false,
+  });
+
+  test("keeps only the routing of the proxy's config, as the proxy runs it", () => {
+    const H = 3_600_000;
+    const routing = (r: Record<string, unknown>) =>
+      readRouting({ "api-keys": ["secret"], routing: { secret: "x", ...r } });
+    expect(
+      routing({
+        strategy: "fill-first",
+        "session-affinity": true,
+        "session-affinity-ttl": "24h",
+      }),
+    ).toEqual({
+      strategy: "fill-first",
+      sessionAffinity: true,
+      sessionAffinityTtlMs: 24 * H,
+    });
+    expect(readRouting({ "api-keys": ["secret"] })).toEqual({
+      strategy: "round-robin",
+      sessionAffinity: false,
+      sessionAffinityTtlMs: null,
+    });
+    // The proxy's aliases, and a strategy that it does not know.
+    for (const [given, runs] of [
+      [" WRR ", "weighted-round-robin"],
+      ["WeightedRoundRobin", "weighted-round-robin"],
+      ["ff", "fill-first"],
+      ["rr", "round-robin"],
+      ["", "round-robin"],
+    ] as const)
+      expect(routing({ strategy: given }).strategy).toBe(runs);
+    // A TTL that is no positive Go duration runs as 1h; under 1 s, as 1 s.
+    for (const [given, runs] of [
+      [undefined, H],
+      ["7d", H],
+      ["0", H],
+      ["-2h", H],
+      ["2h30m", 2.5 * H],
+      ["1.5h", 1.5 * H],
+      ["10ms", 1000],
+      // Go's limit: 64 bits of nanoseconds.
+      ["2562047h", 2562047 * H],
+      ["2562048h", H],
+    ] as const)
+      expect(
+        routing({ "session-affinity": true, "session-affinity-ttl": given })
+          .sessionAffinityTtlMs,
+      ).toBe(runs);
+    expect(() => readRouting("nope")).toThrow("no object");
+  });
+
+  test("names the proxy's routing in the policy view, and keeps the fetch when the config is strange", async () => {
+    const quota = new Quota(config, [here], () => {}, cannedProxy());
+    expect((await quota.get()).policy?.proxyRouting).toEqual({
+      strategy: "weighted-round-robin",
+      sessionAffinity: true,
+      sessionAffinityTtlMs: 24 * 3_600_000,
+    });
+    const canned = cannedProxy();
+    const odd = new Quota(
+      config,
+      [here],
+      () => {},
+      async (...args) => (args[2].path === "config" ? null : canned(...args)),
+    );
+    expect((await odd.get()).policy?.proxyRouting?.error).toBe(
+      "the proxy's config is no object",
+    );
+  });
+
+  test("names an enabled pool stale once the proxy failed for more than two refreshes", async () => {
+    const start = Date.now();
+    let fail = false;
+    const canned = cannedProxy();
+    const published: [QuotaJson | null, string | null][] = [];
+    const policy = new QuotaPolicyManager();
+    policy.setEnabled("claude", true);
+    const quota = new Quota(
+      config,
+      [here],
+      (json, error) => published.push([json, error]),
+      async (...args) => {
+        if (fail) throw new Error("refused");
+        return canned(...args);
+      },
+      undefined,
+      policy,
+    );
+    const claudeStale = () =>
+      published.at(-1)?.[0]?.policy?.pools.find((p) => p.provider === "claude")
+        ?.stale;
+    try {
+      await quota.get();
+      expect(claudeStale()).toBe(false);
+      fail = true;
+      // Each get fetches anew, since the answer is older than 5 minutes.
+      setSystemTime(start + 9 * 60_000);
+      await expect(quota.get()).rejects.toThrow("refused");
+      expect(claudeStale()).toBe(false);
+      setSystemTime(start + 11 * 60_000);
+      await expect(quota.get()).rejects.toThrow("refused");
+      expect(published.at(-1)?.[1]).toBe("refused");
+      expect(claudeStale()).toBe(true);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("wakes up two minutes before a weekly reset, and once more a minute after it", async () => {
+    const reset = Date.now() + 2 * 60_000 + 1_200;
+    const proxy: AskProxy = async (_cfg, _target, request) => {
+      if (request.path === "auth-files")
+        return {
+          files: ["a", "b"].map((id) => ({
+            id,
+            provider: "claude",
+            auth_index: id,
+          })),
+        };
+      if (request.path === "config") return {};
+      if (request.path === "auth-files/fields") return { status: "ok" };
+      return {
+        status_code: 200,
+        body: JSON.stringify({
+          seven_day: {
+            utilization: 50,
+            resets_at: new Date(reset).toISOString(),
+          },
+        }),
+      };
+    };
+    const wakes: (number | null)[] = [];
+    const policy = new QuotaPolicyManager();
+    policy.setEnabled("claude", true);
+    const quota = new Quota(
+      config,
+      [here],
+      (json) => wakes.push(json?.policy?.nextWakeAt ?? null),
+      proxy,
+      undefined,
+      policy,
+    );
+    quota.start(() => false);
+    try {
+      await Bun.sleep(2_000);
+    } finally {
+      quota.stop();
+    }
+    expect(wakes).toEqual([reset - 2 * 60_000, reset + 60_000]);
   });
 });
 

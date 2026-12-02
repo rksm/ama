@@ -68,6 +68,7 @@ import {
   openFile,
 } from "./files.ts";
 import { Switcher } from "./harness.ts";
+import iconSvg from "./icon.svg" with { type: "text" };
 import { openLink } from "./links.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
@@ -77,6 +78,7 @@ import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { type AskProxy, Quota, QuotaPusher } from "./quota.ts";
+import { QuotaEventLog, quotaPolicyEventsFile } from "./quota-events.ts";
 import {
   loadQuotaHistory,
   QuotaHistory,
@@ -124,16 +126,6 @@ import {
 import { loadStats, Stats, statsFile } from "./stats.ts";
 import { otherWords } from "./words.ts";
 import { workspaceRoute } from "./workspaces.ts";
-
-/**
- * The app's icon, which src/page/app.webmanifest names as /icon.svg. Chrome
- * ignores an SVG icon in a data: URL there, and Bun gives the manifest a
- * hashed name, so the icon needs a route of its own. It shows three agents
- * as rows, and the white dot is the one that needs Robert. Chrome takes a
- * changed icon for an installed app only from a new URL, so a change here
- * needs a new `v` in the manifest's src.
- */
-const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#f2a93b"/><g fill="#1f1f1d"><rect x="29" y="14.5" width="21" height="7" rx="3.5"/><rect x="29" y="28.5" width="14" height="7" rx="3.5"/><rect x="29" y="42.5" width="18" height="7" rx="3.5"/><circle cx="18.5" cy="18" r="5.5"/><circle cx="18.5" cy="46" r="5.5"/></g><circle cx="18.5" cy="32" r="5.5" fill="#fff"/></svg>`;
 
 export interface DashboardOptions {
   targets: Target[];
@@ -304,6 +296,7 @@ export async function startDashboard(options: DashboardOptions) {
   const quotaPolicy = new QuotaPolicyManager(
     await loadQuotaPolicy(quotaPolicyPath),
     quotaPolicySaver.save,
+    await QuotaEventLog.load(quotaPolicyEventsFile(options.stateDir)),
   );
   const quotaPusher = new QuotaPusher();
   const onlineTargets = () => {
@@ -616,7 +609,10 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/closed/:id": framePage,
       "/stats": framePage,
       "/quota": framePage,
-      "/icon.svg": new Response(ICON, {
+      // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
+      // Chrome ignores an SVG data: URL in a manifest and takes a changed icon
+      // only from a new URL, so a change to icon.svg needs a new `v` there.
+      "/icon.svg": new Response(iconSvg, {
         headers: { "content-type": "image/svg+xml" },
       }),
       "/api/state": (req, server) =>

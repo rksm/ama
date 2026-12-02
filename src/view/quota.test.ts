@@ -79,6 +79,9 @@ describe("a model's pool", () => {
     expect(windowBinds("7d", "claude-fable-5-2", null)).toBe(true);
     expect(windowBinds("7d_opus", "claude-opus-5-5", null)).toBe(true);
     expect(windowBinds("7d_opus", "claude-fable-5-2", null)).toBe(false);
+    // Anthropic's headers name Fable's own week 7d_oi.
+    expect(windowBinds("7d_oi", "claude-fable-5-2", null)).toBe(true);
+    expect(windowBinds("7d_oi", "claude-opus-5-5", null)).toBe(false);
     expect(windowBinds("gemini 7d", "gemini-4-neon", "gemini")).toBe(true);
     expect(windowBinds("claude 7d", "gemini-4-neon", "gemini")).toBe(false);
     expect(windowBinds("gpt-6-astra 7d", "gpt-6-astra", null)).toBe(true);

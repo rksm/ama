@@ -51,6 +51,7 @@ Robert made these decisions on 2026-12-01 in six question rounds.
 | Delivery        | Each phase's page and server parts go live with ~ama live apply~. Installing the app on storm and on the Macs waits for Robert's OK.                                                                                           |
 | Start           | By hand, from the desktop entry or the Dock, without autostart.                                                                                                                                                                     |
 | Names           | The command ~ama app~, the name "Ama" everywhere, and the Mac bundle =Ama.app=.                                                                                                                                                |
+| Icon            | 2026-12-02: of five ideas that a Codex worker drew, Robert picked "Switchboard": four agents joined through one control point, one of them blue for unread, on a pale rounded square. =src/server/icon.svg= is the one icon of the app and the dashboard. |
 
 Robert confirmed these defaults in the same session:
 
@@ -104,6 +105,14 @@ A worker checked these on 2026-12-01 on storm, with Electron 45.2.1 in a private
 - An ESM main process imports a second logic file, ends the first one's listeners, and keeps the views and their documents.
 - GNOME matches the window to =ama.desktop= and shows its icon, with ~app.setDesktopName("ama.desktop")~.
 - A top-level ~await app.whenReady()~ in an ESM main file hangs Electron 45. The permission check handler gets ~requestingOrigin~ with a trailing =/=.
+
+** Of the Mac package
+
+A worker found these on 2026-12-02 on airy, building =Ama.app= without a screen:
+
+- The four =Electron Helper*.app= bundles of the upstream =Electron.app= have no ~CFBundleExecutable~, so a signature skipped them. =nix/app.nix= sets it from ~CFBundleName~, and ~codesign --verify --deep --strict~ passes.
+- An app started from the Dock gets no =PATH= of the user's, so =Info.plist='s ~LSEnvironment~ names the package's ~ama~ as ~AMA_BIN~. If LaunchServices keeps an old store path after a garbage collection, the bootstrap logs the error and opens =http://127.0.0.1:4781=.
+- Chromium sends a Cmd key to the page first, and Electron hands only a key that the page left alone to the menu. So ama's =s-z= wins over the Edit menu's undo. =src/app/menu.ts= says how to change that.
 
 ** Of ama
 
@@ -195,6 +204,7 @@ On the page, =src/page/app-bridge.ts= gives the bridge or null. =keyboard.ts='s 
 - The selected tab shows and has the keyboard focus. The others are hidden, so their conversations stay unread.
 - The strip is a page of the logic in a view of its own across the top. It shows each tab's title, its mark, and a close button, with a button for a new tab. The title is the page's ~document.title~, so ~rename-tab~ works as today.
 - A click selects a tab, and a middle-click closes it. Dragging moves a tab without selecting it, and never closes it. A right-click opens a menu: Reload, Rename, Close, and Close other tabs.
+- The strip is the window's title bar, as Robert decided on 2026-12-02 after his trial showed Electron's own dark title bar with a title he could hardly read. The window has no system title bar: on Linux Electron draws the window buttons at the strip's right end, in the strip's colors, and on macOS the traffic lights sit at its left end. The strip's empty space drags the window, a double-click on it toggles maximize, and at least 48 px of it stays free with many tabs. The tabs, their buttons, and the notices do not drag. On GNOME under Wayland the window keeps its shadow and its resizing at the edges and corners. This raised ~BOOTSTRAP~ and ~NEEDS~ to 2.
 - After a click into the strip, the keyboard focus goes back to the selected tab.
 - For the status mark, a tab's frame counts the unread and the blocked agents among the buffers of its windows, and sends the counts with ~marks~. The strip draws the mark that Robert picks in phase 3. A tab that has not loaded shows no mark.
 - The window's title is the selected tab's title.
@@ -219,7 +229,7 @@ The tab commands are page commands in =keys.ts= and in =config.yaml='s ~general~
 
 - A command marked "app only" takes its keys only while the bridge exists. In a browser, the browser keeps those keys, as Chrome's app window does for =C-PgDn=. From the palette, the command says that it needs the Ama app.
 - While a tab shows no page of the dashboard, such as the page of a backend that is down, the logic takes =C-TAB=, =C-S-TAB=, =C-PgUp=, =C-PgDn=, =C-T=, =C-r=, and =F5= itself (~before-input-event~).
-- Zoom belongs to the app, as in Chrome. The logic takes =C-+=, =C-==, =C--=, and =C-0= in every tab and in the strip. One zoom factor holds for all tabs and lasts across launches. A key that =config.yaml= later binds to one of these never reaches the page in the app.
+- Zoom belongs to the app, as in Chrome. The logic takes =C-+=, =C-==, =C--=, and =C-0= in every tab and in the strip. One zoom factor holds for all tabs and lasts across launches. It zooms the tabs only, as Chrome zooms a page and not its tab strip, so the strip keeps its height. A key that =config.yaml= later binds to one of these never reaches the page in the app.
 
 ** Sessions
 
@@ -364,6 +374,7 @@ Done when Robert uses the installed app on storm.
 
 1. Build ~packages.aarch64-darwin.app~ on airy, from a copy of the files without =.git=, as AGENTS.md says.
 2. Check by hand with Robert, on airy with the lid open: =C-SPC=, Cmd-z, Cmd-c and Cmd-v with the Edit menu, Option's text, Option as Meta, Option-Left and Option-Right in and outside the prompt box, Cmd-W, Cmd-T, Cmd-Q, =C-y= of another app's text and image, and the strip's clicks and keys.
+   To start it on airy: copy the worktree without =.git= and =node_modules= to a scratch folder there, run ~git init -q && git add -A~, build ~nix build .#packages.aarch64-darwin.app~, and start it with ~$OUT/bin/ama app~ and once with ~open $OUT/Applications/Ama.app~, which checks the Dock's icon and name and ~LSEnvironment~. Also check: the menu bar shows only Ama and Edit; a second ~ama app URL~ opens a tab in the running app; =Cmd-H= hides and =Cmd-Q= quits, and the session comes back.
 3. Ask Robert in a question round how Option and the Cmd keys behave.
 4. With his OK, turn on the app in =/etc/nixos/macos/all-my-agents.nix=. He deploys by hand.
 
@@ -380,7 +391,7 @@ Done when Robert uses the app on airy.
 * Checks
 
 - Unit tests: =tabs.ts=, =session.ts=, the ~app~ section of =config.ts=, the bridge's sender checks, =src/server/app.ts='s build and hash, and the test that =config.yaml= says the code's default keys.
-- ~just app~, a new recipe, runs =test/app*.ts=. Each check runs the app package (~nix build .#app~, or ~$AMA_APP~) in a private headless GNOME session, with ~--user-data-dir~ and =HOME= in temporary folders. Each check runs against a test dashboard of fake agents, with its own port, config, state folder, and runtime folder. It reads the pages through ~--remote-debugging-port~, and sends keys through the compositor, as the Tauri trial's =native.ts= does. Checks of the app run one at a time, and never on Robert's display.
+- ~just app~, a new recipe, runs =test/app*.ts=. Each check builds the app's files with ~bun build~, as =nix/app.nix= does, and runs ~electron_45~ with them, or the program that ~$AMA_APP~ names, such as the package of ~nix build .#app~. It runs in a private headless GNOME session, with ~--user-data-dir~ and =HOME= in temporary folders. Each check runs against a test dashboard of fake agents, with its own port, config, state folder, and runtime folder. It reads the pages through ~--remote-debugging-port~, and sends keys through the compositor, as the Tauri trial's =native.ts= does. Checks of the app run one at a time, and never on Robert's display.
 - From ~tauri-typing-latency~, port =native.ts=, =four-tabs.ts=, =reorder.ts=, =strip-x11.ts=, =windmove.ts=, and the helper of the GNOME session. =scroll.ts=, =isearch.ts=, and =block-visibility.ts= checked WebKit's bugs, and ~just keys~ covers those pages in Chrome. =latency.ts= stays in the parked branch, since Robert's feel decides.
 - ~just keys~ keeps checking the pages in Chrome.
 
@@ -389,6 +400,9 @@ Done when Robert uses the app on airy.
 - How the compiled build serves the logic: check 7 of phase 0, with the server's worker.
 - The strip's look: phase 3's mockups.
 - The Mac's keys: phase 7's question round.
+- On airy, ~just test~ has three failures that this change did not bring: =src/server/start.test.ts= and =src/server/direnv.test.ts= compare =/tmp= with =/private/tmp=, and =src/conversation/antigravity-store.test.ts= gets ~SQLITE_CANTOPEN~ in ~VACUUM INTO~. They go to =docs/backlog.org=.
+- A unit test of the runner, "an agent that closes itself closes at the end of its turn" (=src/runner/commands.test.ts=), failed three times in full runs of ~just test~ under load, with "the runner died", and passed alone and at low load. The change did not touch the runner. It goes to =docs/backlog.org=.
+- The mouse's back and forward buttons passed under Xvfb only. Robert's trial checks them on storm's Wayland desktop.
 
 * Risks
 

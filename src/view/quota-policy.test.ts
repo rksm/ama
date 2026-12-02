@@ -4,8 +4,11 @@ import {
   accountPolicyWindows,
   evaluateAccountPolicy,
   evaluateQuotaPolicy,
+  FABLE_MODELS,
   POLICY_RULES,
+  type PoolPolicyRuntime,
   paceAvailable,
+  routingDrift,
   simulateQuotaPolicy,
 } from "./quota-policy.ts";
 
@@ -208,7 +211,7 @@ describe("evaluateAccountPolicy", () => {
     const valveHit = evaluateAccountPolicy(
       acct("c", [win("7d", 0.4, 4 * DAY), win("5h", 0.45, 2 * HOUR)]),
       NOW,
-      { minLive5h: 0, declusterActive: false },
+      { minLive5h: 0, declusterActive: false, fableRoom: 0 },
     );
     expect(valveHit.recommendedPriority).toBe(-1);
     expect(valveHit.tier).toBe("near");
@@ -218,7 +221,7 @@ describe("evaluateAccountPolicy", () => {
     const valveMiss = evaluateAccountPolicy(
       acct("d", [win("7d", 0.4, 4 * DAY), win("5h", 0.45, 2 * HOUR)]),
       NOW,
-      { minLive5h: 0.3, declusterActive: false },
+      { minLive5h: 0.3, declusterActive: false, fableRoom: 0 },
     );
     expect(valveMiss.recommendedPriority).toBe(0);
   });
@@ -366,9 +369,8 @@ describe("evaluateQuotaPolicy", () => {
       ["codex-b", 2, "set"],
       ["codex-a", -2, "set"],
     ]);
-    expect(live.nextWakeAt).toBe(
-      NOW + 16 * HOUR + POLICY_RULES.wakeAfterResetMs,
-    );
+    // Two minutes before codex-a's weekly reset, to sample the week's end.
+    expect(live.nextWakeAt).toBe(NOW + 16 * HOUR - POLICY_RULES.preResetWakeMs);
 
     // Turning off with non-zero priorities sets action: "reset"
     const [codexA, codexB] = accounts;
@@ -458,6 +460,341 @@ describe("evaluateQuotaPolicy", () => {
     expect(
       noRoom?.accounts.find((a) => a.id === "idle-acct")?.recommendedPriority,
     ).toBe(0);
+  });
+});
+
+describe("the 5h pressure valve's reference", () => {
+  const pool = (accounts: QuotaAccount[]) => {
+    const view = evaluateQuotaPolicy(accounts, {}, NOW).pools[0];
+    const priority = (id: string) =>
+      view?.accounts.find((a) => a.id === id)?.recommendedPriority;
+    return { view, priority };
+  };
+  // On pace (urgency 1.18x), 5h at 45% with 2h left.
+  const busy = () =>
+    acct("a", [win("7d", 0.93, 10 * HOUR), win("5h", 0.45, 2 * HOUR)]);
+
+  test("ignores an idle peer that de-clustering holds at -1", () => {
+    const { view, priority } = pool([busy(), acct("b", [win("7d", 0, null)])]);
+    expect(view?.declusterActive).toBe(true);
+    expect(view?.minLive5h).toBe(0.45);
+    expect(priority("a")).toBe(0);
+    expect(priority("b")).toBe(-1);
+  });
+
+  test("ignores a peer at -1 near its weekly limit", () => {
+    const { view, priority } = pool([
+      acct("a", [win("7d", 0.5, 3 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      acct("b", [win("7d", 0.96, 3 * DAY)]),
+    ]);
+    expect(view?.minLive5h).toBe(0.45);
+    expect(priority("a")).toBe(0);
+    expect(priority("b")).toBe(-1);
+  });
+
+  test("ignores a peer of weight 0, which the proxy never routes to", () => {
+    const { view, priority } = pool([
+      acct("a", [win("7d", 0.5, 3 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      acct("b", [win("7d", 0.5, 3 * DAY)], { weight: 0 }),
+    ]);
+    expect(view?.minLive5h).toBe(0.45);
+    expect(priority("a")).toBe(0);
+  });
+
+  test("still trips on a normal peer at 0", () => {
+    const { view, priority } = pool([
+      acct("a", [win("7d", 0.5, 3 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      acct("b", [win("7d", 0.5, 3 * DAY), win("5h", 0.1, 2 * HOUR)]),
+    ]);
+    expect(view?.minLive5h).toBe(0.1);
+    expect(priority("a")).toBe(-1);
+    expect(priority("b")).toBe(0);
+  });
+});
+
+describe("Fable's own week", () => {
+  // Behind pace (urgency 1.57x): +1 without Fable's week.
+  const behind = (
+    fable: QuotaWindow[],
+    overrides: Partial<QuotaAccount> = {},
+  ) => acct("a", [win("7d", 0.55, 2 * DAY), ...fable], overrides);
+  const peer = (fableUsed: number, overrides: Partial<QuotaAccount> = {}) =>
+    acct("b", [win("7d", 0.3, 3 * DAY), win("7d_oi", fableUsed, 3 * DAY)], {
+      ...overrides,
+    });
+  const runtime = (
+    over: Partial<PoolPolicyRuntime> = {},
+  ): Record<string, PoolPolicyRuntime> => ({
+    claude: {
+      enabled: true,
+      resetPending: false,
+      lastAppliedAt: null,
+      lastError: null,
+      ...over,
+    },
+  });
+  const decision = (
+    accounts: QuotaAccount[],
+    rt: Record<string, PoolPolicyRuntime> = runtime(),
+  ) => {
+    const pool = evaluateQuotaPolicy(accounts, rt, NOW).pools[0];
+    return pool?.accounts.find((d) => d.id === "a");
+  };
+  const owned = { managedExclusions: { a: [FABLE_MODELS] } };
+
+  test("near its cap withholds promotions but excludes nothing", () => {
+    const d = decision([behind([win("7d_oi", 0.96, 2 * DAY)]), peer(0.2)]);
+    expect(d?.recommendedPriority).toBe(0);
+    expect(d?.reason).toContain("Fable's 7d_oi at 96%");
+    expect(d?.recommendedExcludedModels).toBeNull();
+    expect(d?.targetExcludedModels).toBeNull();
+    // Without it, the account goes to +1.
+    expect(decision([behind([]), peer(0.2)])?.recommendedPriority).toBe(1);
+  });
+
+  test("only windows that bind Fable count, so an Opus week does not", () => {
+    const d = decision([behind([win("7d_opus", 1, 2 * DAY)]), peer(0.2)]);
+    expect(d?.recommendedPriority).toBe(1);
+    expect(d?.recommendedExcludedModels).toBeNull();
+  });
+
+  test("used up while peers have Fable room, ama excludes Fable once and lets the shared week promote", () => {
+    const accounts = [behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)];
+    const d = decision(accounts);
+    expect(d?.recommendedExcludedModels).toEqual([FABLE_MODELS]);
+    expect(d?.targetExcludedModels).toEqual([FABLE_MODELS]);
+    expect(d?.recommendedPriority).toBe(1);
+    expect(d?.warnings.join()).toContain(`ama excludes ${FABLE_MODELS}`);
+    // Once ama owns it, the view says so, and it is no change to make.
+    const mine = evaluateQuotaPolicy(
+      [
+        behind([win("7d_oi", 1, 2 * DAY)], { priority: 1 }),
+        peer(0.2, { priority: 1 }),
+      ],
+      runtime(owned),
+      NOW,
+    ).pools[0];
+    expect(mine?.accounts[0]?.managedExcludedModels).toEqual([FABLE_MODELS]);
+    expect(mine?.accounts[0]?.targetExcludedModels).toEqual([FABLE_MODELS]);
+    expect(mine?.pendingChanges).toBe(0);
+    // Off, the pool only previews it and writes nothing.
+    expect(decision(accounts, {})?.targetExcludedModels).toBeNull();
+  });
+
+  test("a Fable cooldown for quota counts as used up, but not one after an error or while the account cools down", () => {
+    const cooldown = (reason: string) => ({
+      modelCooldowns: [
+        { model: "claude-fable-5-2", retryAt: NOW + HOUR, reason },
+      ],
+    });
+    expect(
+      decision([behind([], cooldown("quota")), peer(0.2)])
+        ?.recommendedExcludedModels,
+    ).toEqual([FABLE_MODELS]);
+    expect(
+      decision([behind([], cooldown("transient_error")), peer(0.2)])
+        ?.recommendedExcludedModels,
+    ).toBeNull();
+    const cooling = decision([
+      behind([], { ...cooldown("quota"), coolingUntil: NOW + HOUR }),
+      peer(0.2),
+    ]);
+    expect(cooling?.recommendedPriority).toBe(-2);
+    expect(cooling?.recommendedExcludedModels).toBeNull();
+  });
+
+  test("keeps Fable and caps at 0 when no peer serves Fable", () => {
+    for (const other of [
+      peer(1),
+      peer(0.2, { excludedModels: [FABLE_MODELS] }),
+      peer(0.2, { coolingUntil: NOW + HOUR }),
+      peer(0.2, { weight: 0 }),
+    ]) {
+      const d = decision([behind([win("7d_oi", 1, 2 * DAY)]), other]);
+      expect(d?.recommendedExcludedModels).toBeNull();
+      expect(d?.recommendedPriority).toBe(0);
+    }
+  });
+
+  test("keeps Fable when the shared week is near its limit", () => {
+    const d = decision([
+      acct("a", [win("7d", 0.96, 3 * DAY), win("7d_oi", 1, 3 * DAY)]),
+      peer(0.2),
+    ]);
+    expect(d?.recommendedExcludedModels).toBeNull();
+    expect(d?.recommendedPriority).toBe(-1);
+  });
+
+  test("leaves exclusions that the proxy reports alone and warns", () => {
+    const d = decision([
+      behind([win("7d_oi", 1, 2 * DAY)], { excludedModels: ["gpt-*"] }),
+      peer(0.2),
+    ]);
+    expect(d?.recommendedExcludedModels).toBeNull();
+    expect(d?.targetExcludedModels).toBeNull();
+    expect(d?.recommendedPriority).toBe(0);
+    expect(d?.warnings.join()).toContain("already excludes gpt-*");
+  });
+
+  test("clears ama's own exclusion once Fable has room again, the account is disabled, or the pool turns off", () => {
+    const fresh = behind([win("7d_oi", 0.1, 2 * DAY)]);
+    expect(
+      decision([fresh, peer(0.2)], runtime(owned))?.targetExcludedModels,
+    ).toEqual([]);
+    expect(
+      decision(
+        [behind([win("7d_oi", 1, 2 * DAY)], { disabled: true }), peer(0.2)],
+        runtime(owned),
+      )?.targetExcludedModels,
+    ).toEqual([]);
+    const off = evaluateQuotaPolicy(
+      [behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)],
+      runtime({ ...owned, enabled: false, resetPending: true }),
+      NOW,
+    ).pools[0];
+    expect(
+      off?.accounts.find((d) => d.id === "a")?.targetExcludedModels,
+    ).toEqual([]);
+    expect(off?.pendingChanges).toBe(1);
+    // Without ama's record, it writes nothing.
+    expect(decision([fresh, peer(0.2)])?.targetExcludedModels).toBeNull();
+  });
+
+  test("wakes up when Fable's week resets", () => {
+    const view = evaluateQuotaPolicy(
+      [
+        acct("a", [win("7d", 0.5, 3 * DAY), win("7d_oi", 1, 2 * HOUR)]),
+        peer(0.2),
+      ],
+      runtime(),
+      NOW,
+    );
+    expect(view.nextWakeAt).toBe(NOW + 2 * HOUR - POLICY_RULES.preResetWakeMs);
+  });
+});
+
+describe("the wake-ups and the stale flag", () => {
+  const on = (
+    over: Partial<PoolPolicyRuntime> = {},
+  ): Record<string, PoolPolicyRuntime> => ({
+    claude: {
+      enabled: true,
+      resetPending: false,
+      lastAppliedAt: null,
+      lastError: null,
+      ...over,
+    },
+  });
+  const reset = NOW + 16 * HOUR;
+  const accounts = (now: number) => [
+    acct("a", [win("7d", 0.5, reset - NOW)], { observedAt: now }),
+    acct("b", [win("7d", 0.3, 3 * DAY)], { observedAt: now }),
+  ];
+
+  test("wakes up two minutes before a weekly reset, and a minute after it once that passed", () => {
+    expect(evaluateQuotaPolicy(accounts(NOW), on(), NOW).nextWakeAt).toBe(
+      reset - POLICY_RULES.preResetWakeMs,
+    );
+    // The fetch of the pre-reset wake-up runs at or after it.
+    for (const now of [reset - POLICY_RULES.preResetWakeMs, reset - MINUTE])
+      expect(evaluateQuotaPolicy(accounts(now), on(), now).nextWakeAt).toBe(
+        reset + POLICY_RULES.wakeAfterResetMs,
+      );
+  });
+
+  test("takes no pre-reset wake-up for a short window", () => {
+    const view = evaluateQuotaPolicy(
+      [
+        acct("a", [win("5h", 0.2, HOUR), win("7d", 0.5, 3 * DAY)]),
+        acct("b", [win("7d", 0.3, 3 * DAY)]),
+      ],
+      on(),
+      NOW,
+    );
+    expect(view.nextWakeAt).toBe(NOW + HOUR + POLICY_RULES.wakeAfterResetMs);
+  });
+
+  test("names a pool stale only while it is on and eligible, and passes enabledSince and events on", () => {
+    const events = {
+      patches: 2,
+      credentialCooldowns: 1,
+      modelCooldowns: 0,
+      creditsSpent: null,
+    };
+    const view = evaluateQuotaPolicy(
+      accounts(NOW),
+      on({ staleAt: NOW - 1, enabledSince: NOW - DAY, events }),
+      NOW,
+    );
+    expect(view.pools[0]).toMatchObject({
+      staleAt: NOW - 1,
+      stale: true,
+      enabledSince: NOW - DAY,
+      events,
+    });
+    const off = evaluateQuotaPolicy(
+      accounts(NOW),
+      on({ enabled: false, staleAt: NOW - 1 }),
+      NOW,
+    );
+    expect(off.pools[0]?.stale).toBe(false);
+    expect(off.pools[0]?.staleAt).toBeNull();
+    expect(off.pools[0]?.enabledSince).toBeNull();
+    const alone = evaluateQuotaPolicy(
+      accounts(NOW).slice(0, 1),
+      on({ staleAt: NOW - 1 }),
+      NOW,
+    );
+    expect(alone.pools[0]?.eligible).toBe(false);
+    expect(alone.pools[0]?.stale).toBe(false);
+  });
+});
+
+describe("routingDrift", () => {
+  const routing = {
+    strategy: "weighted-round-robin",
+    sessionAffinity: true,
+    sessionAffinityTtlMs: DAY,
+  };
+
+  test("finds none in the routing that the policy assumes", () => {
+    expect(routingDrift(routing)).toEqual([]);
+    expect(
+      routingDrift({ ...routing, sessionAffinityTtlMs: 4 * HOUR }),
+    ).toEqual([]);
+  });
+
+  test("names another strategy, affinity off or short, and a config that ama could not read", () => {
+    expect(
+      routingDrift({
+        ...routing,
+        strategy: "fill-first",
+        sessionAffinityTtlMs: HOUR,
+      }),
+    ).toEqual([
+      "the strategy is fill-first, not weighted-round-robin, so tied accounts do not share by weight",
+      "session affinity lasts 1h, under 4h, so a chat can leave its cache",
+    ]);
+    expect(
+      routingDrift({
+        ...routing,
+        sessionAffinity: false,
+        sessionAffinityTtlMs: null,
+      }),
+    ).toEqual(["session affinity is off, so a chat can leave its cache"]);
+    for (const r of [
+      null,
+      undefined,
+      {
+        strategy: null,
+        sessionAffinity: null,
+        sessionAffinityTtlMs: null,
+        error: "refused",
+      },
+    ])
+      expect(routingDrift(r)).toEqual([
+        "ama could not read the proxy's routing config",
+      ]);
   });
 });
 
