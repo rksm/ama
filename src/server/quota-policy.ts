@@ -192,6 +192,10 @@ export class QuotaPolicyManager {
           // exclusion that ama does not know of.
           this.managedExclusions[decision.id] = fields.excluded_models;
           this.onSave();
+        } else if (fields.excluded_models) {
+          // A clear whose answer is lost may still have landed, so the
+          // exclusion goes out again once it is wanted again.
+          this.sentExclusions.delete(decision.id);
         }
         try {
           await patch(decision.id, fields);
@@ -202,7 +206,6 @@ export class QuotaPolicyManager {
             this.sentExclusions.add(decision.id);
           } else if (fields.excluded_models) {
             delete this.managedExclusions[decision.id];
-            this.sentExclusions.delete(decision.id);
             dirty = true;
           }
         } catch (err) {

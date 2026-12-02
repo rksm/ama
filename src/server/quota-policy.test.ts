@@ -331,6 +331,49 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
     expect(manager.hasActiveWork()).toBe(false);
   });
 
+  test("sends a clear before a new exclusion, and the exclusion again after a clear whose answer was lost", async () => {
+    // b owns an exclusion whose Fable came back; a's Fable runs out.
+    const manager = new QuotaPolicyManager({
+      enabled: { claude: true },
+      resetPending: {},
+      managedExclusions: { b: ["claude-fable-*"] },
+    });
+    const prioritized = { priority: 1 };
+    const patches: [string, AuthFileFields][] = [];
+    let lose = false;
+    const patch = async (name: string, fields: AuthFileFields) => {
+      patches.push([name, fields]);
+      if (lose) throw new Error("lost answer");
+    };
+    await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 0.2, prioritized)],
+      patch,
+      NOW,
+    );
+    expect(patches).toEqual([
+      ["b", { excluded_models: [] }],
+      ["a", { excluded_models: ["claude-fable-*"] }],
+    ]);
+
+    // b's Fable runs out too: a's clear lands, but its answer is lost.
+    patches.length = 0;
+    lose = true;
+    await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 1, prioritized)],
+      patch,
+      NOW,
+    );
+    // b's Fable comes back, so a's exclusion is wanted again and goes out.
+    lose = false;
+    patches.length = 0;
+    await manager.apply(
+      [claude("a", 1, prioritized), claude("b", 0.2, prioritized)],
+      patch,
+      NOW,
+    );
+    expect(patches).toEqual([["a", { excluded_models: ["claude-fable-*"] }]]);
+  });
+
   test("after a restart, sends each owned exclusion that it still wants once", async () => {
     const before = new QuotaPolicyManager();
     before.setEnabled("claude", true);
