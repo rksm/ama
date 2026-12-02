@@ -891,6 +891,33 @@ test("an open record whose runner died shows as closed, and stays as it is", asy
   });
 });
 
+test("a runner that writes its close and ends between a reader's read and its check shows its close", async () => {
+  const live = await startAgent("a1");
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), "a2");
+  await mkdir(dir);
+  await writeWhole(join(dir, RECORD), {
+    ...live,
+    id: "a2",
+    activity: "working",
+  });
+  const closed = {
+    at: Date.now(),
+    by: "request",
+    reason: "closed itself at the end of its turn",
+    turn: false,
+    call: null,
+  };
+  const last = join(root, "last.json");
+  await writeWhole(last, { ...live, id: "a2", activity: "closed", closed });
+  // The reader asks systemctl once it finds no socket: by then the runner
+  // wrote its close and ended. The PATH holds only the stand-ins.
+  await writeScript(
+    join(env.PATH as string, "systemctl"),
+    `${Bun.which("mv")} -f ${last} ${join(dir, RECORD)}; echo inactive`,
+  );
+  expect((await ama(["agent", "get", "a2"])).json().closed).toEqual(closed);
+});
+
 test("resume-after-boot tries the agents that a reboot closed, once per boot unless forced", async () => {
   const live = await startAgent("a1");
   const paths = sessionPaths(env.AMA_SESSION as string, env);

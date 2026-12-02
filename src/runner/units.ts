@@ -31,7 +31,12 @@ export async function shownRecord(
   if (!record || record.closed || (await runnerLives(session, id, env))) {
     return record;
   }
-  return asDead(record, (await stat(join(dir, RECORD))).mtimeMs, env);
+  // A runner writes its close before it stops listening, so it may have
+  // closed between the read and the check: only a read after the check
+  // shows its last write, as watch.ts's look after its check does.
+  const last = await readRecord(dir);
+  if (!last || last.closed) return last;
+  return asDead(last, (await stat(join(dir, RECORD))).mtimeMs, env);
 }
 
 /**
