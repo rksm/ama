@@ -517,7 +517,7 @@ keys:
     resume-list: [s-R]
     cancel: [C-g, ESC]
     new-tab: [s-T, C-T, C-x t 2]
-    close-tab: [C-x t 0]
+    close-tab: [C-x t 0, s-w]
     rename-tab: [C-x t r]
     next-tab: [C-TAB, C-PgDn, C-x t o]
     previous-tab: [C-S-TAB, C-PgUp, C-x t O]
