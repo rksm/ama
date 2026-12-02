@@ -71,25 +71,23 @@ export const FAILING = "d0ef6fed9a447567";
  */
 export function cannedProxy(): AskProxy {
   const list = Bun.file(new URL("quota-auth-files.json", import.meta.url));
-  const priorities = new Map<string, number>();
+  // The patched fields of each auth file, by its name.
+  const patched = new Map<string, Record<string, unknown>>();
   return async (_config, _target, request) => {
     const moved = <T>(value: T): T => shifted(value, Date.now() - ANSWERED_AT);
     if (request.path === "auth-files/fields") {
-      if (request.body.priority === 0) priorities.delete(request.body.name);
-      else priorities.set(request.body.name, request.body.priority);
+      const { name, ...fields } = request.body;
+      patched.set(name, { ...patched.get(name), ...fields });
       return { status: "ok" };
     }
     if (request.path === "auth-files") {
       const data = moved(
         (await list.json()) as { files: Record<string, unknown>[] },
       );
-      if (priorities.size) {
-        data.files = data.files.map((f) => {
-          const id = typeof f.id === "string" ? f.id : "";
-          const p = priorities.get(id);
-          return p === undefined ? f : { ...f, priority: p };
-        });
-      }
+      data.files = data.files.map((f) => ({
+        ...f,
+        ...patched.get(typeof f.id === "string" ? f.id : ""),
+      }));
       return data;
     }
     const { url, auth_index } = request.body;

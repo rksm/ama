@@ -60,6 +60,27 @@ describe("readAccounts", () => {
     ]);
     expect(limited.coolingUntil).toBe(Date.parse("2026-11-28T16:20:16.041Z"));
     expect(limited.status).toBe("error");
+    // The cooldowns of single models stay apart from the account's.
+    expect(limited.modelCooldowns?.map((c) => [c.model, c.reason])).toEqual([
+      ["claude-fable-5-2", "credential_quota"],
+      ["claude-opus-5-5", "quota"],
+    ]);
+    expect(limited.excludedModels).toEqual([]);
+  });
+
+  test("reads excluded_models from the file, its metadata, or its attributes", () => {
+    const excluded = (file: Record<string, unknown>) =>
+      readAccounts({ files: [{ id: "c", provider: "claude", ...file }] }, at)[0]
+        ?.excludedModels;
+    expect(excluded({ excluded_models: ["claude-fable-*"] })).toEqual([
+      "claude-fable-*",
+    ]);
+    expect(excluded({ metadata: { excluded_models: ["gpt-*", 3] } })).toEqual([
+      "gpt-*",
+    ]);
+    expect(
+      excluded({ attributes: { excluded_models: "claude-fable-*, gpt-*" } }),
+    ).toEqual(["claude-fable-*", "gpt-*"]);
   });
 
   test("reads Codex's weekly window by its minutes, its plan, and its credits", () => {
@@ -450,6 +471,59 @@ describe("Quota", () => {
       "api.anthropic.com answered 429: Rate limited. Please try again later.",
     );
     expect(byId("claude-429.json")?.message).toBe("upstream 503");
+  });
+});
+
+describe("Quota's fetch and its routing policy", () => {
+  const here: Target = { id: "local", label: "storm", ssh: null };
+  const config = (autoRefresh: boolean) => () => ({
+    machine: null,
+    url: "http://127.0.0.1:8317",
+    keyFile: "/key",
+    refreshMinutes: 5,
+    autoRefresh,
+  });
+
+  test("keeps a model's own window from the headers that the usage API leaves out", async () => {
+    const now = Date.now();
+    const seconds = (ms: number) => String(Math.floor(ms / 1000));
+    const proxy: AskProxy = async (_cfg, _target, request) => {
+      if (request.path === "auth-files")
+        return {
+          files: [
+            {
+              id: "c",
+              provider: "claude",
+              auth_index: "c",
+              model_quotas: {
+                "claude-fable-5-2": {
+                  observed_at: new Date(now - 60_000).toISOString(),
+                  signals: {
+                    "Anthropic-Ratelimit-Unified-7d_oi-Utilization": "0.97",
+                    "Anthropic-Ratelimit-Unified-7d_oi-Reset": seconds(
+                      now + 86_400_000,
+                    ),
+                    "Anthropic-Ratelimit-Unified-7d_xx-Utilization": "0.5",
+                    "Anthropic-Ratelimit-Unified-7d_xx-Reset": seconds(
+                      now - 60_000,
+                    ),
+                  },
+                },
+              },
+            },
+          ],
+        };
+      if (request.path === "auth-files/fields") return { status: "ok" };
+      return { status_code: 200, body: JSON.stringify(claudeUsage) };
+    };
+    const quota = new Quota(config(true), [here], () => {}, proxy);
+    const json = await quota.get();
+    // 7d_xx's reset passed, so it goes.
+    expect(json.accounts[0]?.windows.map((w) => [w.name, w.used])).toEqual([
+      ["7d", 0.04],
+      ["7d_oi", 0.97],
+      ["7d_opus", 0.12],
+    ]);
   });
 });
 

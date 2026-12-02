@@ -53,6 +53,10 @@ export interface QuotaAccount {
   priority?: number;
   /** The proxy's explicit routing weight for this account, or null when unset/default. */
   weight?: number | null;
+  /** The models that the proxy keeps off this account (its excluded_models), such as "claude-fable-*". */
+  excludedModels?: string[];
+  /** The proxy's cooldowns of single models on this account, such as Fable's at its own weekly limit. */
+  modelCooldowns?: { model: string; retryAt: number; reason?: string }[];
 }
 
 /** A window of a pool: the mean of its accounts' use. */
@@ -337,11 +341,15 @@ export function windowShort(name: string, provider: string): string {
   return [span, w.after, before].filter(Boolean).join(" ");
 }
 
+/** Anthropic's names of a model's own window that differ from the model's: its headers name Fable's week "7d_oi". */
+const WINDOW_MODELS: Record<string, string> = { oi: "fable" };
+
 /**
  * Whether a pool's window binds a model: the pool's own windows, such as
  * Claude's "5h" and "7d", bind every model; a model's own window, as
- * "7d_opus", binds the models that it names, and so does a limit of its
- * own, as Codex's "<limit> 7d"; an Antigravity model binds its group's.
+ * "7d_opus", binds the models that it names (WINDOW_MODELS), and so does a
+ * limit of its own, as Codex's "<limit> 7d"; an Antigravity model binds its
+ * group's.
  */
 export function windowBinds(
   name: string,
@@ -353,7 +361,10 @@ export function windowBinds(
   const m = model.toLowerCase();
   if (group) return w.before === group && !w.after;
   if (w.before) return m.includes(w.before.toLowerCase());
-  if (w.after) return m.includes(w.after.toLowerCase());
+  if (w.after) {
+    const after = w.after.toLowerCase();
+    return m.includes(WINDOW_MODELS[after] ?? after);
+  }
   return true;
 }
 

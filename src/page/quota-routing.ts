@@ -13,6 +13,7 @@ import {
 } from "../view/quota.ts";
 import {
   type AccountPolicyDecision,
+  fableQuota,
   POLICY_CONSTRAINTS,
   POLICY_RULES,
   POLICY_TIERS,
@@ -349,6 +350,21 @@ function trace(
   const activeW = Boolean(w && w.resetAt !== null && w.urgency !== null);
   const wants2 = activeW && (w?.urgency ?? 0) >= u2Need;
   const wants1 = activeW && (w?.urgency ?? 0) >= u1Need;
+  const fable = acc ? fableQuota(acc, t) : null;
+  const fableCap = Boolean(
+    fable && fable.used >= R.nearWeekly && !d.recommendedExcludedModels,
+  );
+  if (fable) {
+    add(
+      fableCap,
+      d.recommendedExcludedModels
+        ? `${fable.detail}: Fable excluded here, other models use the shared week`
+        : fableCap
+          ? `${fable.detail}: no promotion above 0`
+          : fable.detail,
+      null,
+    );
+  }
 
   add(
     wants2 || wants1,
@@ -358,19 +374,21 @@ function trace(
     null,
   );
   if (wants2 && w) {
-    const allows = shortUsed < R.shortPromote2Max;
+    const shortOk = shortUsed < R.shortPromote2Max;
+    const allows = shortOk && !fableCap;
     add(
       true,
-      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromote2Max)}${allows ? ", promotes to +2" : ", holds promotion at 0"}`,
+      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${shortOk ? "under" : "at or past"} ${pct(R.shortPromote2Max)}${allows ? ", promotes to +2" : ", holds promotion at 0"}`,
       allows ? "+2" : "0",
     );
     return steps;
   }
   if (wants1 && w) {
-    const allows = shortUsed < R.shortPromote1Max;
+    const shortOk = shortUsed < R.shortPromote1Max;
+    const allows = shortOk && !fableCap;
     add(
       true,
-      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${allows ? "under" : "at or past"} ${pct(R.shortPromote1Max)}${allows ? ", promotes to +1" : ", holds promotion at 0"}`,
+      `${s ? `${s.name} at ${pct(shortUsed)}` : "No short window"}: ${shortOk ? "under" : "at or past"} ${pct(R.shortPromote1Max)}${allows ? ", promotes to +1" : ", holds promotion at 0"}`,
       allows ? "+1" : "0",
     );
     return steps;

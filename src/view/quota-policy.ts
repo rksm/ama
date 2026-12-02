@@ -163,6 +163,12 @@ export const POLICY_CONSTRAINTS: readonly PolicyConstraintInfo[] = [
       "For on-use weekly clocks, if waking an idle account would land its next reset within 18h of an active peer's reset, it waits at -1 while peers have room — cutting multi-day blackouts without stretching active cycles.",
   },
   {
+    id: "fable",
+    title: "Fable's own week",
+    detail:
+      "Fable is the only Claude model with a weekly quota of its own (7d_oi). From 95% of it an account gets no +1 or +2. Once it is used up while the shared week has room and a peer still serves Fable, ama sets the account's excluded_models to claude-fable-*: new Fable sessions go to the peers, and the shared week may promote the account for the other models. ama clears only the exclusion that it wrote: when Fable resets, when no peer has Fable room, or when routing turns off.",
+  },
+  {
     id: "codex-credits",
     title: "Credits accounts keep bound chats",
     detail:
@@ -210,6 +216,12 @@ export interface AccountPolicyDecision {
   weekly: PolicyWindowSummary | null;
   short: ShortWindowSummary | null;
   warnings: string[];
+  /** Models that CLIProxyAPI excludes on this account now. */
+  excludedModels: string[];
+  /** [FABLE_MODELS] while the policy wants new Fable sessions off this account, or null. */
+  recommendedExcludedModels: string[] | null;
+  /** The excluded_models to write now: ama's own exclusion, [] to clear it, or null to leave the proxy's list alone. */
+  targetExcludedModels: string[] | null;
   /** Error from the last priority patch attempt for this account, or null. */
   lastError?: string | null;
 }
@@ -221,6 +233,8 @@ export interface PoolPolicyRuntime {
   lastError: string | null;
   /** Per-account patch errors from the last apply attempt, by account id. */
   accountErrors?: Record<string, string>;
+  /** The excluded_models that ama wrote and owns, by account id. */
+  managedExclusions?: Record<string, string[]>;
 }
 
 export interface PoolPolicyView {
@@ -354,11 +368,55 @@ function formatDuration(ms: number): string {
 }
 
 export interface PoolPolicyContext {
-  /** Lowest 5h utilization among live accounts in the pool (omitted 5h counts as 0), or null. */
+  /** Lowest 5h utilization among the pool's accounts at priority 0 or above with the valve off (omitted 5h counts as 0), or null. */
   minLive5h: number | null;
   /** True when waking an idle account now would cluster within declusterSepMs of an active reset while a peer has room. */
   declusterActive: boolean;
+  /** How many live accounts of the pool still serve Fable. */
+  fableRoom: number;
 }
+
+/** The pattern that ama writes into an account's excluded_models to take Fable off it. */
+export const FABLE_MODELS = "claude-fable-*";
+
+/**
+ * Fable's own weekly use on a Claude account, or null without one. Fable is
+ * the only Claude model with a weekly quota of its own. Anthropic names it
+ * 7d_oi in its headers and seven_day_oi or seven_day_opus in its usage API,
+ * so any model's 7-day window counts. A Fable cooldown of the proxy counts as
+ * 100%, unless the whole account cools down, which says nothing of Fable.
+ */
+export function fableQuota(
+  account: QuotaAccount,
+  now: number,
+): { used: number; detail: string } | null {
+  if (account.provider !== "claude") return null;
+  const cooling = account.coolingUntil !== null && account.coolingUntil > now;
+  const cooldown = cooling
+    ? undefined
+    : account.modelCooldowns?.find(
+        (c) => c.model.startsWith("claude-fable-") && c.retryAt > now,
+      );
+  if (cooldown)
+    return {
+      used: 1,
+      detail: `Fable in cooldown until ${quotaTime(cooldown.retryAt, now)}`,
+    };
+  let top: QuotaWindow | null = null;
+  for (const w of account.windows) {
+    const parsed = parseWindow(w.name);
+    if (!parsed?.after || parsed.before || windowSpan(w.name) !== 7 * DAY)
+      continue;
+    if (w.resetAt !== null && w.resetAt <= now) continue;
+    if (!top || w.used > top.used) top = w;
+  }
+  return (
+    top && { used: top.used, detail: `Fable's ${top.name} at ${pct(top.used)}` }
+  );
+}
+
+const excludesFable = (account: QuotaAccount) =>
+  account.excludedModels?.includes(FABLE_MODELS) === true;
 
 function isHoldAccount(account: QuotaAccount, now: number): boolean {
   if (isAuthError(account, now)) return true;
@@ -371,13 +429,17 @@ function isHoldAccount(account: QuotaAccount, now: number): boolean {
   return staleError || neverObserved;
 }
 
-/** Precomputes pool-wide 5h pressure valve and reset de-clustering context for enabled accounts. */
+/**
+ * Precomputes the pool's reset de-clustering and Fable room for enabled
+ * accounts. The 5h pressure valve stays off (minLive5h null): it needs the
+ * accounts' tiers first, which evaluatePool computes.
+ */
 export function computePoolContext(
   enabledAccounts: QuotaAccount[],
   now: number,
 ): PoolPolicyContext {
-  let minLive5h: number | null = null;
   let hasActivePeerWithRoom = false;
+  let fableRoom = 0;
   const activeResets: { resetAt: number; spanMs: number }[] = [];
 
   for (const a of enabledAccounts) {
@@ -392,8 +454,8 @@ export function computePoolContext(
       (short !== null && short.used >= 1)
     )
       continue;
+    if ((fableQuota(a, now)?.used ?? 0) < 1 && !excludesFable(a)) fableRoom++;
     const sUsed = short?.resetAt ? short.used : 0;
-    minLive5h = minLive5h === null ? sUsed : Math.min(minLive5h, sUsed);
     if (
       weekly?.resetAt &&
       weekly.resetAt > now &&
@@ -416,7 +478,43 @@ export function computePoolContext(
     }
   }
 
-  return { minLive5h, declusterActive };
+  return { minLive5h: null, declusterActive, fableRoom };
+}
+
+type BaseDecision = Omit<
+  AccountPolicyDecision,
+  "targetPriority" | "action" | "targetExcludedModels"
+>;
+
+/**
+ * Evaluates a pool's accounts in two passes. The first runs with the 5h
+ * pressure valve off. The coolest 5h among the accounts that it leaves at
+ * priority 0 or above is the valve's reference, so an account that the
+ * policy holds back itself, as an idle one at -1 for de-clustering, cannot
+ * push a busy peer down to its own tier. The second pass runs with the valve.
+ */
+export function evaluatePool(
+  accounts: QuotaAccount[],
+  now: number,
+): { context: PoolPolicyContext; decisions: BaseDecision[] } {
+  const context = computePoolContext(
+    accounts.filter((a) => !a.disabled),
+    now,
+  );
+  const first = accounts.map((a) => evaluateAccountPolicy(a, now, context));
+  let minLive5h: number | null = null;
+  for (const d of first) {
+    if (d.recommendedPriority === null || d.recommendedPriority < 0) continue;
+    if (d.tier === "hold") continue;
+    const used = d.short?.resetAt ? d.short.used : 0;
+    minLive5h = minLive5h === null ? used : Math.min(minLive5h, used);
+  }
+  if (minLive5h === null) return { context, decisions: first };
+  const valved = { ...context, minLive5h };
+  return {
+    context: valved,
+    decisions: accounts.map((a) => evaluateAccountPolicy(a, now, valved)),
+  };
 }
 
 /** Evaluates one account's recommended tier and priority under the policy. */
@@ -424,7 +522,7 @@ export function evaluateAccountPolicy(
   account: QuotaAccount,
   now: number,
   poolCtx?: PoolPolicyContext,
-): Omit<AccountPolicyDecision, "targetPriority" | "action"> {
+): BaseDecision {
   const currentPriority = account.priority ?? 0;
   const currentWeight = account.weight ?? null;
   const warnings: string[] = [];
@@ -437,41 +535,64 @@ export function evaluateAccountPolicy(
 
   const { weekly, short } = accountPolicyWindows(account, now);
 
-  // 1. Disabled -> skip
-  if (account.disabled) {
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: true,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: null,
-      tier: "disabled",
-      reason: "Disabled in CLIProxyAPI",
-      weekly,
-      short,
-      warnings,
-    };
+  // Fable's own week. Once it is used up while the shared week has room and
+  // a peer still serves Fable, ama excludes Fable here, so its new sessions
+  // go to the peers and the other models may drain the shared week. Short of
+  // that, Fable near or at its cap only withholds promotions.
+  const excludedModels = account.excludedModels ?? [];
+  const fable = account.disabled ? null : fableQuota(account, now);
+  const manual = excludedModels.filter((m) => m !== FABLE_MODELS);
+  const excludeFable =
+    fable !== null &&
+    fable.used >= 1 &&
+    (weekly?.used ?? 0) < POLICY_RULES.nearWeekly &&
+    (poolCtx?.fableRoom ?? 0) > 0 &&
+    manual.length === 0;
+  const capFable =
+    fable !== null && fable.used >= POLICY_RULES.nearWeekly && !excludeFable;
+  if (excludeFable) {
+    warnings.push(
+      `${fable.detail}: ama excludes ${FABLE_MODELS} here, so new Fable sessions go to peers with Fable room while other models use this account's shared week.`,
+    );
+  } else if (fable !== null && fable.used >= 1 && manual.length > 0) {
+    warnings.push(
+      `${fable.detail}, but the proxy already excludes ${manual.join(", ")} here; ama leaves excluded_models alone.`,
+    );
   }
+
+  const decide = (
+    recommendedPriority: number | null,
+    tier: PolicyTier,
+    reason: string,
+  ): BaseDecision => ({
+    id: account.id,
+    label: account.label,
+    provider: account.provider,
+    disabled: account.disabled,
+    currentPriority,
+    currentWeight,
+    recommendedPriority,
+    tier,
+    reason,
+    weekly,
+    short,
+    warnings,
+    excludedModels,
+    recommendedExcludedModels: excludeFable ? [FABLE_MODELS] : null,
+  });
+
+  // 1. Disabled -> skip
+  if (account.disabled)
+    return decide(null, "disabled", "Disabled in CLIProxyAPI");
 
   // 2. Active credential cooldown from CLIProxyAPI itself always demotes to -2,
   // even if the provider's live /usage endpoint failed to answer.
   if (account.coolingUntil !== null && account.coolingUntil > now) {
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: -2,
-      tier: "over",
-      reason: `In cooldown until ${quotaTime(account.coolingUntil, now)}`,
-      weekly,
-      short,
-      warnings,
-    };
+    return decide(
+      -2,
+      "over",
+      `In cooldown until ${quotaTime(account.coolingUntil, now)}`,
+    );
   }
 
   // 3. Hold priority unchanged if CLIProxyAPI reports an auth error, if live
@@ -482,20 +603,11 @@ export function evaluateAccountPolicy(
     warnings.push(
       `Auth error (${proxyErr}) — re-authenticate or disable this account in CLIProxyAPI.`,
     );
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
+    return decide(
       currentPriority,
-      currentWeight,
-      recommendedPriority: currentPriority,
-      tier: "hold",
-      reason: `Proxy auth error (${proxyErr}); holding priority ${currentPriority}`,
-      weekly,
-      short,
-      warnings,
-    };
+      "hold",
+      `Proxy auth error (${proxyErr}); holding priority ${currentPriority}`,
+    );
   }
 
   const staleError =
@@ -521,20 +633,7 @@ export function evaluateAccountPolicy(
     } else {
       reason = "No quota numbers observed yet; holding current priority";
     }
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: currentPriority,
-      tier: "hold",
-      reason,
-      weekly,
-      short,
-      warnings,
-    };
+    return decide(currentPriority, "hold", reason);
   }
 
   // 4. Over limit -> -2
@@ -545,38 +644,16 @@ export function evaluateAccountPolicy(
         "At 100% weekly with credits: existing bound sessions stay on this account via session affinity; new sessions go to higher-priority accounts.",
       );
     }
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: -2,
-      tier: "over",
-      reason: credits
+    return decide(
+      -2,
+      "over",
+      credits
         ? "Weekly limit reached (100% — spends credits)"
         : "Weekly limit reached (100%)",
-      weekly,
-      short,
-      warnings,
-    };
+    );
   }
   if (short !== null && short.used >= 1) {
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: -2,
-      tier: "over",
-      reason: `${short.name} limit reached (100%)`,
-      weekly,
-      short,
-      warnings,
-    };
+    return decide(-2, "over", `${short.name} limit reached (100%)`);
   }
 
   // 5. Monotonic weekly near-limit cut -> -1
@@ -586,20 +663,11 @@ export function evaluateAccountPolicy(
     weekly.elapsed !== null &&
     weekly.elapsed < POLICY_RULES.nearWeekly
   ) {
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: -1,
-      tier: "near",
-      reason: `Reached ${pct(weekly.used)} of ${weekly.name} before ${pct(POLICY_RULES.nearWeekly)} elapsed (${pct(weekly.elapsed)} elapsed)`,
-      weekly,
-      short,
-      warnings,
-    };
+    return decide(
+      -1,
+      "near",
+      `Reached ${pct(weekly.used)} of ${weekly.name} before ${pct(POLICY_RULES.nearWeekly)} elapsed (${pct(weekly.elapsed)} elapsed)`,
+    );
   }
 
   // 6. Absolute 5h near-limit guard -> -1
@@ -609,20 +677,11 @@ export function evaluateAccountPolicy(
     short.timeLeftMs !== null &&
     short.timeLeftMs > POLICY_RULES.shortNearMinLeftMs
   ) {
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: -1,
-      tier: "near",
-      reason: `${short.name} at ${pct(short.used)} with ${formatDuration(short.timeLeftMs)} left`,
-      weekly,
-      short,
-      warnings,
-    };
+    return decide(
+      -1,
+      "near",
+      `${short.name} at ${pct(short.used)} with ${formatDuration(short.timeLeftMs)} left`,
+    );
   }
 
   // 7. Relative 5h pressure valve -> -1
@@ -636,23 +695,15 @@ export function evaluateAccountPolicy(
     short.timeLeftMs !== null &&
     short.timeLeftMs > POLICY_RULES.shortNearMinLeftMs
   ) {
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: -1,
-      tier: "near",
-      reason: `${short.name} at ${pct(short.used)} (${pts(short.used - poolCtx.minLive5h)} hotter than coolest peer) with ${formatDuration(short.timeLeftMs)} left`,
-      weekly,
-      short,
-      warnings,
-    };
+    return decide(
+      -1,
+      "near",
+      `${short.name} at ${pct(short.used)} (${pts(short.used - poolCtx.minLive5h)} hotter than coolest peer) with ${formatDuration(short.timeLeftMs)} left`,
+    );
   }
 
-  // 8. Urgency Wedge -> +2 (urgent) or +1 (behind pace)
+  // 8. Urgency Wedge -> +2 (urgent) or +1 (behind pace), unless the 5h
+  // window or Fable's own week holds the promotion back.
   const u2Thresh =
     currentPriority >= 2
       ? POLICY_RULES.urgency2Exit
@@ -662,71 +713,48 @@ export function evaluateAccountPolicy(
       ? POLICY_RULES.urgency1Exit
       : POLICY_RULES.urgency1Enter;
   const shortUsed = short?.resetAt ? short.used : 0;
-  const activeWeekly =
-    weekly !== null && weekly.resetAt !== null && weekly.urgency !== null;
-  const wants2 = activeWeekly && (weekly.urgency as number) >= u2Thresh;
-  const wants1 = activeWeekly && (weekly.urgency as number) >= u1Thresh;
+  const urgency =
+    weekly !== null && weekly.resetAt !== null ? weekly.urgency : null;
+  const wants2 = urgency !== null && urgency >= u2Thresh;
+  const wants1 = urgency !== null && urgency >= u1Thresh;
+  const promote = wants2
+    ? shortUsed < POLICY_RULES.shortPromote2Max
+      ? 2
+      : 0
+    : wants1 && shortUsed < POLICY_RULES.shortPromote1Max
+      ? 1
+      : 0;
 
-  if (wants2 && weekly !== null && weekly.urgency !== null) {
-    if (shortUsed < POLICY_RULES.shortPromote2Max) {
-      return {
-        id: account.id,
-        label: account.label,
-        provider: account.provider,
-        disabled: false,
-        currentPriority,
-        currentWeight,
-        recommendedPriority: 2,
-        tier: "expiring",
-        reason: `Needs ${weekly.urgency.toFixed(2)}× pace (${pct(Math.max(0, 1 - weekly.used))} left in ${formatDuration(weekly.timeLeftMs ?? 0)})`,
-        weekly,
-        short,
-        warnings,
-      };
-    }
-  } else if (wants1 && weekly !== null && weekly.urgency !== null) {
-    if (shortUsed < POLICY_RULES.shortPromote1Max) {
-      return {
-        id: account.id,
-        label: account.label,
-        provider: account.provider,
-        disabled: false,
-        currentPriority,
-        currentWeight,
-        recommendedPriority: 1,
-        tier: "behind",
-        reason: `Needs ${weekly.urgency.toFixed(2)}× pace (${pct(weekly.used)} used vs ${pct(weekly.elapsed ?? 0)} elapsed)`,
-        weekly,
-        short,
-        warnings,
-      };
-    }
+  if (weekly !== null && urgency !== null && promote > 0 && !capFable) {
+    return promote === 2
+      ? decide(
+          2,
+          "expiring",
+          `Needs ${urgency.toFixed(2)}× pace (${pct(Math.max(0, 1 - weekly.used))} left in ${formatDuration(weekly.timeLeftMs ?? 0)})`,
+        )
+      : decide(
+          1,
+          "behind",
+          `Needs ${urgency.toFixed(2)}× pace (${pct(weekly.used)} used vs ${pct(weekly.elapsed ?? 0)} elapsed)`,
+        );
   }
 
   // 9. One-time 18h de-clustering for idle accounts (on-use clocks) -> -1
   const isIdle = !weekly || (weekly.resetAt === null && weekly.used === 0);
   if (poolCtx?.declusterActive && isIdle) {
-    return {
-      id: account.id,
-      label: account.label,
-      provider: account.provider,
-      disabled: false,
-      currentPriority,
-      currentWeight,
-      recommendedPriority: -1,
-      tier: "near",
-      reason:
-        "Idle — holding back so its next week does not cluster within 18h of another reset",
-      weekly,
-      short,
-      warnings,
-    };
+    return decide(
+      -1,
+      "near",
+      "Idle — holding back so its next week does not cluster within 18h of another reset",
+    );
   }
 
   // 10. Normal -> 0
   let reason: string;
   if (!weekly || weekly.resetAt === null) {
     reason = "Idle — no active weekly window";
+  } else if (promote > 0 && fable !== null) {
+    reason = `Behind ${weekly.name} pace (${weekly.urgency?.toFixed(2)}×), held at normal while ${fable.detail}`;
   } else if (wants2 && short !== null) {
     reason = `Urgent (${weekly.urgency?.toFixed(2)}× pace), held at normal while ${short.name} is at ${pct(shortUsed)}`;
   } else if (wants1 && short !== null) {
@@ -738,21 +766,17 @@ export function evaluateAccountPolicy(
   } else {
     reason = `On pace (${pct(weekly.used)} used vs ${pct(weekly.elapsed ?? 0)} elapsed)`;
   }
+  return decide(0, "normal", reason);
+}
 
-  return {
-    id: account.id,
-    label: account.label,
-    provider: account.provider,
-    disabled: false,
-    currentPriority,
-    currentWeight,
-    recommendedPriority: 0,
-    tier: "normal",
-    reason,
-    weekly,
-    short,
-    warnings,
-  };
+/** The excluded_models to write for a decision, or null when the proxy already has them. */
+export function exclusionChange(d: AccountPolicyDecision): string[] | null {
+  const target = d.targetExcludedModels;
+  if (target === null) return null;
+  const same =
+    target.length === d.excludedModels.length &&
+    target.every((m) => d.excludedModels.includes(m));
+  return same ? null : target;
 }
 
 /** Computes the next scheduled wake-up timestamp (ms) for a pool's enabled accounts. */
@@ -821,62 +845,54 @@ export function evaluateQuotaPolicy(
       lastError: null,
     };
 
-    const poolCtx: PoolPolicyContext = eligible
-      ? computePoolContext(enabledAccounts, now)
-      : { minLive5h: null, declusterActive: false };
-
-    const decisions: AccountPolicyDecision[] = poolAccounts.map((a) => {
-      const base = evaluateAccountPolicy(
-        a,
-        now,
-        eligible ? poolCtx : undefined,
-      );
-      const lastError = rt.accountErrors?.[a.id] ?? null;
-      if (base.disabled) {
-        return { ...base, targetPriority: null, action: "skip", lastError };
-      }
-      if (rt.enabled && eligible) {
-        if (base.tier === "hold") {
-          return {
-            ...base,
-            targetPriority: base.currentPriority,
-            action: "hold",
-            lastError,
-          };
-        }
-        const target = base.recommendedPriority ?? 0;
-        return {
-          ...base,
-          targetPriority: target,
-          action: target === base.currentPriority ? "keep" : "set",
-          lastError,
+    const { context: poolCtx, decisions: bases } = eligible
+      ? evaluatePool(poolAccounts, now)
+      : {
+          context: { minLive5h: null, declusterActive: false, fableRoom: 0 },
+          decisions: poolAccounts.map((a) => evaluateAccountPolicy(a, now)),
         };
+
+    const decisions: AccountPolicyDecision[] = bases.map((base) => {
+      const lastError = rt.accountErrors?.[base.id] ?? null;
+      const live = rt.enabled && eligible;
+      // ama writes its own exclusion while live and clears only what it owns.
+      const targetExcludedModels =
+        base.disabled || (live && base.tier === "hold")
+          ? null
+          : live && base.recommendedExcludedModels
+            ? base.recommendedExcludedModels
+            : rt.managedExclusions?.[base.id]
+              ? []
+              : null;
+      const next = (
+        targetPriority: number | null,
+        action: PolicyAction,
+      ): AccountPolicyDecision => ({
+        ...base,
+        targetPriority,
+        action,
+        targetExcludedModels,
+        lastError,
+      });
+      if (base.disabled) return next(null, "skip");
+      if (live) {
+        if (base.tier === "hold") return next(base.currentPriority, "hold");
+        const target = base.recommendedPriority ?? 0;
+        return next(target, target === base.currentPriority ? "keep" : "set");
       }
       if (!rt.enabled && rt.resetPending) {
-        return {
-          ...base,
-          targetPriority: 0,
-          action: base.currentPriority === 0 ? "keep" : "reset",
-          lastError,
-        };
+        return next(0, base.currentPriority === 0 ? "keep" : "reset");
       }
       // Policy is off and neutral: show preview of what enabling would do.
-      if (!eligible) {
-        return { ...base, targetPriority: null, action: "skip", lastError };
-      }
-      if (base.tier === "hold") {
-        return { ...base, targetPriority: null, action: "hold", lastError };
-      }
-      return {
-        ...base,
-        targetPriority: null,
-        action:
-          base.recommendedPriority !== null &&
+      if (!eligible) return next(null, "skip");
+      if (base.tier === "hold") return next(null, "hold");
+      return next(
+        null,
+        base.recommendedPriority !== null &&
           base.recommendedPriority !== base.currentPriority
-            ? "would-set"
-            : "keep",
-        lastError,
-      };
+          ? "would-set"
+          : "keep",
+      );
     });
 
     // Sort: enabled first, then highest recommended priority, then soonest weekly reset, then label/id.
@@ -893,7 +909,10 @@ export function evaluateQuotaPolicy(
 
     const pendingChanges = decisions.filter(
       (d) =>
-        d.action === "set" || d.action === "reset" || d.action === "would-set",
+        d.action === "set" ||
+        d.action === "reset" ||
+        d.action === "would-set" ||
+        exclusionChange(d) !== null,
     ).length;
 
     const notes: string[] = [];
@@ -1145,14 +1164,13 @@ export function simulateQuotaPolicy(
       }
 
       // Apply the policy's recommended priority tiers at time t (with hysteresis + pool context).
-      const poolCtx = computePoolContext(enabled, t);
-      const prio = new Map<string, number>();
-      for (const a of enabled) {
-        const d = evaluateAccountPolicy(a, t, poolCtx);
-        const p = d.recommendedPriority ?? 0;
-        prio.set(a.id, p);
-        a.priority = p;
-      }
+      const prio = new Map(
+        evaluatePool(enabled, t).decisions.map((d) => [
+          d.id,
+          d.recommendedPriority ?? 0,
+        ]),
+      );
+      for (const a of enabled) a.priority = prio.get(a.id) ?? 0;
 
       // Route step spend to highest priority tier with room, shared evenly on ties.
       let use = (rate(t) * dt) / HOUR;

@@ -16,6 +16,7 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   extractErrorDetail,
   isAuthError,
+  parseWindow,
   proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
@@ -27,21 +28,18 @@ import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
 import type { QuotaHistory } from "./quota-history.ts";
-import { QuotaPolicyManager } from "./quota-policy.ts";
+import { type AuthFileFields, QuotaPolicyManager } from "./quota-policy.ts";
 
 /** How often the server looks whether a page is open and the answer old. */
 const TICK_MS = 60_000;
 /** Cap for setTimeout so multi-day reset wake-ups never overflow 32-bit timers. */
 const MAX_WAKE_MS = 24 * 3_600_000;
 
-/** A request to the proxy's management API: the list of accounts, a provider call, or an auth-file priority patch. */
+/** A request to the proxy's management API: the list of accounts, a provider call, or a patch of an auth file's priority or excluded models. */
 export type ProxyRequest =
   | { path: "auth-files" }
   | { path: "api-call"; body: ApiCall }
-  | {
-      path: "auth-files/fields";
-      body: { name: string; priority: number };
-    };
+  | { path: "auth-files/fields"; body: { name: string } & AuthFileFields };
 
 /** What api-call sends for an account. The proxy puts the account's token in place of $TOKEN$. */
 interface ApiCall {
@@ -253,7 +251,22 @@ export class Quota {
           });
         try {
           const live = await askLive(account.provider, file, ask, fetchedAt);
-          if (live) Object.assign(account, live, { observedAt: fetchedAt });
+          if (live) {
+            // The usage APIs can leave out a model's own window that the
+            // headers name, as Anthropic's does Fable's 7d_oi, so it stays.
+            const kept = account.windows.filter((w) => {
+              const parsed = parseWindow(w.name);
+              return (
+                (parsed?.before || parsed?.after) &&
+                !live.windows.some((l) => l.name === w.name) &&
+                (w.resetAt === null || w.resetAt > fetchedAt)
+              );
+            });
+            Object.assign(account, live, {
+              windows: [...live.windows, ...kept],
+              observedAt: fetchedAt,
+            });
+          }
           account.windows.sort((a, b) => a.name.localeCompare(b.name));
         } catch (err) {
           account.error = errorMessage(err);
@@ -262,10 +275,10 @@ export class Quota {
     );
     const policyView = await this.policy.apply(
       accounts,
-      async (name, priority) => {
+      async (name, fields) => {
         await this.ask(config, target, {
           path: "auth-files/fields",
-          body: { name, priority },
+          body: { name, ...fields },
         });
       },
       Date.now(),
@@ -618,6 +631,16 @@ export function readAccounts(data: unknown, now: number): QuotaAccount[] {
       .filter((c) => isObject(c) && c.scope === "credential")
       .map((c) => time(c.retry_at))
       .filter((at): at is number => at !== null);
+    const modelCooldowns = cooldowns
+      .filter((c) => isObject(c) && c.scope === "model")
+      .flatMap((c: Record<string, unknown>) => {
+        const retryAt = time(c.retry_at);
+        const model = text(c.model_key);
+        const reason = text(c.reason);
+        return model && retryAt !== null
+          ? [{ model, retryAt, ...(reason && { reason }) }]
+          : [];
+      });
     const balance = Number(newest["X-Codex-Credits-Balance"]);
     const recent = Array.isArray(file.recent_requests)
       ? file.recent_requests
@@ -656,8 +679,32 @@ export function readAccounts(data: unknown, now: number): QuotaAccount[] {
       },
       priority: integer(file.priority) ?? 0,
       weight: integer(file.weight),
+      excludedModels: excludedModels(file),
+      modelCooldowns,
     };
   });
+}
+
+/**
+ * An auth file's excluded_models: its own field, or its metadata's, or its
+ * attributes' as a list with commas, as the proxy keeps it in each place.
+ */
+function excludedModels(file: Record<string, unknown>): string[] {
+  const metadata = isObject(file.metadata) ? file.metadata : {};
+  const attributes = isObject(file.attributes) ? file.attributes : {};
+  for (const value of [
+    file.excluded_models,
+    metadata.excluded_models,
+    attributes.excluded_models,
+  ]) {
+    const list = Array.isArray(value)
+      ? value.map(text)
+      : typeof value === "string"
+        ? value.split(",")
+        : null;
+    if (list) return list.map((m) => m.trim()).filter(Boolean);
+  }
+  return [];
 }
 
 const CLAUDE_WINDOW = /^Anthropic-Ratelimit-Unified-(.+)-Utilization$/;

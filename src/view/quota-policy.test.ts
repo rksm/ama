@@ -4,7 +4,9 @@ import {
   accountPolicyWindows,
   evaluateAccountPolicy,
   evaluateQuotaPolicy,
+  FABLE_MODELS,
   POLICY_RULES,
+  type PoolPolicyRuntime,
   paceAvailable,
   simulateQuotaPolicy,
 } from "./quota-policy.ts";
@@ -208,7 +210,7 @@ describe("evaluateAccountPolicy", () => {
     const valveHit = evaluateAccountPolicy(
       acct("c", [win("7d", 0.4, 4 * DAY), win("5h", 0.45, 2 * HOUR)]),
       NOW,
-      { minLive5h: 0, declusterActive: false },
+      { minLive5h: 0, declusterActive: false, fableRoom: 0 },
     );
     expect(valveHit.recommendedPriority).toBe(-1);
     expect(valveHit.tier).toBe("near");
@@ -218,7 +220,7 @@ describe("evaluateAccountPolicy", () => {
     const valveMiss = evaluateAccountPolicy(
       acct("d", [win("7d", 0.4, 4 * DAY), win("5h", 0.45, 2 * HOUR)]),
       NOW,
-      { minLive5h: 0.3, declusterActive: false },
+      { minLive5h: 0.3, declusterActive: false, fableRoom: 0 },
     );
     expect(valveMiss.recommendedPriority).toBe(0);
   });
@@ -458,6 +460,176 @@ describe("evaluateQuotaPolicy", () => {
     expect(
       noRoom?.accounts.find((a) => a.id === "idle-acct")?.recommendedPriority,
     ).toBe(0);
+  });
+});
+
+describe("the 5h pressure valve's reference", () => {
+  const pool = (accounts: QuotaAccount[]) => {
+    const view = evaluateQuotaPolicy(accounts, {}, NOW).pools[0];
+    const priority = (id: string) =>
+      view?.accounts.find((a) => a.id === id)?.recommendedPriority;
+    return { view, priority };
+  };
+  // On pace (urgency 1.18x), 5h at 45% with 2h left.
+  const busy = () =>
+    acct("a", [win("7d", 0.93, 10 * HOUR), win("5h", 0.45, 2 * HOUR)]);
+
+  test("ignores an idle peer that de-clustering holds at -1", () => {
+    const { view, priority } = pool([busy(), acct("b", [win("7d", 0, null)])]);
+    expect(view?.declusterActive).toBe(true);
+    expect(view?.minLive5h).toBe(0.45);
+    expect(priority("a")).toBe(0);
+    expect(priority("b")).toBe(-1);
+  });
+
+  test("ignores a peer at -1 near its weekly limit", () => {
+    const { view, priority } = pool([
+      acct("a", [win("7d", 0.5, 3 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      acct("b", [win("7d", 0.96, 3 * DAY)]),
+    ]);
+    expect(view?.minLive5h).toBe(0.45);
+    expect(priority("a")).toBe(0);
+    expect(priority("b")).toBe(-1);
+  });
+
+  test("still trips on a normal peer at 0", () => {
+    const { view, priority } = pool([
+      acct("a", [win("7d", 0.5, 3 * DAY), win("5h", 0.45, 2 * HOUR)]),
+      acct("b", [win("7d", 0.5, 3 * DAY), win("5h", 0.1, 2 * HOUR)]),
+    ]);
+    expect(view?.minLive5h).toBe(0.1);
+    expect(priority("a")).toBe(-1);
+    expect(priority("b")).toBe(0);
+  });
+});
+
+describe("Fable's own week", () => {
+  // Behind pace (urgency 1.57x): +1 without Fable's week.
+  const behind = (
+    fable: QuotaWindow[],
+    overrides: Partial<QuotaAccount> = {},
+  ) => acct("a", [win("7d", 0.55, 2 * DAY), ...fable], overrides);
+  const peer = (fableUsed: number, overrides: Partial<QuotaAccount> = {}) =>
+    acct("b", [win("7d", 0.3, 3 * DAY), win("7d_oi", fableUsed, 3 * DAY)], {
+      ...overrides,
+    });
+  const on: Record<string, PoolPolicyRuntime> = {
+    claude: {
+      enabled: true,
+      resetPending: false,
+      lastAppliedAt: null,
+      lastError: null,
+    },
+  };
+  const decision = (
+    accounts: QuotaAccount[],
+    runtime: Record<string, PoolPolicyRuntime> = on,
+  ) => {
+    const pool = evaluateQuotaPolicy(accounts, runtime, NOW).pools[0];
+    return pool?.accounts.find((d) => d.id === "a");
+  };
+
+  test("near its cap withholds promotions but excludes nothing", () => {
+    const d = decision([behind([win("7d_oi", 0.96, 2 * DAY)]), peer(0.2)]);
+    expect(d?.recommendedPriority).toBe(0);
+    expect(d?.reason).toContain("Fable's 7d_oi at 96%");
+    expect(d?.recommendedExcludedModels).toBeNull();
+    expect(d?.targetExcludedModels).toBeNull();
+    // Without it, the account goes to +1.
+    expect(decision([behind([]), peer(0.2)])?.recommendedPriority).toBe(1);
+  });
+
+  test("used up while peers have Fable room, ama excludes Fable and lets the shared week promote", () => {
+    const d = decision([behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)]);
+    expect(d?.recommendedExcludedModels).toEqual([FABLE_MODELS]);
+    expect(d?.targetExcludedModels).toEqual([FABLE_MODELS]);
+    expect(d?.recommendedPriority).toBe(1);
+    expect(d?.warnings.join()).toContain(`ama excludes ${FABLE_MODELS}`);
+    // Off, the pool only previews it and writes nothing.
+    expect(
+      decision([behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)], {})
+        ?.targetExcludedModels,
+    ).toBeNull();
+  });
+
+  test("a Fable cooldown counts as used up, unless the whole account cools down", () => {
+    const cooldown = {
+      modelCooldowns: [{ model: "claude-fable-5-2", retryAt: NOW + HOUR }],
+    };
+    expect(
+      decision([behind([], cooldown), peer(0.2)])?.recommendedExcludedModels,
+    ).toEqual([FABLE_MODELS]);
+    const cooling = decision([
+      behind([], { ...cooldown, coolingUntil: NOW + HOUR }),
+      peer(0.2),
+    ]);
+    expect(cooling?.recommendedPriority).toBe(-2);
+    expect(cooling?.recommendedExcludedModels).toBeNull();
+  });
+
+  test("keeps Fable and caps at 0 when no peer has Fable room", () => {
+    for (const other of [
+      peer(1),
+      peer(0.2, { excludedModels: [FABLE_MODELS] }),
+      peer(0.2, { coolingUntil: NOW + HOUR }),
+    ]) {
+      const d = decision([behind([win("7d_oi", 1, 2 * DAY)]), other]);
+      expect(d?.recommendedExcludedModels).toBeNull();
+      expect(d?.recommendedPriority).toBe(0);
+    }
+  });
+
+  test("keeps Fable when the shared week is near its limit", () => {
+    const d = decision([
+      acct("a", [win("7d", 0.96, 3 * DAY), win("7d_oi", 1, 3 * DAY)]),
+      peer(0.2),
+    ]);
+    expect(d?.recommendedExcludedModels).toBeNull();
+    expect(d?.recommendedPriority).toBe(-1);
+  });
+
+  test("leaves the proxy's own exclusions alone and warns", () => {
+    const d = decision([
+      behind([win("7d_oi", 1, 2 * DAY)], { excludedModels: ["gpt-*"] }),
+      peer(0.2),
+    ]);
+    expect(d?.recommendedExcludedModels).toBeNull();
+    expect(d?.targetExcludedModels).toBeNull();
+    expect(d?.recommendedPriority).toBe(0);
+    expect(d?.warnings.join()).toContain("already excludes gpt-*");
+  });
+
+  test("clears ama's own exclusion once Fable has room again, or the pool turns off", () => {
+    const managed = { excludedModels: [FABLE_MODELS] };
+    const own = { managedExclusions: { a: [FABLE_MODELS] } };
+    const runtime = (enabled: boolean): Record<string, PoolPolicyRuntime> => ({
+      claude: {
+        enabled,
+        resetPending: !enabled,
+        lastAppliedAt: null,
+        lastError: null,
+        ...own,
+      },
+    });
+    const reset = decision(
+      [behind([win("7d_oi", 0.1, 2 * DAY)], managed), peer(0.2)],
+      runtime(true),
+    );
+    expect(reset?.targetExcludedModels).toEqual([]);
+    const off = evaluateQuotaPolicy(
+      [behind([win("7d_oi", 1, 2 * DAY)], managed), peer(0.2)],
+      runtime(false),
+      NOW,
+    ).pools[0];
+    expect(
+      off?.accounts.find((d) => d.id === "a")?.targetExcludedModels,
+    ).toEqual([]);
+    expect(off?.pendingChanges).toBe(1);
+    // An exclusion that ama did not write stays.
+    expect(
+      decision([behind([win("7d_oi", 0.1, 2 * DAY)], managed), peer(0.2)])
+        ?.targetExcludedModels,
+    ).toBeNull();
   });
 });
 

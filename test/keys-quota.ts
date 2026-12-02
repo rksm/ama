@@ -401,8 +401,9 @@ test("the quota command opens the page from another page", async () => {
 test("a conversation shows its pool's week, and the low window in amber and above the prompt box", async () => {
   await conversation("fable");
   const segment = await text("#quota");
-  expect(segment).toContain("9%");
-  expect(segment).toContain("7d");
+  // Fable's own week (7d_oi, from the headers) is fuller than the shared 7d at 9%.
+  expect(segment).toContain("27%");
+  expect(segment).toContain("7d oi");
   expect(await text("#quota .quota-near")).toBe("5h 100%");
   expect(
     await js<boolean>(`document.getElementById("quota-warning").hidden`),
@@ -431,6 +432,7 @@ test("the segment's menu, and quota-window, pick the window that it shows", asyn
   ).toEqual([
     "5 hours",
     "7 days",
+    "7 days, oi",
     "Ask the providers now",
     "Open the quota page",
   ]);

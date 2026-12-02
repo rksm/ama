@@ -1,12 +1,13 @@
 // Persistent state and CLIProxyAPI patch runner for the quota routing policy.
-// Stores only per-pool enabled and resetPending flags in quota-policy.json
-// inside --state-dir; the proxy's own current priorities serve as hysteresis
-// memory for +1/+2.
+// Stores the per-pool enabled and resetPending flags and the excluded_models
+// that ama wrote (managedExclusions) in quota-policy.json inside --state-dir;
+// the proxy's own current priorities serve as hysteresis memory for +1/+2.
 
 import { errorMessage } from "../shared/errors.ts";
 import type { QuotaAccount } from "../view/quota.ts";
 import {
   evaluateQuotaPolicy,
+  exclusionChange,
   type PoolPolicyRuntime,
   type QuotaPolicyView,
 } from "../view/quota-policy.ts";
@@ -17,6 +18,8 @@ export interface SavedQuotaPolicy {
   enabled: Record<string, boolean>;
   /** Pools turned off whose reset to priority 0 has not yet been confirmed on CLIProxyAPI. */
   resetPending: Record<string, boolean>;
+  /** The excluded_models that ama wrote and so may clear, by account id. */
+  managedExclusions: Record<string, string[]>;
 }
 
 export function quotaPolicyFile(stateDir: string): string {
@@ -26,10 +29,15 @@ export function quotaPolicyFile(stateDir: string): string {
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+const empty = (): SavedQuotaPolicy => ({
+  enabled: {},
+  resetPending: {},
+  managedExclusions: {},
+});
+
 /** Loads saved quota policy toggles, ignoring malformed entries. */
 export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {
-  const empty: SavedQuotaPolicy = { enabled: {}, resetPending: {} };
-  return loadJson(file, empty, (data) => {
+  return loadJson(file, empty(), (data) => {
     if (!isObject(data)) throw new Error("not a quota policy state");
     const boolMap = (raw: unknown): Record<string, boolean> => {
       if (!isObject(raw)) return {};
@@ -39,38 +47,57 @@ export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {
       }
       return out;
     };
+    const managedExclusions: Record<string, string[]> = {};
+    if (isObject(data.managedExclusions)) {
+      for (const [k, v] of Object.entries(data.managedExclusions)) {
+        const models = Array.isArray(v)
+          ? v.filter((m): m is string => typeof m === "string" && m !== "")
+          : [];
+        if (k && models.length) managedExclusions[k] = models;
+      }
+    }
     return {
       enabled: boolMap(data.enabled),
       resetPending: boolMap(data.resetPending),
+      managedExclusions,
     };
   });
 }
 
-/** Sends a priority update for one auth file to CLIProxyAPI. */
-export type PatchAccountPriority = (
+/** The fields of an auth file that the policy patches; a patch names only those that change. */
+export interface AuthFileFields {
+  priority?: number;
+  excluded_models?: string[];
+}
+
+/** Sends a patch of one auth file's fields to CLIProxyAPI. */
+export type PatchAccount = (
   name: string,
-  priority: number,
+  fields: AuthFileFields,
 ) => Promise<void>;
 
 export class QuotaPolicyManager {
   private readonly enabled: Record<string, boolean>;
   private readonly resetPending: Record<string, boolean>;
+  private readonly managedExclusions: Record<string, string[]>;
   private readonly lastAppliedAt = new Map<string, number>();
   private readonly lastError = new Map<string, string>();
   private readonly accountErrors = new Map<string, Record<string, string>>();
 
   constructor(
-    initial: SavedQuotaPolicy = { enabled: {}, resetPending: {} },
+    initial: SavedQuotaPolicy = empty(),
     private readonly onSave: () => void = () => {},
   ) {
     this.enabled = { ...initial.enabled };
     this.resetPending = { ...initial.resetPending };
+    this.managedExclusions = { ...initial.managedExclusions };
   }
 
   saved(): SavedQuotaPolicy {
     return {
       enabled: { ...this.enabled },
       resetPending: { ...this.resetPending },
+      managedExclusions: { ...this.managedExclusions },
     };
   }
 
@@ -115,6 +142,7 @@ export class QuotaPolicyManager {
         lastAppliedAt: this.lastAppliedAt.get(provider) ?? null,
         lastError: this.lastError.get(provider) ?? null,
         accountErrors: this.accountErrors.get(provider),
+        managedExclusions: this.managedExclusions,
       };
     }
     return out;
@@ -127,13 +155,14 @@ export class QuotaPolicyManager {
 
   /**
    * Evaluates and applies priority changes for enabled pools (and resets
-   * priorities to 0 for pools with resetPending). Mutates `account.priority`
-   * in-place for each account patched successfully and returns the post-apply
-   * policy view.
+   * priorities to 0 for pools with resetPending), and writes or clears ama's
+   * own excluded_models. Sends one patch per account with the fields that
+   * change. Mutates `account.priority` and `account.excludedModels` in place
+   * for each account patched successfully and returns the post-apply view.
    */
   async apply(
     accounts: QuotaAccount[],
-    patchPriority: PatchAccountPriority,
+    patch: PatchAccount,
     now: number,
   ): Promise<QuotaPolicyView> {
     const initial = this.evaluate(accounts, now);
@@ -141,26 +170,34 @@ export class QuotaPolicyManager {
     let dirty = false;
 
     for (const pool of initial.pools) {
-      if (!pool.enabled && !pool.resetPending) continue;
-      if (pool.enabled && !pool.eligible) {
-        this.lastError.delete(pool.provider);
-        continue;
-      }
-
-      const patches = pool.accounts.filter((d) =>
-        pool.enabled
-          ? d.action === "set" && d.targetPriority !== null
-          : d.action === "reset",
-      );
-
       let poolError: string | null = null;
       const failedAccounts: Record<string, string> = {};
-      for (const decision of patches) {
-        const target = pool.enabled ? (decision.targetPriority as number) : 0;
+      for (const decision of pool.accounts) {
+        const fields: AuthFileFields = {};
+        if (decision.action === "set" || decision.action === "reset")
+          fields.priority = decision.targetPriority ?? 0;
+        const models = exclusionChange(decision);
+        if (models) fields.excluded_models = models;
+        else if (
+          decision.targetExcludedModels?.length === 0 &&
+          this.managedExclusions[decision.id]
+        ) {
+          // Someone else already cleared it.
+          delete this.managedExclusions[decision.id];
+          dirty = true;
+        }
+        if (fields.priority === undefined && !fields.excluded_models) continue;
         try {
-          await patchPriority(decision.id, target);
+          await patch(decision.id, fields);
           const acct = byId.get(decision.id);
-          if (acct) acct.priority = target;
+          if (fields.priority !== undefined && acct)
+            acct.priority = fields.priority;
+          if (models) {
+            if (acct) acct.excludedModels = models;
+            if (models.length) this.managedExclusions[decision.id] = models;
+            else delete this.managedExclusions[decision.id];
+            dirty = true;
+          }
         } catch (err) {
           const msg = errorMessage(err);
           failedAccounts[decision.id] = msg;
@@ -168,21 +205,25 @@ export class QuotaPolicyManager {
         }
       }
 
+      if (!pool.enabled && !pool.resetPending && !poolError) continue;
       if (poolError) {
         this.lastError.set(pool.provider, poolError);
         this.accountErrors.set(pool.provider, failedAccounts);
-      } else {
-        this.lastError.delete(pool.provider);
-        this.accountErrors.delete(pool.provider);
-        this.lastAppliedAt.set(pool.provider, now);
-        if (!pool.enabled && this.resetPending[pool.provider]) {
-          const allZero = accounts
-            .filter((a) => a.provider === pool.provider && !a.disabled)
-            .every((a) => (a.priority ?? 0) === 0);
-          if (allZero) {
-            delete this.resetPending[pool.provider];
-            dirty = true;
-          }
+        continue;
+      }
+      this.lastError.delete(pool.provider);
+      this.accountErrors.delete(pool.provider);
+      if (pool.enabled && !pool.eligible) continue;
+      this.lastAppliedAt.set(pool.provider, now);
+      if (!pool.enabled && this.resetPending[pool.provider]) {
+        const done = accounts
+          .filter((a) => a.provider === pool.provider && !a.disabled)
+          .every(
+            (a) => (a.priority ?? 0) === 0 && !this.managedExclusions[a.id],
+          );
+        if (done) {
+          delete this.resetPending[pool.provider];
+          dirty = true;
         }
       }
     }
