@@ -408,8 +408,10 @@ export function runWorld(
       }
 
       if (target === null) {
+        // A turn blocked before measuring counts its demand when it comes due
+        // again inside the span, as its service does.
         if (measuring && !s.blocked) blockedWork += demand;
-        s.blocked = true;
+        s.blocked = measuring;
         s.nextTurnAt = now + RETRY_GAP;
         if (luck() < RETRY_GIVE_UP) sessions.splice(si, 1);
         continue;
