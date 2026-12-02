@@ -118,7 +118,7 @@ beforeAll(async () => {
   await Bun.write(join(transcripts, `${oldSession}.jsonl`), OLD.join(""));
   await Bun.write(
     join(session.dir, "config.yaml"),
-    `clippy-profile: fake\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
+    `clippy-profile: fake\nemacs-selection: true\nprofiles:\n  fake: ${fakeConfigProfile()}\n`,
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -402,6 +402,91 @@ test("the cursor stands at its text in the pin box, also while the box scrolls",
   } finally {
     await js(`${pinBox}.style.maxHeight = ""`);
   }
+});
+
+test("C-v and M-v scroll the part that holds the cursor: the pin box, and not the conversation", async () => {
+  const pinBox = `document.querySelector("#dock .pin-box")`;
+  const scrolls = () =>
+    js<[number, number]>(
+      `[${pinBox}.scrollTop, document.querySelector(".buffer.conversation").scrollTop]`,
+    );
+  await js(`${pinBox}.style.maxHeight = "160px"`);
+  try {
+    if (!(await where()).box) await press("RET");
+    await until(`${box} === document.activeElement`);
+    await press("s-p");
+    await press("s-p");
+    expect((await where()).key).toBe("pin");
+    await press("M-<");
+    expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+    const [, page] = await scrolls();
+    expect((await scrolls())[0]).toBe(0);
+    await press("C-v");
+    const [down, pageAfter] = await scrolls();
+    expect(down).toBeGreaterThan(0);
+    expect(pageAfter).toBe(page);
+    // The cursor came along into the box's view.
+    expect(
+      await js<boolean>(`(() => {
+        const box = ${pinBox}.getBoundingClientRect();
+        const line = ${pinBox}.querySelector(".pin-line").getBoundingClientRect();
+        const at = getSelection().getRangeAt(0).getBoundingClientRect();
+        return at.top >= box.top && at.bottom <= line.top;
+      })()`),
+    ).toBe(true);
+    expect((await where()).key).toBe("pin");
+    await press("M-v");
+    expect((await scrolls())[0]).toBe(0);
+    // At the top, M-v puts the cursor at the box's start.
+    await press("M-v");
+    expect(await where()).toMatchObject({ key: "pin", offset: 0 });
+  } finally {
+    await js(`${pinBox}.style.maxHeight = ""`);
+  }
+});
+
+test("with emacs-selection, C-v and M-v scroll the prompt box's text, and the cursor comes along", async () => {
+  await press("RET");
+  await until(`${box} === document.activeElement`);
+  const text = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}`).join("\n");
+  await js(`(() => {
+    const field = ${box};
+    field.value = ${JSON.stringify(text)};
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.setSelectionRange(0, 0);
+    field.scrollTop = 0;
+  })()`);
+  const field = () =>
+    js<{ top: number; caret: number; shown: boolean }>(`(() => {
+      const field = ${box};
+      const line = parseFloat(getComputedStyle(field).lineHeight);
+      const row = field.value.slice(0, field.selectionStart).split("\\n").length - 1;
+      const y = row * line;
+      return {
+        top: field.scrollTop,
+        caret: field.selectionStart,
+        shown: y >= field.scrollTop - 1 && y + line <= field.scrollTop + field.clientHeight + 1,
+      };
+    })()`);
+  await until(`${box}.scrollHeight > ${box}.clientHeight`);
+  await press("C-v");
+  const down = await field();
+  expect(down.top).toBeGreaterThan(0);
+  expect(down.caret).toBeGreaterThan(0);
+  expect(down.shown).toBe(true);
+  await press("M-v");
+  expect(await field()).toMatchObject({ top: 0, shown: true });
+  // At the top, M-v goes to the text's start, and at the end C-v to its end.
+  await press("M-v");
+  expect((await field()).caret).toBe(0);
+  for (let i = 0; i < 30 && (await field()).caret < text.length; i++)
+    await press("C-v");
+  expect((await field()).caret).toBe(text.length);
+  await js(`(() => {
+    const field = ${box};
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
 });
 
 test("a pin of a block on an older page shows in the box, and a pin of another conversation nowhere", async () => {

@@ -2809,12 +2809,15 @@ test("multiple cursors: C-M-n, C-M-p, C->, C-<, and C-x R add cursors, C-v and M
       async () => (await value()) === "abab\ncdcd\nefefab\ncd\nef",
       "all kills after the cursors",
     );
-    // Without other cursors, C-v keeps the browser's paste.
-    expect(await prevented("C-v")).toBe(false);
+    // Without other cursors, with emacs-selection, C-v scrolls the text a
+    // screen, as M-v does, and C-y pastes.
+    expect(await prevented("C-v")).toBe(true);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
   await waitFor(async () => (await setting()) === false, "emacs-selection");
+  // Without emacs-selection, C-v keeps the browser's paste.
+  expect(await prevented("C-v")).toBe(false);
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });

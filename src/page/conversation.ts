@@ -4759,6 +4759,29 @@ export function openConversation(
       return true;
     }
 
+    /**
+     * The part of the window that shows a block, and the element that
+     * scrolls it: the conversation's reading area, or for a side block the
+     * side chat's box, which scrolls by itself below its sticky head, and for
+     * the pin box's block the pin box, which scrolls by itself above its
+     * sticky line.
+     */
+    function partArea(block: HTMLElement | null): {
+      top: number;
+      bottom: number;
+      scroller: HTMLElement;
+    } {
+      const box = block?.closest<HTMLElement>(".side-box, .pin-box");
+      if (!box) return { ...readingArea(), scroller: view };
+      const head = box.querySelector(".side-head");
+      const line = box.querySelector(".pin-line");
+      return {
+        top: (head ?? box).getBoundingClientRect()[head ? "bottom" : "top"],
+        bottom: (line ?? box).getBoundingClientRect()[line ? "top" : "bottom"],
+        scroller: box,
+      };
+    }
+
     /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
@@ -4770,22 +4793,7 @@ export function openConversation(
       selectEdge: (edge) => moveSelection(`${edge}-row`),
       part: partOf,
       below: () => followBottom(false),
-      // A side block shows in the side chat's box, which scrolls by itself
-      // below its sticky head, and the pin box's block in the pin box, which
-      // scrolls by itself above its sticky line.
-      area: (block) => {
-        const box = block?.closest<HTMLElement>(".side-box, .pin-box");
-        if (!box) return { ...readingArea(), scroller: view };
-        const head = box.querySelector(".side-head");
-        const line = box.querySelector(".pin-line");
-        return {
-          top: (head ?? box).getBoundingClientRect()[head ? "bottom" : "top"],
-          bottom: (line ?? box).getBoundingClientRect()[
-            line ? "top" : "bottom"
-          ],
-          scroller: box,
-        };
-      },
+      area: partArea,
       hold,
       saved: start.place?.text,
       copy: (text) => void copyLong(text, "text"),
@@ -4847,6 +4855,16 @@ export function openConversation(
       view.scrollTop += direction * (bottom - top);
     }
 
+    /** C-v and M-v in the list. In a box, the cursor follows the scroll, and the conversation keeps its following of the bottom. */
+    function pageScroll(direction: 1 | -1): void {
+      if ((point.part() ?? "conversation") === "conversation")
+        hold(() => scrollScreen(direction));
+      else {
+        scrollScreen(direction);
+        point.follow();
+      }
+    }
+
     /**
      * What S-↓ and S-↑ scroll, in pixels: about three lines, as an arrow key
      * scrolls a page in Firefox. S-↑ stops the following of the bottom, and
@@ -4855,16 +4873,27 @@ export function openConversation(
     const LINES = 60;
 
     /**
-     * C-v and M-v: scrolls one screen, less the bar and the panel, and selects
-     * the first block whose top is then in view, or else the block that fills
-     * the view. So a reply taller than the screen keeps the selection while it
-     * fills the view. The selection never moves against the scroll, so at the
-     * end of the page it stays.
+     * C-v and M-v: scrolls the part that holds the cursor one screen: the
+     * conversation, less the bar and the panel, or the pin box or the side
+     * chat's box (partOf). Then it selects the part's first block whose top
+     * is in view, or else the block that fills the view. So a reply taller
+     * than the screen keeps the selection while it fills the view. The
+     * selection never moves against the scroll, so at the end of the
+     * conversation it stays. A box that scrolls no further puts the cursor at
+     * its end or start, as Emacs does with scroll-error-top-bottom.
      */
     function scrollScreen(direction: 1 | -1): void {
-      const { top, bottom } = readingArea();
-      view.scrollTop += direction * (bottom - top);
-      const shown = [...root.querySelectorAll<HTMLElement>(BLOCKS)];
+      const part = point.part() ?? "conversation";
+      const shown = [...root.querySelectorAll<HTMLElement>(ITEMS)].filter(
+        (el) => partOf(el) === part,
+      );
+      const { top, bottom, scroller } = partArea(shown[0] ?? null);
+      const before = scroller.scrollTop;
+      scroller.scrollTop += direction * (bottom - top);
+      if (part !== "conversation" && scroller.scrollTop === before) {
+        point.toPartEdge(part, direction > 0 ? "forward" : "backward");
+        return;
+      }
       const at = shown.findIndex(
         (el) => el.dataset.key === selectedItem()?.key,
       );
@@ -5524,8 +5553,8 @@ export function openConversation(
         if (box instanceof HTMLTextAreaElement)
           box.setSelectionRange(box.value.length, box.value.length);
       },
-      "page-down": () => hold(() => scrollScreen(1)),
-      "page-up": () => hold(() => scrollScreen(-1)),
+      "page-down": () => pageScroll(1),
+      "page-up": () => pageScroll(-1),
       recenter: () => hold(recenter),
       "scroll-down": () => scrollFromPanel(1),
       "scroll-up": () => scrollFromPanel(-1),

@@ -3173,21 +3173,50 @@ const markAndCycle = (step: 1 | -1) =>
 
 /**
  * mc/cycle-forward and mc/cycle-backward, round from the last cursor to the
- * first and back. Without other cursors, M-v in a page's prompt box scrolls
- * the page a screen up, as in Emacs and as PgUp does there (the page's
- * scroll-up), and C-v keeps its browser meaning, the paste.
+ * first and back. Without other cursors and with emacs-selection, C-v and
+ * M-v scroll the field's text a screen, as in Emacs (scrollText). Without
+ * emacs-selection, M-v in a page's prompt box scrolls the page a screen up,
+ * as PgUp does there (the page's scroll-up), and C-v keeps its browser
+ * meaning, the paste.
  */
 const cycleCursors = (step: 1 | -1) =>
   onCursor(({ field }) => {
     const cursors = cursorsOf(field);
     if (cursors)
       return setCarets(cursors.field, cycle(cursors.carets, step, true));
+    if (savedEmacsSelection() && field instanceof HTMLTextAreaElement)
+      return scrollText(field, step);
     const scroll =
       step === -1 && contexts()[0] === "panel"
         ? active()?.commands["scroll-up"]
         : undefined;
     return scroll ? scroll(false) : PASS;
   });
+
+/**
+ * C-v and M-v in a text field, as Emacs's scroll-up-command and
+ * scroll-down-command: the text scrolls by the field's height less two
+ * lines, and the cursor goes as many lines on, so that it keeps its place
+ * on the screen. With an active mark, it selects as it goes. Where the text
+ * scrolls no further, the cursor goes to the text's end or start, as Emacs
+ * does with scroll-error-top-bottom.
+ */
+function scrollText(field: HTMLTextAreaElement, step: 1 | -1): void {
+  const line = Number.parseFloat(getComputedStyle(field).lineHeight) || 20;
+  const screen = Math.max(1, Math.round(field.clientHeight / line) - 2);
+  const before = field.scrollTop;
+  field.scrollTop = before + step * screen * line;
+  const scrolled = field.scrollTop;
+  const lines = Math.round(Math.abs(scrolled - before) / line);
+  if (lines === 0) {
+    setPoint(field, step > 0 ? field.value.length : 0);
+    return;
+  }
+  const move = onMove((at) => lineMove(at, step > 0 ? "forward" : "backward"));
+  for (let i = 0; i < lines; i++) move();
+  // The cursor's moves scroll the field to show it: the screen's scroll stays.
+  field.scrollTop = scrolled;
+}
 
 /**
  * The last C-l in a text field, as recenter's on a page: the field, its

@@ -894,12 +894,14 @@ export const MULTIPLE_CURSORS = {
     },
     {
       name: "mc/cycle-forward",
-      label: "Move to the next cursor, after the last to the first",
+      label:
+        "Move to the next cursor, after the last to the first. Without other cursors, with emacs-selection: scroll the text one screen down",
       keys: ["C-v"],
     },
     {
       name: "mc/cycle-backward",
-      label: "Move to the previous cursor, before the first to the last",
+      label:
+        "Move to the previous cursor, before the first to the last. Without other cursors, with emacs-selection: scroll the text one screen up",
       keys: ["M-v"],
     },
   ],
