@@ -1225,8 +1225,8 @@ describe("Ama Chrome features (phase 5)", () => {
       const ws = tabs[0]?.webSocketDebuggerUrl;
       if (!ws) throw new Error("missing tab websocket");
 
-      expect(await cdpEval<string>(ws, "location.pathname")).toBe("/");
-
+      // The relaunch of the zoom check restored the session, so the tab
+      // shows the page it showed last, not "/".
       // Build three history entries (/, /closed, /stats) so a double-step bug
       // would skip /closed and land straight on /.
       const goInFrame = async (path: string) => {
@@ -1253,6 +1253,7 @@ describe("Ama Chrome features (phase 5)", () => {
         );
       };
 
+      await goInFrame("/");
       await goInFrame("/closed");
       await goInFrame("/stats");
 
