@@ -51,6 +51,7 @@ Robert made these decisions on 2026-12-01 in six question rounds.
 | Delivery        | Each phase's page and server parts go live with ~ama live apply~. Installing the app on storm and on the Macs waits for Robert's OK.                                                                                           |
 | Start           | By hand, from the desktop entry or the Dock, without autostart.                                                                                                                                                                     |
 | Names           | The command ~ama app~, the name "Ama" everywhere, and the Mac bundle =Ama.app=.                                                                                                                                                |
+| Icon            | 2026-12-02: of five ideas that a Codex worker drew, Robert picked "Switchboard": four agents joined through one control point, one of them blue for unread, on a pale rounded square. =src/server/icon.svg= is the one icon of the app and the dashboard. |
 
 Robert confirmed these defaults in the same session:
 
