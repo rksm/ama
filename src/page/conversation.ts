@@ -124,6 +124,7 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { copyLines } from "./copilot.ts";
+import { type DockPane, planDock } from "./dock-height.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
@@ -3316,6 +3317,7 @@ export function openConversation(
       // The side chat's blocks follow the conversation's in the selection.
       // Before the first page, the page's render reads them with its blocks.
       sideRendered: () => {
+        scheduleFitDock();
         if (!keysRegistered || !container.querySelector(BLOCKS)) return;
         updateSelection();
         point.restore();
@@ -3341,6 +3343,7 @@ export function openConversation(
             // As the side chat's blocks, the pin's block follows the
             // conversation's in the selection.
             changed: () => {
+              scheduleFitDock();
               if (!keysRegistered || !container.querySelector(BLOCKS)) return;
               updateSelection();
               point.restore();
@@ -3353,6 +3356,139 @@ export function openConversation(
           })
         : null;
     if (pinBox) agentPanel.node.before(pinBox.node);
+
+    const bar = root.querySelector("header") as HTMLElement;
+    const dock = byId("dock");
+    let dockFrame = 0;
+
+    /** Applies or clears a dock pane's --pane-max cap without redundant DOM writes. */
+    function setPaneCap(
+      node: HTMLElement | null,
+      px: number | undefined,
+    ): void {
+      if (!node) return;
+      const next = px === undefined ? "" : `${px}px`;
+      if (node.style.getPropertyValue("--pane-max") !== next) {
+        if (next) node.style.setProperty("--pane-max", next);
+        else node.style.removeProperty("--pane-max");
+      }
+    }
+
+    /** Whether `node` is laid out and visible in the dock (not hidden via attribute or CSS). */
+    const isLaidOut = (node: HTMLElement | null): node is HTMLElement =>
+      node !== null && node.getClientRects().length > 0;
+
+    /** Uncapped border-box height of a scrollable pane inside #dock. */
+    const naturalHeight = (node: HTMLElement): number =>
+      node.scrollHeight + (node.offsetHeight - node.clientHeight);
+
+    /**
+     * Shares #dock's height budget among its open scrollable panes (pin box,
+     * side chat, question form, completion list, and prompt box) so the
+     * conversation stays visible between the sticky header and #dock
+     * (dock-height.ts).
+     */
+    function fitDock(): void {
+      const windowHeight = view.clientHeight;
+      if (dock.hidden || windowHeight <= 0) return;
+      // On a phone (<= 480 px), header.page-head has display: contents and only
+      // its .mode-line stays sticky.
+      const headHeight =
+        bar.offsetHeight ||
+        (bar.querySelector<HTMLElement>(".mode-line")?.offsetHeight ?? 0);
+      const visible = (selector: string): HTMLElement | null => {
+        const node = dock.querySelector<HTMLElement>(selector);
+        return isLaidOut(node) ? node : null;
+      };
+      const pinNode = visible(".pin-box.open:not([hidden])");
+      const sideNode = visible(".side-box:not([hidden]):not(.aside)");
+      const questionNode = visible(
+        ".question-form:not([hidden]) .question-pages",
+      );
+      const completionNode = visible(".completion:not([hidden])");
+      const promptEditor = visible(
+        "form.prompt-form:not([hidden]) .prompt-editor",
+      );
+
+      for (const node of dock.querySelectorAll<HTMLElement>(
+        ".pin-box, .side-box, .question-pages, .completion",
+      )) {
+        if (
+          node !== pinNode &&
+          node !== sideNode &&
+          node !== questionNode &&
+          node !== completionNode
+        ) {
+          setPaneCap(node, undefined);
+        }
+      }
+
+      const panes: DockPane[] = [];
+      let currentPanes = 0;
+      const addPane = (
+        id: string,
+        node: HTMLElement | null,
+        cap: number,
+        min: number,
+        target: DockPane[] = panes,
+      ) => {
+        if (!node) return;
+        currentPanes += node.offsetHeight;
+        target.push({ id, natural: naturalHeight(node), cap, min });
+      };
+      addPane("pin", pinNode, windowHeight * 0.42, 64);
+      addPane("side", sideNode, windowHeight * 0.38, 64);
+      addPane("question", questionNode, windowHeight * 0.5, 96);
+      const transient: DockPane[] = [];
+      addPane(
+        "completion",
+        completionNode,
+        Math.min(windowHeight * 0.4, 300),
+        120,
+        transient,
+      );
+
+      let prompt: { current: number; min: number; cap: number } | undefined;
+      if (promptEditor) {
+        const limits = agentPanel.promptLimits();
+        currentPanes += promptEditor.offsetHeight;
+        prompt = {
+          current: promptEditor.offsetHeight,
+          min: limits.min,
+          cap: limits.max,
+        };
+      }
+
+      const totalNaturalDock =
+        dock.scrollHeight + (dock.offsetHeight - dock.clientHeight);
+      const chromeHeight = Math.max(0, totalNaturalDock - currentPanes);
+      const plan = planDock({
+        windowHeight,
+        headHeight,
+        chromeHeight,
+        prompt,
+        panes,
+        transient,
+      });
+
+      const dockMax = `${plan.dockMax}px`;
+      if (dock.style.getPropertyValue("--dock-max") !== dockMax) {
+        dock.style.setProperty("--dock-max", dockMax);
+      }
+      setPaneCap(pinNode, plan.paneCaps.get("pin"));
+      setPaneCap(sideNode, plan.paneCaps.get("side"));
+      setPaneCap(questionNode, plan.paneCaps.get("question"));
+      setPaneCap(completionNode, plan.paneCaps.get("completion"));
+      if (plan.promptMax !== null) agentPanel.setMaxHeight(plan.promptMax);
+    }
+
+    function scheduleFitDock(): void {
+      if (dockFrame || signal.aborted) return;
+      dockFrame = requestAnimationFrame(() => {
+        dockFrame = 0;
+        fitDock();
+      });
+    }
 
     /**
      * The block of the pin `address` that the conversation holds: on the
@@ -3992,28 +4128,36 @@ export function openConversation(
     const viewport = window.visualViewport;
     viewport?.addEventListener(
       "resize",
-      () =>
+      () => {
         view.classList.toggle(
           "keyboard-open",
           innerHeight - viewport.height * viewport.scale > 100,
-        ),
+        );
+        scheduleFitDock();
+      },
       { signal },
     );
 
     // The bar and the panel stay in view over the entries. Their heights set the
     // page's scroll padding (see conversation.css), so a key move scrolls the
-    // selected block clear of them.
-    const bar = root.querySelector("header") as HTMLElement;
-    const dock = byId("dock");
+    // selected block clear of them, and fitDock shares the dock's height budget
+    // so the conversation stays readable above it.
     const measure = new ResizeObserver(() => {
       view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
       view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
       // The echo area sits above the panel, so it covers no part of the prompt box.
       setEchoBottom(root, dock.offsetHeight + 16);
+      scheduleFitDock();
     });
+    measure.observe(view);
     measure.observe(bar);
     measure.observe(dock);
+    // An expanded <details> or late-loading image inside an already-clamped pin
+    // or side box changes its scrollHeight without changing its offsetHeight.
+    dock.addEventListener("toggle", scheduleFitDock, { capture: true, signal });
+    dock.addEventListener("load", scheduleFitDock, { capture: true, signal });
     signal.addEventListener("abort", () => {
+      cancelAnimationFrame(dockFrame);
       measure.disconnect();
       setEchoBottom(root, null);
     });
@@ -5963,6 +6107,7 @@ export function openConversation(
       showNarrow();
       fitBar();
       agentPanel.setHeight(change.config.conversation.promptHeight);
+      scheduleFitDock();
       bindKeys(change.config.keys.conversation, change.config.keys.palette);
       showSendHints();
     };

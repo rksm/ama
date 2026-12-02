@@ -1135,7 +1135,7 @@ a.work:focus-visible {
 .agent-panel .completion,
 .block-editor .completion,
 #start-dialog .completion {
-  max-height: min(40cqh, 300px);
+  max-height: var(--pane-max, min(40cqh, 300px));
   overflow: auto;
   margin-bottom: 4px;
   padding: 4px;
@@ -1439,7 +1439,7 @@ a.work:focus-visible {
 /* Its own height limit, so the conversation page's panel leaves room for the conversation. */
 .question-pages {
   display: grid;
-  max-height: 50cqh;
+  max-height: var(--pane-max, 50cqh);
   overflow-y: auto;
 }
 .question-page {

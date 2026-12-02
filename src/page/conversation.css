@@ -53,11 +53,11 @@
     isolation: isolate;
   }
 
-  /* The mode line and the header line stay on top. */
+  /* The mode line and the header line stay on top, above the dock. */
   .page-head {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: 3;
   }
   /* While the conversation runs under the head, it fades out there, so no cut line of text touches the head. The class follows the scroll (conversation.ts). */
   :scope.scrolled .page-head::after {
@@ -966,7 +966,7 @@
     position: sticky;
     bottom: 0;
     z-index: 2;
-    max-height: 100cqh;
+    max-height: var(--dock-max, 100cqh);
     overflow-y: auto;
     overflow-anchor: none;
     padding: 8px calc(var(--page-inset) + var(--end)) 0
@@ -1009,7 +1009,7 @@
   .side-box {
     position: relative;
     margin-bottom: 6px;
-    max-height: 38cqh;
+    max-height: var(--pane-max, 38cqh);
     overflow-y: auto;
     background: var(--hdr);
     border: 1px solid var(--dim);
@@ -1133,7 +1133,7 @@
   .pin-box {
     position: relative;
     margin-bottom: 6px;
-    max-height: 42cqh;
+    max-height: var(--pane-max, 42cqh);
     overflow-y: auto;
     background: var(--hdr);
     border: 1px solid var(--hdr-sep);
