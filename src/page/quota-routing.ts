@@ -326,9 +326,10 @@ function wakeCause(
     if (d.weekly?.resetAt === before)
       return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s week resets, so the history keeps the week's last use`;
     const fable = acc ? fableQuota(acc, now)?.resetAt : null;
-    if (fable === at) return `a minute after ${who}'s Fable week resets`;
+    // Fable's week, or its cooldown for quota, which ends with it.
+    if (fable === at) return `a minute after ${who}'s Fable quota resets`;
     if (fable === before)
-      return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s Fable week resets`;
+      return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s Fable quota resets`;
     if (d.short?.resetAt === at)
       return `a minute after ${who}'s ${d.short.name} window resets`;
   }
@@ -964,7 +965,7 @@ export function mountRoutingSection(
     lastPlaneW = Math.round(planeEl.clientWidth);
     planeEl.innerHTML = plane(decisions, sim.trails, byId, now);
     hintEl.hidden = Boolean(selectedId);
-    consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
+    consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now, view.evaluatedAt)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
 
     measure();
     if (activeFocus) {
@@ -1176,14 +1177,16 @@ export function mountRoutingSection(
     return `${html}</svg>`;
   }
 
+  /** A pool's console; `at` is the time of its view, later than `now` while the look-ahead runs. */
   function consoleOf(
     p: PoolPolicyView,
     byId: Map<string, QuotaAccount>,
     now: number,
+    at: number,
   ): string {
     const s = poolState(p, busy);
     const isBusy = s.key === "busy";
-    const cause = wakeCause(p, byId, now);
+    const cause = wakeCause(p, byId, at);
     const hidden = filter !== "all" && filter !== p.provider;
 
     let line: string;
