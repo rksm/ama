@@ -1108,6 +1108,121 @@
   .side-line .went {
     color: var(--focus);
   }
+  /* A pinned block names it under its head, in the gutter (pins.ts). */
+  .entry.pinned > .head::after {
+    content: "pinned";
+    flex-basis: 100%;
+    color: var(--pin);
+  }
+  :where(:scope.narrow) .entry.pinned > .head::after {
+    flex-basis: auto;
+  }
+
+  /*
+   * The pin box above the side chat (pins.ts): one line that names the pin,
+   * or, open, the pinned block above that line. The box scrolls by itself,
+   * and the line stays at its bottom, next to the prompt box. Positioned, so
+   * the cursor in the pin block's text scrolls with it (point.ts).
+   */
+  .pin-box {
+    position: relative;
+    margin-bottom: 6px;
+    max-height: 42cqh;
+    overflow-y: auto;
+    background: var(--hdr);
+    border: 1px solid var(--hdr-sep);
+    border-left: 3px solid var(--pin);
+    border-radius: 3px;
+  }
+  .pin-box[hidden] {
+    display: none;
+  }
+  /* A closed agent's page shows its pin box alone, without a prompt box. */
+  .dock.pins-only > :not(.pin-box) {
+    display: none;
+  }
+  .pin-box button {
+    font: inherit;
+    color: var(--dim);
+    background: none;
+    border: 0;
+    padding: 0 4px;
+    cursor: pointer;
+  }
+  .pin-box button:hover {
+    color: var(--text);
+  }
+  .pin-line {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 4px 6px 4px 8px;
+    font-size: 13px;
+    color: var(--dim);
+    background: var(--hdr);
+    cursor: pointer;
+  }
+  .pin-box.open .pin-line {
+    border-top: 1px solid var(--rule);
+  }
+  .pin-line .pin-icon {
+    align-self: center;
+    width: 14px;
+    height: 14px;
+    flex: none;
+    fill: var(--pin);
+  }
+  .pin-line .pin-name {
+    font-family: var(--prose);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 50%;
+  }
+  .pin-line .pin-when {
+    white-space: nowrap;
+  }
+  .pin-line .pin-first {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-family: var(--prose);
+    font-size: 14px;
+  }
+  .pin-box.open .pin-first {
+    visibility: hidden;
+  }
+  .pin-line .pin-step {
+    white-space: nowrap;
+  }
+  .pin-line .pin-gone {
+    color: var(--needs);
+  }
+  /* The pinned block: as the conversation shows it, without the gutter. */
+  .pin-box .pin-block {
+    padding: 6px 10px 8px 12px;
+  }
+  .pin-box .pin-block > .head {
+    float: none;
+    width: auto;
+    margin: 0 0 2px;
+  }
+  .pin-box .pin-block > .head::after {
+    content: none;
+  }
+  .pin-box .pin-note {
+    margin: 0;
+    padding: 6px 12px;
+    color: var(--dim);
+  }
+
   /* The prompt box asks the open side chat. */
   .side-mode .prompt-box {
     border-color: var(--focus);

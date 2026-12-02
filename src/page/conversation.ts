@@ -59,6 +59,7 @@ import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
 import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
+import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
   poolName,
@@ -91,6 +92,7 @@ import {
   createAgentPanel,
   createTextEditor,
   type Prompt,
+  post,
   postJson,
   type TextEditor,
 } from "./agent-panel.ts";
@@ -165,7 +167,8 @@ import {
   openGlobalMcpDialog,
 } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import { openPalette } from "./palette.ts";
+import { openActions, openPalette } from "./palette.ts";
+import { createPinBox, firstWords, type PinItem } from "./pins.ts";
 import { createPoint } from "./point.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
@@ -544,6 +547,7 @@ export function openConversation(
       session = message.session;
       epoch++;
       entries.clear();
+      pinLines.clear();
       opened.clear();
       transcript = message.page !== null;
       before = message.page?.before ?? null;
@@ -1036,6 +1040,33 @@ export function openConversation(
     } catch (err) {
       notice(`Could not load the whole entry: ${errorMessage(err)}`);
       return false;
+    }
+  }
+
+  /** The agent's pins (BRIEF.org, "Pins"). A subagent's conversation is another one, without pins. */
+  const agentPins = (): Pin[] =>
+    subagentId !== null
+      ? []
+      : (closedEntry?.pins ?? agentMessage?.agent?.pins ?? []);
+
+  /**
+   * The lines of the pins whose blocks the page did not load, for the pin
+   * box, by offset: their entries, or null while one loads, and for good when
+   * the conversation holds no line there, as when the pin is of another
+   * conversation. A new session drops them.
+   */
+  const pinLines = new Map<number, Entry[] | null>();
+  async function loadPinLine(at: number): Promise<void> {
+    if (pinLines.has(at)) return;
+    pinLines.set(at, null);
+    const started = epoch;
+    try {
+      const line = await getJson<LineEntries>(api(`entry?at=${at}`));
+      if (started !== epoch) return;
+      pinLines.set(at, line.entries);
+      update();
+    } catch {
+      // No line at that offset: the pin shows nowhere.
     }
   }
 
@@ -2273,6 +2304,7 @@ export function openConversation(
       const followReply =
         pinned && newest !== undefined && selectedItem()?.key === newest;
       renderEntries();
+      renderPins();
       if (followReply) select(newestReply());
       // New entries below show the marker while the page does not follow the
       // bottom (see markNewBelow). Older entries and whole lines come above.
@@ -2348,10 +2380,15 @@ export function openConversation(
       watchTop();
     }
 
-    /** The node of each call or entry on the page, by block key, with the entries it shows and the subagent it links to. */
+    /** The node of each call or entry on the page, by block key, with its block, the entries it shows, and the subagent it links to. */
     let nodes = new Map<
       string,
-      { shows: Entry[]; link: string | undefined; node: HTMLElement }
+      {
+        block: ItemBlock;
+        shows: Entry[];
+        link: string | undefined;
+        node: HTMLElement;
+      }
     >();
     /** The header of each run of calls on the page, by the keys of its items. */
     let runs = new Map<string, HTMLElement>();
@@ -2390,7 +2427,7 @@ export function openConversation(
           old && old.link === link && sameEntries(old.shows, shows)
             ? old.node
             : buildNode(block);
-        nextNodes.set(block.key, { shows, link, node });
+        nextNodes.set(block.key, { block, shows, link, node });
         if (node !== old?.node && block.key === blockEditor?.key)
           mountLater = true;
         node.classList.toggle("in-run", run !== null);
@@ -2557,9 +2594,18 @@ export function openConversation(
       node.classList.add("entry");
       node.dataset.key = block.key;
       node.dataset.what = blockWhat(block);
-      // A quote's link names the block's first entry, and its line's stamp.
-      // A large line's time is the reader's guess (largeItem), and it holds
-      // nothing else, so it stamps nothing until it loads in full.
+      const part = blockAddress(block);
+      if (part) node.dataset.block = part;
+      return node;
+    }
+
+    /**
+     * The block's address, which a quote's link and a pin name: its first
+     * entry's, with its line's stamp. A large line's time is the reader's
+     * guess (largeItem), and it holds nothing else, so it stamps nothing
+     * until it loads in full.
+     */
+    function blockAddress(block: ItemBlock): string | undefined {
       const first =
         block.kind === "entry"
           ? block.entry.kind === "large"
@@ -2568,9 +2614,7 @@ export function openConversation(
           : block.kind === "artifact"
             ? block.result
             : (block.call ?? block.result);
-      const part = first && blockPart(first);
-      if (part) node.dataset.block = part;
-      return node;
+      return first ? blockPart(first) : undefined;
     }
 
     /** What a block is, for the line of a quote (quote.ts), such as "reply at 12:34". */
@@ -3270,6 +3314,269 @@ export function openConversation(
       signal,
     });
     byId("dock-line").after(agentPanel.node);
+
+    // ---------------------------------------------------------------------------
+    // Pins (BRIEF.org, "Pins"): the mark of each pinned block, and the pin
+    // box above the side chat's box, whose block the selection, the cursor,
+    // and the block commands take as one of the conversation's.
+
+    /** The selection's key of the pin box's block. */
+    const PIN_KEY = "pin";
+    const pinBox =
+      subagentId === null
+        ? createPinBox({
+            key:
+              closedId !== null ? `closed/${closedId}` : `${machine}/${pane}`,
+            // As the side chat's blocks, the pin's block follows the
+            // conversation's in the selection.
+            changed: () => {
+              if (!keysRegistered || !container.querySelector(BLOCKS)) return;
+              updateSelection();
+              point.restore();
+            },
+            action: (what, address) => {
+              if (what === "go-to") void goToPinned(address);
+              else void changePin("unpin", address);
+            },
+            signal,
+          })
+        : null;
+    if (pinBox) agentPanel.node.before(pinBox.node);
+
+    /**
+     * The block of the pin `address` that the conversation holds: on the
+     * page, or else in its line, which the pin box loads. Null without one,
+     * also while its line loads.
+     */
+    function pinnedBlock(address: string): ItemBlock | null {
+      for (const { node, block } of nodes.values())
+        if (node.dataset.block === address) return block;
+      const at = Number(address.split(".")[0]);
+      const line = pinLines.get(at);
+      if (line === undefined) void loadPinLine(at);
+      return (
+        (line ? blocks(line) : [])
+          .flatMap((b) =>
+            b.kind === "run" || b.kind === "rewind" ? b.items : [b],
+          )
+          .find((b) => blockAddress(b) === address) ?? null
+      );
+    }
+
+    /** The pin box's block: the pin's address, the entries it shows, and its node, which stays while its entries do. */
+    let pinShown: {
+      address: string;
+      shows: Entry[];
+      node: HTMLElement;
+    } | null = null;
+    function pinNode(address: string): HTMLElement | null {
+      const block = pinnedBlock(address);
+      if (!block) return null;
+      const shows = entriesOf(block);
+      if (pinShown?.address === address && sameEntries(pinShown.shows, shows))
+        return pinShown.node;
+      const node = buildNode(block);
+      node.classList.add("pin-block");
+      node.dataset.key = PIN_KEY;
+      pinShown = { address, shows, node };
+      return node;
+    }
+
+    /** The dock shows while the agent lives, and on a closed agent's page with the pin box alone. */
+    function showDock(): void {
+      const dock = byId("dock");
+      const live = agentState() !== null;
+      dock.hidden = !live && (pinBox?.node.hidden ?? true);
+      dock.classList.toggle("pins-only", !live);
+    }
+
+    /** The marks of the pinned blocks, and the pin box with the pins that the conversation holds. */
+    function renderPins(): void {
+      const pins = agentPins();
+      const marked = new Set(pins.map((p) => p.block));
+      for (const { node } of nodes.values())
+        node.classList.toggle("pinned", marked.has(node.dataset.block ?? ""));
+      if (!pinBox) return;
+      const items: PinItem[] = [];
+      for (const pin of pins) {
+        const block = pinnedBlock(pin.block);
+        if (!block) continue;
+        const words = firstWords(copyText(entriesOf(block)));
+        const what = blockWhat(block);
+        const rewound = [...nodes.values()].some(
+          ({ node }) =>
+            node.dataset.block === pin.block &&
+            node.classList.contains("rewound"),
+        );
+        items.push({
+          block: pin.block,
+          name: pin.name ?? (words.name || what),
+          what,
+          first: pin.name ? `${words.name} ${words.rest}`.trim() : words.rest,
+          rewound,
+        });
+      }
+      pinBox.show(items, pinNode);
+      if (!pinBox.isOpen()) pinShown = null;
+      showDock();
+    }
+
+    /** Pins the block `address`, or unpins it, or renames its pin. A failure shows in the echo area. */
+    async function changePin(
+      action: "pin" | "unpin" | "rename",
+      address: string,
+      name?: string | null,
+    ): Promise<boolean> {
+      const error = await post(agentUrl(machine, pane, "pins"), {
+        action,
+        block: address,
+        ...(action === "rename" && { name: name ?? null }),
+      });
+      if (error) echo(`The pin did not change: ${error}`);
+      return error === undefined;
+    }
+
+    /** C-x r m: pins the selected block, or unpins it, also the pin box's. */
+    async function pinSelected(): Promise<void> {
+      if (subagentId !== null) return echo("A subagent's page has no pins");
+      if (closedId !== null)
+        return echo(
+          "A closed agent's pins show, but only a live agent's change",
+        );
+      const node = selectedBlock();
+      if (!node) return echo("No block selected");
+      if (node.matches(SIDE_BLOCKS))
+        return echo(
+          "A side answer stays out of the conversation, so it has no pin",
+        );
+      const address =
+        node.dataset.key === PIN_KEY ? pinBox?.current() : node.dataset.block;
+      if (!address)
+        return echo("This block can be pinned once it loads in full");
+      const unpin = agentPins().some((p) => p.block === address);
+      if (!(await changePin(unpin ? "unpin" : "pin", address))) return;
+      if (unpin) echo("Unpinned");
+      else {
+        pinBox?.showPin(address, pinBox.isOpen());
+        echo("Pinned. C-x r b shows it above the prompt box");
+      }
+    }
+
+    /** C-x r l: the pins, to show one in the box, go to it, rename it, or unpin it. */
+    function listPins(): void {
+      const items = pinBox?.items() ?? [];
+      if (!items.length) {
+        echo("No pins. C-x r m pins the selected block");
+        return;
+      }
+      const entries = items.map((item) => ({
+        ...item,
+        label: item.name,
+        detail: item.first,
+        aside: item.what,
+      }));
+      openActions(
+        entries,
+        "Pins of this conversation",
+        [
+          {
+            label: "Show it in the pin box",
+            run: ([e]) => e && pinBox?.showPin(e.block, true),
+          },
+          {
+            label: "Go to the block",
+            run: ([e]) => e && void goToPinned(e.block),
+          },
+          {
+            label: "Rename",
+            run: ([e]) => {
+              if (e) renamePin(e.block, e.name);
+            },
+          },
+          ...(closedId === null
+            ? [
+                {
+                  label: "Unpin",
+                  run: (chosen: typeof entries) => {
+                    for (const e of chosen) void changePin("unpin", e.block);
+                  },
+                },
+              ]
+            : []),
+        ],
+        { signal },
+      );
+    }
+
+    function renamePin(address: string, name: string): void {
+      if (closedId !== null) {
+        echo("A closed agent's pins show, but only a live agent's change");
+        return;
+      }
+      openPalette([], `A name for “${name}”, or none for its first words`, {
+        forTyped: (typed) => {
+          const next = typed.trim();
+          return {
+            label: next ? `Rename to ${next}` : "Name it by its first words",
+            run: () => void changePin("rename", address, next || null),
+          };
+        },
+        signal,
+      });
+    }
+
+    /** Where M-. left from, which M-, goes back to: the scroll, the selection, and whether the prompt box had the keys. */
+    let pinFrom: {
+      top: number;
+      key: string | undefined;
+      prompt: boolean;
+    } | null = null;
+
+    /** M-.: goes to the pinned block in the conversation, also on an older page. Returns whether it did. */
+    async function goToPinned(address: string): Promise<boolean> {
+      const linked = blockOfHash(`#block=${address}`);
+      if (!linked) return false;
+      const from = {
+        top: view.scrollTop,
+        key: selectedItem()?.key,
+        prompt: agentPanel.node.contains(document.activeElement),
+      };
+      await goToBlock(linked);
+      const there = selectedBlock();
+      if (there?.dataset.block !== address || there.closest("#dock"))
+        return false;
+      pinFrom = from;
+      if (from.prompt) (document.activeElement as HTMLElement | null)?.blur();
+      echo("M-, goes back");
+      return true;
+    }
+
+    /** M-,: back to where M-. left from. */
+    function backFromPinned(): void {
+      if (!pinFrom) {
+        echo("M-. left no place to go back to");
+        return;
+      }
+      const { top, key, prompt } = pinFrom;
+      pinFrom = null;
+      if (key) select(key);
+      view.scrollTop = top;
+      pinned = false;
+      if (prompt) agentPanel.focus();
+    }
+
+    /** Runs a block command on the pinned block in the conversation, when the pin box's block is selected: e and r. */
+    function onPinned(run: () => void): void {
+      const address = pinBox?.current();
+      if (selectedItem()?.key !== PIN_KEY || !address) {
+        run();
+        return;
+      }
+      void goToPinned(address).then((went) => {
+        if (went) run();
+      });
+    }
+
     // A code block's button in a side answer copies its code, as in a reply.
     byId("dock").addEventListener(
       "click",
@@ -3320,7 +3627,7 @@ export function openConversation(
     /** Shows the prompt form or the answer view by the agent's status, and no panel while there is no agent. */
     function renderPanel(): void {
       const status = agentState();
-      byId("dock").hidden = status === null;
+      showDock();
       placeFacts();
       const agent = agentMessage?.agent;
       agentPanel.update(
@@ -3768,10 +4075,12 @@ export function openConversation(
 
     /** The conversation's blocks that show. */
     const BLOCKS = "#entries > [data-key]:not([hidden])";
+    /** The pin box's block: the pinned block that it shows (pins.ts). */
+    const PIN_BLOCK = "#dock .pin-block";
     /** The side chat's blocks: its questions with their answers (side.ts). */
     const SIDE_BLOCKS = "#dock .side-exchange";
-    /** The blocks that the selection and the cursor in a block's text move over: the side chat's follow the conversation's. */
-    const ITEMS = `${BLOCKS}, ${SIDE_BLOCKS}`;
+    /** The blocks that the selection and the cursor in a block's text move over: the pin box's and the side chat's follow the conversation's, in the dock's order. */
+    const ITEMS = `${BLOCKS}, ${PIN_BLOCK}, ${SIDE_BLOCKS}`;
 
     /** The side chat's question and answer with the key `key`, if it is a block of the side chat. */
     function sideBlock(key = selectedItem()?.key): SideExchange | undefined {
@@ -3790,6 +4099,7 @@ export function openConversation(
      */
     function selectedEntries(key = selectedItem()?.key): Entry[] | null {
       if (key === undefined) return null;
+      if (key === PIN_KEY) return pinShown?.shows ?? null;
       const items = nodes.has(key)
         ? [key]
         : [...runs]
@@ -4381,14 +4691,18 @@ export function openConversation(
       selectEdge: (edge) => moveSelection(`${edge}-row`),
       below: () => followBottom(false),
       // A side block shows in the side chat's box, which scrolls by itself
-      // below its sticky head.
+      // below its sticky head, and the pin box's block in the pin box, which
+      // scrolls by itself above its sticky line.
       area: (block) => {
-        const box = block?.closest<HTMLElement>(".side-box");
+        const box = block?.closest<HTMLElement>(".side-box, .pin-box");
         if (!box) return { ...readingArea(), scroller: view };
         const head = box.querySelector(".side-head");
+        const line = box.querySelector(".pin-line");
         return {
           top: (head ?? box).getBoundingClientRect()[head ? "bottom" : "top"],
-          bottom: box.getBoundingClientRect().bottom,
+          bottom: (line ?? box).getBoundingClientRect()[
+            line ? "top" : "bottom"
+          ],
           scroller: box,
         };
       },
@@ -5211,15 +5525,29 @@ export function openConversation(
         if (readOnly) echo("Only a live agent's page stops its agent");
         else agentPanel.stop();
       },
-      "edit-block": openEditor,
+      "edit-block": () => onPinned(openEditor),
       "save-edit": () => void saveEdit(),
       "cancel-edit": closeEditor,
-      rewind: () => {
-        const shown = selectedEntries();
-        const prompt = shown?.length === 1 ? shown[0] : undefined;
-        if (prompt?.kind === "prompt") askRewind(prompt.at);
-        else echo("Select a prompt to rewind to");
+      rewind: () =>
+        onPinned(() => {
+          const shown = selectedEntries();
+          const prompt = shown?.length === 1 ? shown[0] : undefined;
+          if (prompt?.kind === "prompt") askRewind(prompt.at);
+          else echo("Select a prompt to rewind to");
+        }),
+      "pin-block": () => void pinSelected(),
+      "pin-box": () => {
+        if (pinBox && !pinBox.node.hidden) pinBox.toggle();
+        else if (subagentId !== null) echo("A subagent's page has no pins");
+        else echo("No pins. C-x r m pins the selected block");
       },
+      pins: listPins,
+      "go-to-pinned": () => {
+        const address = pinBox?.current();
+        if (address) void goToPinned(address);
+        else echo("No pin to go to");
+      },
+      "back-from-pinned": backFromPinned,
       // On a closed agent's page, R resumes the agent itself.
       resume: () => {
         if (closedId !== null) {

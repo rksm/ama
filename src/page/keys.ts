@@ -1567,6 +1567,43 @@ export const CONVERSATION = [
     ],
   },
   {
+    title: "Pins, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "pin-block",
+        label: "Pin the selected block, or unpin it",
+        keys: ["C-x r m"],
+      },
+      {
+        name: "pin-box",
+        label: "Open the pin box above the prompt box, or fold it",
+        keys: ["C-x r b"],
+      },
+      {
+        name: "pins",
+        label: "List the pins, to show, rename, or unpin one",
+        keys: ["C-x r l"],
+      },
+    ],
+  },
+  {
+    title: "Pinned blocks",
+    context: "list",
+    commands: [
+      {
+        name: "go-to-pinned",
+        label: "Go to the pin box's block in the conversation",
+        keys: ["M-."],
+      },
+      {
+        name: "back-from-pinned",
+        label: "Go back to where M-. left",
+        keys: ["M-,"],
+      },
+    ],
+  },
+  {
     title: "Scrolling, also in text fields",
     context: "everywhere",
     commands: [
