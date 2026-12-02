@@ -535,7 +535,15 @@ describe("Quota's fetch and its routing policy", () => {
           ],
         };
       if (request.path === "auth-files/fields") return { status: "ok" };
-      return { status_code: 200, body: JSON.stringify(claudeUsage) };
+      const resetAt = new Date(now + 2 * 86_400_000).toISOString();
+      return {
+        status_code: 200,
+        body: JSON.stringify({
+          ...claudeUsage,
+          seven_day: { ...claudeUsage.seven_day, resets_at: resetAt },
+          seven_day_opus: { ...claudeUsage.seven_day_opus, resets_at: resetAt },
+        }),
+      };
     };
     const quota = new Quota(config(true), [here], () => {}, proxy);
     const json = await quota.get();

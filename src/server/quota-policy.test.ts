@@ -27,7 +27,7 @@ const config = (keyFile: string | null) => () => ({
   autoRefresh: true,
 });
 
-function codexAccounts(): QuotaAccount[] {
+function codexAccounts(now = NOW): QuotaAccount[] {
   return [
     {
       id: "codex-a.json",
@@ -38,15 +38,15 @@ function codexAccounts(): QuotaAccount[] {
       coolingUntil: null,
       status: "active",
       message: "",
-      observedAt: NOW,
+      observedAt: now,
       error: null,
       windows: [
         {
           name: "7d",
           used: 1,
-          resetAt: NOW + 16 * HOUR,
+          resetAt: now + 16 * HOUR,
           status: null,
-          observedAt: NOW,
+          observedAt: now,
         },
       ],
       credits: { balance: 75000, unlimited: false },
@@ -63,15 +63,15 @@ function codexAccounts(): QuotaAccount[] {
       coolingUntil: null,
       status: "active",
       message: "",
-      observedAt: NOW,
+      observedAt: now,
       error: null,
       windows: [
         {
           name: "7d",
           used: 0.1,
-          resetAt: NOW + 38 * HOUR,
+          resetAt: now + 38 * HOUR,
           status: null,
-          observedAt: NOW,
+          observedAt: now,
         },
       ],
       credits: { balance: 0, unlimited: false },
@@ -226,23 +226,25 @@ describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
       managedExclusions: {},
     });
     const stale = (now: number) =>
-      codexPool(manager.evaluate(codexAccounts(), now, STALE)).stale;
+      codexPool(manager.evaluate(codexAccounts(start), now, STALE)).stale;
     // Never applied in this run: counted from the run's start.
     expect(stale(start + STALE - 1000)).toBe(false);
     expect(stale(start + STALE + 1000)).toBe(true);
     const applied = start + 20 * MINUTE;
-    await manager.apply(codexAccounts(), async () => {}, applied, STALE);
+    await manager.apply(codexAccounts(applied), async () => {}, applied, STALE);
     expect(stale(applied + STALE - 1)).toBe(false);
     expect(stale(applied + STALE)).toBe(true);
     expect(
-      codexPool(manager.evaluate(codexAccounts(), applied, STALE)).staleAt,
+      codexPool(manager.evaluate(codexAccounts(applied), applied, STALE))
+        .staleAt,
     ).toBe(applied + STALE);
   });
 
   test("keeps a turn-on that came while a reset was applying from the reset's result", async () => {
     const manager = new QuotaPolicyManager();
+    const now = Date.now();
     manager.setEnabled("codex", false);
-    const accounts = codexAccounts().map((a) => ({ ...a, priority: 1 }));
+    const accounts = codexAccounts(now).map((a) => ({ ...a, priority: 1 }));
     let turned = false;
     await manager.apply(
       accounts,
@@ -250,7 +252,7 @@ describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
         if (!turned) manager.setEnabled("codex", true);
         turned = true;
       },
-      Date.now(),
+      now,
       STALE,
     );
     const pool = codexPool(manager.evaluate(accounts, Date.now(), STALE));
@@ -263,10 +265,10 @@ describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
     const manager = new QuotaPolicyManager();
     const start = Date.now();
     manager.setEnabled("codex", false);
-    await manager.apply(codexAccounts(), async () => {}, start, STALE);
+    await manager.apply(codexAccounts(start), async () => {}, start, STALE);
     manager.setEnabled("codex", true);
     const pool = codexPool(
-      manager.evaluate(codexAccounts(), start + 5 * MINUTE, STALE),
+      manager.evaluate(codexAccounts(start), start + 5 * MINUTE, STALE),
     );
     expect(pool.lastAppliedAt).toBeNull();
     expect(pool.stale).toBe(false);
@@ -281,7 +283,7 @@ describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
     });
     const now = Date.now();
     const view = await manager.apply(
-      codexAccounts(),
+      codexAccounts(now),
       async () => {
         throw new Error("proxy down");
       },
