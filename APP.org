@@ -105,6 +105,14 @@ A worker checked these on 2026-12-01 on storm, with Electron 45.2.1 in a private
 - GNOME matches the window to =ama.desktop= and shows its icon, with ~app.setDesktopName("ama.desktop")~.
 - A top-level ~await app.whenReady()~ in an ESM main file hangs Electron 45. The permission check handler gets ~requestingOrigin~ with a trailing =/=.
 
+** Of the Mac package
+
+A worker found these on 2026-12-02 on airy, building =Ama.app= without a screen:
+
+- The four =Electron Helper*.app= bundles of the upstream =Electron.app= have no ~CFBundleExecutable~, so a signature skipped them. =nix/app.nix= sets it from ~CFBundleName~, and ~codesign --verify --deep --strict~ passes.
+- An app started from the Dock gets no =PATH= of the user's, so =Info.plist='s ~LSEnvironment~ names the package's ~ama~ as ~AMA_BIN~. If LaunchServices keeps an old store path after a garbage collection, the bootstrap logs the error and opens =http://127.0.0.1:4781=.
+- Chromium sends a Cmd key to the page first, and Electron hands only a key that the page left alone to the menu. So ama's =s-z= wins over the Edit menu's undo. =src/app/menu.ts= says how to change that.
+
 ** Of ama
 
 - Each tab keeps its state in ~sessionStorage~: ~ama-layout~, ~ama-active-window~, ~ama-buffers~, ~herdr-dashboard-tab-name~, the overview's filters with ~filters-per-tab~, the side chats, Clippy's box, and during a reload ~ama-reload~ (=src/page/reload.ts=, which writes it in ~saveSnapshot~).
@@ -364,6 +372,7 @@ Done when Robert uses the installed app on storm.
 
 1. Build ~packages.aarch64-darwin.app~ on airy, from a copy of the files without =.git=, as AGENTS.md says.
 2. Check by hand with Robert, on airy with the lid open: =C-SPC=, Cmd-z, Cmd-c and Cmd-v with the Edit menu, Option's text, Option as Meta, Option-Left and Option-Right in and outside the prompt box, Cmd-W, Cmd-T, Cmd-Q, =C-y= of another app's text and image, and the strip's clicks and keys.
+   To start it on airy: copy the worktree without =.git= and =node_modules= to a scratch folder there, run ~git init -q && git add -A~, build ~nix build .#packages.aarch64-darwin.app~, and start it with ~$OUT/bin/ama app~ and once with ~open $OUT/Applications/Ama.app~, which checks the Dock's icon and name and ~LSEnvironment~. Also check: the menu bar shows only Ama and Edit; a second ~ama app URL~ opens a tab in the running app; =Cmd-H= hides and =Cmd-Q= quits, and the session comes back.
 3. Ask Robert in a question round how Option and the Cmd keys behave.
 4. With his OK, turn on the app in =/etc/nixos/macos/all-my-agents.nix=. He deploys by hand.
 
@@ -389,6 +398,8 @@ Done when Robert uses the app on airy.
 - How the compiled build serves the logic: check 7 of phase 0, with the server's worker.
 - The strip's look: phase 3's mockups.
 - The Mac's keys: phase 7's question round.
+- On airy, ~just test~ has three failures that this change did not bring: =src/server/start.test.ts= and =src/server/direnv.test.ts= compare =/tmp= with =/private/tmp=, and =src/conversation/antigravity-store.test.ts= gets ~SQLITE_CANTOPEN~ in ~VACUUM INTO~. They go to =docs/backlog.org=.
+- The mouse's back and forward buttons passed under Xvfb only. Robert's trial checks them on storm's Wayland desktop.
 
 * Risks
 
