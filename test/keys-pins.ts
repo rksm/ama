@@ -182,6 +182,8 @@ test("C-x r m pins the selected block, its gutter says so, and the pin box names
     ),
   ).toBe(list);
   await until(`!document.querySelector("#dock .pin-box").hidden`);
+  // The block's own command now unpins it.
+  expect(await text(".block-commands .pin")).toStartWith("unpin");
   expect(await pinLine()).toBe("Here is the list.");
   expect(await text("#dock .pin-box .pin-first")).toBe("Most urgent first.");
   expect(await boxOpen()).toBe(false);

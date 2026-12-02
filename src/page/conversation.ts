@@ -267,6 +267,7 @@ const MARKUP = `
   <p id="end" class="end" role="status"></p>
   <!-- The selected block's commands, in the right margin beside it (conversation.css). -->
   <nav class="block-commands" aria-label="The selected block">
+    <button type="button" class="pin" data-command="pin-block">pin <kbd data-key="pin-block"></kbd></button>
     <button type="button" data-command="copy-block">copy <kbd data-key="copy-block"></kbd></button>
     <button type="button" class="edit" data-command="edit-block">edit <kbd data-key="edit-block"></kbd></button>
     <button type="button" data-command="view-block">view <kbd data-key="view-block"></kbd></button>
@@ -3382,6 +3383,25 @@ export function openConversation(
       return node;
     }
 
+    /** The selected block's pin command says "unpin" on a pinned block, the one with the key `key`. A closed agent's and a subagent's page pin nothing. */
+    function showPinCommand(
+      key: string | undefined = selectedItem()?.key,
+    ): void {
+      const command = view.querySelector<HTMLElement>(".block-commands .pin");
+      if (!command) return;
+      const address =
+        key === PIN_KEY
+          ? pinBox?.current()
+          : [...root.querySelectorAll<HTMLElement>(ITEMS)].find(
+              (block) => block.dataset.key === key,
+            )?.dataset.block;
+      const on = agentPins().some((p) => p.block === address);
+      command.hidden = readOnly;
+      command.classList.toggle("on", on);
+      const word = command.firstChild as Text;
+      word.textContent = on ? "unpin " : "pin ";
+    }
+
     /** The dock shows while the agent lives, and on a closed agent's page with the pin box alone. */
     function showDock(): void {
       const dock = byId("dock");
@@ -3419,6 +3439,7 @@ export function openConversation(
       pinBox.show(items, pinNode);
       if (!pinBox.isOpen()) pinShown = null;
       showDock();
+      showPinCommand();
     }
 
     /** Pins the block `address`, or unpins it, or renames its pin. A failure shows in the echo area. */
@@ -5668,6 +5689,8 @@ export function openConversation(
         table: CONVERSATION,
         place: start.place,
         followsBottom: () => pinned,
+        // The keys tell before the selection moves.
+        onSelect: (key): void => showPinCommand(key),
         placeState: () => {
           const text = point.save();
           const prompt = agentPanel.selection();

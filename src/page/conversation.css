@@ -325,6 +325,12 @@
   .block-commands button:hover {
     color: var(--text);
   }
+  .block-commands .pin.on {
+    color: var(--pin);
+  }
+  .block-commands button[hidden] {
+    display: none;
+  }
 
   /* Narrower than the frame, as on a phone, the mode line's segments draw closer and the head of an entry takes its own line. */
   :scope.narrow .mode-line .segment {

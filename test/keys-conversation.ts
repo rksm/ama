@@ -960,7 +960,7 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
   /** The room under the agent panel, at the dock's bottom. */
   const roomBelow = () =>
     js<number>(`(() => {
-      const panel = document.getElementById("dock-line").nextElementSibling;
+      const panel = document.querySelector("#dock .agent-panel");
       return document.getElementById("dock").getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
     })()`);
   /** Opens the palette, the help, and the name's menu, and says how many of their keys show. */
@@ -1006,6 +1006,7 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
         `[...document.querySelectorAll(".window button:has(kbd)")].map((b) => [...b.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("").trim())`,
       ),
     ).toEqual([
+      "pin",
       "copy",
       "edit",
       "view",
