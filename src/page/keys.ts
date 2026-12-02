@@ -45,6 +45,35 @@ const MODIFIERS = new Set([
 ]);
 
 /**
+ * The characters of the U.S. layout's keys other than the letters, by their
+ * places, without and with Shift: what Option-key names on macOS (keyName).
+ */
+const PLACES: Record<string, readonly [string, string]> = {
+  Digit1: ["1", "!"],
+  Digit2: ["2", "@"],
+  Digit3: ["3", "#"],
+  Digit4: ["4", "$"],
+  Digit5: ["5", "%"],
+  Digit6: ["6", "^"],
+  Digit7: ["7", "&"],
+  Digit8: ["8", "*"],
+  Digit9: ["9", "("],
+  Digit0: ["0", ")"],
+  Minus: ["-", "_"],
+  Equal: ["=", "+"],
+  BracketLeft: ["[", "{"],
+  BracketRight: ["]", "}"],
+  Backslash: ["\\", "|"],
+  Semicolon: [";", ":"],
+  Quote: ["'", '"'],
+  Backquote: ["`", "~"],
+  Comma: [",", "<"],
+  Period: [".", ">"],
+  Slash: ["/", "?"],
+  Space: [" ", " "],
+};
+
+/**
  * The name of a keydown, such as "n", "N", "C-x", "M-<", "S-TAB", or "C-RET".
  * The Meta key (Cmd on macOS) is Emacs's super, "s-", as in "s-RET". A
  * printable key is its character, which already holds Shift, so "?" and "<"
@@ -52,20 +81,22 @@ const MODIFIERS = new Set([
  * composes text have no name: they stay with the browser.
  *
  * On macOS, Option composes characters: Option-x types "≈", and Option-n is
- * a dead key. Outside a text field, letters and shifted comma and period
- * get their names from their places, so Option-x is "M-x" and
- * Option-Shift-. is "M->". In a text field, Option types as usual.
+ * a dead key. So Option takes the keys' names from their places on the U.S.
+ * layout (PLACES), as Robert's Emacs takes Option as Meta: Option-x is
+ * "M-x", Option-/ is "M-/", and Option-Shift-. is "M->", also in a text
+ * field. An Option key that no table binds still types its character, since
+ * the page leaves it to the browser.
  */
-export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
+export function keyName(e: KeyPress): string | undefined {
   if (e.isComposing || MODIFIERS.has(e.key)) return undefined;
   // Firefox under GNOME on Wayland, with IBus, gives C-SPC the key
   // "Unidentified". Its place still says Space.
   let key = e.key === "Unidentified" && e.code === "Space" ? " " : e.key;
-  if (!inTextField && e.altKey && !/^[ -~]$/.test(key)) {
+  if (e.altKey && !/^[ -~]$/.test(key)) {
     const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+    const place = PLACES[e.code];
     if (letter) key = e.shiftKey ? letter : letter.toLowerCase();
-    else if (e.shiftKey && e.code === "Comma") key = "<";
-    else if (e.shiftKey && e.code === "Period") key = ">";
+    else if (place) key = place[e.shiftKey ? 1 : 0];
   }
   // Chrome on macOS gives Cmd-Shift-T the key "t", where Linux gives "T".
   // A letter names its Shift by its case, so a chord with Shift takes the
@@ -180,13 +211,14 @@ const PREFIX_ARGUMENT = {
 
 /**
  * The app-only command that goes to the tab at place `n` of the strip, on
- * s-n, as Chrome's Ctrl-1 to Ctrl-9 and Emacs's tab-bar-select-tab do.
+ * M-n, as Chrome's Alt-1 to Alt-9 on Linux and Emacs's tab-bar with the
+ * Meta modifier do. On storm Super with a digit switches the displays.
  */
 function selectTab<N extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9>(n: N) {
   return {
     name: `select-tab-${n}`,
     label: `Go to tab ${n}`,
-    keys: [`s-${n}`],
+    keys: [`M-${n}`],
     appOnly: true,
   } as const;
 }

@@ -61,6 +61,7 @@
               ''
                 app=${self.packages.${system}.app}
                 test -x "$app/libexec/all-my-agents/rollback"
+                test -x "$app/libexec/all-my-agents/launchd-serve"
                 grep -F "AMA_APP" "$app/bin/ama"
                 grep -F "AMA_BIN" "$app/bin/ama"
               ''

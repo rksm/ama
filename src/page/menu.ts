@@ -94,7 +94,7 @@ function menu(): HTMLElement {
     item.run();
   });
   made.addEventListener("keydown", (e) => {
-    const key = keyName(e, false);
+    const key = keyName(e);
     const step = menuStep(key);
     if (step) {
       const all = buttons();

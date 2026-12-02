@@ -42,9 +42,10 @@ dashboard-units: install
     bun test ./test/dashboard-units.ts
 
 # Run the base of the live code with real units: a test service on
-# nix/launcher.sh and nix/rollback.sh, fake agents, and applies of good and
-# broken commits in a scratch copy of this worktree. Like units, it uses a
-# session and folders of its own, and stops only its own units.
+# nix/launcher.sh and nix/rollback.sh (through nix/launchd-serve.sh on macOS,
+# which uses gui/<uid> and needs a logged-in GUI session), fake agents, and
+# applies of good and broken commits in a scratch copy of this worktree. Like
+# units, it uses a session and folders of its own, and stops only its own units.
 live: install
     bun test ./test/live.ts
 

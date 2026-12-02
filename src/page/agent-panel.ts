@@ -776,6 +776,13 @@ export interface AgentPanel {
   >;
   /** Sets the prompt box's height limits. */
   setHeight(height: PromptHeight): void;
+  /** The prompt box's configured height limits, in pixels, for the current window. */
+  promptLimits(): { min: number; max: number };
+  /**
+   * Tightens the prompt box's upper height limit in pixels (for the
+   * conversation page's dock budget), or null for config's prompt-max-height alone.
+   */
+  setMaxHeight(px: number | null): void;
   /**
    * Opens the agent's side chat, a new one when it has none, or sets it
    * aside (side.ts). Only a panel with `side` has one.
@@ -1423,8 +1430,20 @@ export function createAgentPanel(options: {
   /** The record's write that `queue` comes from, or 0 before the first update. */
   let queueRev = 0;
   let height = options.height;
+  /** Upper bound set by the conversation page's dock budget, or null for prompt-max-height alone. */
+  let maxHeightCap: number | null = null;
   /** A recommended reply is on its way. */
   let recommending = false;
+
+  // The lines of prompt-min-height, or the two buttons on top of each
+  // other, 6 px from the box's edges and 4 px apart (style.css).
+  const minPromptHeight = () =>
+    Math.max(
+      height.min * fontSize * LINE_HEIGHT + 2 * padding,
+      recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
+    );
+  const configuredMaxHeight = () =>
+    (options.root.clientHeight * height.max) / 100;
 
   const agentKey = () => (agent ? `${agent.machine}/${agent.pane}` : "");
 
@@ -1458,14 +1477,11 @@ export function createAgentPanel(options: {
     agent: () => agent,
     entries: conversationEntries,
     completion: options.completion,
-    // The lines of prompt-min-height, or the two buttons on top of each
-    // other, 6 px from the box's edges and 4 px apart (style.css).
-    minHeight: () =>
-      Math.max(
-        height.min * fontSize * LINE_HEIGHT + 2 * padding,
-        recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
-      ),
-    maxHeight: () => (options.root.clientHeight * height.max) / 100,
+    minHeight: minPromptHeight,
+    maxHeight: () =>
+      maxHeightCap === null
+        ? configuredMaxHeight()
+        : Math.min(configuredMaxHeight(), maxHeightCap),
     acceptButton: part<HTMLButtonElement>("button.accept"),
     refusal: () =>
       promptForm.hidden
@@ -1572,7 +1588,7 @@ export function createAgentPanel(options: {
   // The page's keys send on RET. With immediate-send off, RET types a new
   // line instead: the box keeps the key from the page's keys.
   promptBox.addEventListener("keydown", (e) => {
-    if (keyName(e, true) === "RET" && !immediateSend()) e.stopPropagation();
+    if (keyName(e) === "RET" && !immediateSend()) e.stopPropagation();
   });
   const sendTitle = () =>
     immediateSend() ? "Send (RET)" : "Send (RET starts a new line)";
@@ -2757,6 +2773,16 @@ export function createAgentPanel(options: {
     copilot: text.copilotCommands,
     setHeight(next) {
       height = next;
+      text.fit();
+    },
+    promptLimits: () => ({
+      min: minPromptHeight(),
+      max: configuredMaxHeight(),
+    }),
+    setMaxHeight(px) {
+      const next = px === null ? null : Math.max(0, Math.round(px));
+      if (next === maxHeightCap) return;
+      maxHeightCap = next;
       text.fit();
     },
     toggleSide() {

@@ -620,3 +620,81 @@ test("a closed agent's page shows its pins without a prompt box, and pins nothin
     `document.getElementById("echo").textContent.includes("only a live agent's change")`,
   );
 });
+
+test("open pin box, side chat, and a long prompt share the dock without hiding the conversation", async () => {
+  await load(new URL("/agents/local/work", base).href);
+  await until(
+    `[...document.querySelectorAll("#entries > .entry")].some((b) => b.textContent.includes("The salary is paid."))`,
+  );
+  await until(`!document.querySelector("#dock .pin-box")?.hidden`);
+  // Ensure the pin box is open on the long list, and the side chat is open.
+  if (!(await boxOpen())) await press("C-x r b");
+  await until(`!!document.querySelector("#dock .pin-box.open .pin-block")`);
+  if (
+    await js<boolean>(
+      `document.querySelector("#dock .side-box")?.matches(".aside, [hidden]") ?? true`,
+    )
+  ) {
+    await press("C-c b");
+  }
+  await until(
+    `!document.querySelector("#dock .side-box")?.matches(".aside, [hidden]")`,
+  );
+  // Fill the prompt box with 50 lines so all three boxes compete for space.
+  await js(`(() => {
+    const t = document.querySelector("#dock textarea");
+    t.value = Array.from({ length: 50 }, (_, i) => "line " + (i + 1)).join("\\n");
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  const metrics = () =>
+    js<{
+      conversation: number;
+      dockOverflow: number;
+      pinH: number;
+      sideH: number;
+      promptH: number;
+      promptScrolls: boolean;
+    }>(`(() => {
+      const head = document.querySelector(".page-head").getBoundingClientRect();
+      const dock = document.getElementById("dock");
+      const dockRect = dock.getBoundingClientRect();
+      const pin = dock.querySelector(".pin-box");
+      const side = dock.querySelector(".side-box");
+      const ta = dock.querySelector("textarea");
+      return {
+        conversation: Math.round(dockRect.top - head.bottom),
+        dockOverflow: Math.round(dock.scrollHeight - dock.clientHeight),
+        pinH: Math.round(pin.getBoundingClientRect().height),
+        sideH: Math.round(side.getBoundingClientRect().height),
+        promptH: Math.round(ta.getBoundingClientRect().height),
+        promptScrolls: ta.scrollHeight > ta.clientHeight,
+      };
+    })()`);
+  await until(
+    `(() => {
+      const head = document.querySelector(".page-head").getBoundingClientRect();
+      const dock = document.getElementById("dock");
+      const ta = dock.querySelector("textarea");
+      return dock.getBoundingClientRect().top - head.bottom >= 100 &&
+        dock.scrollHeight <= dock.clientHeight + 2 &&
+        ta.scrollHeight > ta.clientHeight;
+    })()`,
+  );
+  const open = await metrics();
+  expect(open.conversation).toBeGreaterThanOrEqual(100);
+  expect(open.dockOverflow).toBeLessThanOrEqual(2);
+  expect(open.pinH).toBeGreaterThanOrEqual(64);
+  expect(open.sideH).toBeGreaterThanOrEqual(60);
+  expect(open.promptH).toBeGreaterThanOrEqual(87);
+  expect(open.promptScrolls).toBe(true);
+
+  // Folding the pin box gives the prompt box room to grow taller.
+  await press("C-x r b");
+  await until(`!document.querySelector("#dock .pin-box.open .pin-block")`);
+  await until(
+    `Math.round(document.querySelector("#dock textarea").getBoundingClientRect().height) > ${open.promptH}`,
+  );
+  const folded = await metrics();
+  expect(folded.conversation).toBeGreaterThanOrEqual(100);
+  expect(folded.promptH).toBeGreaterThan(open.promptH);
+});

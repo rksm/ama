@@ -507,10 +507,17 @@ export function createPoint(options: {
     if (key !== undefined) options.select(key);
     const box = focusBox();
     const { top, bottom, scroller } = options.area(block);
-    if (box && box.top < top + MARGIN)
-      scroller.scrollTop += box.top - top - MARGIN;
-    else if (box && box.bottom > bottom - MARGIN)
-      scroller.scrollTop += box.bottom - bottom + MARGIN;
+    if (box) {
+      // A short pin or side box may be shorter than 2 * MARGIN + line height;
+      // cap the margin so top and bottom edges never cross.
+      const margin = Math.min(
+        MARGIN,
+        Math.max(0, (bottom - top - box.height) / 2),
+      );
+      if (box.top < top + margin) scroller.scrollTop += box.top - top - margin;
+      else if (box.bottom > bottom - margin)
+        scroller.scrollTop += box.bottom - bottom + margin;
+    }
     draw();
   }
 
@@ -756,12 +763,13 @@ export function createPoint(options: {
       focusNode !== null &&
       areaOf(focusNode).scroller !== areaOf(selection.focusNode).scroller;
     // The scroll brings the room between the two places into view.
-    const before = view.scrollTop;
+    const scroller = areaOf(selection.focusNode).scroller;
+    const before = scroller.scrollTop;
     settle();
     if (crossed) return;
     const to = focusBox();
     if (!to) return;
-    const scrolled = view.scrollTop - before;
+    const scrolled = scroller.scrollTop - before;
     const up = direction === "backward";
     const [start, end] = up
       ? [from.top - scrolled - 2, to.bottom + 2]
@@ -813,12 +821,13 @@ export function createPoint(options: {
       after === undefined &&
       blockOf(focusNode ?? null) === options.block();
     const from = focusBox();
-    const scrolled = view.scrollTop;
+    const scroller = areaOf(focusNode ?? null).scroller;
+    const scrolled = scroller.scrollTop;
     move((selection) => lineStep(selection, direction));
     const to = focusBox();
     // The move scrolls, so the two boxes compare in the text's own place.
     const lower =
-      to && from && to.top + view.scrollTop - scrolled > from.top + 1;
+      to && from && to.top + scroller.scrollTop - scrolled > from.top + 1;
     if (!leaves || !focusNode || lower) return undefined;
     // No line below: the browser went to the line's end, or stayed.
     document.getSelection()?.collapse(focusNode, focusOffset);

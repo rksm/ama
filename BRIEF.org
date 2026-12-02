@@ -56,7 +56,7 @@ What "without a restart" means for each component is a decision below. In short:
 - Live commit :: the commit whose code the running app's components run. One file names it.
 - Snapshot :: the files of one commit in a folder of their own. A component starts from a snapshot, never from a working tree.
 - Apply :: the command that checks a commit and makes it the live commit.
-- Live branch :: the git branch ~live~ on storm. Its head is the live commit.
+- Live branch :: the git branch ~live~ on a machine that applies live changes (storm or airy). Its head is the live commit.
 - Gate :: the checks that a commit must pass before an apply makes it live.
 - Health check :: what each component must answer after it took a commit.
 - Holder :: the main process of a runner's unit. It owns the agent's harness process and never changes while the agent runs.
@@ -121,13 +121,14 @@ Robert made the decisions on Ama, the desktop app, on 2026-12-01 (in six questio
 | Full tests | On 2026-11-20: speed matters in live development. A meta agent applies after the checks of the gate, and runs the whole test suite and the browser checks after the apply: in the background, or after several small and simple changes, such as UI tweaks. Everything passes before a merge into ~main~. |
 | Protection | The gate before an apply, and an automatic return to the last good commit. No canary runner, and no rescue build as a feature of its own. |
 | Branches | Later on 2026-11-19: an apply puts its commit on the branch ~live~, and a meta agent's work stays there by default. A meta agent may merge ~live~ into ~main~ with a merge commit (~--no-ff~) when that makes sense, such as before a NixOS switch. |
-| Push | The merge pushes ~main~. Nothing pushes the live branch, which stays on storm. |
+| Push | The merge pushes ~main~. Nothing pushes the live branch, which stays on storm. 2026-12-02: each machine that applies live changes (storm, airy) keeps its own local ~live~ branch. |
 | Meta line | A soft line. Only meta agents are told about the live commands, and nothing blocks another agent that calls them. |
 | Meta folder | Each meta agent works in a git worktree of its own. |
 | NixOS | Later on 2026-11-19: a meta agent may merge into ~main~ and run a NixOS switch on storm from it, both by itself. The commit that the switch makes in =/etc/nixos= needs no push. |
 | No live way | When a change cannot go live into a running agent, the agent keeps its old code and shows "needs Restart". Robert decides. Nothing restarts an agent by itself. |
 | Artifacts | 2026-11-25: an artifact's page may load from remote URLs, such as a CDN's ([[*Artifacts]]). |
 | Live machines | storm first. The design covers other machines, and they keep the deploy of the Nix package until live changes on other machines are built (=docs/backlog.org=). |
+| Live machines | 2026-12-02: airy applies on its own too, from a worktree there with airy's own ~live~ branch in =~/projects/ai/all-my-agents= (replacing the 2026-11-19 storm-only rule). storm's and airy's ~live~ branches may drift apart until a merge. ~ama live merge~ on airy fetches and pushes ~main~, and stops without changing ~main~ when the fetch or the push fails (such as while airy's GitHub key is locked). On macOS, ~launchd.agents.all-my-agents~ runs the server through a wrapper (=nix/launchd-serve.sh=) that calls =nix/rollback.sh= after a failed exit before launchd restarts it, and an apply restarts it with ~launchctl kickstart -k~. Pushing live commits to remote machines without a checkout (agent-1, tuxedo) stays on the backlog (=docs/backlog.org=). |
 | Harness switch, the way | 2026-11-25 (D1): the app writes each harness a history of its own, for every pair of harnesses. No route through CLIProxyAPI, in which the agent stays in its harness and picks another provider's model. This replaced the proposal to try that route first and to build the switch only where it served badly. |
 | Harness switch, the agent | 2026-11-25 (D2): an agent may change its harness. It keeps its ID, and the record's ~harness~ and ~profile~ change. This replaced the term "Agent", which was "one harness conversation that a runner keeps going". |
 | Harness switch, what crosses | 2026-11-25 (D3, D19): the next model gets the newest compaction's summary, then what the old harness kept next to it, then everything after: prompts, replies, tool calls with their results, and images. D19 refined D3, which said "everything since the last compaction". |
@@ -190,7 +191,7 @@ Robert confirmed these calls of the live changes' plan:
 - The components run from source snapshots, not from a compiled build, so that evaluated code and stack traces show the source's names.
 - After a reboot, the app starts from the last good live commit.
 - A failed health check moves every component back to the commit before, and the failed commit never reaches the live branch.
-- A meta agent can evaluate code in the server, in a runner's logic, and in a page. The live commands work on storm only, and a log keeps each evaluation.
+- A meta agent can evaluate code in the server, in a runner's logic, and in a page. The live commands work on Linux and macOS, and a log keeps each evaluation.
 - A meta agent starts through an action of its own, with a profile ~meta~ and instructions that explain the app and the live commands.
 - Once the base exists, every code change reaches the running app through an apply, also one of an ordinary agent.
 - A stray error in evaluated code can end the server. Robert accepted this on 2026-11-19: catching every error would also hide a broken commit's own.
@@ -200,7 +201,7 @@ Robert confirmed these defaults for Ama, the desktop app, on 2026-12-01:
 - =config.yaml= has a section ~app~: ~url~, and ~spellcheck~ with the default ~[en-US, de-DE]~. Without ~url~, the app opens =http://127.0.0.1:4781=. A URL on the command line wins. The app reads the section at launch through ~ama app --settings~.
 - The flake output ~packages.<system>.app~ is the default package plus Electron. Its ~ama~ runs the app as ~ama app~. The home-manager option ~services.all-my-agents.app.enable~ installs it. The default package stays without Chromium, so agent-1 does not change.
 - For a backend on plain HTTP, the app passes Chromium's switch ~--ignore-connections-limit~ for the backend's host.
-- The Mac's menu holds Quit, Hide, and the Edit roles. Option as Meta and the Cmd keys get decided after checks by hand on airy (=docs/backlog.org=).
+- The Mac's menu holds Quit, Hide, and the Edit roles. Option is Meta, as in Robert's Emacs (2026-12-02, "Keyboard"). The Cmd keys get decided after checks by hand on airy (=docs/backlog.org=).
 - The app saves the session after each change of a tab's layout, at most once a second, after each change of the tabs, and at quit, with an atomic write. The reopen stack keeps the last 10 tabs.
 - One instance runs. A second ~ama app~ shows the window and opens the URLs that it names as tabs.
 - The app's checks run in a private headless GNOME session or Xvfb, never on Robert's display.
@@ -307,7 +308,7 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 
 ** Operation
 
-- F90 :: Linux machines with systemd user units, and Macs with launchd jobs. The live changes run on Linux only.
+- F90 :: Linux machines with systemd user units, and Macs with launchd jobs. Live changes run on both.
 - F91 :: The dashboard tells when a machine's package or an agent's runner is older than an action needs.
 - F92 :: After a reboot, the agents that were open show as closed by the restart. One action resumes them all. A setting resumes them without the action, once per boot.
 - F93 :: A one-time import turns Herdr's open agents into closed agents, with their saved state, and converts Robert's =config.yaml=. It leaves out the agents in a sub-agent's tab. It ran on 2026-11-22 (S7.12), and its code went with S9.2.
@@ -324,7 +325,7 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 
 ** Live changes
 
-- L1 :: ~ama live apply~ makes a commit live within seconds: it rebases the commit onto the live branch, runs the gate, and moves each component to the commit.
+- L1 :: ~ama live apply~ makes a commit live within seconds: it rebases the commit onto the live branch (or keeps merge commits when ~live~ is already an ancestor, starting ~live~ from ~main~ on the first apply), runs the gate, and moves each component to the commit.
 - L2 :: An apply that fails its gate changes nothing. An apply whose health check fails goes back to the last good commit by itself.
 - L3 :: ~ama live status~ lists each running component with the commit that it runs: the server, each runner's logic, each runner's holder, each open page, and each connected desktop app.
 - L4 :: ~ama live undo~ reverts the last applied commit with a new commit and applies that.
@@ -1336,7 +1337,7 @@ The folder =~/.local/state/all-my-agents/code/= holds the live code:
 
 ~ama live apply~ runs in the caller's worktree, under one lock for the machine:
 
-1. It takes the worktree's head. It refuses a dirty tree. It rebases the head onto the live branch, and stops with the conflict when the rebase fails.
+1. It takes the worktree's head. It refuses a dirty tree. On a machine that has no ~live~ branch yet, it uses ~main~ as the base and creates ~live~ only once the commit goes live. When the base is already an ancestor of HEAD (such as after merging ~origin/main~ into ~live~), it skips ~git rebase~ so merge commits keep their parents; otherwise it refuses if the branch holds a merge commit, or rebases onto the base and stops with the conflict when the rebase fails.
 2. It runs the gate: ~just check~, the build of each page, the build of the desktop app's logic, the load check ~bun src/main.ts --help~, and the unit tests that sit next to the changed files. A failure stops the apply, and nothing changed.
 3. It makes the snapshot.
 4. It moves =current= to the commit. The move is one rename.
@@ -1352,8 +1353,8 @@ Each component names its commit. The server names it in =/api/state=. A runner n
 
 ** The branches
 
-- ~live~ :: the branch of the running app, on storm only. An apply moves it forward, one commit after the other. Nothing else commits to it.
-- ~main~ :: what other machines and the Nix package build from. ~ama live merge~ runs ~git merge --no-ff live~ and pushes ~main~. A meta agent runs it when that makes sense: before a NixOS switch, or when a piece of work is done and held in use. Robert can ask for it at any time.
+- ~live~ :: the branch of the running app on a machine that applies live changes (storm or airy). Each such machine keeps its own ~live~ branch locally, and nothing pushes ~live~. An apply moves it forward, one commit after the other, and nothing else commits to it. On a machine that has no ~live~ branch yet, the first apply starts ~live~ from ~main~ once the gate and health check pass (saying so in its output); a failed first apply does not create ~live~. When ~live~ is already an ancestor of ~HEAD~ (as when taking ~origin/main~ into ~live~), the apply skips ~git rebase~ so merge commits keep their parents; if ~live~ moved while the branch holds a merge commit, the apply stops and asks to merge ~live~ again rather than flattening the merge.
+- ~main~ :: what other machines and the Nix package build from. ~ama live merge~ fetches ~<remote>/main~ first, refuses without changing ~main~ when the fetch fails or when ~<remote>/main~ holds commits that ~live~ lacks, builds the merge commit without touching ~main~'s worktree (~git merge-tree --write-tree~ and ~git commit-tree~), pushes it to ~<remote>/main~, and fast-forwards local ~main~ only after the push succeeds. So a conflict or a failed push (such as while airy's GitHub key is locked) leaves ~main~ and its worktree untouched. A meta agent runs it when that makes sense: before a deploy, or when a piece of work is done and held in use. Robert can ask for it at any time.
 - A meta agent's branch :: a branch of its worktree, which starts at the live branch's head.
 
 Once the base exists, no change goes to ~main~ directly, also no change to a doc. An apply always restarts the server, also for a commit that changes no code: 0.2 s cost less than a rule for when to skip it.
@@ -1362,7 +1363,7 @@ Once the base exists, no change goes to ~main~ directly, also no change to a doc
 
 The service runs a launcher that Nix installs as ~ama~. The launcher starts Bun on the snapshot that =current= names, with ~NODE_ENV=production~. Without =current=, it runs the package's own build, as today. So a machine without live code works as before.
 
-The unit restarts on a failure, and an ~ExecStopPost~ script turns =current= back to =last-good= after a failed run. This covers a commit that does not start. A commit that passed its health check is the last good one, so a crash later starts the same commit again.
+On Linux, the systemd unit restarts on a failure, and an ~ExecStopPost~ script (=nix/rollback.sh=) turns =current= back to =last-good= after a failed run; an apply restarts it with ~systemctl --user restart~. On macOS, ~launchd.agents.all-my-agents~ runs the server through a wrapper (=nix/launchd-serve.sh=) that forwards ~SIGTERM~ on a clean stop (such as an apply's ~launchctl kickstart -k gui/<uid>/<label>~) and calls =nix/rollback.sh= with ~SERVICE_RESULT~ after a failed exit, before launchd's ~KeepAlive~ starts it again. Both cover a commit that does not start. A commit that passed its health check is the last good one, so a crash later starts the same commit again. All systemd and launchd knowledge for both runners and the dashboard service lives in =src/runner/units.ts=.
 
 These fixes hide a restart:
 
@@ -1445,7 +1446,7 @@ A meta agent is an agent with three things: a worktree of the app's repo, a meta
 - When a meta agent closes on request, the server removes its worktree and its branch ~meta-<id>~, if the worktree holds no changes and the branch ~live~ holds each of its commits. Otherwise both stay. A meta agent that closed in another way, such as by a restart of the machine, keeps them, since its resume needs the folder (=src/server/meta.ts=).
 - A meta agent may run a NixOS switch on storm by itself when its change needs one. The switch builds the package from the pushed ~main~, so the meta agent merges first, also by itself. ~just deploy~ commits =flake.lock= in =/etc/nixos= and does not push it.
 
-Several meta agents work side by side. The apply's lock puts their commits in an order, and each apply rebases onto the commit before.
+Several meta agents work side by side. The apply's lock puts their commits in an order, and each apply rebases onto or builds on the commit before.
 
 ** Scratch agents
 
@@ -1460,19 +1461,26 @@ A scratch agent is a throwaway agent for a quick question, in a folder of its ow
 
 | Change | What it needs |
 |--------+---------------|
-| The holder | A new package through a NixOS switch, and then each agent's Restart. |
+| The holder | A new package through a deploy (NixOS switch on storm, macOS deploy by hand on airy), and then each agent's Restart. |
 | Ama's bootstrap, preload, or host shape | Raise ~BOOTSTRAP~ (and ~NEEDS~ when the logic needs the new bootstrap), deploy the new package, and restart Ama. While a running app's bootstrap is older than ~NEEDS~, it keeps its old logic and shows an update notice in the strip. |
 | A new Electron version | Update ~electron_45~ (or its pin) and the ~electron~ dev dependency together, deploy the new package, and restart Ama. |
 | A new version of ~claude~, ~codex~, ~pi~, or of an SDK that does not fit the running harness | Each agent's Restart. |
 | A harness's command line: the profile's arguments and environment, the SDK options that become flags | Each agent's Restart. |
-| A new Bun, the launcher, the service's unit | A NixOS switch, which restarts the server. |
+| A new Bun, the launcher, the launchd wrapper, the service's unit or plist | A deploy (NixOS switch on storm, macOS deploy by hand on airy), which restarts the server. |
 | A new dependency in =bun.lock= | Nothing more: the apply installs a new =node_modules= for the new lock. |
 | A changed field of the record | Only added fields. A renamed or removed field needs a new ~proto~, as [[*The record]] and [[*Versions]] say. |
 | The apply's own code | The next apply runs the new code. |
 
 ** Live changes on other machines
 
-The first version changes storm only. agent-1 and tuxedo get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21. Bringing live commits to other machines stays on the backlog (=docs/backlog.org=). The dashboard would then send the snapshot over the SSH prefix that it already has, and each machine's pointer would follow. The Macs run the installed build too, and ~ama live apply~ and ~undo~ refuse to run there, since no systemd service restarts on a new commit.
+storm and airy each run live changes locally, from a worktree of their own checkout, with their own ~live~ branch. Their ~live~ branches may drift apart until one machine merges into ~main~ with ~ama live merge~. To take the other machine's merged commits from ~origin/main~ into this machine's ~live~ while keeping the rule that ~live~ moves only by an apply:
+
+- When this machine's ~live~ has no unmerged commits of its own (~live~ is an ancestor of ~origin/main~): in a clean worktree, run ~git fetch origin main && git switch --detach origin/main && nix develop -c ama live apply~.
+- When this machine's ~live~ also has commits of its own: in a clean worktree, run ~git fetch origin main && git switch --detach live && git merge origin/main~ (resolve any conflicts and commit), and then ~nix develop -c ama live apply~.
+
+~ama live merge~ enforces this order: if ~origin/main~ has commits that ~live~ lacks, it stops without changing ~main~ and prints that step.
+
+agent-1 and tuxedo still get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21. Pushing live commits over SSH to remote machines without a local checkout stays on the backlog (=docs/backlog.org=): the dashboard would send the snapshot over the SSH prefix that it already has, and each machine's pointer would follow.
 
 * Design of the desktop app
 
@@ -1896,7 +1904,7 @@ These rules hold on every page:
 - In a text field, only the Emacs editing keys (see below), the =C-x= keys, =M-x=, =s-R=, =C-g=, =ESC=, =s-T=, =C-T=, =s-w=, in the Ama desktop app the app-only tab and history keys (=C-TAB=, =C-S-TAB=, =C-PgDn=, =C-PgUp=, =C-S-PgDn=, =C-S-PgUp=, =M-←=, =M-→=), the window keys without =C-x= (=s-f=, =s-b=, =s-p=, =s-n=, =s-t=), the panel keys, and on the conversation page =S-↓= and =S-↑= apply. =ESC= and =C-g= leave the field and keep its text, except in a search field, such as the overview's. There =ESC= and =C-g= first empty the field and keep the focus, and leave only an empty field. In any text field, they first drop selected text and keep the cursor and the focus. =RET= leaves a search field and keeps the search. A focused button or link keeps =RET=, =SPC=, =TAB=, and =S-TAB=.
 - A browser never passes =C-n= to a page in a normal window. A Chrome app window passes it. =n= and =↓= work everywhere.
 - Robert runs the dashboard in Ama, its desktop app, since 2026-12-02 ([[*Design of the desktop app]]): Electron with a tab strip of its own, whose window passes every key except the zoom keys to the page first, =C-w= and =C-n= too. Before, he ran it as a Chrome app with tabs, which retired that day, with storm's Chrome flags for it. A browser can still install the dashboard as a web app: the frame links the web app manifest =src/page/app.webmanifest=, and the server serves its icon at =/icon.svg=. =docs/keys.org= holds the tests of the Chrome app's time.
-- On macOS, Option composes characters. Outside text fields, an =M-= letter key takes its letter from the physical key. =M-<= and =M->= also use the physical keys: Option-Shift-comma and Option-Shift-period. In a text field, Option types as usual, so =ñ= or =π= never act as a key there. The palette's search field is the exception: there Option keys take their names from the physical keys too, so =M-n=, =M-p=, =M-<=, and =M->= work, and an Option key that the palette does not bind still types its character. In a page's list, =Home= and =End= also move to the first or last item. macOS takes =C-↑= and =C-↓= for Mission Control, so =M-n= and =M-p= move between group headers there.
+- On macOS, Option composes characters. Since 2026-12-02, Option is Meta everywhere, also in text fields, as in Robert's Emacs (~mac-option-modifier~ ~meta~): an Option key takes its name from the physical key on the U.S. layout, so Option-x is =M-x=, Option-/ is =M-/=, and Option-Shift-comma is =M-<=. An Option key that no table binds still types its character, such as =ñ= or =π=. In a page's list, =Home= and =End= also move to the first or last item. macOS takes =C-↑= and =C-↓= for Mission Control, so =M-n= and =M-p= move between group headers there.
 
 *** The overview
 
@@ -1966,7 +1974,7 @@ These commands of the list have no default keys, so the palette is their way in:
 
 See [[*Agent actions]].
 
-Everywhere, also in text fields, =M-x= opens the command palette. =s-R= opens the palette's last list again (see the palette below). =C-g= and =ESC= cancel, in this order: a waiting prefix, the search field's text, a text field's selected text, the panel, and a text field. =s-T=, =C-T= (=Ctrl-Shift-T=), and =C-x t 2= open the overview in a new tab (~new-tab~); in the Ama desktop app it calls the bridge, and in a browser it opens a tab itself. =C-T= reaches the page only in an app window: a normal browser window keeps it to reopen a closed tab. On macOS, the menu of an installed Chrome app has no New Tab, so the page opens the tab itself. =C-T= opens a tab also from a text field, where =C-t= transposes characters. =C-x t 0= and =s-w= close the tab, and the window with its last tab, as Emacs's =C-x t 0= closes a tab (~close-tab~); in the Ama desktop app it calls the bridge. A browser lets a page close only a tab with one page in its history, or one that a script opened. Otherwise the echo area says that the browser keeps the tab open. =C-x t r= (~rename-tab~) asks in the palette for a name of the tab. The tab then shows the name as its title on each page. The name takes the place of the page's own title, such as the conversation page's agent. An empty name brings the page's own title back. The tab's ~sessionStorage~ keeps the name, so it lasts through a reload and a restored tab, and a new tab starts without one. In the Ama desktop app, these app-only commands take their keys too: =C-TAB=, =C-PgDn=, and =C-x t o= (~next-tab~), =C-S-TAB=, =C-PgUp=, and =C-x t O= (~previous-tab~), =C-S-PgDn= and =C-x t m= (~move-tab-right~), =C-S-PgUp= (~move-tab-left~), =C-x t u= (~reopen-tab~), =C-x t RET= (~switch-to-tab~, which lists the app's tabs in the palette), =s-1= to =s-9= (~select-tab-1~ to ~select-tab-9~, the tab at that place of the strip, or an echo that there is none), =C-x t 1= (~close-other-tabs~), and =M-←= and =M-→= (~history-back~ and ~history-forward~). In a browser they take no keys, so the browser keeps =C-PgDn=, =C-TAB=, =M-←=, and the rest, and running one from the palette says that it needs the Ama app. ~edit-config~ and ~edit-snippet~, without default keys, open =config.yaml= and snippets in =$EDITOR= (see [[*Config file]] and [[*Snippets]]).
+Everywhere, also in text fields, =M-x= opens the command palette. =s-R= opens the palette's last list again (see the palette below). =C-g= and =ESC= cancel, in this order: a waiting prefix, the search field's text, a text field's selected text, the panel, and a text field. =s-T=, =C-T= (=Ctrl-Shift-T=), and =C-x t 2= open the overview in a new tab (~new-tab~); in the Ama desktop app it calls the bridge, and in a browser it opens a tab itself. =C-T= reaches the page only in an app window: a normal browser window keeps it to reopen a closed tab. On macOS, the menu of an installed Chrome app has no New Tab, so the page opens the tab itself. =C-T= opens a tab also from a text field, where =C-t= transposes characters. =C-x t 0= and =s-w= close the tab, and the window with its last tab, as Emacs's =C-x t 0= closes a tab (~close-tab~); in the Ama desktop app it calls the bridge. A browser lets a page close only a tab with one page in its history, or one that a script opened. Otherwise the echo area says that the browser keeps the tab open. =C-x t r= (~rename-tab~) asks in the palette for a name of the tab. The tab then shows the name as its title on each page. The name takes the place of the page's own title, such as the conversation page's agent. An empty name brings the page's own title back. The tab's ~sessionStorage~ keeps the name, so it lasts through a reload and a restored tab, and a new tab starts without one. In the Ama desktop app, these app-only commands take their keys too: =C-TAB=, =C-PgDn=, and =C-x t o= (~next-tab~), =C-S-TAB=, =C-PgUp=, and =C-x t O= (~previous-tab~), =C-S-PgDn= and =C-x t m= (~move-tab-right~), =C-S-PgUp= (~move-tab-left~), =C-x t u= (~reopen-tab~), =C-x t RET= (~switch-to-tab~, which lists the app's tabs in the palette), =M-1= to =M-9= (~select-tab-1~ to ~select-tab-9~, the tab at that place of the strip, or an echo that there is none; on a Mac, outside a text field, where Option with a digit types a character), =C-x t 1= (~close-other-tabs~), and =M-←= and =M-→= (~history-back~ and ~history-forward~). In a browser they take no keys, so the browser keeps =C-PgDn=, =C-TAB=, =M-←=, and the rest, and running one from the palette says that it needs the Ama app. ~edit-config~ and ~edit-snippet~, without default keys, open =config.yaml= and snippets in =$EDITOR= (see [[*Config file]] and [[*Snippets]]).
 
 In the agent panel, =RET=, =C-RET=, =s-RET=, and =C-c C-c= send the prompt. =M-RET= (~steer~) sends it into the agent's running turn (see [[*Agent actions]]). =C-c C-k= stops the agent's turn. =M-r= searches the prompts sent before, =C-M-s= stages the prompt, =C-M-S= (=Ctrl=, =Alt=, and =Shift= with =s=) takes the newest staged prompt back, =C-c u= takes the newest queued prompt out of the queue, and =M-↑= and =M-↓= step through the prompts sent before (see [[*Agent actions]]). In the question form, the keys of ~send~ go on to the next question, and on the last one they submit. =RET= there does the same through ~answer-question~ of its own, so that config.yaml can take =RET= off ~send~ and keep it in the form. =C-j= and =S-RET= start a new line in the prompt.
 
@@ -2756,7 +2764,7 @@ Robert pins a block of a conversation that he keeps coming back to, such as the 
 
 The conversation page (=src/page/pins.ts=, =src/page/conversation.ts=):
 - A pinned block says "pinned" under its time in the gutter. The selected block's commands in the right margin start with "pin", which says "unpin" in the pins' cyan on a pinned block, and does what =C-x r m= does.
-- The pin box sits in the dock above the side chat's box, and both above the prompt box. Folded, it is one line: the pin's name, what and when, such as "reply at 08:08", the block's next words, and with several pins "‹ 1/2 ›" to step through them. Open, the pinned block shows above that line, as the conversation renders it, and scrolls inside the box. The line then offers "go to", "unpin", and "fold". =C-x r b= or a click on the line opens or folds it. Whether it is open, and which pin it shows, hold per agent for the browser tab, in ~sessionStorage~, as the side chat does, so every window of the agent shows the same.
+- The pin box sits in the dock above the side chat's box, and both above the prompt box. Folded, it is one line: the pin's name, what and when, such as "reply at 08:08", the block's next words, and with several pins "‹ 1/2 ›" to step through them. Open, the pinned block shows above that line, as the conversation renders it, and scrolls inside the box. The line then offers "go to", "unpin", and "fold". =C-x r b= or a click on the line opens or folds it. Whether it is open, and which pin it shows, hold per agent for the browser tab, in ~sessionStorage~, as the side chat does, so every window of the agent shows the same. The dock's open boxes (pin box, side chat, question form, completion list, and growing prompt box) share a height budget below the sticky header (=src/page/dock-height.ts=) so they stay on screen together, each scrolling inside itself, without hiding the conversation above the dock.
 - The open box's block is one of the page's blocks, as a side answer is: the selection, the cursor in a block's text, and the search go from the conversation's last block into the pin's block, on into the side chat's blocks, and into the prompt box, and back. Opening the box from the prompt box leaves the focus there.
 - The block commands act on the pin's block as on the conversation's: copy (=w w=, =w b=), quote (=w >=, =w <=), view (=C-c '=), and unpin (=C-x r m=). Edit (=e=) and rewind (=r=) first go to the block in the conversation, and act there.
 - The conversation, the open pin box, and the open side chat are the page's parts, in that order above the prompt box. =M->= goes to the end of the part that holds the cursor, and from there to the end of the next part, and last to the end of the prompt box. =M-<= goes the other way, to the parts' starts. With ~windmove-prompts~, =s-n= and =s-p= step from part to part and into the prompt box, each part back to where its cursor last was, and go on to the window above or below only from the conversation or the prompt box (see [[*Frame and buffers]]).
@@ -3226,8 +3234,8 @@ The other commands need no dashboard:
 - The module also puts the package on Robert's ~PATH~, for the CLI and the machine commands.
 - It runs ~ama serve~ as a systemd user service on Linux and a launchd agent on macOS. The service must find ~codex~ and ~ssh~, and use Robert's SSH config and Codex login. The macOS agent uses the Nix profile's programs and starts at login. Its log is =~/Library/Logs/all-my-agents.log=. The Linux service starts and stops with the desktop session (~graphical-session.target~): the desktop's opener needs its display variables, and a service that started before the desktop, as at boot with lingering, lacks them.
 - Each agent's runner is a unit of its own, so a restart of the service touches no agent ([[*The runner]]). On Linux it is a systemd user unit. Without lingering, systemd stops the runners at the user's last logout, so the module warns when NixOS leaves lingering off. On macOS it is a launchd job of the user's Background domain, which needs nothing from the module.
-- ~ama live apply~ and ~undo~ refuse to run on macOS: the Macs run the installed build ([[*Live changes on other machines]]).
-- The service runs the live code through a launcher, and a rollback after a failed run ([[*The server across an apply]]).
+- ~ama live apply~ and ~undo~ run on both Linux and macOS ([[*Live changes on other machines]]). On macOS the default service label is home-manager's ~org.nix-community.home.all-my-agents~, restarted with ~launchctl kickstart -k gui/<uid>/<label>~.
+- The service runs the live code through a launcher (=nix/launcher.sh=), and a rollback (=nix/rollback.sh=) after a failed run: systemd's ~ExecStopPost~ on Linux, and the launchd wrapper (=nix/launchd-serve.sh=) on macOS ([[*The server across an apply]]).
 - The package includes the GNU tools that its transcript scripts need, also on macOS.
 - =/etc/nixos= enables the module for storm, with the machine's name as the session, and runs ~tailscale serve~ for it (see [[*Tailscale]]).
 - ~just deploy [HOST...]~ deploys a change to NixOS hosts, by default this machine. It deploys the pushed ~main~, which the flake input names, not the working tree. It updates the input in =/etc/nixos=, checks each host's =config.yaml= with the new code, switches, commits =flake.lock= there without pushing, and checks that the service restarted, answers, and took its config. Like any deploy, it runs only after Robert says so. The Macs deploy from =/etc/nixos/macos= by hand.
@@ -3248,7 +3256,7 @@ Robert opens the dashboard from his other machines at =https://storm.example.ts.
 
 - Unit tests run the runner's code in the test process with the fake harness, without a unit.
 - Unit tests of an adapter replay recorded protocol lines through a fake child process and check the record and the answers. The lines are fixtures under =src/runner/fixtures/<harness>/=.
-- The smoke check and the browser checks start fake agents as real units: systemd user units on Linux, and launchd jobs on macOS. ~just live~ runs on Linux only, as the live changes do.
+- The smoke check, the browser checks, and ~just live~ start fake agents (and for ~just live~, a test dashboard service) as real units: systemd user units on Linux, and launchd jobs on macOS.
 - ~just app~ (=test/app*.ts=) runs Ama against fake agents inside a private headless GNOME Wayland session with IBus (=test/gnome-session.ts=) or a private Xvfb display with =xdotool=, never on Robert's display, with temporary ~HOME~ and ~--user-data-dir~. The checks that use =test/gnome-session.ts='s ~buildApp~ run ~$AMA_APP~ when it is set (such as ~$(nix build .#app --print-out-paths)/libexec/all-my-agents/ama-app~), else build the app's files with ~bun build~ and run ~$AMA_ELECTRON~ or nixpkgs's ~electron_45~. =test/app.ts=, =test/app-chrome.ts=, and =test/app-session.ts= always build the files and take Electron from ~$AMA_ELECTRON~ or nixpkgs.
 - A test stops only the units that it started, by the names it gave them.
 - A live check runs a real harness in a scratch folder, with copies of the configs (~CLAUDE_CONFIG_DIR~, ~CODEX_HOME~, ~PI_CODING_AGENT_DIR~), in a session of its own.

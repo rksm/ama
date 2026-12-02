@@ -3691,7 +3691,7 @@ function editingKey(name: string): boolean {
 document.addEventListener(
   "keydown",
   (e) => {
-    const name = (avyRuns() || goTo || isearch) && keyName(e, true);
+    const name = (avyRuns() || goTo || isearch) && keyName(e);
     if (!name) return;
     const command = commandOf(name, contexts());
     const took = avyRuns()
@@ -3720,11 +3720,11 @@ document.addEventListener("keydown", (e) => {
   const focus = document.activeElement;
   if (focus instanceof HTMLElement && focus.closest("dialog:not([open])"))
     focus.blur();
-  // The palette's field is a search, so Option keys there take their names
-  // from their places, as outside text fields: M-n, M-<. An unbound one
-  // still types its character, since the page leaves it to the browser.
+  // Option keys take their names from their places (keyName): M-n, M-<. An
+  // unbound one still types its character, since the page leaves it to the
+  // browser.
   const field = document.activeElement;
-  const name = keyName(e, isTextField(field) && !paletteDialog.contains(field));
+  const name = keyName(e);
   if (!name) return;
   // An open popover, such as the overview's status menu, keeps all its
   // keys. The browser closes it on ESC.
@@ -3937,7 +3937,7 @@ const MOVE_KEYS: Record<string, Commands<[typeof EDITING]>> = {
 // cursors, they move each cursor. This runs after the page's keys, so a key
 // that the page took stays with it, as → on Copilot's suggestion.
 document.addEventListener("keydown", (e) => {
-  const move = MOVE_KEYS[keyName(e, true) ?? ""];
+  const move = MOVE_KEYS[keyName(e) ?? ""];
   if (!move || e.defaultPrevented) return;
   // At the start of a page's prompt box, ← and C-← go on into the page's
   // text, as C-b and M-b do, and so does ↑ on the box's first line, as C-p.

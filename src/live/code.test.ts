@@ -88,3 +88,99 @@ test("a snapshot holds the commit's source, names its commit, and links the modu
   await snapshot(repo, first, env);
   expect(await readFile(join(dir, "src", "main.ts"), "utf8")).toBe("changed");
 });
+
+test("launchd-serve rolls current back on a failed exit, and leaves it alone on a clean stop", async () => {
+  const wrapper = new URL("../../nix/launchd-serve.sh", import.meta.url)
+    .pathname;
+  const rollback = new URL("../../nix/rollback.sh", import.meta.url).pathname;
+  const state = join(root, "launchd-state");
+  const wenv = { ...env, AMA_STATE_DIR: state, AMA_ROLLBACK: rollback };
+  const good = "a".repeat(40);
+  const bad = "b".repeat(40);
+  await mkdir(codeDir(wenv), { recursive: true });
+  await movePointer(wenv, "last-good", good);
+  await movePointer(wenv, "current", bad);
+
+  // Clean stop via SIGTERM when the child handles SIGTERM and exits 0.
+  const ready = join(root, "ready");
+  const clean = Bun.spawn(
+    [
+      wrapper,
+      "bash",
+      "-c",
+      `trap 'exit 0' TERM; : > "${ready}"; sleep 30 & wait $!`,
+    ],
+    { env: wenv, stdout: "ignore", stderr: "pipe" },
+  );
+  for (let i = 0; i < 200 && !existsSync(ready); i++) await Bun.sleep(10);
+  expect(existsSync(ready)).toBe(true);
+  clean.kill("SIGTERM");
+  expect(await clean.exited).toBe(0);
+  expect(readPointer(wenv, "current")).toBe(bad);
+
+  // Clean stop via SIGTERM when the child dies from the forwarded SIGTERM.
+  const ready2 = join(root, "ready2");
+  const termChild = Bun.spawn(
+    [wrapper, "bash", "-c", `: > "${ready2}"; exec sleep 30`],
+    { env: wenv, stdout: "ignore", stderr: "pipe" },
+  );
+  for (let i = 0; i < 200 && !existsSync(ready2); i++) await Bun.sleep(10);
+  expect(existsSync(ready2)).toBe(true);
+  termChild.kill("SIGTERM");
+  expect(await termChild.exited).toBe(143);
+  expect(readPointer(wenv, "current")).toBe(bad);
+
+  // Stop via SIGTERM when the child exits non-zero during stop rolls back.
+  const ready3 = join(root, "ready3");
+  const failOnTerm = Bun.spawn(
+    [
+      wrapper,
+      "bash",
+      "-c",
+      `trap 'exit 1' TERM; : > "${ready3}"; sleep 30 & wait $!`,
+    ],
+    { env: wenv, stdout: "ignore", stderr: "pipe" },
+  );
+  for (let i = 0; i < 200 && !existsSync(ready3); i++) await Bun.sleep(10);
+  expect(existsSync(ready3)).toBe(true);
+  failOnTerm.kill("SIGTERM");
+  expect(await failOnTerm.exited).toBe(1);
+  expect(readPointer(wenv, "current")).toBe(good);
+  await movePointer(wenv, "current", bad);
+
+  // Non-zero exit rolls current back to last-good.
+  const failed = Bun.spawn([wrapper, "bash", "-c", "exit 1"], {
+    env: wenv,
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  expect(await failed.exited).toBe(1);
+  expect(await new Response(failed.stderr).text()).toContain(
+    `ended with exit-code on ${bad}, so it goes back to ${good}`,
+  );
+  expect(readPointer(wenv, "current")).toBe(good);
+
+  // Child killed by SIGKILL rolls current back to last-good.
+  await movePointer(wenv, "current", bad);
+  const killed = Bun.spawn([wrapper, "bash", "-c", "kill -KILL $$"], {
+    env: wenv,
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  expect(await killed.exited).toBe(137);
+  expect(await new Response(killed.stderr).text()).toContain(
+    `ended with signal on ${bad}, so it goes back to ${good}`,
+  );
+  expect(readPointer(wenv, "current")).toBe(good);
+
+  // Without last-good, a failed exit removes current so the package build runs.
+  await movePointer(wenv, "last-good", null);
+  await movePointer(wenv, "current", bad);
+  const noGood = Bun.spawn([wrapper, "bash", "-c", "exit 1"], {
+    env: wenv,
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  expect(await noGood.exited).toBe(1);
+  expect(readPointer(wenv, "current")).toBeNull();
+});

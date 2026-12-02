@@ -134,10 +134,16 @@ in
       Install.WantedBy = [ "graphical-session.target" ];
     };
 
+    # The wrapper starts the server and, on a failed exit, runs rollback so
+    # code/current goes back to last-good before launchd restarts the job
+    # (BRIEF.org, "The server across an apply").
     launchd.agents.all-my-agents = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
       enable = true;
       config = {
-        ProgramArguments = command;
+        ProgramArguments = [
+          "${cfg.package}/libexec/all-my-agents/launchd-serve"
+        ]
+        ++ command;
         RunAtLoad = true;
         KeepAlive = true;
         ThrottleInterval = 5;

@@ -80,9 +80,10 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     mkdir -p "$out/bin" "$out/libexec/all-my-agents"
 
-    # Keep the default package's rollback script reachable under $out, since
-    # the home-manager systemd service runs it in ExecStopPost.
+    # Keep the default package's rollback and launchd wrapper scripts reachable
+    # under $out, since the home-manager service runs them.
     ln -s ${all-my-agents}/libexec/all-my-agents/rollback "$out/libexec/all-my-agents/rollback"
+    ln -s ${all-my-agents}/libexec/all-my-agents/launchd-serve "$out/libexec/all-my-agents/launchd-serve"
   ''
   + (
     if isDarwin then
