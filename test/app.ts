@@ -1,9 +1,9 @@
 // End-to-end check of Ama, the Electron desktop app (BRIEF.org, "Checks"):
 // builds bootstrap.js, preload.cjs, and logic.js with `bun build`, runs
-// electron_45 inside a private Xvfb display (never Robert's display) with a
-// temporary HOME and --user-data-dir against a test dashboard of fake agents
-// behind a stand-in proxy that serves /api/app/logic, /api/app/events, and
-// /api/eval/:token.
+// electron_45 inside a private headless GNOME session (never Robert's display)
+// with a temporary HOME and --user-data-dir against a test dashboard of fake
+// agents behind the stand-in app server of test/electron.ts, which serves
+// /api/app/logic, /api/app/events, and /api/eval/:token.
 //
 // Checks:
 // - tabs open, switch, close, and keep independent sessionStorage;
@@ -18,7 +18,6 @@
 //   the JSON answer with Origin.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -27,235 +26,47 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { NEEDS } from "../src/app/needs.ts";
-import type { EvalAnswer } from "../src/live/answer.ts";
-import { APP_ROUTES, RESTORED_KEY } from "../src/shared/app.ts";
+import { RESTORED_KEY } from "../src/shared/app.ts";
 import { startTestDashboard } from "./browser.ts";
+import {
+  type AppServer,
+  type CdpTarget,
+  cdpEval,
+  cdpSend,
+  freePort,
+  startAppServer,
+  stripTarget,
+  tabTargets,
+  listTargets as targetsOn,
+  waitForApp,
+} from "./electron.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
-import { cleanUp, type Gnome, startGnome, tool } from "./gnome-session.ts";
+import {
+  bundleApp,
+  cleanUp,
+  findElectron,
+  type Gnome,
+  startGnome,
+  writeFakeAma,
+} from "./gnome-session.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
 const CHECK_MS = 60_000;
-
-interface CdpTarget {
-  id: string;
-  type: string;
-  url: string;
-  title: string;
-  webSocketDebuggerUrl?: string;
-}
-
-/** Finds a free TCP port on 127.0.0.1. */
-async function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const srv = createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("could not get free port")));
-        return;
-      }
-      const { port } = addr;
-      srv.close((err) => (err ? reject(err) : resolvePort(port)));
-    });
-  });
-}
-
-/** Locates electron_45 from AMA_ELECTRON or nixpkgs pinned by flake.lock. */
-async function findElectron(): Promise<string> {
-  if (process.env.AMA_ELECTRON) return process.env.AMA_ELECTRON;
-  return tool("electron_45", "electron");
-}
-
-/** Builds bootstrap.js, preload.cjs, and logic.js into `dir` using `bun build`. */
-async function buildApp(dir: string): Promise<void> {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name: "Ama", type: "module", main: "bootstrap.js" }),
-  );
-  const jobs: [string, string, "esm" | "cjs"][] = [
-    ["src/app/bootstrap.ts", "bootstrap.js", "esm"],
-    ["src/app/preload.ts", "preload.cjs", "cjs"],
-    ["src/app/logic.ts", "logic.js", "esm"],
-  ];
-  for (const [entry, out, format] of jobs) {
-    const proc = Bun.spawn(
-      [
-        "bun",
-        "build",
-        join(ROOT, entry),
-        "--target=node",
-        `--format=${format}`,
-        "--external=electron",
-        `--outfile=${join(dir, out)}`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    const [code, err] = await Promise.all([
-      proc.exited,
-      new Response(proc.stderr).text(),
-    ]);
-    if (code !== 0) {
-      throw new Error(`bun build ${entry} failed: ${err}`);
-    }
-  }
-}
-
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-/** Dispatches a single CDP command on a short-lived WebSocket connection. */
-async function cdpSend<T = unknown>(
-  wsUrl: string,
-  method: string,
-  params: Record<string, unknown> = {},
-): Promise<T> {
-  return new Promise((resolveCmd, rejectCmd) => {
-    const ws = new WebSocket(wsUrl);
-    const timer = setTimeout(() => {
-      ws.close();
-      rejectCmd(new Error(`CDP timeout calling: ${method}`));
-    }, 10_000);
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ id: 1, method, params }));
-    };
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(String(ev.data)) as {
-        id?: number;
-        result?: T;
-        error?: { message: string };
-      };
-      if (msg.id !== 1) return;
-      clearTimeout(timer);
-      ws.close();
-      if (msg.error) {
-        rejectCmd(new Error(msg.error.message));
-      } else {
-        resolveCmd(msg.result as T);
-      }
-    };
-    ws.onerror = () => {
-      clearTimeout(timer);
-      rejectCmd(new Error(`CDP WebSocket error for ${wsUrl}`));
-    };
-  });
-}
-
-/** Evaluates JS in a CDP target via a short-lived WebSocket connection. */
-async function cdpEval<T>(wsUrl: string, expression: string): Promise<T> {
-  const res = await cdpSend<{
-    result?: { value?: T };
-    exceptionDetails?: {
-      text: string;
-      exception?: { description?: string };
-    };
-  }>(wsUrl, "Runtime.evaluate", {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  });
-  if (res.exceptionDetails) {
-    throw new Error(
-      res.exceptionDetails.exception?.description ?? res.exceptionDetails.text,
-    );
-  }
-  return res.result?.value as T;
-}
 
 describe("Ama desktop app", () => {
   let session: FakeSession;
   let dashboard: Awaited<ReturnType<typeof startTestDashboard>>;
-  let proxy: Bun.Server<undefined>;
+  let appServer: AppServer;
   let gnome: Gnome | undefined;
   let electronPid: number | undefined;
   let cdpPort = 0;
   let openedLinksFile = "";
   let baseLogicCode = "";
 
-  // Stand-in app server state for /api/app/logic, /api/app/events, /api/eval/:token.
-  const bundles = new Map<string, { js: string; needs: number }>();
-  let currentCode: { hash: string; needs: number } = { hash: "", needs: NEEDS };
-  let failPath502: string | null = null;
-  const sseClients = new Set<{
-    appId: string;
-    code: string | null;
-    bootstrap: string | null;
-    send: (text: string) => void;
-  }>();
-  const pendingEvals = new Map<
-    string,
-    { js: string; origin: string | null; resolve: (ans: EvalAnswer) => void }
-  >();
-
-  function broadcastCode(hash: string, needs: number): void {
-    currentCode = { hash, needs };
-    const msg = `event: code\ndata: ${JSON.stringify(currentCode)}\n\n`;
-    for (const client of sseClients) client.send(msg);
-  }
-
-  async function runAppEval(js: string): Promise<{
-    answer: EvalAnswer;
-    origin: string | null;
-  }> {
-    await waitFor(() => sseClients.size > 0, "connected app SSE stream");
-    const client = [...sseClients][sseClients.size - 1];
-    if (!client) throw new Error("no connected app client");
-    const token = crypto.randomUUID();
-    const result = Promise.withResolvers<EvalAnswer>();
-    const entry = {
-      js,
-      origin: null as string | null,
-      resolve: result.resolve,
-    };
-    pendingEvals.set(token, entry);
-    client.send(`event: eval\ndata: ${token}\n\n`);
-    const answer = await Promise.race([
-      result.promise,
-      Bun.sleep(10_000).then(() => {
-        throw new Error("timed out waiting for app eval answer");
-      }),
-    ]);
-    pendingEvals.delete(token);
-    return { answer, origin: entry.origin };
-  }
-
-  async function listTargets(): Promise<CdpTarget[]> {
-    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-    return (await res.json()) as CdpTarget[];
-  }
-
-  async function findStripTarget(): Promise<CdpTarget> {
-    let found: CdpTarget | undefined;
-    await waitFor(async () => {
-      const targets = await listTargets();
-      found = targets.find(
-        (t) =>
-          t.type === "page" &&
-          t.url.startsWith("data:text/html") &&
-          Boolean(t.webSocketDebuggerUrl),
-      );
-      return Boolean(found);
-    }, "strip WebContentsView target");
-    if (!found) throw new Error("strip target missing");
-    return found;
-  }
-
-  async function listTabTargets(): Promise<CdpTarget[]> {
-    const origin = `http://127.0.0.1:${proxy.port}`;
-    const targets = await listTargets();
-    return targets.filter(
-      (t) =>
-        t.type === "page" &&
-        t.url.startsWith(origin) &&
-        Boolean(t.webSocketDebuggerUrl),
-    );
-  }
+  const listTargets = () => targetsOn(cdpPort);
+  const listTabTargets = () => tabTargets(cdpPort, appServer.origin);
+  const findStripTarget = () => stripTarget(cdpPort);
 
   beforeAll(async () => {
     session = fakeSession("app");
@@ -268,120 +79,10 @@ describe("Ama desktop app", () => {
     await fetch(new URL("/", dashboard.url));
 
     const appDir = join(session.dir, "app");
-    await buildApp(appDir);
+    bundleApp(appDir);
     baseLogicCode = readFileSync(join(appDir, "logic.js"), "utf8");
-    const baseHash = sha256(baseLogicCode);
-    bundles.set(baseHash, { js: baseLogicCode, needs: NEEDS });
-    currentCode = { hash: baseHash, needs: NEEDS };
+    appServer = startAppServer(dashboard.url, baseLogicCode);
 
-    // Reverse proxy in front of startTestDashboard that also serves the app routes.
-    proxy = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      idleTimeout: 0,
-      fetch: async (req) => {
-        const url = new URL(req.url);
-        if (url.pathname === APP_ROUTES.logic) {
-          const requested = url.searchParams.get("hash");
-          const hash = requested ?? currentCode.hash;
-          const entry = bundles.get(hash);
-          if (!entry) return new Response("not found", { status: 404 });
-          return new Response(entry.js, {
-            headers: {
-              "Content-Type": "text/javascript; charset=utf-8",
-              "Cache-Control": "no-store",
-              "X-Ama-Needs": String(entry.needs),
-              "X-Ama-Hash": hash,
-            },
-          });
-        }
-        if (url.pathname === APP_ROUTES.events) {
-          const encoder = new TextEncoder();
-          let entry:
-            | {
-                appId: string;
-                code: string | null;
-                bootstrap: string | null;
-                send: (text: string) => void;
-              }
-            | undefined;
-          const body = new ReadableStream<Uint8Array>({
-            start(controller) {
-              const send = (text: string) => {
-                try {
-                  controller.enqueue(encoder.encode(text));
-                } catch {
-                  if (entry) sseClients.delete(entry);
-                }
-              };
-              entry = {
-                appId: url.searchParams.get("app-id") ?? "",
-                code: url.searchParams.get("code"),
-                bootstrap: url.searchParams.get("bootstrap"),
-                send,
-              };
-              sseClients.add(entry);
-              send("retry: 300\n\n");
-              send(`event: code\ndata: ${JSON.stringify(currentCode)}\n\n`);
-            },
-            cancel() {
-              if (entry) sseClients.delete(entry);
-            },
-          });
-          return new Response(body, {
-            headers: {
-              "Content-Type": "text/event-stream",
-              "Cache-Control": "no-store",
-            },
-          });
-        }
-        if (url.pathname.startsWith("/api/eval/")) {
-          const token = decodeURIComponent(
-            url.pathname.slice("/api/eval/".length),
-          );
-          const waiting = pendingEvals.get(token);
-          if (!waiting) return new Response("not found", { status: 404 });
-          if (req.method === "GET") {
-            return new Response(waiting.js, {
-              headers: {
-                "Content-Type": "text/javascript; charset=utf-8",
-                "Cache-Control": "no-store",
-              },
-            });
-          }
-          if (req.method === "POST") {
-            waiting.origin = req.headers.get("origin");
-            const ans = (await req.json()) as EvalAnswer;
-            waiting.resolve(ans);
-            return new Response(null, { status: 204 });
-          }
-        }
-
-        // Simulate a 502 from tailscale serve while ama serve restarts.
-        if (failPath502 && url.pathname === failPath502) {
-          return new Response("Bad Gateway", { status: 502 });
-        }
-
-        // Proxy everything else to the real test dashboard.
-        const upstream = new URL(`${url.pathname}${url.search}`, dashboard.url);
-        const headers = new Headers(req.headers);
-        headers.set("host", dashboard.url.host);
-        if (headers.has("origin")) {
-          headers.set("origin", dashboard.url.origin);
-        }
-        return fetch(upstream, {
-          method: req.method,
-          headers,
-          body:
-            req.method === "GET" || req.method === "HEAD"
-              ? undefined
-              : req.body,
-          redirect: "manual",
-        });
-      },
-    });
-
-    const proxyOrigin = `http://127.0.0.1:${proxy.port}`;
     const fakeBin = join(session.dir, "bin");
     mkdirSync(fakeBin, { recursive: true });
     openedLinksFile = join(session.dir, "opened-links.txt");
@@ -394,13 +95,8 @@ describe("Ama desktop app", () => {
     );
     chmodSync(fakeXdg, 0o755);
 
-    // Fake ama answers `ama app --settings` pointing at our test proxy.
-    const fakeAma = join(fakeBin, "ama");
-    writeFileSync(
-      fakeAma,
-      `#!/bin/sh\nif [ "$1" = "app" ] && [ "$2" = "--settings" ]; then\n  printf '%s\\n' '${JSON.stringify({ url: proxyOrigin, spellcheck: ["en-US", "de-DE"] })}'\n  exit 0\nfi\nexit 1\n`,
-    );
-    chmodSync(fakeAma, 0o755);
+    // Fake ama answers `ama app --settings` pointing at the stand-in server.
+    const fakeAma = await writeFakeAma(session.dir, appServer.origin);
 
     const electronBin = await findElectron();
     const gnomeDir = join(session.dir, "gnome");
@@ -427,18 +123,7 @@ describe("Ama desktop app", () => {
       },
     );
 
-    // Wait for CDP endpoint, strip view, and initial dashboard tab to load.
-    await waitFor(async () => {
-      const targets = await listTabTargets();
-      if (targets.length === 0 || !targets[0]?.webSocketDebuggerUrl) {
-        return false;
-      }
-      return cdpEval<boolean>(
-        targets[0].webSocketDebuggerUrl,
-        "Boolean(window.amaApp) && document.readyState === 'complete'",
-      );
-    }, "Electron app initial tab with window.amaApp");
-    await findStripTarget();
+    await waitForApp(cdpPort, appServer.origin);
   }, CHECK_MS);
 
   afterAll(async () => {
@@ -449,10 +134,12 @@ describe("Ama desktop app", () => {
           gnome &&
           (await gnome.alive(electronPid))
         ) {
-          if (sseClients.size > 0) {
-            await runAppEval(
-              `import { app } from "electron"; export default () => { setImmediate(() => app.quit()); return true; };`,
-            ).catch(() => {});
+          if (appServer.clients.size > 0) {
+            await appServer
+              .evaluate(
+                `import { app } from "electron"; export default () => { setImmediate(() => app.quit()); return true; };`,
+              )
+              .catch(() => {});
           }
           await waitFor(
             async () => !(await gnome?.alive(electronPid as number)),
@@ -462,7 +149,7 @@ describe("Ama desktop app", () => {
         }
       },
       () => gnome?.stop(),
-      () => proxy?.stop(true),
+      () => appServer?.stop(),
       () => dashboard?.stop(),
       () => session?.stop(),
     );
@@ -712,7 +399,7 @@ describe("Ama desktop app", () => {
       );
 
       // Top-frame navigation to /api/ stops and opens externally.
-      const apiUrl = `http://127.0.0.1:${proxy.port}/api/agents`;
+      const apiUrl = `${appServer.origin}/api/agents`;
       await cdpEval(ws, `location.href = ${JSON.stringify(apiUrl)}`);
       await waitFor(
         () => readFileSync(openedLinksFile, "utf8").includes(apiUrl),
@@ -722,7 +409,7 @@ describe("Ama desktop app", () => {
       // App stayed on its own tab without opening a second tab or navigating away.
       expect((await listTabTargets()).length).toBe(1);
       expect(await cdpEval<string>(ws, "location.origin")).toBe(
-        `http://127.0.0.1:${proxy.port}`,
+        appServer.origin,
       );
 
       // Permissions: clipboard-read granted, notifications denied.
@@ -753,9 +440,7 @@ describe("Ama desktop app", () => {
         'title="New tab (C-x t 2)" data-live-v="2">',
       );
       expect(v2Code).not.toBe(baseLogicCode);
-      const v2Hash = sha256(v2Code);
-      bundles.set(v2Hash, { js: v2Code, needs: NEEDS });
-      broadcastCode(v2Hash, NEEDS);
+      const v2Hash = appServer.publish(v2Code);
 
       await waitFor(async () => {
         const strip = await findStripTarget();
@@ -773,15 +458,13 @@ describe("Ama desktop app", () => {
 
       // SSE stream reconnected reporting the new logic hash.
       await waitFor(
-        () => [...sseClients].some((c) => c.code === v2Hash),
+        () => [...appServer.clients].some((c) => c.code === v2Hash),
         "SSE stream reconnected with v2 hash",
       );
 
       // 2. Broken logic: throws in attach -> rolls back to v2 and shows error notice.
       const brokenCode = `export const NEEDS = ${NEEDS};\nexport function attach() { throw new Error("boom-from-broken-logic"); }\n`;
-      const brokenHash = sha256(brokenCode);
-      bundles.set(brokenHash, { js: brokenCode, needs: NEEDS });
-      broadcastCode(brokenHash, NEEDS);
+      appServer.publish(brokenCode);
 
       await waitFor(async () => {
         const strip = await findStripTarget();
@@ -814,10 +497,10 @@ describe("Ama desktop app", () => {
       expect(tabsAfterRollback.length).toBe(1);
 
       // 3. Outdated bootstrap: needs > BOOTSTRAP -> keeps v2 and shows update notice.
-      const futureHash = sha256(
+      appServer.publish(
         "export const NEEDS = 99; export function attach() {}",
+        99,
       );
-      broadcastCode(futureHash, 99);
       await waitFor(async () => {
         const strip = await findStripTarget();
         if (!strip.webSocketDebuggerUrl) return false;
@@ -829,17 +512,17 @@ describe("Ama desktop app", () => {
       }, "update notice in strip when needs > BOOTSTRAP");
 
       // 4. Live eval on the main process host.
-      const { answer, origin } = await runAppEval(
+      const { answer, origin } = await appServer.evaluate(
         `export default (host) => ({ tabCount: host.tabs.tabs.length, noticeKind: host.notice?.kind ?? null });`,
       );
-      expect(origin).toBe(`http://127.0.0.1:${proxy.port}`);
+      expect(origin).toBe(appServer.origin);
       expect(answer).toEqual({
         ok: true,
         result: { tabCount: 1, noticeKind: "update" },
       });
 
       // 5. HTTP 502 from backend shows local offline page and retries automatically.
-      failPath502 = "/closed";
+      appServer.fail502 = "/closed";
       await cdpEval(
         tabAfterRollback,
         `window.amaApp.call("new-tab", { address: "/closed" })`,
@@ -855,7 +538,7 @@ describe("Ama desktop app", () => {
       }, "offline page shown on 502");
 
       // Bring the route back and wait for automatic 2 s retry to load it.
-      failPath502 = null;
+      appServer.fail502 = null;
       await waitFor(
         async () => (await listTabTargets()).length === 2,
         "offline tab recovered after backend returned 200",

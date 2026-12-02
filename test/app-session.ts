@@ -28,138 +28,29 @@ import {
   expect,
   test,
 } from "bun:test";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { sessionFilePath } from "../src/app/session.ts";
 import { startTestDashboard } from "./browser.ts";
+import {
+  type CdpTarget,
+  cdpEval,
+  cdpSend,
+  freePort,
+  tabTargets,
+  waitForApp,
+} from "./electron.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
-import { cleanUp, type Gnome, startGnome, tool } from "./gnome-session.ts";
+import {
+  bundleApp,
+  cleanUp,
+  findElectron,
+  type Gnome,
+  startGnome,
+  writeFakeAma,
+} from "./gnome-session.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
 const CHECK_MS = 90_000;
-
-interface CdpTarget {
-  id: string;
-  type: string;
-  url: string;
-  title: string;
-  webSocketDebuggerUrl?: string;
-}
-
-async function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const srv = createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("could not get free port")));
-        return;
-      }
-      const { port } = addr;
-      srv.close((err) => (err ? reject(err) : resolvePort(port)));
-    });
-  });
-}
-
-async function buildApp(dir: string): Promise<void> {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name: "Ama", type: "module", main: "bootstrap.js" }),
-  );
-  const jobs: [string, string, "esm" | "cjs"][] = [
-    ["src/app/bootstrap.ts", "bootstrap.js", "esm"],
-    ["src/app/preload.ts", "preload.cjs", "cjs"],
-    ["src/app/logic.ts", "logic.js", "esm"],
-  ];
-  for (const [entry, out, format] of jobs) {
-    const proc = Bun.spawn(
-      [
-        "bun",
-        "build",
-        join(ROOT, entry),
-        "--target=node",
-        `--format=${format}`,
-        "--external=electron",
-        `--outfile=${join(dir, out)}`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    const [code, err] = await Promise.all([
-      proc.exited,
-      new Response(proc.stderr).text(),
-    ]);
-    if (code !== 0) {
-      throw new Error(`bun build ${entry} failed: ${err}`);
-    }
-  }
-}
-
-async function cdpSend<T = unknown>(
-  wsUrl: string,
-  method: string,
-  params: Record<string, unknown> = {},
-): Promise<T> {
-  return new Promise((resolveCmd, rejectCmd) => {
-    const ws = new WebSocket(wsUrl);
-    const timer = setTimeout(() => {
-      ws.close();
-      rejectCmd(new Error(`CDP timeout calling: ${method}`));
-    }, 10_000);
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ id: 1, method, params }));
-    };
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(String(ev.data)) as {
-        id?: number;
-        result?: T;
-        error?: { message: string };
-      };
-      if (msg.id !== 1) return;
-      clearTimeout(timer);
-      ws.close();
-      if (msg.error) {
-        rejectCmd(new Error(msg.error.message));
-      } else {
-        resolveCmd(msg.result as T);
-      }
-    };
-    ws.onerror = () => {
-      clearTimeout(timer);
-      rejectCmd(new Error(`CDP WebSocket error for ${wsUrl}`));
-    };
-  });
-}
-
-async function cdpEval<T>(wsUrl: string, expression: string): Promise<T> {
-  const res = await cdpSend<{
-    result?: { value?: T };
-    exceptionDetails?: {
-      text: string;
-      exception?: { description?: string };
-    };
-  }>(wsUrl, "Runtime.evaluate", {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  });
-  if (res.exceptionDetails) {
-    throw new Error(
-      res.exceptionDetails.exception?.description ?? res.exceptionDetails.text,
-    );
-  }
-  return res.result?.value as T;
-}
 
 describe("Ama sessions, strip drag, and tab menu", () => {
   let session: FakeSession;
@@ -172,37 +63,7 @@ describe("Ama sessions, strip drag, and tab menu", () => {
   let currentPid: number | undefined;
   let currentCdpPort = 0;
 
-  async function listTargets(): Promise<CdpTarget[]> {
-    const res = await fetch(`http://127.0.0.1:${currentCdpPort}/json/list`);
-    return (await res.json()) as CdpTarget[];
-  }
-
-  async function listTabTargets(): Promise<CdpTarget[]> {
-    const origin = dashboard.url.origin;
-    const targets = await listTargets();
-    return targets.filter(
-      (t) =>
-        t.type === "page" &&
-        t.url.startsWith(origin) &&
-        Boolean(t.webSocketDebuggerUrl),
-    );
-  }
-
-  async function findStripTarget(): Promise<CdpTarget> {
-    let found: CdpTarget | undefined;
-    await waitFor(async () => {
-      const targets = await listTargets();
-      found = targets.find(
-        (t) =>
-          t.type === "page" &&
-          t.url.startsWith("data:text/html") &&
-          Boolean(t.webSocketDebuggerUrl),
-      );
-      return Boolean(found);
-    }, "strip target");
-    if (!found) throw new Error("strip target missing");
-    return found;
-  }
+  const listTabTargets = () => tabTargets(currentCdpPort, dashboard.url.origin);
 
   function clearSavedSession(): void {
     rmSync(join(userDataDir, "sessions"), { recursive: true, force: true });
@@ -230,20 +91,11 @@ describe("Ama sessions, strip drag, and tab menu", () => {
     );
     currentPid = pid;
     const expectedMinTabs = Math.max(1, cliUrls.length);
-    await waitFor(async () => {
-      const tabs = await listTabTargets();
-      if (tabs.length < expectedMinTabs) return false;
-      for (const tab of tabs) {
-        if (!tab.webSocketDebuggerUrl) return false;
-        const ready = await cdpEval<boolean>(
-          tab.webSocketDebuggerUrl,
-          "Boolean(window.amaApp) && document.readyState === 'complete'",
-        );
-        if (!ready) return false;
-      }
-      return true;
-    }, "launched Electron app with dashboard tabs");
-    const strip = await findStripTarget();
+    const strip = await waitForApp(
+      currentCdpPort,
+      dashboard.url.origin,
+      expectedMinTabs,
+    );
     const stripWs = strip.webSocketDebuggerUrl;
     if (!stripWs) throw new Error("missing strip websocket");
     await waitFor(
@@ -359,22 +211,13 @@ describe("Ama sessions, strip drag, and tab menu", () => {
     );
 
     appDir = join(session.dir, "app");
-    await buildApp(appDir);
-
-    const fakeBin = join(session.dir, "bin");
-    mkdirSync(fakeBin, { recursive: true });
-    fakeAma = join(fakeBin, "ama");
-    writeFileSync(
-      fakeAma,
-      `#!/bin/sh\nif [ "$1" = "app" ] && [ "$2" = "--settings" ]; then\n  printf '%s\\n' '${JSON.stringify({ url: dashboard.url.origin, spellcheck: ["en-US", "de-DE"] })}'\n  exit 0\nfi\nexit 1\n`,
-    );
-    chmodSync(fakeAma, 0o755);
+    bundleApp(appDir);
+    fakeAma = await writeFakeAma(session.dir, dashboard.url.origin);
 
     userDataDir = join(session.dir, "user-data");
     mkdirSync(userDataDir, { recursive: true });
 
-    electronBin =
-      process.env.AMA_ELECTRON ?? (await tool("electron_45", "electron"));
+    electronBin = await findElectron();
     const gnomeDir = join(session.dir, "gnome");
     mkdirSync(gnomeDir, { recursive: true });
     gnome = await startGnome(gnomeDir);

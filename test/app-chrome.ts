@@ -12,7 +12,6 @@
 //   popstate steps the active window.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -22,24 +21,26 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
-import { join, resolve } from "node:path";
-import { NEEDS } from "../src/app/needs.ts";
-import type { EvalAnswer } from "../src/live/answer.ts";
-import { APP_ROUTES } from "../src/shared/app.ts";
+import { join } from "node:path";
 import { startTestDashboard } from "./browser.ts";
+import {
+  type AppServer,
+  cdpEval,
+  cdpSend,
+  freePort,
+  startAppServer,
+  tabTargets,
+  waitForApp,
+} from "./electron.ts";
 import { type FakeSession, fakeSession, waitFor } from "./fake-session.ts";
+import {
+  bundleApp,
+  findElectron,
+  tool,
+  writeFakeAma,
+} from "./gnome-session.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
 const CHECK_MS = 60_000;
-
-interface CdpTarget {
-  id: string;
-  type: string;
-  url: string;
-  title: string;
-  webSocketDebuggerUrl?: string;
-}
 
 interface RecordedMenuItem {
   label: string;
@@ -57,49 +58,6 @@ interface RecordedContextMenu {
     suggestions: string[];
   } | null;
   items: RecordedMenuItem[];
-}
-
-/** Finds a free TCP port on 127.0.0.1. */
-async function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const srv = createServer();
-    srv.unref();
-    srv.on("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address();
-      if (!addr || typeof addr === "string") {
-        srv.close(() => reject(new Error("could not get free port")));
-        return;
-      }
-      const { port } = addr;
-      srv.close((err) => (err ? reject(err) : resolvePort(port)));
-    });
-  });
-}
-
-/** Locates a binary from nixpkgs pinned by flake.lock (building it if not in the store). */
-async function findNixBin(pkg: string, bin: string): Promise<string> {
-  const evalProc = Bun.spawn(
-    ["nix", "eval", "--raw", "--inputs-from", ROOT, `nixpkgs#${pkg}.outPath`],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const outPath = (await new Response(evalProc.stdout).text()).trim();
-  if ((await evalProc.exited) === 0 && outPath) {
-    const binPath = join(outPath, "bin", bin);
-    if (existsSync(binPath)) return binPath;
-    const buildProc = Bun.spawn(
-      ["nix", "build", "--no-link", "--inputs-from", ROOT, `nixpkgs#${pkg}`],
-      { stdout: "ignore", stderr: "pipe" },
-    );
-    if ((await buildProc.exited) === 0 && existsSync(binPath)) return binPath;
-  }
-  throw new Error(`${pkg} (${bin}) not found in nixpkgs`);
-}
-
-/** Locates electron_45 from AMA_ELECTRON or nixpkgs pinned by flake.lock. */
-async function findElectron(): Promise<string> {
-  if (process.env.AMA_ELECTRON) return process.env.AMA_ELECTRON;
-  return findNixBin("electron_45", "electron");
 }
 
 /**
@@ -227,103 +185,6 @@ async function startXvfb(): Promise<{
   }
 }
 
-/** Builds bootstrap.js, preload.cjs, and logic.js into `dir` using `bun build`. */
-async function buildApp(dir: string): Promise<void> {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name: "Ama", type: "module", main: "bootstrap.js" }),
-  );
-  const jobs: [string, string, "esm" | "cjs"][] = [
-    ["src/app/bootstrap.ts", "bootstrap.js", "esm"],
-    ["src/app/preload.ts", "preload.cjs", "cjs"],
-    ["src/app/logic.ts", "logic.js", "esm"],
-  ];
-  for (const [entry, out, format] of jobs) {
-    const proc = Bun.spawn(
-      [
-        "bun",
-        "build",
-        join(ROOT, entry),
-        "--target=node",
-        `--format=${format}`,
-        "--external=electron",
-        `--outfile=${join(dir, out)}`,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    const [code, err] = await Promise.all([
-      proc.exited,
-      new Response(proc.stderr).text(),
-    ]);
-    if (code !== 0) {
-      throw new Error(`bun build ${entry} failed: ${err}`);
-    }
-  }
-}
-
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-/** Dispatches a single CDP command on a short-lived WebSocket connection. */
-async function cdpSend<T = unknown>(
-  wsUrl: string,
-  method: string,
-  params: Record<string, unknown> = {},
-): Promise<T> {
-  return new Promise((resolveCmd, rejectCmd) => {
-    const ws = new WebSocket(wsUrl);
-    const timer = setTimeout(() => {
-      ws.close();
-      rejectCmd(new Error(`CDP timeout calling: ${method}`));
-    }, 10_000);
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ id: 1, method, params }));
-    };
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(String(ev.data)) as {
-        id?: number;
-        result?: T;
-        error?: { message: string };
-      };
-      if (msg.id !== 1) return;
-      clearTimeout(timer);
-      ws.close();
-      if (msg.error) {
-        rejectCmd(new Error(msg.error.message));
-      } else {
-        resolveCmd(msg.result as T);
-      }
-    };
-    ws.onerror = () => {
-      clearTimeout(timer);
-      rejectCmd(new Error(`CDP WebSocket error for ${wsUrl}`));
-    };
-  });
-}
-
-/** Evaluates JS in a CDP target via a short-lived WebSocket connection. */
-async function cdpEval<T>(wsUrl: string, expression: string): Promise<T> {
-  const res = await cdpSend<{
-    result?: { value?: T };
-    exceptionDetails?: {
-      text: string;
-      exception?: { description?: string };
-    };
-  }>(wsUrl, "Runtime.evaluate", {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  });
-  if (res.exceptionDetails) {
-    throw new Error(
-      res.exceptionDetails.exception?.description ?? res.exceptionDetails.text,
-    );
-  }
-  return res.result?.value as T;
-}
-
 /** Sends a left-click or right-click at (x, y) via CDP. */
 async function cdpClick(
   wsUrl: string,
@@ -350,7 +211,7 @@ async function cdpClick(
 describe("Ama Chrome features (phase 5)", () => {
   let session: FakeSession;
   let dashboard: Awaited<ReturnType<typeof startTestDashboard>>;
-  let proxy: Bun.Server<undefined>;
+  let appServer: AppServer;
   let xvfb: { display: string; proc: Bun.Subprocess } | undefined;
   let dbus: { address: string; proc: Bun.Subprocess } | undefined;
   let electronBin = "";
@@ -364,75 +225,16 @@ describe("Ama Chrome features (phase 5)", () => {
   let cdpPort = 0;
   let openedLinksFile = "";
 
-  const bundles = new Map<string, string>();
-  let currentCode: { hash: string; needs: number } = { hash: "", needs: NEEDS };
-  const sseClients = new Set<{
-    code: string | null;
-    send: (text: string) => void;
-  }>();
-  const pendingEvals = new Map<
-    string,
-    { js: string; resolve: (ans: EvalAnswer) => void }
-  >();
-
-  function broadcastCode(hash: string, needs: number): void {
-    currentCode = { hash, needs };
-    const msg = `event: code\ndata: ${JSON.stringify(currentCode)}\n\n`;
-    for (const client of sseClients) client.send(msg);
-  }
-
+  /** Evaluates `js` in the app's main process and returns its result. */
   async function runAppEval<T = unknown>(js: string): Promise<T> {
-    await waitFor(() => sseClients.size > 0, "connected app SSE stream");
-    const client = [...sseClients][sseClients.size - 1];
-    if (!client) throw new Error("no connected app client");
-    const token = crypto.randomUUID();
-    const result = Promise.withResolvers<EvalAnswer>();
-    pendingEvals.set(token, { js, resolve: result.resolve });
-    client.send(`event: eval\ndata: ${token}\n\n`);
-    const answer = await Promise.race([
-      result.promise,
-      Bun.sleep(10_000).then(() => {
-        throw new Error("timed out waiting for app eval answer");
-      }),
-    ]);
-    pendingEvals.delete(token);
+    const { answer } = await appServer.evaluate(js);
     if (!answer.ok) {
       throw new Error(`app eval failed: ${answer.error}`);
     }
     return answer.result as T;
   }
 
-  async function listTargets(): Promise<CdpTarget[]> {
-    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-    return (await res.json()) as CdpTarget[];
-  }
-
-  async function findStripTarget(): Promise<CdpTarget> {
-    let found: CdpTarget | undefined;
-    await waitFor(async () => {
-      const targets = await listTargets();
-      found = targets.find(
-        (t) =>
-          t.type === "page" &&
-          t.url.startsWith("data:text/html") &&
-          Boolean(t.webSocketDebuggerUrl),
-      );
-      return Boolean(found);
-    }, "strip WebContentsView target");
-    if (!found) throw new Error("strip target missing");
-    return found;
-  }
-
-  async function listTabTargets(): Promise<CdpTarget[]> {
-    const origin = `http://127.0.0.1:${proxy.port}`;
-    const targets = await listTargets();
-    return targets.filter(
-      (t) =>
-        t.type === "page" &&
-        t.url.startsWith(origin) &&
-        Boolean(t.webSocketDebuggerUrl),
-    );
-  }
+  const listTabTargets = () => tabTargets(cdpPort, appServer.origin);
 
   async function launchElectron(): Promise<void> {
     cdpPort = await freePort();
@@ -463,29 +265,15 @@ describe("Ama Chrome features (phase 5)", () => {
       }
     })();
 
-    await waitFor(async () => {
-      try {
-        const targets = await listTabTargets();
-        if (targets.length === 0 || !targets[0]?.webSocketDebuggerUrl) {
-          return false;
-        }
-        return await cdpEval<boolean>(
-          targets[0].webSocketDebuggerUrl,
-          "Boolean(window.amaApp) && document.readyState === 'complete'",
-        );
-      } catch {
-        return false;
-      }
-    }, "Electron app initial tab with window.amaApp");
-    await findStripTarget();
-    await waitFor(() => sseClients.size > 0, "app SSE connected");
+    await waitForApp(cdpPort, appServer.origin);
+    await waitFor(() => appServer.clients.size > 0, "app SSE connected");
   }
 
   async function stopElectron(): Promise<void> {
     if (!electronProc) return;
     const proc = electronProc;
     electronProc = undefined;
-    if (sseClients.size > 0) {
+    if (appServer.clients.size > 0) {
       await runAppEval(
         `import { app } from "electron"; export default () => { setImmediate(() => app.quit()); return true; };`,
       ).catch(() => {});
@@ -498,7 +286,7 @@ describe("Ama Chrome features (phase 5)", () => {
       proc.kill();
       await proc.exited.catch(() => {});
     }
-    sseClients.clear();
+    appServer.clients.clear();
   }
 
   beforeAll(async () => {
@@ -511,100 +299,10 @@ describe("Ama Chrome features (phase 5)", () => {
     await fetch(new URL("/", dashboard.url));
 
     appDir = join(session.dir, "app");
-    await buildApp(appDir);
+    bundleApp(appDir);
     baseLogicCode = readFileSync(join(appDir, "logic.js"), "utf8");
-    const baseHash = sha256(baseLogicCode);
-    bundles.set(baseHash, baseLogicCode);
-    currentCode = { hash: baseHash, needs: NEEDS };
+    appServer = startAppServer(dashboard.url, baseLogicCode);
 
-    proxy = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      idleTimeout: 0,
-      fetch: async (req) => {
-        const url = new URL(req.url);
-        if (url.pathname === APP_ROUTES.logic) {
-          const requested = url.searchParams.get("hash");
-          const hash = requested ?? currentCode.hash;
-          const js = bundles.get(hash);
-          if (!js) return new Response("not found", { status: 404 });
-          return new Response(js, {
-            headers: {
-              "Content-Type": "text/javascript; charset=utf-8",
-              "Cache-Control": "no-store",
-            },
-          });
-        }
-        if (url.pathname === APP_ROUTES.events) {
-          const encoder = new TextEncoder();
-          let entry:
-            | { code: string | null; send: (text: string) => void }
-            | undefined;
-          const body = new ReadableStream<Uint8Array>({
-            start(controller) {
-              const send = (text: string) => {
-                try {
-                  controller.enqueue(encoder.encode(text));
-                } catch {
-                  if (entry) sseClients.delete(entry);
-                }
-              };
-              entry = { code: url.searchParams.get("code"), send };
-              sseClients.add(entry);
-              send("retry: 300\n\n");
-              send(`event: code\ndata: ${JSON.stringify(currentCode)}\n\n`);
-            },
-            cancel() {
-              if (entry) sseClients.delete(entry);
-            },
-          });
-          return new Response(body, {
-            headers: {
-              "Content-Type": "text/event-stream",
-              "Cache-Control": "no-store",
-            },
-          });
-        }
-        if (url.pathname.startsWith("/api/eval/")) {
-          const token = decodeURIComponent(
-            url.pathname.slice("/api/eval/".length),
-          );
-          const waiting = pendingEvals.get(token);
-          if (!waiting) return new Response("not found", { status: 404 });
-          if (req.method === "GET") {
-            return new Response(waiting.js, {
-              headers: {
-                "Content-Type": "text/javascript; charset=utf-8",
-                "Cache-Control": "no-store",
-              },
-            });
-          }
-          if (req.method === "POST") {
-            const ans = (await req.json()) as EvalAnswer;
-            waiting.resolve(ans);
-            return new Response(null, { status: 204 });
-          }
-        }
-
-        const upstream = new URL(`${url.pathname}${url.search}`, dashboard.url);
-        const headers = new Headers(req.headers);
-        headers.set("host", dashboard.url.host);
-        if (headers.has("origin")) {
-          headers.set("origin", dashboard.url.origin);
-        }
-        return fetch(upstream, {
-          method: req.method,
-          headers,
-          body:
-            req.method === "GET" || req.method === "HEAD"
-              ? undefined
-              : req.body,
-          redirect: "manual",
-        });
-      },
-    });
-
-    const proxyOrigin = `http://127.0.0.1:${proxy.port}`;
     const fakeBin = join(session.dir, "bin");
     mkdirSync(fakeBin, { recursive: true });
     openedLinksFile = join(session.dir, "opened-links.txt");
@@ -618,17 +316,17 @@ describe("Ama Chrome features (phase 5)", () => {
 
     // Include one unknown language ("xx-INVALID") and a duplicate to verify
     // unknown codes are skipped with a log and valid ones are deduplicated.
-    const fakeAma = join(fakeBin, "ama");
-    writeFileSync(
-      fakeAma,
-      `#!/bin/sh\nif [ "$1" = "app" ] && [ "$2" = "--settings" ]; then\n  printf '%s\\n' '${JSON.stringify({ url: proxyOrigin, spellcheck: ["en-US", "xx-INVALID", "de-DE", "en-US"] })}'\n  exit 0\nfi\nexit 1\n`,
-    );
-    chmodSync(fakeAma, 0o755);
+    const fakeAma = await writeFakeAma(session.dir, appServer.origin, [
+      "en-US",
+      "xx-INVALID",
+      "de-DE",
+      "en-US",
+    ]);
 
     let enUsBdic = "";
     [electronBin, xdotoolBin, enUsBdic] = await Promise.all([
       findElectron(),
-      findNixBin("xdotool", "xdotool"),
+      tool("xdotool", "xdotool"),
       findEnUsBdic(),
     ]);
     xvfb = await startXvfb();
@@ -687,7 +385,7 @@ describe("Ama Chrome features (phase 5)", () => {
       xvfb.proc.kill();
       await xvfb.proc.exited.catch(() => {});
     }
-    proxy?.stop(true);
+    appServer?.stop();
     await dashboard?.stop();
     await session?.stop();
   }, CHECK_MS);
@@ -1168,11 +866,9 @@ describe("Ama Chrome features (phase 5)", () => {
         `);
       const listenersBeforeSwap = await countListeners();
       const swappedCode = `${baseLogicCode}\n// live-swap-check\n`;
-      const swappedHash = sha256(swappedCode);
-      bundles.set(swappedHash, swappedCode);
-      broadcastCode(swappedHash, NEEDS);
+      const swappedHash = appServer.publish(swappedCode);
       await waitFor(
-        () => [...sseClients].some((c) => c.code === swappedHash),
+        () => [...appServer.clients].some((c) => c.code === swappedHash),
         "live logic swapped",
       );
       expect(await countListeners()).toEqual(listenersBeforeSwap);

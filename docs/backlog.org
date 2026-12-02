@@ -15,7 +15,6 @@ Carried over from Ama, the Electron desktop app, which installed on storm on 202
   4. Run a question round with Robert on the Cmd keys (Option is Meta since 2026-12-02) (see =src/app/menu.ts= for changing menu precedence).
   5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
 - [ ] *Deploy tuxedo:* with Robert's OK, run ~just deploy tuxedo~ once tuxedo is online, so tuxedo gets Ama too.
-- [ ] *Test helper duplication:* deduplicate the Electron launch harness shared between =test/app.ts= and =test/app-chrome.ts=, and the ~gjs~ helper commands in ~startGnomeDesktop~ (=test/gnome-session.ts=). Also note that a hung ~gjs~ in =test/gnome-session.ts= can leave its children and ~dbus-daemon~ behind.
 - [ ] *App logic hash when importing npm packages:* =src/server/app-macro.ts= runs ~bun build~ with ~REPO_ROOT~ as ~cwd~, but Bun resolves symlinks before writing path comments, so if =src/app/logic.ts= ever imports an npm package, the hash would depend on =node_modules='s real path under =code/modules/<lock hash>/=. Revisit then.
 
 * Harness switch
