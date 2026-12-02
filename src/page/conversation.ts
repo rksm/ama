@@ -156,6 +156,7 @@ import {
 } from "./html.ts";
 import {
   cancel,
+  checkedCount,
   copyToClipboard,
   fieldText,
   openLinks,
@@ -166,7 +167,13 @@ import {
   echo as showEcho,
   showTitle,
 } from "./keyboard.ts";
-import { CONVERSATION, COPILOT, keyName } from "./keys.ts";
+import {
+  CONVERSATION,
+  COPILOT,
+  hasPrefixArg,
+  keyName,
+  type PrefixArg,
+} from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
@@ -1994,7 +2001,7 @@ export function openConversation(
         label,
         key: commandKey(name),
         disabled,
-        run: () => RUN[name](false),
+        run: () => RUN[name](),
       });
       const toggle = (name: keyof typeof RUN, label: string, on: boolean) => ({
         ...command(name, label),
@@ -3972,8 +3979,16 @@ export function openConversation(
     }
 
     /** C-x r n and C-x r p: the pin box shows the next pin, or the previous one, open or folded as it was. */
-    function stepPin(by: 1 | -1): void {
-      if (pinBox?.step(by)) return;
+    function stepPin(by: 1 | -1, arg?: PrefixArg): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const dir: 1 | -1 = n * by > 0 ? 1 : -1;
+      let moved = false;
+      for (let i = 0; i < Math.abs(n); i++) {
+        if (!pinBox?.step(dir)) break;
+        moved = true;
+      }
+      if (moved) return;
       echo(
         subagentId !== null
           ? "A subagent's page has no pins"
@@ -4253,7 +4268,7 @@ export function openConversation(
      * too: C-c C-n goes on into the box, and C-c C-p in the box goes to its
      * text's start, and from there to the last block.
      */
-    function blockMove(direction: "forward" | "backward"): void {
+    function blockMoveStep(direction: "forward" | "backward"): void {
       const box = focusedBox();
       const back = direction === "backward";
       if (box && !back) return;
@@ -4280,6 +4295,17 @@ export function openConversation(
       });
       // In the box, the cursor is at the conversation's end.
       if (focusedBox()) followBottom(false);
+    }
+
+    function blockMove(
+      direction: "forward" | "backward",
+      arg?: PrefixArg,
+    ): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const effective: "forward" | "backward" =
+        n < 0 ? (direction === "forward" ? "backward" : "forward") : direction;
+      for (let i = 0; i < Math.abs(n); i++) blockMoveStep(effective);
     }
 
     /** Follows the bottom again and goes there: at once, or smoothly after a send. */
@@ -5242,18 +5268,27 @@ export function openConversation(
      * PgDn and PgUp in the panel: scrolls one screen, as the wheel does. The
      * focus and the selection stay, so Robert can read back while he types.
      */
-    function scrollFromPanel(direction: 1 | -1): void {
+    function scrollFromPanel(direction: 1 | -1, arg?: PrefixArg): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const signed = direction * n;
       const { top, bottom } = readingArea();
-      if (direction < 0) pinned = false;
-      view.scrollTop += direction * (bottom - top);
+      if (signed < 0) pinned = false;
+      view.scrollTop += signed * (bottom - top);
     }
 
     /** C-v and M-v in the list. In a box, the cursor follows the scroll, and the conversation keeps its following of the bottom. */
-    function pageScroll(direction: 1 | -1): void {
+    function pageScroll(direction: 1 | -1, arg?: PrefixArg): void {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const dir: 1 | -1 = n * direction > 0 ? 1 : -1;
+      const steps = Math.abs(n);
       if ((point.part() ?? "conversation") === "conversation")
-        hold(() => scrollScreen(direction));
+        hold(() => {
+          for (let i = 0; i < steps; i++) scrollScreen(dir);
+        });
       else {
-        scrollScreen(direction);
+        for (let i = 0; i < steps; i++) scrollScreen(dir);
         point.follow();
       }
     }
@@ -5885,29 +5920,43 @@ export function openConversation(
     /** Collapse all, or Expand all when nothing is open. */
     const toggleAll = () => setAll(!container.querySelector(OPEN_BLOCK));
 
-    const RUN: Run<typeof CONVERSATION> = {
-      "next-block": () => hold(() => moveSelection("next-row")),
-      "previous-block": () => hold(() => moveSelection("previous-row")),
-      "backward-block": () => blockMove("backward"),
-      "forward-block": () => blockMove("forward"),
-      // The prompt box holds the prompt after the last one: M-n goes on into
-      // it, and M-p in the box goes to the last prompt.
-      "next-prompt": () => {
+    const stepPrompt = (dir: 1 | -1, arg?: PrefixArg): void => {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const forward = n * dir > 0;
+      const steps = Math.abs(n);
+      if (forward) {
         if (focusedBox()) return;
-        const block = selectedBlock();
-        hold(() => moveSelection("next-prompt"));
-        if (selectedBlock() !== block) return;
-        agentPanel.focus();
-        if (focusedBox()) followBottom(false);
-      },
-      "previous-prompt": () =>
-        hold(() => {
+        for (let i = 0; i < steps; i++) {
+          const block = selectedBlock();
+          hold(() => moveSelection("next-prompt"));
+          if (selectedBlock() !== block) continue;
+          agentPanel.focus();
+          if (focusedBox()) followBottom(false);
+          return;
+        }
+        return;
+      }
+      hold(() => {
+        for (let i = 0; i < steps; i++) {
           const box = focusedBox();
           box?.blur();
           if (box) moveSelection("last-row");
           if (!box || selectedBlock()?.dataset.prompt === undefined)
             moveSelection("previous-prompt");
-        }),
+        }
+      });
+    };
+
+    const RUN: Run<typeof CONVERSATION> = {
+      "next-block": (arg) => hold(() => moveSelection("next-row", arg)),
+      "previous-block": (arg) => hold(() => moveSelection("previous-row", arg)),
+      "backward-block": (arg) => blockMove("backward", arg),
+      "forward-block": (arg) => blockMove("forward", arg),
+      // The prompt box holds the prompt after the last one: M-n goes on into
+      // it, and M-p in the box goes to the last prompt.
+      "next-prompt": (arg) => stepPrompt(1, arg),
+      "previous-prompt": (arg) => stepPrompt(-1, arg),
       // M-<, as the start of the buffer, part by part (partOf): the start of
       // the part that holds the point, and from there the start of the part
       // above. The prompt box's M-< goes on into the part above it
@@ -5946,18 +5995,23 @@ export function openConversation(
         if (box instanceof HTMLTextAreaElement)
           box.setSelectionRange(box.value.length, box.value.length);
       },
-      "page-down": () => pageScroll(1),
-      "page-up": () => pageScroll(-1),
+      "page-down": (arg) => pageScroll(1, arg),
+      "page-up": (arg) => pageScroll(-1, arg),
       recenter: () => hold(recenter),
-      "scroll-down": () => scrollFromPanel(1),
-      "scroll-up": () => scrollFromPanel(-1),
+      "scroll-down": (arg) => scrollFromPanel(1, arg),
+      "scroll-up": (arg) => scrollFromPanel(-1, arg),
       // As the wheel does, wherever the focus is: it and the selection stay.
-      "scroll-line-down": () => {
-        view.scrollTop += LINES;
+      "scroll-line-down": (arg) => {
+        const n = checkedCount(arg);
+        if (!n) return;
+        if (n < 0) pinned = false;
+        view.scrollTop += n * LINES;
       },
-      "scroll-line-up": () => {
-        pinned = false;
-        view.scrollTop -= LINES;
+      "scroll-line-up": (arg) => {
+        const n = checkedCount(arg);
+        if (!n) return;
+        if (n > 0) pinned = false;
+        view.scrollTop -= n * LINES;
       },
 
       // At a block that folds, TAB clicks what a click would: the block's
@@ -6002,8 +6056,9 @@ export function openConversation(
       "view-block": () => void viewBlock(),
 
       "show-summary": (arg) => {
-        showSummary(!summaryShown, arg);
-        if (arg)
+        const everywhere = hasPrefixArg(arg);
+        showSummary(!summaryShown, everywhere);
+        if (everywhere)
           echo(
             summaryShown
               ? "Every conversation shows its summary"
@@ -6035,7 +6090,7 @@ export function openConversation(
         else echo("No agent link at the cursor");
       },
       back: goBack,
-      "mark-unread": (arg) => markUnread(arg),
+      "mark-unread": (arg) => markUnread(hasPrefixArg(arg)),
       "mark-unread-stay": () => markUnread(true),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
@@ -6083,8 +6138,8 @@ export function openConversation(
         else echo("No pin to go to");
       },
       "back-from-pinned": backFromPinned,
-      "next-pin": () => stepPin(1),
-      "previous-pin": () => stepPin(-1),
+      "next-pin": (arg) => stepPin(1, arg),
+      "previous-pin": (arg) => stepPin(-1, arg),
       // On a closed agent's page, R resumes the agent itself.
       resume: () => {
         if (closedId !== null) {
@@ -6143,14 +6198,14 @@ export function openConversation(
         withLiveAgent("switches the permission mode of", (a) =>
           switchMode(lastingNotice, signal, machine, a),
         ),
-      close: (arg) => closeAgent("close", arg),
+      close: (arg) => closeAgent("close", hasPrefixArg(arg)),
       "close-and-cleanup": () => closeAgent("cleanup"),
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),
       "answer-question": () => agentPanel.answerQuestion(),
       // The writing keys act on the block editor while it has the focus, and
       // else on the prompt box.
-      newline: () => (focusedEditor()?.text ?? agentPanel).newline(),
+      newline: (arg) => (focusedEditor()?.text ?? agentPanel).newline(arg),
       ...agentPanel.immediateSend,
       // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {

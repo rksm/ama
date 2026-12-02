@@ -102,6 +102,7 @@ import {
   inPanelOf,
   placeEcho,
   placeOf,
+  resetPendingKeys,
   runRenameTab,
   setWindowCommand,
   showTitle,
@@ -522,6 +523,7 @@ function activate(
   id: string,
   focused: EventTarget | null = document.activeElement,
 ): void {
+  if (id !== keysWindow()) resetPendingKeys();
   // The layout's window remembers its focus when the keys leave it, also
   // for the box.
   if (id !== keysWindow() && !boxActive) leave(focused);
@@ -726,6 +728,7 @@ function show(id: string, address: string): void {
   if (id === BOX) id = active;
   const window = windowById(id);
   if (!window) return;
+  if (id === active) resetPendingKeys();
   if (id === active && bufferOf(address) !== bufferOf(window.address)) {
     entry += 1;
     history.pushState({ entry }, "", address);

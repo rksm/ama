@@ -42,19 +42,27 @@ import { esc, iconButton } from "./html.ts";
 import type { Shift } from "./indent.ts";
 import { joinLines, joinLinesWith, moveLines } from "./join.ts";
 import {
+  ARG_COMMANDS,
   type Commands,
   type Context,
   chordCommand,
   type EDITING,
+  EMPTY_KEY_STATE,
+  hasPendingKeys,
+  hasPrefixArg,
   inChord,
   type KeyConfig,
+  type KeyState,
   keepSelection,
   keyName,
   type LINES,
   lookup,
+  MAX_PREFIX_COUNT,
   type Move,
   type MULTIPLE_CURSORS,
   move,
+  type PrefixArg,
+  prefixNumericValue,
   type SharedCommand,
   type ShownRow,
   type Table,
@@ -107,10 +115,56 @@ export const PASS = "pass";
  */
 export const EDGE = "edge";
 
-/** What each of a page's own commands does. `arg` is the prefix argument C-u. A command may return PASS. */
+/** A forward move of KeyPage.point that hit EDGE with remaining steps to carry into the prompt box. */
+export interface EdgeMove {
+  edge: typeof EDGE;
+  command: string;
+  remaining: number;
+}
+
+function edgeOf(value: unknown): EdgeMove | undefined {
+  if (value === EDGE) return { edge: EDGE, command: "", remaining: 0 };
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "edge" in value &&
+    (value as EdgeMove).edge === EDGE
+  )
+    return value as EdgeMove;
+  return undefined;
+}
+
+/**
+ * Numeric value of `arg`, rejecting magnitudes above MAX_PREFIX_COUNT with an
+ * echo message before anything changes.
+ */
+export function checkedCount(arg: PrefixArg | undefined): number | undefined {
+  const n = prefixNumericValue(arg);
+  if (Math.abs(n) > MAX_PREFIX_COUNT) {
+    echo(`Prefix argument exceeds ${MAX_PREFIX_COUNT}`);
+    return undefined;
+  }
+  return n;
+}
+
+/** Like checkedCount, and also rejects negative counts. */
+export function checkedNonNegative(
+  arg: PrefixArg | undefined,
+  what: string,
+): number | undefined {
+  const n = checkedCount(arg);
+  if (n === undefined) return undefined;
+  if (n < 0) {
+    echo(`${what} requires a nonnegative count`);
+    return undefined;
+  }
+  return n;
+}
+
+/** What each of a page's own commands does. `arg` is the optional raw prefix argument. A command may return PASS. */
 export type Run<T extends Table> = Record<
   Exclude<Commands<T>, SharedCommand>,
-  (arg: boolean) => unknown
+  (arg?: PrefixArg) => unknown
 >;
 
 export interface KeyPage<T extends Table> {
@@ -165,9 +219,9 @@ export interface KeyPage<T extends Table> {
    * move's command).
    */
   point?: {
-    commands: Record<string, (arg?: boolean) => unknown>;
+    commands: Record<string, (arg?: PrefixArg) => unknown>;
     drop(): boolean;
-    fromPanel(command: string): void;
+    fromPanel(command: string, count?: number): void;
   };
   /**
    * The page's texts that one search goes through, in the page's order, as
@@ -257,6 +311,26 @@ export function echo(
   }
 }
 
+/** Formats the echo header for an unfinished prefix argument or key sequence. */
+function formatPrefixHeader(state: KeyState): string {
+  const parts: string[] = [];
+  if (state.argKeys.length) parts.push(state.argKeys.join(" "));
+  if (state.pending.length) parts.push(state.pending.join(" "));
+  const keysText = `${parts.join(" ")}-`;
+  if (!state.argKeys.length) return keysText;
+  const label =
+    state.arg === undefined
+      ? "no argument"
+      : state.arg.kind === "minus"
+        ? "argument -1"
+        : `argument ${state.arg.value}`;
+  const note =
+    !state.reading && !state.pending.length
+      ? `${label}; awaiting command`
+      : label;
+  return `${keysText}  [${note}]`;
+}
+
 /**
  * The waiting prefix and the key sequences that can follow it, one per line
  * in columns, with the keys right-aligned in a column of their own. The
@@ -264,10 +338,10 @@ export function echo(
  * modifier, such as C-x.
  */
 function prefixHelp(
-  keys: readonly string[],
+  state: KeyState,
   next: readonly { key: string; label: string }[],
 ): string | Node {
-  const prefix = `${keys.join(" ")}-`;
+  const prefix = formatPrefixHeader(state);
   return next.length ? keyList(prefix, next) : prefix;
 }
 
@@ -303,13 +377,13 @@ export function keyList(
  * keys, as a config may give the panel's edit C-g, runs it where it does not apply.
  */
 export function cancel(): void {
-  sharedCommands.cancel(false);
+  sharedCommands.cancel();
 }
 
 /** Runs `rename-tab` on the active page, as its key does (for Ama's tab menu). */
 export function runRenameTab(): void {
   const page = active();
-  if (page) run(page, "rename-tab", false);
+  if (page) run(page, "rename-tab");
   else renameTab();
 }
 
@@ -651,7 +725,7 @@ interface Registered {
   /** The page's table with config.yaml's keys (see bindKeys). */
   table: Table;
   /** The page's commands and the shared ones, by name. */
-  commands: Record<string, (arg: boolean) => unknown>;
+  commands: Record<string, (arg?: PrefixArg) => unknown>;
   select: (key: string | undefined) => void;
   place: () => Place;
   /** Aborts when the page goes. */
@@ -668,7 +742,7 @@ const active = (): Registered | undefined =>
  * Runs a page's command or a shared one, as its key does, and notes it for a
  * dialog that it opens. A command that the page lacks does nothing.
  */
-function run(page: Registered, command: string, arg: boolean): unknown {
+function run(page: Registered, command: string, arg?: PrefixArg): unknown {
   const point = isTextField(document.activeElement)
     ? undefined
     : page.page.point?.commands[command];
@@ -678,9 +752,10 @@ function run(page: Registered, command: string, arg: boolean): unknown {
   const act = point ?? page.commands[name];
   if (!act) return undefined;
   lastRun = { command: name, arg };
-  if (UP.has(name) && leaveBox(name)) return undefined;
-  const result = atCursors(name, () => act(arg));
-  if (result === EDGE) enterBox(page, name);
+  if (name === "beginning-of-buffer" && leaveBox(name, 1)) return undefined;
+  const result = atCursors(name, arg, () => act(arg));
+  const edge = edgeOf(result);
+  if (edge) enterBox(page, edge.command || name, edge.remaining);
   return result;
 }
 
@@ -717,12 +792,12 @@ function pointAbove(): NonNullable<KeyPage<Table>["point"]> | undefined {
  * A backward move at the start of a page's prompt box goes on from the end
  * of the page's text. The box keeps its text. Returns whether it left.
  */
-function leaveBox(command: string): boolean {
+function leaveBox(command: string, count = 1): boolean {
   const field = document.activeElement as HTMLElement | null;
   const point = pointAbove();
   if (!point || !field || pointOf(field as TextField) !== 0) return false;
   field.blur();
-  point.fromPanel(command);
+  point.fromPanel(command, count);
   return true;
 }
 
@@ -731,15 +806,22 @@ function leaveBox(command: string): boolean {
  * its prompt box: a move by a character or a line stops there, and a longer
  * one goes on from there.
  */
-function enterBox(page: Registered, command: string): void {
+function enterBox(page: Registered, command: string, remaining = 0): void {
   if (!page.page.focusPanel?.()) return;
   const field = document.activeElement;
   // The question form takes the focus while the agent is blocked.
   if (!(field instanceof HTMLTextAreaElement)) return;
   dropSelection(field);
   field.setSelectionRange(0, 0);
-  if (command !== "forward-char" && command !== "next-line")
-    sharedCommands[command as SharedCommand]?.(false);
+  const steps =
+    command === "forward-char" || command === "next-line"
+      ? remaining
+      : remaining + 1;
+  if (steps > 0)
+    sharedCommands[command as SharedCommand]?.({
+      kind: "number",
+      value: steps,
+    });
 }
 
 /** What registerKeys gives a page. */
@@ -760,7 +842,7 @@ export interface Keys {
    * Moves the selection after a key. It also takes the focus off a focused
    * button, so the next RET acts on the selected item.
    */
-  moveSelection(how: Move): void;
+  moveSelection(how: Move, arg?: PrefixArg): void;
   /** C-l: scrolls the selected item to the center, the top, or the bottom. */
   recenter(): void;
   /**
@@ -877,14 +959,16 @@ export function registerKeys<T extends Table>(
     }
   }
 
-  function moveSelection(how: Move): void {
+  function moveSelection(how: Move, arg?: PrefixArg): void {
+    const count = checkedCount(arg);
+    if (count === undefined) return;
     // One screen is the items in view now, less one, which stays in view.
     const view = root.getBoundingClientRect();
     const inView = itemElements().filter((el) => {
       const { top, bottom } = el.getBoundingClientRect();
       return bottom > view.top && top < view.bottom;
     }).length;
-    select(move(shown, selected, how, Math.max(1, inView - 1)), true);
+    select(move(shown, selected, how, Math.max(1, inView - 1), count), true);
     (document.activeElement as HTMLElement | null)?.blur();
   }
 
@@ -964,7 +1048,8 @@ export function registerKeys<T extends Table>(
       .flatMap((section) => section.commands)
       .find((c) => c.name === name)?.keys ?? [];
   const runCommand = (name: string): void => {
-    run(registered, name, false);
+    resetKeys(true);
+    run(registered, name);
   };
   /** Names the keys of the page's commands in each kbd[data-key] of the root, as they bind now. */
   const showKeys = (): void => {
@@ -1007,9 +1092,9 @@ export function registerKeys<T extends Table>(
 // and stays closed.
 
 /** The command of the current key or click, if it ran one. */
-let lastRun: { command: string; arg: boolean } | undefined;
+let lastRun: { command: string; arg?: PrefixArg } | undefined;
 /** The command that opened the modal dialog that opened last. */
-let opener: { dialog: string; command: string; arg: boolean } | undefined;
+let opener: { dialog: string; command: string; arg?: PrefixArg } | undefined;
 
 // Each key and click starts afresh, so a dialog that opens without a
 // command, such as the snippet list of TAB, takes no older command along.
@@ -1066,8 +1151,12 @@ function wireBackdropDismiss(dialog: HTMLDialogElement): void {
 new MutationObserver((records) => {
   for (const { target } of records) {
     if (target instanceof HTMLDialogElement && target.matches(":modal")) {
+      resetKeys(false);
+      modalKeyState = EMPTY_KEY_STATE;
       opener = lastRun && { dialog: target.id, ...lastRun };
       wireBackdropDismiss(target);
+    } else if (target instanceof HTMLDialogElement && !target.open) {
+      modalKeyState = EMPTY_KEY_STATE;
     }
   }
 }).observe(document.body, { subtree: true, attributeFilter: ["open"] });
@@ -1075,9 +1164,24 @@ new MutationObserver((records) => {
 interface SavedDialog {
   dialog: string;
   command: string;
-  arg: boolean;
+  arg?: PrefixArg | boolean;
   fields: Field[];
   palette: PaletteState | null;
+}
+
+/** Decodes a saved dialog's prefix argument, also legacy boolean values across a live reload. */
+function decodeSavedArg(value: unknown): PrefixArg | undefined {
+  if (value === true) return { kind: "universal", value: 4 };
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Partial<PrefixArg>;
+  if (raw.kind === "minus") return { kind: "minus" };
+  if (
+    (raw.kind === "universal" || raw.kind === "number") &&
+    typeof raw.value === "number" &&
+    Number.isFinite(raw.value)
+  )
+    return { kind: raw.kind, value: raw.value };
+  return undefined;
 }
 
 saveOnReload("dialog", (): SavedDialog | null => {
@@ -1106,7 +1210,7 @@ export async function restoreDialog(root: HTMLElement): Promise<void> {
   const command = saved && page?.commands[saved.command];
   if (saved && page && command && dialog instanceof HTMLDialogElement) {
     if (saved.palette) resumeOnOpen(saved.palette);
-    run(page, saved.command, saved.arg);
+    run(page, saved.command, decodeSavedArg(saved.arg));
     // A command may first ask the server, as the Close dialog does.
     for (let waited = 0; !dialog.open && waited < 3_000; waited += 50)
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1126,6 +1230,7 @@ help.setAttribute("aria-labelledby", "help-title");
 document.body.append(help);
 
 const NOTES = [
+  "Prefix arguments: C-u (4, C-u C-u 16), C-1 to C-9, or M--. While entering an argument, plain digits 0-9 and - after C-u extend it; C-u after digits finishes entry (e.g. C-3 C-u 5 inserts 555); C-g or ESC cancels.",
   "In a search field, RET goes back to the list and keeps the search.",
   "C-n works only in a Chrome app window: browsers keep it for a new window. n and ↓ work everywhere.",
   "In the agent panel, C-w kills only in a Chrome app window. Other windows close the tab on C-w, and the browser may ask first.",
@@ -1188,19 +1293,33 @@ interface Cursor {
   end: number;
 }
 
+/** Whether `el` is a text input or textarea with a character selection cursor. */
+function isCursorTextField(el: Element | null): el is TextField {
+  return (
+    (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) &&
+    el.selectionStart !== null &&
+    el.selectionEnd !== null
+  );
+}
+
+/** Whether `el` is an editable text input or textarea that accepts text edits. */
+function isEditableTextField(el: Element | null): el is TextField {
+  return isCursorTextField(el) && !el.readOnly && !el.disabled;
+}
+
 /**
  * A command of EDITING. It acts on the focused text field, if the field has
  * a cursor: some inputs, such as checkboxes, have none.
  */
-function onCursor(change: (at: Cursor) => unknown): () => unknown {
-  return () => {
+function onCursor(
+  change: (at: Cursor, arg?: PrefixArg) => unknown,
+): (arg?: PrefixArg) => unknown {
+  return (arg) => {
     const field = document.activeElement;
-    const text =
-      field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-    if (!text || field.selectionStart === null || field.selectionEnd === null)
-      return;
-    const { value, selectionStart: start, selectionEnd: end } = field;
-    return change({ field, value, start, end });
+    if (!isCursorTextField(field)) return;
+    const start = field.selectionStart ?? 0;
+    const end = field.selectionEnd ?? 0;
+    return change({ field, value: field.value, start, end }, arg);
   };
 }
 
@@ -1319,16 +1438,21 @@ document.addEventListener("input", (e) => {
   marks.active = false;
 });
 
-// A click puts the cursor elsewhere, ends a search, and turns the region off.
+// A click puts the cursor elsewhere, ends a search, cancels unfinished keys, and turns the region off.
 document.addEventListener("pointerdown", (e) => {
+  resetKeys(true);
   endSearch();
   const marks = fieldMarks.get(e.target as TextField);
   if (marks) marks.active = false;
 });
 
 /** A mark command: it does nothing without emacs-selection. */
-function onMark(change: (at: Cursor) => unknown): () => unknown {
-  return onCursor((at) => (savedEmacsSelection() ? change(at) : PASS));
+function onMark(
+  change: (at: Cursor, arg?: PrefixArg) => unknown,
+): (arg?: PrefixArg) => unknown {
+  return onCursor((at, arg) =>
+    savedEmacsSelection() ? change(at, arg) : PASS,
+  );
 }
 
 /**
@@ -1346,13 +1470,15 @@ function markSelection(field: TextField): void {
  * A move of EDITING: `to` gives the new cursor. With an active mark, it
  * moves from the cursor alone and selects from the mark.
  */
-function onMove(to: (at: Cursor) => number): () => unknown {
-  return onCursor((at) => {
+function onMove(
+  to: (at: Cursor, arg?: PrefixArg) => number,
+): (arg?: PrefixArg) => unknown {
+  return onCursor((at, arg) => {
     const point = pointOf(at.field);
     const from = marksOf(at.field)?.active
       ? { ...at, start: point, end: point }
       : at;
-    setPoint(at.field, to(from));
+    setPoint(at.field, to(from, arg));
   });
 }
 
@@ -2646,7 +2772,174 @@ function selectRegion(field: TextField, [start, end]: Region): void {
   else marks.marks[0] = end;
 }
 
-const previousLine = onMove((at) => lineMove(at, "backward"));
+/**
+ * Deletes `count` characters in one undoable edit: positive forward, negative
+ * backward, zero is a no-op. Non-empty selected text counts as the first step.
+ */
+function deleteChars(field: TextField, count: number): void {
+  if (count === 0 || field.readOnly || field.disabled) return;
+  const { value, selectionStart, selectionEnd } = field;
+  if (selectionStart === null || selectionEnd === null) return;
+  let from = selectionStart;
+  let to = selectionEnd;
+  let steps = Math.abs(count);
+  if (from !== to) steps--;
+  const dir: 1 | -1 = count > 0 ? 1 : -1;
+  for (let i = 0; i < steps; i++) {
+    if (dir > 0) {
+      const next = charMove(value, to, 1);
+      if (next === to) break;
+      to = next;
+    } else {
+      const next = charMove(value, from, -1);
+      if (next === from) break;
+      from = next;
+    }
+  }
+  if (from === to) return;
+  field.setSelectionRange(from, to);
+  document.execCommand("delete");
+}
+
+/** Signed directional move in a text field, carrying remaining backward steps into KeyPage.point. */
+function moveBy(
+  dir: 1 | -1,
+  stepForward: (value: string, pos: number) => number,
+  stepBackward: (value: string, pos: number) => number,
+  backwardCmd: string,
+): (arg?: PrefixArg) => unknown {
+  return onCursor((at, arg) => {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return;
+    const signed = n * dir;
+    const point = pointOf(at.field);
+    const activeMark = marksOf(at.field)?.active === true;
+    if (signed > 0) {
+      let pos = activeMark ? point : at.end;
+      for (let i = 0; i < signed; i++) {
+        const next = stepForward(at.value, pos);
+        if (next === pos) break;
+        pos = next;
+      }
+      setPoint(at.field, pos);
+      return;
+    }
+    const steps = -signed;
+    let pos = activeMark ? point : at.start;
+    let done = 0;
+    for (; done < steps; done++) {
+      if (pos === 0) break;
+      const next = stepBackward(at.value, pos);
+      if (next === pos) break;
+      pos = next;
+    }
+    const remaining = steps - done;
+    if (remaining > 0 && pos === 0 && pointAbove()) {
+      setPoint(at.field, 0);
+      leaveBox(backwardCmd, remaining);
+      return;
+    }
+    setPoint(at.field, pos);
+  });
+}
+
+const nextParagraph = (value: string, pos: number): number => {
+  const to = paragraphEnd(value, pos);
+  return to === pos && pos < value.length ? paragraphEnd(value, pos + 1) : to;
+};
+
+const prevParagraph = (value: string, pos: number): number => {
+  const to = paragraphStart(value, pos);
+  return to === pos && pos > 0 ? paragraphStart(value, pos - 1) : to;
+};
+
+/** Signed line move (C-n / C-p), carrying upward moves off line 0 into KeyPage.point. */
+function moveLinesCount(dir: 1 | -1): (arg?: PrefixArg) => unknown {
+  return onCursor((at, arg) => {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return;
+    const signed = n * dir;
+    const steps = Math.abs(signed);
+    const direction: "forward" | "backward" =
+      signed > 0 ? "forward" : "backward";
+    for (let i = 0; i < steps; i++) {
+      const { field } = at;
+      const value = field.value;
+      const start = field.selectionStart ?? 0;
+      const end = field.selectionEnd ?? 0;
+      const point = pointOf(field);
+      const activeMark = marksOf(field)?.active === true;
+      const from = activeMark
+        ? { field, value, start: point, end: point }
+        : { field, value, start, end };
+      const above =
+        direction === "backward" && lineStart(value, from.start) === 0
+          ? pointAbove()
+          : undefined;
+      const to = lineMove(from, direction);
+      if (above && to === 0) {
+        field.setSelectionRange(from.start, from.start);
+        field.blur();
+        above.fromPanel("previous-line", steps - i);
+        return;
+      }
+      setPoint(field, to);
+    }
+  });
+}
+
+/** Kills `count` words in one kill (negative reverses direction, zero is a no-op). */
+function killWords(dir: 1 | -1): (arg?: PrefixArg) => unknown {
+  return onCursor((at, arg) => {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return;
+    const signed = n * dir;
+    if (signed > 0) {
+      let pos = at.end;
+      for (let i = 0; i < signed; i++) {
+        const next = wordEnd(at.value, pos);
+        if (next === pos) break;
+        pos = next;
+      }
+      kill(at, at.start, pos);
+    } else {
+      let pos = at.start;
+      for (let i = 0; i < -signed; i++) {
+        const next = wordStart(at.value, pos);
+        if (next === pos) break;
+        pos = next;
+      }
+      kill(at, pos, at.end);
+    }
+  });
+}
+
+/**
+ * Jumps to the mark and rotates the mark ring. After an avy pick from another
+ * text, goes back there even without emacs-selection.
+ */
+const popMarkCommand = onCursor((at) => {
+  if (popAvy()) return undefined;
+  if (!savedEmacsSelection()) return PASS;
+  const marks = marksOf(at.field);
+  const [mark, ...ring] = marks?.marks ?? [];
+  if (!marks || mark === undefined) return echo("No mark set");
+  marks.marks = [...ring, mark];
+  marks.active = false;
+  at.field.setSelectionRange(mark, mark);
+});
+
+const setMarkCommand = onMark((at) => {
+  const point = pointOf(at.field);
+  const marks = marksOf(at.field);
+  if (marks?.active && marks.marks[0] === point && at.start === at.end) {
+    marks.active = false;
+    return echo("Mark deactivated");
+  }
+  pushMark(at.field, point);
+  at.field.setSelectionRange(point, point);
+  echo("Mark set");
+});
 
 /**
  * As move-text-up and move-text-down in Emacs (moveLines in join.ts): the
@@ -2678,50 +2971,71 @@ const moveText = (step: -1 | 1) =>
  * through execCommand, which keeps the field's undo history and sends the
  * input event that OverType redraws on.
  */
-const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
+const editing: Record<
+  Commands<[typeof EDITING]>,
+  (arg?: PrefixArg) => unknown
+> = {
   "beginning-of-line": onMove((at) => lineStart(at.value, at.start)),
   "end-of-line": onMove((at) => lineEnd(at.value, at.end)),
-  "next-line": onMove((at) => lineMove(at, "forward")),
-  "previous-line": onCursor(({ field, value, start }) => {
-    // From the first line of a page's prompt box, a plain C-p goes on up
-    // into the page's text, as the backward moves do from the box's start
-    // (leaveBox). The box keeps its cursor.
-    const point = lineStart(value, start) === 0 ? pointAbove() : undefined;
-    previousLine();
-    // The browser went to the text's start: no line on screen is above.
-    if (!point || field.selectionStart !== 0) return;
-    field.setSelectionRange(start, start);
-    field.blur();
-    point.fromPanel("previous-line");
-  }),
-  "forward-char": onMove((at) => charMove(at.value, at.end, 1)),
-  "backward-char": onMove((at) => charMove(at.value, at.start, -1)),
-  "forward-word": onMove((at) => wordEnd(at.value, at.end)),
-  "backward-word": onMove((at) => wordStart(at.value, at.start)),
-  "forward-sentence": onMove((at) => sentenceEnd(at.value, at.end)),
-  "backward-sentence": onMove((at) => sentenceStart(at.value, at.start)),
+  "next-line": moveLinesCount(1),
+  "previous-line": moveLinesCount(-1),
+  "forward-char": moveBy(
+    1,
+    (v, p) => charMove(v, p, 1),
+    (v, p) => charMove(v, p, -1),
+    "backward-char",
+  ),
+  "backward-char": moveBy(
+    -1,
+    (v, p) => charMove(v, p, 1),
+    (v, p) => charMove(v, p, -1),
+    "backward-char",
+  ),
+  "forward-word": moveBy(1, wordEnd, wordStart, "backward-word"),
+  "backward-word": moveBy(-1, wordEnd, wordStart, "backward-word"),
+  "forward-sentence": moveBy(
+    1,
+    sentenceEnd,
+    sentenceStart,
+    "backward-sentence",
+  ),
+  "backward-sentence": moveBy(
+    -1,
+    sentenceEnd,
+    sentenceStart,
+    "backward-sentence",
+  ),
   // At a paragraph's start or end, they go on to the previous or the next
   // one, as in Emacs.
-  "forward-paragraph": onMove(({ value, end }) => {
-    const to = paragraphEnd(value, end);
-    return to === end && end < value.length ? paragraphEnd(value, end + 1) : to;
-  }),
-  "backward-paragraph": onMove(({ value, start }) => {
-    const to = paragraphStart(value, start);
-    return to === start && start > 0 ? paragraphStart(value, start - 1) : to;
-  }),
+  "forward-paragraph": moveBy(
+    1,
+    nextParagraph,
+    prevParagraph,
+    "backward-paragraph",
+  ),
+  "backward-paragraph": moveBy(
+    -1,
+    nextParagraph,
+    prevParagraph,
+    "backward-paragraph",
+  ),
   "beginning-of-buffer": onMove(() => 0),
   "end-of-buffer": onMove((at) => at.value.length),
-  "open-line": () => {
+  "open-line": (arg) => {
     const field = document.activeElement;
     if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
+    const n = checkedNonNegative(arg, "open-line");
+    if (n === undefined || n === 0) return;
     const point = pointOf(field);
     field.setSelectionRange(point, point);
-    document.execCommand("insertText", false, "\n");
+    document.execCommand("insertText", false, "\n".repeat(n));
     field.setSelectionRange(point, point);
   },
-  // With selected text, it deletes that, as the Delete key does.
-  "delete-char": onCursor(() => document.execCommand("forwardDelete")),
+  // With selected text, deletes that first; negative count deletes backward.
+  "delete-char": onCursor((at, arg) => {
+    const n = checkedCount(arg);
+    if (n !== undefined) deleteChars(at.field, n);
+  }),
   // At the end of a line, it swaps the two characters before the cursor, as
   // in Emacs. At the start or the end of the text, it does nothing.
   "transpose-chars": onCursor(({ field, value }) => {
@@ -2735,19 +3049,43 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     const swapped = value.slice(point, after) + value.slice(before, point);
     document.execCommand("insertText", false, swapped);
   }),
-  // At the end of a line, it kills the line break.
-  "kill-line": onCursor((at) => {
-    const end = lineEnd(at.value, at.end);
-    kill(
-      at,
-      at.start,
-      end === at.start && end < at.value.length ? end + 1 : end,
-    );
+  // Without prefix: to end of line, or its line break at EOL. With prefix:
+  // N > 0 kills N lines including newlines, 0 kills back to BOL, N < 0 kills
+  // N lines backward, all as one kill.
+  "kill-line": onCursor((at, arg) => {
+    if (!hasPrefixArg(arg)) {
+      const end = lineEnd(at.value, at.end);
+      kill(
+        at,
+        at.start,
+        end === at.start && end < at.value.length ? end + 1 : end,
+      );
+      return;
+    }
+    const n = checkedCount(arg);
+    if (n === undefined) return;
+    if (n === 0) {
+      kill(at, lineStart(at.value, at.start), at.start);
+      return;
+    }
+    if (n > 0) {
+      let pos = at.start;
+      for (let i = 0; i < n; i++) {
+        const end = lineEnd(at.value, pos);
+        pos = end < at.value.length ? end + 1 : end;
+        if (pos >= at.value.length) break;
+      }
+      kill(at, at.start, pos);
+      return;
+    }
+    let pos = lineStart(at.value, at.start);
+    for (let i = 0; i < -n && pos > 0; i++) {
+      pos = lineStart(at.value, pos - 1);
+    }
+    kill(at, pos, at.start);
   }),
-  "kill-word": onCursor((at) => kill(at, at.start, wordEnd(at.value, at.end))),
-  "backward-kill-word": onCursor((at) =>
-    kill(at, wordStart(at.value, at.start), at.end),
-  ),
+  "kill-word": killWords(1),
+  "backward-kill-word": killWords(-1),
   // With selected text, it deletes that. At the start of a line, it deletes
   // the line break before it, as the browser's Backspace does. It deletes
   // and does not kill, as Robert's rk/delete-backward-line in Emacs.
@@ -2846,32 +3184,11 @@ const editing: Record<Commands<[typeof EDITING]>, () => unknown> = {
     if (region[0] === region[1]) expanded = undefined;
     selectRegion(at.field, region);
   }),
-  // Pressed again where it set the mark, it turns the region off, as in
-  // Emacs.
-  "set-mark-command": onMark((at) => {
-    const point = pointOf(at.field);
-    const marks = marksOf(at.field);
-    if (marks?.active && marks.marks[0] === point && at.start === at.end) {
-      marks.active = false;
-      return echo("Mark deactivated");
-    }
-    pushMark(at.field, point);
-    at.field.setSelectionRange(point, point);
-    echo("Mark set");
-  }),
-  // The ring turns: the mark goes to its end.
-  // After an avy pick from another text, it goes back there, also without
-  // emacs-selection.
-  "pop-to-mark-command": onCursor((at) => {
-    if (popAvy()) return undefined;
-    if (!savedEmacsSelection()) return PASS;
-    const marks = marksOf(at.field);
-    const [mark, ...ring] = marks?.marks ?? [];
-    if (!marks || mark === undefined) return echo("No mark set");
-    marks.marks = [...ring, mark];
-    marks.active = false;
-    at.field.setSelectionRange(mark, mark);
-  }),
+  // Pressed again where it set the mark, it turns the region off; with a
+  // prefix arg, jumps back through the mark ring (or avy return).
+  "set-mark-command": (arg) =>
+    hasPrefixArg(arg) ? popMarkCommand() : setMarkCommand(),
+  "pop-to-mark-command": () => popMarkCommand(),
   "exchange-point-and-mark": onMark((at) => {
     const marks = marksOf(at.field);
     const mark = marks?.marks[0];
@@ -2929,10 +3246,11 @@ const RUN_ONCE: ReadonlySet<string> = new Set([
   "select-all",
 ]);
 
-/** Whether a command runs at each cursor: an editing command, and the writing aids' newline. */
-const atEachCursor = (command: string) =>
-  (Object.hasOwn(editing, command) && !RUN_ONCE.has(command)) ||
-  command === "newline";
+/** Whether a command runs at each cursor: an editing command (except prefixed set-mark-command), and the writing aids' newline. */
+const atEachCursor = (command: string, arg?: PrefixArg) =>
+  ((Object.hasOwn(editing, command) && !RUN_ONCE.has(command)) ||
+    command === "newline") &&
+  !(command === "set-mark-command" && hasPrefixArg(arg));
 
 /**
  * The focused field's other cursors. A text that changed without an edit,
@@ -3092,9 +3410,13 @@ function forEachCursor(
 }
 
 /** Runs a command as its key does: at each cursor, when the focused field has other cursors and the command runs at each. */
-function atCursors(command: string, act: () => unknown): unknown {
+function atCursors(
+  command: string,
+  arg: PrefixArg | undefined,
+  act: () => unknown,
+): unknown {
   const cursors = cursorsOf();
-  if (!cursors || !atEachCursor(command)) return act();
+  if (!cursors || !atEachCursor(command, arg)) return act();
   return forEachCursor(cursors.field, cursors.carets, act, command === "undo");
 }
 
@@ -3106,20 +3428,62 @@ const TYPED_EDITS: Record<string, () => unknown> = {
 };
 
 /**
- * Types a key that no command takes at each cursor of the focused field,
- * as Emacs's self-insert-command. Returns whether it did, so the browser
- * types nothing itself.
+ * Types an unbound key in an editable text field (at each cursor if multiple
+ * cursors exist, or at the single cursor when a prefix argument was entered).
+ * Returns whether the key was handled (so the browser should not also type it).
  */
-function typeAtCursors(name: string): boolean {
-  const cursors = cursorsOf();
+function typeTextEdit(
+  name: string,
+  arg: PrefixArg | undefined,
+  hadPrefix: boolean,
+): boolean {
+  const field = document.activeElement;
+  if (!isEditableTextField(field)) return false;
+  const cursors = cursorsOf(field);
+  const runEdit = (edit: () => unknown): void => {
+    if (cursors) forEachCursor(cursors.field, cursors.carets, edit);
+    else edit();
+  };
   const char = typedChar(name);
-  const edit =
-    char === undefined
-      ? TYPED_EDITS[name]
-      : () => document.execCommand("insertText", false, char);
-  if (!cursors || !edit) return false;
-  forEachCursor(cursors.field, cursors.carets, edit);
-  return true;
+  if (char !== undefined) {
+    if (!hadPrefix) {
+      if (!cursors) return false;
+      runEdit(() => document.execCommand("insertText", false, char));
+      return true;
+    }
+    const n = checkedNonNegative(arg, "Inserting text");
+    if (n === undefined || n === 0) return true;
+    const text = char.repeat(n);
+    runEdit(() => document.execCommand("insertText", false, text));
+    return true;
+  }
+  if (name === "Backspace" || name === "Delete") {
+    if (!hadPrefix) {
+      if (!cursors) return false;
+      const edit = TYPED_EDITS[name];
+      if (edit) runEdit(edit);
+      return true;
+    }
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return true;
+    const signed = name === "Backspace" ? -n : n;
+    runEdit(() => deleteChars(field, signed));
+    return true;
+  }
+  if (name === "RET") {
+    if (!hadPrefix) {
+      if (!cursors) return false;
+      runEdit(() => document.execCommand("insertText", false, "\n"));
+      return true;
+    }
+    if (!(field instanceof HTMLTextAreaElement)) return false;
+    const n = checkedNonNegative(arg, "Inserting newlines");
+    if (n === undefined || n === 0) return true;
+    const text = "\n".repeat(n);
+    runEdit(() => document.execCommand("insertText", false, text));
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -3149,16 +3513,16 @@ function dropCursors(): boolean {
  * the text editors whose copy of the text shows them (drawCursors).
  */
 function onCarets(
-  change: (value: string, carets: Carets) => Carets | string,
-): () => unknown {
-  return onCursor(({ field, value }) => {
+  change: (value: string, carets: Carets, arg?: PrefixArg) => Carets | string,
+): (arg?: PrefixArg) => unknown {
+  return onCursor(({ field, value }, arg) => {
     if (!(field instanceof HTMLTextAreaElement) || !previewOf(field))
       return PASS;
     const carets = cursorsOf(field)?.carets ?? {
       real: caretOf(field),
       fakes: [],
     };
-    const result = change(value, carets);
+    const result = change(value, carets, arg);
     if (typeof result === "string") return echo(result);
     setCarets(field, result);
   });
@@ -3190,7 +3554,7 @@ const cycleCursors = (step: 1 | -1) =>
       step === -1 && contexts()[0] === "panel"
         ? active()?.commands["scroll-up"]
         : undefined;
-    return scroll ? scroll(false) : PASS;
+    return scroll ? scroll() : PASS;
   });
 
 /**
@@ -3238,10 +3602,15 @@ let textRecentered:
  * execCommand, as the editing commands do.
  */
 function joinCommand(
-  join: (value: string, start: number, end: number) => Shift | undefined,
-): () => unknown {
-  return onCursor(({ field, value, start, end }) => {
-    const change = join(value, start, end);
+  join: (
+    value: string,
+    start: number,
+    end: number,
+    arg?: PrefixArg,
+  ) => Shift | undefined,
+): (arg?: PrefixArg) => unknown {
+  return onCursor(({ field, value, start, end }, arg) => {
+    const change = join(value, start, end, arg);
     if (!change) return;
     field.setSelectionRange(change.from, change.to);
     document.execCommand("insertText", false, change.text);
@@ -3271,9 +3640,12 @@ function recenterField(field: TextField): void {
   textRecentered = { field, point, scrollTop: field.scrollTop, step };
 }
 
-const lineCommands: Record<Commands<[typeof LINES]>, () => unknown> = {
-  "join-line": joinCommand((value, start, end) =>
-    joinLines(value, start, end, false),
+const lineCommands: Record<
+  Commands<[typeof LINES]>,
+  (arg?: PrefixArg) => unknown
+> = {
+  "join-line": joinCommand((value, start, end, arg) =>
+    joinLines(value, start, end, hasPrefixArg(arg)),
   ),
   "join-next-line": joinCommand((value, start, end) =>
     joinLines(value, start, end, true),
@@ -3287,16 +3659,37 @@ const lineCommands: Record<Commands<[typeof LINES]>, () => unknown> = {
   "recenter-top-bottom": onCursor(({ field }) => recenterField(field)),
 };
 
+/** Maximum cursors added by a counted mc/mark-next-lines or mc/mark-previous-lines. */
+const MAX_CURSORS = 200;
+
+const markLineCount = (dir: 1 | -1) =>
+  onCarets((value, carets, arg) => {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return carets;
+    const step: 1 | -1 = n * dir > 0 ? 1 : -1;
+    const steps = Math.abs(n);
+    let current = carets;
+    let added = 0;
+    for (let i = 0; i < steps; i++) {
+      if (current.fakes.length + 1 >= MAX_CURSORS) {
+        if (added === 0) return `At most ${MAX_CURSORS} cursors`;
+        break;
+      }
+      const next = markLines(value, current, step);
+      if (typeof next === "string") return added === 0 ? next : current;
+      if (next.fakes.length === current.fakes.length) break;
+      current = next;
+      added++;
+    }
+    return current;
+  });
+
 const cursorCommands: Record<
   Commands<[typeof MULTIPLE_CURSORS]>,
-  () => unknown
+  (arg?: PrefixArg) => unknown
 > = {
-  "mc/mark-next-lines": onCarets((value, carets) =>
-    markLines(value, carets, 1),
-  ),
-  "mc/mark-previous-lines": onCarets((value, carets) =>
-    markLines(value, carets, -1),
-  ),
+  "mc/mark-next-lines": markLineCount(1),
+  "mc/mark-previous-lines": markLineCount(-1),
   "mc/mark-next-like-this": markAndCycle(1),
   "mc/mark-previous-like-this": markAndCycle(-1),
   "mc/edit-lines": onCarets(editLines),
@@ -3377,10 +3770,32 @@ document.addEventListener("paste", (e) => {
 // The document's listeners. They run once, from this module's load, and act
 // on the active page (see registerKeys).
 
-/** The keys so far of an unfinished sequence, such as ["C-x", "n"]. */
-let pending: string[] = [];
+/** Unfinished prefix argument and/or multi-key command sequence. */
+let keyState: KeyState = EMPTY_KEY_STATE;
+/** Active element when `keyState` started, so a focus change cancels it. */
+let prefixFocus: Element | null = null;
+/** Unfinished editing prefix state inside a modal dialog's text field. */
+let modalKeyState: KeyState = EMPTY_KEY_STATE;
 /** The last key in a text field, which may start a chord. */
 let lastKey: FirstKey | undefined;
+
+/** Clears unfinished prefix arguments, pending sequences, and chord state. */
+function resetKeys(clearEcho = false): void {
+  const had = hasPendingKeys(keyState);
+  keyState = EMPTY_KEY_STATE;
+  prefixFocus = null;
+  lastKey = undefined;
+  if (held) {
+    clearTimeout(held.timer);
+    held = undefined;
+  }
+  if (clearEcho && had) echo("");
+}
+
+/** Clears unfinished keyboard state when ownership changes (e.g. buffer/window switch). */
+export function resetPendingKeys(): void {
+  resetKeys(true);
+}
 
 showTitle();
 
@@ -3394,9 +3809,11 @@ export function setWindowCommand(run: (command: WindowCommand) => void): void {
 
 // Resumed, M-x lists the commands and settings anew, with their state now,
 // of the page that is active then. The list closes with its page.
-const commandPalette = (): void => {
-  openPalette(paletteEntries(), "M-x", {
-    resume: commandPalette,
+// A prefix argument (C-3 M-x ...) is captured for the chosen command and is
+// never retained by resume (s-R).
+const commandPalette = (arg?: PrefixArg): void => {
+  openPalette(paletteEntries(arg), "M-x", {
+    resume: () => commandPalette(),
     signal: active()?.signal,
     anyBuffer: true,
   });
@@ -3448,7 +3865,7 @@ async function switchToTab(): Promise<void> {
   );
 }
 
-/** Goes to the tab at place `n` of the app's strip (s-1 to s-9). */
+/** Goes to the tab at place `n` of the app's strip (M-1 to M-9). */
 async function selectTabAt(n: number): Promise<void> {
   const bridge = appBridge();
   if (!bridge) {
@@ -3464,14 +3881,14 @@ async function selectTabAt(n: number): Promise<void> {
   }
 }
 
-const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
+const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
   help: () => {
     const page = active();
     showHelp([...(page?.table ?? []), ...paletteTable()], page?.page.helpNote);
   },
   palette: commandPalette,
-  "resume-list": (pick) => {
-    if (!resumeList(pick)) echo("No list to resume");
+  "resume-list": (arg) => {
+    if (!resumeList(hasPrefixArg(arg))) echo("No list to resume");
   },
   cancel: () => {
     // A search field with text empties first and keeps the focus. The
@@ -3527,10 +3944,22 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
     if (!window.closed) echo("The browser keeps this tab open");
   },
   "rename-tab": renameTab,
-  "next-tab": () => callApp("select-tab", { step: 1 }),
-  "previous-tab": () => callApp("select-tab", { step: -1 }),
-  "move-tab-right": () => callApp("move-tab", { step: 1 }),
-  "move-tab-left": () => callApp("move-tab", { step: -1 }),
+  "next-tab": (arg) => {
+    const n = checkedCount(arg);
+    if (n) callApp("select-tab", { step: n });
+  },
+  "previous-tab": (arg) => {
+    const n = checkedCount(arg);
+    if (n) callApp("select-tab", { step: -n });
+  },
+  "move-tab-right": (arg) => {
+    const n = checkedCount(arg);
+    if (n) callApp("move-tab", { step: n });
+  },
+  "move-tab-left": (arg) => {
+    const n = checkedCount(arg);
+    if (n) callApp("move-tab", { step: -n });
+  },
   "reopen-tab": () => callApp("reopen-tab", {}),
   "switch-to-tab": () => void switchToTab(),
   "close-other-tabs": () => callApp("close-other-tabs", {}),
@@ -3593,8 +4022,10 @@ const sharedCommands: Record<SharedCommand, (arg: boolean) => void> = {
     if (!savedWindmovePrompts() || inPanel || !page?.focusPanel?.())
       windowCommand("windmove-down");
   },
-  // The lookup keeps C-u pending for the command after it, so it never runs.
+  // lookup() handles argument introducers before command dispatch, so these never run.
   "prefix-argument": () => {},
+  "digit-argument": () => {},
+  "negative-argument": () => {},
   ...editing,
   ...cursorCommands,
   ...lineCommands,
@@ -3608,24 +4039,26 @@ document.body.insertAdjacentHTML(
 );
 document
   .getElementById("palette-button")
-  ?.addEventListener("click", () => sharedCommands.palette(false));
+  ?.addEventListener("click", () => sharedCommands.palette());
+
+const ARG_COMMAND_SET = new Set<string>(ARG_COMMANDS);
 
 /** M-x: every command of the active page's table once, then the page's own entries. */
-function paletteEntries(): PaletteEntry[] {
+function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
   const page = active();
   if (!page) return [];
   const entries: PaletteEntry[] = [];
   const listed = new Set<string>();
   for (const { commands } of page.table) {
     for (const { name, label, keys } of commands) {
-      // C-u changes the next key, and the palette has no next key. A
-      // command of the list and the panel, such as stop, shows once.
-      if (name === "prefix-argument" || listed.has(name)) continue;
+      // Argument introducers construct input for a following key, not for M-x.
+      // A command of the list and the panel, such as stop, shows once.
+      if (ARG_COMMAND_SET.has(name) || listed.has(name)) continue;
       listed.add(name);
       entries.push({
         label,
         keys: keys.join(", "),
-        run: () => run(page, name, false),
+        run: () => run(page, name, arg),
       });
     }
   }
@@ -3649,7 +4082,7 @@ function contexts(): Context[] {
 
 /** The command that a key runs alone on the active page, in the given contexts. */
 function commandOf(name: string, contexts: Context[]): string | undefined {
-  const found = lookup(active()?.table ?? [], [], name, contexts);
+  const found = lookup(active()?.table ?? [], EMPTY_KEY_STATE, name, contexts);
   return found.type === "run" ? found.command : undefined;
 }
 
@@ -3661,12 +4094,31 @@ function quits(name: string): boolean {
   return commandOf(name, ["everywhere"]) === "cancel";
 }
 
+/** Restricted table for modal text fields: only text editing, prefix args, and cancel. */
+function modalTableOf(table: Table): Table {
+  const allowed = new Set<string>([...ARG_COMMANDS, "cancel"]);
+  return table
+    .map((section) =>
+      section.context === "text"
+        ? section
+        : section.context === "everywhere"
+          ? {
+              ...section,
+              commands: section.commands.filter((c) => allowed.has(c.name)),
+            }
+          : null,
+    )
+    .filter((s): s is NonNullable<typeof s> => s !== null);
+}
+
 /**
  * The keys of the open modal dialog. Returns whether the dialog took the key.
- * In the dialog's text field, the Emacs editing keys take the keys that the
- * dialog leaves, one key each, as the page's table binds them.
+ * In the dialog's text field, the Emacs editing keys (including prefix
+ * arguments) take keys the dialog leaves, and an active editing prefix
+ * finishes or cancels before the dialog sees the key.
  */
 function modalKey(dialog: Element, name: string): boolean {
+  if (hasPendingKeys(modalKeyState)) return editingKey(name);
   if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
   if (dialog !== help)
     return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
@@ -3677,12 +4129,51 @@ function modalKey(dialog: Element, name: string): boolean {
   return closes;
 }
 
-/** Runs the editing command of a single key in a modal dialog's text field. Returns whether it took the key. */
+/** Runs editing keys and prefix arguments in a modal dialog's text field. Returns whether it took the key. */
 function editingKey(name: string): boolean {
   const page = active();
-  if (!page || !isTextField(document.activeElement)) return false;
-  const found = lookup(page.table, [], name, ["text"]);
-  return found.type === "run" && run(page, found.command, false) !== PASS;
+  const field = document.activeElement;
+  if (!page || !isTextField(field)) {
+    modalKeyState = EMPTY_KEY_STATE;
+    return false;
+  }
+  const prev = modalKeyState;
+  const found = lookup(modalTableOf(page.table), prev, name, [
+    "text",
+    "everywhere",
+  ]);
+  if (found.type !== "prefix") commandCount++;
+  modalKeyState = found.type === "prefix" ? found.state : EMPTY_KEY_STATE;
+  if (found.type === "prefix") {
+    echo(prefixHelp(found.state, found.next), true);
+    return true;
+  }
+  if (found.type === "quit") {
+    echo("Quit");
+    return true;
+  }
+  if (found.type === "undefined") {
+    echo(`${found.keys.join(" ")} is undefined`);
+    return true;
+  }
+  if (found.type === "run") {
+    const hadPrefix = prev.argKeys.length > 0 || prev.pending.length > 0;
+    if (hadPrefix) echo("");
+    if (found.command === "cancel") return false;
+    const passed = run(page, found.command, found.arg) === PASS;
+    return !passed || hadPrefix;
+  }
+  const hadPrefix = found.argKeys.length > 0;
+  if (!hadPrefix) return false;
+  echo("");
+  if (typeTextEdit(name, found.arg, true)) return true;
+  const moveCmd = isCursorTextField(field) ? MOVE_KEYS[name] : undefined;
+  if (moveCmd) {
+    run(page, moveCmd, found.arg);
+    return true;
+  }
+  echo(`${[...found.argKeys, name].join(" ")} is undefined`);
+  return true;
 }
 
 // A running go-to or search sees each key before the field's own
@@ -3693,6 +4184,7 @@ document.addEventListener(
   (e) => {
     const name = (avyRuns() || goTo || isearch) && keyName(e);
     if (!name) return;
+    resetKeys(false);
     const command = commandOf(name, contexts());
     const took = avyRuns()
       ? avyKey(name, quits(name))
@@ -3710,8 +4202,7 @@ document.addEventListener("keydown", (e) => {
   // A key that a part of the page handled itself stays handled. It ends
   // a waiting prefix, as ESC on a suggestion does after C-c q.
   if (e.defaultPrevented) {
-    if (pending.length) echo("");
-    pending = [];
+    resetKeys(true);
     return;
   }
   // The browser moves the focus off a closed dialog only at its next
@@ -3728,7 +4219,10 @@ document.addEventListener("keydown", (e) => {
   if (!name) return;
   // An open popover, such as the overview's status menu, keeps all its
   // keys. The browser closes it on ESC.
-  if (document.querySelector(":popover-open")) return;
+  if (document.querySelector(":popover-open")) {
+    resetKeys(true);
+    return;
+  }
   // A modal dialog takes only its own keys. ESC stays with the browser,
   // which closes the dialog, except in the palette (see closePalette).
   const dialog = document.querySelector("dialog:modal");
@@ -3740,20 +4234,21 @@ document.addEventListener("keydown", (e) => {
   if (!page) return;
   if (listChord(e, name, page)) return;
   const where = contexts();
+  const unfinished = hasPendingKeys(keyState);
   // The second key of a chord takes back the first one's character and
   // runs the chord's command. A held key that repeats starts no chord.
   const last = lastKey;
   lastKey = undefined;
   const text =
     field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-  if (text && !pending.length && !e.repeat) {
+  if (text && !unfinished && !e.repeat) {
     const command =
       last?.field === field &&
       e.timeStamp - last.time < CHORD_DELAY &&
       chordCommand(page.table, last.name, name, where);
     if (command && takeBack(last)) {
       e.preventDefault();
-      run(page, command, false);
+      run(page, command);
       return;
     }
     lastKey = firstKey(name, field, e.timeStamp);
@@ -3762,7 +4257,7 @@ document.addEventListener("keydown", (e) => {
   // act where the focus ring is.
   const item = document.activeElement?.closest<HTMLElement>(page.page.items);
   if (item && page.root.contains(item)) page.select(item.dataset.key);
-  if (!pending.length) {
+  if (!unfinished) {
     // RET in a search field confirms the search: the field keeps its
     // text, and the keys go back to the list.
     const search = searchField();
@@ -3786,7 +4281,7 @@ document.addEventListener("keydown", (e) => {
     // where the panel binds it to edit.
     if (markActive() && quits(name)) {
       e.preventDefault();
-      sharedCommands.cancel(false);
+      sharedCommands.cancel();
       return;
     }
     // The page's cursor in its text: a cancel key turns its region off
@@ -3799,7 +4294,7 @@ document.addEventListener("keydown", (e) => {
     const moves = point ? MOVE_KEYS[name] : undefined;
     if (moves && point?.commands[moves]) {
       e.preventDefault();
-      run(page, moves, false);
+      run(page, moves);
       return;
     }
     // A focused button, link, or checkbox, in the list or the panel, keeps
@@ -3815,6 +4310,51 @@ document.addEventListener("keydown", (e) => {
   pressKey(page, name, where, () => e.preventDefault());
 });
 
+/** Handles an unbound key (or MOVE_KEYS fallback after PASS). Returns whether the key was consumed. */
+function handleUnbound(
+  page: Registered,
+  name: string,
+  where: Context[],
+  arg: PrefixArg | undefined,
+  argKeys: readonly string[],
+  moveOnly = false,
+): boolean {
+  const hadPrefix = argKeys.length > 0;
+  if (!moveOnly && typeTextEdit(name, arg, hadPrefix)) {
+    // Prefix-driven insertion must not seed a text chord with the next key.
+    if (hadPrefix) lastKey = undefined;
+    return true;
+  }
+  const field = document.activeElement;
+  if (hadPrefix && isCursorTextField(field)) {
+    const moveCmd = MOVE_KEYS[name];
+    if (moveCmd) {
+      run(page, moveCmd, arg);
+      return true;
+    }
+  }
+  if (where[0] === "list") {
+    const point = page.page.point;
+    const moveCmd = point ? MOVE_KEYS[name] : undefined;
+    if (moveCmd && point?.commands[moveCmd]) {
+      run(page, moveCmd, arg);
+      return true;
+    }
+    if (!moveOnly) {
+      const scroll = SCROLL_KEYS[name];
+      if (scroll) {
+        scroll(page.root, hadPrefix ? arg : undefined);
+        return true;
+      }
+    }
+  }
+  if (!moveOnly && hadPrefix) {
+    echo(`${[...argKeys, name].join(" ")} is undefined`);
+    return true;
+  }
+  return false;
+}
+
 /** Runs a key's command, or goes on with a sequence. `prevent` takes the key from the browser. */
 function pressKey(
   page: Registered,
@@ -3822,34 +4362,44 @@ function pressKey(
   where: Context[],
   prevent: () => void,
 ): void {
-  const found = lookup(page.table, pending, name, where);
+  const prev = keyState;
+  const found = lookup(page.table, prev, name, where);
   if (found.type !== "prefix") commandCount++;
+  if (found.type === "prefix") {
+    keyState = found.state;
+    prefixFocus = document.activeElement;
+    lastKey = undefined;
+    prevent();
+    echo(prefixHelp(found.state, found.next), true);
+    return;
+  }
+  // Detach state before dispatching so focus transfers or modal dialogs keep
+  // their local `arg` without colliding with transient state cleanup.
+  keyState = EMPTY_KEY_STATE;
+  prefixFocus = null;
   if (found.type === "unbound") {
-    if (typeAtCursors(name)) {
+    if (found.argKeys.length > 0) echo("");
+    if (handleUnbound(page, name, where, found.arg, found.argKeys)) prevent();
+    return;
+  }
+  if (found.type === "run") {
+    const hadPrefix = prev.argKeys.length > 0 || prev.pending.length > 0;
+    echo("");
+    const passed = run(page, found.command, found.arg) === PASS;
+    if (passed && hadPrefix) {
+      if (prev.pending.length === 0)
+        handleUnbound(page, name, where, found.arg, prev.argKeys, true);
       prevent();
       return;
     }
-    const scroll = where[0] === "list" && SCROLL_KEYS[name];
-    if (scroll) {
-      prevent();
-      scroll(page.root);
-    }
-    return;
-  }
-  const keys = [...pending, name];
-  pending = found.type === "prefix" ? keys : [];
-  if (found.type === "run") {
-    echo("");
-    const passed = run(page, found.command, found.arg) === PASS;
     // The keys before the last of a sequence went to the page, so only a
     // single key passes.
-    if (!passed || keys.length > 1) prevent();
+    if (!passed || hadPrefix) prevent();
     return;
   }
   prevent();
-  if (found.type === "prefix") echo(prefixHelp(keys, found.next), true);
-  else if (found.type === "quit") echo("Quit");
-  else echo(`${keys.join(" ")} is undefined`);
+  if (found.type === "quit") echo("Quit");
+  else echo(`${found.keys.join(" ")} is undefined`);
 }
 
 /**
@@ -3877,7 +4427,7 @@ function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
   held = undefined;
   if (first) clearTimeout(first.timer);
   const chords =
-    !pending.length &&
+    !hasPendingKeys(keyState) &&
     !e.repeat &&
     !isTextField(document.activeElement) &&
     page.page.point !== undefined;
@@ -3888,7 +4438,7 @@ function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
     chordCommand(page.table, first.name, name, ["list"]);
   if (command) {
     e.preventDefault();
-    run(page, command, false);
+    run(page, command);
     return true;
   }
   if (first) pressKey(first.page, first.name, contexts(), () => {});
@@ -3909,11 +4459,22 @@ function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
  * inner scroller only after a real click inside it.
  * A screen is 87.5 % of the root's height, Chrome's own step.
  */
-const SCROLL_KEYS: Record<string, (root: HTMLElement) => void> = {
-  SPC: (root) => root.scrollBy({ top: 0.875 * root.clientHeight }),
-  PgDn: (root) => root.scrollBy({ top: 0.875 * root.clientHeight }),
-  "S-SPC": (root) => root.scrollBy({ top: -0.875 * root.clientHeight }),
-  PgUp: (root) => root.scrollBy({ top: -0.875 * root.clientHeight }),
+const scrollStep =
+  (dir: 1 | -1) =>
+  (root: HTMLElement, arg?: PrefixArg): void => {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return;
+    root.scrollBy({ top: dir * n * 0.875 * root.clientHeight });
+  };
+
+const SCROLL_KEYS: Record<
+  string,
+  (root: HTMLElement, arg?: PrefixArg) => void
+> = {
+  SPC: scrollStep(1),
+  PgDn: scrollStep(1),
+  "S-SPC": scrollStep(-1),
+  PgUp: scrollStep(-1),
   Home: (root) => root.scrollTo({ top: 0 }),
   End: (root) => root.scrollTo({ top: root.scrollHeight }),
 };
@@ -3952,12 +4513,12 @@ document.addEventListener("keydown", (e) => {
     pointAbove()
   ) {
     e.preventDefault();
-    run(page, move, false);
+    run(page, move);
     return;
   }
   if (!(markActive() || cursorsOf())) return;
   e.preventDefault();
-  atCursors(move, editing[move]);
+  atCursors(move, undefined, () => editing[move]());
 });
 
 // A click on an item, or on a button in it, selects the item. It runs
@@ -3979,8 +4540,32 @@ const markKeyFocus = () =>
     "keys-elsewhere",
     !contexts().includes("list"),
   );
-document.addEventListener("focusin", markKeyFocus);
-document.addEventListener("focusout", markKeyFocus);
+document.addEventListener("focusin", () => {
+  if (hasPendingKeys(keyState) && document.activeElement !== prefixFocus)
+    resetKeys(true);
+  markKeyFocus();
+});
+document.addEventListener("focusout", () => {
+  markKeyFocus();
+  if (!hasPendingKeys(keyState)) return;
+  queueMicrotask(() => {
+    if (hasPendingKeys(keyState) && document.activeElement !== prefixFocus)
+      resetKeys(true);
+  });
+});
+
+// Clear unfinished prefix entry on composition, paste, or tab/window hiding.
+document.addEventListener("compositionstart", () => resetKeys(true), true);
+document.addEventListener(
+  "paste",
+  () => {
+    if (!replaying) resetKeys(true);
+  },
+  true,
+);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) resetKeys(true);
+});
 
 // A normal browser window closes the tab on C-w before the page sees the
 // key; only a Chrome app window passes it on (docs/keys.org). The page
@@ -3997,6 +4582,7 @@ document.addEventListener("keyup", trackControl);
 // does a key that leaves the tab, such as C-PgDn.
 addEventListener("blur", () => {
   control = false;
+  resetKeys(true);
 });
 addEventListener("beforeunload", (e) => {
   const killsHere = commandOf("C-w", contexts()) !== undefined;

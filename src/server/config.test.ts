@@ -517,6 +517,30 @@ test("a bad keys section is refused with each problem", () => {
     expect(message).toContain(problem);
 });
 
+test("legacy literal C-u sequences and non-digit digit-argument bindings are refused", () => {
+  const text = [
+    "keys:",
+    "  general:",
+    "    digit-argument: [C-a]",
+    "    pop-to-mark-command: [C-u C-SPC]",
+    "  conversation:",
+    "    mark-unread-stay: [C-u C-M-u]",
+  ].join("\n");
+  let message = "";
+  try {
+    parseConfig(text);
+  } catch (err) {
+    message = String(err);
+  }
+  expect(message).toContain('digit-argument key "C-a" must end in a digit 0-9');
+  expect(message).toContain(
+    '"C-u C-SPC" (pop-to-mark-command) starts with "C-u" (prefix-argument)',
+  );
+  expect(message).toContain(
+    '"C-u C-M-u" (mark-unread-stay) starts with "C-u" (prefix-argument)',
+  );
+});
+
 test("profiles replace the defaults of their names, and take the rest from their harness's", () => {
   expect(DEFAULT_CONFIG.profiles.claude).toEqual({
     harness: "claude",

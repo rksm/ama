@@ -21,7 +21,9 @@
 import { labelHue } from "./html.ts";
 import {
   type Commands,
+  EMPTY_KEY_STATE,
   type KeyConfig,
+  type KeyState,
   lookup,
   matchesWords,
   matchRuns,
@@ -190,7 +192,7 @@ let back:
   | { list: List; typed: string; active: number; earlier: typeof earlier }
   | undefined;
 /** The keys of a sequence so far, such as C-x of C-x h. */
-let pending: string[] = [];
+let pending: KeyState = EMPTY_KEY_STATE;
 /** The lists that resume-list can open again, the latest first, one per placeholder. */
 let resumable: Resumable[] = [];
 /** How many lists resume-list keeps for C-u. */
@@ -303,7 +305,7 @@ function open(next: List, start: number): void {
   });
   shown = next;
   back = undefined;
-  pending = [];
+  pending = EMPTY_KEY_STATE;
   // A copy, since the record follows the palette from here on.
   const was =
     resuming?.placeholder === next.placeholder ? { ...resuming } : undefined;
@@ -833,7 +835,7 @@ const RUN: Record<Commands<typeof PALETTE>, () => unknown> = {
  */
 export function paletteKey(name: string): boolean {
   const found = lookup(table, pending, name, ["everywhere"]);
-  pending = found.type === "prefix" ? [...pending, name] : [];
+  pending = found.type === "prefix" ? found.state : EMPTY_KEY_STATE;
   if (found.type === "run")
     return RUN[found.command as Commands<typeof PALETTE>]() !== false;
   return found.type !== "unbound";

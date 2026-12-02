@@ -3893,6 +3893,129 @@ test("C-u k asks before it closes and forgets an agent, and n cancels", async ()
   expect(await isOpen("close-dialog")).toBe(false);
 });
 
+test("prefix arguments repeat self-insert, edits, kills, moves, multi-cursor, palette, and modal text while keeping one-shot actions safe", async () => {
+  const box = `document.querySelector("${PROMPT}")`;
+  const value = () => js<string>(`${box}.value`);
+  const cursor = () => js<number>(`${box}.selectionStart`);
+  const write = (content: string) =>
+    js(
+      `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(content)})`,
+    );
+
+  // Counted list navigation on the overview: C-2 n steps 2 rows, C-u - 2 n steps 2 rows back.
+  await select(agentKey(pane.idle));
+  const [startRow] = await selected();
+  const rows = await js<string[]>(
+    `[...document.querySelectorAll("#rows tr[data-key]")].map((r) => r.dataset.key)`,
+  );
+  const startIdx = rows.indexOf(startRow ?? "");
+  await press("C-2 n");
+  expect(await selected()).toEqual([
+    rows[Math.min(rows.length - 1, startIdx + 2)],
+  ]);
+  await press("C-u - 2 n");
+  expect(await selected()).toEqual([startRow]);
+
+  // Open the agent panel and test text insertion, termination, dashes, zero, negative, and limit.
+  await press("C-RET");
+  await write("");
+  await press("C-3 x");
+  expect(await value()).toBe("xxx");
+  // C-u after digits terminates reading so C-3 C-u 5 inserts "555".
+  await press("C-3 C-u 5");
+  expect(await value()).toBe("xxx555");
+  // Plain '-' after digits ends reading and inserts "---".
+  await press("C-3 -");
+  expect(await value()).toBe("xxx555---");
+  // Zero inserts nothing and leaves selection intact.
+  await js(`${box}.setSelectionRange(0, 3)`);
+  await press("C-u 0 z");
+  expect(await value()).toBe("xxx555---");
+  // Negative count rejects insertion with an echo message and changes nothing.
+  await press("M-- z");
+  expect(await value()).toBe("xxx555---");
+  expect(await text("#echo")).toContain("nonnegative");
+  // Exceeding MAX_PREFIX_COUNT rejects before changing anything.
+  await press("C-1 0 0 1 z");
+  expect(await value()).toBe("xxx555---");
+  expect(await text("#echo")).toContain("1000");
+
+  // Counted movement (C-f, arrow →, negative C-f) and counted delete/backspace.
+  await write("abcdefg");
+  await js(`${box}.setSelectionRange(0, 0)`);
+  await press("C-3 C-f");
+  expect(await cursor()).toBe(3);
+  await press("C-2 <right>");
+  expect(await cursor()).toBe(5);
+  await press("C-u - 2 C-f");
+  expect(await cursor()).toBe(3);
+  await press("C-2 C-d");
+  expect(await value()).toBe("abcfg");
+  await press("C-2 Backspace");
+  expect(await value()).toBe("afg");
+
+  // Single-range kills: C-3 C-k kills 3 lines as one kill; C-0 C-k kills back to BOL; C-2 M-d kills 2 words.
+  await write("l1\nl2\nl3\nl4");
+  await js(`${box}.setSelectionRange(0, 0)`);
+  await press("C-3 C-k");
+  expect(await value()).toBe("l4");
+  await press("C-y");
+  await until(`${box}.value === "l1\\nl2\\nl3\\nl4"`);
+  await js(`${box}.setSelectionRange(2, 2)`);
+  await press("C-u 0 C-k");
+  expect(await value()).toBe("\nl2\nl3\nl4");
+  await write("one two three four");
+  await js(`${box}.setSelectionRange(0, 0)`);
+  await press("C-2 M-d");
+  expect(await value()).toBe(" three four");
+
+  // Counted open-line (C-2 C-o) and explicit counted newline (C-2 C-j).
+  await write("ab");
+  await js(`${box}.setSelectionRange(1, 1)`);
+  await press("C-2 C-o");
+  expect(await value()).toBe("a\n\nb");
+  expect(await cursor()).toBe(1);
+  await write("- item");
+  await js(`${box}.setSelectionRange(6, 6)`);
+  await press("C-2 C-j");
+  expect(await value()).toBe("- item\n\n");
+
+  // Multiple cursors: C-2 C-M-n adds 2 cursors, then C-2 ! inserts "!!" at each cursor.
+  await write("a\nb\nc");
+  await js(`${box}.setSelectionRange(1, 1)`);
+  await press("C-2 C-M-n");
+  await press("C-2 !");
+  expect(await value()).toBe("a!!\nb!!\nc!!");
+  await press("C-g");
+
+  // Palette forwarding (C-3 M-x) and modal editing prefix (C-3 x inside palette search box).
+  await write("abcdef");
+  await js(`${box}.setSelectionRange(0, 0)`);
+  await press("C-3 M-x");
+  await until(`document.getElementById("palette").open`);
+  await press("C-3 z");
+  expect(
+    await js<string>(`document.getElementById("palette-input").value`),
+  ).toBe("zzz");
+  await press("C-3 Backspace");
+  await type("Move forward one character");
+  await press("RET");
+  expect(await cursor()).toBe(3);
+
+  // Clean up box and close panel.
+  await write("");
+  await press("ESC");
+
+  // Safety: C-3 k opens one close-and-forget dialog, and C-u z in list echoes undefined.
+  await press("C-3 k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Close and forget this agent?");
+  await press("n");
+  expect(await isOpen("close-dialog")).toBe(false);
+  await press("C-u z");
+  expect(await text("#echo")).toBe("C-u z is undefined");
+});
+
 // Runs last: the other tests expect all four stand-ins.
 test("k asks before it closes an agent: n cancels, y closes", async () => {
   const key = agentKey(pane.closable);

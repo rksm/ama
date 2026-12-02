@@ -295,6 +295,23 @@ test("with the bridge, tab and history keys reach the app and switch-to-tab list
     { command: "tabs", args: {} },
     { command: "select-tab", args: { id: "t2" } },
   ]);
+  // Counted tab stepping sends signed step, and C-3 C-x t 2 opens only one tab.
+  await clearCalls();
+  await press("C-3 C-x t o");
+  await until(`window.__appCalls.some((c) => c.command === "select-tab")`);
+  expect(await bridgeCalls()).toEqual([
+    { command: "select-tab", args: { step: 3 } },
+  ]);
+  await clearCalls();
+  await press("C-2 C-x t m");
+  await until(`window.__appCalls.some((c) => c.command === "move-tab")`);
+  expect(await bridgeCalls()).toEqual([
+    { command: "move-tab", args: { step: 2 } },
+  ]);
+  await clearCalls();
+  await press("C-3 C-x t 2");
+  await until(`window.__appCalls.some((c) => c.command === "new-tab")`);
+  expect(await bridgeCalls()).toEqual([{ command: "new-tab", args: {} }]);
   await clearCalls();
   await press("M-3");
   await until(`document.getElementById("echo")?.textContent === "No tab 3"`);

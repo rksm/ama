@@ -80,13 +80,20 @@ import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
 import {
+  checkedNonNegative,
   copyToClipboard,
   drawCursors,
   markInsertion,
   PASS,
   echo as showEcho,
 } from "./keyboard.ts";
-import { type COPILOT, type IMMEDIATE_SEND, keyName } from "./keys.ts";
+import {
+  type COPILOT,
+  hasPrefixArg,
+  type IMMEDIATE_SEND,
+  keyName,
+  type PrefixArg,
+} from "./keys.ts";
 import {
   openActions,
   openPalette,
@@ -677,7 +684,7 @@ export interface AgentPanel {
   /** Goes on to the question form's next question, or submits on the last. */
   answerQuestion(): void;
   /** Starts a new line in the prompt box, if it has the focus. */
-  newline(): void;
+  newline(arg?: PrefixArg): void;
   /** What the immediate-send commands do (IMMEDIATE_SEND in keys.ts): they turn the mode on, off, or to its other state. */
   immediateSend: Record<(typeof IMMEDIATE_SEND)[number]["name"], () => void>;
   /** Stops the agent's turn, as the Stop button does, or says why not. */
@@ -820,7 +827,7 @@ export interface TextEditor {
   /** Ends the editor: its listeners, its observer, a wait for Copilot, and OverType's hold on its element. */
   destroy(): void;
   /** Starts a new line, if the box has the focus. In a Markdown list, the next item. */
-  newline(): void;
+  newline(arg?: PrefixArg): void;
   /** Lists the snippets in the palette. The picked one goes in at the cursor, with its first field selected. */
   insertSnippet(): Promise<void>;
   /** Asks for a name, and has the server make a snippet file with the box's text and open it in $EDITOR. */
@@ -1142,8 +1149,14 @@ export function createTextEditor(options: {
       others = { at: 0, texts: [] };
       if (document.activeElement === box) loadOthers();
     },
-    newline() {
+    newline(arg?: PrefixArg) {
       if (document.activeElement !== box) return;
+      if (hasPrefixArg(arg)) {
+        const n = checkedNonNegative(arg, "newline");
+        if (n === undefined || n === 0) return;
+        document.execCommand("insertText", false, "\n".repeat(n));
+        return;
+      }
       // In a Markdown list, OverType starts the next item, or ends the list
       // on an empty one. Its type does not declare the method.
       const lists = editor as unknown as {

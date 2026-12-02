@@ -54,7 +54,7 @@ import {
   registerKeys,
   restoreDialog,
 } from "./keyboard.ts";
-import { CLOSED } from "./keys.ts";
+import { CLOSED, type PrefixArg } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette, type PaletteEntry } from "./palette.ts";
@@ -1064,22 +1064,25 @@ export function openClosed(
      * A move down. When no entry lies that way, as for n on the last entry, it
      * loads older entries instead. The selection stays, and the next move goes on.
      */
-    function moveDown(how: "next-row" | "last-row" | "page-down"): void {
+    function moveDown(
+      how: "next-row" | "last-row" | "page-down",
+      arg?: PrefixArg,
+    ): void {
       const from = selectedItem()?.key;
-      moveSelection(how);
+      moveSelection(how, arg);
       if (selectedItem()?.key === from) loadOlder();
     }
 
     const RUN: Run<typeof CLOSED> = {
-      "next-row": () => moveDown("next-row"),
-      "previous-row": () => moveSelection("previous-row"),
-      "next-group": () => moveSelection("next-group"),
-      "previous-group": () => moveSelection("previous-group"),
+      "next-row": (arg) => moveDown("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
+      "next-group": (arg) => moveSelection("next-group", arg),
+      "previous-group": (arg) => moveSelection("previous-group", arg),
       "group-header": () => moveSelection("group-header"),
       "first-row": () => moveSelection("first-row"),
       "last-row": () => moveDown("last-row"),
-      "page-down": () => moveDown("page-down"),
-      "page-up": () => moveSelection("page-up"),
+      "page-down": (arg) => moveDown("page-down", arg),
+      "page-up": (arg) => moveSelection("page-up", arg),
       recenter: () => recenter(),
 
       "toggle-fold": () => foldGroup(),

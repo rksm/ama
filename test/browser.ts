@@ -443,6 +443,7 @@ const KEYS: Record<string, [string, string, number]> = {
   ":": [":", "Semicolon", 186],
   ";": [";", "Semicolon", 186],
   "'": ["'", "Quote", 222],
+  "!": ["!", "Digit1", 49],
   "@": ["@", "Digit2", 50],
   "^": ["^", "Digit6", 54],
   "`": ["`", "Backquote", 192],
@@ -461,7 +462,7 @@ function keyOf(name: string): [string, string, number] {
 /** Presses one key, such as "n", "N", "?", or "RET", with modifier bits. */
 async function pressKey(name: string, modifiers = 0) {
   const [key, code, keyCode] = keyOf(name);
-  const bits = /^[A-Z?<>@^:+]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
+  const bits = /^[A-Z?<>!@^:+]$/.test(key) ? modifiers | MODIFIER.S : modifiers;
   // A key types its character, unless Ctrl or Alt is down. Enter types "\r".
   const typed = key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
   const text = bits & (MODIFIER.C | MODIFIER.M) ? undefined : typed;
@@ -474,13 +475,14 @@ async function pressKey(name: string, modifiers = 0) {
   await cdp("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
 }
 
-/** Presses keys in Emacs notation, such as "n", "C-x n s", "M-x", or "S-TAB". */
+/** Presses keys in Emacs notation, such as "n", "C-x n s", "M-x", "M--", or "S-TAB". */
 export async function press(keys: string) {
   for (const chord of keys.split(" ")) {
-    const parts = chord.split("-");
-    const name = parts.pop() ?? "";
+    const [, mods = "", name = chord] =
+      /^((?:[CMsS]-)*)(.+)$/.exec(chord) ?? [];
     let bits = 0;
-    for (const m of parts) bits |= MODIFIER[m as keyof typeof MODIFIER];
+    for (const m of mods.split("-").filter(Boolean))
+      bits |= MODIFIER[m as keyof typeof MODIFIER];
     await pressKey(name, bits);
   }
 }
