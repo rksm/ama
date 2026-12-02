@@ -1,7 +1,8 @@
 // Persistent state and CLIProxyAPI patch runner for the quota routing policy.
-// Stores the per-pool enabled and resetPending flags and the excluded_models
-// that ama wrote (managedExclusions) in quota-policy.json inside --state-dir;
-// the proxy's own current priorities serve as hysteresis memory for +1/+2.
+// Stores the per-pool enabled and resetPending flags, when each pool was
+// turned on, and the excluded_models that ama wrote (managedExclusions) in
+// quota-policy.json inside --state-dir; the proxy's own current priorities
+// serve as hysteresis memory for +1/+2.
 
 import { errorMessage } from "../shared/errors.ts";
 import type { QuotaAccount } from "../view/quota.ts";
@@ -10,7 +11,11 @@ import {
   type PoolPolicyRuntime,
   type QuotaPolicyView,
 } from "../view/quota-policy.ts";
+import { emptyEventSummary, type QuotaEventLog } from "./quota-events.ts";
 import { loadJson } from "./saved.ts";
+
+/** How long an enabled pool may go without a successful apply before it counts as stale, when the caller names no limit. */
+export const DEFAULT_STALE_MS = 10 * 60_000;
 
 export interface SavedQuotaPolicy {
   /** Pools whose automatic priority policy is enabled, by provider name. */
@@ -19,6 +24,8 @@ export interface SavedQuotaPolicy {
   resetPending: Record<string, boolean>;
   /** The excluded_models that ama wrote and so may clear, by account id. The proxy's list of accounts does not report the field, so this record is all that ama knows of it. */
   managedExclusions: Record<string, string[]>;
+  /** When each enabled pool was turned on, in ms. A pool turned on before ama recorded it has none. */
+  enabledSince?: Record<string, number>;
 }
 
 export function quotaPolicyFile(stateDir: string): string {
@@ -32,6 +39,7 @@ const empty = (): SavedQuotaPolicy => ({
   enabled: {},
   resetPending: {},
   managedExclusions: {},
+  enabledSince: {},
 });
 
 /** Loads saved quota policy toggles, ignoring malformed entries. */
@@ -55,10 +63,18 @@ export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {
         if (k && models.length) managedExclusions[k] = models;
       }
     }
+    const enabledSince: Record<string, number> = {};
+    if (isObject(data.enabledSince)) {
+      for (const [k, v] of Object.entries(data.enabledSince)) {
+        if (k && typeof v === "number" && Number.isFinite(v) && v > 0)
+          enabledSince[k] = v;
+      }
+    }
     return {
       enabled: boolMap(data.enabled),
       resetPending: boolMap(data.resetPending),
       managedExclusions,
+      enabledSince,
     };
   });
 }
@@ -79,6 +95,9 @@ export class QuotaPolicyManager {
   private readonly enabled: Record<string, boolean>;
   private readonly resetPending: Record<string, boolean>;
   private readonly managedExclusions: Record<string, string[]>;
+  private readonly enabledSince: Record<string, number>;
+  /** A pool that this run never applied counts as stale from here or from its enabledSince, whichever is later. */
+  private readonly startedAt = Date.now();
   /** The accounts whose exclusion this run wrote. An owned one that it did not write, as after a restart or a failed write, goes out again once. */
   private readonly sentExclusions = new Set<string>();
   private readonly lastAppliedAt = new Map<string, number>();
@@ -88,10 +107,13 @@ export class QuotaPolicyManager {
   constructor(
     initial: SavedQuotaPolicy = empty(),
     private readonly onSave: () => void = () => {},
+    /** Records patches, cooldowns, and credits; without it, the view names no events. */
+    private readonly events?: QuotaEventLog,
   ) {
     this.enabled = { ...initial.enabled };
     this.resetPending = { ...initial.resetPending };
     this.managedExclusions = { ...initial.managedExclusions };
+    this.enabledSince = { ...initial.enabledSince };
   }
 
   saved(): SavedQuotaPolicy {
@@ -99,6 +121,7 @@ export class QuotaPolicyManager {
       enabled: { ...this.enabled },
       resetPending: { ...this.resetPending },
       managedExclusions: { ...this.managedExclusions },
+      enabledSince: { ...this.enabledSince },
     };
   }
 
@@ -116,10 +139,12 @@ export class QuotaPolicyManager {
   /** Enables or disables the policy for one provider pool and persists the change. */
   setEnabled(provider: string, enabled: boolean): void {
     if (enabled) {
+      if (!this.enabled[provider]) this.enabledSince[provider] = Date.now();
       this.enabled[provider] = true;
       delete this.resetPending[provider];
     } else {
       delete this.enabled[provider];
+      delete this.enabledSince[provider];
       this.resetPending[provider] = true;
     }
     this.lastError.delete(provider);
@@ -127,31 +152,50 @@ export class QuotaPolicyManager {
     this.onSave();
   }
 
-  private runtimeFor(
+  /**
+   * Evaluates the current policy view without patching the proxy. A pool
+   * whose policy is on counts as stale while its last successful apply, or
+   * else its start, is older than `staleAfterMs`, or while its applies of
+   * this run all failed; the view says so only for an eligible pool.
+   */
+  evaluate(
     accounts: QuotaAccount[],
-  ): Record<string, PoolPolicyRuntime> {
+    now: number,
+    staleAfterMs = DEFAULT_STALE_MS,
+  ): QuotaPolicyView {
+    const events = this.events?.summary(now);
     const providers = new Set<string>([
       ...accounts.map((a) => a.provider),
       ...Object.keys(this.enabled),
       ...Object.keys(this.resetPending),
     ]);
-    const out: Record<string, PoolPolicyRuntime> = {};
+    const runtime: Record<string, PoolPolicyRuntime> = {};
     for (const provider of providers) {
-      out[provider] = {
+      const lastAppliedAt = this.lastAppliedAt.get(provider) ?? null;
+      const lastError = this.lastError.get(provider) ?? null;
+      const enabledSince = this.enabledSince[provider] ?? null;
+      const since = Math.max(enabledSince ?? 0, this.startedAt);
+      runtime[provider] = {
         enabled: this.enabled[provider] === true,
         resetPending: this.resetPending[provider] === true,
-        lastAppliedAt: this.lastAppliedAt.get(provider) ?? null,
-        lastError: this.lastError.get(provider) ?? null,
+        lastAppliedAt,
+        lastError,
         accountErrors: this.accountErrors.get(provider),
         managedExclusions: this.managedExclusions,
+        enabledSince,
+        stale:
+          (lastError !== null && lastAppliedAt === null) ||
+          now - Math.max(lastAppliedAt ?? since, since) > staleAfterMs,
+        ...(events && {
+          events: events.byProvider[provider] ?? emptyEventSummary(),
+        }),
       };
     }
-    return out;
-  }
-
-  /** Evaluates the current policy view without patching the proxy. */
-  evaluate(accounts: QuotaAccount[], now: number): QuotaPolicyView {
-    return evaluateQuotaPolicy(accounts, this.runtimeFor(accounts), now);
+    return {
+      ...evaluateQuotaPolicy(accounts, runtime, now),
+      staleAfterMs,
+      ...(events && { recentEvents: events.recent }),
+    };
   }
 
   /**
@@ -165,8 +209,10 @@ export class QuotaPolicyManager {
     accounts: QuotaAccount[],
     patch: PatchAccount,
     now: number,
+    staleAfterMs = DEFAULT_STALE_MS,
   ): Promise<QuotaPolicyView> {
-    const initial = this.evaluate(accounts, now);
+    this.events?.observe(accounts, now);
+    const initial = this.evaluate(accounts, now, staleAfterMs);
     const byId = new Map(accounts.map((a) => [a.id, a]));
     let dirty = false;
 
@@ -199,6 +245,23 @@ export class QuotaPolicyManager {
         }
         try {
           await patch(decision.id, fields);
+          this.events?.patched({
+            at: now,
+            provider: pool.provider,
+            accountId: decision.id,
+            label: decision.label,
+            tier: decision.tier,
+            fromPriority: decision.currentPriority,
+            toPriority: fields.priority ?? decision.currentPriority,
+            ...(fields.excluded_models && {
+              fromExcluded: decision.managedExcludedModels ?? [],
+              toExcluded: fields.excluded_models,
+            }),
+            reason:
+              decision.action === "reset"
+                ? "Routing turned off: back to priority 0"
+                : decision.reason,
+          });
           const acct = byId.get(decision.id);
           if (fields.priority !== undefined && acct)
             acct.priority = fields.priority;
@@ -247,6 +310,6 @@ export class QuotaPolicyManager {
     }
 
     if (dirty) this.onSave();
-    return this.evaluate(accounts, now);
+    return this.evaluate(accounts, now, staleAfterMs);
   }
 }

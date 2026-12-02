@@ -3,9 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QuotaAccount } from "../view/quota.ts";
+import type { PoolPolicyView } from "../view/quota-policy.ts";
 import { cannedProxy } from "./fixtures/quota.ts";
 import type { Target } from "./machine.ts";
 import { type AskProxy, Quota } from "./quota.ts";
+import { QuotaEventLog } from "./quota-events.ts";
 import {
   type AuthFileFields,
   loadQuotaPolicy,
@@ -89,6 +91,7 @@ describe("loadQuotaPolicy", () => {
         enabled: {},
         resetPending: {},
         managedExclusions: {},
+        enabledSince: {},
       });
       await writeFile(
         file,
@@ -100,12 +103,14 @@ describe("loadQuotaPolicy", () => {
             "claude-2.json": [],
             "claude-3.json": "claude-fable-*",
           },
+          enabledSince: { claude: NOW, codex: "yesterday", xai: -1 },
         }),
       );
       expect(await loadQuotaPolicy(file)).toEqual({
         enabled: { claude: true },
         resetPending: { codex: true },
         managedExclusions: { "claude-1.json": ["claude-fable-*"] },
+        enabledSince: { claude: NOW },
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -178,6 +183,116 @@ describe("QuotaPolicyManager", () => {
     expect(res.pools[0]?.lastError).toContain("proxy down");
     expect(res.pools[0]?.resetPending).toBe(true);
     expect(manager.saved().resetPending).toEqual({ codex: true });
+  });
+});
+
+describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
+  const MINUTE = 60_000;
+  const STALE = 10 * MINUTE;
+  const codexPool = (view: { pools: { provider: string }[] }) =>
+    view.pools.find((p) => p.provider === "codex") as PoolPolicyView;
+
+  test("records when a pool was turned on, keeps it while it stays on, and drops it when turned off", () => {
+    const manager = new QuotaPolicyManager();
+    const before = Date.now();
+    manager.setEnabled("codex", true);
+    const since = manager.saved().enabledSince?.codex ?? 0;
+    expect(since).toBeGreaterThanOrEqual(before);
+    manager.setEnabled("codex", true);
+    expect(manager.saved().enabledSince).toEqual({ codex: since });
+    expect(codexPool(manager.evaluate(codexAccounts(), NOW)).enabledSince).toBe(
+      since,
+    );
+    manager.setEnabled("codex", false);
+    expect(manager.saved().enabledSince).toEqual({});
+  });
+
+  test("leaves enabledSince unknown for a pool turned on before ama recorded it", () => {
+    const manager = new QuotaPolicyManager({
+      enabled: { codex: true },
+      resetPending: {},
+      managedExclusions: {},
+    });
+    expect(
+      codexPool(manager.evaluate(codexAccounts(), NOW)).enabledSince,
+    ).toBeNull();
+  });
+
+  test("names a pool stale once no apply succeeded within the limit", async () => {
+    const start = Date.now();
+    const manager = new QuotaPolicyManager({
+      enabled: { codex: true },
+      resetPending: {},
+      managedExclusions: {},
+    });
+    const stale = (now: number) =>
+      codexPool(manager.evaluate(codexAccounts(), now, STALE)).stale;
+    // Never applied in this run: counted from the run's start.
+    expect(stale(start + STALE - 1000)).toBe(false);
+    expect(stale(start + STALE + 1000)).toBe(true);
+    const applied = start + 20 * MINUTE;
+    await manager.apply(codexAccounts(), async () => {}, applied, STALE);
+    expect(stale(applied + STALE)).toBe(false);
+    expect(stale(applied + STALE + 1)).toBe(true);
+    expect(manager.evaluate(codexAccounts(), applied, STALE).staleAfterMs).toBe(
+      STALE,
+    );
+  });
+
+  test("names a pool stale at once when its applies in this run all failed", async () => {
+    const manager = new QuotaPolicyManager({
+      enabled: { codex: true },
+      resetPending: {},
+      managedExclusions: {},
+    });
+    const now = Date.now();
+    const view = await manager.apply(
+      codexAccounts(),
+      async () => {
+        throw new Error("proxy down");
+      },
+      now,
+      STALE,
+    );
+    expect(codexPool(view).lastError).toContain("proxy down");
+    expect(codexPool(view).stale).toBe(true);
+  });
+
+  test("logs each patch that the proxy took, with the observations, into the view", async () => {
+    const events = new QuotaEventLog(null);
+    const manager = new QuotaPolicyManager(undefined, () => {}, events);
+    manager.setEnabled("codex", true);
+    const accounts = codexAccounts();
+    const view = await manager.apply(accounts, async () => {}, NOW);
+    expect(view.recentEvents?.map((e) => [e.kind, e.accountId])).toEqual([
+      ["patch", "codex-a.json"],
+      ["patch", "codex-b.json"],
+      ["credits", "codex-b.json"],
+      ["credits", "codex-a.json"],
+    ]);
+    expect(view.recentEvents?.[0]).toMatchObject({
+      kind: "patch",
+      provider: "codex",
+      tier: "over",
+      fromPriority: 0,
+      toPriority: -2,
+    });
+    expect(codexPool(view).events).toEqual({
+      patches: 2,
+      credentialCooldowns: 0,
+      modelCooldowns: 0,
+      creditsSpent: 0,
+    });
+    // A failed patch logs nothing.
+    manager.setEnabled("codex", false);
+    await manager.apply(
+      accounts,
+      async () => {
+        throw new Error("proxy down");
+      },
+      NOW,
+    );
+    expect(events.summary(NOW).byProvider.codex?.patches).toBe(2);
   });
 });
 
@@ -313,6 +428,7 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
       enabled: {},
       resetPending: {},
       managedExclusions: {},
+      enabledSince: {},
     });
   });
 
@@ -327,6 +443,7 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
       enabled: {},
       resetPending: {},
       managedExclusions: { gone: ["claude-fable-*"] },
+      enabledSince: {},
     });
     expect(manager.hasActiveWork()).toBe(false);
   });

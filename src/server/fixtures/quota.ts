@@ -91,6 +91,14 @@ export function cannedProxy(): AskProxy {
       });
       return data;
     }
+    if (request.path === "config")
+      return {
+        routing: {
+          strategy: "weighted-round-robin",
+          "session-affinity": true,
+          "session-affinity-ttl": "24h",
+        },
+      };
     const { url, auth_index } = request.body;
     const ok = (body: unknown) => ({
       status_code: 200,

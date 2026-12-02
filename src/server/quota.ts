@@ -3,7 +3,9 @@
 // lists the accounts (GET /v0/management/auth-files), with their cooldowns
 // and the rate-limit headers of their last responses, and asks a provider
 // with an account's own token (POST /v0/management/api-call), as the
-// proxy's web UI does for its quota page. The proxy takes these routes only
+// proxy's web UI does for its quota page. Of the proxy's config
+// (GET /v0/management/config), which holds keys, the server keeps only the
+// routing strategy and the session affinity. The proxy takes these routes only
 // from its own machine, so the server runs curl there, over SSH for another
 // machine, with the key on stdin and never on a command line.
 
@@ -24,6 +26,7 @@ import {
   type QuotaWindow,
   quotaPools,
 } from "../view/quota.ts";
+import type { ProxyRoutingConfig } from "../view/quota-policy.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
@@ -35,9 +38,10 @@ const TICK_MS = 60_000;
 /** Cap for setTimeout so multi-day reset wake-ups never overflow 32-bit timers. */
 const MAX_WAKE_MS = 24 * 3_600_000;
 
-/** A request to the proxy's management API: the list of accounts, a provider call, or a patch of an auth file's priority or excluded models. */
+/** A request to the proxy's management API: the list of accounts, its config, a provider call, or a patch of an auth file's priority or excluded models. */
 export type ProxyRequest =
   | { path: "auth-files" }
+  | { path: "config" }
   | { path: "api-call"; body: ApiCall }
   | { path: "auth-files/fields"; body: { name: string } & AuthFileFields };
 
@@ -76,7 +80,7 @@ async function askProxy(
   const url = shellQuote(`${config.url}/v0/management/${request.path}`);
   const curl = "curl -sS --fail-with-body --max-time 30 -H @/dev/fd/3";
   const script =
-    request.path === "auth-files"
+    request.path === "auth-files" || request.path === "config"
       ? [
           `${curl} ${url} 3<<'AMA_KEY'`,
           `Authorization: Bearer ${key}`,
@@ -166,7 +170,12 @@ export class Quota {
     this.wakeTimer = null;
   }
 
-  /** Schedules a one-shot refresh right after the next reset/cooldown of any enabled pool. */
+  /** How long an enabled pool may go without a successful apply: two of config.yaml's refreshes. */
+  private staleAfterMs(): number {
+    return 2 * this.config().refreshMinutes * 60_000;
+  }
+
+  /** Schedules a one-shot refresh at the next wake-up of any enabled pool: before a weekly reset, or after a reset or cooldown end. */
   private scheduleWake(): void {
     if (this.wakeTimer) {
       clearTimeout(this.wakeTimer);
@@ -179,7 +188,9 @@ export class Quota {
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = null;
       if (!this.started || !this.on) return;
-      if (Date.now() < wakeAt - 500) {
+      // Not before the wake-up: a fetch just ahead of a pre-reset wake-up
+      // would name that wake-up again.
+      if (Date.now() < wakeAt) {
         this.scheduleWake();
         return;
       }
@@ -202,6 +213,20 @@ export class Quota {
           return quota;
         },
         (err) => {
+          // The policy has not applied since the last answer, so its pools
+          // may have turned stale.
+          if (this.last?.policy)
+            this.last = {
+              ...this.last,
+              policy: {
+                ...this.policy.evaluate(
+                  this.last.accounts,
+                  Date.now(),
+                  this.staleAfterMs(),
+                ),
+                proxyRouting: this.last.policy.proxyRouting ?? null,
+              },
+            };
           this.publish(this.last, errorMessage(err));
           throw err;
         },
@@ -233,7 +258,22 @@ export class Quota {
     );
     if (!target) throw new Error(`no machine ${config.machine} to ask`);
     const fetchedAt = Date.now();
-    const answer = await this.ask(config, target, { path: "auth-files" });
+    const [answer, proxyRouting] = await Promise.all([
+      this.ask(config, target, { path: "auth-files" }),
+      this.ask(config, target, { path: "config" }).then(
+        readRouting,
+        (err): ProxyRoutingConfig => ({
+          strategy: null,
+          sessionAffinity: null,
+          sessionAffinityTtl: null,
+          // A parse error can quote the answer, which holds keys.
+          error:
+            err instanceof SyntaxError
+              ? "the proxy's config is no JSON"
+              : errorMessage(err),
+        }),
+      ),
+    ]);
     const accounts = readAccounts(answer, fetchedAt);
     const files = (answer as { files: Record<string, unknown>[] }).files;
     await Promise.all(
@@ -288,12 +328,13 @@ export class Quota {
         });
       },
       Date.now(),
+      this.staleAfterMs(),
     );
     const quota = {
       fetchedAt,
       accounts,
       pools: quotaPools(accounts, fetchedAt),
-      policy: policyView,
+      policy: { ...policyView, proxyRouting },
     };
     return { ...quota, history: this.history?.add(quota) ?? [] };
   }
@@ -365,7 +406,12 @@ export class Quota {
       try {
         const quota = await this.get(false);
         return Response.json(
-          quota.policy ?? this.policy.evaluate(quota.accounts, Date.now()),
+          quota.policy ??
+            this.policy.evaluate(
+              quota.accounts,
+              Date.now(),
+              this.staleAfterMs(),
+            ),
         );
       } catch (err) {
         return errorResponse(
@@ -404,7 +450,8 @@ export class Quota {
       return Response.json({
         ok: true,
         policy:
-          quota.policy ?? this.policy.evaluate(quota.accounts, Date.now()),
+          quota.policy ??
+          this.policy.evaluate(quota.accounts, Date.now(), this.staleAfterMs()),
       });
     } catch (err) {
       return errorResponse(
@@ -413,6 +460,23 @@ export class Quota {
       );
     }
   }
+}
+
+/**
+ * The routing part of the proxy's config, and nothing else of it: the rest
+ * holds keys. An answer without a routing section has the proxy's defaults:
+ * round-robin, without session affinity, whose time to live is 1h.
+ */
+export function readRouting(data: unknown): ProxyRoutingConfig {
+  if (!isObject(data)) throw new Error("the proxy's config is no object");
+  const routing = isObject(data.routing) ? data.routing : {};
+  const affinity = routing["session-affinity"] === true;
+  return {
+    strategy: text(routing.strategy) || "round-robin",
+    sessionAffinity: affinity,
+    sessionAffinityTtl:
+      text(routing["session-affinity-ttl"]) || (affinity ? "1h" : null),
+  };
 }
 
 /** The live part of an account: its windows, and its plan and credits where the provider names them. */

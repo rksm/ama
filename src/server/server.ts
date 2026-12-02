@@ -78,6 +78,7 @@ import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
 import { type AskProxy, Quota, QuotaPusher } from "./quota.ts";
+import { QuotaEventLog, quotaPolicyEventsFile } from "./quota-events.ts";
 import {
   loadQuotaHistory,
   QuotaHistory,
@@ -295,6 +296,7 @@ export async function startDashboard(options: DashboardOptions) {
   const quotaPolicy = new QuotaPolicyManager(
     await loadQuotaPolicy(quotaPolicyPath),
     quotaPolicySaver.save,
+    await QuotaEventLog.load(quotaPolicyEventsFile(options.stateDir)),
   );
   const quotaPusher = new QuotaPusher();
   const onlineTargets = () => {
