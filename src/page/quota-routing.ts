@@ -312,6 +312,7 @@ function shortWarning(d: AccountPolicyDecision, acc?: QuotaAccount): string {
 function wakeCause(
   pool: PoolPolicyView,
   byId: Map<string, QuotaAccount>,
+  now: number,
 ): string | null {
   if (!pool.nextWakeAt) return null;
   const at = pool.nextWakeAt - POLICY_RULES.wakeAfterResetMs;
@@ -324,6 +325,10 @@ function wakeCause(
     if (d.weekly?.resetAt === at) return `a minute after ${who}'s week resets`;
     if (d.weekly?.resetAt === before)
       return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s week resets, so the history keeps the week's last use`;
+    const fable = acc ? fableQuota(acc, now)?.resetAt : null;
+    if (fable === at) return `a minute after ${who}'s Fable week resets`;
+    if (fable === before)
+      return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s Fable week resets`;
     if (d.short?.resetAt === at)
       return `a minute after ${who}'s ${d.short.name} window resets`;
   }
@@ -1178,7 +1183,7 @@ export function mountRoutingSection(
   ): string {
     const s = poolState(p, busy);
     const isBusy = s.key === "busy";
-    const cause = wakeCause(p, byId);
+    const cause = wakeCause(p, byId, now);
     const hidden = filter !== "all" && filter !== p.provider;
 
     let line: string;
