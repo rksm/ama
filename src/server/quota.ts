@@ -517,6 +517,8 @@ function goDuration(value: string): number | null {
     (sum, m) => sum + Number(m[1]) * (GO_UNITS[m[2] ?? ""] ?? 0),
     0,
   );
+  // Go keeps a duration in 64 bits of nanoseconds, and refuses a longer one.
+  if (!(ms * 1e6 < 2 ** 63)) return null;
   return sign === "-" ? -ms : ms;
 }
 

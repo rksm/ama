@@ -645,6 +645,9 @@ describe("the proxy's routing, the stale alarm, and the wake-ups", () => {
       ["2h30m", 2.5 * H],
       ["1.5h", 1.5 * H],
       ["10ms", 1000],
+      // Go's limit: 64 bits of nanoseconds.
+      ["2562047h", 2562047 * H],
+      ["2562048h", H],
     ] as const)
       expect(
         routing({ "session-affinity": true, "session-affinity-ttl": given })
