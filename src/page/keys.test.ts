@@ -51,6 +51,14 @@ describe("keyName", () => {
     expect(name("<", { shiftKey: true, altKey: true })).toBe("M-<");
   });
 
+  test("Option with a digit is M- and the digit outside a text field, as macOS types a character", () => {
+    expect(name("¡", { altKey: true, code: "Digit1" })).toBe("M-1");
+    expect(name("ª", { altKey: true, code: "Digit9" })).toBe("M-9");
+    expect(keyName(press("¡", { altKey: true, code: "Digit1" }), true)).toBe(
+      "M-¡",
+    );
+  });
+
   test("a letter with Shift and Cmd or Ctrl is upper case, as macOS gives it lower case", () => {
     expect(name("t", { shiftKey: true, metaKey: true })).toBe("s-T");
     expect(name("T", { shiftKey: true, metaKey: true })).toBe("s-T");

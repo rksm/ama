@@ -63,7 +63,9 @@ export function keyName(e: KeyPress, inTextField: boolean): string | undefined {
   let key = e.key === "Unidentified" && e.code === "Space" ? " " : e.key;
   if (!inTextField && e.altKey && !/^[ -~]$/.test(key)) {
     const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+    const digit = /^Digit([0-9])$/.exec(e.code)?.[1];
     if (letter) key = e.shiftKey ? letter : letter.toLowerCase();
+    else if (digit && !e.shiftKey) key = digit;
     else if (e.shiftKey && e.code === "Comma") key = "<";
     else if (e.shiftKey && e.code === "Period") key = ">";
   }
@@ -180,13 +182,14 @@ const PREFIX_ARGUMENT = {
 
 /**
  * The app-only command that goes to the tab at place `n` of the strip, on
- * s-n, as Chrome's Ctrl-1 to Ctrl-9 and Emacs's tab-bar-select-tab do.
+ * M-n, as Chrome's Alt-1 to Alt-9 on Linux and Emacs's tab-bar with the
+ * Meta modifier do. On storm Super with a digit switches the displays.
  */
 function selectTab<N extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9>(n: N) {
   return {
     name: `select-tab-${n}`,
     label: `Go to tab ${n}`,
-    keys: [`s-${n}`],
+    keys: [`M-${n}`],
     appOnly: true,
   } as const;
 }
