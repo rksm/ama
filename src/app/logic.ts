@@ -417,8 +417,8 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       }
     }
     if (dashboardUrls.length === 0) return;
-    // Open all queued URLs in order, selecting and focusing only the last one
-    // so earlier hidden views never grab keyboard focus while loading.
+    // Open all queued URLs in order, ending with the last one selected so
+    // earlier hidden views never keep keyboard focus while loading.
     let anchor = host.tabs.selectedId;
     for (let i = 0; i < dashboardUrls.length; i++) {
       const url = dashboardUrls[i];
@@ -745,16 +745,17 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     }
     const deadline = Date.now() + timeoutMs;
     // A restored/reopened tab keeps RESTORED_KEY until the frame receives its
-    // first full state from the store. Do not snapshot or overwrite lastStorage
-    // while that initial restore is still pending.
+    // first full state from the store. Conservatively keep lastStorage while
+    // that flag is still set so an early quit does not overwrite saved storage.
     if (tab.lastStorage !== null) {
+      const probeRemaining = Math.max(50, deadline - Date.now());
       try {
         const stillRestoring = await Promise.race<unknown>([
           wc.executeJavaScript(
             `sessionStorage.getItem(${JSON.stringify(RESTORED_KEY)}) !== null`,
           ),
           new Promise((resolve) =>
-            setTimeout(() => resolve(true), Math.min(200, timeoutMs)),
+            setTimeout(() => resolve(true), probeRemaining),
           ),
         ]);
         if (stillRestoring === true) {
@@ -856,13 +857,10 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     if (sessionData) {
       // Serialize writes on host so an aborted logic's rename can never land
       // after a newer logic's save.
-      const prev = host.sessionWrite;
-      const next = prev
-        .catch(() => {})
-        .then(async () => {
-          if (signal.aborted) return;
-          await writeSession(sessionPath, sessionData);
-        });
+      const next = host.sessionWrite.then(async () => {
+        if (signal.aborted) return;
+        await writeSession(sessionPath, sessionData);
+      });
       host.sessionWrite = next.catch(() => {});
       await next;
     }

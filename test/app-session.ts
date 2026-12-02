@@ -531,8 +531,9 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         "tab3 closed onto reopen stack",
       );
 
-      // Select Tab 1 so Tab 2 is unselected, then set a key WITHOUT calling `saved`
-      // right before quit to prove quit-time capture + `snapshot` ran.
+      // Select Tab 1 so Tab 2 is unselected, wait for the ordinary save to finish,
+      // then set a key WITHOUT calling `saved` right before quit to prove
+      // quit-time capture + `snapshot` ran on the open tab.
       await cdpEval(tab2Ws, `window.amaApp.call("select-tab", { step: -1 })`);
       await waitFor(
         () =>
@@ -542,6 +543,15 @@ describe("Ama sessions, strip drag, and tab menu", () => {
           ),
         "tab 1 selected before quit",
       );
+      const sFile = sessionFilePath(userDataDir, dashboard.url);
+      await waitFor(
+        () =>
+          existsSync(sFile) &&
+          (JSON.parse(readFileSync(sFile, "utf8")) as { selected?: number })
+            .selected === 0,
+        "ordinary save flushed selected=0 before quit",
+      );
+      expect(readFileSync(sFile, "utf8")).not.toContain("captured-at-quit");
       await cdpEval(
         tab1Ws,
         `sessionStorage.setItem("quit-only-key", "captured-at-quit");`,
@@ -549,11 +559,13 @@ describe("Ama sessions, strip drag, and tab menu", () => {
 
       // Quit #1 (graceful before-quit snapshot + save).
       await quitAppGracefully();
-      const sFile = sessionFilePath(userDataDir, dashboard.url);
       expect(existsSync(sFile)).toBe(true);
-      const savedText = readFileSync(sFile, "utf8");
-      expect(savedText).toContain("captured-at-quit");
-      expect(savedText).toContain("ama-reload");
+      const savedJson = JSON.parse(readFileSync(sFile, "utf8")) as {
+        tabs: { storage: [string, string][] | null }[];
+      };
+      const tab1SavedStorage = new Map(savedJson.tabs[0]?.storage ?? []);
+      expect(tab1SavedStorage.get("quit-only-key")).toBe("captured-at-quit");
+      expect(tab1SavedStorage.has("ama-reload")).toBe(true);
 
       // Relaunch #1: strip shows both saved titles; ONLY Tab 1 loaded, Tab 2 stays lazy (.unloaded).
       const run2 = await launchApp();

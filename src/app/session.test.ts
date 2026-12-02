@@ -212,13 +212,14 @@ describe("session persistence", () => {
     expect(readSessionSync(corrupt, BACKEND)).toBeNull();
   });
 
-  test("parseSession selects nearest surviving tab when the saved selected tab is dropped", () => {
+  test("parseSession selects next surviving tab (else last) when the saved selected tab is dropped", () => {
     const parsed = parseSession(
       JSON.stringify({
         version: SESSION_VERSION,
         tabs: [
           { url: "http://127.0.0.1:4781/", title: "First", storage: null },
-          { url: "https://other.example/", title: "Dropped", storage: null },
+          { url: "https://other.example/1", title: "Dropped1", storage: null },
+          { url: "https://other.example/2", title: "Dropped2", storage: null },
           { url: "http://127.0.0.1:4781/closed", title: "Next", storage: null },
         ],
         selected: 1,
