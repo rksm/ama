@@ -32,9 +32,9 @@ const press = (key: string, mods: Partial<KeyPress> = {}): KeyPress => ({
   ...mods,
 });
 
-/** The key name outside a text field. */
+/** The key name of a keydown. */
 const name = (key: string, mods: Partial<KeyPress> = {}) =>
-  keyName(press(key, mods), false);
+  keyName(press(key, mods));
 
 test("typedChar gives the character that a key types, and none for an arrow", () => {
   expect(typedChar("a")).toBe("a");
@@ -51,12 +51,9 @@ describe("keyName", () => {
     expect(name("<", { shiftKey: true, altKey: true })).toBe("M-<");
   });
 
-  test("Option with a digit is M- and the digit outside a text field, as macOS types a character", () => {
+  test("Option with a digit is M- and the digit, as macOS types a character", () => {
     expect(name("¡", { altKey: true, code: "Digit1" })).toBe("M-1");
     expect(name("ª", { altKey: true, code: "Digit9" })).toBe("M-9");
-    expect(keyName(press("¡", { altKey: true, code: "Digit1" }), true)).toBe(
-      "M-¡",
-    );
   });
 
   test("a letter with Shift and Cmd or Ctrl is upper case, as macOS gives it lower case", () => {
@@ -104,12 +101,12 @@ describe("keyName", () => {
   });
 
   test("Option-Shift-comma and period reach the first and last commands on every page", () => {
-    for (const [key, code, symbol, position] of [
-      ["¯", "Comma", "<", "first"],
-      ["˘", "Period", ">", "last"],
+    for (const [key, code, symbol, plain, position] of [
+      ["¯", "Comma", "<", ",", "first"],
+      ["˘", "Period", ">", ".", "last"],
     ] as const) {
       const event = press(key, { code, altKey: true, shiftKey: true });
-      const sequence = keyName(event, false) ?? "";
+      const sequence = keyName(event) ?? "";
       expect(sequence).toBe(`M-${symbol}`);
       for (const page of ["overview", "conversation", "closed"] as const) {
         expect(lookup(TABLES[page], [], sequence, ["list"])).toMatchObject({
@@ -117,17 +114,22 @@ describe("keyName", () => {
           command: `${position}-${page === "conversation" ? "block" : "row"}`,
         });
       }
-      expect(keyName(event, true)).toBe(`M-${key}`);
-      expect(name(key, { code, altKey: true })).toBe(`M-${key}`);
+      // Without Shift, the key's own character.
+      expect(name(key, { code, altKey: true })).toBe(`M-${plain}`);
     }
   });
 
-  test("in a text field, Option types as usual", () => {
-    const option = press("Dead", { altKey: true, code: "KeyN" });
-    expect(keyName(option, true)).toBe("M-Dead");
-    expect(keyName(press("≈", { altKey: true, code: "KeyX" }), true)).toBe(
-      "M-≈",
+  test("Option names its punctuation by its place on the U.S. layout, also with Shift", () => {
+    expect(name("÷", { altKey: true, code: "Slash" })).toBe("M-/");
+    expect(name("≥", { altKey: true, code: "Period" })).toBe("M-.");
+    expect(name("€", { altKey: true, shiftKey: true, code: "Digit2" })).toBe(
+      "M-@",
     );
+    expect(name("ﬂ", { altKey: true, shiftKey: true, code: "Digit6" })).toBe(
+      "M-^",
+    );
+    // Alt on Linux already gives the key's own character.
+    expect(name("/", { altKey: true, code: "Slash" })).toBe("M-/");
   });
 
   test("Alt on Linux keeps the typed character", () => {

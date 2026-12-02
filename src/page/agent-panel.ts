@@ -1572,7 +1572,7 @@ export function createAgentPanel(options: {
   // The page's keys send on RET. With immediate-send off, RET types a new
   // line instead: the box keeps the key from the page's keys.
   promptBox.addEventListener("keydown", (e) => {
-    if (keyName(e, true) === "RET" && !immediateSend()) e.stopPropagation();
+    if (keyName(e) === "RET" && !immediateSend()) e.stopPropagation();
   });
   const sendTitle = () =>
     immediateSend() ? "Send (RET)" : "Send (RET starts a new line)";

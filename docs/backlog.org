@@ -12,7 +12,7 @@ Carried over from Ama, the Electron desktop app, which installed on storm on 202
   1. Copy the worktree without =.git= and =node_modules= to a scratch folder on airy, run ~git init -q && git add -A~, and build ~nix build .#packages.aarch64-darwin.app~.
   2. Start Ama once with ~$OUT/bin/ama app~ and once with ~open $OUT/Applications/Ama.app~ (checking the Dock icon, name, and ~LSEnvironment~).
   3. With Robert on airy (lid open), check: =C-SPC=, =Cmd-z=, =Cmd-c= and =Cmd-v= with the Edit menu, Option's text, Option as Meta, =Option-Left= and =Option-Right= in and outside the prompt box, =Cmd-W=, =Cmd-T=, =Cmd-Q=, =Cmd-H=, =C-y= of another app's text and image, the strip's clicks and keys, the menu bar showing only Ama and Edit, a second ~ama app URL~ opening a tab in the running app, and session restore across quit and relaunch.
-  4. Run a question round with Robert on Option as Meta and the Cmd keys (see =src/app/menu.ts= for changing menu precedence).
+  4. Run a question round with Robert on the Cmd keys (Option is Meta since 2026-12-02) (see =src/app/menu.ts= for changing menu precedence).
   5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
 - [ ] *Deploy tuxedo:* with Robert's OK, run ~just deploy tuxedo~ once tuxedo is online, so tuxedo gets Ama too.
 - [ ] *Older test failures on airy:* =src/server/start.test.ts= and =src/server/direnv.test.ts= compare =/tmp= with =/private/tmp=, and =src/conversation/antigravity-store.test.ts= fails with ~SQLITE_CANTOPEN~ in ~VACUUM INTO~.

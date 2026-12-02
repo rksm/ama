@@ -4113,7 +4113,7 @@ export function openConversation(
     document.addEventListener(
       "keydown",
       (e) => {
-        const step = ROW_STEPS[keyName(e, false) ?? ""];
+        const step = ROW_STEPS[keyName(e) ?? ""];
         if (!step || !subagentsMenu.matches(":popover-open")) return;
         e.preventDefault();
         const rows = [
