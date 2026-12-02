@@ -66,10 +66,12 @@ Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
 
 - [ ] *Week-of-use check:* count runner reloads and fallbacks from the runners' logs after a week of real use.
 - [ ] *Meta-agent drill:* run a meta agent end-to-end across page, server, and runner applies while other agents work, a purposeful broken commit that rolls back, and two meta agents applying at once.
-- [ ] *Live changes on other machines:* macOS (airy) now runs live changes locally with its own ~live~ branch, ~launchctl kickstart -k~, the launchd rollback wrapper (=nix/launchd-serve.sh=), and safe ~ama live merge~ (2026-12-02). What stays open is pushing live commits over SSH to remote machines without a local checkout (such as agent-1 and tuxedo).
+- [ ] *Live sync's first deploy:* each machine takes live commits only with a package that knows ~ama live take~ (BRIEF.org, "Live sync"). With Robert's OK: ~ama live merge~, ~just deploy agent-1 agent-2 tuxedo~, and the macOS deploy on airy. Then check each machine's line in ~ama live status~, and that the take restarted the dashboards of airy and tuxedo (=just live='s second machine has no service).
+- [ ] *Live sync on a real Mac:* ~just live~ ran the sync on Linux only (2026-12-02). Run it on airy in a scratch folder, as AGENTS.md says for =src/live/=.
 
 ** Open design questions
 
+- Whether the sync should remember a commit whose take failed on a machine, so that the next connect does not restart that machine's dashboard twice again (=src/live/sync.ts='s lessismore note).
 - Whether a commit that passes its health check and keeps crashing afterwards should roll back automatically.
 - Distinguishing in ~ama live status~ between a runner left alone (logic unchanged) and one that missed an apply.
 - Printing ~ama live log~ timestamps in local time instead of UTC.

@@ -57,6 +57,8 @@ What "without a restart" means for each component is a decision below. In short:
 - Snapshot :: the files of one commit in a folder of their own. A component starts from a snapshot, never from a working tree.
 - Apply :: the command that checks a commit and makes it the live commit.
 - Live branch :: the git branch ~live~ on a machine that applies live changes (storm or airy). Its head is the live commit.
+- Live sync :: what brings every other machine to the live commit that a dashboard runs, over SSH, at each connect ([[*Live sync]]).
+- Take :: ~ama live take~: a machine makes another machine's live commit live, without the gate, as a fast-forward only.
 - Gate :: the checks that a commit must pass before an apply makes it live.
 - Health check :: what each component must answer after it took a commit.
 - Holder :: the main process of a runner's unit. It owns the agent's harness process and never changes while the agent runs.
@@ -128,6 +130,7 @@ Robert made the decisions on Ama, the desktop app, on 2026-12-01 (in six questio
 | No live way | When a change cannot go live into a running agent, the agent keeps its old code and shows "needs Restart". Robert decides. Nothing restarts an agent by itself. |
 | Artifacts | 2026-11-25: an artifact's page may load from remote URLs, such as a CDN's ([[*Artifacts]]). |
 | Live machines | storm first. The design covers other machines, and they keep the deploy of the Nix package until live changes on other machines are built (=docs/backlog.org=). |
+| Live sync | 2026-12-02: each dashboard brings every machine of its =config.yaml= (airy, tuxedo, agent-1, agent-2) to the live commit that it runs, over SSH, at each connect, so after each apply and when a machine comes online. The machine takes the commit without the gate, and only as a fast-forward of what it runs. When two machines' commits diverged, the take refuses, and the machine's error on the overview and ~ama live status~ say so. ~live: false~ on a machine, or ~ama live apply --here~ for one commit, keeps it out ([[*Live sync]]). This replaced the backlog item of pushing live commits to machines without a checkout. |
 | Live machines | 2026-12-02: airy applies on its own too, from a worktree there with airy's own ~live~ branch in =~/projects/ai/all-my-agents= (replacing the 2026-11-19 storm-only rule). storm's and airy's ~live~ branches may drift apart until a merge. ~ama live merge~ on airy fetches and pushes ~main~, and stops without changing ~main~ when the fetch or the push fails (such as while airy's GitHub key is locked). On macOS, ~launchd.agents.all-my-agents~ runs the server through a wrapper (=nix/launchd-serve.sh=) that calls =nix/rollback.sh= after a failed exit before launchd restarts it, and an apply restarts it with ~launchctl kickstart -k~. Pushing live commits to remote machines without a checkout (agent-1, tuxedo) stays on the backlog (=docs/backlog.org=). |
 | Harness switch, the way | 2026-11-25 (D1): the app writes each harness a history of its own, for every pair of harnesses. No route through CLIProxyAPI, in which the agent stays in its harness and picks another provider's model. This replaced the proposal to try that route first and to build the switch only where it served badly. |
 | Harness switch, the agent | 2026-11-25 (D2): an agent may change its harness. It keeps its ID, and the record's ~harness~ and ~profile~ change. This replaced the term "Agent", which was "one harness conversation that a runner keeps going". |
@@ -1333,17 +1336,19 @@ The folder =~/.local/state/all-my-agents/code/= holds the live code:
 - =<commit>/= :: the snapshot of a commit, with a link to the =node_modules= of its =bun.lock=. A new lock hash gets a folder of its own from ~bun install --frozen-lockfile~.
 - =current= :: names the live commit.
 - =last-good= :: names the last commit that passed its health check.
-- =log.jsonl= :: each apply, undo, and evaluation, with its result.
+- =here= :: names the commit that ~ama live apply --here~ keeps on this machine ([[*Live sync]]).
+- =repo.git= :: a bare repo of the commits that went live on this machine. Its branch ~live~ names =last-good=, and the live sync pushes the commits of other machines into it ([[*Live sync]]).
+- =log.jsonl= :: each apply, undo, take, and evaluation, with its result.
 
 ~ama live apply~ runs in the caller's worktree, under one lock for the machine:
 
-1. It takes the worktree's head. It refuses a dirty tree. On a machine that has no ~live~ branch yet, it uses ~main~ as the base and creates ~live~ only once the commit goes live. When the base is already an ancestor of HEAD (such as after merging ~origin/main~ into ~live~), it skips ~git rebase~ so merge commits keep their parents; otherwise it refuses if the branch holds a merge commit, or rebases onto the base and stops with the conflict when the rebase fails.
+1. It takes the worktree's head. It refuses a dirty tree, and a commit that lacks =last-good=, which a take may have brought ([[*Live sync]]). On a machine that has no ~live~ branch yet, it uses ~main~ as the base and creates ~live~ only once the commit goes live. When the base is already an ancestor of HEAD (such as after merging ~origin/main~ into ~live~), it skips ~git rebase~ so merge commits keep their parents; otherwise it refuses if the branch holds a merge commit, or rebases onto the base and stops with the conflict when the rebase fails.
 2. It runs the gate: ~just check~, the build of each page, the build of the desktop app's logic, the load check ~bun src/main.ts --help~, and the unit tests that sit next to the changed files. A failure stops the apply, and nothing changed.
 3. It makes the snapshot.
 4. It moves =current= to the commit. The move is one rename.
 5. Each component moves to the commit, as the sections below say. A component moves only when its code changed: the apply compares a hash of the component's bundle between the two commits. The server always restarts, since that costs 0.2 s.
 6. The health check. The server answers =/api/state=, and this machine shows online. Each runner's logic answers ~get~, and its harness lives.
-7. When the check passes, the live branch moves forward to the commit, and =last-good= follows. When it fails, =current= goes back to =last-good=, and each component moves back. The apply prints what failed, and the commit stays in the caller's worktree.
+7. When the check passes, the live branch moves forward to the commit, =repo.git= records it, and =last-good= follows. When it fails, =current= goes back to =last-good=, and each component moves back. The apply prints what failed, and the commit stays in the caller's worktree.
 
 The apply is a plain command. It does not run inside the server or inside a runner, so a component that restarts cannot end it.
 
@@ -1353,7 +1358,7 @@ Each component names its commit. The server names it in =/api/state=. A runner n
 
 ** The branches
 
-- ~live~ :: the branch of the running app on a machine that applies live changes (storm or airy). Each such machine keeps its own ~live~ branch locally, and nothing pushes ~live~. An apply moves it forward, one commit after the other, and nothing else commits to it. On a machine that has no ~live~ branch yet, the first apply starts ~live~ from ~main~ once the gate and health check pass (saying so in its output); a failed first apply does not create ~live~. When ~live~ is already an ancestor of ~HEAD~ (as when taking ~origin/main~ into ~live~), the apply skips ~git rebase~ so merge commits keep their parents; if ~live~ moved while the branch holds a merge commit, the apply stops and asks to merge ~live~ again rather than flattening the merge.
+- ~live~ :: the branch of the running app on a machine that applies live changes (storm or airy). Each such machine keeps its own ~live~ branch locally, and nothing pushes ~live~. Syncthing syncs the checkout between Robert's machines, so in practice it is one branch for all of them; each machine's own live commits are in =code/repo.git= of its state folder ([[*Live sync]]). An apply moves it forward, one commit after the other, and nothing else commits to it. On a machine that has no ~live~ branch yet, the first apply starts ~live~ from ~main~ once the gate and health check pass (saying so in its output); a failed first apply does not create ~live~. When ~live~ is already an ancestor of ~HEAD~ (as when taking ~origin/main~ into ~live~), the apply skips ~git rebase~ so merge commits keep their parents; if ~live~ moved while the branch holds a merge commit, the apply stops and asks to merge ~live~ again rather than flattening the merge.
 - ~main~ :: what other machines and the Nix package build from. ~ama live merge~ fetches ~<remote>/main~ first, refuses without changing ~main~ when the fetch fails or when ~<remote>/main~ holds commits that ~live~ lacks, builds the merge commit without touching ~main~'s worktree (~git merge-tree --write-tree~ and ~git commit-tree~), pushes it to ~<remote>/main~, and fast-forwards local ~main~ only after the push succeeds. So a conflict or a failed push (such as while airy's GitHub key is locked) leaves ~main~ and its worktree untouched. A meta agent runs it when that makes sense: before a deploy, or when a piece of work is done and held in use. Robert can ask for it at any time.
 - A meta agent's branch :: a branch of its worktree, which starts at the live branch's head.
 
@@ -1470,17 +1475,37 @@ A scratch agent is a throwaway agent for a quick question, in a folder of its ow
 | A new dependency in =bun.lock= | Nothing more: the apply installs a new =node_modules= for the new lock. |
 | A changed field of the record | Only added fields. A renamed or removed field needs a new ~proto~, as [[*The record]] and [[*Versions]] say. |
 | The apply's own code | The next apply runs the new code. |
+| The live sync on a machine | The machine's first package with ~ama live take~, through one deploy there. Later changes to the take reach it through the live sync. |
 
 ** Live changes on other machines
 
-storm and airy each run live changes locally, from a worktree of their own checkout, with their own ~live~ branch. Their ~live~ branches may drift apart until one machine merges into ~main~ with ~ama live merge~. To take the other machine's merged commits from ~origin/main~ into this machine's ~live~ while keeping the rule that ~live~ moves only by an apply:
+storm and airy each apply live changes locally, from a worktree of their own checkout. The live sync brings each apply to the other machines ([[*Live sync]]). Syncthing syncs the checkout between the machines, so its ~live~ branch is in practice one branch for both. When the two machines applied commits of their own while apart, their live commits diverged, and a take refuses until a merge.
+
+~main~ moves only by ~ama live merge~, on either machine. To take commits from ~origin/main~ into this machine's ~live~ while keeping the rule that ~live~ moves only by an apply:
 
 - When this machine's ~live~ has no unmerged commits of its own (~live~ is an ancestor of ~origin/main~): in a clean worktree, run ~git fetch origin main && git switch --detach origin/main && nix develop -c ama live apply~.
 - When this machine's ~live~ also has commits of its own: in a clean worktree, run ~git fetch origin main && git switch --detach live && git merge origin/main~ (resolve any conflicts and commit), and then ~nix develop -c ama live apply~.
 
 ~ama live merge~ enforces this order: if ~origin/main~ has commits that ~live~ lacks, it stops without changing ~main~ and prints that step.
 
-agent-1 and tuxedo still get ~main~ through the Nix package, as today. Their runners have the holder since the deploy of cb07376 on 2026-11-21. Pushing live commits over SSH to remote machines without a local checkout stays on the backlog (=docs/backlog.org=): the dashboard would send the snapshot over the SSH prefix that it already has, and each machine's pointer would follow.
+agent-1, agent-2, and tuxedo take the live commits through the live sync too. Their holder, the launcher, and Bun still come from the package that a deploy brings, as on storm and airy.
+
+** Live sync
+
+Each dashboard brings every machine of its =config.yaml= to the live commit that it runs (=src/live/sync.ts=). The idea: a commit that went live on one machine goes live on each other machine as a fast-forward, over the SSH connection that the dashboard already has.
+
+- When :: at each connect to a machine. An apply restarts the server, which connects to each machine again, so an apply reaches every machine that is online within seconds, and a machine that was off catches up when the dashboard connects to it. A take that failed runs again at the next connect.
+- What :: the commit that the server runs, once =last-good= names it, so only a commit that passed its health check leaves the machine. A server that runs the package's build brings nothing.
+- How :: ~ama live repo~ on the machine names its repo of live commits, =code/repo.git= in its state folder. The dashboard pushes the commit there from its own =code/repo.git=, with git over the machine's SSH prefix, as =refs/remotes/<this machine>/live=. Then ~ama live take COMMIT~ on the machine makes it live there, under the machine's lock: it checks that the commit holds =last-good=, makes the snapshot, moves =current=, restarts the machine's dashboard and checks its health, and reloads the runners. Where no dashboard runs (agent-1 and agent-2 have none, and a stopped one stays stopped), the snapshot runs ~ama live repo~, which the next take needs, in place of the server's health check, and no =rollback.sh= guards =current= afterwards. A take that already holds the commit answers without waiting for the machine's lock, and the dashboard gives a take 10 minutes. A pass records the commit in =code/repo.git= and moves =last-good=. A failure goes back as an apply does. A take runs no gate: the commit passed it where it was applied.
+- Already there :: a take of a commit that =last-good= holds changes nothing. So two dashboards that bring each other their commits stop after one round.
+- Diverged :: a take refuses a commit that lacks =last-good=, such as when two machines applied commits of their own while apart. It changes nothing, and the machine's error and ~ama live status~ say so, with the step: merge the two commits in a worktree, and apply the merge, which then reaches every machine as a fast-forward.
+- Out :: ~live: false~ on a machine in =config.yaml= keeps it on the package that its deploy brings. ~ama live apply --here~ keeps one commit on this machine: the pointer =here= names it, and the server brings nothing while it runs that commit. The next apply without ~--here~ brings both commits.
+- Undo :: ~ama live undo~ undoes this machine's own last apply, not a take. Its commit then reaches the other machines as any apply does.
+- Shown :: ~ama live status~ prints each machine's last result (~machine <label>  <what its take said>~), and a failure also shows as the machine's error in the overview's machine segment.
+
+Each machine keeps its live commits in its state folder because =~/projects/ai= syncs by Syncthing between storm, airy, agent-1, agent-2, and tuxedo, with the repo's =.git=. A git command in that checkout on one machine rewrites files that the other machines see, such as =.git/index=, of which Syncthing kept conflict copies on 2026-12-02. So a take writes nothing into the checkout, and nothing of the sync depends on Syncthing.
+
+A machine takes its first commit only with a package that knows ~ama live take~: one deploy there (~just deploy~ for the NixOS machines, the macOS deploy by hand on airy). Until then, its error says that its ama has no live sync yet.
 
 * Design of the desktop app
 
@@ -1750,7 +1775,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~default-agent~ | the name of a profile | ~claude~ | The profile that =RET= starts in a text field of the Start dialog. Its button comes first there (see [[*Starting agents]]). |
 | ~clippy-profile~ | the name of a profile | ~claude~ | The profile that Clippy starts with: the one agent that answers about the app and acts in it, from a box over the windows (=CLIPPY.org=). |
 | ~profiles.<name>~ | ~{harness, command, args, env, permission-mode}~ | one profile per harness, ~claude~, ~codex~, ~pi~, and ~antigravity~ (the program ~agy~), each with the mode that asks nothing | The setups that new agents start with: the harness (~claude~, ~codex~, ~pi~, ~antigravity~, or ~fake~ for the tests), the program, its arguments, its environment variables, and the permission mode of a new agent, or ~null~ for the program's own. [[*Profiles and the environment]] is the design. |
-| ~machines~ | a list of ~{label, ssh, session}~ | ~[]~ | The machines that run agents besides this one: a label, an SSH target, and the session that the dashboard follows there. The server reads this list only at its start. |
+| ~machines~ | a list of ~{label, ssh, session, live}~ | ~[]~ | The machines that run agents besides this one: a label, an SSH target, the session that the dashboard follows there, and whether the live sync brings the machine to this dashboard's live commit (~live~, default ~true~; [[*Live sync]]). The server reads this list only at its start. |
 | ~stale-days~ | a number above 0 | ~7~ | After how many days without activity an agent counts as stale, which "Hide stale" hides. Fractions work too, such as ~0.5~ for 12 hours. |
 | ~resume-after-restart~ | ~true~ or ~false~ | ~false~ | Whether the dashboard resumes the agents that a reboot closed, by itself and once per boot. Without it, the palette's "Resume all that the restart closed" does that ([[*Closed agents, Resume, Restart, and a reboot]]). |
 | ~meta-repo~ | an absolute path, or ~null~ | ~null~ | The app's own git repo. With it, the palette of every page offers "Start meta agent", which makes a worktree of the repo at the head of its branch ~live~ and starts an agent there with the profile ~meta~, which ~profiles~ must then hold ([[*Meta agents]]). |
