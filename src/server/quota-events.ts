@@ -69,16 +69,18 @@ export class QuotaEventLog {
   constructor(
     private readonly file: string | null,
     loaded: QuotaPolicyEvent[] = [],
+    fileLines = loaded.length,
   ) {
     this.events = loaded;
-    this.fileLines = loaded.length;
+    this.fileLines = fileLines;
     for (const e of loaded) this.remember(e);
   }
 
   /**
    * Reads the log's file, skipping malformed lines and events older than 35
    * days. When it skipped any, as a line torn by a crash, it writes the file
-   * anew, so the next append starts on a line of its own.
+   * anew, so the next append starts on a line of its own. A failed write,
+   * as on a full disk, leaves that to the next event, and the server starts.
    */
   static async load(file: string, now = Date.now()): Promise<QuotaEventLog> {
     let text = "";
@@ -99,9 +101,16 @@ export class QuotaEventLog {
       })
       .filter((e) => now - e.at <= KEEP_MS)
       .sort((a, b) => a.at - b.at);
+    let fileLines = events.length;
     if (events.length < lines.length || (text && !text.endsWith("\n")))
-      await rewrite(file, events);
-    return new QuotaEventLog(file, events);
+      try {
+        await rewrite(file, events);
+      } catch (err) {
+        console.error(`ama: writing ${file} failed: ${errorMessage(err)}`);
+        // So many lines that the next event writes the file anew.
+        fileLines = Number.POSITIVE_INFINITY;
+      }
+    return new QuotaEventLog(file, events, fileLines);
   }
 
   /** Records a patch that the proxy took. */

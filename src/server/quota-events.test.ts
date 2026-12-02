@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QuotaAccount } from "../view/quota.ts";
@@ -246,5 +246,27 @@ describe("QuotaEventLog", () => {
     const log = new QuotaEventLog(null);
     log.observe([account("a", { coolingUntil: NOW + MINUTE })], NOW);
     expect(log.summary(NOW + 36 * DAY)).toEqual({ byProvider: {}, recent: [] });
+  });
+
+  test("starts when it cannot write its file anew at the load, and writes it anew at the next event", async () => {
+    await withDir(async (dir) => {
+      const file = quotaPolicyEventsFile(dir);
+      const first = await QuotaEventLog.load(file, NOW);
+      first.observe([account("a", { coolingUntil: NOW + MINUTE })], NOW);
+      await first.flushed();
+      await writeFile(file, `${await readFile(file, "utf8")}{"at":`);
+      await chmod(dir, 0o500);
+      let log: QuotaEventLog;
+      try {
+        log = await QuotaEventLog.load(file, NOW);
+      } finally {
+        await chmod(dir, 0o700);
+      }
+      expect(log.summary(NOW).recent).toHaveLength(1);
+      log.observe([account("b", { coolingUntil: NOW + MINUTE })], NOW);
+      await log.flushed();
+      const lines = (await readFile(file, "utf8")).trim().split("\n");
+      expect(lines.map((l) => JSON.parse(l).accountId)).toEqual(["a", "b"]);
+    });
   });
 });
