@@ -29,6 +29,7 @@ import {
 } from "../shared/app.ts";
 import { attachChrome } from "./chrome.ts";
 import { type AppHost, STRIP_IPC } from "./host.ts";
+import { installMenu } from "./menu.ts";
 import {
   checkStripSender,
   checkTabSender,
@@ -1301,35 +1302,4 @@ function installPermissions(
     },
     { once: true },
   );
-}
-
-function installMenu(): void {
-  if (process.platform === "darwin") {
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        {
-          label: "Ama",
-          submenu: [
-            { role: "hide" },
-            { role: "hideOthers" },
-            { role: "unhide" },
-            { type: "separator" },
-            { role: "quit" },
-          ],
-        },
-        {
-          label: "Edit",
-          submenu: [
-            { role: "undo" },
-            { role: "redo" },
-            { type: "separator" },
-            { role: "cut" },
-            { role: "copy" },
-            { role: "paste" },
-            { role: "selectAll" },
-          ],
-        },
-      ]),
-    );
-  }
 }
