@@ -23,6 +23,9 @@ const PASS_MS = 120_000;
  * install a new bun.lock's modules, before its health checks.
  */
 const TAKE_MS = 600_000;
+/** How often, and how far apart, the sync asks for the machine's repo. */
+const REPO_TRIES = 4;
+const REPO_RETRY_MS = 20_000;
 
 /**
  * Brings the machine to this server's live commit. Returns the last line of
@@ -42,21 +45,7 @@ export async function syncLive(
   if (!ssh || !target.live) return null;
   const commit = await passedCommit(env);
   if (!commit) return null;
-  const repo = (
-    await client.run(["live", "repo"]).catch((err) => {
-      // An older ama refuses the command, or the --session that the
-      // client adds.
-      if (
-        err instanceof CommandFailed &&
-        /^ama live: (no command|Unknown option)/.test(err.message)
-      ) {
-        throw new Error(
-          `its ama has no live sync yet (${err.message.split("\n")[0]}); deploy it there once`,
-        );
-      }
-      throw err;
-    })
-  ).trim();
+  const repo = (await repoOf(client)).trim();
   // git runs the prefix's ssh with its options, and so shares the
   // dashboard's connection to the machine.
   const push = await tryRun(
@@ -76,6 +65,31 @@ export async function syncLive(
   }
   const said = await client.run(["live", "take", commit], "", TAKE_MS);
   return said.trim().split("\n").at(-1) ?? "";
+}
+
+/**
+ * The path of the machine's repo of live commits. Right after a server's
+ * start, its pages and its connects open many SSH sessions at once, and a
+ * machine's sshd refuses those over its MaxSessions, so this asks again a
+ * few times.
+ */
+async function repoOf(client: MachineClient): Promise<string> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await client.run(["live", "repo"]);
+    } catch (err) {
+      if (!(err instanceof CommandFailed)) throw err;
+      // An older ama refuses the command, or the --session that the
+      // client adds.
+      if (/^ama live: (no command|Unknown option)/.test(err.message)) {
+        throw new Error(
+          `its ama has no live sync yet (${err.message.split("\n")[0]}); deploy it there once`,
+        );
+      }
+      if (tries === REPO_TRIES) throw err;
+    }
+    await Bun.sleep(REPO_RETRY_MS);
+  }
 }
 
 /**
