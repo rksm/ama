@@ -3457,11 +3457,13 @@ export function openConversation(
       action: "pin" | "unpin" | "rename",
       address: string,
       name?: string | null,
+      title?: string,
     ): Promise<boolean> {
       const error = await post(agentUrl(machine, pane, "pins"), {
         action,
         block: address,
         ...(action === "rename" && { name: name ?? null }),
+        ...(action === "pin" && title && { title }),
       });
       if (error) echo(`The pin did not change: ${error}`);
       return error === undefined;
@@ -3485,7 +3487,15 @@ export function openConversation(
       if (!address)
         return echo("This block can be pinned once it loads in full");
       const unpin = agentPins().some((p) => p.block === address);
-      if (!(await changePin(unpin ? "unpin" : "pin", address))) return;
+      const block = pinnedBlock(address);
+      // The list of all pins names the pin by its block's first words.
+      const title = block
+        ? firstWords(copyText(entriesOf(block))).name || blockWhat(block)
+        : undefined;
+      if (
+        !(await changePin(unpin ? "unpin" : "pin", address, undefined, title))
+      )
+        return;
       if (unpin) echo("Unpinned");
       else {
         pinBox?.showPin(address, pinBox.isOpen());
@@ -3601,6 +3611,16 @@ export function openConversation(
       view.scrollTop = top;
       pinned = false;
       if (prompt) agentPanel.focus();
+    }
+
+    /** C-x r n and C-x r p: the pin box shows the next pin, or the previous one, open or folded as it was. */
+    function stepPin(by: 1 | -1): void {
+      if (pinBox?.step(by)) return;
+      echo(
+        subagentId !== null
+          ? "A subagent's page has no pins"
+          : "No pins. C-x r m pins the selected block",
+      );
     }
 
     /** Runs a block command on the pinned block in the conversation, when the pin box's block is selected: e and r. */
@@ -5697,6 +5717,8 @@ export function openConversation(
         else echo("No pin to go to");
       },
       "back-from-pinned": backFromPinned,
+      "next-pin": () => stepPin(1),
+      "previous-pin": () => stepPin(-1),
       // On a closed agent's page, R resumes the agent itself.
       resume: () => {
         if (closedId !== null) {

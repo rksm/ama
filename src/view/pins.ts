@@ -18,11 +18,16 @@ export interface Pin {
   block: string;
   /** The name that Robert gave the pin, or null for its block's first words. */
   name: string | null;
+  /**
+   * The block's first words when Robert pinned it, which the list of all
+   * pins shows without reading the block. Pins from before it have none.
+   */
+  title?: string;
 }
 
 /** What POST /api/agents/<machine>/<agent>/pins changes. */
 export type PinChange =
-  | { action: "pin"; block: string }
+  | { action: "pin"; block: string; title?: string }
   | { action: "unpin"; block: string }
   | { action: "rename"; block: string; name: string | null };
 
@@ -53,7 +58,14 @@ export function readPinChange(body: unknown): PinChange | string {
   const blockError = pinBlockError(b?.block);
   if (blockError) return blockError;
   const block = b?.block as string;
-  if (b?.action === "pin") return { action: "pin", block };
+  if (b?.action === "pin") {
+    if (b.title === undefined) return { action: "pin", block };
+    const error =
+      typeof b.title === "string"
+        ? pinNameError(b.title)
+        : "a pin's title is text";
+    return error ?? { action: "pin", block, title: b.title as string };
+  }
   if (b?.action === "unpin") return { action: "unpin", block };
   if (b?.action === "rename") {
     const name = typeof b.name === "string" ? b.name.trim() || null : b.name;
@@ -72,7 +84,14 @@ export function changePins(pins: readonly Pin[], change: PinChange): Pin[] {
   if (change.action === "unpin") return others;
   if (change.action === "pin")
     return others.length === pins.length
-      ? [...pins, { block: change.block, name: null }]
+      ? [
+          ...pins,
+          {
+            block: change.block,
+            name: null,
+            ...(change.title && { title: change.title }),
+          },
+        ]
       : [...pins];
   const { name } = change;
   return pins.map((p) => (p.block === change.block ? { ...p, name } : p));
@@ -86,7 +105,42 @@ export function isPins(value: unknown): value is Pin[] {
     value.every(
       (p) =>
         pinBlockError((p as Pin | null)?.block) === null &&
-        pinNameError((p as Pin).name) === null,
+        pinNameError((p as Pin).name) === null &&
+        ((p as Pin).title === undefined ||
+          (typeof (p as Pin).title === "string" &&
+            pinNameError((p as Pin).title) === null)),
     )
   );
+}
+
+/**
+ * When the pinned block's line was written, in ms, from the stamp of its
+ * address: a line's time in base 36. A line without a time stamps a hash,
+ * "c" and base 36, and has none.
+ */
+export function pinTime(block: string): number | null {
+  const stamp = block.split(".")[2] ?? "";
+  if (stamp.startsWith("c")) return null;
+  const ms = Number.parseInt(stamp, 36);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** A pin of GET /api/pins, the list of all agents' pins, with its agent. */
+export interface PinEntryJson extends Pin {
+  /** When its block's line was written, in ms (pinTime), or null. */
+  time: number | null;
+  /** The machine's label. */
+  machine: string;
+  agentId: string;
+  /** The agent's name, or null without one. */
+  agent: string | null;
+  /** The agent's workspace's label, or null without one. */
+  workspace: string | null;
+  /** The agent closed: its pins show on the Recently closed page. */
+  closed: boolean;
+}
+
+/** GET /api/pins: every agent's pins, open and closed, the newest block first. */
+export interface PinsJson {
+  pins: PinEntryJson[];
 }

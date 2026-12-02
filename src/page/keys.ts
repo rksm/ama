@@ -344,6 +344,12 @@ export const WINDOWS = {
       keys: ["C-x 4 b"],
     },
     {
+      name: "all-pins",
+      label:
+        "List the pins of all agents, the newest block first, to open one in the window or unpin it",
+      keys: ["C-x r L"],
+    },
+    {
       name: "previous-buffer",
       label: "Show the window's previous buffer",
       keys: ["C-x ←"],
@@ -1588,6 +1594,16 @@ export const CONVERSATION = [
         name: "pins",
         label: "List the pins, to show, rename, or unpin one",
         keys: ["C-x r l"],
+      },
+      {
+        name: "next-pin",
+        label: "Show the next pin in the pin box",
+        keys: ["C-x r n"],
+      },
+      {
+        name: "previous-pin",
+        label: "Show the previous pin in the pin box",
+        keys: ["C-x r p"],
       },
     ],
   },

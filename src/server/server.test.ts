@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSummary } from "../ai/summary.ts";
+import type { PinsJson } from "../view/pins.ts";
 import { parseSnippet } from "../view/snippets.ts";
 import type { AgentsJson } from "../view/view.ts";
 import { Cleaner } from "./cleanup.ts";
@@ -490,7 +491,7 @@ test("POST a workspace's status silences all its agents, only status=silenced li
 });
 
 test("POST pins pins, renames, and unpins a block of an agent, and its view and the saved file hold them", async () => {
-  const { store, post, saves } = setup();
+  const { store, get, post, saves } = setup();
   store.applyAgents("local", [agent("w1:p1"), agent("w1:p2")]);
   const pinsOf = (pane: string) =>
     store.state().targets[0]?.agents.find((a) => a.record.id === pane)?.pins;
@@ -514,6 +515,22 @@ test("POST pins pins, renames, and unpins a block of an agent, and its view and 
   expect(pinsOf("w1:p1")).toEqual([]);
   expect(store.saved().pins).toEqual({});
   expect(saves.count).toBe(3);
+  // GET /api/pins lists every agent's pins, the newest block first.
+  const older = `100.0.${(1_000).toString(36)}`;
+  const newer = `200.0.${(2_000).toString(36)}`;
+  await post("/api/agents/storm/w1:p1/pins", {
+    action: "pin",
+    block: older,
+    title: "The plan",
+  });
+  await post("/api/agents/storm/w1:p2/pins", { action: "pin", block: newer });
+  const { pins } = (await (await get("/api/pins")).json()) as PinsJson;
+  expect(
+    pins.map((p) => [p.block, p.title, p.time, p.machine, p.agentId, p.closed]),
+  ).toEqual([
+    [newer, undefined, 2_000, "storm", "w1:p2", false],
+    [older, "The plan", 1_000, "storm", "w1:p1", false],
+  ]);
   for (const [path, body, status] of [
     ["/api/agents/storm/w1:p1/pins", {}, 400],
     ["/api/agents/storm/w1:p1/pins", { action: "pin", block: "1" }, 400],

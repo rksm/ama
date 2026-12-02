@@ -196,6 +196,7 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x o" (other-window)',
       '"C-x" (refresh) starts "C-x b" (switch-to-buffer)',
       '"C-x" (refresh) starts "C-x 4 b" (switch-to-buffer-other-window)',
+      '"C-x" (refresh) starts "C-x r L" (all-pins)',
       '"C-x" (refresh) starts "C-x ←" (previous-buffer)',
       '"C-x" (refresh) starts "C-x →" (next-buffer)',
       '"C-x" (refresh) starts "C-x k" (kill-buffer)',
@@ -471,6 +472,11 @@ describe("lookup", () => {
           key: "4 b",
           label:
             "Pick a buffer for the other window, which a split makes if needed",
+        },
+        {
+          key: "r L",
+          label:
+            "List the pins of all agents, the newest block first, to open one in the window or unpin it",
         },
         { key: "←", label: "Show the window's previous buffer" },
         {

@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { changePins, isPins, type Pin, readPinChange } from "./pins.ts";
+import {
+  changePins,
+  isPins,
+  type Pin,
+  pinTime,
+  readPinChange,
+} from "./pins.ts";
 
 const A = "81234.0.mif3k2l9";
 const B = "90000.2.mif3k2la";
@@ -59,4 +65,20 @@ test("a pin goes last, once, and an unpin and a rename change only its own", () 
   expect(isPins(pins)).toBe(true);
   expect(isPins([])).toBe(false);
   expect(isPins([{ block: "x", name: null }])).toBe(false);
+});
+
+test("a pin keeps the title that it got, and its block's address tells its time", () => {
+  expect(readPinChange({ action: "pin", block: A, title: "The list" })).toEqual(
+    { action: "pin", block: A, title: "The list" },
+  );
+  expect(typeof readPinChange({ action: "pin", block: A, title: 7 })).toBe(
+    "string",
+  );
+  const pins = changePins([], { action: "pin", block: A, title: "The list" });
+  expect(pins).toEqual([{ block: A, name: null, title: "The list" }]);
+  expect(isPins(pins)).toBe(true);
+  const ms = Date.parse("2026-12-02T07:08:02.878Z");
+  expect(pinTime(`2816292.0.${ms.toString(36)}`)).toBe(ms);
+  // A line without a time stamps a hash.
+  expect(pinTime("12.0.c1x2y3")).toBeNull();
 });

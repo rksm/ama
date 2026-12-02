@@ -95,6 +95,8 @@ export interface PinBox {
   isOpen(): boolean;
   /** Opens the box, or folds it. Returns whether it is open. */
   toggle(): boolean;
+  /** Shows the next pin, or the previous one, round from the last to the first, open or folded as the box was. Returns whether the box shows a pin. */
+  step(by: 1 | -1): boolean;
   /** Shows the pin `block`, open or folded. */
   showPin(block: string, open: boolean): void;
 }
@@ -185,15 +187,23 @@ export function createPinBox(options: {
       if (!action || !pin) return;
       e.stopPropagation();
       if (action === "toggle") toggle();
-      else if (action === "next" || action === "previous") {
-        const at = items.indexOf(pin) + (action === "next" ? 1 : -1);
-        const next = items[(at + items.length) % items.length];
-        change(key, { block: next?.block ?? null });
-      } else if (action === "go-to" || action === "unpin")
+      else if (action === "next" || action === "previous")
+        step(action === "next" ? 1 : -1);
+      else if (action === "go-to" || action === "unpin")
         options.action(action, pin.block);
     },
     { signal: options.signal },
   );
+
+  /** Shows the next pin, or the previous one, round from the last to the first. Returns whether there is one. */
+  function step(by: 1 | -1): boolean {
+    const pin = currentItem();
+    if (!pin) return false;
+    const at = items.indexOf(pin) + by;
+    const next = items[(at + items.length) % items.length];
+    change(key, { block: next?.block ?? null });
+    return true;
+  }
 
   function toggle(): boolean {
     const open = !shownOf(key).open;
@@ -218,6 +228,7 @@ export function createPinBox(options: {
     current: () => currentItem()?.block ?? null,
     isOpen: () => !node.hidden && shownOf(key).open,
     toggle,
+    step,
     showPin(block, open) {
       change(key, { block, open });
     },

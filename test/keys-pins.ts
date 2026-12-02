@@ -137,7 +137,11 @@ beforeAll(async () => {
       "content-type": "application/json",
       origin: dashboard.url.origin,
     },
-    body: JSON.stringify({ action: "pin", block: addressOf(OLD, 1) }),
+    body: JSON.stringify({
+      action: "pin",
+      block: addressOf(OLD, 1),
+      title: "Old answer to keep",
+    }),
   });
   expect(pinned.status).toBe(200);
   await session.ama(["agent", "close", "old"]);
@@ -494,7 +498,10 @@ test("a pin of a block on an older page shows in the box, and a pin of another c
   await load(new URL("/agents/local/work", base).href);
   await until(`${box} === document.activeElement`);
   const oldest = addressOf(WORK, 1);
-  for (const block of [oldest, "9.0.zzzzzz"])
+  for (const [block, title] of [
+    [oldest, "The oldest answer"],
+    ["9.0.zzzzzz", undefined],
+  ])
     expect(
       (
         await fetch(new URL("api/agents/local/work/pins", base), {
@@ -503,7 +510,7 @@ test("a pin of a block on an older page shows in the box, and a pin of another c
             "content-type": "application/json",
             origin: new URL(base).origin,
           },
-          body: JSON.stringify({ action: "pin", block }),
+          body: JSON.stringify({ action: "pin", block, title }),
         })
       ).status,
     ).toBe(200);
@@ -534,6 +541,67 @@ test("a pin of a block on an older page shows in the box, and a pin of another c
   ).toStartWith("The oldest answer");
   await press("C-g");
   await until(`!document.getElementById("palette").open`);
+});
+
+test("C-x r n and C-x r p show the next and the previous pin, round from the last to the first", async () => {
+  const name = () => text("#dock .pin-name");
+  expect(await name()).toBe("The oldest answer");
+  await press("C-x r n");
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "Here is the list."`,
+  );
+  // The box stays open, as it was.
+  expect(await boxOpen()).toBe(true);
+  await press("C-x r p");
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "The oldest answer"`,
+  );
+  await press("C-x r p");
+  await until(
+    `document.querySelector("#dock .pin-name")?.textContent === "Here is the list."`,
+  );
+});
+
+test("C-x r L lists the pins of all agents, the newest block first: Open shows a conversation at its block, and Unpin takes a pin off", async () => {
+  await load(new URL("/", base).href);
+  await until(`!!document.querySelector(".buffer.overview")`);
+  const labels = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+    );
+  await press("C-x r L");
+  await until(`document.getElementById("palette").open`);
+  // The old agent's lines were written last. A pin from before titles has none.
+  expect(await labels()).toEqual([
+    "Old answer to keep",
+    "Here is the list.",
+    "The oldest answer",
+    "A pinned block",
+  ]);
+  expect(await text("#palette-list li:first-child")).toContain("Closed");
+  // Open: the work agent's conversation, at the oldest answer, on an older page.
+  await press("<down>");
+  await press("<down>");
+  await press("RET");
+  await until(`location.pathname === "/agents/local/work"`);
+  await until(
+    `document.querySelector("#entries > .selected")?.textContent.includes("The oldest answer")`,
+  );
+  // Unpin, the second action, of the pin of no block.
+  await press("C-x r L");
+  await until(`document.getElementById("palette").open`);
+  for (let i = 0; i < 3; i++) await press("<down>");
+  await press("TAB");
+  await until(
+    `[...document.querySelectorAll("#palette-list li")].some((l) => l.textContent.includes("Unpin"))`,
+  );
+  await press("<down>");
+  await press("RET");
+  await until(`document.getElementById("echo").textContent === "Unpinned"`);
+  const pins = (await (await fetch(new URL("api/pins", base))).json()) as {
+    pins: { block: string }[];
+  };
+  expect(pins.pins.map((p) => p.block)).not.toContain("9.0.zzzzzz");
 });
 
 test("a closed agent's page shows its pins without a prompt box, and pins nothing", async () => {
