@@ -74,6 +74,7 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     install -D ama $out/libexec/all-my-agents/ama
     install -D ${./rollback.sh} $out/libexec/all-my-agents/rollback
+    install -D ${./launchd-serve.sh} $out/libexec/all-my-agents/launchd-serve
     mkdir -p $out/bin
     substitute ${./launcher.sh} $out/bin/ama \
       --subst-var-by bun ${lib.getExe bun} \
@@ -84,7 +85,7 @@ stdenvNoCC.mkDerivation {
     # launcher's Bun, which the compiled build cannot stand in for. The
     # Antigravity harness switch runs `omni` on the agent's machine, so the
     # runner's own executable (`libexec/all-my-agents/ama`) gets this PATH too.
-    for program in $out/bin/ama $out/libexec/all-my-agents/ama $out/libexec/all-my-agents/rollback; do
+    for program in $out/bin/ama $out/libexec/all-my-agents/ama $out/libexec/all-my-agents/rollback $out/libexec/all-my-agents/launchd-serve; do
       wrapProgram $program \
         --prefix PATH : ${
           lib.makeBinPath [
