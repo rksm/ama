@@ -27,6 +27,7 @@ import {
   type SavedStorage,
   type TabMarks,
 } from "../shared/app.ts";
+import { attachChrome } from "./chrome.ts";
 import { type AppHost, STRIP_IPC } from "./host.ts";
 import {
   checkStripSender,
@@ -118,6 +119,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 
   installPermissions(tabSession, host.backend, signal);
   installMenu();
+  attachChrome(host, signal);
 
   // Cleanup timers, pending snapshot waits, and non-EventEmitter handlers on abort.
   signal.addEventListener(
