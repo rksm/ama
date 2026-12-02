@@ -96,7 +96,14 @@ async function reload(
     for (const [key, old] of waiting) {
       const now = await shownRecord(old.session, old.id, env).catch(() => null);
       const moved = now && !now.closed && now.run?.pid !== old.run?.pid;
-      if (!moved || !fits(now)) continue;
+      if (!moved) continue;
+      // A next logic that does not fit is the code that ran before, which
+      // its holder went back to: this runner will not move.
+      if (!fits(now)) {
+        waiting.delete(key);
+        failed.push(old);
+        continue;
+      }
       // That logic's answer: a caller that waited in the holder's socket
       // can get the answer of the logic that ran before.
       const answer = await call(old, "get");
