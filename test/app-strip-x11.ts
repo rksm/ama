@@ -55,6 +55,7 @@ interface StripGeometry {
   }[];
   newTab: Point;
   emptyStrip: Point;
+  noticeText: Point | null;
 }
 
 const pages = () => framePages(dashboard?.pages);
@@ -199,11 +200,14 @@ function stripGeometry(): Promise<StripGeometry> {
         };
       });
       const plus = document.getElementById("new-tab").getBoundingClientRect();
-      const strip = document.getElementById("strip").getBoundingClientRect();
+      const spacer = document.getElementById("strip-spacer").getBoundingClientRect();
+      const notice = document.getElementById("notice-text");
+      const nr = notice && notice.getBoundingClientRect();
       return {
         tabs,
         newTab: mid(plus),
-        emptyStrip: { x: Math.min(strip.right - 20, plus.right + 40), y: strip.top + strip.height / 2 },
+        emptyStrip: mid(spacer),
+        noticeText: nr && nr.width > 0 && nr.height > 0 ? mid(nr) : null,
       };
     })()\`);
     const shift = (p) => ({ x: Math.round(bounds.x + p.x), y: Math.round(bounds.y + p.y) });
@@ -211,6 +215,7 @@ function stripGeometry(): Promise<StripGeometry> {
       tabs: raw.tabs.map((t) => ({ ...t, center: shift(t.center), close: shift(t.close) })),
       newTab: shift(raw.newTab),
       emptyStrip: shift(raw.emptyStrip),
+      noticeText: raw.noticeText ? shift(raw.noticeText) : null,
     };
   };`);
 }
@@ -286,26 +291,61 @@ test("clicking + opens a new selected tab, clicking × closes it, and middle-cli
   await untilIs("tab 1 selected after middle-click", selectedIndex, 1);
 });
 
-test("clicking empty strip space returns focus from the strip to the selected tab", async () => {
+test("clicking empty strip space keeps focus on the selected tab, and clicking a non-button strip area returns focus", async () => {
   const selectedPage =
     pages().find((p) => p.path === conversation("a2"))?.id ?? "";
-  // Move focus to the strip first so we prove the click actually returns focus.
-  await appEval(
-    `export default (host) => { host.strip.webContents.focus(); return true; };`,
-  );
-  await waitFor(
-    async () => !(await inPage<boolean>(selectedPage, "document.hasFocus()")),
-    "tab lost focus to strip",
-  );
-
-  const geo = await stripGeometry();
-  await click(geo.emptyStrip);
   await waitFor(
     () =>
       inPage<boolean>(
         selectedPage,
         `document.visibilityState === "visible" && document.hasFocus()`,
       ),
-    "focus returned to selected tab after clicking empty strip",
+    "selected tab focused before empty-strip click",
   );
+
+  // Empty strip space is a titlebar drag region, so clicking it never steals
+  // keyboard focus away from the selected tab.
+  const geo = await stripGeometry();
+  await click(geo.emptyStrip);
+  await Bun.sleep(200);
+  expect(
+    await inPage<boolean>(
+      selectedPage,
+      `document.visibilityState === "visible" && document.hasFocus()`,
+    ),
+  ).toBe(true);
+
+  // Show a notice (no-drag strip area), move focus to the strip, and click
+  // the notice text: mouseup returns focus to the selected tab.
+  await appEval(
+    `export default (host) => {
+      host.showNotice({ kind: "update", text: "Focus check notice" });
+      host.strip.webContents.focus();
+      return true;
+    };`,
+  );
+  try {
+    await waitFor(
+      async () => !(await inPage<boolean>(selectedPage, "document.hasFocus()")),
+      "tab lost focus to strip",
+    );
+    await waitFor(
+      async () => (await stripGeometry()).noticeText !== null,
+      "notice rendered in strip",
+    );
+    const withNotice = await stripGeometry();
+    await click(withNotice.noticeText as Point);
+    await waitFor(
+      () =>
+        inPage<boolean>(
+          selectedPage,
+          `document.visibilityState === "visible" && document.hasFocus()`,
+        ),
+      "focus returned to selected tab after clicking strip notice",
+    );
+  } finally {
+    await appEval(
+      `export default (host) => { host.showNotice(null); return true; };`,
+    );
+  }
 });

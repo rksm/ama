@@ -308,7 +308,7 @@ test("the app loads v1 logic from the real server, appears in /api/pages and ama
 
   expect(v1Hash).toBe(headerHash as string);
   appId = (appEntry as OpenPage).id;
-  expect(appEntry?.bootstrap).toBe(1);
+  expect(appEntry?.bootstrap).toBe(NEEDS);
 
   // `ama live status` reports app/<id> with the server's commit on its own line.
   const statusRes = await runAmaLive(["status"]);

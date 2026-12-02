@@ -470,3 +470,447 @@ export async function startGnome(dir: string, { monitor = "1280x800" } = {}) {
 }
 
 export type Gnome = Awaited<ReturnType<typeof startGnome>>;
+
+/** Geometry and capabilities of one Wayland window, read from Mutter. */
+export interface GnomeWindowFrame {
+  title: string | null;
+  allowsResize: boolean;
+  allowsMove: boolean;
+  canMaximize: boolean;
+  maximizedH: boolean;
+  maximizedV: boolean;
+  frameRect: { x: number; y: number; w: number; h: number };
+  bufferRect: { x: number; y: number; w: number; h: number };
+  shadow: { left: number; top: number; right: number; bottom: number };
+}
+
+/**
+ * Starts a private headless GNOME Wayland session with `--unsafe-mode` so a
+ * check can inspect Mutter window frames/shadows, set dconf preferences or
+ * fractional scaling, and drive real Wayland pointer events (clicks, double
+ * clicks, and edge drags) via Clutter's virtual pointer device.
+ */
+export async function startGnomeDesktop(
+  dir: string,
+  {
+    monitor = "1280x800",
+    dconf = {},
+    scale,
+  }: {
+    monitor?: string;
+    dconf?: Record<string, string>;
+    scale?: number;
+  } = {},
+) {
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "",
+    LANG: process.env.LANG ?? "C.UTF-8",
+    HOME: join(dir, "home"),
+    XDG_RUNTIME_DIR: join(dir, "run"),
+    XDG_CONFIG_HOME: join(dir, "config"),
+    XDG_DATA_HOME: join(dir, "data"),
+    XDG_CACHE_HOME: join(dir, "cache"),
+    XDG_STATE_HOME: join(dir, "state"),
+  };
+  for (const folder of Object.values(env).slice(2)) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+  }
+
+  const gjs = await tool("gjs", "gjs");
+  const extraDconf: Record<string, string> = { ...dconf };
+  if (scale !== undefined && scale !== 1) {
+    extraDconf["/org/gnome/mutter/experimental-features"] =
+      extraDconf["/org/gnome/mutter/experimental-features"] ??
+      "['scale-monitor-framebuffer']";
+  }
+
+  const scriptPath = join(dir, "gnome-desktop.js");
+  await Bun.write(
+    scriptPath,
+    `
+import Gio from "gi://Gio";
+import GioUnix from "gi://GioUnix";
+import GLib from "gi://GLib";
+
+const DISPLAY = "wayland-ama-desktop";
+const RD = "org.gnome.Mutter.RemoteDesktop";
+const SESSION = RD + ".Session";
+const KEY_ESC = 1;
+const bus = Gio.bus_get_sync(Gio.BusType.SESSION, null);
+const loop = GLib.MainLoop.new(null, false);
+const children = [];
+const out = GioUnix.OutputStream.new(1, false);
+
+function print(value) {
+  out.write_all(JSON.stringify(value) + "\\n", null);
+}
+function callRd(path, iface, method, params = null) {
+  return bus.call_sync(RD, path, iface, method, params, null, 0, 5_000, null).deep_unpack();
+}
+function shellCall(part, method, params) {
+  return bus.call_sync(
+    "org.gnome.Shell",
+    "/org/gnome/Shell/" + part,
+    "org.gnome.Shell." + part,
+    method,
+    params,
+    null,
+    0,
+    10_000,
+    null,
+  ).recursiveUnpack();
+}
+function shellEval(code) {
+  const [ok, res] = bus.call_sync(
+    "org.gnome.Shell",
+    "/org/gnome/Shell",
+    "org.gnome.Shell",
+    "Eval",
+    new GLib.Variant("(s)", [code]),
+    null,
+    0,
+    5_000,
+    null,
+  ).deep_unpack();
+  if (!ok) throw new Error("gnome-shell Eval failed: " + res);
+  return JSON.parse(JSON.parse(res));
+}
+function spawn(argv, extraEnv = {}) {
+  const launcher = new Gio.SubprocessLauncher({ flags: 0 });
+  launcher.set_stdin_file_path("/dev/null");
+  for (const [k, v] of Object.entries(extraEnv)) launcher.setenv(k, v, true);
+  const child = launcher.spawnv(["sh", "-c", 'exec "$@" 1>&2', "sh", ...argv]);
+  children.push(child);
+  child.wait_async(null, () => {
+    const idx = children.indexOf(child);
+    if (idx >= 0) children.splice(idx, 1);
+  });
+  return Number(child.get_identifier());
+}
+const sleep = (ms) => new Promise((done) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+  done();
+  return GLib.SOURCE_REMOVE;
+}));
+async function until(check, what, ms = 30_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+    if (check()) return;
+  }
+  throw new Error("timed out waiting for " + what);
+}
+const hasName = (name) => bus.call_sync(
+  "org.freedesktop.DBus",
+  "/org/freedesktop/DBus",
+  "org.freedesktop.DBus",
+  "NameHasOwner",
+  new GLib.Variant("(s)", [name]),
+  null,
+  0,
+  1_000,
+  null,
+).deep_unpack()[0];
+
+const dconfEntries = ${JSON.stringify([
+      ["/org/gnome/shell/welcome-dialog-last-shown-version", "'999'"],
+      ["/org/gnome/desktop/interface/enable-animations", "false"],
+      ["/org/gnome/mutter/keybindings/switch-monitor", "@as []"],
+      ["/org/gnome/shell/keybindings/focus-active-notification", "['']"],
+      ["/org/gnome/mutter/overlay-key", "''"],
+      ...Object.entries(extraDconf),
+    ])};
+for (const [k, v] of dconfEntries) {
+  GLib.spawn_sync(null, ["dconf", "write", k, v], null, GLib.SpawnFlags.SEARCH_PATH, null);
+}
+
+Gio.bus_own_name_on_connection(bus, "org.freedesktop.impl.portal.desktop.gnome", 0, null, null);
+
+spawn([
+  "gnome-shell",
+  "--headless",
+  "--wayland",
+  "--no-x11",
+  "--unsafe-mode",
+  "--wayland-display",
+  DISPLAY,
+  "--virtual-monitor",
+  ${JSON.stringify(monitor)},
+]);
+const socket = GLib.get_user_runtime_dir() + "/" + DISPLAY;
+const targetScale = ${JSON.stringify(scale ?? null)};
+
+async function applyScale(scale) {
+  const DC = "org.gnome.Mutter.DisplayConfig";
+  const state = bus.call_sync(DC, "/org/gnome/Mutter/DisplayConfig", DC, "GetCurrentState", null, null, 0, 5_000, null).deep_unpack();
+  const [serial, monitors] = state;
+  if (!monitors || monitors.length === 0) return;
+  const mon = monitors[0];
+  const connector = mon[0][0];
+  const modes = mon[1];
+  const currentMode = modes.find((m) => m[6] && m[6]["is-current"] && m[6]["is-current"].deep_unpack()) ?? modes[0];
+  const modeId = currentMode[0];
+  const logical = new GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", [
+    serial,
+    1,
+    [[0, 0, scale, 0, true, [[connector, modeId, {}]]]],
+    {},
+  ]);
+  bus.call_sync(DC, "/org/gnome/Mutter/DisplayConfig", DC, "ApplyMonitorsConfig", logical, null, 0, 5_000, null);
+  await sleep(300);
+}
+
+async function movePointer(x, y) {
+  shellEval("JSON.stringify((() => { global._amaPtr.notify_absolute_motion(imports.gi.GLib.get_monotonic_time(), " + Number(x) + ", " + Number(y) + "); return true; })())");
+  await sleep(40);
+}
+async function pressPointer(down, button = 1) {
+  const state = down ? "imports.gi.Clutter.ButtonState.PRESSED" : "imports.gi.Clutter.ButtonState.RELEASED";
+  shellEval("JSON.stringify((() => { global._amaPtr.notify_button(imports.gi.GLib.get_monotonic_time(), " + Number(button) + ", " + state + "); return true; })())");
+  await sleep(35);
+}
+
+async function start() {
+  await until(() => hasName(RD), "Mutter RemoteDesktop");
+  await until(() => GLib.file_test(socket, GLib.FileTest.EXISTS), socket);
+  const [rdSession] = callRd("/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession");
+  callRd(rdSession, SESSION, "Start");
+  for (const down of [true, false]) {
+    callRd(rdSession, SESSION, "NotifyKeyboardKeycode", new GLib.Variant("(ub)", [KEY_ESC, down]));
+  }
+  await sleep(250);
+  if (targetScale !== null && targetScale !== 1) {
+    await applyScale(targetScale);
+  }
+  // Hide the headless startup cover actor so virtual pointer events reach Wayland clients.
+  shellEval(\`JSON.stringify((() => {
+    const Clutter = imports.gi.Clutter;
+    const ui = global.stage.get_children().find((c) => c.name === "uiGroup");
+    if (ui) {
+      for (const c of ui.get_children()) {
+        if (c.constructor?.name === "Clutter_Actor" && c.visible && c.reactive && c.x === 0 && c.y === 0) {
+          c.hide();
+        }
+      }
+    }
+    global._amaPtr = Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+    global._amaPtr.notify_absolute_motion(imports.gi.GLib.get_monotonic_time(), 10, 10);
+    return true;
+  })())\`);
+  print({ ready: true, display: DISPLAY });
+}
+
+async function run(command) {
+  switch (command.cmd) {
+    case "spawn":
+      return spawn(command.argv, { WAYLAND_DISPLAY: DISPLAY, ...command.env });
+    case "windowFrames":
+      return shellEval(\`JSON.stringify(global.get_window_actors().map((a) => {
+        const w = a.meta_window;
+        const fr = w.get_frame_rect();
+        const br = w.get_buffer_rect();
+        return {
+          title: w.get_title(),
+          allowsResize: w.allows_resize(),
+          allowsMove: w.allows_move(),
+          canMaximize: w.can_maximize(),
+          maximizedH: Boolean(w.maximized_horizontally),
+          maximizedV: Boolean(w.maximized_vertically),
+          frameRect: { x: fr.x, y: fr.y, w: fr.width, h: fr.height },
+          bufferRect: { x: br.x, y: br.y, w: br.width, h: br.height },
+          shadow: {
+            left: fr.x - br.x,
+            top: fr.y - br.y,
+            right: (br.x + br.width) - (fr.x + fr.width),
+            bottom: (br.y + br.height) - (fr.y + fr.height),
+          },
+        };
+      }))\`);
+    case "movePointer":
+      await movePointer(command.x, command.y);
+      return null;
+    case "click":
+      await movePointer(command.x, command.y);
+      await pressPointer(true, command.button ?? 1);
+      await pressPointer(false, command.button ?? 1);
+      return null;
+    case "doubleClick":
+      await movePointer(command.x, command.y);
+      await pressPointer(true, 1);
+      await pressPointer(false, 1);
+      await sleep(40);
+      await pressPointer(true, 1);
+      await pressPointer(false, 1);
+      return null;
+    case "drag": {
+      const steps = Math.max(1, command.steps ?? 5);
+      await movePointer(command.fromX, command.fromY);
+      await sleep(80);
+      await pressPointer(true, 1);
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        await movePointer(
+          command.fromX + (command.toX - command.fromX) * t,
+          command.fromY + (command.toY - command.fromY) * t,
+        );
+      }
+      await pressPointer(false, 1);
+      return null;
+    }
+    case "screenshot":
+      return shellCall("Screenshot", "Screenshot", new GLib.Variant("(bbs)", [false, false, command.path]));
+    case "alive":
+      return children.some((c) => Number(c.get_identifier()) === command.pid);
+    case "kill":
+      for (const child of children) {
+        if (Number(child.get_identifier()) === command.pid) child.send_signal(15);
+      }
+      return null;
+    default:
+      throw new Error("no command " + command.cmd);
+  }
+}
+
+async function stop() {
+  for (const child of [...children].reverse()) child.send_signal(15);
+  await until(() => children.length === 0, "the children's end", 10_000).catch(() => {
+    for (const child of children) child.force_exit();
+  });
+  loop.quit();
+}
+
+const input = new Gio.DataInputStream({
+  base_stream: GioUnix.InputStream.new(0, false),
+});
+function readCommand() {
+  input.read_line_async(GLib.PRIORITY_DEFAULT, null, (_s, result) => {
+    const [line] = input.read_line_finish_utf8(result);
+    if (line === null) return void stop();
+    let command;
+    try {
+      command = JSON.parse(line);
+    } catch (err) {
+      print({ ok: false, error: "bad command: " + err });
+      return readCommand();
+    }
+    run(command).then(
+      (result) => print({ id: command.id, ok: true, result }),
+      (err) => print({ id: command.id, ok: false, error: String(err) }),
+    );
+    readCommand();
+  });
+}
+
+start().then(readCommand, (err) => {
+  print({ ready: false, error: String(err) });
+  void stop();
+});
+loop.run();
+`,
+  );
+
+  const child = Bun.spawn(["dbus-run-session", "--", gjs, "-m", scriptPath], {
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: Bun.file(join(dir, "gnome-desktop.log")),
+  });
+
+  const waiting = new Map<
+    number,
+    (answer: { ok: boolean; result?: unknown; error?: string }) => void
+  >();
+  const ready = Promise.withResolvers<void>();
+  let ended: string | null = null;
+
+  void (async () => {
+    let rest = "";
+    for await (const chunk of child.stdout.pipeThrough(
+      new TextDecoderStream(),
+    )) {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.startsWith("{")) continue;
+        const answer = JSON.parse(line);
+        if ("ready" in answer) {
+          answer.ready
+            ? ready.resolve()
+            : ready.reject(new Error(answer.error));
+        } else {
+          waiting.get(answer.id)?.(answer);
+        }
+      }
+    }
+    ended = `the GNOME desktop session ended; see ${join(dir, "gnome-desktop.log")}`;
+    ready.reject(new Error(ended));
+    for (const answer of waiting.values()) answer({ ok: false, error: ended });
+  })();
+
+  const stop = async () => {
+    child.stdin.end();
+    const exited = await Promise.race([
+      child.exited,
+      Bun.sleep(15_000).then(() => null),
+    ]);
+    if (exited === null) child.kill("SIGKILL");
+    const runtimeDir = realpathSync(env.XDG_RUNTIME_DIR as string)
+      .replace(/\\/g, "\\134")
+      .replace(/ /g, "\\040");
+    for (const end = Date.now() + 3_000; Date.now() < end; ) {
+      try {
+        if (!readFileSync("/proc/self/mountinfo", "utf8").includes(runtimeDir))
+          break;
+      } catch {
+        break;
+      }
+      await Bun.sleep(50);
+    }
+  };
+
+  await ready.promise.catch(async (err) => {
+    await stop();
+    throw err;
+  });
+
+  let lastId = 0;
+  async function send<T = unknown>(
+    command: Record<string, unknown>,
+  ): Promise<T> {
+    if (ended) throw new Error(`${command.cmd}: ${ended}`);
+    const id = ++lastId;
+    const { promise, resolve } = Promise.withResolvers<{
+      ok: boolean;
+      result?: unknown;
+      error?: string;
+    }>();
+    waiting.set(id, resolve);
+    child.stdin.write(`${JSON.stringify({ id, ...command })}\n`);
+    child.stdin.flush();
+    const answer = await promise;
+    waiting.delete(id);
+    if (!answer.ok) throw new Error(`${command.cmd}: ${answer.error}`);
+    return answer.result as T;
+  }
+
+  const clientEnv = {
+    ...env,
+    GDK_BACKEND: "wayland",
+    XDG_SESSION_TYPE: "wayland",
+  };
+
+  return {
+    spawn: (argv: string[], more: Record<string, string> = {}) =>
+      send<number>({ cmd: "spawn", argv, env: { ...clientEnv, ...more } }),
+    windowFrames: () => send<GnomeWindowFrame[]>({ cmd: "windowFrames" }),
+    movePointer: (x: number, y: number) => send({ cmd: "movePointer", x, y }),
+    click: (x: number, y: number, button = 1) =>
+      send({ cmd: "click", x, y, button }),
+    doubleClick: (x: number, y: number) => send({ cmd: "doubleClick", x, y }),
+    drag: (fromX: number, fromY: number, toX: number, toY: number, steps = 5) =>
+      send({ cmd: "drag", fromX, fromY, toX, toY, steps }),
+    screenshot: (path: string) => send({ cmd: "screenshot", path }),
+    alive: (pid: number) => send<boolean>({ cmd: "alive", pid }),
+    kill: (pid: number) => send({ cmd: "kill", pid }),
+    stop,
+  };
+}
+
+export type GnomeDesktop = Awaited<ReturnType<typeof startGnomeDesktop>>;

@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { NEEDS } from "../src/app/needs.ts";
 import type { EvalAnswer } from "../src/live/answer.ts";
 import { APP_ROUTES, RESTORED_KEY } from "../src/shared/app.ts";
 import { startTestDashboard } from "./browser.ts";
@@ -179,7 +180,7 @@ describe("Ama desktop app", () => {
 
   // Stand-in app server state for /api/app/logic, /api/app/events, /api/eval/:token.
   const bundles = new Map<string, { js: string; needs: number }>();
-  let currentCode: { hash: string; needs: number } = { hash: "", needs: 1 };
+  let currentCode: { hash: string; needs: number } = { hash: "", needs: NEEDS };
   let failPath502: string | null = null;
   const sseClients = new Set<{
     appId: string;
@@ -270,8 +271,8 @@ describe("Ama desktop app", () => {
     await buildApp(appDir);
     baseLogicCode = readFileSync(join(appDir, "logic.js"), "utf8");
     const baseHash = sha256(baseLogicCode);
-    bundles.set(baseHash, { js: baseLogicCode, needs: 1 });
-    currentCode = { hash: baseHash, needs: 1 };
+    bundles.set(baseHash, { js: baseLogicCode, needs: NEEDS });
+    currentCode = { hash: baseHash, needs: NEEDS };
 
     // Reverse proxy in front of startTestDashboard that also serves the app routes.
     proxy = Bun.serve({
@@ -753,8 +754,8 @@ describe("Ama desktop app", () => {
       );
       expect(v2Code).not.toBe(baseLogicCode);
       const v2Hash = sha256(v2Code);
-      bundles.set(v2Hash, { js: v2Code, needs: 1 });
-      broadcastCode(v2Hash, 1);
+      bundles.set(v2Hash, { js: v2Code, needs: NEEDS });
+      broadcastCode(v2Hash, NEEDS);
 
       await waitFor(async () => {
         const strip = await findStripTarget();
@@ -777,10 +778,10 @@ describe("Ama desktop app", () => {
       );
 
       // 2. Broken logic: throws in attach -> rolls back to v2 and shows error notice.
-      const brokenCode = `export const NEEDS = 1;\nexport function attach() { throw new Error("boom-from-broken-logic"); }\n`;
+      const brokenCode = `export const NEEDS = ${NEEDS};\nexport function attach() { throw new Error("boom-from-broken-logic"); }\n`;
       const brokenHash = sha256(brokenCode);
-      bundles.set(brokenHash, { js: brokenCode, needs: 1 });
-      broadcastCode(brokenHash, 1);
+      bundles.set(brokenHash, { js: brokenCode, needs: NEEDS });
+      broadcastCode(brokenHash, NEEDS);
 
       await waitFor(async () => {
         const strip = await findStripTarget();
