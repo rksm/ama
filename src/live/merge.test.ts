@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "./code.ts";
@@ -58,16 +58,78 @@ test("merge puts live into main with a merge commit and pushes main, but not liv
   expect(await merge(repo, env)).toBeNull();
 });
 
-test("a merge whose push failed pushes main the next time", async () => {
+test("a failed fetch or push leaves main unchanged, and a retry merges and pushes", async () => {
   await git(repo, ["switch", "--quiet", "live"], env);
   await commit("three");
   await git(repo, ["switch", "--quiet", "main"], env);
+  const before = (await git(repo, ["rev-parse", "main"], env)).trim();
+
+  // Unreachable remote fails at fetch and leaves main untouched.
   await git(repo, ["remote", "set-url", "origin", join(root, "gone.git")], env);
-  await expect(merge(repo, env)).rejects.toThrow("the push of main failed");
+  await expect(merge(repo, env)).rejects.toThrow("so main did not change");
+  expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(before);
   await git(repo, ["remote", "set-url", "origin", origin], env);
-  expect(await merge(repo, env)).toBeNull();
-  expect(await git(origin, ["rev-parse", "main"], env)).toBe(
-    await git(repo, ["rev-parse", "main"], env),
+
+  // A push rejected by the remote (such as a locked key) rolls main back.
+  const hook = join(origin, "hooks", "pre-receive");
+  await writeFile(hook, "#!/bin/sh\necho 'key locked' >&2\nexit 1\n");
+  await chmod(hook, 0o755);
+  try {
+    await expect(merge(repo, env)).rejects.toThrow(
+      "the push of main failed, so main did not change",
+    );
+    expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(before);
+  } finally {
+    await rm(hook, { force: true });
+  }
+
+  // Once the remote accepts the push, the retry creates the merge and pushes.
+  const merged = await merge(repo, env);
+  expect(merged).not.toBeNull();
+  expect((await git(origin, ["rev-parse", "main"], env)).trim()).toBe(
+    merged as string,
+  );
+  expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(
+    merged as string,
+  );
+});
+
+test("merge stops without changing main when origin/main has commits that live lacks, and succeeds once live took them in", async () => {
+  // Simulate another machine pushing a commit to origin/main.
+  const other = join(root, "machine-b");
+  await git(root, ["clone", "--quiet", "-b", "main", origin, other], env);
+  await writeFile(join(other, "from-b"), "from-b\n");
+  await git(other, ["add", "from-b"], env);
+  await git(other, ["commit", "--quiet", "-m", "From machine B"], env);
+  await git(other, ["push", "--quiet", "origin", "main"], env);
+  const remoteMain = (await git(origin, ["rev-parse", "main"], env)).trim();
+
+  // This machine also has a commit on live, without machine B's commit yet.
+  await git(repo, ["switch", "--quiet", "live"], env);
+  await commit("from-a");
+  await git(repo, ["switch", "--quiet", "main"], env);
+  const before = (await git(repo, ["rev-parse", "main"], env)).trim();
+
+  await expect(merge(repo, env)).rejects.toThrow(
+    "has commits that live lacks, so main did not change",
+  );
+  expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(before);
+
+  // Once live has taken origin/main in, merge fast-forwards main and merges live.
+  await git(repo, ["switch", "--quiet", "live"], env);
+  await git(repo, ["merge", "--no-edit", "--quiet", remoteMain], env);
+  await git(repo, ["switch", "--quiet", "main"], env);
+  const merged = await merge(repo, env);
+  expect(merged).not.toBeNull();
+  const parents = (await git(repo, ["log", "-1", "--format=%P", "main"], env))
+    .trim()
+    .split(" ");
+  expect(parents).toEqual([
+    remoteMain,
+    (await git(repo, ["rev-parse", "live"], env)).trim(),
+  ]);
+  expect((await git(origin, ["rev-parse", "main"], env)).trim()).toBe(
+    merged as string,
   );
 });
 

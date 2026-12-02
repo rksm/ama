@@ -1,15 +1,19 @@
 // ama live merge (BRIEF.org, "The branches"): merges the branch live into main
 // with a merge commit and pushes main, on Robert's word. Nothing pushes live,
-// which stays on this machine.
+// which stays on this machine. When the remote cannot be reached, when
+// origin/main holds commits that live lacks, or when the push fails (such as
+// while a machine's GitHub key is locked), main does not change.
 
 import { existsSync } from "node:fs";
 import type { Env } from "../runner/paths.ts";
-import { LiveError } from "./apply.ts";
+import { LiveError, liveHead, short } from "./apply.ts";
 import { git, tryRun } from "./code.ts";
 
 /**
  * Merges live into main in the worktree of main of the repo that holds
  * `from`, and pushes main to its remote. That worktree must be clean.
+ * Stops without changing main when the remote cannot be reached, when
+ * `<remote>/main` holds commits that live lacks, or when the push fails.
  * Returns the merge commit, or null when main had live already.
  */
 export async function merge(from: string, env: Env): Promise<string | null> {
@@ -21,37 +25,96 @@ export async function merge(from: string, env: Env): Promise<string | null> {
       "the worktree of main has changes that no commit holds",
     );
   }
+  const live = await liveHead(dir, env);
+  const remote =
+    (
+      await tryRun(["git", "config", "branch.main.remote"], dir, env)
+    ).stdout.trim() || "origin";
+  const fetched = await tryRun(
+    ["git", "fetch", "--quiet", remote, "main"],
+    dir,
+    env,
+  );
+  if (fetched.code !== 0) {
+    throw new LiveError(
+      `could not fetch ${remote}/main, so main did not change: ${fetched.stderr.trim()}. Fix that, and merge again.`,
+    );
+  }
+  const before = (await git(dir, ["rev-parse", "HEAD"], env)).trim();
+  const remoteHead = (await git(dir, ["rev-parse", "FETCH_HEAD"], env)).trim();
+  const resetIfMoved = async () => {
+    if ((await git(dir, ["rev-parse", "HEAD"], env)).trim() !== before) {
+      await tryRun(["git", "reset", "--hard", "--quiet", before], dir, env);
+    }
+  };
+  const remoteInMain =
+    (
+      await tryRun(
+        ["git", "merge-base", "--is-ancestor", remoteHead, before],
+        dir,
+        env,
+      )
+    ).code === 0;
+  if (!remoteInMain) {
+    const mainInRemote =
+      (
+        await tryRun(
+          ["git", "merge-base", "--is-ancestor", before, remoteHead],
+          dir,
+          env,
+        )
+      ).code === 0;
+    if (!mainInRemote) {
+      throw new LiveError(
+        `local main (${short(before)}) and ${remote}/main (${short(remoteHead)}) have diverged, so main did not change`,
+      );
+    }
+    const remoteInLive =
+      (
+        await tryRun(
+          ["git", "merge-base", "--is-ancestor", remoteHead, live],
+          dir,
+          env,
+        )
+      ).code === 0;
+    if (!remoteInLive) {
+      throw new LiveError(
+        `${remote}/main (${short(remoteHead)}) has commits that live lacks, so main did not change; take them into live through an apply first (in a clean worktree: git fetch ${remote} main && git switch --detach live && git merge ${remote}/main && ama live apply), then merge again`,
+      );
+    }
+    await git(dir, ["merge", "--ff-only", "--quiet", remoteHead], env);
+  }
+
   const merged = await tryRun(
-    ["git", "merge-base", "--is-ancestor", "live", "main"],
+    ["git", "merge-base", "--is-ancestor", live, "HEAD"],
     dir,
     env,
   );
   if (merged.code !== 0) {
     const result = await tryRun(
-      ["git", "merge", "--no-ff", "--no-edit", "--quiet", "live"],
+      ["git", "merge", "--no-ff", "--no-edit", "--quiet", live],
       dir,
       env,
     );
     if (result.code !== 0) {
       await tryRun(["git", "merge", "--abort"], dir, env);
+      await resetIfMoved();
       throw new LiveError(
         `the merge of live into main conflicts: ${(result.stdout + result.stderr).trim()}`,
       );
     }
   }
-  // Also with nothing to merge: an earlier push may have failed.
-  const remote =
-    (
-      await tryRun(["git", "config", "branch.main.remote"], dir, env)
-    ).stdout.trim() || "origin";
+  // Also with nothing to merge: an earlier push may have failed, or main
+  // may have fast-forwarded to remoteHead.
   const push = await tryRun(
     ["git", "push", "--quiet", remote, "main"],
     dir,
     env,
   );
   if (push.code !== 0) {
+    await resetIfMoved();
     throw new LiveError(
-      `the push of main failed: ${push.stderr.trim()}. Fix that, and merge again.`,
+      `the push of main failed, so main did not change: ${push.stderr.trim()}. Fix that, and merge again.`,
     );
   }
   return merged.code === 0
