@@ -3903,18 +3903,18 @@ test("prefix arguments repeat self-insert, edits, kills, moves, multi-cursor, pa
     );
 
   // Counted list navigation on the overview: C-2 n steps 2 rows, C-u - 2 n steps 2 rows back.
-  await select(agentKey(pane.idle));
-  const [startRow] = await selected();
-  const rows = await js<string[]>(
+  const allRows = await js<string[]>(
     `[...document.querySelectorAll("#rows tr[data-key]")].map((r) => r.dataset.key)`,
   );
-  const startIdx = rows.indexOf(startRow ?? "");
+  await press("M-<");
+  expect(await selected()).toEqual([allRows[0]]);
   await press("C-2 n");
-  expect(await selected()).toEqual([
-    rows[Math.min(rows.length - 1, startIdx + 2)],
-  ]);
+  expect(await selected()).toEqual([allRows[2]]);
   await press("C-u - 2 n");
-  expect(await selected()).toEqual([startRow]);
+  expect(await selected()).toEqual([allRows[0]]);
+  const idleIdx = allRows.indexOf(agentKey(pane.idle));
+  for (let i = 0; i < idleIdx; i++) await press("n");
+  expect(await selected()).toEqual([agentKey(pane.idle)]);
 
   // Open the agent panel and test text insertion, termination, dashes, zero, negative, and limit.
   await press("C-RET");
