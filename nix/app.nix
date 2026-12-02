@@ -55,17 +55,6 @@ stdenvNoCC.mkDerivation {
     bun build src/app/bootstrap.ts --target node --format esm --external electron --outfile bootstrap.js
     bun build src/app/preload.ts --target node --format cjs --external electron --outfile preload.cjs
     bun build src/app/logic.ts --target node --format esm --external electron --outfile logic.js
-    # Extract the exact SVG that the server serves at /icon.svg so the desktop
-    # icon stays in sync with the dashboard without duplicating it.
-    bun -e '
-      const src = await Bun.file("src/server/server.ts").text();
-      const match = src.match(/const ICON = `(<svg[\s\S]*?<\/svg>)`/);
-      if (!match) {
-        console.error("could not find ICON SVG in src/server/server.ts");
-        process.exit(1);
-      }
-      await Bun.write("ama.svg", match[1] + "\n");
-    '
     runHook postBuild
   '';
   installPhase = ''
@@ -89,7 +78,7 @@ stdenvNoCC.mkDerivation {
       --set AMA_APP "$out/libexec/all-my-agents/ama-app"
 
     install -m 644 ${writeText "ama.desktop" desktopEntry} "$out/share/applications/ama.desktop"
-    install -m 644 ama.svg "$out/share/icons/hicolor/scalable/apps/ama.svg"
+    install -m 644 src/server/icon.svg "$out/share/icons/hicolor/scalable/apps/ama.svg"
     runHook postInstall
   '';
   meta = {
