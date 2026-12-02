@@ -8,6 +8,7 @@ import {
   POLICY_RULES,
   type PoolPolicyRuntime,
   paceAvailable,
+  routingDrift,
   simulateQuotaPolicy,
 } from "./quota-policy.ts";
 
@@ -746,6 +747,54 @@ describe("the wake-ups and the stale flag", () => {
     );
     expect(alone.pools[0]?.eligible).toBe(false);
     expect(alone.pools[0]?.stale).toBe(false);
+  });
+});
+
+describe("routingDrift", () => {
+  const routing = {
+    strategy: "weighted-round-robin",
+    sessionAffinity: true,
+    sessionAffinityTtlMs: DAY,
+  };
+
+  test("finds none in the routing that the policy assumes", () => {
+    expect(routingDrift(routing)).toEqual([]);
+    expect(
+      routingDrift({ ...routing, sessionAffinityTtlMs: 4 * HOUR }),
+    ).toEqual([]);
+  });
+
+  test("names another strategy, affinity off or short, and a config that ama could not read", () => {
+    expect(
+      routingDrift({
+        ...routing,
+        strategy: "fill-first",
+        sessionAffinityTtlMs: HOUR,
+      }),
+    ).toEqual([
+      "the strategy is fill-first, not weighted-round-robin, so tied accounts do not share by weight",
+      "session affinity lasts 1h, under 4h, so a chat can leave its cache",
+    ]);
+    expect(
+      routingDrift({
+        ...routing,
+        sessionAffinity: false,
+        sessionAffinityTtlMs: null,
+      }),
+    ).toEqual(["session affinity is off, so a chat can leave its cache"]);
+    for (const r of [
+      null,
+      undefined,
+      {
+        strategy: null,
+        sessionAffinity: null,
+        sessionAffinityTtlMs: null,
+        error: "refused",
+      },
+    ])
+      expect(routingDrift(r)).toEqual([
+        "ama could not read the proxy's routing config",
+      ]);
   });
 });
 

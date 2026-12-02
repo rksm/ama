@@ -57,6 +57,8 @@ export const POLICY_RULES = {
   wakeAfterResetMs: MINUTE,
   /** Lead before a weekly reset at which to wake up and fetch, so the history samples the week's last use. */
   preResetWakeMs: 2 * MINUTE,
+  /** The shortest session affinity that the policy assumes: under it, a bound chat leaves its cached account too soon. */
+  minAffinityMs: 4 * HOUR,
 } as const;
 
 export type PolicyTier =
@@ -347,6 +349,34 @@ export interface PoolEventSummary {
   modelCooldowns: number;
   /** Net Codex credits spent (positive = consumed) in the last 7 days, or null when no balance was seen in the last 35 days. */
   creditsSpent: number | null;
+}
+
+/**
+ * How the proxy's routing differs from what the policy assumes, as plain
+ * phrases, or none when it matches: weighted round-robin among tied
+ * accounts, and session affinity that keeps a chat on its cached account
+ * for hours.
+ */
+export function routingDrift(
+  r: ProxyRoutingConfig | null | undefined,
+): string[] {
+  if (!r || r.error || r.strategy === null)
+    return ["ama could not read the proxy's routing config"];
+  const drift: string[] = [];
+  if (r.strategy !== "weighted-round-robin")
+    drift.push(
+      `the strategy is ${r.strategy}, not weighted-round-robin, so tied accounts do not share by weight`,
+    );
+  if (r.sessionAffinity !== true)
+    drift.push("session affinity is off, so a chat can leave its cache");
+  else if (
+    r.sessionAffinityTtlMs !== null &&
+    r.sessionAffinityTtlMs < POLICY_RULES.minAffinityMs
+  )
+    drift.push(
+      `session affinity lasts ${formatDuration(r.sessionAffinityTtlMs)}, under ${formatDuration(POLICY_RULES.minAffinityMs)}, so a chat can leave its cache`,
+    );
+  return drift;
 }
 
 const POOL_ORDER = ["claude", "codex", "antigravity", "xai"];

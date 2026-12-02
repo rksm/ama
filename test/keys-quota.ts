@@ -11,7 +11,8 @@
 // state folder holds 30 hours of history for Claude's week, a quarter of
 // an account an hour, so the forecast's last 24 hours run that pool dry, and
 // the seed estimates the weeks before it from the stand-in's Claude Code
-// calls (cannedCalls).
+// calls (cannedCalls). Codex's routing went on 3 days ago, and the history
+// holds the ends of its accounts' weeks 8 days and 1 day ago.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
@@ -34,6 +35,7 @@ import { CHECK_MS, fakeProfile, fakeSession } from "./fake-session.ts";
 
 const session = fakeSession("keys");
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 setDefaultTimeout(CHECK_MS);
 
@@ -93,6 +95,22 @@ beforeAll(async () => {
           k ? 0.25 : null,
         ]),
       },
+      ends: {
+        "codex 7d": [
+          [now - 8 * DAY, "codex-5.json", 0.6],
+          [now - DAY, "codex-5.json", 0.9],
+          [now - DAY, "codex-6.json", 0.8],
+        ],
+      },
+    }),
+  );
+  await Bun.write(
+    join(session.dir, "state", "quota-policy.json"),
+    JSON.stringify({
+      enabled: { codex: true },
+      resetPending: {},
+      managedExclusions: {},
+      enabledSince: { codex: now - 3 * DAY },
     }),
   );
   dashboard = await startTestDashboard(session);
@@ -416,6 +434,43 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   await until(
     `document.querySelector('#routing [data-toggle="claude"]')?.getAttribute("aria-pressed") === "false"`,
   );
+});
+
+test("Past weeks mark the weeks since a pool's routing went on, and a pool that stopped applying raises the alarm", async () => {
+  await quotaPage();
+  // Of codex-5's two past weeks, only the last ended after its routing went
+  // on; codex-6's only one did too, so it needs no line.
+  await js(
+    `document.querySelector('#rows .stat[data-key="codex 7d"]').click()`,
+  );
+  await until(`document.querySelector("#rows .detail .col-past i.routed")`);
+  expect(
+    await js<number[]>(
+      `["i.routed", "i.since"].map((s) => document.querySelectorAll("#rows .detail .col-past " + s).length)`,
+    ),
+  ).toEqual([2, 1]);
+  expect(await text("#rows .detail .sum")).toContain("Routing on since");
+  await js(
+    `document.querySelector('#rows .stat[data-key="codex 7d"]').click()`,
+  );
+  // The page checks the deadline against its own clock: 11 minutes on, 2
+  // refreshes have passed without an apply.
+  expect(await js<boolean>(`document.getElementById("notice").hidden`)).toBe(
+    true,
+  );
+  await js(`(() => {
+    const real = Date.now;
+    Date.now = () => real() + 11 * 60_000;
+    document.getElementById("span-7d").click();
+  })()`);
+  await until(`document.querySelector("#routing .con-alert.stale")`);
+  expect(await text("#notice")).toStartWith("Routing stale: Codex");
+  expect(await text("#routing .con-alert.stale")).toContain("Routing stale");
+  expect(
+    await js<boolean>(
+      `Boolean(document.querySelector("#routing .con-alert.stale button[data-act=apply]"))`,
+    ),
+  ).toBe(true);
 });
 
 test("the quota command opens the page from another page", async () => {

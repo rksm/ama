@@ -26,6 +26,7 @@ import {
   paceAvailable,
   type QuotaPolicyEvent,
   type QuotaPolicyView,
+  routingDrift,
   simulateQuotaPolicy,
 } from "../view/quota-policy.ts";
 import { esc } from "./html.ts";
@@ -35,10 +36,6 @@ import { store } from "./store.ts";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const MAX_AHEAD_HOURS = 240;
-/** The routing log shows this many of the newest events. */
-const EVENTS_SHOWN = 20;
-/** Under this session-affinity TTL, a bound chat loses its cached account too soon for the policy's assumptions. */
-const MIN_AFFINITY_MS = 4 * HOUR;
 const PLANE_WIDTH_KEY = "ama-quota-plane-width";
 const MIN_PLANE_PX = 280;
 const MIN_CONSOLE_PX = 280;
@@ -109,10 +106,11 @@ function ago(ms: number, now: number): string {
   return d < 45_000 ? "just now" : `${dur(d)} ago`;
 }
 
-const plural = (n: number, word: string) =>
-  `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string, words = `${word}s`) =>
+  `${n.toLocaleString("en-US")} ${n === 1 ? word : words}`;
+/** Credits, to the cent that the log records changes by. */
 const credits = (n: number) =>
-  n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 /**
  * The pools whose routing is on but stopped applying. The page checks each
@@ -139,22 +137,8 @@ function proxyReadout(
 ): { text: string; drift: string[]; title: string } {
   const r = policy?.proxyRouting;
   const unknown = !r || Boolean(r.error) || r.strategy === null;
-  const drift: string[] = [];
-  if (unknown) drift.push("ama could not read the proxy's routing config");
-  else if (r.strategy !== "weighted-round-robin")
-    drift.push(
-      `the strategy is ${r.strategy}, not weighted-round-robin, so tied accounts do not share by weight`,
-    );
   const ttl = r?.sessionAffinityTtlMs ?? null;
-  if (r && !unknown) {
-    if (r.sessionAffinity !== true)
-      drift.push("session affinity is off, so a chat can leave its cache");
-    else if (ttl !== null && ttl < MIN_AFFINITY_MS)
-      drift.push(
-        `session affinity lasts ${dur(ttl)}, under ${dur(MIN_AFFINITY_MS)}, so a chat can leave its cache`,
-      );
-  }
-  const shown = anyOn ? drift : [];
+  const shown = anyOn ? routingDrift(r) : [];
   const text = unknown
     ? "Proxy: unknown"
     : `Proxy: ${r.strategy} · affinity ${r.sessionAffinity === true ? (ttl === null ? "on" : dur(ttl)) : r.sessionAffinity === false ? "off" : "unknown"}`;
@@ -182,7 +166,7 @@ function eventLine(e: PoolEventSummary | undefined, enabled: boolean): string {
       (e.creditsSpent ?? 0) > 0);
   if (!e || (!any && !enabled)) return "";
   return [
-    `Last 7 d: ${plural(e.patches, "patch")}`,
+    `Last 7 d: ${plural(e.patches, "patch", "patches")}`,
     plural(e.credentialCooldowns, "cooldown"),
     e.modelCooldowns ? plural(e.modelCooldowns, "model cooldown") : "",
     e.creditsSpent !== null && e.creditsSpent > 0
@@ -331,13 +315,17 @@ function wakeCause(
 ): string | null {
   if (!pool.nextWakeAt) return null;
   const at = pool.nextWakeAt - POLICY_RULES.wakeAfterResetMs;
+  const before = pool.nextWakeAt + POLICY_RULES.preResetWakeMs;
   for (const d of pool.accounts) {
     const acc = byId.get(d.id);
     const who = shortName(d.label);
-    if (acc?.coolingUntil === at) return `${who}'s cooldown ends`;
-    if (d.weekly?.resetAt === at) return `${who}'s week resets`;
+    if (acc?.coolingUntil === at)
+      return `a minute after ${who}'s cooldown ends`;
+    if (d.weekly?.resetAt === at) return `a minute after ${who}'s week resets`;
+    if (d.weekly?.resetAt === before)
+      return `${dur(POLICY_RULES.preResetWakeMs)} before ${who}'s week resets, so the history keeps the week's last use`;
     if (d.short?.resetAt === at)
-      return `${who}'s ${d.short.name} window resets`;
+      return `a minute after ${who}'s ${d.short.name} window resets`;
   }
   return null;
 }
@@ -984,9 +972,8 @@ export function mountRoutingSection(
   /** The routing log: the newest events, in a disclosure that keeps its open state, since only its list renders again. */
   function renderEvents(events: QuotaPolicyEvent[], now: number): void {
     eventsBox.hidden = !events.length;
-    const shown = events.slice(0, EVENTS_SHOWN);
-    eventsNote.textContent = `the newest ${plural(shown.length, "event")}: patches, cooldowns, and credits`;
-    eventsEl.innerHTML = shown
+    eventsNote.textContent = `the newest ${plural(events.length, "event")}: patches, cooldowns, and credits`;
+    eventsEl.innerHTML = events
       .map((e) => {
         const why = eventWhy(e);
         return `<li class="ev ev-${e.kind}"><span class="when">${esc(quotaTime(e.at, now))}</span><span class="who"><span class="dot p-${esc(e.provider)}"></span>${esc(poolName(e.provider))} · ${esc(shortName(e.label))}</span><span class="what">${esc(eventWhat(e, now))}${why ? ` <span class="why">${esc(why)}</span>` : ""}</span></li>`;
@@ -1198,7 +1185,7 @@ export function mountRoutingSection(
     if (hidden) {
       line = `${p.accounts.length} accounts hidden by the filter. <button type="button" class="linkish" data-filter="all" data-focus="all-${esc(p.provider)}">Show all pools</button>`;
     } else if (p.enabled) {
-      line = `${s.key === "live" ? "Every account has its tier's priority." : s.key === "pending" ? esc(s.line) : ""} ${p.lastAppliedAt ? `Applied <b>${esc(ago(p.lastAppliedAt, now))}</b>.` : ""} ${p.nextWakeAt ? `Next check <b>${esc(quotaTime(p.nextWakeAt, now))}</b>${cause ? `, a minute after ${esc(cause)}` : ""}.` : ""}`;
+      line = `${s.key === "live" ? "Every account has its tier's priority." : s.key === "pending" ? esc(s.line) : ""} ${p.lastAppliedAt ? `Applied <b>${esc(ago(p.lastAppliedAt, now))}</b>.` : ""} ${p.nextWakeAt ? `Next check <b>${esc(quotaTime(p.nextWakeAt, now))}</b>${cause ? `, ${esc(cause)}` : ""}.` : ""}`;
     } else if (p.resetPending) {
       line = "The proxy keeps these priorities until the reset runs.";
     } else {
