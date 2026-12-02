@@ -239,6 +239,26 @@ describe("QuotaPolicyManager's enabledSince, stale flag, and events", () => {
     ).toBe(applied + STALE);
   });
 
+  test("keeps a turn-on that came while a reset was applying from the reset's result", async () => {
+    const manager = new QuotaPolicyManager();
+    manager.setEnabled("codex", false);
+    const accounts = codexAccounts().map((a) => ({ ...a, priority: 1 }));
+    let turned = false;
+    await manager.apply(
+      accounts,
+      async () => {
+        if (!turned) manager.setEnabled("codex", true);
+        turned = true;
+      },
+      Date.now(),
+      STALE,
+    );
+    const pool = codexPool(manager.evaluate(accounts, Date.now(), STALE));
+    expect(pool.enabled).toBe(true);
+    expect(pool.lastAppliedAt).toBeNull();
+    expect(manager.saved().resetPending).toEqual({});
+  });
+
   test("counts a pool turned on again from then, not from the turn-off's reset", async () => {
     const manager = new QuotaPolicyManager();
     const start = Date.now();

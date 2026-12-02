@@ -282,6 +282,9 @@ export class QuotaPolicyManager {
         }
       }
 
+      // A pool turned on or off while this apply ran keeps what the turn
+      // set: this apply's result belongs to the state before it.
+      if ((this.enabled[pool.provider] === true) !== pool.enabled) continue;
       if (poolError) {
         this.lastError.set(pool.provider, poolError);
         this.accountErrors.set(pool.provider, failedAccounts);
