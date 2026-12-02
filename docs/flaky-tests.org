@@ -16,6 +16,7 @@ These fail each time, so a rerun does not help. They are here so that nobody tak
 
 - File :: =test/keys-point.ts=, in ~just keys~.
 - Seen :: [2026-12-02 Wed]: it fails alone at =main= (from before the desktop app's merge), at =live='s head of 2026-12-01 (ecaf35d8), and at =live=. It belongs to the text cursor's trial. =docs/backlog.org= holds the item.
+- By hand :: [2026-12-02 Wed]: Robert found =C-l= during isearch working as it should. So the check, not the page, needs the fix: its expectation no longer matches how =C-l= recenters.
 
 ** "names a pool stale at once when its applies in this run all failed"
 
