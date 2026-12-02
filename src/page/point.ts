@@ -485,10 +485,16 @@ export function createPoint(options: {
     if (host && cursor.parentElement !== host) host.append(cursor);
     // The text moves under the point when its blocks change or wrap anew.
     if (block?.parentElement) moved.observe(block.parentElement);
-    // An element measures from its offset parent only while it shows.
-    const base = (cursor.offsetParent ?? view).getBoundingClientRect();
-    cursor.style.left = `${box.left - base.left}px`;
-    cursor.style.top = `${box.top - base.top}px`;
+    // An element measures from its offset parent only while it shows. It
+    // stands in that parent's content, inside its border, and in a parent
+    // that scrolls by itself, as the pin box and the side chat's box, it
+    // scrolls along with the text.
+    const parent = (cursor.offsetParent as HTMLElement | null) ?? view;
+    const base = parent.getBoundingClientRect();
+    const left = box.left - base.left - parent.clientLeft + parent.scrollLeft;
+    const top = box.top - base.top - parent.clientTop + parent.scrollTop;
+    cursor.style.left = `${left}px`;
+    cursor.style.top = `${top}px`;
     cursor.style.height = `${box.height}px`;
     cursor.style.setProperty("--char", `${box.width}px`);
   }
@@ -698,8 +704,16 @@ export function createPoint(options: {
       focusNode instanceof Text && rendered(focusNode) && !!blockOf(focusNode);
     if (landed && !(focusNode === old[0] && focusOffset === old[1])) return;
     const up = direction === "backward";
+    const scroller = areaOf(old[0]).scroller;
     for (const text of texts(old[0], direction)) {
       const edge = edgeOf(text, up ? "forward" : "backward");
+      // A text that scrolls apart, as the conversation's from a box above
+      // the prompt box, which stands over the conversation's bottom: the
+      // next line, wherever the screen shows it.
+      if (areaOf(text).scroller !== scroller) {
+        goTo(selection, edge);
+        return;
+      }
       const box = boxAt(...edge);
       if (!box || (up ? box.bottom > from.top + 1 : box.top < from.bottom - 1))
         continue;
@@ -737,9 +751,14 @@ export function createPoint(options: {
     if (focusNode)
       otherLine(selection, [focusNode, focusOffset], from, direction);
     if (!inText()) return;
+    // Places in parts that scroll apart do not compare on the screen.
+    const crossed =
+      focusNode !== null &&
+      areaOf(focusNode).scroller !== areaOf(selection.focusNode).scroller;
     // The scroll brings the room between the two places into view.
     const before = view.scrollTop;
     settle();
+    if (crossed) return;
     const to = focusBox();
     if (!to) return;
     const scrolled = view.scrollTop - before;

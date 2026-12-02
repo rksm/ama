@@ -69,6 +69,16 @@ const addressOf = (lines: string[], index: number) => {
   return `${at}.0.${time.toString(36)}`;
 };
 
+/** The list to work through, long enough that the pin box scrolls when it is short. */
+const LIST = `Here is the list. Most urgent first.\n\n${[
+  "Pay the salary",
+  "Cancel the subscription",
+  ...Array.from({ length: 9 }, (_, i) => `Check invoice ${i + 1}`),
+  "Move the money",
+]
+  .map((item, i) => `${i + 1}. ${item}`)
+  .join("\n")}`;
+
 /** The oldest turn, a reply over 1 MB, 60 turns, more than the newest page's 100 entries, then the list to work through and two turns about it. */
 const WORK = [
   prompt("The oldest question"),
@@ -80,9 +90,7 @@ const WORK = [
     reply(`Answer ${i}`),
   ]).flat(),
   prompt("What needs doing now?"),
-  reply(
-    "Here is the list. Most urgent first.\n\n1. Pay the salary\n2. Cancel the subscription\n3. Move the money",
-  ),
+  reply(LIST),
   prompt("Do the first one."),
   reply("The salary is paid."),
 ];
@@ -224,16 +232,14 @@ test("C-x r b opens the box from the prompt box, which keeps the focus and the d
   // w w copies the pinned block's text.
   await js(`navigator.clipboard.writeText("")`);
   await press("w w");
-  await untilClipboard(
-    "Here is the list. Most urgent first.\n\n1. Pay the salary\n2. Cancel the subscription\n3. Move the money",
-  );
+  await untilClipboard(LIST);
   // The cursor in a block's text goes from the pin's block into the side
   // chat's, and back up into the conversation.
-  for (let i = 0; i < 12 && (await selected())[0] !== "side-0"; i++)
-    await press("<down>");
+  for (let i = 0; i < 40 && (await selected())[0] !== "side-0"; i++)
+    await lineMove("<down>");
   expect(await selected()).toEqual(["side-0"]);
-  for (let i = 0; i < 12 && (await selected())[0] !== last; i++)
-    await press("<up>");
+  for (let i = 0; i < 40 && (await selected())[0] !== last; i++)
+    await lineMove("<up>");
   expect(await selected()).toEqual([last]);
 });
 
@@ -259,6 +265,16 @@ test("M-. goes to the pinned block, M-, comes back, and e on the pin's block edi
 });
 
 /** The selected block's key, the point's text and offset, and whether the prompt box has the keys. */
+/** The point's place as text, which a line move changes. */
+const POINT = `(() => { const s = getSelection(); return [s.focusNode?.textContent, s.focusOffset].join("|"); })()`;
+
+/** Presses a key that moves the point by a line, and waits until the point moved. */
+async function lineMove(key: string) {
+  const before = await js<string>(POINT);
+  await press(key);
+  await until(`${POINT} !== ${JSON.stringify(before)}`);
+}
+
 const where = () =>
   js<{
     key: string | undefined;
@@ -356,6 +372,36 @@ test("s-p and s-n step between the conversation, the pin box, the side chat, and
     `document.getElementById("echo").textContent === "No window below"`,
   );
   await press("ESC");
+});
+
+test("the cursor stands at its text in the pin box, also while the box scrolls", async () => {
+  const pinBox = `document.querySelector("#dock .pin-box")`;
+  // A box shorter than the pin's block, so that it scrolls.
+  await js(`${pinBox}.style.maxHeight = "160px"`);
+  try {
+    if (!(await where()).box) await press("RET");
+    await until(`${box} === document.activeElement`);
+    // From the prompt box, s-p goes into the side chat, and then the pin box.
+    await press("s-p");
+    await press("s-p");
+    expect((await where()).key).toBe("pin");
+    await press("M-<");
+    await press("M->");
+    expect(await where()).toMatchObject({ key: "pin", atEnd: true });
+    const at = await js<{ scrolled: number; off: number }>(`(() => {
+      const s = getSelection();
+      const range = document.createRange();
+      range.setStart(s.focusNode, s.focusOffset - 1);
+      range.setEnd(s.focusNode, s.focusOffset);
+      const text = range.getBoundingClientRect();
+      const cursor = ${pinBox}.querySelector(".point").getBoundingClientRect();
+      return { scrolled: ${pinBox}.scrollTop, off: Math.abs(cursor.top - text.top) };
+    })()`);
+    expect(at.scrolled).toBeGreaterThan(0);
+    expect(at.off).toBeLessThan(4);
+  } finally {
+    await js(`${pinBox}.style.maxHeight = ""`);
+  }
 });
 
 test("a pin of a block on an older page shows in the box, and a pin of another conversation nowhere", async () => {
