@@ -24,12 +24,10 @@
           pkgs = nixpkgs.legacyPackages.${system};
           omnisession = pkgs.callPackage ./nix/omnisession.nix { };
           default = pkgs.callPackage ./nix/package.nix { inherit omnisession; };
+          app = pkgs.callPackage ./nix/app.nix { all-my-agents = default; };
         in
         {
-          inherit default omnisession;
-        }
-        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-          app = pkgs.callPackage ./nix/app.nix { all-my-agents = default; };
+          inherit default omnisession app;
         }
       );
 
@@ -39,30 +37,55 @@
 
       homeManagerModules.default = import ./nix/module.nix self;
 
-      # `nix flake check` builds the package (and the app package on Linux)
-      # and checks that ama serves the page.
+      # `nix flake check` builds the default and app packages and checks that
+      # ama serves the page and the app package has its expected files.
       checks = forAllSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
         in
         {
           default = pkgs.callPackage ./nix/check.nix {
             all-my-agents = self.packages.${system}.default;
             omnisession = self.packages.${system}.omnisession;
           };
-        }
-        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           # `nix flake check` does not build `packages` outputs on its own, so
           # this check builds `packages.<system>.app` and verifies its wrapper,
-          # rollback symlink, and desktop entry.
-          app = pkgs.runCommand "all-my-agents-app-check" { } ''
-            app=${self.packages.${system}.app}
-            test -x "$app/libexec/all-my-agents/rollback"
-            grep -F "AMA_APP" "$app/bin/ama"
-            grep -F "Exec=ama app" "$app/share/applications/ama.desktop"
-            touch "$out"
-          '';
+          # rollback symlink, and platform integration files.
+          app = pkgs.runCommand "all-my-agents-app-check" { } (
+            ''
+              app=${self.packages.${system}.app}
+              test -x "$app/libexec/all-my-agents/rollback"
+              grep -F "AMA_APP" "$app/bin/ama"
+              grep -F "AMA_BIN" "$app/bin/ama"
+            ''
+            + (
+              if isDarwin then
+                ''
+                  bundle="$app/Applications/Ama.app"
+                  test -x "$bundle/Contents/MacOS/Electron"
+                  test -f "$bundle/Contents/Resources/app/bootstrap.js"
+                  test -f "$bundle/Contents/Resources/app/preload.cjs"
+                  test -f "$bundle/Contents/Resources/app/logic.js"
+                  test -f "$bundle/Contents/Resources/app/package.json"
+                  test -s "$bundle/Contents/Resources/ama.icns"
+                  grep -F "<string>Ama</string>" "$bundle/Contents/Info.plist"
+                  grep -F "<string>org.all-my-agents.ama</string>" "$bundle/Contents/Info.plist"
+                  grep -F "<string>ama.icns</string>" "$bundle/Contents/Info.plist"
+                  grep -F "<key>AMA_BIN</key>" "$bundle/Contents/Info.plist"
+                  test -f "$bundle/Contents/_CodeSignature/CodeResources"
+                ''
+              else
+                ''
+                  grep -F "Exec=ama app" "$app/share/applications/ama.desktop"
+                  test -s "$app/share/icons/hicolor/scalable/apps/ama.svg"
+                ''
+            )
+            + ''
+              touch "$out"
+            ''
+          );
         }
       );
 
