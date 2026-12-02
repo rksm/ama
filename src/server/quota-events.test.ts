@@ -43,7 +43,7 @@ async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
 }
 
 describe("QuotaEventLog", () => {
-  test("logs a cooldown once, again only when it moves by more than a minute, and skips disabled accounts", () => {
+  test("logs a cooldown once while it goes on, also when its end moves, and skips disabled accounts", () => {
     const log = new QuotaEventLog(null);
     const cooling = (until: number, now = NOW) =>
       log.observe(
@@ -55,17 +55,20 @@ describe("QuotaEventLog", () => {
       );
     cooling(NOW + 30 * MINUTE);
     cooling(NOW + 30 * MINUTE, NOW + MINUTE);
-    cooling(NOW + 30 * MINUTE + 50_000, NOW + 2 * MINUTE);
-    cooling(NOW + 45 * MINUTE, NOW + 3 * MINUTE);
-    // A cooldown that ended is no observation.
-    cooling(NOW, NOW + 4 * MINUTE);
-    const { recent, byProvider } = log.summary(NOW + 5 * MINUTE);
+    // The proxy moves the end of a cooldown that goes on.
+    cooling(NOW + 45 * MINUTE, NOW + 2 * MINUTE);
+    // A fetch sees it end, so the next one is new, even with a close end.
+    cooling(NOW, NOW + 3 * MINUTE);
+    cooling(NOW + 45 * MINUTE + 30_000, NOW + 4 * MINUTE);
+    // One that no fetch saw end is new once its last seen end has passed.
+    cooling(NOW + 90 * MINUTE, NOW + 47 * MINUTE);
+    const { recent, byProvider } = log.summary(NOW + 50 * MINUTE);
     expect(
       recent.map((e) => (e.kind === "cooldown" ? e.retryAt - NOW : null)),
-    ).toEqual([45 * MINUTE, 30 * MINUTE]);
+    ).toEqual([90 * MINUTE, 45 * MINUTE + 30_000, 30 * MINUTE]);
     expect(byProvider.codex).toEqual({
       patches: 0,
-      credentialCooldowns: 2,
+      credentialCooldowns: 3,
       modelCooldowns: 0,
       creditsSpent: null,
     });
@@ -162,21 +165,25 @@ describe("QuotaEventLog", () => {
       const first = await QuotaEventLog.load(file, NOW);
       first.observe(accounts, NOW);
       await first.flushed();
-      // A torn line and a line of no event are skipped.
+      // A line of no event, and a last line torn by a crash, go at the load.
       await writeFile(
         file,
-        `${await readFile(file, "utf8")}{"at":\n{"kind":"patch"}\n`,
+        `${await readFile(file, "utf8")}{"kind":"patch"}\n{"at":`,
       );
       const second = await QuotaEventLog.load(file, NOW + MINUTE);
       second.observe(accounts, NOW + MINUTE);
       await second.flushed();
       expect(second.summary(NOW + MINUTE).recent).toHaveLength(2);
-      const lines = (await readFile(file, "utf8")).trim().split("\n");
-      expect(lines).toHaveLength(4);
+      const lines = (await readFile(file, "utf8")).split("\n");
+      expect(lines.map((l) => l && JSON.parse(l).kind)).toEqual([
+        "cooldown",
+        "credits",
+        "",
+      ]);
     });
   });
 
-  test("drops events older than 35 days, and writes its file anew once it holds more than 5000 lines", async () => {
+  test("drops events older than 35 days at the load, also from the file", async () => {
     await withDir(async (dir) => {
       const file = quotaPolicyEventsFile(dir);
       const old = JSON.stringify({
@@ -197,5 +204,47 @@ describe("QuotaEventLog", () => {
       expect(lines).toHaveLength(1);
       expect(JSON.parse(lines[0] ?? "").at).toBe(NOW);
     });
+  });
+
+  test("writes its file anew once it holds 5000 lines and twice the kept events, each event once", async () => {
+    await withDir(async (dir) => {
+      const file = quotaPolicyEventsFile(dir);
+      const line = (i: number) =>
+        JSON.stringify({
+          at: NOW - 34 * DAY,
+          kind: "cooldown",
+          provider: "codex",
+          accountId: `old-${i}`,
+          label: "old",
+          scope: "credential",
+          retryAt: NOW - 34 * DAY + MINUTE,
+        });
+      await writeFile(
+        file,
+        Array.from({ length: 4999 }, (_, i) => `${line(i)}\n`).join(""),
+      );
+      const log = await QuotaEventLog.load(file, NOW);
+      // Two days on, the old events have expired; three cooldowns come at once.
+      const later = NOW + 2 * DAY;
+      log.observe(
+        ["a", "b", "c"].map((id) =>
+          account(id, { coolingUntil: later + MINUTE }),
+        ),
+        later,
+      );
+      await log.flushed();
+      const lines = (await readFile(file, "utf8")).trim().split("\n");
+      expect(lines.map((l) => JSON.parse(l).accountId)).toEqual([
+        "a",
+        "b",
+        "c",
+      ]);
+    });
+  });
+
+  test("names no event older than 35 days after a quiet spell", () => {
+    const log = new QuotaEventLog(null);
+    log.observe([account("a", { coolingUntil: NOW + MINUTE })], NOW);
+    expect(log.summary(NOW + 36 * DAY)).toEqual({ byProvider: {}, recent: [] });
   });
 });
