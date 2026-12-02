@@ -200,11 +200,16 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  let stillLoaded = false;
   if (DARWIN) {
     await runCommand("launchctl", "bootout", guiTarget).catch(() => {});
+    stillLoaded = true;
     for (let i = 0; i < 100; i++) {
       const check = await tryRun(["launchctl", "print", guiTarget], "/", env);
-      if (check.code !== 0) break;
+      if (check.code !== 0) {
+        stillLoaded = false;
+        break;
+      }
       await Bun.sleep(50);
     }
   } else {
@@ -212,6 +217,11 @@ afterAll(async () => {
   }
   for (const id of started) {
     await killUnit(session, id, env).catch(() => {});
+  }
+  if (stillLoaded) {
+    throw new Error(
+      `launchd job ${guiTarget} did not unload; kept ${root} — run launchctl bootout ${guiTarget}`,
+    );
   }
   await rm(root, { recursive: true, force: true });
   if (DARWIN) await rm(runDir, { recursive: true, force: true });

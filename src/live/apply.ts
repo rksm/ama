@@ -340,7 +340,7 @@ export async function liveHead(dir: string, env: Env): Promise<string> {
   );
   if (head.code !== 0) {
     throw new LiveError(
-      "the repo has no branch live; run a first ama live apply from a worktree at main to start it",
+      "the repo has no branch live; run a first ama live apply on a detached HEAD at main (such as git worktree add --detach ../x main), or on a branch made from main",
     );
   }
   return head.stdout.trim();

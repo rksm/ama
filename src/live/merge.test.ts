@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "./code.ts";
@@ -70,7 +70,10 @@ test("a failed fetch or push leaves main unchanged, and a retry merges and pushe
   expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(before);
   await git(repo, ["remote", "set-url", "origin", origin], env);
 
-  // A push rejected by the remote (such as a locked key) rolls main back.
+  // A push rejected by the remote (such as a locked key) leaves main and any
+  // ignored file in main's worktree completely untouched.
+  await writeFile(join(repo, ".git", "info", "exclude"), "three\n");
+  await writeFile(join(repo, "three"), "local ignored\n");
   const hook = join(origin, "hooks", "pre-receive");
   await writeFile(hook, "#!/bin/sh\necho 'key locked' >&2\nexit 1\n");
   await chmod(hook, 0o755);
@@ -79,8 +82,11 @@ test("a failed fetch or push leaves main unchanged, and a retry merges and pushe
       "the push of main failed, so main did not change",
     );
     expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(before);
+    expect(await readFile(join(repo, "three"), "utf8")).toBe("local ignored\n");
   } finally {
     await rm(hook, { force: true });
+    await rm(join(repo, "three"), { force: true });
+    await writeFile(join(repo, ".git", "info", "exclude"), "");
   }
 
   // Once the remote accepts the push, the retry creates the merge and pushes.
@@ -120,14 +126,18 @@ test("merge stops without changing main when origin/main has commits that live l
   await git(repo, ["merge", "--no-edit", "--quiet", remoteMain], env);
   await git(repo, ["switch", "--quiet", "main"], env);
 
-  // An untracked file in main's worktree blocking the fast-forward raises LiveError.
+  // An untracked file in main's worktree blocking the local fast-forward raises
+  // LiveError after pushing, and retrying once cleared fast-forwards main.
   await writeFile(join(repo, "from-b"), "local untracked\n");
-  await expect(merge(repo, env)).rejects.toThrow("could not fast-forward main");
+  await expect(merge(repo, env)).rejects.toThrow(
+    "could not fast-forward the local worktree of main",
+  );
   expect((await git(repo, ["rev-parse", "main"], env)).trim()).toBe(before);
   await rm(join(repo, "from-b"));
 
-  const merged = await merge(repo, env);
-  expect(merged).not.toBeNull();
+  // Retry after clearing the untracked file fast-forwards main to the pushed merge.
+  expect(await merge(repo, env)).toBeNull();
+  const merged = (await git(repo, ["rev-parse", "main"], env)).trim();
   const parents = (await git(repo, ["log", "-1", "--format=%P", "main"], env))
     .trim()
     .split(" ");
@@ -135,9 +145,7 @@ test("merge stops without changing main when origin/main has commits that live l
     remoteMain,
     (await git(repo, ["rev-parse", "live"], env)).trim(),
   ]);
-  expect((await git(origin, ["rev-parse", "main"], env)).trim()).toBe(
-    merged as string,
-  );
+  expect((await git(origin, ["rev-parse", "main"], env)).trim()).toBe(merged);
 });
 
 test("merge refuses a worktree of main with changes, but not with an untracked file", async () => {

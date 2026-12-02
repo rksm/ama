@@ -42,19 +42,6 @@ export async function merge(from: string, env: Env): Promise<string | null> {
   }
   const before = (await git(dir, ["rev-parse", "HEAD"], env)).trim();
   const remoteHead = (await git(dir, ["rev-parse", "FETCH_HEAD"], env)).trim();
-  const resetIfMoved = async (): Promise<string> => {
-    if ((await git(dir, ["rev-parse", "HEAD"], env)).trim() === before) {
-      return "so main did not change";
-    }
-    const reset = await tryRun(
-      ["git", "reset", "--hard", "--quiet", before],
-      dir,
-      env,
-    );
-    return reset.code === 0
-      ? "so main did not change"
-      : `and resetting main back to ${short(before)} also failed (${reset.stderr.trim()})`;
-  };
   const remoteInMain =
     (
       await tryRun(
@@ -63,6 +50,7 @@ export async function merge(from: string, env: Env): Promise<string | null> {
         env,
       )
     ).code === 0;
+  let base = before;
   if (!remoteInMain) {
     const mainInRemote =
       (
@@ -85,73 +73,85 @@ export async function merge(from: string, env: Env): Promise<string | null> {
           env,
         )
       ).code === 0;
-    if (!remoteInLive) {
+    const liveInRemote =
+      (
+        await tryRun(
+          ["git", "merge-base", "--is-ancestor", live, remoteHead],
+          dir,
+          env,
+        )
+      ).code === 0;
+    if (!remoteInLive && !liveInRemote) {
       throw new LiveError(
         `${remote}/main (${short(remoteHead)}) has commits that live lacks, so main did not change; take them into live through an apply first (in a clean worktree: git fetch ${remote} main && git switch --detach live && git merge ${remote}/main && nix develop -c ama live apply), then merge again`,
       );
     }
+    base = remoteHead;
+  }
+
+  // Build the merge commit without touching main's worktree or ref, so a
+  // conflict or a failed push (such as a locked key on airy) leaves main and
+  // its worktree untouched.
+  const merged = await tryRun(
+    ["git", "merge-base", "--is-ancestor", live, base],
+    dir,
+    env,
+  );
+  let target = base;
+  if (merged.code !== 0) {
+    const tree = await tryRun(
+      ["git", "merge-tree", "--write-tree", "--no-messages", base, live],
+      dir,
+      env,
+    );
+    if (tree.code !== 0) {
+      throw new LiveError(
+        `the merge of live into main conflicts, so main did not change: ${(tree.stdout + tree.stderr).trim()}`,
+      );
+    }
+    const sign =
+      (
+        await tryRun(["git", "config", "--bool", "commit.gpgsign"], dir, env)
+      ).stdout.trim() === "true";
+    const commitArgs = [
+      "commit-tree",
+      tree.stdout.trim(),
+      "-p",
+      base,
+      "-p",
+      live,
+      ...(sign ? ["-S"] : []),
+      "-m",
+      "Merge branch 'live'",
+    ];
+    target = (await git(dir, commitArgs, env)).trim();
+  }
+
+  // Also with nothing to merge: an earlier push may have failed, or main
+  // may need to fast-forward to remoteHead.
+  const push = await tryRun(
+    ["git", "push", "--quiet", remote, `${target}:refs/heads/main`],
+    dir,
+    env,
+  );
+  if (push.code !== 0) {
+    throw new LiveError(
+      `the push of main failed, so main did not change: ${push.stderr.trim()}. Fix that, and merge again.`,
+    );
+  }
+  if (target !== before) {
     const ff = await tryRun(
-      [
-        "git",
-        "merge",
-        "--ff-only",
-        "--no-overwrite-ignore",
-        "--quiet",
-        remoteHead,
-      ],
+      ["git", "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", target],
       dir,
       env,
     );
     if (ff.code !== 0) {
       throw new LiveError(
-        `could not fast-forward main to ${remote}/main (${short(remoteHead)}), so main did not change: ${(ff.stdout + ff.stderr).trim()}`,
+        `pushed ${short(target)} to ${remote}/main, but could not fast-forward the local worktree of main: ${(ff.stdout + ff.stderr).trim()}. Clear the file in ${dir}, and merge again.`,
       );
     }
   }
-
-  const merged = await tryRun(
-    ["git", "merge-base", "--is-ancestor", live, "HEAD"],
-    dir,
-    env,
-  );
-  if (merged.code !== 0) {
-    const result = await tryRun(
-      [
-        "git",
-        "merge",
-        "--no-ff",
-        "--no-edit",
-        "--no-overwrite-ignore",
-        "--quiet",
-        live,
-      ],
-      dir,
-      env,
-    );
-    if (result.code !== 0) {
-      await tryRun(["git", "merge", "--abort"], dir, env);
-      const state = await resetIfMoved();
-      throw new LiveError(
-        `the merge of live into main conflicts, ${state}: ${(result.stdout + result.stderr).trim()}`,
-      );
-    }
-  }
-  // Also with nothing to merge: an earlier push may have failed, or main
-  // may have fast-forwarded to remoteHead.
-  const push = await tryRun(
-    ["git", "push", "--quiet", remote, "main"],
-    dir,
-    env,
-  );
-  if (push.code !== 0) {
-    const state = await resetIfMoved();
-    throw new LiveError(
-      `the push of main failed, ${state}: ${push.stderr.trim()}. Fix that, and merge again.`,
-    );
-  }
-  return merged.code === 0
-    ? null
-    : (await git(dir, ["rev-parse", "HEAD"], env)).trim();
+  return merged.code === 0 ? null : target;
 }
 
 /**
