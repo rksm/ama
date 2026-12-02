@@ -3,10 +3,17 @@
 // changes of a Codex account's credits. Each event is one JSON line, appended
 // as it happens. The log keeps the last 35 days in memory, and its state of
 // what it saw last comes from them, so a restart logs no balance twice, and
-// a cooldown only when the proxy extended it (see BRIEF.org). It writes the file anew with those days only at a load that dropped
-// a line, and once the file holds twice the kept events and 5000 lines.
+// a cooldown only when the proxy extended it (see BRIEF.org). It writes the
+// file anew with those days at a load that dropped a line, once the file
+// holds twice the kept events and 5000 lines, and after a failed write.
 
-import { appendFile, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  readFile,
+  rename,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { errorMessage } from "../shared/errors.ts";
 import type { QuotaAccount } from "../view/quota.ts";
 import type {
@@ -42,14 +49,19 @@ export const emptyEventSummary = (): PoolEventSummary => ({
 const cooldownKey = (accountId: string, scope: string, model = "") =>
   `${accountId}\n${scope}\n${model}`;
 
-/** Writes `events` as the whole file, through a temporary file. */
+/** Writes `events` as the whole file, through a temporary file, which a failure removes. */
 async function rewrite(file: string, events: QuotaPolicyEvent[]) {
   const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(
-    temporary,
-    events.map((e) => `${JSON.stringify(e)}\n`).join(""),
-  );
-  await rename(temporary, file);
+  try {
+    await writeFile(
+      temporary,
+      events.map((e) => `${JSON.stringify(e)}\n`).join(""),
+    );
+    await rename(temporary, file);
+  } catch (err) {
+    await unlink(temporary).catch(() => {});
+    throw err;
+  }
 }
 
 export class QuotaEventLog {
