@@ -126,7 +126,7 @@
   }
   /* The line above the prompt box that says it in words. */
   .quota-warning {
-    margin: 0 0 6px;
+    margin: 6px 0 2px;
     padding: 3px 1.2ch;
     font: 14px / 21px var(--prose);
     background: color-mix(in oklab, var(--needs) 12%, var(--bg));
@@ -430,7 +430,7 @@
     #dock-line {
       flex-wrap: nowrap;
       max-width: none;
-      margin: -8px calc(-1 * (var(--page-inset) + var(--end))) 8px
+      margin: 0 calc(-1 * (var(--page-inset) + var(--end))) 2px
         calc(-1 * (var(--page-inset) + var(--gutter)));
     }
     #dock-line .segment {
@@ -969,10 +969,73 @@
     max-height: var(--dock-max, 100cqh);
     overflow-y: auto;
     overflow-anchor: none;
-    padding: 8px calc(var(--page-inset) + var(--end)) 0
+    padding: 0 calc(var(--page-inset) + var(--end)) 0
       calc(var(--page-inset) + var(--gutter));
     background: var(--bg);
     border-top: 1px solid var(--rule);
+  }
+  .dock .question-form:not([hidden]) {
+    margin-top: 8px;
+  }
+  /* Horizontal drag handles above the open pin box, open side chat, and prompt box (conversation.ts). */
+  .dock-resizer {
+    position: relative;
+    height: 9px;
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+  }
+  .dock-resizer[hidden] {
+    display: none;
+  }
+  .dock-resizer::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 4px;
+    height: 1px;
+    background: transparent;
+    transition: background 120ms ease;
+  }
+  .dock-resizer::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 3px;
+    width: 36px;
+    height: 3px;
+    transform: translateX(-50%);
+    border-radius: 2px;
+    background: var(--edge);
+    opacity: 0.65;
+    transition:
+      background 120ms ease,
+      width 120ms ease,
+      opacity 120ms ease;
+  }
+  .dock-resizer:hover::before,
+  .dock-resizer.dragging::before {
+    background: color-mix(in oklab, var(--focus) 55%, transparent);
+  }
+  .dock-resizer:hover::after,
+  .dock-resizer.dragging::after {
+    width: 56px;
+    background: var(--focus);
+    opacity: 1;
+  }
+  @media (pointer: coarse) {
+    .dock-resizer {
+      height: 16px;
+    }
+    .dock-resizer::before {
+      top: 7px;
+    }
+    .dock-resizer::after {
+      top: 6px;
+      width: 44px;
+      height: 4px;
+    }
   }
   /* The line of key hints under the prompt box, with the page's commands and keys at its right. */
   .hints {
@@ -1008,13 +1071,16 @@
   /* Positioned, so the cursor in a side block's text scrolls with it (point.ts). */
   .side-box {
     position: relative;
-    margin-bottom: 6px;
+    margin-bottom: 0;
     max-height: var(--pane-max, 38cqh);
     overflow-y: auto;
     background: var(--hdr);
     border: 1px solid var(--dim);
     border-left: 3px solid var(--focus);
     border-radius: 3px;
+  }
+  .side-box:not(.aside):not([hidden]) {
+    height: var(--pane-height, auto);
   }
   .side-box button {
     font: inherit;
@@ -1083,6 +1149,7 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
+    margin-top: 6px;
     padding: 4px 8px;
     overflow: hidden;
     font-size: 13px;
@@ -1132,7 +1199,7 @@
    */
   .pin-box {
     position: relative;
-    margin-bottom: 6px;
+    margin-bottom: 0;
     max-height: var(--pane-max, 42cqh);
     overflow-y: auto;
     background: var(--hdr);
@@ -1140,12 +1207,23 @@
     border-left: 3px solid var(--pin);
     border-radius: 3px;
   }
+  .pin-box:not(.open):not([hidden]) {
+    margin-top: 6px;
+  }
+  .pin-box.open:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    height: var(--pane-height, auto);
+  }
   .pin-box[hidden] {
     display: none;
   }
   /* A closed agent's page shows its pin box alone, without a prompt box. */
-  .dock.pins-only > :not(.pin-box) {
+  .dock.pins-only > :not(.pin-box, [data-resize="pin"]) {
     display: none;
+  }
+  .dock.pins-only .pin-box {
+    margin-bottom: 6px;
   }
   .pin-box button {
     font: inherit;
@@ -1161,6 +1239,7 @@
   .pin-line {
     position: sticky;
     bottom: 0;
+    flex-shrink: 0;
     display: flex;
     align-items: baseline;
     gap: 10px;
@@ -1213,6 +1292,7 @@
   }
   /* The pinned block: as the conversation shows it, without the gutter. */
   .pin-box .pin-block {
+    flex: 1 0 auto;
     padding: 6px 10px 8px 12px;
   }
   .pin-box .pin-block > .head {

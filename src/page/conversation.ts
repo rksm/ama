@@ -124,7 +124,15 @@ import {
   closeDialogKey,
 } from "./close-dialog.ts";
 import { copyLines } from "./copilot.ts";
-import { type DockPane, planDock } from "./dock-height.ts";
+import {
+  type DockManual,
+  type DockPane,
+  type DragPaneState,
+  dragDockPane,
+  hardDockMaxHeight,
+  planDock,
+  type ResizablePane,
+} from "./dock-height.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
@@ -3361,16 +3369,72 @@ export function openConversation(
     const dock = byId("dock");
     let dockFrame = 0;
 
-    /** Applies or clears a dock pane's --pane-max cap without redundant DOM writes. */
-    function setPaneCap(
+    // Horizontal drag handles above each resizable dock box (pin, side, prompt).
+    const makeResizer = (
+      pane: ResizablePane,
+      label: string,
+    ): HTMLDivElement => {
+      const handle = document.createElement("div");
+      handle.className = "dock-resizer";
+      handle.dataset.resize = pane;
+      handle.title = `Drag to resize ${label}, double-click to reset`;
+      handle.setAttribute("role", "separator");
+      handle.setAttribute("aria-orientation", "horizontal");
+      handle.setAttribute("aria-label", `Resize ${label}`);
+      handle.hidden = true;
+      return handle;
+    };
+    const pinResizer = makeResizer("pin", "pin box");
+    if (pinBox) pinBox.node.before(pinResizer);
+    const sideResizer = makeResizer("side", "side chat");
+    agentPanel.node.querySelector(".side-box")?.before(sideResizer);
+    const promptResizer = makeResizer("prompt", "prompt box");
+    agentPanel.node.querySelector(".prompt-box")?.before(promptResizer);
+
+    const dockStorageKey = `ama-dock:${closedId !== null ? `closed/${closedId}` : `${machine}/${pane}`}`;
+    const loadManual = (): DockManual => {
+      try {
+        const raw = sessionStorage.getItem(dockStorageKey);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const out: DockManual = {};
+        for (const id of ["pin", "side", "prompt"] as const) {
+          const v = parsed[id];
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) out[id] = v;
+        }
+        return out;
+      } catch {
+        return {};
+      }
+    };
+    let manualHeights: DockManual = loadManual();
+    const saveManual = (): void => {
+      try {
+        if (
+          manualHeights.pin === undefined &&
+          manualHeights.side === undefined &&
+          manualHeights.prompt === undefined
+        ) {
+          sessionStorage.removeItem(dockStorageKey);
+        } else {
+          sessionStorage.setItem(dockStorageKey, JSON.stringify(manualHeights));
+        }
+      } catch {
+        // Storage can be unavailable in private windows.
+      }
+    };
+
+    /** Sets or clears a CSS custom property on `node` without redundant DOM writes. */
+    function setCssVar(
       node: HTMLElement | null,
+      name: string,
       px: number | undefined,
     ): void {
       if (!node) return;
       const next = px === undefined ? "" : `${px}px`;
-      if (node.style.getPropertyValue("--pane-max") !== next) {
-        if (next) node.style.setProperty("--pane-max", next);
-        else node.style.removeProperty("--pane-max");
+      if (node.style.getPropertyValue(name) !== next) {
+        if (next) node.style.setProperty(name, next);
+        else node.style.removeProperty(name);
       }
     }
 
@@ -3382,33 +3446,41 @@ export function openConversation(
     const naturalHeight = (node: HTMLElement): number =>
       node.scrollHeight + (node.offsetHeight - node.clientHeight);
 
-    /**
-     * Shares #dock's height budget among its open scrollable panes (pin box,
-     * side chat, question form, completion list, and prompt box) so the
-     * conversation stays visible between the sticky header and #dock
-     * (dock-height.ts).
-     */
-    function fitDock(): void {
-      const windowHeight = view.clientHeight;
-      if (dock.hidden || windowHeight <= 0) return;
-      // On a phone (<= 480 px), header.page-head has display: contents and only
-      // its .mode-line stays sticky.
-      const headHeight =
-        bar.offsetHeight ||
-        (bar.querySelector<HTMLElement>(".mode-line")?.offsetHeight ?? 0);
+    /** Sticky top header height (on phones, header.page-head has display: contents). */
+    const stickyHeadHeight = (): number =>
+      bar.offsetHeight ||
+      (bar.querySelector<HTMLElement>(".mode-line")?.offsetHeight ?? 0);
+
+    /** Currently visible scrollable elements inside #dock. */
+    function visibleDockNodes() {
       const visible = (selector: string): HTMLElement | null => {
         const node = dock.querySelector<HTMLElement>(selector);
         return isLaidOut(node) ? node : null;
       };
-      const pinNode = visible(".pin-box.open:not([hidden])");
-      const sideNode = visible(".side-box:not([hidden]):not(.aside)");
-      const questionNode = visible(
-        ".question-form:not([hidden]) .question-pages",
-      );
-      const completionNode = visible(".completion:not([hidden])");
-      const promptEditor = visible(
-        "form.prompt-form:not([hidden]) .prompt-editor",
-      );
+      return {
+        pinNode: visible(".pin-box.open:not([hidden])"),
+        sideNode: visible(".side-box:not([hidden]):not(.aside)"),
+        questionNode: visible(".question-form:not([hidden]) .question-pages"),
+        completionNode: visible(".completion:not([hidden])"),
+        promptEditor: visible("form.prompt-form:not([hidden]) .prompt-editor"),
+      };
+    }
+
+    /**
+     * Shares #dock's height budget among its open scrollable panes (pin box,
+     * side chat, question form, completion list, and prompt box) and applies
+     * any heights set by dragging the horizontal resizers (dock-height.ts).
+     */
+    function fitDock(): void {
+      const windowHeight = view.clientHeight;
+      if (dock.hidden || windowHeight <= 0) return;
+      const headHeight = stickyHeadHeight();
+      const { pinNode, sideNode, questionNode, completionNode, promptEditor } =
+        visibleDockNodes();
+
+      pinResizer.hidden = !pinNode;
+      sideResizer.hidden = !sideNode;
+      promptResizer.hidden = !promptEditor;
 
       for (const node of dock.querySelectorAll<HTMLElement>(
         ".pin-box, .side-box, .question-pages, .completion",
@@ -3419,7 +3491,8 @@ export function openConversation(
           node !== questionNode &&
           node !== completionNode
         ) {
-          setPaneCap(node, undefined);
+          setCssVar(node, "--pane-max", undefined);
+          setCssVar(node, "--pane-height", undefined);
         }
       }
 
@@ -3448,7 +3521,9 @@ export function openConversation(
         transient,
       );
 
-      let prompt: { current: number; min: number; cap: number } | undefined;
+      let prompt:
+        | { current: number; min: number; cap: number; floor: number }
+        | undefined;
       if (promptEditor) {
         const limits = agentPanel.promptLimits();
         currentPanes += promptEditor.offsetHeight;
@@ -3456,6 +3531,7 @@ export function openConversation(
           current: promptEditor.offsetHeight,
           min: limits.min,
           cap: limits.max,
+          floor: limits.floor,
         };
       }
 
@@ -3469,17 +3545,27 @@ export function openConversation(
         prompt,
         panes,
         transient,
+        manual: manualHeights,
       });
 
-      const dockMax = `${plan.dockMax}px`;
-      if (dock.style.getPropertyValue("--dock-max") !== dockMax) {
-        dock.style.setProperty("--dock-max", dockMax);
-      }
-      setPaneCap(pinNode, plan.paneCaps.get("pin"));
-      setPaneCap(sideNode, plan.paneCaps.get("side"));
-      setPaneCap(questionNode, plan.paneCaps.get("question"));
-      setPaneCap(completionNode, plan.paneCaps.get("completion"));
-      if (plan.promptMax !== null) agentPanel.setMaxHeight(plan.promptMax);
+      setCssVar(dock, "--dock-max", plan.dockMax);
+      const applyPane = (id: string, node: HTMLElement | null) => {
+        const fixed = plan.paneHeights.get(id);
+        if (fixed !== undefined) {
+          setCssVar(node, "--pane-height", fixed);
+          // Raise max-height alongside height so a dragged pin or side box can
+          // grow past its default 42%/38% cap up to hardDockMaxHeight.
+          setCssVar(node, "--pane-max", fixed);
+        } else {
+          setCssVar(node, "--pane-height", undefined);
+          setCssVar(node, "--pane-max", plan.paneCaps.get(id));
+        }
+      };
+      applyPane("pin", pinNode);
+      applyPane("side", sideNode);
+      applyPane("question", questionNode);
+      applyPane("completion", completionNode);
+      if (plan.promptLimit !== null) agentPanel.setDockHeight(plan.promptLimit);
     }
 
     function scheduleFitDock(): void {
@@ -3489,6 +3575,142 @@ export function openConversation(
         fitDock();
       });
     }
+
+    // Dragging a .dock-resizer (or the top border of #dock in the margins)
+    // resizes that box directly, tracking the pointer 1:1. Double-clicking a
+    // handle resets that box back to automatic sizing.
+    dock.addEventListener(
+      "pointerdown",
+      (down) => {
+        if (down.button !== 0) return;
+        const nodes = visibleDockNodes();
+        const handle =
+          down.target instanceof Element
+            ? down.target.closest<HTMLElement>(".dock-resizer")
+            : null;
+        let target: ResizablePane | null =
+          (handle?.dataset.resize as ResizablePane | undefined) ?? null;
+        if (
+          !target &&
+          down.target === dock &&
+          down.clientY - dock.getBoundingClientRect().top <= 10
+        ) {
+          target = nodes.pinNode
+            ? "pin"
+            : nodes.sideNode
+              ? "side"
+              : nodes.promptEditor
+                ? "prompt"
+                : null;
+        }
+        if (!target) return;
+        const windowHeight = view.clientHeight;
+        if (windowHeight <= 0) return;
+        const active: DragPaneState[] = [];
+        let currentPanes = 0;
+        if (nodes.pinNode) {
+          currentPanes += nodes.pinNode.offsetHeight;
+          active.push({
+            id: "pin",
+            height: nodes.pinNode.offsetHeight,
+            floor: 64,
+            clamped:
+              nodes.pinNode.scrollHeight > nodes.pinNode.clientHeight + 2,
+          });
+        }
+        if (nodes.sideNode) {
+          currentPanes += nodes.sideNode.offsetHeight;
+          active.push({
+            id: "side",
+            height: nodes.sideNode.offsetHeight,
+            floor: 64,
+            clamped:
+              nodes.sideNode.scrollHeight > nodes.sideNode.clientHeight + 2,
+          });
+        }
+        if (nodes.questionNode) currentPanes += nodes.questionNode.offsetHeight;
+        if (nodes.completionNode)
+          currentPanes += nodes.completionNode.offsetHeight;
+        if (nodes.promptEditor) {
+          const ta =
+            nodes.promptEditor.querySelector<HTMLTextAreaElement>("textarea");
+          currentPanes += nodes.promptEditor.offsetHeight;
+          active.push({
+            id: "prompt",
+            height: nodes.promptEditor.offsetHeight,
+            floor: agentPanel.promptLimits().floor,
+            clamped: ta ? ta.scrollHeight > ta.clientHeight + 2 : false,
+          });
+        }
+        if (!active.some((p) => p.id === target)) return;
+
+        down.preventDefault();
+        const totalNaturalDock =
+          dock.scrollHeight + (dock.offsetHeight - dock.clientHeight);
+        const chromeHeight = Math.max(0, totalNaturalDock - currentPanes);
+        const otherNonResizable =
+          (nodes.questionNode?.offsetHeight ?? 0) +
+          (nodes.completionNode?.offsetHeight ?? 0);
+        const hardBudget = Math.max(
+          0,
+          hardDockMaxHeight(windowHeight, stickyHeadHeight()) -
+            chromeHeight -
+            otherNonResizable,
+        );
+        const startManual: DockManual = { ...manualHeights };
+        const captureEl = handle ?? dock;
+        const activeHandle =
+          handle ??
+          (target === "pin"
+            ? pinResizer
+            : target === "side"
+              ? sideResizer
+              : promptResizer);
+        activeHandle.classList.add("dragging");
+        captureEl.setPointerCapture(down.pointerId);
+        let moved = false;
+        const onMove = (e: PointerEvent) => {
+          const dy = e.clientY - down.clientY;
+          if (!moved && Math.abs(dy) < 1) return;
+          moved = true;
+          manualHeights = dragDockPane({
+            target,
+            dy,
+            startManual,
+            active,
+            hardBudget,
+          });
+          fitDock();
+        };
+        const end = () => {
+          activeHandle.classList.remove("dragging");
+          captureEl.removeEventListener("pointermove", onMove);
+          if (moved) saveManual();
+        };
+        captureEl.addEventListener("pointermove", onMove);
+        captureEl.addEventListener("lostpointercapture", end, { once: true });
+      },
+      { signal },
+    );
+
+    dock.addEventListener(
+      "dblclick",
+      (e) => {
+        const handle =
+          e.target instanceof Element
+            ? e.target.closest<HTMLElement>(".dock-resizer")
+            : null;
+        const target = handle?.dataset.resize as ResizablePane | undefined;
+        if (!target || manualHeights[target] === undefined) return;
+        e.preventDefault();
+        const next: DockManual = { ...manualHeights };
+        delete next[target];
+        manualHeights = next;
+        saveManual();
+        fitDock();
+      },
+      { signal },
+    );
 
     /**
      * The block of the pin `address` that the conversation holds: on the

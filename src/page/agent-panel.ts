@@ -777,12 +777,14 @@ export interface AgentPanel {
   /** Sets the prompt box's height limits. */
   setHeight(height: PromptHeight): void;
   /** The prompt box's configured height limits, in pixels, for the current window. */
-  promptLimits(): { min: number; max: number };
+  promptLimits(): { min: number; max: number; floor: number };
   /**
-   * Tightens the prompt box's upper height limit in pixels (for the
-   * conversation page's dock budget), or null for config's prompt-max-height alone.
+   * Sets the conversation page's dock height limits on the prompt box:
+   * - `{ max }`: tighten the upper limit while keeping auto-resize
+   * - `{ fixed }`: hold the box at an exact dragged height
+   * - `null`: use config's prompt-min-height and prompt-max-height alone
    */
-  setMaxHeight(px: number | null): void;
+  setDockHeight(limit: { max: number } | { fixed: number } | null): void;
   /**
    * Opens the agent's side chat, a new one when it has none, or sets it
    * aside (side.ts). Only a panel with `side` has one.
@@ -1430,17 +1432,23 @@ export function createAgentPanel(options: {
   /** The record's write that `queue` comes from, or 0 before the first update. */
   let queueRev = 0;
   let height = options.height;
-  /** Upper bound set by the conversation page's dock budget, or null for prompt-max-height alone. */
-  let maxHeightCap: number | null = null;
+  /** Dock height override from the conversation page, or null for config alone. */
+  let dockHeight: { max: number } | { fixed: number } | null = null;
   /** A recommended reply is on its way. */
   let recommending = false;
 
-  // The lines of prompt-min-height, or the two buttons on top of each
-  // other, 6 px from the box's edges and 4 px apart (style.css).
+  // The two buttons on top of each other, 6 px from the box's edges and 4 px
+  // apart (style.css), or one line without the recommend button.
+  const floorPromptHeight = () =>
+    Math.max(
+      fontSize * LINE_HEIGHT + 2 * padding,
+      recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
+    );
+  // The lines of prompt-min-height, or the buttons' minimum.
   const minPromptHeight = () =>
     Math.max(
       height.min * fontSize * LINE_HEIGHT + 2 * padding,
-      recommendButton ? 2 * (touch ? 44 : 22) + 4 + 2 * 6 : 0,
+      floorPromptHeight(),
     );
   const configuredMaxHeight = () =>
     (options.root.clientHeight * height.max) / 100;
@@ -1477,11 +1485,15 @@ export function createAgentPanel(options: {
     agent: () => agent,
     entries: conversationEntries,
     completion: options.completion,
-    minHeight: minPromptHeight,
-    maxHeight: () =>
-      maxHeightCap === null
-        ? configuredMaxHeight()
-        : Math.min(configuredMaxHeight(), maxHeightCap),
+    minHeight: () =>
+      dockHeight && "fixed" in dockHeight
+        ? dockHeight.fixed
+        : minPromptHeight(),
+    maxHeight: () => {
+      if (dockHeight && "fixed" in dockHeight) return dockHeight.fixed;
+      const configured = configuredMaxHeight();
+      return dockHeight ? Math.min(configured, dockHeight.max) : configured;
+    },
     acceptButton: part<HTMLButtonElement>("button.accept"),
     refusal: () =>
       promptForm.hidden
@@ -2778,11 +2790,26 @@ export function createAgentPanel(options: {
     promptLimits: () => ({
       min: minPromptHeight(),
       max: configuredMaxHeight(),
+      floor: floorPromptHeight(),
     }),
-    setMaxHeight(px) {
-      const next = px === null ? null : Math.max(0, Math.round(px));
-      if (next === maxHeightCap) return;
-      maxHeightCap = next;
+    setDockHeight(next) {
+      const clean =
+        next === null
+          ? null
+          : "fixed" in next
+            ? { fixed: Math.max(0, Math.round(next.fixed)) }
+            : { max: Math.max(0, Math.round(next.max)) };
+      const same =
+        (clean === null && dockHeight === null) ||
+        (clean !== null &&
+          dockHeight !== null &&
+          ("fixed" in clean && "fixed" in dockHeight
+            ? clean.fixed === dockHeight.fixed
+            : "max" in clean &&
+              "max" in dockHeight &&
+              clean.max === dockHeight.max));
+      if (same) return;
+      dockHeight = clean;
       text.fit();
     },
     toggleSide() {
