@@ -9,6 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, setMaxListeners } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
 import {
   mkdir,
   readdir,
@@ -118,9 +119,19 @@ if (!gotLock) {
   });
 }
 
-/** Reads config.yaml's app section through `ama app --settings`. */
+/**
+ * Reads config.yaml's app section through `ama app --settings`. It runs the
+ * first of `$AMA_BIN` (the checks' stand-in) and the `ama` that the app
+ * folder's package.json names that exists, else the `ama` on the PATH. The
+ * package names its `ama` there because an app started from the Dock gets no
+ * PATH, and LaunchServices may keep an old Info.plist whose `AMA_BIN` names a
+ * store path that a garbage collection removed.
+ */
 function readSettings(): AppSettings {
-  const ama = process.env.AMA_BIN || "ama";
+  const ama =
+    [process.env.AMA_BIN, packagedAma()].find(
+      (path) => path && existsSync(path),
+    ) ?? "ama";
   try {
     const out = execFileSync(ama, ["app", "--settings"], {
       encoding: "utf8",
@@ -133,6 +144,18 @@ function readSettings(): AppSettings {
       `ama app --settings failed, using defaults: ${errorMessage(err)}`,
     );
     return parseSettings("");
+  }
+}
+
+/** The `ama` that the app folder's package.json names, if any. */
+function packagedAma(): string | undefined {
+  try {
+    const pkg = JSON.parse(
+      readFileSync(join(import.meta.dirname, "package.json"), "utf8"),
+    );
+    return typeof pkg.ama === "string" ? pkg.ama : undefined;
+  } catch {
+    return undefined;
   }
 }
 
