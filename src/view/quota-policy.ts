@@ -12,6 +12,7 @@ import {
   type QuotaJson,
   type QuotaWindow,
   quotaTime,
+  windowBinds,
   windowSpan,
 } from "./quota.ts";
 
@@ -142,7 +143,7 @@ export const POLICY_CONSTRAINTS: readonly PolicyConstraintInfo[] = [
     id: "caching",
     title: "Prompt caching stays intact",
     detail:
-      "Only account priority is adjusted — never weight 0 or disabled. CLIProxyAPI's 24h session affinity outranks priority, so running conversations stay pinned to their cached account while new sessions follow the updated tiers.",
+      "Only account priority is adjusted — never weight 0 or disabled. CLIProxyAPI's 24h session affinity outranks priority, so running conversations stay pinned to their cached account while new sessions follow the updated tiers. The one exception is Fable's exclusion, which acts before affinity, so bound Fable chats on that account move too.",
   },
   {
     id: "ties",
@@ -216,13 +217,11 @@ export interface AccountPolicyDecision {
   weekly: PolicyWindowSummary | null;
   short: ShortWindowSummary | null;
   warnings: string[];
-  /** Models that CLIProxyAPI excludes on this account now. */
-  excludedModels: string[];
   /** [FABLE_MODELS] while the policy wants new Fable sessions off this account, or null. */
   recommendedExcludedModels: string[] | null;
   /** The excluded_models to write now: ama's own exclusion, [] to clear it, or null to leave the proxy's list alone. */
   targetExcludedModels: string[] | null;
-  /** Error from the last priority patch attempt for this account, or null. */
+  /** Error from the last patch attempt for this account, or null. */
   lastError?: string | null;
 }
 
@@ -250,7 +249,7 @@ export interface PoolPolicyView {
   lastError: string | null;
   /** Earliest wake-up (60s after an account's reset or cooldown end), or null. */
   nextWakeAt: number | null;
-  /** Coolest live account's 5h utilization in this pool (0 when a live account omits 5h), or null. */
+  /** Coolest 5h utilization among the accounts that the first pass leaves at priority 0 or above (0 when one omits 5h), or null. */
   minLive5h: number | null;
   /** Whether idle accounts are being held back at -1 to avoid clustering within 18h of another reset. */
   declusterActive: boolean;
@@ -381,37 +380,45 @@ export const FABLE_MODELS = "claude-fable-*";
 
 /**
  * Fable's own weekly use on a Claude account, or null without one. Fable is
- * the only Claude model with a weekly quota of its own. Anthropic names it
- * 7d_oi in its headers and seven_day_oi or seven_day_opus in its usage API,
- * so any model's 7-day window counts. A Fable cooldown of the proxy counts as
- * 100%, unless the whole account cools down, which says nothing of Fable.
+ * the only Claude model with a weekly quota of its own: a model's 7-day
+ * window that binds Fable (windowBinds), as 7d_oi in Anthropic's headers.
+ * The proxy's Fable cooldown for quota counts as 100%, unless the whole
+ * account cools down, which says nothing of Fable. Other cooldowns, such as
+ * one after a 503, say nothing of its quota either.
  */
 export function fableQuota(
   account: QuotaAccount,
   now: number,
-): { used: number; detail: string } | null {
+): { used: number; resetAt: number | null; detail: string } | null {
   if (account.provider !== "claude") return null;
   const cooling = account.coolingUntil !== null && account.coolingUntil > now;
   const cooldown = cooling
     ? undefined
     : account.modelCooldowns?.find(
-        (c) => c.model.startsWith("claude-fable-") && c.retryAt > now,
+        (c) =>
+          c.model.startsWith("claude-fable-") &&
+          c.reason === "quota" &&
+          c.retryAt > now,
       );
   if (cooldown)
     return {
       used: 1,
+      resetAt: cooldown.retryAt,
       detail: `Fable in cooldown until ${quotaTime(cooldown.retryAt, now)}`,
     };
   let top: QuotaWindow | null = null;
   for (const w of account.windows) {
-    const parsed = parseWindow(w.name);
-    if (!parsed?.after || parsed.before || windowSpan(w.name) !== 7 * DAY)
-      continue;
+    if (!parseWindow(w.name)?.after || windowSpan(w.name) !== 7 * DAY) continue;
+    if (!windowBinds(w.name, "claude-fable", null)) continue;
     if (w.resetAt !== null && w.resetAt <= now) continue;
     if (!top || w.used > top.used) top = w;
   }
   return (
-    top && { used: top.used, detail: `Fable's ${top.name} at ${pct(top.used)}` }
+    top && {
+      used: top.used,
+      resetAt: top.resetAt,
+      detail: `Fable's ${top.name} at ${pct(top.used)}`,
+    }
   );
 }
 
@@ -454,7 +461,8 @@ export function computePoolContext(
       (short !== null && short.used >= 1)
     )
       continue;
-    if ((fableQuota(a, now)?.used ?? 0) < 1 && !excludesFable(a)) fableRoom++;
+    const serves = (a.weight ?? 1) > 0 && !excludesFable(a);
+    if (serves && (fableQuota(a, now)?.used ?? 0) < 1) fableRoom++;
     const sUsed = short?.resetAt ? short.used : 0;
     if (
       weekly?.resetAt &&
@@ -577,7 +585,6 @@ export function evaluateAccountPolicy(
     weekly,
     short,
     warnings,
-    excludedModels,
     recommendedExcludedModels: excludeFable ? [FABLE_MODELS] : null,
   });
 
@@ -769,16 +776,6 @@ export function evaluateAccountPolicy(
   return decide(0, "normal", reason);
 }
 
-/** The excluded_models to write for a decision, or null when the proxy already has them. */
-export function exclusionChange(d: AccountPolicyDecision): string[] | null {
-  const target = d.targetExcludedModels;
-  if (target === null) return null;
-  const same =
-    target.length === d.excludedModels.length &&
-    target.every((m) => d.excludedModels.includes(m));
-  return same ? null : target;
-}
-
 /** Computes the next scheduled wake-up timestamp (ms) for a pool's enabled accounts. */
 function poolNextWake(accounts: QuotaAccount[], now: number): number | null {
   let earliest: number | null = null;
@@ -790,6 +787,7 @@ function poolNextWake(accounts: QuotaAccount[], now: number): number | null {
   for (const a of accounts) {
     if (a.disabled) continue;
     consider(a.coolingUntil);
+    consider(fableQuota(a, now)?.resetAt ?? null);
     const { weekly, short } = accountPolicyWindows(a, now);
     consider(weekly?.resetAt ?? null);
     consider(short?.resetAt ?? null);
@@ -855,15 +853,21 @@ export function evaluateQuotaPolicy(
     const decisions: AccountPolicyDecision[] = bases.map((base) => {
       const lastError = rt.accountErrors?.[base.id] ?? null;
       const live = rt.enabled && eligible;
-      // ama writes its own exclusion while live and clears only what it owns.
-      const targetExcludedModels =
-        base.disabled || (live && base.tier === "hold")
-          ? null
-          : live && base.recommendedExcludedModels
-            ? base.recommendedExcludedModels
-            : rt.managedExclusions?.[base.id]
-              ? []
-              : null;
+      // The proxy's list of accounts does not report excluded_models, so
+      // ama's record of what it wrote says what is there. It writes its
+      // exclusion once, again after a failed patch, and clears only its own.
+      const owned = rt.managedExclusions?.[base.id] !== undefined;
+      const wanted =
+        live && base.tier === "hold"
+          ? owned
+          : live && base.recommendedExcludedModels !== null;
+      const targetExcludedModels = wanted
+        ? !owned || lastError
+          ? [FABLE_MODELS]
+          : null
+        : owned
+          ? []
+          : null;
       const next = (
         targetPriority: number | null,
         action: PolicyAction,
@@ -912,7 +916,7 @@ export function evaluateQuotaPolicy(
         d.action === "set" ||
         d.action === "reset" ||
         d.action === "would-set" ||
-        exclusionChange(d) !== null,
+        d.targetExcludedModels !== null,
     ).length;
 
     const notes: string[] = [];

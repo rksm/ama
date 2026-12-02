@@ -7,7 +7,6 @@ import { errorMessage } from "../shared/errors.ts";
 import type { QuotaAccount } from "../view/quota.ts";
 import {
   evaluateQuotaPolicy,
-  exclusionChange,
   type PoolPolicyRuntime,
   type QuotaPolicyView,
 } from "../view/quota-policy.ts";
@@ -18,7 +17,7 @@ export interface SavedQuotaPolicy {
   enabled: Record<string, boolean>;
   /** Pools turned off whose reset to priority 0 has not yet been confirmed on CLIProxyAPI. */
   resetPending: Record<string, boolean>;
-  /** The excluded_models that ama wrote and so may clear, by account id. */
+  /** The excluded_models that ama wrote and so may clear, by account id. The proxy's list of accounts does not report the field, so this record is all that ama knows of it. */
   managedExclusions: Record<string, string[]>;
 }
 
@@ -157,8 +156,8 @@ export class QuotaPolicyManager {
    * Evaluates and applies priority changes for enabled pools (and resets
    * priorities to 0 for pools with resetPending), and writes or clears ama's
    * own excluded_models. Sends one patch per account with the fields that
-   * change. Mutates `account.priority` and `account.excludedModels` in place
-   * for each account patched successfully and returns the post-apply view.
+   * change. Mutates `account.priority` in place for each account patched
+   * successfully and returns the post-apply view.
    */
   async apply(
     accounts: QuotaAccount[],
@@ -176,26 +175,22 @@ export class QuotaPolicyManager {
         const fields: AuthFileFields = {};
         if (decision.action === "set" || decision.action === "reset")
           fields.priority = decision.targetPriority ?? 0;
-        const models = exclusionChange(decision);
+        const models = decision.targetExcludedModels;
         if (models) fields.excluded_models = models;
-        else if (
-          decision.targetExcludedModels?.length === 0 &&
-          this.managedExclusions[decision.id]
-        ) {
-          // Someone else already cleared it.
-          delete this.managedExclusions[decision.id];
-          dirty = true;
+        if (fields.priority === undefined && !models) continue;
+        if (models?.length) {
+          // Owned before the write, so a lost answer or a crash cannot leave
+          // an exclusion that ama does not know of. A failed write is retried.
+          this.managedExclusions[decision.id] = models;
+          this.onSave();
         }
-        if (fields.priority === undefined && !fields.excluded_models) continue;
         try {
           await patch(decision.id, fields);
           const acct = byId.get(decision.id);
           if (fields.priority !== undefined && acct)
             acct.priority = fields.priority;
-          if (models) {
-            if (acct) acct.excludedModels = models;
-            if (models.length) this.managedExclusions[decision.id] = models;
-            else delete this.managedExclusions[decision.id];
+          if (models?.length === 0) {
+            delete this.managedExclusions[decision.id];
             dirty = true;
           }
         } catch (err) {
@@ -205,7 +200,6 @@ export class QuotaPolicyManager {
         }
       }
 
-      if (!pool.enabled && !pool.resetPending && !poolError) continue;
       if (poolError) {
         this.lastError.set(pool.provider, poolError);
         this.accountErrors.set(pool.provider, failedAccounts);
@@ -213,19 +207,33 @@ export class QuotaPolicyManager {
       }
       this.lastError.delete(pool.provider);
       this.accountErrors.delete(pool.provider);
-      if (pool.enabled && !pool.eligible) continue;
+      if (pool.enabled ? !pool.eligible : !pool.resetPending) continue;
       this.lastAppliedAt.set(pool.provider, now);
       if (!pool.enabled && this.resetPending[pool.provider]) {
         const done = accounts
-          .filter((a) => a.provider === pool.provider && !a.disabled)
+          .filter((a) => a.provider === pool.provider)
           .every(
-            (a) => (a.priority ?? 0) === 0 && !this.managedExclusions[a.id],
+            (a) =>
+              (a.disabled || (a.priority ?? 0) === 0) &&
+              !this.managedExclusions[a.id],
           );
         if (done) {
           delete this.resetPending[pool.provider];
           dirty = true;
         }
       }
+    }
+
+    // A pool or an account that left the proxy has nothing left to reset.
+    for (const provider of Object.keys(this.resetPending)) {
+      if (accounts.some((a) => a.provider === provider)) continue;
+      delete this.resetPending[provider];
+      dirty = true;
+    }
+    for (const id of Object.keys(this.managedExclusions)) {
+      if (byId.has(id)) continue;
+      delete this.managedExclusions[id];
+      dirty = true;
     }
 
     if (dirty) this.onSave();

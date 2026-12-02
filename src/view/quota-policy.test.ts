@@ -513,21 +513,25 @@ describe("Fable's own week", () => {
     acct("b", [win("7d", 0.3, 3 * DAY), win("7d_oi", fableUsed, 3 * DAY)], {
       ...overrides,
     });
-  const on: Record<string, PoolPolicyRuntime> = {
+  const runtime = (
+    over: Partial<PoolPolicyRuntime> = {},
+  ): Record<string, PoolPolicyRuntime> => ({
     claude: {
       enabled: true,
       resetPending: false,
       lastAppliedAt: null,
       lastError: null,
+      ...over,
     },
-  };
+  });
   const decision = (
     accounts: QuotaAccount[],
-    runtime: Record<string, PoolPolicyRuntime> = on,
+    rt: Record<string, PoolPolicyRuntime> = runtime(),
   ) => {
-    const pool = evaluateQuotaPolicy(accounts, runtime, NOW).pools[0];
+    const pool = evaluateQuotaPolicy(accounts, rt, NOW).pools[0];
     return pool?.accounts.find((d) => d.id === "a");
   };
+  const owned = { managedExclusions: { a: [FABLE_MODELS] } };
 
   test("near its cap withholds promotions but excludes nothing", () => {
     const d = decision([behind([win("7d_oi", 0.96, 2 * DAY)]), peer(0.2)]);
@@ -539,39 +543,57 @@ describe("Fable's own week", () => {
     expect(decision([behind([]), peer(0.2)])?.recommendedPriority).toBe(1);
   });
 
-  test("used up while peers have Fable room, ama excludes Fable and lets the shared week promote", () => {
-    const d = decision([behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)]);
+  test("only windows that bind Fable count, so an Opus week does not", () => {
+    const d = decision([behind([win("7d_opus", 1, 2 * DAY)]), peer(0.2)]);
+    expect(d?.recommendedPriority).toBe(1);
+    expect(d?.recommendedExcludedModels).toBeNull();
+  });
+
+  test("used up while peers have Fable room, ama excludes Fable once and lets the shared week promote", () => {
+    const accounts = [behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)];
+    const d = decision(accounts);
     expect(d?.recommendedExcludedModels).toEqual([FABLE_MODELS]);
     expect(d?.targetExcludedModels).toEqual([FABLE_MODELS]);
     expect(d?.recommendedPriority).toBe(1);
     expect(d?.warnings.join()).toContain(`ama excludes ${FABLE_MODELS}`);
-    // Off, the pool only previews it and writes nothing.
+    // Once ama owns it, it writes nothing more, unless the last patch failed.
+    expect(decision(accounts, runtime(owned))?.targetExcludedModels).toBeNull();
     expect(
-      decision([behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)], {})
+      decision(accounts, runtime({ ...owned, accountErrors: { a: "down" } }))
         ?.targetExcludedModels,
-    ).toBeNull();
+    ).toEqual([FABLE_MODELS]);
+    // Off, the pool only previews it and writes nothing.
+    expect(decision(accounts, {})?.targetExcludedModels).toBeNull();
   });
 
-  test("a Fable cooldown counts as used up, unless the whole account cools down", () => {
-    const cooldown = {
-      modelCooldowns: [{ model: "claude-fable-5-2", retryAt: NOW + HOUR }],
-    };
+  test("a Fable cooldown for quota counts as used up, but not one after an error or while the account cools down", () => {
+    const cooldown = (reason: string) => ({
+      modelCooldowns: [
+        { model: "claude-fable-5-2", retryAt: NOW + HOUR, reason },
+      ],
+    });
     expect(
-      decision([behind([], cooldown), peer(0.2)])?.recommendedExcludedModels,
+      decision([behind([], cooldown("quota")), peer(0.2)])
+        ?.recommendedExcludedModels,
     ).toEqual([FABLE_MODELS]);
+    expect(
+      decision([behind([], cooldown("transient_error")), peer(0.2)])
+        ?.recommendedExcludedModels,
+    ).toBeNull();
     const cooling = decision([
-      behind([], { ...cooldown, coolingUntil: NOW + HOUR }),
+      behind([], { ...cooldown("quota"), coolingUntil: NOW + HOUR }),
       peer(0.2),
     ]);
     expect(cooling?.recommendedPriority).toBe(-2);
     expect(cooling?.recommendedExcludedModels).toBeNull();
   });
 
-  test("keeps Fable and caps at 0 when no peer has Fable room", () => {
+  test("keeps Fable and caps at 0 when no peer serves Fable", () => {
     for (const other of [
       peer(1),
       peer(0.2, { excludedModels: [FABLE_MODELS] }),
       peer(0.2, { coolingUntil: NOW + HOUR }),
+      peer(0.2, { weight: 0 }),
     ]) {
       const d = decision([behind([win("7d_oi", 1, 2 * DAY)]), other]);
       expect(d?.recommendedExcludedModels).toBeNull();
@@ -588,7 +610,7 @@ describe("Fable's own week", () => {
     expect(d?.recommendedPriority).toBe(-1);
   });
 
-  test("leaves the proxy's own exclusions alone and warns", () => {
+  test("leaves exclusions that the proxy reports alone and warns", () => {
     const d = decision([
       behind([win("7d_oi", 1, 2 * DAY)], { excludedModels: ["gpt-*"] }),
       peer(0.2),
@@ -599,37 +621,42 @@ describe("Fable's own week", () => {
     expect(d?.warnings.join()).toContain("already excludes gpt-*");
   });
 
-  test("clears ama's own exclusion once Fable has room again, or the pool turns off", () => {
-    const managed = { excludedModels: [FABLE_MODELS] };
-    const own = { managedExclusions: { a: [FABLE_MODELS] } };
-    const runtime = (enabled: boolean): Record<string, PoolPolicyRuntime> => ({
-      claude: {
-        enabled,
-        resetPending: !enabled,
-        lastAppliedAt: null,
-        lastError: null,
-        ...own,
-      },
-    });
-    const reset = decision(
-      [behind([win("7d_oi", 0.1, 2 * DAY)], managed), peer(0.2)],
-      runtime(true),
-    );
-    expect(reset?.targetExcludedModels).toEqual([]);
+  test("clears ama's own exclusion once Fable has room again, the account is disabled, or the pool turns off", () => {
+    const fresh = behind([win("7d_oi", 0.1, 2 * DAY)]);
+    expect(
+      decision([fresh, peer(0.2)], runtime(owned))?.targetExcludedModels,
+    ).toEqual([]);
+    expect(
+      decision(
+        [behind([win("7d_oi", 1, 2 * DAY)], { disabled: true }), peer(0.2)],
+        runtime(owned),
+      )?.targetExcludedModels,
+    ).toEqual([]);
     const off = evaluateQuotaPolicy(
-      [behind([win("7d_oi", 1, 2 * DAY)], managed), peer(0.2)],
-      runtime(false),
+      [behind([win("7d_oi", 1, 2 * DAY)]), peer(0.2)],
+      runtime({ ...owned, enabled: false, resetPending: true }),
       NOW,
     ).pools[0];
     expect(
       off?.accounts.find((d) => d.id === "a")?.targetExcludedModels,
     ).toEqual([]);
     expect(off?.pendingChanges).toBe(1);
-    // An exclusion that ama did not write stays.
-    expect(
-      decision([behind([win("7d_oi", 0.1, 2 * DAY)], managed), peer(0.2)])
-        ?.targetExcludedModels,
-    ).toBeNull();
+    // Without ama's record, it writes nothing.
+    expect(decision([fresh, peer(0.2)])?.targetExcludedModels).toBeNull();
+  });
+
+  test("wakes up when Fable's week resets", () => {
+    const view = evaluateQuotaPolicy(
+      [
+        acct("a", [win("7d", 0.5, 3 * DAY), win("7d_oi", 1, 2 * HOUR)]),
+        peer(0.2),
+      ],
+      runtime(),
+      NOW,
+    );
+    expect(view.nextWakeAt).toBe(
+      NOW + 2 * HOUR + POLICY_RULES.wakeAfterResetMs,
+    );
   });
 });
 
