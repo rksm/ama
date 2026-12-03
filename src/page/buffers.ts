@@ -171,76 +171,88 @@ export function readTabBuffers(text: string | null): TabBuffers {
   ) {
     return NO_BUFFERS;
   }
-  const nonNegInt = (n: unknown): n is number =>
-    typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-  const readEnd = (value: unknown): TextEnd | undefined => {
-    if (typeof value !== "object" || value === null) return undefined;
-    const { key, node, offset } = value as Record<string, unknown>;
-    if (typeof key !== "string" || !nonNegInt(node) || !nonNegInt(offset))
-      return undefined;
-    return { key, node, offset };
-  };
-  const readText = (value: unknown): TextSelection | null | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value !== "object" || value === null) return null;
-    const { anchor, focus, marked } = value as Record<string, unknown>;
-    const a = readEnd(anchor);
-    const f = readEnd(focus);
-    if (!a || !f || !(marked === undefined || typeof marked === "boolean"))
-      return null;
-    return { anchor: a, focus: f, ...(marked ? { marked } : {}) };
-  };
-  const readPrompt = (value: unknown): FieldSelection | null | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value !== "object" || value === null) return null;
-    const { start, end, direction } = value as Record<string, unknown>;
-    if (
-      !nonNegInt(start) ||
-      !nonNegInt(end) ||
-      !(
-        direction === undefined ||
-        direction === "forward" ||
-        direction === "backward" ||
-        direction === "none"
-      )
-    )
-      return null;
-    return { start, end, ...(direction ? { direction } : {}) };
-  };
   const checked: Record<string, Place> = {};
-  for (const [address, place] of Object.entries(places)) {
-    const { selected, scrollY, bottom, anchor, text, prompt, focus } = (place ??
-      {}) as Record<string, unknown>;
-    const { key, y } = (anchor ?? {}) as Record<string, unknown>;
-    const checkedText = readText(text);
-    const checkedPrompt = readPrompt(prompt);
-    if (
-      !isAddress(address) ||
-      !(selected === undefined || typeof selected === "string") ||
-      typeof scrollY !== "number" ||
-      !Number.isFinite(scrollY) ||
-      !(bottom === undefined || typeof bottom === "boolean") ||
-      !(
-        anchor === undefined ||
-        (typeof key === "string" && typeof y === "number" && Number.isFinite(y))
-      ) ||
-      checkedText === null ||
-      checkedPrompt === null ||
-      !(focus === undefined || focus === "list" || focus === "prompt")
-    ) {
-      return NO_BUFFERS;
-    }
-    checked[address] = {
-      selected,
-      scrollY,
-      ...(bottom ? { bottom } : {}),
-      ...(anchor ? { anchor: { key: key as string, y: y as number } } : {}),
-      ...(checkedText ? { text: checkedText } : {}),
-      ...(checkedPrompt ? { prompt: checkedPrompt } : {}),
-      ...(focus ? { focus } : {}),
-    };
+  for (const [address, value] of Object.entries(places)) {
+    const place = readPlace(value);
+    if (!isAddress(address) || !place) return NO_BUFFERS;
+    checked[address] = place;
   }
   return { recent, places: checked };
+}
+
+const nonNegInt = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+
+function readEnd(value: unknown): TextEnd | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { key, node, offset } = value as Record<string, unknown>;
+  if (typeof key !== "string" || !nonNegInt(node) || !nonNegInt(offset))
+    return undefined;
+  return { key, node, offset };
+}
+
+function readText(value: unknown): TextSelection | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null) return null;
+  const { anchor, focus, marked } = value as Record<string, unknown>;
+  const a = readEnd(anchor);
+  const f = readEnd(focus);
+  if (!a || !f || !(marked === undefined || typeof marked === "boolean"))
+    return null;
+  return { anchor: a, focus: f, ...(marked ? { marked } : {}) };
+}
+
+function readPrompt(value: unknown): FieldSelection | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null) return null;
+  const { start, end, direction } = value as Record<string, unknown>;
+  if (
+    !nonNegInt(start) ||
+    !nonNegInt(end) ||
+    !(
+      direction === undefined ||
+      direction === "forward" ||
+      direction === "backward" ||
+      direction === "none"
+    )
+  )
+    return null;
+  return { start, end, ...(direction ? { direction } : {}) };
+}
+
+/**
+ * Reads a place that JSON.stringify made back, from untrusted storage, with
+ * only its known fields, or undefined when it does not fit.
+ */
+export function readPlace(value: unknown): Place | undefined {
+  const { selected, scrollY, bottom, anchor, text, prompt, focus } = (value ??
+    {}) as Record<string, unknown>;
+  const { key, y } = (anchor ?? {}) as Record<string, unknown>;
+  const checkedText = readText(text);
+  const checkedPrompt = readPrompt(prompt);
+  if (
+    !(selected === undefined || typeof selected === "string") ||
+    typeof scrollY !== "number" ||
+    !Number.isFinite(scrollY) ||
+    !(bottom === undefined || typeof bottom === "boolean") ||
+    !(
+      anchor === undefined ||
+      (typeof key === "string" && typeof y === "number" && Number.isFinite(y))
+    ) ||
+    checkedText === null ||
+    checkedPrompt === null ||
+    !(focus === undefined || focus === "list" || focus === "prompt")
+  )
+    return undefined;
+  return {
+    selected,
+    scrollY,
+    ...(bottom ? { bottom } : {}),
+    ...(anchor ? { anchor: { key: key as string, y: y as number } } : {}),
+    ...(checkedText ? { text: checkedText } : {}),
+    ...(checkedPrompt ? { prompt: checkedPrompt } : {}),
+    ...(focus ? { focus } : {}),
+  };
 }
 
 /**

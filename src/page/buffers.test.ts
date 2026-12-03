@@ -14,6 +14,7 @@ import {
   nextBuffer,
   previousBuffer,
   rankBuffers,
+  readPlace,
   readTabBuffers,
   rememberPlace,
   replaceBuffer,
@@ -163,6 +164,35 @@ test("saved buffers that do not fit read as none", () => {
   }
   expect(readTabBuffers(null)).toEqual(NO_BUFFERS);
   expect(readTabBuffers("{not json")).toEqual(NO_BUFFERS);
+});
+
+test("a place reads back with its known fields, or not at all", () => {
+  const place = {
+    selected: "7",
+    scrollY: 900,
+    bottom: true,
+    anchor: { key: "7", y: -3 },
+    text: {
+      anchor: { key: "7", node: 0, offset: 2 },
+      focus: { key: "7", node: 1, offset: 0 },
+    },
+    prompt: { start: 1, end: 4 },
+    focus: "list" as const,
+  };
+  expect(readPlace(JSON.parse(JSON.stringify(place)))).toEqual(place);
+  expect(readPlace({ scrollY: 5, extra: true })).toEqual({
+    selected: undefined,
+    scrollY: 5,
+  });
+  for (const bad of [
+    undefined,
+    null,
+    "place",
+    { scrollY: Number.NaN },
+    { scrollY: 0, selected: 1 },
+    { scrollY: 0, text: { anchor: { key: "7" } } },
+  ])
+    expect(readPlace(bad)).toBeUndefined();
 });
 
 const C = "/closed";
