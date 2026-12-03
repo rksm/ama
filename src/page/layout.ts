@@ -8,7 +8,7 @@
 //   split of the same direction adds a sibling, as in Emacs
 // - window IDs are unique decimal counters: "1", "2", …
 
-import { type History, type Place, readPlace } from "./buffers.ts";
+import { bufferOf, type History, type Place, readPlace } from "./buffers.ts";
 
 /**
  * A window: the address of the buffer that it shows, its history, and where
@@ -358,17 +358,34 @@ export function otherWindow(layout: Layout, id: string): string {
 }
 
 /**
+ * The window configuration of a layout, as winner compares it (frame.ts):
+ * its splits with their shares, and each window's ID and buffer. As in
+ * Emacs, a buffer's arguments, its place, and a window's lists and focus
+ * do not count.
+ */
+export function configuration(layout: Layout): string {
+  const shape = (node: Layout): unknown =>
+    "split" in node
+      ? [node.split, node.children.map((c) => [c.share, shape(c.node)])]
+      : [node.id, bufferOf(node.address)];
+  return JSON.stringify(shape(layout));
+}
+
+/**
  * Read a layout from its JSON, as sessionStorage keeps it. Returns undefined
  * for text that is no layout or breaks an invariant, since the storage is
  * untrusted. It does not check the addresses: the frame knows its buffers.
  */
 export function parseLayout(text: string | null): Layout | undefined {
-  let data: unknown;
   try {
-    data = JSON.parse(text ?? "");
+    return readLayout(JSON.parse(text ?? ""));
   } catch {
     return undefined;
   }
+}
+
+/** A layout from parsed JSON, as parseLayout reads it. */
+export function readLayout(data: unknown): Layout | undefined {
   const layout = readNode(data, undefined);
   if (!layout) return undefined;
   const ids = windows(layout).map((window) => window.id);

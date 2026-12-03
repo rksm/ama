@@ -436,6 +436,17 @@ export const WINDOWS = {
         "Kill the buffer: each window that shows it shows its previous one",
       keys: ["C-x k"],
     },
+    {
+      name: "winner-undo",
+      label:
+        "Go back to the window configuration before, and further on each repeat",
+      keys: ["C-c ←"],
+    },
+    {
+      name: "winner-redo",
+      label: "Right after winner-undo, go back to where it started",
+      keys: ["C-c →"],
+    },
     // Clippy's box is a window of the frame too (src/page/clippy.ts).
     {
       name: "clippy",

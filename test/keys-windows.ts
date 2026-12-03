@@ -276,6 +276,48 @@ test("C-x + balances, C-x 0 closes the active window and refuses the last, and C
   expect((await shown()).length).toBe(1);
 });
 
+test("C-c ← goes back through the window configurations, C-c → right after goes back to where it started, and a reload keeps them", async () => {
+  const ids = async () => (await shown()).map((w) => w.id).sort();
+  await press("C-x 3");
+  await rowsIn("2");
+  await press("C-x 2");
+  await rowsIn("3");
+  expect(await ids()).toEqual(["1", "2", "3"]);
+  await press("C-c <left>");
+  expect(await ids()).toEqual(["1", "2"]);
+  expect(await text("#echo")).toBe("Winner undo (1 / 2)");
+  await press("C-c <left>");
+  expect(await ids()).toEqual(["1"]);
+  await press("C-c <left>");
+  expect(await text("#echo")).toBe(
+    "No further window configuration undo information",
+  );
+  await press("C-c <right>");
+  await rowsIn("3");
+  expect(await ids()).toEqual(["1", "2", "3"]);
+  expect(await text("#echo")).toBe("Winner undid undo");
+  await press("C-c <right>");
+  expect(await text("#echo")).toBe("Previous command was not a winner-undo");
+
+  // Another buffer in a window is another configuration, and the tab keeps
+  // its configurations over a reload.
+  await press("C-x 1");
+  await clickRow(
+    `[...${win("1")}.querySelectorAll("#rows tr[data-key]")].find((tr) => tr.textContent.includes("chat"))`,
+  );
+  await press("RET");
+  await blocksIn("1");
+  await cdp("Page.reload");
+  await until(`location.pathname === ${JSON.stringify(conversation)}`);
+  await blocksIn("1");
+  await press("C-c <left>");
+  await rowsIn("1");
+  expect(await shown()).toMatchObject([{ id: "1", page: "overview" }]);
+  await press("C-c <left>");
+  await rowsIn("3");
+  expect(await ids()).toEqual(["1", "2", "3"]);
+});
+
 test("a drag of a divider resizes the windows on either side, down to their minimum", async () => {
   await press("C-x 3");
   await rowsIn("2");

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   balanceWindows,
   boxes,
+  configuration,
   deleteOtherWindows,
   deleteWindow,
   dividers,
@@ -518,4 +519,25 @@ test("stored data that does not fit the types is refused", () => {
     expect(
       parseLayout(typeof data === "string" ? data : JSON.stringify(data)),
     ).toBeUndefined();
+});
+
+test("a configuration is the splits, their shares, and each window's ID and buffer", () => {
+  const two = split("row", [0.5, win("1")], [0.5, win("2", "/closed")]);
+  // A buffer's arguments, a window's lists, and its focus do not count.
+  const moved = split(
+    "row",
+    [0.5, { ...win("1", "/?show=all#workspace=x"), back: ["/closed"] }],
+    [0.5, { ...win("2", "/closed?q=a"), focus: "prompt" }],
+  );
+  expect(configuration(moved)).toBe(configuration(two));
+  // A resize, another buffer, another window, and another split do.
+  const others = [
+    split("row", [0.6, win("1")], [0.4, win("2", "/closed")]),
+    split("row", [0.5, win("1")], [0.5, win("2")]),
+    split("row", [0.5, win("1")], [0.5, win("3", "/closed")]),
+    split("column", [0.5, win("1")], [0.5, win("2", "/closed")]),
+    win("1"),
+  ];
+  for (const other of others)
+    expect(configuration(other)).not.toBe(configuration(two));
 });

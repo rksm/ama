@@ -566,6 +566,8 @@ keys:
     previous-buffer: [C-x ←]
     next-buffer: [C-x →]
     kill-buffer: [C-x k]
+    winner-undo: [C-c ←]
+    winner-redo: [C-c →]
     clippy: [C-c c]
     clippy-close: []
     clippy-promote: []

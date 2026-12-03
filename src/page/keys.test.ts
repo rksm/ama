@@ -614,7 +614,8 @@ describe("lookup", () => {
       command: "send",
     });
     // C-c in the list starts C-c C-k, C-c s, which apply in the panel too,
-    // C-c f, and C-c c, which opens Clippy everywhere.
+    // C-c f, and the window commands C-c ←, C-c →, and C-c c, which opens
+    // Clippy everywhere.
     expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", LIST)).toMatchObject({
       type: "prefix",
       next: [
@@ -628,6 +629,8 @@ describe("lookup", () => {
           label:
             "Fork the agent into a new agent of its workspace, with the open side question, if any",
         },
+        { key: "←" },
+        { key: "→" },
         {
           key: "c",
           label:
