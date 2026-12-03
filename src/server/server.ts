@@ -1291,10 +1291,12 @@ async function renameLabel(
   if (error) return errorResponse(400, error);
   const to: string | null = action === "rename" ? body.to : null;
   if (from === to) return Response.json({ changed: 0 });
+  // The notes' files first: a write that fails leaves the rest as it was.
+  const inNotes = (await notes?.renameLabel(from as string, to)) ?? 0;
   const changed =
+    inNotes +
     store.renameLabel(from as string, to) +
-    closed.renameLabel(from as string, to) +
-    ((await notes?.renameLabel(from as string, to)) ?? 0);
+    closed.renameLabel(from as string, to);
   save();
   return Response.json({ changed });
 }

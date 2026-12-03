@@ -159,10 +159,14 @@ interface Held {
   stamp: string;
 }
 
-/** What a change of a note did: the note after it, or the note that the edit's revision no longer names. */
+/**
+ * What a change of a note did: the note after it, the note that the edit's
+ * revision no longer names, or why the note cannot take the change.
+ */
 export type ChangeResult =
   | { note: Note }
   | { conflict: Note }
+  | { refused: string }
   | { deleted: true };
 
 export class Notes {
@@ -263,6 +267,9 @@ export class Notes {
         return { conflict: held.note };
       const { id: _, rev: __, ...old } = held.note;
       const fields = changed(old, change, sources);
+      // An edit sends the whole text, which may not pass NOTE_MAX: nor may an append make it.
+      if (fields.body.length > NOTE_MAX)
+        return { refused: `a note holds at most ${NOTE_MAX} characters` };
       if (JSON.stringify(fields) === JSON.stringify(old))
         return { note: held.note };
       fields.updated = new Date().toISOString();
@@ -311,9 +318,14 @@ export class Notes {
     // A hidden name, which a scan skips.
     const temp = join(dir, `.${id}.md.${process.pid}.tmp`);
     await writeFile(temp, file);
+    // The stamp of the file before it takes its place: a stamp of the path
+    // could be that of an edit elsewhere right after the rename, which the
+    // scans would then skip. When the rename changes the file's times, the
+    // next scan reads it once and finds nothing new.
+    const stamp = stampOf(await stat(temp));
     await rename(temp, path);
     const note = { ...fields, id, rev: revOf(file) };
-    this.held.set(id, { note, extra, stamp: stampOf(await stat(path)) });
+    this.held.set(id, { note, extra, stamp });
     this.emit({ notes: [note], gone: [], problems: this.problems });
     return note;
   }
@@ -494,19 +506,12 @@ export async function noteRoute(
   if (req.method !== "POST") return errorResponse(405, "use GET or POST");
   const change = readNoteChange(await req.json().catch(() => undefined));
   if (typeof change === "string") return errorResponse(400, change);
-  // An edit sends the whole text, which may not pass NOTE_MAX: nor may an append make it.
-  const note = notes.get(id);
-  if (
-    change.action === "append" &&
-    note &&
-    appendText(note.body, change.text).length > NOTE_MAX
-  )
-    return errorResponse(400, `a note holds at most ${NOTE_MAX} characters`);
   const sources =
     change.action === "append" ? noteSources(change.sources, locate) : [];
   if (typeof sources === "string") return errorResponse(400, sources);
   const result = await notes.change(id, change, sources);
   if (!result) return errorResponse(404, `there is no note ${id}`);
+  if ("refused" in result) return errorResponse(400, result.refused);
   if ("conflict" in result)
     return Response.json(
       {

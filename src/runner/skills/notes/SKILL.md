@@ -35,7 +35,7 @@ ama notes delete ID
 ```
 
 - A note is Markdown. Its first line `# Title` names it; `--title` writes that line for you. Use task lines (`- [ ] step`) for steps that Robert can tick off.
-- `--here` names your own conversation as the note's source, so the note shows beside it on the dashboard. `--source LINK` names another one, as an agent link: `ama:storm:quiet-otter-k7m2x`, or a block of its conversation.
+- `--here` names your own conversation as the note's source, so the dashboard lists the note with your conversation: in its list of notes (`C-c n l`) and on the notes page. `--source LINK` names another one, as an agent link: `ama:storm:quiet-otter-k7m2x`, or a block of its conversation.
 - Prefer `append` to add to a note: it keeps what Robert wrote. `edit` replaces the whole text, and it fails with exit code 1 when the note changed while it ran. Then show the note again and redo the edit.
 - `--body-file -` and `--file -` read the text from stdin.
 - Use labels as Robert does: only the labels that he named, or those that his other notes and agents use for the same topic. A label holds 1 to 30 lowercase letters, digits, `-`, or `_`.
