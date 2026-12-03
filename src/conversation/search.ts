@@ -815,8 +815,12 @@ function snippet(
 
 /** Up to EXCERPT characters of `text` around the match at `index`, with whitespace runs as one space. */
 function excerpt(text: string, index: number, length: number): string {
-  const start = Math.max(0, index - Math.floor((EXCERPT - length) / 3));
-  const end = Math.min(text.length, Math.max(start + EXCERPT, index + length));
+  let start = Math.max(0, index - Math.floor((EXCERPT - length) / 3));
+  let end = Math.min(text.length, Math.max(start + EXCERPT, index + length));
+  // Never cut a character beyond the BMP, such as an emoji, in two.
+  const low = (i: number) => (text.charCodeAt(i) & 0xfc00) === 0xdc00;
+  if (start > 0 && low(start)) start--;
+  if (end < text.length && low(end)) end++;
   const part = text.slice(start, end).replace(/\s+/g, " ").trim();
   return `${start > 0 ? "…" : ""}${part}${end < text.length ? "…" : ""}`;
 }

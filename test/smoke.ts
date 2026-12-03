@@ -8,7 +8,9 @@
 //
 // It also runs the CLI against the dashboard: GET /api/agents, and a refresh
 // that waits for its summary. Then it closes agents through the dashboard
-// and finds them in GET /api/closed and in `ama closed`.
+// and finds them in GET /api/closed and in `ama closed`. `ama search` finds
+// a closed agent's and an outside session's text through GET /api/search
+// and the machine's own `ama agent search`, in a home folder of the test's.
 //
 // A harness switch moves a fake agent to another fake profile through the
 // HTTP API, after its GET named the refusal while a turn ran, and the live
@@ -42,6 +44,7 @@ import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
+import type { SearchAnswerJson } from "../src/view/search.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
 
@@ -446,6 +449,97 @@ test("closed agents show in GET /api/closed and in the CLI", async () => {
     "closed.json",
   );
 }, 30_000);
+
+test("ama search finds a closed agent's and an outside session's matches through GET /api/search and each machine's ama agent search", async () => {
+  // The machine's search reads the home folder of the dashboard's
+  // environment, which the machine client passes on at each run: a home of
+  // the test's own keeps it off Robert's transcripts.
+  const home = join(session.dir, "home");
+  const outsideId = crypto.randomUUID();
+  const outsideFile = join(
+    home,
+    ".claude",
+    "projects",
+    "-tmp-demo",
+    `${outsideId}.jsonl`,
+  );
+  mkdirSync(dirname(outsideFile), { recursive: true });
+  const at = new Date().toISOString();
+  const lines = [
+    {
+      type: "user",
+      message: { role: "user", content: "Where do quokkas live?" },
+      uuid: "u1",
+      parentUuid: null,
+      timestamp: at,
+      cwd: "/tmp/demo",
+      sessionId: outsideId,
+    },
+    {
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Quokkas live on Rottnest Island." }],
+      },
+      uuid: "a1",
+      parentUuid: "u1",
+      timestamp: at,
+      sessionId: outsideId,
+    },
+  ];
+  writeFileSync(
+    outsideFile,
+    lines.map((l) => `${JSON.stringify(l)}\n`).join(""),
+  );
+  const realHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    // The closed "smoke worker" said "Echo the lines you get." in its own
+    // config folder, which its record names.
+    const json = await cli(
+      "search",
+      "quokka|lines you get",
+      "--regex",
+      "--format",
+      "json",
+    );
+    expect(json.stderr).toBe("");
+    expect(json.code).toBe(0);
+    const answer = JSON.parse(json.stdout) as SearchAnswerJson;
+    expect(answer.machines).toMatchObject([
+      { id: "local", status: "ok", count: 2 },
+    ]);
+    const outside = answer.results.find((r) => r.state === "outside");
+    expect(outside).toMatchObject({
+      harness: "claude",
+      cwd: "/tmp/demo",
+      address: null,
+      amaLink: null,
+      resumeCommand: `cd '/tmp/demo' && claude --resume '${outsideId}'`,
+    });
+    expect(outside?.snippets.map((s) => s.text).join(" ")).toContain("quokkas");
+    const closed = answer.results.find((r) => r.state === "closed");
+    expect(closed).toMatchObject({
+      agentId: paneId,
+      name: "smoke worker",
+      amaLink: `ama:${MACHINE}:${paneId}`,
+    });
+    const snippet = closed?.snippets[0];
+    expect(snippet?.text).toContain("lines you get");
+    expect(snippet?.amaLink).toStartWith(`ama:${MACHINE}:${paneId}#`);
+    expect(snippet?.address).toMatch(/^\/closed\/.*#block=/);
+
+    const md = await cli("search", "quokka", "--format", "md");
+    expect(md.code).toBe(0);
+    expect(md.stdout).toContain('Session search: "quokka"');
+    expect(md.stdout).toContain(
+      `Resume on ${MACHINE}: \`${outside?.resumeCommand}\``,
+    );
+    expect(md.stdout).not.toContain("smoke worker");
+  } finally {
+    process.env.HOME = realHome;
+  }
+}, 60_000);
 
 test("the live stream sends the conversation, and a prompt reaches the agent", async () => {
   const base = dashboard?.url;

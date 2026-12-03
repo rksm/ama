@@ -13,6 +13,7 @@ import { errorMessage } from "../shared/errors.ts";
 import { blockLink } from "../view/agent-links.ts";
 import {
   type MachineSearchAnswer,
+  type MachineSearchRequest,
   type MachineSearchSession,
   parseSearchQuery,
   type SearchAnswerJson,
@@ -184,7 +185,7 @@ function searchRequest(
   query: SearchQuery,
   excludeAgent: string | null,
   folders: string[],
-) {
+): MachineSearchRequest {
   return {
     q: query.q,
     regex: query.regex,

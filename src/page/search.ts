@@ -178,8 +178,13 @@ function excerpt(snippet: SearchSnippetJson, regex: RegExp | null): string {
     // The line that holds the match, unless the match spans lines.
     const start = text.lastIndexOf("\n", first.index) + 1;
     const end = text.indexOf("\n", first.index);
-    if (end < 0 || end >= first.index + first[0].length)
-      return text.slice(start, end < 0 ? undefined : end);
+    if (end < 0 || end >= first.index + first[0].length) {
+      const line = text.slice(start, end < 0 ? undefined : end);
+      // An empty match, such as "$" after a last newline, can fall on an
+      // empty line: the first line with text shows then.
+      if (line.trim() !== "") return line;
+      return text.split("\n").find((l) => l.trim() !== "") ?? text;
+    }
   }
   const at = first?.index ?? 0;
   if (at < 40) return text;

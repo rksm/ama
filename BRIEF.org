@@ -298,6 +298,7 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 - F76 :: The prompt search (=M-r=) finds the prompts of runner agents.
 - F77 :: The conversation page shows the reply while the harness writes it, once, until the transcript holds it. Claude Code, Codex, and Pi stream.
 - F78 :: The conversation page shows the whole conversation of an agent that switched, each stint from its own transcript.
+- F79 :: The session search finds a text in the transcripts of every session on every machine: ama's open and closed agents, and the sessions that ama did not start. Each match links its block, and a closed or outside session has a command that resumes it in a terminal. See [[*Session search]].
 
 ** Machine commands and skills
 
@@ -1159,6 +1160,7 @@ A start from a history starts a new conversation. When the profile's arguments n
 | ~ama agent cd <id> <dir>~ | Waits until the agent is idle with an empty queue, and then restarts it in the folder, on its conversation and in its workspace. An agent cannot move itself, since its own turn would wait for it. |
 | ~ama agent closed~ | Lists closed agents, newest first, from a time on. |
 | ~ama agent forget <id>~ | Deletes a closed agent's folder, and for an Antigravity agent its own =<Gemini folder>/ama/<id>= data folder (which holds its conversation). |
+| ~ama agent search~ | Searches the shown entries of every transcript on this machine with ripgrep, and prints the newest matching sessions as one JSON object. With ~--json~ it reads the query from stdin, so that no text of it passes a shell. See [[*Session search]]. |
 | ~ama agent resume-after-boot~ | Resumes each agent that the last reboot closed. A marker file for the boot makes the automatic run happen once. |
 | ~ama workspace create~, ~rename~, ~move~ | Write a workspace file. |
 | ~ama mcp list~, ~add~, ~remove~, ~toggle~, ~sync~, ~login~, ~logout~ | Read and change the MCP servers in the harnesses' config files of this machine, and sign in or out with a harness's own command. They take no session. See [[*The MCP command]]. |
@@ -1792,7 +1794,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~labels.rules~ | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
 | ~labels.ai~ | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
 | ~labels.ai-exclude~ | a list of labels, such as ~[urgent, today]~, or ~[]~ | ~[]~ | The labels that a summary never picks. |
-| ~keys.<page>.<command>~ | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~ | the keys in [[*Keyboard]] | The keys of one command on one page: ~overview~, ~conversation~, or ~closed~, or in the palette of every page: ~palette~. ~[]~ unbinds the command. |
+| ~keys.<page>.<command>~ | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~ | the keys in [[*Keyboard]] | The keys of one command on one page: ~overview~, ~conversation~, ~closed~, ~stats~, ~quota~, or ~search~, or in the palette of every page: ~palette~. ~[]~ unbinds the command. |
 
 A missing key in the summaries, reply, auto-summaries, or completion section keeps its default, so a new harness needs a model and an effort that it knows. Each Codex call reads the summaries section as it is right then, so a change applies to the next call, also within a running refresh. Each recommended reply reads the reply section likewise.
 
@@ -2308,6 +2310,33 @@ The selected item is an entry, or a workspace header when grouped by workspace.
 ~show-log~, without a default key, shows the end of the entry's runner log.
 
 A move down that has no entry to go to, such as =n= on the last entry, loads the next 100 entries, as "Load older" does. The selection stays, and the next move goes on. An entry without a resume command or a conversation says so in the echo area. The palette lists the page's commands, the grouping choices, one entry per machine for the Machine select, and Load older while there are older entries.
+
+*** The search page
+
+The selected item is a line of the grep buffer: a session's heading, a match, or an outside session's resume command ([[*Session search]]).
+
+| Keys | Command |
+|------+---------|
+| =n=, =C-n=, =↓= | next line |
+| =p=, =C-p=, =↑= | previous line |
+| =M-n=, =M-p=, =C-↓=, =C-↑= | next or previous session |
+| =u= | the line's session |
+| =M-<=, =M->=, =Home=, =End= | first or last line |
+| =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
+| =C-l= | scroll the line to the center, then the top, then the bottom |
+| =TAB= | fold or unfold the session |
+| =S-TAB= | fold all sessions, or unfold all when all are folded |
+| =v=, =RET= | open the session at the match, or copy an outside session's resume command |
+| =C-o= | show the session in the other window |
+| =w= | copy the =ama:= link to the match, or an outside session's resume command |
+| =g= | run the search again |
+| =/=, =C-s= | go to the query |
+| =t= then =r= | match the query literally, or as a regex |
+| =t= then =w= | match whole words only, or any part |
+| =t= then =c= | case: ignore, smart, or sensitive, in turn |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
+
+In the query's field, =RET= runs the search and gives the keys back to the lines. =ESC= and =C-g= put the query back and leave the field, since the field filters nothing as it changes. The other pages have ~search-sessions~, without a default key.
 
 ** Statuses
 
@@ -2848,6 +2877,33 @@ The page:
 
 =src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day and workspace groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
 
+** Session search
+
+A search finds a text in the transcripts of every session on every machine: the open and closed agents of ama, and the sessions that ama did not start ("outside"). The page =/search=, ~GET /api/search~, ~ama search~, and Clippy's skill use it.
+
+Each machine searches its own files with ~ama agent search~ (=src/conversation/search.ts=), and the dashboard asks each machine at once over the machine client, with the query as JSON on stdin (=src/server/search.ts=). Each machine runs one search at a time. A machine that does not answer within 30 s shows as timed out, and one that SSH does not reach as offline. The package puts ripgrep on ama's =PATH=.
+
+What a machine searches:
+- Each harness's config folders in the home folder: =~/.claude=, =~/.codex=, Pi's, Antigravity's, and Grok's, and also each =~/.claude-*= with a =projects= folder and each =~/.codex-*= with a =sessions= or =archived_sessions= folder.
+- The config folders that the session's records name, also those of an earlier stint of a harness switch, and the folders of =config.yaml='s profiles, which the dashboard passes on.
+- A session maps to an agent of ama by its conversation, so all files of one agent, its stints and its harness's subagents, fold into one result. Every other session is an outside one.
+
+How a machine searches, in two phases:
+1. One ~rg --files-with-matches~ per harness lists the candidate files, newest first.
+2. One ~rg~ per candidate, a few at a time, streams its matching lines. Each line parses with its harness's parser, and only a shown prompt, reply, thinking, or tool run whose text matches the query counts. So a match in a key, a system prompt, or hidden context does not.
+
+The walk stops once it found ~limit~ sessions, checked its number of files, or ran 25 s. Its answer then says ~partial~, and ~unchecked~ counts the candidates that it skipped. A literal query goes to ripgrep as its longest piece that JSON never escapes, and the JS regex of =src/view/search.ts= checks the parsed text. A ~--regex~ runs on the raw JSON lines first, so its =^=, =$=, quotes, and backslashes match those of the JSON. ~word~ counts letters and digits of every script as word characters, as ripgrep's =-w= does.
+
+What the answer holds:
+- Each session: its state (~open~ with its status, ~closed~, or ~outside~), name, harness, model, machine, workspace, folder, the newest time of a matched file, the number of matches, and up to a few snippets around them.
+- A match of an agent of ama names its block in the conversation page's offsets, so its link opens the page at the block: =/agents/<machine>/<id>#block=…= while open, =/closed/<machine>/<id>#block=…= after the close, and as an agent link =ama:<machine>:<id>#<block>= ([[*Agent links]]). A match in a subagent or an earlier harness's copied part has no block and links the session.
+- A closed agent and an outside session have a resume command, as the Recently closed page's ([[*Recently closed agents]]), with a non-default config folder in its variable.
+- The dashboard adds what only it knows: an open agent's status, the summaries' work, and the closed list's name and workspace.
+
+The page =/search= is a buffer of the frame, as a grep buffer in Emacs. Its address holds the query and its switches. A search runs only on =RET=, Search, =g=, or a switch that changes while the query holds text, never while Robert types. It asks ~GET /api/search~ once per machine, side by side, and shows each machine's sessions as they come, newest first. Each session is a heading, its matches, and an outside session's resume command, one line each. =v= or =RET= opens a match's block, or copies an outside session's resume command, and =w= copies a match's =ama:= link. The command ~search-sessions~, the menu of =ama= in the overview's mode line, and the buffer menu open it, and the Recently closed page's "Search transcripts" hands it the search field's text. Its keys are in [[*The search page]].
+
+=src/view/search.ts= holds what the server, the machines, the page, and the CLI share: the query parameters and their checks, the JS regex, the JSON that a machine reads and answers, and the JSON of ~GET /api/search~.
+
 ** Stats
 
 A page at =/stats= shows numbers about the agents' turns: how Robert prompts, how fast the agents answer, what they spend, and what fails. The menu of =ama= in the overview's mode line leads to it, and so does the command ~stats~, without a default key, on every other page.
@@ -3061,6 +3117,7 @@ The pages:
 | GET | ~/closed/<machine>/<id>~ | a closed agent's conversation page |
 | GET | ~/stats~ | the stats page |
 | GET | ~/quota~ | the quota page |
+| GET | ~/search~ | the search of all sessions ([[*Session search]]) |
 | GET | ~/icon.svg~ | the web app's icon |
 
 The state and the view:
@@ -3201,6 +3258,12 @@ The closed agents:
 | GET | ~/api/closed/<machine>/<id>/conversation?before=<offset>~ | as for a listed agent; without ~before~, the newest page |
 | GET | ~/api/closed/<machine>/<id>/entry?at=<offset>~ | as for a listed agent |
 
+The session search ([[*Session search]]):
+
+| Method | Path | Purpose |
+|--------+------+---------|
+| GET | ~/api/search?q=<text>&regex=&word=&case=&machine=&state=&harness=&limit=&exclude_agent=~ | the newest sessions whose shown entries match, on every machine or on ~machine~: ~{query, machines, results}~, with each machine's status (~ok~, ~offline~, ~timeout~, or ~error~), its count, and whether its search was partial. ~regex~ and ~word~ take ~1~ or ~0~, ~case~ ~ignore~ (the default), ~smart~, or ~sensitive~, ~state~ ~all~, ~open~, ~closed~, or ~outside~, ~harness~ ~all~ or a harness, and ~limit~ 1 to 100 (40 by default). ~exclude_agent~ leaves an agent out, as =<machine>:<id>= or a bare ID. 400 for an empty ~q~, a regex that does not compile, or an unknown parameter, value, or machine |
+
 Names:
 - A machine is its ID or its label. This machine's ID is ~local~, and its label its host name. Each machine of =config.yaml='s ~machines~ has its label as its ID.
 - A workspace is ~<machine>:<workspace ID>~, such as ~storm:w1~.
@@ -3242,6 +3305,7 @@ These commands ask the running dashboard over HTTP for its view (=src/cli.ts=):
 - ~ama agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does, and lists the agent's labels, as =#ama #urgent=. A workspace's heading lists the workspace's labels the same way.
 - ~ama refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of the agents that the filters show, of one workspace, or of one agent, then prints the view. With ~--workspace~ or ~--agent~, the other filters narrow only the output.
 - ~ama closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day, with each agent's labels as in ~agents~.
+- ~ama search QUERY [--regex | -F] [-w] [-i | -s | -S] [--machine M] [--state S] [--harness H] [--limit N] [--include-self] [--format md|json]~ searches the full text of every session on every machine, as ~GET /api/search~ does ([[*Session search]]). ~md~ prints each session with its matches, an =ama:= link to each matching block, and the resume command of a closed or outside session. The short flags are ripgrep's. Inside an agent of ama, the agent leaves itself out, unless ~--include-self~. It waits up to 2 minutes, since each machine runs one search at a time.
 - ~ama prices [--fetch] [--format md|json]~ prints the price of each model that the stats page counts, in dollars per million tokens, and where the price is from, as ~GET /api/stats/prices~ returns them. With ~--fetch~, the dashboard gets the public price list anew first, as the page's "Fetch prices" does.
 - ~ama label add|remove (--agent A | --workspace W) NAME...~ adds labels to an agent or a workspace, or removes them, and prints the labels then stored on it. ~label rename OLD NEW~ and ~label delete NAME~ change a label on every agent, workspace, and closed agent, and print in how many places it was stored. The CLI makes the typed names lowercase.
 - ~ama watch MACHINE:ID...~ watches a group of agents for an agent's background monitor, and prints one line per event: an agent that needs Robert, finishes, closes, or cannot be seen. Once every agent finished or closed, it prints one line for the group and exits. =CLIPPY.org=, "The group watch", holds its rules.

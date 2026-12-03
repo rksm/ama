@@ -169,6 +169,19 @@ test("word matches whole words only, also around an alternation", () => {
   ).toEqual(["cat", "dog"]);
 });
 
+test("word counts letters and digits beyond ASCII as word characters", () => {
+  expect(
+    matches(regex("über", { word: true }), "wir sprechen über das"),
+  ).toEqual(["über"]);
+  expect(
+    matches(regex("zebra", { word: true }), "zebraä äzebra 2zebra"),
+  ).toEqual([]);
+  expect(matches(regex("zebra", { word: true }), "(zebra)-zebra")).toEqual([
+    "zebra",
+    "zebra",
+  ]);
+});
+
 test("case: sensitive, and smart by a capital letter", () => {
   expect(matches(regex("Foo", { case: "sensitive" }), "foo Foo")).toEqual([
     "Foo",

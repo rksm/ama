@@ -39,7 +39,7 @@ import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
-import { parseSearchQuery } from "../view/search.ts";
+import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import { lines } from "./lines.ts";
@@ -994,7 +994,7 @@ function searchFromFlags(
  * /api/search that each one becomes, and the type of its value.
  */
 const SEARCH_FIELDS: Record<
-  string,
+  keyof MachineSearchRequest,
   { param?: string; type: "string" | "boolean" | "number" | "strings" }
 > = {
   q: { param: "q", type: "string" },
@@ -1035,7 +1035,7 @@ async function searchFromStdin(
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(data)) {
     const field = Object.hasOwn(SEARCH_FIELDS, key)
-      ? SEARCH_FIELDS[key]
+      ? SEARCH_FIELDS[key as keyof MachineSearchRequest]
       : undefined;
     if (!field) throw new UsageError(`search --json has no field ${key}`);
     const valid =
@@ -1049,11 +1049,13 @@ async function searchFromStdin(
     }
     if (field.param) params.set(field.param, String(value));
   }
-  const timeout = data.timeout ?? SEARCH_TIMEOUT_MS;
+  // Each field has its type now; parseSearchQuery checks the values.
+  const request = data as Partial<MachineSearchRequest>;
+  const timeout = request.timeout ?? SEARCH_TIMEOUT_MS;
   if (!isTimeout(timeout)) {
     throw new UsageError("timeout must be a whole number of ms above 0");
   }
-  return { params, timeout, folders: (data.folders as string[]) ?? [] };
+  return { params, timeout, folders: request.folders ?? [] };
 }
 
 function isTimeout(value: unknown): value is number {

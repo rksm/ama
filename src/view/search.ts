@@ -163,7 +163,11 @@ function regexParts(query: RegexQuery): { source: string; flags: string } {
   const text = query.regex
     ? query.q
     : query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const source = query.word ? `\\b(?:${text})\\b` : text;
+  // A word character as ripgrep's -w counts it, also beyond ASCII (\b in a
+  // JS regex knows only [A-Za-z0-9_], also with the flag "u").
+  const source = query.word
+    ? `(?<![\\p{L}\\p{N}_])(?:${text})(?![\\p{L}\\p{N}_])`
+    : text;
   const sensitive =
     query.case === "sensitive" ||
     (query.case === "smart" && /[A-Z]/.test(query.q));
@@ -239,6 +243,23 @@ export interface MachineSearchSession {
   matches: number;
   matchesMore?: boolean;
   snippets: MachineSearchSnippet[];
+}
+
+/**
+ * What `ama agent search --json` reads on stdin: the query, and what only the
+ * machine's search takes, its time limit in ms and the extra config folders.
+ */
+export interface MachineSearchRequest {
+  q: string;
+  regex: boolean;
+  word: boolean;
+  case: SearchCase;
+  state: SearchStateFilter;
+  harness: SearchHarnessFilter;
+  limit: number;
+  excludeAgent?: string;
+  timeout?: number;
+  folders?: string[];
 }
 
 export interface MachineSearchAnswer {
