@@ -6,7 +6,10 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
-None at the moment.
+** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
+
+- File :: =test/keys-buffers.ts=, in ~just keys~.
+- Seen :: [2026-12-03 Thu], 2 of 5 runs of the file at 9e15a6af on the branch of the per-window overview filters, in its own worktree, at a load of 2.1 to 2.4: once beside =test/keys.ts= and =test/keys-windows.ts=, once alone. The last wait timed out after 3 s: after ~history.back()~ the overview showed with its row selected, but the ~C-x <right>~ that followed did not bring window 1 back to =/agents/local/one=. The same file passed in the other 3 runs, and in a second worktree at the same commit and at three of the branch's earlier commits. Nobody has run it at the branch's base yet, so it is not known whether the failure predates the branch, whose window memory this check goes through.
 
 * Failing every run, not flaky
 
