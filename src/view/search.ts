@@ -238,6 +238,9 @@ export interface MachineSearchSnippet {
   stint?: string;
   /** Subagent ID/label when matched inside a harness subagent transcript. */
   subagent?: string;
+  /** The transcript file that holds the match, and the match's 1-based line in it. */
+  file?: string;
+  line?: number;
 }
 
 export interface MachineSearchSession {
@@ -263,6 +266,8 @@ export interface MachineSearchSession {
   /** Harness switch trail, e.g. "claude → codex". */
   switched?: string | null;
   closedAt?: number | null;
+  /** The session's transcript file: the one of its newest matching file, an outside subagent's parent's. */
+  file?: string;
   /** Latest mtime across matched files of this session, in ms since epoch. */
   modifiedAt: number;
   matches: number;
@@ -323,6 +328,9 @@ export interface SearchSnippetJson {
   text: string;
   stint?: string;
   subagent?: string;
+  /** The transcript file that holds the match on its machine, and the match's 1-based line in it. */
+  file?: string | null;
+  line?: number | null;
 }
 
 export interface SearchResultJson {
@@ -358,6 +366,8 @@ export interface SearchResultJson {
   amaLink: string | null;
   /** Copyable terminal resume command (always present for outside sessions when resolvable). */
   resumeCommand: string | null;
+  /** The session's transcript file on its machine. */
+  file?: string | null;
   matches: number;
   matchesMore?: boolean;
   snippets: SearchSnippetJson[];

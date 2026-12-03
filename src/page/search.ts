@@ -46,6 +46,7 @@ import {
   checkedCount,
   copyToClipboard,
   echo,
+  openFileOnServer,
   type Run,
   registerKeys,
   showTitle,
@@ -53,8 +54,8 @@ import {
 import { keyName, SEARCH } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import type { PaletteEntry } from "./palette.ts";
-import { savedKeys } from "./start.ts";
+import { openActions, type PaletteEntry } from "./palette.ts";
+import { savedKeys, savedOpenFiles } from "./start.ts";
 import { store } from "./store.ts";
 
 /** What the page searches for: the query of GET /api/search, without its limit and exclusion. */
@@ -925,15 +926,97 @@ export function openSearch(
       else go(root, address);
     }
 
-    /** w: the ama: link to the match, or an outside session's resume command. */
-    function copyMatch() {
+    /**
+     * The transcript file of the selected line, the match's own or else
+     * the session's, and the match's line in it: the text that w l copies
+     * and o opens.
+     */
+    function fileOf(line: {
+      result: SearchResultJson;
+      snippet: SearchSnippetJson | undefined;
+    }): { file: string; line: number | null } | null {
+      const file = line.snippet?.file ?? line.result.file;
+      if (!file) return null;
+      return { file, line: line.snippet?.line ?? null };
+    }
+
+    /** w f and w l: the session file's path, without or with the match's line. */
+    function copyFile(withLine: boolean) {
       const line = selectedLine();
       if (!line) return echo("No line selected", false, signal);
-      const { result, snippet, kind } = line;
-      if (result.state === "outside") return copyResume(result.key);
-      const link = (kind === "m" && snippet?.amaLink) || result.amaLink;
+      const found = fileOf(line);
+      if (!found) return echo("This session has no file path", false, signal);
+      const text =
+        withLine && found.line ? `${found.file}:${found.line}` : found.file;
+      void copy(text, `Copied ${text}`);
+    }
+
+    /** w m and w a: the ama: link to the match, or to its agent. */
+    function copyLink(toMatch: boolean) {
+      const line = selectedLine();
+      if (!line) return echo("No line selected", false, signal);
+      const { result, snippet } = line;
+      const link = toMatch
+        ? (snippet?.amaLink ?? result.amaLink)
+        : result.amaLink;
       if (link) void copy(link, `Copied ${link}`);
-      else echo("This session has no link", false, signal);
+      else echo("This session has no ama: link", false, signal);
+    }
+
+    /**
+     * o: the palette with the session file, which opens with config.yaml's
+     * file-opener at the match's line, and the match, which opens in the
+     * other window.
+     */
+    function openChoice() {
+      const line = selectedLine();
+      if (!line) return echo("No line selected", false, signal);
+      const { result, snippet } = line;
+      const found = fileOf(line);
+      const address = snippet?.address ?? result.address;
+      const entries: { label: string; text: string; open: () => void }[] = [];
+      if (found && savedOpenFiles()) {
+        const at = found.line ? `${found.file}:${found.line}` : found.file;
+        entries.push({
+          label: `Open the session file: ${at}`,
+          text: at,
+          open: () =>
+            void openFileOnServer(
+              result.machine,
+              found.file,
+              found.line ?? undefined,
+            ),
+        });
+      }
+      if (result.state !== "outside" && address)
+        entries.push({
+          label: `Open the match in the other window: ${result.name}`,
+          text: snippet?.amaLink ?? result.amaLink ?? address,
+          open: () => displayOtherWindow(root, matchAddress(address, ran)),
+        });
+      if (!entries.length) return echo("Nothing to open", false, signal);
+      openActions(
+        entries,
+        "Open",
+        [
+          {
+            label: "Open",
+            run: (chosen) => {
+              for (const entry of chosen) entry.open();
+            },
+          },
+          {
+            label: "Copy",
+            command: "copy-entry",
+            run: (chosen) =>
+              void copy(
+                chosen.map((e) => e.text).join("\n"),
+                `Copied ${chosen.map((e) => e.text).join(", ")}`,
+              ),
+          },
+        ],
+        { resume: () => openChoice(), signal },
+      );
     }
 
     const screen = () =>
@@ -946,7 +1029,11 @@ export function openSearch(
       "next-group": (arg) => moveSelection("next-group", arg),
       "previous-group": (arg) => moveSelection("previous-group", arg),
       "group-header": () => moveSelection("group-header"),
-      "first-row": () => moveSelection("first-row"),
+      // The page's top too, so the query and the tally show.
+      "first-row": () => {
+        moveSelection("first-row");
+        root.scrollTop = 0;
+      },
       "last-row": () => moveSelection("last-row"),
       // As the wheel does: the selection stays. A screen is the root's
       // height under the sticky mode line.
@@ -973,7 +1060,16 @@ export function openSearch(
       },
       conversation: () => open(false),
       "display-other-window": () => open(true),
-      "copy-match": () => copyMatch(),
+      "open-link": () => openChoice(),
+      "copy-file": () => copyFile(false),
+      "copy-file-line": () => copyFile(true),
+      "copy-match": () => copyLink(true),
+      "copy-agent": () => copyLink(false),
+      "copy-resume": () => {
+        const key = selectedItem()?.group;
+        if (key) copyResume(key);
+        else echo("No line selected", false, signal);
+      },
 
       reload: () => act({}, true),
       search: () => {

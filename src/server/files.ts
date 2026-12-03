@@ -69,13 +69,14 @@ export async function checkFiles(
 }
 
 /**
- * POST /api/files/open `{machine, path}`: opens the file or folder at the
- * full path with config.yaml's file-opener, or with `browser: true` with
+ * POST /api/files/open `{machine, path, line?}`: opens the file or folder at
+ * the full path with config.yaml's file-opener, or with `browser: true` with
  * `browser`, the desktop's default browser. A folder is the agent's working
  * directory, which o offers last. A command line gets a remote machine's
- * file as /ssh:<SSH target>:<path>, which Emacs reads through TRAMP. The
- * desktop's opener, such as xdg-open, and its browser open only this
- * machine's files.
+ * file as /ssh:<SSH target>:<path>, which Emacs reads through TRAMP, and a
+ * line as `+<line>` before the file, as Emacs and vi read it. The desktop's
+ * opener, such as xdg-open, and its browser open only this machine's files,
+ * and know no line.
  */
 export async function openFile(
   req: Request,
@@ -93,6 +94,12 @@ export async function openFile(
   if (typeof path !== "string" || !path.startsWith("/")) {
     return errorResponse(400, "send {machine, path} with a full path");
   }
+  const line = body.line;
+  if (
+    line !== undefined &&
+    !(typeof line === "number" && Number.isInteger(line) && line >= 1)
+  )
+    return errorResponse(400, "line must be a positive whole number");
   const inBrowser = body.browser === true;
   const desktop = inBrowser || fileOpener === "desktop";
   // Each takes the file as its last argument.
@@ -121,7 +128,11 @@ export async function openFile(
     return errorResponse(404, `${target.label} has no file or folder ${path}`);
   const host = sshTarget(target);
   const file = host ? `/ssh:${host}:${found}` : found;
-  const error = await runOpener([...command, file]);
+  const error = await runOpener(
+    !desktop && line !== undefined
+      ? [...command, `+${line}`, file]
+      : [...command, file],
+  );
   if (error) return errorResponse(502, `the opener failed: ${error}`);
   return Response.json({ file });
 }

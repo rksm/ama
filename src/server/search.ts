@@ -290,6 +290,7 @@ function resultOf(
     cwd: s.cwd,
     switched: s.switched ?? null,
     modifiedAt: new Date(s.modifiedAt).toISOString(),
+    file: s.file ?? null,
     matches: s.matches,
     ...(s.matchesMore && { matchesMore: true }),
   };
@@ -311,6 +312,8 @@ function resultOf(
       resumeCommand: resumeCommand({ conversation: s.session, cwd: s.cwd }),
       snippets: s.snippets.map((sn) => ({
         ...sn,
+        file: sn.file ?? null,
+        line: sn.line ?? null,
         address: null,
         amaLink: null,
       })),
@@ -351,6 +354,8 @@ function resultOf(
       : resumeCommand(entry?.record ?? { conversation: s.session, cwd: s.cwd }),
     snippets: s.snippets.map((sn) => ({
       ...sn,
+      file: sn.file ?? null,
+      line: sn.line ?? null,
       address: sn.block ? `${address}#block=${sn.block}` : address,
       amaLink: blockLink(name, sn.block ?? undefined),
     })),

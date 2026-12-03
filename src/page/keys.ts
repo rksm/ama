@@ -2317,11 +2317,27 @@ export const SEARCH = [
       },
       DISPLAY_OTHER_WINDOW,
       {
-        name: "copy-match",
-        label:
-          "Copy the ama: link to the match, or an outside session's resume command",
-        keys: ["w"],
+        name: "open-link",
+        label: "Open the session file or the match in the other window",
+        keys: ["o"],
       },
+      { name: "copy-file", label: "Copy the session file path", keys: ["w f"] },
+      {
+        name: "copy-file-line",
+        label: "Copy the session file path with its line number",
+        keys: ["w l"],
+      },
+      {
+        name: "copy-match",
+        label: "Copy the ama: link to the match",
+        keys: ["w m"],
+      },
+      {
+        name: "copy-agent",
+        label: "Copy the ama: link to the agent",
+        keys: ["w a"],
+      },
+      { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
     ],
   },
   {

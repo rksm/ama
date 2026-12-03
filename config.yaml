@@ -510,6 +510,7 @@ keys:
     copy-session: [w s]
     copy-folder: [w d]
     open-link: [o]
+    copy-resume: [w r]
     group-by: [t g]
     search: [/, C-s]
     recently-closed: []
@@ -748,7 +749,6 @@ keys:
     quota-window: []
   # The Recently closed page at /closed.
   closed:
-    copy-resume: [w r]
     show-log: []
     conversation: [v, RET]
     forget: [k y]
@@ -770,7 +770,10 @@ keys:
   # The search of all sessions at /search.
   search:
     conversation: [v, RET]
-    copy-match: [w]
+    copy-file: [w f]
+    copy-file-line: [w l]
+    copy-match: [w m]
+    copy-agent: [w a]
     toggle-regex: [t r]
     toggle-word: [t w]
     cycle-case: [t c]

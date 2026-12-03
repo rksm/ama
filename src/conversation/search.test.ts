@@ -350,6 +350,8 @@ test("names the blocks of ama's agents, and filters by state and agent", async (
         blockPart({ at: claudeLines.offsets[2] ?? -1, n: 0, time: time(3) }) ??
         null,
       text: "grep -r zebra . grep -r zebra .",
+      file: claudeFile(CLAUDE_ID),
+      line: 3,
     },
     {
       kind: "reply",
@@ -358,6 +360,8 @@ test("names the blocks of ama's agents, and filters by state and agent", async (
         blockPart({ at: claudeLines.offsets[1] ?? -1, n: 0, time: time(2) }) ??
         null,
       text: "No zebra here, but a zebra there",
+      file: claudeFile(CLAUDE_ID),
+      line: 2,
     },
   ]);
   expect(byId.get("closed-one")).toMatchObject({
@@ -479,10 +483,13 @@ test("Antigravity: only transcript_full.jsonl, and an agent's own data folder na
 
 test("a Claude subagent's file folds into its agent", async () => {
   await write(claudeFile(CLAUDE_ID), [claude.prompt("Start the helpers")]);
-  await write(
-    join(home, ".claude/projects/-work", CLAUDE_ID, "subagents/agent-a1.jsonl"),
-    [claude.reply("The helper saw a zebra")],
+  const helper = join(
+    home,
+    ".claude/projects/-work",
+    CLAUDE_ID,
+    "subagents/agent-a1.jsonl",
   );
+  await write(helper, [claude.prompt("Help"), claude.reply("A zebra")]);
   const records = [
     record("c1", {
       agent: "claude",
@@ -496,7 +503,10 @@ test("a Claude subagent's file folds into its agent", async () => {
   expect(answer.sessions[0]).toMatchObject({
     id: "c1",
     matches: 1,
-    snippets: [{ kind: "reply", subagent: "a1", block: null }],
+    file: helper,
+    snippets: [
+      { kind: "reply", subagent: "a1", block: null, file: helper, line: 2 },
+    ],
   });
 });
 
@@ -522,8 +532,9 @@ test("a Codex rewind's rollouts and a child thread fold into one agent", async (
     3,
   );
   const child = "0cc00000-0000-7000-8000-00000000000c";
+  const childFile = codexFile(child, "2026-11-01T09-06-00");
   await write(
-    codexFile(child, "2026-11-01T09-06-00"),
+    childFile,
     [
       codex.meta(child, { parent_thread_id: CODEX_ID }),
       codex.prompt("zebra copied from the parent", 1),
@@ -555,6 +566,8 @@ test("a Codex rewind's rollouts and a child thread fold into one agent", async (
       time: time(6),
       block: null,
       text: "The child found a zebra",
+      file: childFile,
+      line: 4,
       subagent: child,
     },
     {
@@ -567,6 +580,8 @@ test("a Codex rewind's rollouts and a child thread fold into one agent", async (
           time: time(5),
         }) ?? null,
       text: "zebra after the rewind",
+      file: codexFile(`${CODEX_ID}_${suffix}`, "2026-11-01T09-05-00"),
+      line: 2,
     },
     {
       kind: "prompt",
@@ -574,6 +589,8 @@ test("a Codex rewind's rollouts and a child thread fold into one agent", async (
       block:
         blockPart({ at: root.offsets[2] ?? -1, n: 0, time: time(2) }) ?? null,
       text: "zebra dropped",
+      file: codexFile(CODEX_ID),
+      line: 3,
     },
     {
       kind: "prompt",
@@ -581,6 +598,8 @@ test("a Codex rewind's rollouts and a child thread fold into one agent", async (
       block:
         blockPart({ at: root.offsets[1] ?? -1, n: 0, time: time(1) }) ?? null,
       text: "zebra kept",
+      file: codexFile(CODEX_ID),
+      line: 2,
     },
   ]);
 });
@@ -658,12 +677,16 @@ test("a harness switch drops the copied history and places each stint's matches"
           time: time(5),
         }) ?? null,
       text: "zebra in the second stint",
+      file: codexFile(CODEX_ID),
+      line: 4,
     },
     {
       kind: "prompt",
       time: time(1),
       block: blockPart({ at: 0, n: 0, time: time(1) }) ?? null,
       text: "zebra in the first stint",
+      file: early,
+      line: 1,
       stint: "claude",
     },
   ]);
@@ -969,6 +992,15 @@ test("an outside child's match names its parent's session", async () => {
     child,
     "kid",
   ]);
+  // The session names its parent's file, and the match the child's.
+  expect(
+    answer.sessions.map((s) => [s.file, s.snippets[0]?.file]).sort(),
+  ).toEqual(
+    [
+      [codexFile(CODEX_ID), codexFile(child, "2026-11-01T09-10-00")],
+      [parent, join(sessions, "--work-pi--", "2026_kid.jsonl")],
+    ].sort(),
+  );
 });
 
 test("a file that rg cannot read makes the answer partial", async () => {

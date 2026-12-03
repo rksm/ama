@@ -554,13 +554,7 @@ export function openLinks(
     ...[...files, ...(cwd ? [cwd] : [])].map((path) => ({
       label: path,
       text: path,
-      open: () =>
-        void openOnServer(
-          "/api/files/open",
-          { machine, path },
-          path,
-          `Opened ${path}`,
-        ),
+      open: () => void openFileOnServer(machine, path),
       browse: () =>
         void openOnServer(
           "/api/files/open",
@@ -670,6 +664,21 @@ for (const type of ["click", "auxclick"]) {
     e.preventDefault();
     openLink(link.href);
   });
+}
+
+/** Opens a file of `machine` with config.yaml's file-opener, at `line` when given. */
+export function openFileOnServer(
+  machine: string,
+  path: string,
+  line?: number,
+): Promise<void> {
+  const label = line ? `${path}:${line}` : path;
+  return openOnServer(
+    "/api/files/open",
+    { machine, path, ...(line ? { line } : {}) },
+    label,
+    `Opened ${label}`,
+  );
 }
 
 /** Asks the server to open something, and says in the echo area how it went. */

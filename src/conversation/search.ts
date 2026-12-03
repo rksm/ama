@@ -196,8 +196,9 @@ type Found = {
 /** A verified match: a shown entry of a line whose text holds the query. */
 type Hit = {
   item: Item;
-  /** The line's byte offset in its file, and the entry's place among its shown items. */
+  /** The line's byte offset and 1-based number in its file, and the entry's place among its shown items. */
   offset: number;
+  line: number;
   n: number;
   text: string;
   index: number;
@@ -338,7 +339,10 @@ export async function searchSessions(
       // A file's newest matches first.
       for (const { hit, at } of result.kept.toReversed()) {
         session.snippets.push(
-          snippet(hit, at, { stint, subagent: candidate.subagent }),
+          snippet(hit, at, candidate.file, {
+            stint,
+            subagent: candidate.subagent,
+          }),
         );
       }
     }
@@ -649,9 +653,9 @@ async function checkFile(
   const proc = Bun.spawn(
     [
       "rg",
+      "--line-number",
       "--byte-offset",
       "--no-filename",
-      "--no-line-number",
       "--no-heading",
       // A longer line prints as a note, which no parser reads.
       "--max-columns",
@@ -677,13 +681,17 @@ async function checkFile(
       result.missed = result.matches === 0;
       break;
     }
-    const colon = row.indexOf(":");
-    const offset = Number(row.slice(0, colon));
-    if (colon < 0 || offset < base) continue;
+    // "<line>:<byte offset>:<text>"
+    const fields = /^(\d+):(\d+):/.exec(row);
+    if (!fields) continue;
+    const line = Number(fields[1]);
+    const offset = Number(fields[2]);
+    if (line < 1 || offset < base) continue;
     let items: Item[];
     try {
       items =
-        parse?.(JSON.parse(row.slice(colon + 1)), undefined, offset) ?? [];
+        parse?.(JSON.parse(row.slice(fields[0].length)), undefined, offset) ??
+        [];
     } catch {
       continue; // a line that the agent still writes, or of another shape
     }
@@ -709,6 +717,7 @@ async function checkFile(
       const hit = {
         item,
         offset,
+        line,
         n,
         text,
         index: match.index,
@@ -805,6 +814,7 @@ function kindOf(item: Item): SearchSnippetKind {
 function snippet(
   hit: Hit,
   at: number | null,
+  file: string,
   tags: { stint?: string; subagent?: string },
 ): MachineSearchSnippet {
   const { item } = hit;
@@ -822,6 +832,8 @@ function snippet(
     block: at === null ? null : (blockPart(linked) ?? null),
     ...(tool !== undefined && { tool }),
     text: excerpt(hit.text, hit.index, hit.length),
+    file,
+    line: hit.line,
     ...(tags.stint !== undefined && { stint: tags.stint }),
     ...(tags.subagent !== undefined && { subagent: tags.subagent }),
   };
@@ -929,6 +941,7 @@ async function sessionOf(
       model: record.model,
       switched: trail.length > 1 ? trail.join(" → ") : null,
       closedAt: record.closed?.at ?? null,
+      file: candidate.file,
       ...counts,
     };
   }
@@ -953,6 +966,7 @@ async function sessionOf(
     },
     cwd: meta.cwd,
     model: meta.model,
+    file: main ?? candidate.file,
     ...counts,
   };
 }

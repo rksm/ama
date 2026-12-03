@@ -55,6 +55,11 @@ import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 const session = fakeSession("keys-search");
 const CLAUDE_DIR = join(session.dir, "claude");
 const longSession = crypto.randomUUID();
+// The transcript files that the matches of found-a and of the local outside
+// session name, and the log of the stand-in for config.yaml's file-opener.
+const FOUND_A_FILE = join(session.dir, "found-a.jsonl");
+const OUTSIDE_FILE = join(session.dir, "sess-1.jsonl");
+const EDITED = join(session.dir, "edited");
 
 setDefaultTimeout(CHECK_MS);
 
@@ -128,20 +133,29 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
         work: "Ports the TamperMonkey script to the extension",
         address: "/agents/local/found-a",
         amaLink: "ama:local:found-a",
+        file: FOUND_A_FILE,
         snippets: [
-          snippet(
-            "prompt",
-            "Port the TamperMonkey script into the extension's content script.",
-            "agents/local/found-a",
-            "100.0.abc",
-          ),
-          snippet(
-            "tool",
-            "rg -il tampermonkey ~/projects\nuserscripts/timeline.user.js",
-            "agents/local/found-a",
-            "200.1.abd",
-            "Bash",
-          ),
+          {
+            ...snippet(
+              "prompt",
+              "Port the TamperMonkey script into the extension's content script.",
+              "agents/local/found-a",
+              "100.0.abc",
+            ),
+            file: FOUND_A_FILE,
+            line: 12,
+          },
+          {
+            ...snippet(
+              "tool",
+              "rg -il tampermonkey ~/projects\nuserscripts/timeline.user.js",
+              "agents/local/found-a",
+              "200.1.abd",
+              "Bash",
+            ),
+            file: FOUND_A_FILE,
+            line: 40,
+          },
         ],
       },
       2 * MINUTE,
@@ -176,8 +190,13 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
         harness: "codex",
         name: "Fix the tampermonkey loader",
         resumeCommand: "codex resume 0a8c41da",
+        file: OUTSIDE_FILE,
         snippets: [
-          snippet("prompt", "Fix the tampermonkey loader", null, "1.0.x"),
+          {
+            ...snippet("prompt", "Fix the tampermonkey loader", null, "1.0.x"),
+            file: OUTSIDE_FILE,
+            line: 3,
+          },
         ],
       },
       180 * MINUTE,
@@ -447,10 +466,13 @@ beforeAll(async () => {
   const transcripts = join(CLAUDE_DIR, "projects", "-tmp");
   mkdirSync(transcripts, { recursive: true });
   await Bun.write(join(transcripts, `${longSession}.jsonl`), LONG.jsonl);
-  // Tool calls hide, so a match in one shows them.
+  await Bun.write(FOUND_A_FILE, "{}\n");
+  await Bun.write(OUTSIDE_FILE, "{}\n");
+  // Tool calls hide, so a match in one shows them. The file-opener is a
+  // stand-in that writes down its arguments, one per line.
   await Bun.write(
     join(session.dir, "config.yaml"),
-    "conversation:\n  show-tools: false\n",
+    `conversation:\n  show-tools: false\nfile-opener: ${JSON.stringify(`printf '%s\\n' >>${EDITED}`)}\n`,
   );
   SESSIONS.local?.push(
     result(
@@ -690,7 +712,7 @@ test("t c, t w, and t r change the query's switches in the address and search ag
   expect(await text("#tally b")).toBe("5 matches in 4 sessions");
 });
 
-test("RET opens the match at its block, C-o in the other window, and w copies its link", async () => {
+test("RET opens the match at its block, C-o in the other window, and w m copies its link", async () => {
   await load(new URL("search?q=TamperMonkey", base).href);
   await searched();
   expect(
@@ -699,7 +721,7 @@ test("RET opens the match at its block, C-o in the other window, and w copies it
     ),
   ).toBe("/closed/local/gone-b#block=300.0.abe&q=TamperMonkey");
   await press("n n");
-  await press("w");
+  await press("w m");
   await untilClipboard("ama:local:found-a#100.0.abc");
   expect(await text("#echo")).toBe("Copied ama:local:found-a#100.0.abc");
   await press("C-o");
@@ -716,7 +738,7 @@ test("RET opens the match at its block, C-o in the other window, and w copies it
   await until(`location.pathname === "/agents/local/found-a"`);
 });
 
-test("RET and w on an outside session copy its resume command", async () => {
+test("RET and w r on an outside session copy its resume command", async () => {
   await load(new URL("search?q=TamperMonkey", base).href);
   await searched();
   await press("n M-n");
@@ -727,9 +749,113 @@ test("RET and w on an outside session copy its resume command", async () => {
   await js(`navigator.clipboard.writeText("")`);
   await press("n n");
   expect(await selected()).toEqual(["c:away:outside:sess-2"]);
-  await press("w");
+  await press("w r");
   await untilClipboard("claude --resume 77");
   expect(await address()).toBe("/search?q=TamperMonkey");
+});
+
+test("w lists its copies, and copies the file, the file with the line, the match's and the agent's links, and the resume command", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  await press("n n n");
+  expect(await selected()).toEqual(["m:local:found-a:1"]);
+  await press("w");
+  expect(
+    (
+      await js<string[]>(
+        `[...document.querySelectorAll("#echo .prefix-help .key")].map((el) => el.textContent)`,
+      )
+    ).sort(),
+  ).toEqual(["a", "f", "l", "m", "r"]);
+  await press("C-g");
+  for (const [keys, copied] of [
+    ["w f", FOUND_A_FILE],
+    ["w l", `${FOUND_A_FILE}:40`],
+    ["w m", "ama:local:found-a#200.1.abd"],
+    ["w a", "ama:local:found-a"],
+  ] as const) {
+    await press(keys);
+    await untilClipboard(copied);
+    expect(await text("#echo")).toBe(`Copied ${copied}`);
+  }
+  // An open agent has no resume command.
+  await press("w r");
+  await until(
+    `document.getElementById("echo").textContent === "This session has no resume command"`,
+  );
+  // A closed agent has one, and an outside session no ama: link.
+  await press("M-n M-n n");
+  expect(await selected()).toEqual(["m:local:gone-b:0"]);
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w f");
+  await until(
+    `document.getElementById("echo").textContent === "This session has no file path"`,
+  );
+  await press("M-n n");
+  expect(await selected()).toEqual(["m:local:outside:sess-1:0"]);
+  await press("w a");
+  await until(
+    `document.getElementById("echo").textContent === "This session has no ama: link"`,
+  );
+  await press("w l");
+  await untilClipboard(`${OUTSIDE_FILE}:3`);
+  await press("w r");
+  await untilClipboard("codex resume 0a8c41da");
+});
+
+test("o offers the session file at the match's line and the match in the other window", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  await press("n n");
+  expect(await selected()).toEqual(["m:local:found-a:0"]);
+  const entries = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((el) => el.textContent)`,
+    );
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  expect(await entries()).toEqual([
+    `Open the session file: ${FOUND_A_FILE}:12`,
+    "Open the match in the other window: found-a",
+  ]);
+  // M-w copies the active entry's path with its line.
+  await press("M-w");
+  await untilClipboard(`${FOUND_A_FILE}:12`);
+  // RET opens the file with file-opener at the line.
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent === "Opened ${FOUND_A_FILE}:12"`,
+  );
+  expect(await Bun.file(EDITED).text()).toBe(`+12\n${FOUND_A_FILE}\n`);
+  // The second entry shows the match in the other window, and the search
+  // keeps the keys and its selection.
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  await press("C-n RET");
+  await until(
+    `[...document.querySelectorAll(".windows > .window")].length === 2 && location.pathname === "/search"`,
+  );
+  await until(
+    `[...document.querySelectorAll(".windows > .window > .buffer")].some((b) => !b.classList.contains("search-page"))`,
+  );
+  expect(await selected()).toEqual(["m:local:found-a:0"]);
+  await press("C-x 1");
+  // An outside session offers its file alone.
+  await press("M-n M-n M-n n");
+  expect(await selected()).toEqual(["m:local:outside:sess-1:0"]);
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  expect(await entries()).toEqual([`Open the session file: ${OUTSIDE_FILE}:3`]);
+  await press("C-g");
+  // And one without a file has nothing to open.
+  await press("M-p M-p M-p n");
+  expect(await selected()).toEqual(["m:away:outside:sess-2:0"]);
+  await press("o");
+  await until(
+    `document.getElementById("echo").textContent === "Nothing to open"`,
+  );
 });
 
 test("a machine that times out says so, and g searches again", async () => {
@@ -994,6 +1120,12 @@ test("PgDn and PgUp, C-v and M-v, scroll the page and leave the selection", asyn
       expect(await scrollTop()).toBe(top);
       expect(await selected()).toEqual(["m:local:found-a:0"]);
     }
+    // M-< takes the first line and the page's top, with the query and the tally.
+    await press("M-> PgDn");
+    expect(await scrollTop()).toBeGreaterThan(100);
+    await press("M-<");
+    expect(await selected()).toEqual(["s:local:found-a"]);
+    expect(await scrollTop()).toBe(0);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
@@ -1242,10 +1374,10 @@ test("a session shows five matches, its prompts and replies kept, and RET on its
   expect(await kinds()).toEqual(["tool", "tool", "tool", "reply", "prompt"]);
   expect(await more()).toBe("▸ 3 more matches");
 
-  // w on the last line copies the session's link, as on its heading.
+  // w a on the last line copies the agent's link, as on its heading.
   await press("M-< M->");
   expect(await selected()).toEqual(["e:local:many-f"]);
-  await press("w");
+  await press("w a");
   await untilClipboard("ama:local:found-a");
 
   // RET on it shows all, newest first, at the first new one.
