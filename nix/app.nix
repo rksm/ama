@@ -1,8 +1,9 @@
 # Ama: the Electron desktop app of all-my-agents (BRIEF.org, "Packaging of the desktop app").
 # Builds bootstrap.js, preload.cjs, and the packaged logic.js with Bun, wraps
 # electron_45 on Linux or builds Applications/Ama.app on macOS, adds the
-# dashboard's icon, and wraps the default package's bin/ama with AMA_APP
-# pointing at the app executable. The default package stays without Chromium.
+# dashboard's icon, names the default package's bin/ama in the app folder's
+# package.json, and wraps that bin/ama with AMA_APP pointing at the app
+# executable. The default package stays without Chromium.
 {
   lib,
   stdenvNoCC,
@@ -26,6 +27,8 @@ let
     version = "0.0.0";
     type = "module";
     main = "bootstrap.js";
+    # The bootstrap runs this ama for `ama app --settings` (src/app/bootstrap.ts).
+    ama = "${all-my-agents}/bin/ama";
   };
 
   desktopEntry = ''
@@ -102,10 +105,10 @@ stdenvNoCC.mkDerivation {
         install -m 644 ${writeText "ama-package.json" "${appPackageJson}\n"} "$appDir/package.json"
         install -m 644 ama.icns "$app/Contents/Resources/ama.icns"
 
-        python3 - "$app" "${all-my-agents}/bin/ama" <<'PY'
+        python3 - "$app" <<'PY'
         import glob, os, plistlib, sys
 
-        app, ama_bin = sys.argv[1], sys.argv[2]
+        app = sys.argv[1]
         plist_path = os.path.join(app, "Contents/Info.plist")
         with open(plist_path, "rb") as f:
             plist = plistlib.load(f)
@@ -115,10 +118,6 @@ stdenvNoCC.mkDerivation {
         plist["CFBundleIdentifier"] = "org.all-my-agents.ama"
         plist["CFBundleIconFile"] = "ama.icns"
         plist.pop("ElectronAsarIntegrity", None)
-
-        env = dict(plist.get("LSEnvironment") or {})
-        env["AMA_BIN"] = ama_bin
-        plist["LSEnvironment"] = env
 
         with open(plist_path, "wb") as f:
             plistlib.dump(plist, f)
@@ -140,8 +139,7 @@ stdenvNoCC.mkDerivation {
         rcodesign sign "$app"
 
         makeWrapper ${all-my-agents}/bin/ama "$out/bin/ama" \
-          --set AMA_APP "$app/Contents/MacOS/Electron" \
-          --set-default AMA_BIN "${all-my-agents}/bin/ama"
+          --set AMA_APP "$app/Contents/MacOS/Electron"
       ''
     else
       ''
@@ -157,8 +155,7 @@ stdenvNoCC.mkDerivation {
           --add-flags "$appDir"
 
         makeWrapper ${all-my-agents}/bin/ama "$out/bin/ama" \
-          --set AMA_APP "$out/libexec/all-my-agents/ama-app" \
-          --set-default AMA_BIN "${all-my-agents}/bin/ama"
+          --set AMA_APP "$out/libexec/all-my-agents/ama-app"
 
         install -m 644 ${writeText "ama.desktop" desktopEntry} "$out/share/applications/ama.desktop"
         install -m 644 src/server/icon.svg "$out/share/icons/hicolor/scalable/apps/ama.svg"

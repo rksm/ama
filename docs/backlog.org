@@ -15,11 +15,7 @@ Carried over from Ama, the Electron desktop app, which installed on storm on 202
   4. Run a question round with Robert on the Cmd keys (Option is Meta since 2026-12-02) (see =src/app/menu.ts= for changing menu precedence).
   5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
 - [ ] *Deploy tuxedo:* with Robert's OK, run ~just deploy tuxedo~ once tuxedo is online, so tuxedo gets Ama too.
-- [ ] *Older test failures on airy:* =src/server/start.test.ts= and =src/server/direnv.test.ts= compare =/tmp= with =/private/tmp=, and =src/conversation/antigravity-store.test.ts= fails with ~SQLITE_CANTOPEN~ in ~VACUUM INTO~. And =src/runner/commands.test.ts='s "a runner that writes its close and ends between a reader's read and its check shows its close" puts a stand-in =systemctl= on the =PATH=, while macOS asks =launchctl=.
-- [ ] *Stale ~LSEnvironment.AMA_BIN~ after Nix garbage collection on macOS:* =Ama.app='s =Info.plist= pins ~AMA_BIN~ to a Nix store path. If LaunchServices caches an older store path after a garbage collection, the bootstrap logs the error and falls back to =http://127.0.0.1:4781=.
-- [ ] *Test helper duplication:* deduplicate the Electron launch harness shared between =test/app.ts= and =test/app-chrome.ts=, and the ~gjs~ helper commands in ~startGnomeDesktop~ (=test/gnome-session.ts=). Also note that a hung ~gjs~ in =test/gnome-session.ts= can leave its children and ~dbus-daemon~ behind.
 - [ ] *App logic hash when importing npm packages:* =src/server/app-macro.ts= runs ~bun build~ with ~REPO_ROOT~ as ~cwd~, but Bun resolves symlinks before writing path comments, so if =src/app/logic.ts= ever imports an npm package, the hash would depend on =node_modules='s real path under =code/modules/<lock hash>/=. Revisit then.
-- [ ] *Session write fsync:* ~writeSession~ (=src/app/session.ts=) does atomic rename without ~fsync~ of the file and parent directory. That is safe against process crashes, and a corrupt or empty file after power loss falls back to a fresh overview tab. Revisit if power-loss durability is ever needed.
 
 * Harness switch
 
@@ -66,7 +62,7 @@ Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
 
 - [ ] *Week-of-use check:* count runner reloads and fallbacks from the runners' logs after a week of real use.
 - [ ] *Meta-agent drill:* run a meta agent end-to-end across page, server, and runner applies while other agents work, a purposeful broken commit that rolls back, and two meta agents applying at once.
-- [ ] *Live sync's first deploy:* each machine takes live commits only with a package that knows ~ama live take~ (BRIEF.org, "Live sync"). With Robert's OK: ~ama live merge~, ~just deploy agent-1 agent-2 tuxedo~, and the macOS deploy on airy. Then check each machine's line in ~ama live status~, and that the take restarted the dashboards of airy and tuxedo (=just live='s second machine has no service).
+- [ ] *Live sync's first deploy on tuxedo:* each machine takes live commits only with a package that knows ~ama live take~ (BRIEF.org, "Live sync"). On 2026-12-02, with Robert's OK, main 48ba3fe went to agent-1 and agent-2 (~just deploy~, =/etc/nixos= f51b094) and to airy (=/etc/nixos= 59647d6). tuxedo was offline: run ~just deploy tuxedo~ once it is online, then check its line in ~ama live status~ and that the take restarted its dashboard (=just live='s second machine has no service).
 - [ ] *Live sync on a real Mac:* ~just live~ ran the sync on Linux only (2026-12-02). Run it on airy in a scratch folder, as AGENTS.md says for =src/live/=.
 
 ** Open design questions

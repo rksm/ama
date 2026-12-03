@@ -1,11 +1,18 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allowEnvrc, checkEnvrc, unallowedEnvrc } from "./direnv.ts";
 import type { Target } from "./machine.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "ama-direnv-test-"));
+// direnv names the .envrc by its real path: on macOS, /tmp is a link.
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "ama-direnv-test-")));
 const local: Target = { id: "local", label: "storm", ssh: null, session: "s1" };
 const hasDirenv = Bun.which("direnv") !== null;
 

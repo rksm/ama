@@ -31,9 +31,9 @@ import {
   cleanUp,
   evalInPage,
   framePages,
-  type GnomeDesktop,
+  type Gnome,
   type GnomeWindowFrame,
-  startGnomeDesktop,
+  startGnome,
   writeFakeAma,
 } from "./gnome-session.ts";
 
@@ -41,7 +41,7 @@ setDefaultTimeout(90_000);
 
 let session: FakeSession;
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
-let gnome: GnomeDesktop | undefined;
+let gnome: Gnome | undefined;
 let client = 0;
 let appId = "";
 
@@ -83,7 +83,7 @@ beforeAll(async () => {
 
   const appCmd = await buildApp(session.dir);
   const fakeAma = await writeFakeAma(session.dir, dashboard.url.origin);
-  gnome = await startGnomeDesktop(join(session.dir, "gnome"), {
+  gnome = await startGnome(join(session.dir, "gnome"), {
     monitor: "1600x1000",
     dconf: {
       "/org/gnome/desktop/wm/preferences/button-layout": "'appmenu:close'",

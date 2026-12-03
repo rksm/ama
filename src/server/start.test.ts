@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProfileConfig } from "../runner/profiles.ts";
@@ -469,7 +475,8 @@ test.if(Bun.which("direnv") !== null)(
   "a start in a folder with an unallowed .envrc returns 409 with its details before creating anything, and proceeds with allowEnvrc",
   async () => {
     const prevXdg = process.env.XDG_DATA_HOME;
-    const base = mkdtempSync(join(tmpdir(), "ama-start-envrc-"));
+    // direnv names the .envrc by its real path: on macOS, /tmp is a link.
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "ama-start-envrc-")));
     const xdg = join(base, "xdg");
     const work = join(base, "work");
     mkdirSync(xdg, { recursive: true });

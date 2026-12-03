@@ -63,12 +63,12 @@
                 test -x "$app/libexec/all-my-agents/rollback"
                 test -x "$app/libexec/all-my-agents/launchd-serve"
                 grep -F "AMA_APP" "$app/bin/ama"
-                grep -F "AMA_BIN" "$app/bin/ama"
               ''
               + (
                 if isDarwin then
                   ''
                     bundle="$app/Applications/Ama.app"
+                    appDir="$bundle/Contents/Resources/app"
                     test -x "$bundle/Contents/MacOS/Electron"
                     test -f "$bundle/Contents/Resources/app/bootstrap.js"
                     test -f "$bundle/Contents/Resources/app/preload.cjs"
@@ -92,8 +92,7 @@
                     assert "ElectronAsarIntegrity" not in plist
                     env = plist["LSEnvironment"]
                     assert env["MallocNanoZone"] == "0", env
-                    ama_bin = env["AMA_BIN"]
-                    assert os.path.isfile(ama_bin) and os.access(ama_bin, os.X_OK), ama_bin
+                    assert "AMA_BIN" not in env, env
 
                     helpers = sorted(glob.glob(os.path.join(bundle, "Contents/Frameworks/*.app")))
                     assert helpers, "expected nested helper apps"
@@ -122,11 +121,15 @@
                   ''
                 else
                   ''
+                    appDir="$app/libexec/all-my-agents/app"
                     grep -F "Exec=ama app" "$app/share/applications/ama.desktop"
                     test -s "$app/share/icons/hicolor/scalable/apps/ama.svg"
                   ''
               )
               + ''
+                # The bootstrap runs the ama that the app's package.json names.
+                amaBin=$(sed -n 's/.*"ama":"\([^"]*\)".*/\1/p' "$appDir/package.json")
+                test -x "$amaBin"
                 touch "$out"
               ''
             );

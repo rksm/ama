@@ -3,6 +3,11 @@
 // headless gnome-shell on Wayland without Xwayland on a virtual monitor, and
 // drives Mutter's RemoteDesktop API on the private bus so keys pass through
 // the compositor's keymap, focus, and IBus without reaching Robert's session.
+// gnome-shell runs with --unsafe-mode, so its Eval reads Mutter's window
+// frames and drives a virtual pointer through Clutter.
+//
+// AMA_MONITOR sets the virtual monitor's size, and AMA_DCONF holds more dconf
+// keys as a JSON list of [key, value] pairs.
 //
 // Reads one JSON command per line on stdin and answers with one JSON line on
 // stdout, {id, ok, result} or {id, ok: false, error}:
@@ -14,6 +19,11 @@
 //   {cmd: "processes"}                  names gnome-shell's child processes
 //   {cmd: "alive", pid}                 whether a spawned client still runs
 //   {cmd: "kill", pid}                  stops a spawned client
+//   {cmd: "windowFrames"}               the windows' frames and shadows
+//   {cmd: "movePointer", x, y}          moves the pointer
+//   {cmd: "doubleClick", x, y}          double-clicks the left button
+//   {cmd: "drag", fromX, fromY, toX, toY, steps}
+//                                       drags with the left button
 // Prints {ready, display} once the shell runs. On EOF on stdin, stops clients
 // and the shell, waits for them to exit, and quits.
 
@@ -86,6 +96,25 @@ async function until(check, what, ms = 30_000) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
+/** Runs `code` in gnome-shell, which returns JSON text, and parses it. */
+function shellEval(code) {
+  const [ok, result] = bus
+    .call_sync(
+      "org.gnome.Shell",
+      "/org/gnome/Shell",
+      "org.gnome.Shell",
+      "Eval",
+      new GLib.Variant("(s)", [code]),
+      null,
+      0,
+      5_000,
+      null,
+    )
+    .deep_unpack();
+  if (!ok) throw new Error(`gnome-shell Eval failed: ${result}`);
+  return JSON.parse(JSON.parse(result));
+}
+
 const hasName = (name) =>
   bus
     .call_sync(
@@ -109,6 +138,7 @@ for (const [key, value] of [
   ["/org/gnome/mutter/keybindings/switch-monitor", "@as []"],
   ["/org/gnome/shell/keybindings/focus-active-notification", "['']"],
   ["/org/gnome/mutter/overlay-key", "''"],
+  ...JSON.parse(GLib.getenv("AMA_DCONF") ?? "[]"),
 ])
   GLib.spawn_sync(
     null,
@@ -133,6 +163,7 @@ const shell = spawn([
   "--headless",
   "--wayland",
   "--no-x11",
+  "--unsafe-mode",
   "--wayland-display",
   DISPLAY,
   "--virtual-monitor",
@@ -156,7 +187,37 @@ async function start() {
       "NotifyKeyboardKeycode",
       new GLib.Variant("(ub)", [KEY_ESC, down]),
     );
+  await sleep(250);
+  // Hide the headless startup cover, so pointer events reach the clients,
+  // and make the virtual pointer.
+  shellEval(`JSON.stringify((() => {
+    const Clutter = imports.gi.Clutter;
+    const ui = global.stage.get_children().find((c) => c.name === "uiGroup");
+    for (const c of ui?.get_children() ?? []) {
+      if (c.constructor?.name === "Clutter_Actor" && c.visible && c.reactive && c.x === 0 && c.y === 0) {
+        c.hide();
+      }
+    }
+    global._amaPtr = Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+    global._amaPtr.notify_absolute_motion(imports.gi.GLib.get_monotonic_time(), 10, 10);
+    return true;
+  })())`);
   print({ ready: true, display: DISPLAY });
+}
+
+async function movePointer(x, y) {
+  shellEval(
+    `JSON.stringify((() => { global._amaPtr.notify_absolute_motion(imports.gi.GLib.get_monotonic_time(), ${Number(x)}, ${Number(y)}); return true; })())`,
+  );
+  await sleep(40);
+}
+
+async function pressPointer(down) {
+  const state = down ? "PRESSED" : "RELEASED";
+  shellEval(
+    `JSON.stringify((() => { global._amaPtr.notify_button(imports.gi.GLib.get_monotonic_time(), 1, imports.gi.Clutter.ButtonState.${state}); return true; })())`,
+  );
+  await sleep(35);
 }
 
 async function run(command) {
@@ -194,6 +255,52 @@ async function run(command) {
         if (Number(child.get_identifier()) === command.pid)
           child.send_signal(15);
       return null;
+    case "windowFrames":
+      return shellEval(`JSON.stringify(global.get_window_actors().map((a) => {
+        const w = a.meta_window;
+        const fr = w.get_frame_rect();
+        const br = w.get_buffer_rect();
+        return {
+          title: w.get_title(),
+          allowsResize: w.allows_resize(),
+          canMaximize: w.can_maximize(),
+          maximizedH: Boolean(w.maximized_horizontally),
+          maximizedV: Boolean(w.maximized_vertically),
+          frameRect: { x: fr.x, y: fr.y, w: fr.width, h: fr.height },
+          shadow: {
+            left: fr.x - br.x,
+            top: fr.y - br.y,
+            right: (br.x + br.width) - (fr.x + fr.width),
+            bottom: (br.y + br.height) - (fr.y + fr.height),
+          },
+        };
+      }))`);
+    case "movePointer":
+      await movePointer(command.x, command.y);
+      return null;
+    case "doubleClick":
+      await movePointer(command.x, command.y);
+      await pressPointer(true);
+      await pressPointer(false);
+      await sleep(40);
+      await pressPointer(true);
+      await pressPointer(false);
+      return null;
+    case "drag": {
+      const steps = Math.max(1, command.steps ?? 5);
+      await movePointer(command.fromX, command.fromY);
+      await sleep(80);
+      await pressPointer(true);
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        await movePointer(
+          command.fromX + (command.toX - command.fromX) * t,
+          command.fromY + (command.toY - command.fromY) * t,
+        );
+      }
+      await pressPointer(false);
+      return null;
+    }
     case "processes": {
       const [, stdout] = GLib.spawn_command_line_sync(
         `ps -o args= --ppid ${shell}`,
