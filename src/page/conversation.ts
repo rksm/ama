@@ -6173,6 +6173,7 @@ export function openConversation(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      "search-sessions": () => go(root, "/search"),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.

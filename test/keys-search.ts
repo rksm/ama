@@ -1,0 +1,636 @@
+// Keyboard check of the search page (/search) in headless Chrome. `just keys`
+// runs it with the other key checks.
+//
+// The dashboard gets a stand-in for the search (searchSessions), so no check
+// scans a transcript: it answers for two machines, the session's own
+// ("local") and "away", which answers later, or times out when a check says
+// so. Its sessions hold "TamperMonkey" in several cases, so the switches of
+// case, word, and regex change what it finds.
+
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
+import { join } from "node:path";
+import type { Target } from "../src/server/machine.ts";
+import type { SearchSessions } from "../src/server/search.ts";
+import {
+  buildSearchRegex,
+  type SearchQuery,
+  type SearchResultJson,
+} from "../src/view/search.ts";
+import {
+  cdp,
+  FITS,
+  focused,
+  js,
+  keysOf,
+  load,
+  press,
+  rootIn,
+  selected,
+  splitWindow,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+  untilClipboard,
+} from "./browser.ts";
+import { CHECK_MS, fakeSession } from "./fake-session.ts";
+
+const session = fakeSession("keys-search");
+
+setDefaultTimeout(CHECK_MS);
+
+const AWAY: Target = {
+  id: "away",
+  label: "away",
+  session: "none",
+  ssh: ["false"],
+};
+const MINUTE = 60_000;
+
+/** A session as the dashboard answers it, with the fields that the checks leave alone. */
+function result(
+  fields: Partial<SearchResultJson> &
+    Pick<SearchResultJson, "key" | "machine" | "state" | "name" | "snippets">,
+  ago: number,
+): SearchResultJson {
+  return {
+    target: fields.machine,
+    agentId: null,
+    parentId: null,
+    harness: "claude",
+    model: null,
+    workspace: null,
+    cwd: "/tmp/search",
+    configDir: null,
+    work: null,
+    switched: null,
+    closedAt: null,
+    modifiedAt: new Date(Date.now() - ago).toISOString(),
+    address: null,
+    amaLink: null,
+    resumeCommand: null,
+    matches: fields.snippets.length,
+    ...fields,
+  };
+}
+
+const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+const snippet = (
+  kind: "prompt" | "reply" | "tool",
+  text: string,
+  base: string | null,
+  block: string,
+  tool?: string,
+) => ({
+  kind,
+  time: at(5 * MINUTE),
+  block,
+  address: base && `/${base}#block=${block}`,
+  amaLink: base && `ama:${base.split("/").slice(1).join(":")}#${block}`,
+  text,
+  ...(tool ? { tool } : {}),
+});
+
+/** Every session that the stand-in knows, by machine. */
+const SESSIONS: Record<string, SearchResultJson[]> = {
+  local: [
+    result(
+      {
+        key: "local:found-a",
+        machine: "local",
+        state: "open",
+        status: "working",
+        agentId: "found-a",
+        name: "found-a",
+        model: "opus",
+        workspace: "search",
+        work: "Ports the TamperMonkey script to the extension",
+        address: "/agents/local/found-a",
+        amaLink: "ama:local:found-a",
+        snippets: [
+          snippet(
+            "prompt",
+            "Port the TamperMonkey script into the extension's content script.",
+            "agents/local/found-a",
+            "100.0.abc",
+          ),
+          snippet(
+            "tool",
+            "rg -il tampermonkey ~/projects\nuserscripts/timeline.user.js",
+            "agents/local/found-a",
+            "200.1.abd",
+            "Bash",
+          ),
+        ],
+      },
+      2 * MINUTE,
+    ),
+    result(
+      {
+        key: "local:gone-b",
+        machine: "local",
+        state: "closed",
+        agentId: "gone-b",
+        name: "gone-b",
+        closedAt: at(60 * MINUTE),
+        address: "/closed/local/gone-b",
+        amaLink: "ama:local:gone-b",
+        snippets: [
+          snippet(
+            "reply",
+            "The tampermonkey userscript loads at document-idle.",
+            "closed/local/gone-b",
+            "300.0.abe",
+          ),
+        ],
+      },
+      60 * MINUTE,
+    ),
+    result(
+      {
+        key: "local:outside:sess-1",
+        machine: "local",
+        state: "outside",
+        harness: "codex",
+        name: "Fix the tampermonkey loader",
+        resumeCommand: "codex resume 0a8c41da",
+        snippets: [
+          snippet("prompt", "Fix the tampermonkey loader", null, "1.0.x"),
+        ],
+      },
+      180 * MINUTE,
+    ),
+    // Only a query that can match empty text finds it.
+    result(
+      {
+        key: "local:outside:emoji",
+        machine: "local",
+        state: "outside",
+        name: "😀 emoji",
+        work: "😀😀",
+        snippets: [snippet("prompt", "😀 smile 😀", null, "3.0.z")],
+      },
+      300 * MINUTE,
+    ),
+  ],
+  away: [
+    result(
+      {
+        key: "away:outside:sess-2",
+        machine: "away",
+        state: "outside",
+        name: "Tampermonkey on away",
+        resumeCommand: "claude --resume 77",
+        snippets: [
+          snippet(
+            "prompt",
+            "Why does Tampermonkey skip this page?",
+            null,
+            "2.0.y",
+          ),
+        ],
+      },
+      10 * MINUTE,
+    ),
+  ],
+};
+
+/** The queries that the stand-in got, in order. */
+const asked: SearchQuery[] = [];
+/** How long "away" takes, and whether it times out. */
+const away = { ms: 1500, timesOut: false };
+
+/** The stand-in: each machine's sessions whose snippets match, with the snippets that match. */
+const searchSessions: SearchSessions = async (query, _targets, signal) => {
+  asked.push(query);
+  const label = query.machine;
+  if (label === "away") {
+    await new Promise((done) => {
+      const timer = setTimeout(done, away.ms);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        done(undefined);
+      });
+    });
+    if (away.timesOut)
+      return {
+        query,
+        machines: [
+          {
+            id: "away",
+            label,
+            status: "timeout",
+            count: 0,
+            unchecked: 0,
+            partial: true,
+          },
+        ],
+        results: [],
+      };
+  }
+  const regex = buildSearchRegex(query);
+  const has = (text: string) => {
+    if (!regex) return false;
+    regex.lastIndex = 0;
+    return regex.test(text);
+  };
+  const results = (SESSIONS[label] ?? [])
+    .filter((r) => query.state === "all" || r.state === query.state)
+    .map((r) => {
+      const snippets = r.snippets.filter((s) => has(s.text));
+      return { ...r, snippets, matches: snippets.length };
+    })
+    .filter((r) => r.snippets.length);
+  return {
+    query,
+    machines: [
+      {
+        id: label,
+        label,
+        status: "ok",
+        count: results.length,
+        unchecked: label === "away" ? 3 : 0,
+        partial: false,
+      },
+    ],
+    results,
+  };
+};
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+
+const lines = () => keysOf("#results [data-key]");
+const address = () => js<string>("location.pathname + location.search");
+/** Waits until no machine searches, and the tally counts. */
+const searched = () =>
+  until(
+    `!document.querySelector("#tally .spin") && /in \\d+ session/.test(document.getElementById("tally").textContent)`,
+  );
+
+beforeAll(async () => {
+  await session.start();
+  const workspace = await session.workspace("search", "search", "/tmp");
+  await session.agent("found-a", workspace);
+  dashboard = await startTestDashboard(session, 0, [AWAY], { searchSessions });
+  base = dashboard.url.href;
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+beforeEach(() => {
+  asked.length = 0;
+  away.ms = 1500;
+  away.timesOut = false;
+});
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+test("the overview's ama menu opens the search, which runs only on RET, on each machine, and shows each as it answers", async () => {
+  await load(base);
+  await until(`!!document.querySelector('[data-ctl="app"]')`);
+  await js(`document.querySelector('[data-ctl="app"]').click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  await js(
+    `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.textContent.startsWith("Search all sessions")).click()`,
+  );
+  await until(`location.pathname === "/search"`);
+  expect(await text("#results .empty")).toContain("Type a query and press RET");
+  // The empty search waits for its text in the field.
+  await until(`document.activeElement?.id === "q"`);
+  await type("TamperMonkey");
+  await Bun.sleep(400);
+  expect(asked).toEqual([]);
+
+  await press("RET");
+  // Each machine gets its own request, side by side.
+  await until(`document.querySelectorAll("#results .ses").length === 3`);
+  expect(asked.map((q) => q.machine).sort()).toEqual(["away", "local"]);
+  expect(await text("#tally")).toContain("so far");
+  expect(await js<boolean>(`!!document.querySelector("#tally .spin")`)).toBe(
+    true,
+  );
+  await searched();
+  expect(await text("#tally b")).toBe("5 matches in 4 sessions");
+  expect(await text("#tally")).toContain(
+    "away: 3 older candidates not checked",
+  );
+  expect(await address()).toBe("/search?q=TamperMonkey");
+  expect(await focused()).not.toBe("q");
+  // Newest first, each with its state.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#results .head .state")].map((el) => el.textContent.trim())`,
+    ),
+  ).toEqual(["working", "outside", "closed", "outside"]);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#results .ses:first-child .match mark")].map((m) => m.textContent)`,
+    ),
+  ).toEqual(["TamperMonkey", "tampermonkey"]);
+});
+
+test("n and p move over the lines, M-n and M-p over the sessions, and TAB folds one, S-TAB all", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  expect(await lines()).toEqual([
+    "s:local:found-a",
+    "m:local:found-a:0",
+    "m:local:found-a:1",
+    "s:away:outside:sess-2",
+    "m:away:outside:sess-2:0",
+    "c:away:outside:sess-2",
+    "s:local:gone-b",
+    "m:local:gone-b:0",
+    "s:local:outside:sess-1",
+    "m:local:outside:sess-1:0",
+    "c:local:outside:sess-1",
+  ]);
+  await press("n");
+  expect(await selected()).toEqual(["s:local:found-a"]);
+  await press("n");
+  expect(await selected()).toEqual(["m:local:found-a:0"]);
+  await press("M-n");
+  expect(await selected()).toEqual(["s:away:outside:sess-2"]);
+  await press("p");
+  expect(await selected()).toEqual(["m:local:found-a:1"]);
+  await press("M-p");
+  expect(await selected()).toEqual(["s:local:found-a"]);
+  await press("n TAB");
+  // The fold takes the selection to its heading.
+  expect(await selected()).toEqual(["s:local:found-a"]);
+  expect(await lines()).not.toContain("m:local:found-a:0");
+  expect(await text("#results .ses:first-child .fold")).toBe("▸");
+  await press("TAB");
+  expect(await lines()).toContain("m:local:found-a:0");
+  await press("S-TAB");
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#results .match, #results .cmd").length`,
+    ),
+  ).toBe(0);
+  await press("S-TAB");
+  expect(
+    await js<number>(`document.querySelectorAll("#results .match").length`),
+  ).toBe(5);
+});
+
+test("t c, t w, and t r change the query's switches in the address and search again", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  const pressed = (selector: string) =>
+    js<string>(
+      `document.querySelector(${JSON.stringify(selector)}).getAttribute("aria-pressed")`,
+    );
+  await press("t c");
+  await until(`location.search === "?q=TamperMonkey&case=smart"`);
+  await searched();
+  expect(asked.length).toBe(4);
+  // Smart case finds only the capitals of the query.
+  expect(await text("#tally b")).toBe("1 match in 1 session");
+  expect(await pressed('[data-case="smart"]')).toBe("true");
+  await press("t c");
+  await until(`location.search === "?q=TamperMonkey&case=sensitive"`);
+  await press("t c");
+  await until(`location.search === "?q=TamperMonkey"`);
+  await searched();
+
+  await press("t w");
+  await until(`location.search === "?q=TamperMonkey&word=1"`);
+  expect(await pressed('[data-act="word"]')).toBe("true");
+  await press("t w");
+  await until(`location.search === "?q=TamperMonkey"`);
+
+  // A regex that does not compile sends no request.
+  await press("/");
+  await type("tamper[");
+  await press("RET");
+  await searched();
+  expect(await text("#tally b")).toBe("0 matches in 0 sessions");
+  await press("t r");
+  await until(`location.search.includes("regex=1")`);
+  const before = asked.length;
+  expect(await text("#tally")).toContain("The query is no valid regex");
+  expect(asked.length).toBe(before);
+  expect(await pressed('[data-act="regex"]')).toBe("true");
+  await press("/");
+  await js(`document.getElementById("q").value = "tamper.onkey"`);
+  await press("RET");
+  await searched();
+  expect(asked.at(-1)).toMatchObject({ q: "tamper.onkey", regex: true });
+  expect(await text("#tally b")).toBe("5 matches in 4 sessions");
+});
+
+test("RET opens the match at its block, C-o in the other window, and w copies its link", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  expect(
+    await js<string>(
+      `document.querySelector('[data-key="m:local:gone-b:0"]').getAttribute("href")`,
+    ),
+  ).toBe("/closed/local/gone-b#block=300.0.abe");
+  await press("n n");
+  await press("w");
+  await untilClipboard("ama:local:found-a#100.0.abc");
+  expect(await text("#echo")).toBe("Copied ama:local:found-a#100.0.abc");
+  await press("C-o");
+  await until(
+    `[...document.querySelectorAll(".windows > .window")].length === 2 && location.pathname === "/search"`,
+  );
+  await until(
+    `[...document.querySelectorAll(".windows > .window > .buffer")].some((b) => !b.classList.contains("search-page"))`,
+  );
+  // The search keeps the keys and its selection.
+  expect(await selected()).toEqual(["m:local:found-a:0"]);
+  await press("C-x 1");
+  await press("RET");
+  await until(`location.pathname === "/agents/local/found-a"`);
+});
+
+test("RET and w on an outside session copy its resume command", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  await press("n M-n");
+  expect(await selected()).toEqual(["s:away:outside:sess-2"]);
+  await press("RET");
+  await untilClipboard("claude --resume 77");
+  expect(await text("#echo")).toBe("Copied resume command (run on away)");
+  await js(`navigator.clipboard.writeText("")`);
+  await press("n n");
+  expect(await selected()).toEqual(["c:away:outside:sess-2"]);
+  await press("w");
+  await untilClipboard("claude --resume 77");
+  expect(await address()).toBe("/search?q=TamperMonkey");
+});
+
+test("a machine that times out says so, and g searches again", async () => {
+  away.ms = 100;
+  away.timesOut = true;
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await until(
+    `document.getElementById("tally").textContent.includes("timed out")`,
+  );
+  expect(await text("#tally")).toContain("away: no answer in time");
+  expect(await text("#tally .link")).toContain("Search again");
+  expect(
+    await js<number>(`document.querySelectorAll("#results .ses").length`),
+  ).toBe(3);
+  away.timesOut = false;
+  await press("g");
+  await searched();
+  expect(await text("#tally b")).toBe("5 matches in 4 sessions");
+});
+
+test("the Recently closed page hands its search box's text to the search", async () => {
+  await load(new URL("closed", base).href);
+  await until(`!!document.getElementById("search-transcripts")`);
+  expect(
+    await js<boolean>(`document.getElementById("search-transcripts").hidden`),
+  ).toBe(true);
+  await press("/");
+  await type("TamperMonkey");
+  await until(`!document.getElementById("search-transcripts").hidden`);
+  await js(`document.getElementById("search-transcripts").click()`);
+  await until(`location.pathname === "/search"`);
+  expect(await address()).toBe("/search?q=TamperMonkey");
+  await searched();
+  expect(await js<string>(`document.getElementById("q").value`)).toBe(
+    "TamperMonkey",
+  );
+});
+
+test("the page fits a narrow split and a wide window", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  try {
+    for (const width of [600, 1280, 400]) {
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await until(`innerWidth === ${width}`);
+      expect(await js<boolean>(FITS)).toBe(true);
+    }
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("a regex that matches empty text renders next to an emoji", async () => {
+  await load(
+    new URL(`search?${new URLSearchParams({ q: "x?", regex: "1" })}`, base)
+      .href,
+  );
+  await searched();
+  expect(await lines()).toContain("m:local:outside:emoji:0");
+  expect(await text('[data-key="m:local:outside:emoji:0"] .text')).toBe(
+    "😀 smile 😀",
+  );
+});
+
+test("a new search drops the late answer of the one before", async () => {
+  away.ms = 2500;
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await until(`document.querySelectorAll("#results .ses").length === 3`);
+  away.ms = 100;
+  await press("/");
+  await type("loader");
+  await press("RET");
+  await searched();
+  expect(await text("#tally b")).toBe("1 match in 1 session");
+  // The first search's answer of "away" comes after the second's.
+  await Bun.sleep(2600);
+  expect(await lines()).toEqual([
+    "s:local:outside:sess-1",
+    "m:local:outside:sess-1:0",
+    "c:local:outside:sess-1",
+  ]);
+  expect(await text("#tally b")).toBe("1 match in 1 session");
+});
+
+test("two windows show one search, each with its own selection", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  await press("n");
+  const two = await splitWindow();
+  const one = await js<string>(
+    `document.querySelector(".window.active").dataset.window`,
+  );
+  const selectedIn = (id: string) =>
+    js<string[]>(
+      `[...${rootIn(id)}.querySelectorAll(".selected")].map((el) => el.dataset.key)`,
+    );
+  // The new window shows the answers without a search of its own.
+  expect(
+    await js<number>(`${rootIn(two)}.querySelectorAll("#results .ses").length`),
+  ).toBe(4);
+  const before = asked.length;
+  await press("C-x o");
+  await press("M-< n n");
+  expect(await selectedIn(two)).toEqual(["m:local:found-a:1"]);
+  expect(await selectedIn(one)).toEqual(["s:local:found-a"]);
+  await press("t c");
+  await until(
+    `[...document.querySelectorAll("#tally b")].map((b) => b.textContent).join() === "1 match in 1 session,1 match in 1 session"`,
+  );
+  expect(asked.length).toBe(before + 2);
+  expect(
+    await js<string>(
+      `${rootIn(one)}.querySelector('[data-case="smart"]').getAttribute("aria-pressed")`,
+    ),
+  ).toBe("true");
+  expect(await selectedIn(one)).toEqual(["s:local:found-a"]);
+});
+
+test("ESC and C-g in the field put the query back, and a switch takes the typed text", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  const value = () => js<string>(`document.getElementById("q").value`);
+  const before = asked.length;
+  for (const cancel of ["ESC", "C-g"]) {
+    await press("/");
+    await type("zzz");
+    await press(cancel);
+    expect(await value()).toBe("TamperMonkey");
+    expect(await focused()).not.toBe("q");
+    expect(
+      await js<number>(`document.querySelectorAll("#results .ses").length`),
+    ).toBe(4);
+  }
+  // g runs the query that the field shows again.
+  await press("g");
+  await searched();
+  expect(asked.length).toBe(before + 2);
+  expect(asked.at(-1)?.q).toBe("TamperMonkey");
+
+  // A menu's pick takes the draft in the field.
+  await press("/");
+  await type("loader");
+  await js(`document.getElementById("state").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  await js(
+    `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.textContent.includes("outside")).click()`,
+  );
+  await until(`location.search === "?q=loader&state=outside"`);
+  await searched();
+  expect(await lines()).toEqual([
+    "s:local:outside:sess-1",
+    "m:local:outside:sess-1:0",
+    "c:local:outside:sess-1",
+  ]);
+  expect(await value()).toBe("loader");
+});

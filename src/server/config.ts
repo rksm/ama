@@ -303,6 +303,7 @@ export const DEFAULT_CONFIG: Config = {
     closed: {},
     stats: {},
     quota: {},
+    search: {},
     palette: {},
   },
   defaultAgent: "claude",

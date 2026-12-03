@@ -1,0 +1,918 @@
+// The search of all sessions, the frame's buffer at /search (frame.ts): a
+// grep buffer over the transcripts of every session on every machine, open,
+// closed, and outside ama. The query and its switches live in the address,
+// as src/view/search.ts names them. A search runs only on RET, a click of
+// Search, g, or a change of a switch while the query holds text, never
+// while Robert types. It asks GET /api/search once per machine, side by
+// side, and shows each machine's sessions as they come, newest first.
+//
+// It is a page module as frame.ts says. openSearch opens the tab's one
+// buffer of the page, which holds what every window on it shares: the
+// query, the machines' answers, and the folds. Each view holds the DOM, the
+// query's text field, the selection and the scroll, and the keys. The
+// selected item is a line: a session's heading (s:KEY), a match
+// (m:KEY:N), or an outside session's resume command (c:KEY).
+
+import type { Change } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
+import {
+  buildSearchRegex,
+  SEARCH_CASES,
+  SEARCH_HARNESSES,
+  SEARCH_STATES,
+  type SearchAnswerJson,
+  type SearchMachineStatus,
+  type SearchQuery,
+  type SearchResultJson,
+  type SearchSnippetJson,
+  searchQueryParams,
+  searchRegexError,
+} from "../view/search.ts";
+import { age, findMachine, STATUS, type Status } from "../view/view.ts";
+import {
+  type BufferHandle,
+  displayOtherWindow,
+  go,
+  inActiveWindow,
+  setAddress,
+  type ViewStart,
+} from "./frame.ts";
+import { bindReferences, esc } from "./html.ts";
+import {
+  copyToClipboard,
+  echo,
+  type Run,
+  registerKeys,
+  showTitle,
+} from "./keyboard.ts";
+import { keyName, SEARCH } from "./keys.ts";
+import { openGlobalMcpDialog } from "./mcp-dialog.ts";
+import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import type { PaletteEntry } from "./palette.ts";
+import { savedKeys } from "./start.ts";
+import { store } from "./store.ts";
+
+/** What the page searches for: the query of GET /api/search, without its limit and exclusion. */
+type Query = Omit<SearchQuery, "limit" | "excludeAgent">;
+
+/** Where a machine's request stands. "searching" waits for its answer; the others are the answer's status. */
+interface MachineRun {
+  label: string;
+  phase: "searching" | SearchMachineStatus["status"];
+  /** When the request started, by performance.now(). */
+  started: number;
+  /** The machine's status in its answer, once it came. */
+  status?: SearchMachineStatus;
+  /** Why the request failed, for an answer that holds no status. */
+  error?: string;
+}
+
+/** What a reload keeps of a view: its scroll, and the field's text, which may be a draft that no search took yet. */
+interface SavedView {
+  scrollY: number;
+  draft: string;
+}
+
+/** What a reload keeps of the buffer: the query, and the last search's answers and folds. */
+interface SavedBuffer {
+  query: Query;
+  ran: Query | null;
+  machines: MachineRun[];
+  results: SearchResultJson[];
+  folded: string[];
+}
+
+const MARKUP = `
+<header class="top">
+  <nav class="mode-line" aria-label="Search all sessions">
+    <span class="zone">
+      <a href="/" class="segment back" title="All agents (q)">◀ <span class="roomy">All agents</span></a>
+      <h1 class="segment title">Search</h1>
+    </span>
+    <span class="spacer"></span>
+    <span class="zone quiet">
+      <button type="button" class="segment" id="machine" aria-haspopup="menu" aria-expanded="false" title="Search one machine, or all"></button>
+      <button type="button" class="segment" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
+      <button type="button" class="segment" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
+    </span>
+  </nav>
+</header>
+<main>
+  <div class="rg-head">
+    <div class="row">
+      <span class="k">Search</span>
+      <input type="search" id="q" class="q" aria-label="Search all sessions" placeholder="text to find in every transcript" spellcheck="false" autocomplete="off" />
+      <button type="button" class="button" data-act="run" title="Search. A search never runs while you type.">Search <kbd>RET</kbd></button>
+    </div>
+    <div class="row">
+      <span class="k">Match</span>
+      <span class="pick"><button type="button" data-act="literal">literal</button><button type="button" data-act="regex">regex</button><kbd data-key="toggle-regex"></kbd></span>
+      <span class="pick"><button type="button" data-act="word">whole word</button><kbd data-key="toggle-word"></kbd></span>
+      <span class="pick"><span class="muted">case:</span>${SEARCH_CASES.map((c) => `<button type="button" data-case="${c}">${c}</button>`).join("")}<kbd data-key="cycle-case"></kbd></span>
+    </div>
+    <div class="row">
+      <span class="k">In</span>
+      <span class="pick"><button type="button" class="drop-down" id="state" aria-haspopup="menu" aria-expanded="false"><span class="muted">state:</span> <span class="value"></span> ▾</button></span>
+      <span class="pick"><button type="button" class="drop-down" id="harness" aria-haspopup="menu" aria-expanded="false"><span class="muted">harness:</span> <span class="value"></span> ▾</button></span>
+    </div>
+  </div>
+  <div class="tally" id="tally" role="status"></div>
+  <div class="results" id="results"></div>
+</main>`;
+
+/** One of `allowed`, or `fallback`. */
+function choose<T extends string>(
+  value: string | null,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  return (allowed as readonly string[]).includes(value ?? "")
+    ? (value as T)
+    : fallback;
+}
+
+/** The query that an address names. Unknown values fall back to the defaults. */
+function queryOf(address: URL): Query {
+  const p = address.searchParams;
+  return {
+    q: p.get("q") ?? "",
+    regex: p.get("regex") === "1",
+    word: p.get("word") === "1",
+    case: choose(p.get("case"), SEARCH_CASES, "ignore"),
+    machine: p.get("machine") || "all",
+    state: choose(p.get("state"), SEARCH_STATES, "all"),
+    harness: choose(p.get("harness"), SEARCH_HARNESSES, "all"),
+  };
+}
+
+const sameQuery = (a: Query, b: Query) =>
+  `${searchQueryParams(a)}` === `${searchQueryParams(b)}`;
+
+/** The text with each match of `regex` in a <mark>, escaped. */
+function highlight(text: string, regex: RegExp | null): string {
+  if (!regex) return esc(text);
+  let out = "";
+  let last = 0;
+  // matchAll steps past an empty match by a code point, as the flag "u"
+  // asks. A step of lastIndex by one could land inside a surrogate pair,
+  // where the same empty match comes again and again.
+  for (const m of text.matchAll(regex)) {
+    if (m[0] === "") continue;
+    out += `${esc(text.slice(last, m.index))}<mark>${esc(m[0])}</mark>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(text.slice(last));
+}
+
+/**
+ * The part of a snippet's text that its line shows: for a tool call the line
+ * that holds the match, and else the text from a little before the first
+ * match, so that a long excerpt does not cut its match off. It keeps the
+ * text's whitespace, so a match that spans spaces or lines is marked too:
+ * the line's CSS shows each run of whitespace as one space.
+ */
+function excerpt(snippet: SearchSnippetJson, regex: RegExp | null): string {
+  const text = snippet.text;
+  const first = regex ? text.matchAll(regex).next().value : undefined;
+  if (snippet.kind === "tool" && first) {
+    // The line that holds the match, unless the match spans lines.
+    const start = text.lastIndexOf("\n", first.index) + 1;
+    const end = text.indexOf("\n", first.index);
+    if (end < 0 || end >= first.index + first[0].length)
+      return text.slice(start, end < 0 ? undefined : end);
+  }
+  const at = first?.index ?? 0;
+  if (at < 40) return text;
+  const space = text.slice(at - 36, at).search(/\s/);
+  return `…${text.slice(space < 0 ? at - 36 : at - 36 + space + 1)}`;
+}
+
+/** A snippet's time: the hour on its day, and else the day. */
+function snippetTime(time: string | null, now: number): string {
+  if (!time) return "";
+  const date = new Date(time);
+  if (Number.isNaN(date.getTime())) return "";
+  return now - date.getTime() < 20 * 3_600_000
+    ? date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+/** A session's state: the status of an open agent in its color, or the tag of a closed or outside one. */
+function stateMark(r: SearchResultJson): string {
+  if (r.state === "closed")
+    return `<span class="tag closed" title="A closed agent">closed</span>`;
+  if (r.state === "outside")
+    return `<span class="tag outside" title="A session that ama did not start">outside</span>`;
+  const status = (r.status ?? "idle") as Status;
+  const label = STATUS[status]?.label.toLowerCase() ?? r.status ?? "open";
+  return `<span class="badge s-${esc(status)}" title="An open agent"><span class="square"></span> ${esc(label)}</span>`;
+}
+
+const plural = (n: number, one: string, more = `${one}s`) =>
+  `${n} ${n === 1 ? one : more}`;
+
+/** A session's lines: its heading, unless folded its matches, and an outside session's resume command. */
+function sessionHtml(
+  r: SearchResultJson,
+  folded: boolean,
+  regex: RegExp | null,
+  now: number,
+): string {
+  const key = esc(r.key);
+  const group = `data-group="${key}"`;
+  const tags = [
+    r.parentId
+      ? `<span class="tag" title="A sub-agent's conversation">subagent</span>`
+      : "",
+    r.switched
+      ? `<span class="tag" title="The conversation moved between harnesses">${esc(r.switched)}</span>`
+      : "",
+    r.configDir
+      ? `<span class="tag" title="The harness's config folder">${esc(r.configDir)}</span>`
+      : "",
+  ].join("");
+  const matches = `${r.matches}${r.matchesMore ? "+" : ""} ${r.matches === 1 && !r.matchesMore ? "match" : "matches"}`;
+  const sub = [
+    esc([r.harness, r.model].filter(Boolean).join(" ")),
+    esc(r.machine),
+    r.workspace && esc(r.workspace),
+    // A folder breaks only after a slash.
+    r.cwd && esc(r.cwd).replaceAll("/", "/<wbr>"),
+    r.closedAt && `closed ${esc(age(Date.parse(r.closedAt), now))}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const head = `<div class="line head" data-key="s:${key}" data-header ${group}>
+      <span class="fold" aria-hidden="true">${folded ? "▸" : "▾"}</span>
+      <span class="state">${stateMark(r)}</span>
+      <span class="name${r.state === "outside" ? " title" : ""}">${esc(r.name)}${tags}</span>
+      <span class="count">${esc(age(Date.parse(r.modifiedAt), now).replace(" ago", ""))} · ${matches}</span>
+      <span class="sub">${sub}</span>
+      ${r.work ? `<span class="work">${highlight(r.work, regex)}</span>` : ""}
+    </div>`;
+  if (folded) return `<section class="ses">${head}</section>`;
+  const lines = r.snippets.map((s, i) => {
+    const where = [s.stint, s.subagent && `subagent ${s.subagent}`]
+      .filter(Boolean)
+      .join(", ");
+    const body = `<span class="kind k-${esc(s.kind)}">${esc(s.kind)}</span><span class="time">${esc(snippetTime(s.time, now))}</span><span class="text">${s.tool ? `<b>${esc(s.tool)}</b> ` : ""}${where ? `<span class="muted">(${esc(where)})</span> ` : ""}${highlight(excerpt(s, regex), regex)}</span>`;
+    const address = s.address ?? r.address;
+    return address
+      ? `<a class="line match" href="${esc(address)}" data-key="m:${key}:${i}" ${group}>${body}</a>`
+      : `<div class="line match" data-key="m:${key}:${i}" ${group}>${body}</div>`;
+  });
+  const resume = r.resumeCommand
+    ? `<div class="line cmd" data-key="c:${key}" ${group} title="Copy the resume command"><span class="kind">resume</span><span class="time">${esc(r.machine)}</span><span class="text"><code>${esc(r.resumeCommand)}</code></span></div>`
+    : "";
+  return `<section class="ses">${head}${lines.join("")}${resume}</section>`;
+}
+
+/** Opens the search buffer, with the query of the address (frame.ts, Open). */
+export function openSearch(
+  address: URL,
+  signal: AbortSignal,
+  saved: unknown,
+): BufferHandle {
+  // -------------------------------------------------------------------------
+  // The buffer's state. Only the buffer's functions change it, and then call
+  // update(), which renders every view.
+
+  const restored = saved as SavedBuffer | undefined;
+  /** The query, with the switches that the next search takes. */
+  let query: Query = restored?.query ?? queryOf(address);
+  /** The query of the last search, whose matches the lines mark, or null before the first. */
+  let ran: Query | null = restored?.ran ?? null;
+  /** Each searched machine's request, in the store's order. */
+  // The times of the old document's clock mean nothing in this one.
+  let machines: MachineRun[] = (restored?.machines ?? []).map((m) => ({
+    ...m,
+    started: performance.now(),
+  }));
+  /** The sessions that the machines answered so far, newest first. */
+  let results: SearchResultJson[] = restored?.results ?? [];
+  /** The keys of the folded sessions. */
+  const folded = new Set<string>(restored?.folded ?? []);
+  /** Why the query cannot run, such as a regex that does not compile. */
+  let problem = "";
+  /** A search that waits for the store to name the machines. */
+  let waiting = false;
+  /** Ends the requests of the search that runs. */
+  let running: AbortController | undefined;
+  signal.addEventListener("abort", () => running?.abort());
+
+  const views = new Set<{
+    render(): void;
+    changed(change?: Change): void;
+  }>();
+  const update = () => {
+    for (const view of views) view.render();
+  };
+
+  const title = () => (query.q ? `Search: ${query.q}` : "Search");
+
+  /** The machines that the query names: all of the store's, or the one that `machine` names. */
+  function targets(): string[] {
+    const infos = [...store.targets.values()].map((t) => t.info);
+    if (query.machine === "all") return infos.map((t) => t.label);
+    // A machine that the store does not know goes to the server, which says so.
+    return [findMachine(infos, query.machine)?.label ?? query.machine];
+  }
+
+  /** Runs the query on each machine, side by side, after the last search's requests ended. */
+  function run(): void {
+    running?.abort();
+    running = undefined;
+    problem = "";
+    if (query.q.trim() === "") {
+      problem = "Type the text to find first.";
+      update();
+      return;
+    }
+    const error = query.regex ? searchRegexError(query) : null;
+    if (error) {
+      problem = error.replace(/^q is/, "The query is");
+      update();
+      return;
+    }
+    if (!store.loaded) {
+      waiting = true;
+      return;
+    }
+    waiting = false;
+    const controller = new AbortController();
+    running = controller;
+    ran = { ...query };
+    results = [];
+    const started = performance.now();
+    machines = targets().map((label) => ({
+      label,
+      phase: "searching",
+      started,
+    }));
+    if (shownActive()) showTitle(title());
+    update();
+    for (const machine of machines) void ask(machine, ran, controller.signal);
+  }
+
+  /** Asks one machine, and merges its sessions into the results. */
+  async function ask(
+    machine: MachineRun,
+    asked: Query,
+    until: AbortSignal,
+  ): Promise<void> {
+    const params = searchQueryParams({ ...asked, machine: machine.label });
+    // A machine of "all" passes no parameter, so it names its label always.
+    params.set("machine", machine.label);
+    let answer: SearchAnswerJson | undefined;
+    let error: string | undefined;
+    try {
+      const res = await fetch(`/api/search?${params}`, { signal: until });
+      const reply = await res.json().catch(() => undefined);
+      if (res.ok) answer = reply;
+      else error = reply?.error ?? `HTTP ${res.status}`;
+    } catch (err) {
+      error = errorMessage(err);
+    }
+    if (until.aborted) return;
+    const status =
+      answer?.machines.find((m) => m.label === machine.label) ??
+      answer?.machines[0];
+    const done: MachineRun = {
+      ...machine,
+      phase: status?.status ?? "error",
+      ...(status ? { status } : {}),
+      ...(error || (!status && !answer) ? { error: error ?? "no answer" } : {}),
+    };
+    machines = machines.map((m) => (m.label === machine.label ? done : m));
+    if (answer)
+      results = [...results, ...answer.results].sort(
+        (a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt),
+      );
+    update();
+  }
+
+  /** Changes the query, and runs it when it holds text, or with `search` also to say that it holds none. */
+  function setQuery(change: Partial<Query>, search = false): void {
+    query = { ...query, ...change };
+    if (search || query.q.trim()) run();
+    else update();
+  }
+
+  function toggleFold(key: string): void {
+    if (folded.has(key)) folded.delete(key);
+    else folded.add(key);
+    update();
+  }
+
+  /** Folds every session, or unfolds them all when all are folded. */
+  function toggleFoldAll(): void {
+    const all = results.every((r) => folded.has(r.key));
+    if (all) folded.clear();
+    else for (const r of results) folded.add(r.key);
+    update();
+  }
+
+  /** The roots of the views. The tab's title names the query while one of them is in the active window. */
+  const roots = new Set<HTMLElement>();
+  const shownActive = () => [...roots].some(inActiveWindow);
+
+  // A search of the address runs at once, unless the reload brought back its answers.
+  if (!restored && query.q.trim()) run();
+  else if (restored?.machines.some((m) => m.phase === "searching")) run();
+
+  // -------------------------------------------------------------------------
+  // A view of the buffer in a window's root.
+
+  function view(
+    root: HTMLElement,
+    signal: AbortSignal,
+    start: ViewStart,
+  ): { snapshot(): SavedView; restored: Promise<void> } {
+    root.classList.add("search-page");
+    root.innerHTML = MARKUP;
+    bindReferences(root);
+    roots.add(root);
+    signal.addEventListener("abort", () => roots.delete(root));
+
+    const find = <T extends HTMLElement = HTMLElement>(id: string) =>
+      root.querySelector(`#${id}`) as T;
+    const input = find<HTMLInputElement>("q");
+    const machineButton = find<HTMLButtonElement>("machine");
+    const stateButton = find<HTMLButtonElement>("state");
+    const harnessButton = find<HTMLButtonElement>("harness");
+    const tally = find("tally");
+    const list = find("results");
+    const savedView = start.saved as SavedView | undefined;
+    /** The query that the field showed last. The field shows a new one, and else keeps what Robert typed. */
+    let shownQ = query.q;
+    input.value = savedView?.draft ?? query.q;
+
+    /**
+     * The one rule of the field: it is no live filter, so what Robert typed
+     * waits there as a draft. Each action of the view that searches or
+     * changes a switch, by a key, a click, a menu, or the palette, goes
+     * through here and takes the draft as the query. An empty field keeps
+     * the query that ran.
+     */
+    function act(change: Partial<Query> = {}, search = false): void {
+      const q = input.value.trim() ? input.value : query.q;
+      input.value = q;
+      setQuery({ ...change, q }, search);
+    }
+
+    /** The tally: the counts so far, each machine's state, and what a machine that gave no full answer says. */
+    function tallyHtml(): string {
+      if (problem) return `<p class="problem">${esc(problem)}</p>`;
+      if (!machines.length) return "";
+      const searching = machines.some((m) => m.phase === "searching");
+      const matches = results.reduce((n, r) => n + r.matches, 0);
+      const sum =
+        searching && !results.length
+          ? "Searching…"
+          : `${plural(matches, "match", "matches")} in ${plural(results.length, "session")}${searching ? " so far" : ""}`;
+      const now = performance.now();
+      const pills = machines.map((m) => {
+        if (m.phase === "searching")
+          return `<span class="m"><span class="spin"></span> ${esc(m.label)} <span data-elapsed="${m.started}">${((now - m.started) / 1000).toFixed(1)}s</span></span>`;
+        if (m.phase === "ok")
+          return `<span class="m"><span class="square"></span> ${esc(m.label)} ${m.status?.count ?? 0}</span>`;
+        return `<span class="m failed"><span class="square off"></span> ${esc(m.label)} ${m.phase === "timeout" ? "timed out" : m.phase}</span>`;
+      });
+      const retry = ` <button type="button" class="link" data-act="run">Search again <kbd data-key="reload"></kbd></button>`;
+      const notes = machines.flatMap((m) => {
+        const error = m.error ?? m.status?.error;
+        if (m.phase === "offline")
+          return [`${m.label}: offline${error ? `. ${error}` : ""}`, retry];
+        if (m.phase === "timeout")
+          return [
+            `${m.label}: no answer in time. Its transcripts may be too many for this query.`,
+            retry,
+          ];
+        if (m.phase === "error")
+          return [`${m.label}: ${error ?? "the search failed"}`, retry];
+        if (m.status?.unchecked)
+          return [
+            `${m.label}: ${m.status.unchecked} older candidates not checked. A narrower search reaches them.`,
+            "",
+          ];
+        if (m.status?.partial)
+          return [
+            `${m.label}: some transcripts could not be read in time, so it may hold more.`,
+            "",
+          ];
+        return [];
+      });
+      let html = `<p><b>${sum}</b>${pills.join("")}</p>`;
+      for (let i = 0; i < notes.length; i += 2)
+        html += `<p class="note">${esc(notes[i])}${notes[i + 1]}</p>`;
+      return html;
+    }
+
+    function resultsHtml(): string {
+      if (results.length) {
+        const regex = ran && buildSearchRegex(ran);
+        const now = Date.now();
+        return results
+          .map((r) => sessionHtml(r, folded.has(r.key), regex, now))
+          .join("");
+      }
+      if (!ran)
+        return `<p class="empty">Type a query and press RET to search open, closed, and outside sessions across all machines.</p>`;
+      if (machines.some((m) => m.phase === "searching")) return "";
+      if (!machines.some((m) => m.phase === "ok")) return "";
+      return `<p class="empty">No session holds “${esc(ran.q)}”. ${
+        ran.regex
+          ? "Try a looser pattern, or another state or harness."
+          : `Try <kbd data-key="toggle-regex"></kbd> for a regex, or a shorter word.`
+      }</p>`;
+    }
+
+    let ticker: ReturnType<typeof setInterval> | undefined;
+    signal.addEventListener("abort", () => clearInterval(ticker));
+    /** Counts the seconds of the machines that still search, while any does. */
+    function tick(): void {
+      const counting = tally.querySelectorAll<HTMLElement>("[data-elapsed]");
+      if (!counting.length) {
+        clearInterval(ticker);
+        ticker = undefined;
+        return;
+      }
+      const now = performance.now();
+      for (const el of counting)
+        el.textContent = `${((now - Number(el.dataset.elapsed)) / 1000).toFixed(1)}s`;
+    }
+
+    function render(): void {
+      machineButton.innerHTML = `${query.machine === "all" ? "all machines" : `${esc(query.machine)} only`} <span class="drop">▾</span>`;
+      for (const b of root.querySelectorAll<HTMLElement>(
+        ".rg-head [data-act]",
+      )) {
+        const act = b.dataset.act;
+        const on =
+          act === "literal"
+            ? !query.regex
+            : act === "regex"
+              ? query.regex
+              : act === "word"
+                ? query.word
+                : undefined;
+        if (on !== undefined) b.setAttribute("aria-pressed", String(on));
+      }
+      for (const b of root.querySelectorAll<HTMLElement>("[data-case]"))
+        b.setAttribute("aria-pressed", String(b.dataset.case === query.case));
+      (stateButton.querySelector(".value") as HTMLElement).textContent =
+        query.state;
+      (harnessButton.querySelector(".value") as HTMLElement).textContent =
+        query.harness;
+      // The field shows what Robert types into it, and else the buffer's query.
+      if (query.q !== shownQ) input.value = query.q;
+      shownQ = query.q;
+      const pinned = pinnedLine();
+      tally.innerHTML = tallyHtml();
+      list.innerHTML = resultsHtml();
+      showCommandKeys();
+      if (!ticker && tally.querySelector("[data-elapsed]"))
+        ticker = setInterval(tick, 100);
+      const params = searchQueryParams(query);
+      setAddress(root, `/search${params.size ? `?${params}` : ""}`);
+      updateSelection();
+      const line = list.querySelector<HTMLElement>(".selected");
+      if (pinned && line?.dataset.key === pinned.key)
+        root.scrollTop += line.getBoundingClientRect().top - pinned.top;
+    }
+
+    /**
+     * The selected line and its place on screen, while it shows. The render
+     * keeps it there, so that the sessions of a late machine, which go above
+     * it when they are newer, do not move it away under the pointer.
+     */
+    function pinnedLine(): { key: string; top: number } | undefined {
+      const line = list.querySelector<HTMLElement>(".selected");
+      if (!line?.dataset.key) return undefined;
+      const box = root.getBoundingClientRect();
+      const { top, bottom } = line.getBoundingClientRect();
+      if (bottom <= box.top || top >= box.bottom) return undefined;
+      return { key: line.dataset.key, top };
+    }
+
+    // -----------------------------------------------------------------------
+    // Controls
+
+    input.addEventListener(
+      "keydown",
+      (e) => {
+        // A cancel key leaves the field and puts the query that ran back:
+        // the field is no live filter, so the shared cancel, which would
+        // empty it, does not run.
+        if (keysOf("cancel").includes(keyName(e) ?? "")) {
+          e.preventDefault();
+          input.value = query.q;
+          input.blur();
+          return;
+        }
+        if (e.key !== "Enter" || e.altKey || e.ctrlKey || e.metaKey) return;
+        // The keys go back to the lines, as RET in any search field does.
+        e.preventDefault();
+        input.blur();
+        act({}, true);
+      },
+      { signal },
+    );
+
+    root.querySelector("main")?.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target as Element;
+        const button = target.closest<HTMLElement>("[data-act], [data-case]");
+        if (button?.dataset.case) {
+          act({ case: button.dataset.case as Query["case"] });
+          return;
+        }
+        const name = button?.dataset.act;
+        if (name) {
+          if (name === "run") act({}, true);
+          else if (name === "literal") act({ regex: false });
+          else if (name === "regex") act({ regex: true });
+          else if (name === "word") act({ word: !query.word });
+          return;
+        }
+        const line = target.closest<HTMLElement>(".results [data-key]");
+        if (!line) return;
+        select(line.dataset.key);
+        if (target.closest(".fold")) {
+          event.preventDefault();
+          toggleFold(line.dataset.group ?? "");
+        } else if (line.matches(".cmd")) copyResume(line.dataset.group ?? "");
+        else if (line.matches("div.match")) open(false);
+        // A match's link goes through the frame, as any link does.
+      },
+      { signal },
+    );
+
+    /** Opens a menu of choices under its button, or closes it when it is open. */
+    function menu(button: HTMLElement, items: () => MenuItem[]): void {
+      button.addEventListener(
+        "click",
+        () => {
+          if (menuAnchor() === button) return closeMenu();
+          showMenu(button, items());
+        },
+        { signal },
+      );
+    }
+    const choices = <T extends string>(
+      all: readonly T[],
+      now: T,
+      pick: (value: T) => void,
+      word: string,
+    ): MenuItem[] =>
+      all.map((value) => ({
+        label: value === "all" ? `all ${word}` : value,
+        checked: value === now,
+        run: () => pick(value),
+      }));
+    const machineChoices = () => [
+      "all",
+      ...[...store.targets.values()].map((t) => t.info.label),
+    ];
+    menu(machineButton, () =>
+      choices(
+        machineChoices(),
+        query.machine,
+        (machine) => act({ machine }),
+        "machines",
+      ),
+    );
+    menu(stateButton, () =>
+      choices(SEARCH_STATES, query.state, (state) => act({ state }), "states"),
+    );
+    menu(harnessButton, () =>
+      choices(
+        SEARCH_HARNESSES,
+        query.harness,
+        (harness) => act({ harness }),
+        "harnesses",
+      ),
+    );
+    // The menu hangs from the document, so it goes with the view.
+    signal.addEventListener("abort", () => {
+      if (
+        [machineButton, stateButton, harnessButton].includes(
+          menuAnchor() as HTMLButtonElement,
+        )
+      )
+        closeMenu(false);
+    });
+
+    // -----------------------------------------------------------------------
+    // Actions on the selected line
+
+    /** The session and the match of the selected line. A heading and a resume line stand for the first match. */
+    function selectedLine():
+      | {
+          result: SearchResultJson;
+          snippet: SearchSnippetJson | undefined;
+          kind: string;
+        }
+      | undefined {
+      const item = selectedItem();
+      const result = results.find((r) => r.key === item?.group);
+      if (!item || !result) return undefined;
+      const kind = item.key.slice(0, 1);
+      const n =
+        kind === "m"
+          ? Number(item.key.slice(item.key.lastIndexOf(":") + 1))
+          : 0;
+      return { result, snippet: result.snippets[n], kind };
+    }
+
+    async function copy(text: string, said: string): Promise<void> {
+      try {
+        await copyToClipboard(text);
+        echo(said, false, signal);
+      } catch (err) {
+        echo(`Could not copy: ${errorMessage(err)}`, false, signal);
+      }
+    }
+
+    function copyResume(key: string): void {
+      const result = results.find((r) => r.key === key);
+      if (result?.resumeCommand)
+        void copy(
+          result.resumeCommand,
+          `Copied resume command (run on ${result.machine})`,
+        );
+      else echo("This session has no resume command", false, signal);
+    }
+
+    /** RET and C-o: the session's page at the match. An outside session has no page, so its resume command is copied. */
+    function open(other: boolean) {
+      const line = selectedLine();
+      if (!line) return echo("No line selected", false, signal);
+      const { result, snippet } = line;
+      if (result.state === "outside" || line.kind === "c")
+        return copyResume(result.key);
+      const address = snippet?.address ?? result.address;
+      if (!address) return echo("This session has no page", false, signal);
+      if (other) displayOtherWindow(root, address);
+      else go(root, address);
+    }
+
+    /** w: the ama: link to the match, or an outside session's resume command. */
+    function copyMatch() {
+      const line = selectedLine();
+      if (!line) return echo("No line selected", false, signal);
+      const { result, snippet, kind } = line;
+      if (result.state === "outside") return copyResume(result.key);
+      const link = (kind === "m" && snippet?.amaLink) || result.amaLink;
+      if (link) void copy(link, `Copied ${link}`);
+      else echo("This session has no link", false, signal);
+    }
+
+    const RUN: Run<typeof SEARCH> = {
+      "next-row": (arg) => moveSelection("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
+      "next-group": (arg) => moveSelection("next-group", arg),
+      "previous-group": (arg) => moveSelection("previous-group", arg),
+      "group-header": () => moveSelection("group-header"),
+      "first-row": () => moveSelection("first-row"),
+      "last-row": () => moveSelection("last-row"),
+      "page-down": (arg) => moveSelection("page-down", arg),
+      "page-up": (arg) => moveSelection("page-up", arg),
+      recenter: () => recenter(),
+
+      "toggle-fold": () => {
+        const key = selectedItem()?.group;
+        if (!key) return;
+        select(`s:${key}`);
+        toggleFold(key);
+      },
+      "toggle-fold-all": () => {
+        const key = selectedItem()?.group;
+        if (key) select(`s:${key}`);
+        toggleFoldAll();
+      },
+      conversation: () => open(false),
+      "display-other-window": () => open(true),
+      "copy-match": () => copyMatch(),
+
+      reload: () => act({}, true),
+      search: () => {
+        input.focus();
+        input.select();
+      },
+      "toggle-regex": () => {
+        act({ regex: !query.regex });
+        echo(query.regex ? "Regex" : "Literal", false, signal);
+      },
+      "toggle-word": () => {
+        act({ word: !query.word });
+        echo(query.word ? "Whole words" : "Any part of a word", false, signal);
+      },
+      "cycle-case": () => {
+        const next =
+          SEARCH_CASES[
+            (SEARCH_CASES.indexOf(query.case) + 1) % SEARCH_CASES.length
+          ];
+        act({ case: next ?? "ignore" });
+        echo(`Case: ${query.case}`, false, signal);
+      },
+      overview: () => go(root, "/"),
+      "recently-closed": () => go(root, "/closed"),
+      stats: () => go(root, "/stats"),
+      quota: () => go(root, "/quota"),
+      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
+    };
+
+    /** The palette's entries after the commands: the scope's choices. */
+    function paletteEntries(): PaletteEntry[] {
+      return [
+        ...machineChoices().map((machine) => ({
+          label: `Machine: ${machine === "all" ? "all machines" : machine}`,
+          run: () => act({ machine }),
+        })),
+        ...SEARCH_STATES.map((state) => ({
+          label: `State: ${state}`,
+          run: () => act({ state }),
+        })),
+        ...SEARCH_HARNESSES.map((harness) => ({
+          label: `Harness: ${harness}`,
+          run: () => act({ harness }),
+        })),
+        ...SEARCH_CASES.map((c) => ({
+          label: `Case: ${c}`,
+          run: () => act({ case: c }),
+        })),
+      ];
+    }
+
+    const {
+      bindKeys,
+      keysOf,
+      moveSelection,
+      recenter,
+      select,
+      selectedItem,
+      showCommandKeys,
+      updateSelection,
+    } = registerKeys(
+      root,
+      {
+        table: SEARCH,
+        place: start.place,
+        run: RUN,
+        items: "#results [data-key]",
+        paletteEntries,
+      },
+      signal,
+    );
+    bindKeys(savedKeys("search"), savedKeys("palette"));
+
+    const hooks = {
+      render,
+      changed(change?: Change) {
+        if (change?.type === "config")
+          bindKeys(change.config.keys.search, change.config.keys.palette);
+        // A search of the address waited for the machines.
+        if (waiting && store.loaded) run();
+      },
+    };
+    views.add(hooks);
+    signal.addEventListener("abort", () => views.delete(hooks));
+
+    // A window that goes to an address with another query, such as the
+    // Recently closed page's hand-off while another window shows the
+    // buffer, runs it.
+    const asked = queryOf(start.address);
+    if (start.address.search && !sameQuery(asked, query)) {
+      input.value = asked.q;
+      setQuery(asked);
+    }
+    render();
+    // An empty search waits for its text.
+    if (!query.q && !start.place && inActiveWindow(root)) input.focus();
+
+    const scrollY = savedView?.scrollY;
+    if (typeof scrollY === "number") root.scrollTop = scrollY;
+    return {
+      snapshot: () => ({ scrollY: root.scrollTop, draft: input.value }),
+      restored: Promise.resolve(),
+    };
+  }
+
+  return {
+    title,
+    view,
+    live: () => ({ query, ran, machines, results, folded }),
+    snapshot: (): SavedBuffer => ({
+      query,
+      ran,
+      machines,
+      results,
+      folded: [...folded],
+    }),
+    changed: (change) => {
+      for (const view of views) view.changed(change);
+    },
+  };
+}
