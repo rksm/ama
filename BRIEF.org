@@ -2471,6 +2471,7 @@ The selected item is a stat's row, or an agent's row under "Agents in this span"
 | =C-o= | show the selected agent's page in the other window |
 | =t= then =r= | pick the range |
 | =f= | add a filter: a dimension, then one of its values |
+| =F= | clear the active filters (dimension filters and any brushed span), keeping the range and sub-agents switch |
 | =t= then =s= | count the sub-agents' turns, or leave them out |
 | =g= | read the transcripts again. The echo area says so, and then how many agents it read, since the numbers may stay as they are |
 | =q= | back to the overview |

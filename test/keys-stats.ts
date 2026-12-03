@@ -266,6 +266,24 @@ test("a click on a bar filters by it, and the chip's × takes the filter off", a
   expect(await address()).toBe("/stats?days=0");
 });
 
+test("F clears active dimension filters and brushed span while keeping range and sub-agents", async () => {
+  await load(
+    new URL("stats?days=0&from=1000000&to=2000000&harness=pi&subs=0", base)
+      .href,
+  );
+  await until(
+    `!!document.querySelector('#chips [data-chip="harness"]') && !!document.querySelector('#chips [data-remove="range"]')`,
+  );
+  await press("F");
+  await until(
+    `!document.querySelector('#chips [data-chip="harness"]') && !document.querySelector('#chips [data-remove="range"]')`,
+  );
+  expect(await address()).toBe("/stats?days=0&subs=0");
+  expect(await text('#rows .stat[data-key="prompts"] .value')).toBe(
+    String(mine.length),
+  );
+});
+
 test("t r picks the range, and the address keeps it", async () => {
   await press("t r");
   await until(`!!document.querySelector(".menu:popover-open")`);

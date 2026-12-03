@@ -753,6 +753,7 @@ keys:
     conversation: [v, RET]
     range: [t r]
     add-filter: [f]
+    clear-filters: [F]
     count-sub-agents: [t s]
     fetch-prices: []
   # The quota page at /quota.

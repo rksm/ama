@@ -1410,6 +1410,7 @@ export function openStats(
       reload,
       range: () => menuAt("range", rangeItems()),
       "add-filter": addFilter,
+      "clear-filters": () => setFilter({ ...filter, span: null, only: {} }),
       "reset-filters": () => setFilter(DEFAULT_FILTER),
       "count-sub-agents": () => setFilter({ ...filter, subs: !filter.subs }),
       "fetch-prices": () => fetchPrices(),

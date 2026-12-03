@@ -2097,6 +2097,11 @@ export const STATS = [
       { name: "reload", label: "Read the transcripts again", keys: ["g"] },
       { name: "range", label: "Pick the time range", keys: ["t r"] },
       { name: "add-filter", label: "Add a filter", keys: ["f"] },
+      {
+        name: "clear-filters",
+        label: "Clear the filters, keeping the range and sub-agents",
+        keys: ["F"],
+      },
       { name: "reset-filters", label: "Reset the filters", keys: [] },
       {
         name: "count-sub-agents",
