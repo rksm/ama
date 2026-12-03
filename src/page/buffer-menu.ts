@@ -46,6 +46,7 @@ const KIND_SECTION: Record<BufferKind, string> = {
   "recently-closed": "Pages",
   stats: "Pages",
   quota: "Pages",
+  search: "Pages",
   "closed-agent": "Closed",
   subagent: "Subagents",
 };
@@ -84,6 +85,14 @@ export function openBufferMenu(
       {
         label: "Quota",
         detail: "How much of the model accounts' limits is used",
+        chip: page,
+      },
+    ],
+    [
+      "/search",
+      {
+        label: "Search",
+        detail: "The text of all sessions, open, closed, and outside ama",
         chip: page,
       },
     ],

@@ -1865,6 +1865,7 @@ test("ama's menu switches the theme and compact rows, the chip line's buttons op
     "Recently closed",
     "Stats",
     "Quota",
+    "Search all sessions",
     "Global MCP servers…",
     "Keys",
   ]);

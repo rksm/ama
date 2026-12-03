@@ -25,6 +25,7 @@ import {
   type WorkspaceClosedGroup,
   workspaceGroups,
 } from "../view/closed.ts";
+import { searchQueryParams } from "../view/search.ts";
 import { age, shortSession, when } from "../view/view.ts";
 import { agentStartEntries } from "./agent-starts.ts";
 import { toggleGroup } from "./clicks.ts";
@@ -92,6 +93,7 @@ const MARKUP = `
       placeholder="search work, next step, title, name, workspace, tab, folder"
       spellcheck="false" autocomplete="off" />
     <span class="tools">
+      <button type="button" class="tool" id="search-transcripts" title="Search the full text of all sessions' transcripts for this text" hidden>Search transcripts</button>
       <button type="button" class="tool" id="fold-all" data-command="toggle-fold-all" title="Fold all groups, or unfold all when all are folded" hidden><span id="fold-all-label">Collapse all</span> <kbd data-key="toggle-fold-all"></kbd></button>
       <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
       <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
@@ -582,6 +584,7 @@ export function openClosed(
     const foldAllButton = find<HTMLButtonElement>("fold-all");
     const foldAllLabel = find("fold-all-label");
     const olderButton = find<HTMLButtonElement>("older");
+    const transcriptsButton = find<HTMLButtonElement>("search-transcripts");
     const rowsBody = find("rows");
     const workspaceCol = root.querySelector<HTMLElement>(
       'th[data-col="workspace"]',
@@ -665,6 +668,7 @@ export function openClosed(
       // The box shows what Robert types into it, and else the buffer's search.
       if (document.activeElement !== searchBox)
         searchBox.value = filters.search;
+      transcriptsButton.hidden = !searchBox.value.trim();
       const query = pageQuery();
       setAddress(root, `${address.pathname}${query.size ? `?${query}` : ""}`);
       updateSelection();
@@ -727,6 +731,7 @@ export function openClosed(
       () => {
         clearTimeout(searchTimer);
         const search = searchBox.value;
+        transcriptsButton.hidden = !search.trim();
         searchTimer = setTimeout(() => setFilter("search", search), 250);
       },
       { signal },
@@ -761,6 +766,15 @@ export function openClosed(
         closeMenu(false);
     });
     olderButton.addEventListener("click", loadOlder, { signal });
+    transcriptsButton.addEventListener("click", searchTranscripts, { signal });
+
+    /** Hands the search box's text over to the search of all sessions' transcripts, on the same machines. */
+    function searchTranscripts() {
+      const q = searchBox.value.trim();
+      if (!q) return echo("Type the text to find first");
+      const params = searchQueryParams({ q, machine: filters.machine });
+      go(root, `/search?${params}`);
+    }
 
     rowsBody.addEventListener(
       "click",
@@ -1173,6 +1187,7 @@ export function openClosed(
       overview: () => go(root, "/"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      "search-sessions": () => go(root, "/search"),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 
@@ -1190,6 +1205,11 @@ export function openClosed(
       ];
       if (before !== null)
         choices.push({ label: "Load older", run: loadOlder });
+      if (searchBox.value.trim())
+        choices.push({
+          label: `Search transcripts for “${searchBox.value.trim()}”`,
+          run: searchTranscripts,
+        });
       return [...choices, ...agentStartEntries(root, say, signal)];
     }
 

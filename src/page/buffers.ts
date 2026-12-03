@@ -20,6 +20,7 @@ export type BufferKind =
   | "recently-closed"
   | "stats"
   | "quota"
+  | "search"
   | "agent"
   | "subagent"
   | "closed-agent";
@@ -29,6 +30,7 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/closed$/, "recently-closed"],
   [/^\/stats$/, "stats"],
   [/^\/quota$/, "quota"],
+  [/^\/search$/, "search"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
   [/^\/closed\/[^/]+\/[^/]+$/, "closed-agent"],
@@ -384,7 +386,7 @@ export interface MenuBuffers {
 
 /**
  * The addresses of the buffer menu's entries, whose kind bufferKind tells.
- * The menu lists the overview, the Recently closed page, the open agents,
+ * The menu lists the overview, the pages, the open agents,
  * the recently closed agents, and each subagent that the recent order holds
  * while its agent is open. The buffers shown before come first, the most
  * recent first, and then the others in the order of that list. The buffers
@@ -401,6 +403,7 @@ export function rankBuffers({
     "/closed",
     "/stats",
     "/quota",
+    "/search",
     ...open,
     ...closed,
   ]);

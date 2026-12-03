@@ -993,6 +993,7 @@ export function openQuota(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
+      "search-sessions": () => go(root, "/search"),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 

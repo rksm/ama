@@ -929,7 +929,7 @@ export function openOverview(
       const connection = store.down
         ? `<span class="segment down" role="status">reconnecting…</span>`
         : `<span class="segment" role="status">${targets.size ? "live" : "connecting…"}</span>`;
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1319,7 +1319,7 @@ export function openOverview(
       });
     }
 
-    /** ama's menu: the theme, compact rows, Recently closed, and the keys, under the connection. */
+    /** ama's menu: the theme, compact rows, the other pages, and the keys, under the connection. */
     function appItems(): MenuItem[] {
       return [
         ...THEMES.map((theme) => ({
@@ -1340,6 +1340,11 @@ export function openOverview(
         },
         { label: "Stats", key: keyOf("stats"), run: () => go(root, "/stats") },
         { label: "Quota", key: keyOf("quota"), run: () => go(root, "/quota") },
+        {
+          label: "Search all sessions",
+          key: keyOf("search-sessions"),
+          run: () => go(root, "/search"),
+        },
         {
           label: "Global MCP servers…",
           key: keyOf("manage-global-mcp"),
@@ -3351,6 +3356,7 @@ export function openOverview(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      "search-sessions": () => go(root, "/search"),
 
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

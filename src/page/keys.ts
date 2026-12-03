@@ -854,6 +854,17 @@ export const QUOTA_PAGE = {
   keys: [],
 } as const;
 
+/**
+ * Opens the search of all sessions' transcripts (search.ts). The other
+ * pages bind it, without default keys: config.yaml's keys section can give
+ * it some.
+ */
+export const SEARCH_SESSIONS = {
+  name: "search-sessions",
+  label: "Search all sessions",
+  keys: [],
+} as const;
+
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
 const FETCH_QUOTA = {
   name: "fetch-quota",
@@ -1445,6 +1456,7 @@ export const OVERVIEW = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
     ],
   },
@@ -1807,6 +1819,7 @@ export const CONVERSATION = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
       { ...FETCH_QUOTA, keys: [] },
       {
@@ -2033,6 +2046,7 @@ export const CLOSED = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       STATS_PAGE,
       QUOTA_PAGE,
+      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
@@ -2116,6 +2130,7 @@ export const STATS = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       QUOTA_PAGE,
+      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
       HELP,
     ],
@@ -2216,6 +2231,107 @@ export const QUOTA = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       STATS_PAGE,
+      SEARCH_SESSIONS,
+      MANAGE_GLOBAL_MCP,
+      HELP,
+    ],
+  },
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The search page's bindings (search.ts). See BRIEF.org, "Keyboard". The
+ * moves take the overview's names, so they are Moves too. The selected item
+ * is a line: a session's heading, a match, or an outside session's resume
+ * command, as in a grep buffer.
+ */
+export const SEARCH = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next line", keys: ["n", "C-n", "↓"] },
+      { name: "previous-row", label: "Previous line", keys: ["p", "C-p", "↑"] },
+      { name: "next-group", label: "Next session", keys: ["M-n", "C-↓"] },
+      {
+        name: "previous-group",
+        label: "Previous session",
+        keys: ["M-p", "C-↑"],
+      },
+      { name: "group-header", label: "This line's session", keys: ["u"] },
+      { name: "first-row", label: "First line", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last line", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the line to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The selected line",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "Fold or unfold the session",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Fold all sessions, or unfold all when all are folded",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "conversation",
+        label:
+          "Open the session at the match, or copy an outside session's resume command",
+        keys: ["v", "RET"],
+      },
+      DISPLAY_OTHER_WINDOW,
+      {
+        name: "copy-match",
+        label:
+          "Copy the ama: link to the match, or an outside session's resume command",
+        keys: ["w"],
+      },
+    ],
+  },
+  {
+    title: "The search",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Run the search again", keys: ["g"] },
+      { name: "search", label: "Go to the query", keys: ["/", "C-s"] },
+      {
+        name: "toggle-regex",
+        label: "Match the query literally, or as a regex",
+        keys: ["t r"],
+      },
+      {
+        name: "toggle-word",
+        label: "Match whole words only, or any part",
+        keys: ["t w"],
+      },
+      {
+        name: "cycle-case",
+        label: "Case: ignore, smart, or sensitive, in turn",
+        keys: ["t c"],
+      },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      RECENTLY_CLOSED,
+      STATS_PAGE,
+      QUOTA_PAGE,
       MANAGE_GLOBAL_MCP,
       HELP,
     ],
@@ -2315,6 +2431,7 @@ export const TABLES = {
   closed: CLOSED,
   stats: STATS,
   quota: QUOTA,
+  search: SEARCH,
   palette: PALETTE,
 } as const;
 

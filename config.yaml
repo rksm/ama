@@ -515,6 +515,7 @@ keys:
     recently-closed: []
     stats: []
     quota: []
+    search-sessions: []
     manage-global-mcp: []
     reset-filters: []
     reload: [g]
@@ -763,6 +764,13 @@ keys:
     windows-later: ["]"]
     windows-now: [.]
     fetch-quota: [g]
+  # The search of all sessions at /search.
+  search:
+    conversation: [v, RET]
+    copy-match: [w]
+    toggle-regex: [t r]
+    toggle-word: [t w]
+    cycle-case: [t c]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:
