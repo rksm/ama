@@ -227,6 +227,12 @@
   .head .name.title {
     font: 600 15px / 21px var(--prose);
   }
+  /* An agent's labels, as on the overview: ":ama:urgent:". */
+  .head .name .labels {
+    margin-left: 1ch;
+    color: var(--dim);
+    font: 400 13px / 1.4 var(--mono);
+  }
   .head .count {
     grid-area: count;
     color: var(--dim);

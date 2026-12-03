@@ -18,7 +18,7 @@ import {
 } from "./machine.ts";
 import { agentOf } from "./records.ts";
 import { searchMachines } from "./search.ts";
-import { Store, summaryKey } from "./state.ts";
+import { lineKey, Store, summaryKey } from "./state.ts";
 
 const storm: Target = { id: "local", label: "storm", ssh: null };
 const agent1: Target = { id: "agent-1", label: "agent-1", ssh: ["ssh"] };
@@ -135,13 +135,17 @@ function setup() {
     machine: "storm",
     record: gone,
     workspaceLabel: "beta",
-    labels: [],
+    labels: ["old", "topic"],
     summary: summary("Tried the old deploy."),
     manualStatus: null,
     lastActivity: null,
     outdated: false,
   };
-  return { store, closed: new ClosedList([entry]) };
+  return {
+    store,
+    closed: new ClosedList([entry]),
+    openKey: summaryKey("local", open),
+  };
 }
 
 test("the search asks every machine and tells how each one answered", async () => {
@@ -326,8 +330,16 @@ test("a machine gets the query, the agent to leave out, and the profiles' folder
   expect([local.asked.length, tux.asked.length]).toEqual([2, 3]);
 });
 
-test("an open agent's match links its page and block, with its status and work", async () => {
-  const { store, closed } = setup();
+test("an open agent's match links its page and block, with its status, work, and labels", async () => {
+  const { store, closed, openKey: key } = setup();
+  store.changeLabels(key, ["urgent"], []);
+  store.changeLabels(lineKey("local", "w1"), ["topic"], []);
+  // "urgent" comes from the AI too, but Robert gave it: only "deploy" is the AI's alone.
+  const { summary: stored, ...rest } = summary("Fixes the deploy.");
+  store.setSummary(key, {
+    ...rest,
+    summary: { ...stored, labels: ["deploy", "urgent"] },
+  });
   const machines = new Map([
     ["local", answering([session({ id: "open-1", model: "opus" })])],
   ]);
@@ -353,6 +365,8 @@ test("an open agent's match links its page and block, with its status and work",
       name: "deploy fixer",
       model: "opus",
       workspace: "alpha",
+      labels: ["deploy", "topic", "urgent"],
+      aiLabels: ["deploy"],
       configDir: null,
       work: "Fixes the deploy.",
       closedAt: null,
@@ -382,7 +396,7 @@ test("an open agent's match links its page and block, with its status and work",
   ]);
 });
 
-test("a closed agent's match links its read-only page, with its work and resume command", async () => {
+test("a closed agent's match links its read-only page, with its work, labels, and resume command", async () => {
   const { store, closed } = setup();
   // The machine still thinks it open: the closed list is newer.
   const machines = new Map([
@@ -399,6 +413,7 @@ test("a closed agent's match links its read-only page, with its work and resume 
     state: "closed",
     name: "old work",
     workspace: "beta",
+    labels: ["old", "topic"],
     work: "Tried the old deploy.",
     closedAt: "2026-12-02T09:00:00.000Z",
     address: "/closed/storm/gone-1",
@@ -407,13 +422,14 @@ test("a closed agent's match links its read-only page, with its work and resume 
       "cd '/home/sample/old' && CODEX_HOME='/home/sample/.codex-work' codex resume '019a'",
   });
   expect(result?.status).toBeUndefined();
+  expect(result?.aiLabels).toBeUndefined();
   expect(result?.snippets[0]).toMatchObject({
     address: `/closed/storm/gone-1#block=${BLOCK}`,
     amaLink: `ama:storm:gone-1#${BLOCK}`,
   });
 });
 
-test("a session outside ama has its resume command and no links", async () => {
+test("a session outside ama has its resume command, and no links or labels", async () => {
   const { store, closed } = setup();
   const outside = (
     id: string,
@@ -464,9 +480,11 @@ test("a session outside ama has its resume command and no links", async () => {
     key: "local:outside:019abcdef123",
     state: "outside",
     agentId: null,
+    labels: [],
     address: null,
     amaLink: null,
   });
+  expect(results[0]?.aiLabels).toBeUndefined();
   expect(results[0]?.snippets[0]).toMatchObject({
     address: null,
     amaLink: null,

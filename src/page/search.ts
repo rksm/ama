@@ -37,7 +37,7 @@ import {
   setAddress,
   type ViewStart,
 } from "./frame.ts";
-import { bindReferences, esc } from "./html.ts";
+import { bindReferences, esc, labelChip } from "./html.ts";
 import {
   checkedCount,
   copyToClipboard,
@@ -237,6 +237,10 @@ function sessionHtml(
       ? `<span class="tag" title="The harness's config folder">${esc(r.configDir)}</span>`
       : "",
   ].join("");
+  // The labels as the overview shows them, as Org writes tags: ":ama:urgent:".
+  const labels = r.labels?.length
+    ? `<span class="labels">:${r.labels.map((l) => labelChip(l, r.aiLabels?.includes(l))).join(":")}:</span>`
+    : "";
   const matches = `${r.matches}${r.matchesMore ? "+" : ""} ${r.matches === 1 && !r.matchesMore ? "match" : "matches"}`;
   const sub = [
     esc([r.harness, r.model].filter(Boolean).join(" ")),
@@ -251,7 +255,7 @@ function sessionHtml(
   const head = `<div class="line head" data-key="s:${key}" data-header ${group}>
       <span class="fold" aria-hidden="true">${folded ? "▸" : "▾"}</span>
       <span class="state">${stateMark(r)}</span>
-      <span class="name${r.state === "outside" ? " title" : ""}">${esc(r.name)}${tags}</span>
+      <span class="name${r.state === "outside" ? " title" : ""}">${esc(r.name)}${tags}${labels}</span>
       <span class="count">${esc(age(Date.parse(r.modifiedAt), now).replace(" ago", ""))} · ${matches}</span>
       <span class="sub">${sub}</span>
       ${r.work ? `<span class="work">${highlight(r.work, regex)}</span>` : ""}

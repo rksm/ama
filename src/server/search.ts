@@ -22,10 +22,12 @@ import {
   type SearchResultJson,
 } from "../view/search.ts";
 import {
+  aiOnly,
   closedAddress,
   conversationAddress,
   findMachine,
   iso,
+  labelsOf,
   shortFolder,
   splitName,
   statusOf,
@@ -300,6 +302,7 @@ function resultOf(
       name: s.name?.trim() || `${s.harness} session ${s.id.slice(0, 8)}`,
       model: s.model ?? null,
       workspace: null,
+      labels: [],
       configDir: s.session.configDir ? shortFolder(s.session.configDir) : null,
       work: null,
       closedAt: null,
@@ -322,7 +325,11 @@ function resultOf(
     ? conversationAddress(target.label, s.id)
     : closedAddress(target.label, s.id);
   const name = `${target.label}:${s.id}`;
-  const workspaceId = agent?.record.workspaceId;
+  const workspace = view?.workspaces.find(
+    (w) => w.id === agent?.record.workspaceId,
+  );
+  // A hidden sub-agent has no view in the store, so no labels but a closed entry's.
+  const fromAi = agent ? aiOnly(agent, workspace) : [];
   return {
     ...base,
     state: open ? "open" : "closed",
@@ -331,11 +338,9 @@ function resultOf(
     parentId: s.parentId ?? null,
     name: (agent ?? entry)?.record.name || s.name?.trim() || s.id,
     model: (agent?.model ?? entry?.model)?.model ?? s.model ?? null,
-    workspace:
-      view?.workspaces.find((w) => w.id === workspaceId)?.label ??
-      entry?.workspaceLabel ??
-      s.workspace ??
-      null,
+    workspace: workspace?.label ?? entry?.workspaceLabel ?? s.workspace ?? null,
+    labels: agent ? labelsOf(agent, workspace) : (entry?.labels ?? []),
+    ...(fromAi.length && { aiLabels: fromAi }),
     configDir: null,
     work: (agent?.summary ?? entry?.summary)?.summary.work ?? null,
     closedAt: open ? null : iso(s.closedAt ?? entry?.closedAt ?? null),

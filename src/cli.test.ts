@@ -1020,6 +1020,8 @@ function result(patch: Partial<SearchResultJson>): SearchResultJson {
     harness: "claude",
     model: null,
     workspace: "alpha",
+    labels: ["ama", "urgent"],
+    aiLabels: ["urgent"],
     cwd: "/home/sample/projects/demo",
     configDir: null,
     work: "Fixes the deploy.",
@@ -1113,6 +1115,7 @@ const SEARCH: SearchAnswerJson = {
       modifiedAt: "2026-12-01T12:00:00Z",
       address: "/closed/storm/gone-1",
       amaLink: "ama:storm:gone-1",
+      labels: ["old"],
       resumeCommand: "cd '/home/sample/old' && claude --resume 'c-2'",
       matches: 1,
       matchesMore: true,
@@ -1126,6 +1129,7 @@ const SEARCH: SearchAnswerJson = {
       name: "Fix CI",
       harness: "codex",
       workspace: null,
+      labels: [],
       configDir: "~/.codex-private",
       work: null,
       modifiedAt: "2026-11-30T12:00:00Z",
@@ -1149,17 +1153,17 @@ const SEARCH: SearchAnswerJson = {
   ],
 };
 
-test("search Markdown shows the machines, then each session with its links, resume command, and matches", () => {
+test("search Markdown shows the machines, then each session with its links, labels, resume command, and matches", () => {
   expect(searchMarkdown(SEARCH, NOW)).toBe(
     [
       'Session search: "deploy" — 9+ matches in 3 sessions',
       "Machines: storm 3 sessions, partial, 2 files unchecked; agent-1 offline (ssh: no route); tuxedo timed out; airy failed: machine runs an older ama without session search",
       "",
-      `- **[deploy fixer](ama:storm:open-1#${BLOCK})** (open, working · claude · storm · ~/projects/demo · 5 min ago · 3 matches)`,
+      `- **[deploy fixer](ama:storm:open-1#${BLOCK})** #ama #urgent (open, working · claude · storm · ~/projects/demo · 5 min ago · 3 matches)`,
       "  Fixes the deploy.",
       `  - prompt (${when(Date.parse("2026-12-03T11:41:00Z"))}): please fix the deploy [jump](ama:storm:open-1#${BLOCK})`,
       "  - tool Bash: just deploy",
-      "- **[old \\[work\\]](ama:storm:gone-1)** (closed · claude · storm · ~/projects/demo · 2 d ago · 1+ matches)",
+      "- **[old \\[work\\]](ama:storm:gone-1)** #old (closed · claude · storm · ~/projects/demo · 2 d ago · 1+ matches)",
       "  Resume on storm: `cd '/home/sample/old' && claude --resume 'c-2'`",
       "- **Fix CI** (outside · codex · storm · ~/projects/demo · 3 d ago · 5 matches)",
       "  Resume on storm: `cd '/home/sample/x' && CODEX_HOME='/home/sample/.codex-private' codex resume '019b'`",

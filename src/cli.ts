@@ -908,7 +908,9 @@ function resultLines(r: SearchResultJson, now: number): string[] {
     age(Date.parse(r.modifiedAt), now),
     `${r.matches}${r.matchesMore ? "+" : ""} matches`,
   ].filter(Boolean);
-  const lines = [`- **${title}** (${facts.join(" · ")})`];
+  const lines = [
+    `- **${title}**${hashtags(r.labels ?? [])} (${facts.join(" · ")})`,
+  ];
   if (r.work) lines.push(`  ${oneLine(r.work)}`);
   if (r.resumeCommand)
     lines.push(`  Resume on ${r.machine}: ${codeSpan(r.resumeCommand)}`);

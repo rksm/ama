@@ -115,6 +115,8 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
         name: "found-a",
         model: "opus",
         workspace: "search",
+        labels: ["ama", "userscripts"],
+        aiLabels: ["userscripts"],
         work: "Ports the TamperMonkey script to the extension",
         address: "/agents/local/found-a",
         amaLink: "ama:local:found-a",
@@ -143,6 +145,7 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
         state: "closed",
         agentId: "gone-b",
         name: "gone-b",
+        labels: ["old"],
         closedAt: at(60 * MINUTE),
         address: "/closed/local/gone-b",
         amaLink: "ama:local:gone-b",
@@ -769,6 +772,36 @@ test("PgDn and PgUp, C-v and M-v, scroll the page and leave the selection", asyn
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
+});
+
+test("a session's heading shows its labels as tags, the AI's alone marked", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  const labels = await js<[string, string, string[]][]>(
+    `[...document.querySelectorAll("#results .head")].map((head) => [
+      head.querySelector(".name").firstChild.textContent,
+      head.querySelector(".labels")?.textContent ?? "",
+      [...head.querySelectorAll(".labels .label-chip.ai")].map((chip) => chip.textContent),
+    ])`,
+  );
+  expect(labels).toEqual([
+    ["found-a", ":ama:userscripts:", ["userscripts"]],
+    ["Tampermonkey on away", "", []],
+    ["gone-b", ":old:", []],
+    ["Fix the tampermonkey loader", "", []],
+  ]);
+  // The tags stand apart from the name, in the plain weight.
+  const [gap, weight] = await js<[number, string]>(
+    `(() => {
+      const tags = document.querySelector("#results .head .labels");
+      const name = tags.parentElement.firstChild;
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      return [tags.getBoundingClientRect().left - range.getBoundingClientRect().right, getComputedStyle(tags).fontWeight];
+    })()`,
+  );
+  expect(gap).toBeGreaterThan(5);
+  expect(weight).toBe("400");
 });
 
 test("the longest states, in progress and not summarized, end before the session's name", async () => {

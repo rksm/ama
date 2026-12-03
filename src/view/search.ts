@@ -314,6 +314,14 @@ export interface SearchResultJson {
   harness: string;
   model: string | null;
   workspace: string | null;
+  /**
+   * The agent's labels, its workspace's included, in the order of their
+   * names: none for a session outside ama. Missing in a snapshot that the
+   * page kept from before labels.
+   */
+  labels?: string[];
+  /** Those of `labels` that only the AI summary gave an open agent, when there are any. */
+  aiLabels?: string[];
   cwd: string | null;
   /** Short non-default config folder for outside sessions (e.g. "~/.codex-private"), else null. */
   configDir: string | null;
