@@ -615,7 +615,7 @@ test("a buffer lives while a window shows it, comes back at its place after its 
 // ---------------------------------------------------------------------------
 // The active window (W2.4)
 
-test("s-f, s-b, s-p, and s-n move to the window in their direction and stop at an edge, and C-x o goes through all of them", async () => {
+test("s-f, s-b, s-p, and s-n, and M-s- with the arrows, move to the window in their direction and stop at an edge, and C-x o goes through all of them", async () => {
   // 1 over 3 on the left, 2 on the right.
   await press("C-x 3");
   await press("C-x 2");
@@ -625,6 +625,10 @@ test("s-f, s-b, s-p, and s-n move to the window in their direction and stop at a
     ["s-b", "1"],
     ["s-n", "3"],
     ["s-p", "1"],
+    ["M-s-<right>", "2"],
+    ["M-s-<left>", "1"],
+    ["M-s-<down>", "3"],
+    ["M-s-<up>", "1"],
     ["C-x o", "3"],
     ["C-x o", "2"],
     ["C-x o", "1"],

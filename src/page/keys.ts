@@ -380,23 +380,23 @@ export const WINDOWS = {
     {
       name: "windmove-right",
       label: "Go to the window on the right",
-      keys: ["s-f"],
+      keys: ["s-f", "M-s-→"],
     },
     {
       name: "windmove-left",
       label: "Go to the window on the left",
-      keys: ["s-b"],
+      keys: ["s-b", "M-s-←"],
     },
     {
       name: "windmove-up",
       label:
         "Go to the window above, into its prompt box first, or from the prompt box to the page and keep the prompt",
-      keys: ["s-p"],
+      keys: ["s-p", "M-s-↑"],
     },
     {
       name: "windmove-down",
       label: "Go to the prompt box while it shows, or to the window below",
-      keys: ["s-n"],
+      keys: ["s-n", "M-s-↓"],
     },
     {
       name: "switch-to-buffer",
