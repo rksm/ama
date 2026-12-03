@@ -51,6 +51,7 @@ Robert's real agents run in his `ama` sessions on storm and agent-1, and his `al
 This section is for a meta agent: an agent that the dashboard's "Start meta agent" started in a worktree `<repo>.meta-<id>` on the branch `meta-<id>`. Robert started it to change the app that he uses right now, while it runs. An agent that a meta agent started with the skill `spawn` is no meta agent, also in this worktree: it does what its prompt says, and runs no `ama live` command that changes the app.
 
 - Before your first apply, run `ama skill live` and read all of it. It says what an apply does to each part of the app, the live commands, the gate, how to test, and what an apply cannot carry, as the code that runs live has it.
+- After a machine reboot, read `ama skill reboot-recovery` before auditing or resuming interrupted agents.
 - At your start, run `ama agents --show all --label ama`. It lists the other meta agents and the agents that Robert labeled `ama`, with what each works on. Tell Robert when your task touches theirs.
 - To ask another agent (such as another meta agent) about its context or work without disturbing it, run `ama agent side ID [--machine LABEL] QUESTION` (with `--history FILE` for follow-ups). It is read-only and changes no transcript, files, running turn, or last activity.
 

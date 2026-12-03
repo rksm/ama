@@ -90,6 +90,28 @@ test("the skill quota names only options that ama quota has", () => {
   }
 });
 
+test("the skill reboot-recovery is served by ama skill, stays out of the plugin, and names only real ama agent commands", async () => {
+  const skill = SKILLS["reboot-recovery"] ?? "";
+  expect(skill).toMatch(/^---\nname: reboot-recovery\ndescription: .+\n/);
+  const commands = new Set(
+    [...skill.matchAll(/ama agent ([a-z-]+)/g)].map((m) => m[1] as string),
+  );
+  expect([...commands].sort()).toEqual([
+    "closed",
+    "get",
+    "interrupted",
+    "list",
+    "log",
+    "prompt",
+    "read",
+  ]);
+  for (const command of commands) {
+    expect(USAGE).toMatch(new RegExp(`^  ama agent ${command}\\b`, "m"));
+  }
+  await writeSkills(dir);
+  expect(readdirSync(skillsDir(dir))).not.toContain("reboot-recovery");
+});
+
 test("ama skill prints a skill's text, and names the skills for another name", async () => {
   const main = new URL("../main.ts", import.meta.url).pathname;
   const run = async (...args: string[]) => {

@@ -1158,6 +1158,7 @@ A start from a history starts a new conversation. When the profile's arguments n
 | ~ama agent restart <id>~ | Stops the unit and resumes the agent with the current code. It does not ask the old runner, so it also works on a runner that hangs. |
 | ~ama agent cd <id> <dir>~ | Waits until the agent is idle with an empty queue, and then restarts it in the folder, on its conversation and in its workspace. An agent cannot move itself, since its own turn would wait for it. |
 | ~ama agent closed~ | Lists closed agents, newest first, from a time on. |
+| ~ama agent interrupted~ | Read-only post-reboot audit of a session (including subagents): boot health, ~/tmp~ persistence, failed units, closed/unreadable records, mid-turn cutoffs, stopped background tasks, held queues, missing folders, ~runner.log~ errors, and bottom-up resume order. |
 | ~ama agent forget <id>~ | Deletes a closed agent's folder, and for an Antigravity agent its own =<Gemini folder>/ama/<id>= data folder (which holds its conversation). |
 | ~ama agent resume-after-boot~ | Resumes each agent that the last reboot closed. A marker file for the boot makes the automatic run happen once. |
 | ~ama workspace create~, ~rename~, ~move~ | Write a workspace file. |
@@ -3256,7 +3257,7 @@ The other commands need no dashboard:
 - ~ama show FILE [--title TITLE]~ shows an HTML page or a picture in the conversation of the agent that runs it ([[*Artifacts]]).
 - ~ama quota [--me | --agent ID] [--model MODEL] [--session NAME] [--format md|json]~ prints the model accounts' quota and forecasts from the snapshot pushed to this machine's runtime folder, and with ~--me~ or ~--agent ID~ adds that agent's and its local workers' spend and estimated quota window share ([[*Quota]]).
 - ~ama app [URL...]~ runs Ama, the desktop app, through ~$AMA_APP~ with any URLs to open, and fails when ~$AMA_APP~ is unset. ~ama app --settings [--config FILE]~ prints =config.yaml='s ~app~ section as JSON, for the app's bootstrap ([[*Config and ama app]]).
-- ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, ~close~, which tells it how it closes itself, ~quota~, which tells it how it checks model pool quota and paces work, and ~live~, which tells a meta agent how it changes the running app.
+- ~ama skill NAME~ prints one of the app's own skills: ~spawn~, which tells an agent how it starts another agent, ~show~, which tells it how it shows a page or a picture in its conversation, ~close~, which tells it how it closes itself, ~quota~, which tells it how it checks model pool quota and paces work, ~live~, which tells a meta agent how it changes the running app, ~clippy~, which holds Clippy's instructions, and ~reboot-recovery~, which guides Clippy and meta agents through post-reboot recovery.
 - ~ama run~ is an agent's runner, which only its unit starts.
 
 ** User service
