@@ -299,19 +299,23 @@ interface Memory {
 }
 
 /**
- * What the tab kept of its overview before each window kept its own.
+ * What the tab kept of its overview before each window kept its own. The
+ * first view without a memory of its own takes it, and the tab forgets it.
  * lessismore: only a tab that was open when that change went live holds
- * these keys, and a window without a memory of the overview takes them.
- * Revisit when no such tab is left, and delete this.
+ * these keys. Revisit when no such tab is left, and delete this.
  */
 function legacyMemory(): Memory {
   try {
-    const compact = sessionStorage.getItem("herdr-dashboard-tab-compact");
+    const keys = ["query", "collapsed", "compact"].map(
+      (key) => `herdr-dashboard-tab-${key}`,
+    );
+    const [query, collapsed, compact] = keys.map((key) =>
+      sessionStorage.getItem(key),
+    );
+    for (const key of keys) sessionStorage.removeItem(key);
     return {
-      query: sessionStorage.getItem("herdr-dashboard-tab-query"),
-      collapsed: JSON.parse(
-        sessionStorage.getItem("herdr-dashboard-tab-collapsed") ?? "null",
-      ),
+      query,
+      collapsed: JSON.parse(collapsed ?? "null"),
       compact: compact === null ? null : compact === "true",
     };
   } catch {

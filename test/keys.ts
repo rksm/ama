@@ -764,7 +764,7 @@ test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset
   expect(await agentPanes()).toHaveLength(4);
 });
 
-test("a window keeps its own filters, folds, and compact switch at /, a new tab starts from those saved last, without their search, and filters-per-tab: false turns that off", async () => {
+test("a window keeps its own filters, folds, and compact switch at /, a new tab starts from those saved last, without their search, a tab from before takes its old keys once, and filters-per-tab: false turns that off", async () => {
   const goTo = (url: string) => cdp("Page.navigate", { url });
   /** What the tab's one window remembers of its overview, from the saved layout. */
   const remembered = `JSON.parse(sessionStorage.getItem("ama-layout"))?.memory?.["/"]?.state`;
@@ -812,6 +812,23 @@ test("a window keeps its own filters, folds, and compact switch at /, a new tab 
   await until(`location.search === "?status=working&sort=status"`);
   expect(await folds()).toEqual(["other"]);
   expect(await compact()).toBe(false);
+  // A tab from before each window kept its own: the first overview without
+  // a memory takes the tab's old keys, and the tab forgets them.
+  const legacy = ["query", "collapsed", "compact"].map(
+    (key) => `herdr-dashboard-tab-${key}`,
+  );
+  await away(
+    `sessionStorage.clear(); ${otherTabSaved()}; ${JSON.stringify(legacy)}.forEach((key, i) => sessionStorage.setItem(key, ["show=done&search=old", '["old"]', "true"][i]))`,
+  );
+  await goTo(base);
+  await until(`location.search === "?show=done&search=old"`);
+  expect(await folds()).toEqual(["old"]);
+  expect(await compact()).toBe(true);
+  expect(
+    await js<(string | null)[]>(
+      `${JSON.stringify(legacy)}.map((key) => sessionStorage.getItem(key))`,
+    ),
+  ).toEqual([null, null, null]);
   // With filters-per-tab: false, as the page saw it last, "/" takes the
   // saved filters and folds in a window with its own too.
   await show("show=done&search=zzz");
