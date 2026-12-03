@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
@@ -1301,4 +1301,120 @@ test("ama agent start prints the target model's quota line to stderr while keepi
   expect(res.stderr).toContain(
     "quota (1 min ago): Claude (1/1 usable) · 7d 42%",
   );
+});
+
+test("search finds an agent's and an outside session's matches as JSON", async () => {
+  // rg and sh from this machine, next to the stand-ins.
+  const tools = [Bun.which("rg"), Bun.which("sh")].map((p) => dirname(p ?? ""));
+  const search = (...args: string[]) =>
+    ama(["agent", "search", ...args], "", {
+      PATH: [env.PATH, ...tools].join(":"),
+    });
+  const line = (text: string) =>
+    JSON.stringify({
+      type: "user",
+      message: { role: "user", content: text },
+      uuid: "u1",
+      parentUuid: null,
+      timestamp: "2026-11-01T09:00:00.000Z",
+      cwd: "/work",
+    });
+  const claudeId = "0a0a0a0a-1111-4222-8333-444444444444";
+  const otherId = "0b0b0b0b-1111-4222-8333-444444444444";
+  const projects = join(root, ".claude/projects/-work");
+  await mkdir(projects, { recursive: true });
+  await writeFile(join(projects, `${claudeId}.jsonl`), `${line("-v zebra")}\n`);
+  await writeFile(
+    join(projects, `${otherId}.jsonl`),
+    `${line("a zebra outside")}\n`,
+  );
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), "s1");
+  await mkdir(dir, { recursive: true });
+  const record: AgentRecord = {
+    proto: PROTO,
+    rev: 1,
+    id: "s1",
+    session: env.AMA_SESSION as string,
+    harness: "claude",
+    profile: { name: "claude", command: "claude", args: [], env: {} },
+    cwd: root,
+    name: "searcher",
+    workspace: { id: "w1", name: "one", folder: root },
+    parent: null,
+    createdAt: 1,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    conversation: {
+      source: "claude",
+      agent: "claude",
+      kind: "id",
+      value: claudeId,
+      configDir: join(root, ".claude"),
+    },
+    activity: "closed",
+    requests: [],
+    turns: 1,
+    readTurns: 1,
+    seq: 1,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: { at: 2, by: "request", reason: "closed", turn: false, call: null },
+  };
+  await writeWhole(join(dir, RECORD), record);
+
+  // --query=TEXT takes a text that starts with "-".
+  const res = await search("--query=-v zebra");
+  expect(res.stderr).toBe("");
+  expect(res.code).toBe(0);
+  expect(res.json()).toMatchObject({
+    partial: false,
+    unchecked: 0,
+    sessions: [{ id: "s1", origin: "ama", open: false, name: "searcher" }],
+  });
+  const all = await search("zebra", "--limit", "5");
+  expect(
+    all
+      .json()
+      .sessions.map((s: { id: string }) => s.id)
+      .sort(),
+  ).toEqual([otherId, "s1"].sort());
+  const outside = await search("zebra", "--state", "outside");
+  expect(outside.json().sessions.map((s: { id: string }) => s.id)).toEqual([
+    otherId,
+  ]);
+  const excluded = await search(
+    "zebra",
+    "--exclude-agent",
+    "s1",
+    "--harness",
+    "claude",
+  );
+  expect(excluded.json().sessions.map((s: { id: string }) => s.id)).toEqual([
+    otherId,
+  ]);
+
+  for (const bad of [
+    [],
+    ["   "],
+    ["--query", "zebra", "zebra"],
+    ["zebra", "--case", "loud"],
+    ["zebra", "--state", "gone"],
+    ["zebra", "--harness", "herdr"],
+    ["zebra", "--limit", "0"],
+    ["zebra", "--limit", "101"],
+    ["zebra", "--timeout", "-5"],
+    ["--regex", "--query", "("],
+  ]) {
+    const res = await search(...bad);
+    expect({ bad, code: res.code }).toEqual({ bad, code: 2 });
+  }
+
+  // The PATH of the stand-ins alone holds no rg.
+  const missing = await ama(["agent", "search", "zebra"]);
+  expect(missing.code).toBe(1);
+  expect(missing.stderr).toContain("rg is not installed on this machine");
 });

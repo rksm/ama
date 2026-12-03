@@ -30,10 +30,23 @@ import {
 } from "../conversation/antigravity-store.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
 import type { Answer } from "../conversation/question.ts";
+import {
+  SearchQueryError,
+  type SearchRecord,
+  searchSessions,
+} from "../conversation/search.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import {
+  DEFAULT_SEARCH_LIMIT,
+  MAX_SEARCH_LIMIT,
+  SEARCH_CASES,
+  SEARCH_HARNESSES,
+  SEARCH_STATES,
+  searchRegexError,
+} from "../view/search.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import { lines } from "./lines.ts";
@@ -209,6 +222,21 @@ export const USAGE = `Usage:
   ama agent forget ID
       Deletes a closed agent's folder, and an Antigravity agent's own data
       folder (which holds its conversation).
+  ama agent search [--query TEXT] [TEXT...] [--regex] [--word]
+                   [--case ignore|smart|sensitive]
+                   [--state all|open|closed|outside]
+                   [--harness all|claude|codex|pi|antigravity|grok]
+                   [--limit N] [--exclude-agent ID] [--timeout MS]
+                   [--folder DIR]...
+      Searches the shown prompts, replies, thinking, and tool runs of the
+      transcripts on this machine with ripgrep: of the session's agents,
+      open and closed, and of the sessions that ama did not start, in each
+      harness's config folders in the home folder, in those that the
+      records name, and in each DIR. It prints one JSON object with the
+      newest sessions that match, up to N (40 by default, at most 100),
+      also when the search stopped early, which its "partial" says. Give
+      a text that starts with "-" as --query=TEXT. --case defaults to
+      ignore, and --timeout to 25000 ms.
 
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
       Creates a workspace after the workspace ID, or after the last one, and
@@ -226,6 +254,9 @@ the session that config.yaml names for it. Folders and files are then the
 other machine's.
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments; 3 the wait ran
 out; 255 SSH failed.`;
+
+/** How long a search may take, in ms. */
+const SEARCH_TIMEOUT_MS = 25_000;
 
 /** How long an agent must stay done before a wait ends. AMA_SETTLE_MS takes its place, for the tests. */
 const SETTLE_MS = 1000;
@@ -862,6 +893,71 @@ const AGENT_COMMANDS: Record<string, Command> = {
     await forgetAgent(paths, session, oneId(positionals), env);
     return 0;
   },
+
+  async search(args, env) {
+    const { values, positionals } = parse(args, {
+      query: { type: "string" },
+      regex: { type: "boolean" },
+      word: { type: "boolean" },
+      case: { type: "string" },
+      state: { type: "string" },
+      harness: { type: "string" },
+      limit: { type: "string" },
+      "exclude-agent": { type: "string" },
+      timeout: { type: "string" },
+      folder: { type: "string", multiple: true },
+    });
+    const { paths } = sessionOf(values, env);
+    if (values.query !== undefined && positionals.length > 0) {
+      throw new UsageError("give the text with --query or as TEXT, not both");
+    }
+    const query = values.query ?? positionals.join(" ");
+    if (query.trim() === "") throw new UsageError("give the text to find");
+    const regex = values.regex === true;
+    const word = values.word === true;
+    const searchCase = choice("--case", values.case, SEARCH_CASES, "ignore");
+    const error = searchRegexError({ q: query, regex, word, case: searchCase });
+    if (error) throw new UsageError(error);
+    const limit = values.limit ?? String(DEFAULT_SEARCH_LIMIT);
+    if (!/^\d+$/.test(limit) || +limit < 1 || +limit > MAX_SEARCH_LIMIT) {
+      throw new UsageError(
+        `--limit takes a whole number from 1 to ${MAX_SEARCH_LIMIT}`,
+      );
+    }
+    const timeout = values.timeout ?? String(SEARCH_TIMEOUT_MS);
+    if (!/^\d+$/.test(timeout) || +timeout < 1) {
+      throw new UsageError("--timeout takes a whole number of ms above 0");
+    }
+    // The open and closed records alike: a record that cannot be read is
+    // left out, as the watch leaves it out.
+    const records: SearchRecord[] = [];
+    for (const id of await readdir(paths.agents).catch((): string[] => [])) {
+      const record = await readRecord(join(paths.agents, id)).catch(() => null);
+      if (record) records.push(record);
+    }
+    try {
+      const answer = await searchSessions({
+        query,
+        regex,
+        word,
+        case: searchCase,
+        state: choice("--state", values.state, SEARCH_STATES, "all"),
+        harness: choice("--harness", values.harness, SEARCH_HARNESSES, "all"),
+        limit: Number(limit),
+        excludeAgent: values["exclude-agent"] ?? null,
+        timeoutMs: Number(timeout),
+        folders: values.folder ?? [],
+        home: env.HOME || homedir(),
+        records,
+      });
+      // Bun.write returns once all of it went out, also to a pipe.
+      await Bun.write(Bun.stdout, `${JSON.stringify(answer)}\n`);
+      return 0;
+    } catch (err) {
+      if (err instanceof SearchQueryError) throw new UsageError(err.message);
+      throw err;
+    }
+  },
 };
 
 /** Deletes a closed agent's folder, and an Antigravity agent's own data folders. */
@@ -1472,6 +1568,18 @@ function timeOf(value: string): number {
   const time = /^\d+$/.test(value) ? Number(value) : Date.parse(value);
   if (Number.isNaN(time)) throw new UsageError(`no time ${value}`);
   return time;
+}
+
+/** The flag's value, one of `allowed`, or `fallback` without one. */
+function choice<T extends string>(
+  flag: string,
+  value: string | undefined,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  if (value === undefined) return fallback;
+  if ((allowed as readonly string[]).includes(value)) return value as T;
+  throw new UsageError(`${flag} takes one of ${allowed.join(", ")}`);
 }
 
 function positiveNumber(flag: string, value: string): number {

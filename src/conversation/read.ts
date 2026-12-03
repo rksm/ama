@@ -154,7 +154,7 @@ export type Ssh = readonly string[] | null;
 type Parse = (line: unknown, previous: unknown, at?: number) => Item[];
 
 /** Each harness's parser, with the view blocks of Clippy's prompts split off (entries.ts). */
-const PARSERS: Record<string, Parse> = Object.fromEntries(
+export const PARSERS: Record<string, Parse> = Object.fromEntries(
   Object.entries({
     claude: claudeItems,
     codex: codexItems,

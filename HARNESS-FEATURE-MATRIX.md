@@ -223,6 +223,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Answer a request in the question form          | yes    | yes   | yes | yes         | `src/page/question-form.ts`, the runner's `answer`            |
 | Recommended reply (`C-c C-r`)                  | yes    | yes   | yes | not checked | `src/server/reply.ts`                                         |
 | Prompt search (`M-r`) finds its prompts        | yes    | yes   | yes | not checked | `src/conversation/history.ts`                                 |
+| Session search (`ama agent search`) finds its shown entries | yes | yes | yes | yes | `LAYOUTS` and `locate` in `src/conversation/search.ts`; Grok's `updates.jsonl` too. Codex's and Pi's child threads and Claude's subagents fold into their parent; Antigravity's children show as sessions of their own |
 | Rename and move an agent                       | yes    | yes   | yes | yes         | `src/page/runner-actions.ts`, the runner's `set`              |
 | Mark read and unread                           | yes    | yes   | yes | yes         | the record's `readTurns`                                      |
 | Close                                          | yes    | yes   | yes | yes         | the runner's `close`                                          |
