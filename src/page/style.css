@@ -105,14 +105,6 @@
   font-style: normal;
   size-adjust: 100.8%;
 }
-/* A note's source (note.ts): Ama Sans with its upright face alone. The
-   styled copy under the note's field can then make a word bold or slant
-   it, and no letter changes its width. */
-@font-face {
-  font-family: "Ama Sans Edit";
-  src: url("./fonts/ama-sans-400.woff2") format("woff2");
-  size-adjust: 100.8%;
-}
 @font-face {
   font-family: "Ama Sans";
   src: url("./fonts/ama-sans-400-italic.woff2") format("woff2");
@@ -1113,17 +1105,19 @@ a.work:focus-visible {
 /*
  * The prompt box frames OverType's editor and the Send button in its
  * bottom-right corner. agent-panel.ts keeps the text clear of the button.
- * It holds its text in Iosevka (agent-panel.ts).
+ * It holds its text in Iosevka (agent-panel.ts). A .text-editor holds the
+ * same editor outside the panel: the conversation's block editor, and a
+ * note's edit (note.ts).
  */
 .agent-panel .prompt-box,
-.block-editor .prompt-box {
+.text-editor .prompt-box {
   position: relative;
   background: var(--bg);
   border: 1px solid var(--dim);
   border-radius: 3px;
 }
 .agent-panel .prompt-box:focus-within,
-.block-editor .prompt-box:focus-within {
+.text-editor .prompt-box:focus-within {
   outline: 2px solid var(--focus);
   outline-offset: -1px;
 }
@@ -1134,12 +1128,28 @@ a.work:focus-visible {
    OverType draws the caret in --cursor. */
 @supports (caret-shape: block) {
   :root[data-emacs-selection] .agent-panel :is(input, textarea),
-  :root[data-emacs-selection] .block-editor textarea {
+  :root[data-emacs-selection] .text-editor textarea {
     caret-shape: block;
     caret-animation: manual;
     --cursor: color-mix(in srgb, var(--focus) 70%, transparent);
     caret-color: var(--cursor);
   }
+}
+/* The block editor, and a note's edit without the monospace switch, set
+   their text in prose. Ama Sans's bold and italic letters are wider than
+   its regular ones, and OverType's copy of the text must stay in line with
+   the textarea's. So the copy keeps the regular letters, and a stroke
+   marks bold text. */
+:is(.block-editor, body:not(.edit-mono) .note-editor)
+  .overtype-preview
+  :is(strong, .header, h1, h2, h3) {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  font-weight: inherit !important;
+  -webkit-text-stroke: 0.04em currentColor;
+}
+:is(.block-editor, body:not(.edit-mono) .note-editor) .overtype-preview em {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
+  font-style: inherit !important;
 }
 /*
  * The agent's commands or files that the word at the cursor matches
@@ -1148,7 +1158,7 @@ a.work:focus-visible {
  * conversation page's dock scroll and would cut off a list that floats.
  */
 .agent-panel .completion,
-.block-editor .completion,
+.text-editor .completion,
 #start-dialog .completion {
   max-height: var(--pane-max, min(40cqh, 300px));
   overflow: auto;
@@ -1161,7 +1171,7 @@ a.work:focus-visible {
   font: 13px / 1.5 var(--mono);
 }
 .agent-panel .completion [role="option"],
-.block-editor .completion [role="option"],
+.text-editor .completion [role="option"],
 #start-dialog .completion [role="option"] {
   display: flex;
   gap: 12px;
@@ -1171,17 +1181,17 @@ a.work:focus-visible {
   white-space: nowrap;
 }
 .agent-panel .completion [aria-selected="true"],
-.block-editor .completion [aria-selected="true"],
+.text-editor .completion [aria-selected="true"],
 #start-dialog .completion [aria-selected="true"] {
   background: var(--sel);
 }
 .agent-panel .completion .name,
-.block-editor .completion .name,
+.text-editor .completion .name,
 #start-dialog .completion .name {
   flex: none;
 }
 .agent-panel .completion .description,
-.block-editor .completion .description,
+.text-editor .completion .description,
 #start-dialog .completion .description {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1192,7 +1202,7 @@ a.work:focus-visible {
  * text, at the cursor, and moves the copy's text after it aside.
  */
 .agent-panel .overtype-preview .copilot,
-.block-editor .overtype-preview .copilot {
+.text-editor .overtype-preview .copilot {
   /* biome-ignore lint/complexity/noImportantStyles: OverType's theme colors the copy's elements with !important */
   color: var(--dim) !important;
   font-weight: normal;
@@ -1205,9 +1215,9 @@ a.work:focus-visible {
  * textarea's. It takes the copy's padding.
  */
 .agent-panel .overtype-preview .snippet-layer,
-.block-editor .overtype-preview .snippet-layer,
+.text-editor .overtype-preview .snippet-layer,
 .agent-panel .overtype-preview .cursor-layer,
-.block-editor .overtype-preview .cursor-layer {
+.text-editor .overtype-preview .cursor-layer {
   position: absolute;
   top: 0;
   left: 0;
@@ -1221,7 +1231,7 @@ a.work:focus-visible {
  * which repeats the box's whole text unseen. An empty field shows as a thin line.
  */
 .agent-panel .overtype-preview .snippet-field,
-.block-editor .overtype-preview .snippet-field {
+.text-editor .overtype-preview .snippet-field {
   border-radius: 2px;
   background: color-mix(in srgb, var(--working) 18%, transparent);
   outline: 1px solid color-mix(in srgb, var(--working) 45%, transparent);
@@ -1233,11 +1243,11 @@ a.work:focus-visible {
  * its place. OverType's reset takes borders and shadows off.
  */
 .agent-panel .overtype-preview .fake-cursor,
-.block-editor .overtype-preview .fake-cursor {
+.text-editor .overtype-preview .fake-cursor {
   outline: 1px solid var(--text);
 }
 .agent-panel .overtype-preview .cursor-region,
-.block-editor .overtype-preview .cursor-region {
+.text-editor .overtype-preview .cursor-region {
   background: color-mix(in srgb, var(--text) 20%, transparent);
 }
 /* The prompts that a runner's agent queued, one line each (agent-panel.ts). */
@@ -1362,7 +1372,7 @@ a.work:focus-visible {
 /* .icon sets display, which would beat the hidden attribute. */
 .agent-panel .stop[hidden],
 .agent-panel .accept[hidden],
-.block-editor .accept[hidden] {
+.text-editor .accept[hidden] {
   display: none;
 }
 /* Copilot's accept button (copilot.ts) is for a touch screen, whose keyboard
@@ -1370,7 +1380,7 @@ a.work:focus-visible {
    margin stays as it is. */
 @media not (pointer: coarse) {
   .agent-panel .accept,
-  .block-editor .accept {
+  .text-editor .accept {
     display: none;
   }
 }

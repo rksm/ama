@@ -4979,7 +4979,7 @@ export function openConversation(
       if (entry?.kind !== "prompt" && entry?.kind !== "reply")
         return echo("Select a prompt or a reply");
       const refusal = editRefusal(entry);
-      const box = el("div", "block-editor");
+      const box = el("div", "block-editor text-editor");
       // Static markup only: the entry's text goes into the editor as its value.
       box.innerHTML = `
       <div class="prompt-box"><div class="prompt-editor"></div></div>
@@ -5127,6 +5127,11 @@ export function openConversation(
       return blockEditor?.box.contains(document.activeElement)
         ? blockEditor
         : null;
+    }
+
+    /** The editor that the writing keys act on: the block editor's or a note's while it has the focus, else the prompt box. */
+    function writingText() {
+      return focusedEditor()?.text ?? margin.focusedText() ?? agentPanel;
     }
 
     /** Saves the edit: the server copies the conversation with the new text and resumes the copy. */
@@ -5355,6 +5360,11 @@ export function openConversation(
       open: (address) => go(root, address),
       copy: (text) => void copyLong(text, "text"),
       echo,
+      // As the block editor's: a closed agent has no live commands.
+      writing: {
+        agent: () => (closed ? null : { machine, pane }),
+        entries: loaded,
+      },
       signal,
     });
 
@@ -6367,9 +6377,9 @@ export function openConversation(
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),
       "answer-question": () => agentPanel.answerQuestion(),
-      // The writing keys act on the block editor while it has the focus, and
-      // else on the prompt box.
-      newline: (arg) => (focusedEditor()?.text ?? agentPanel).newline(arg),
+      // The writing keys act on the block editor or a note while it has the
+      // focus, and else on the prompt box.
+      newline: (arg) => writingText().newline(arg),
       ...agentPanel.immediateSend,
       // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {
@@ -6387,25 +6397,22 @@ export function openConversation(
       "stage-prompt": () => agentPanel.stagePrompt(),
       "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
       "take-out-queued": () => agentPanel.takeOutQueued(),
-      "complete-word": () =>
-        (focusedEditor()?.text ?? agentPanel).completeWord(),
-      "complete-file": () =>
-        (focusedEditor()?.text ?? agentPanel).completeFile(),
+      "complete-word": () => writingText().completeWord(),
+      "complete-file": () => writingText().completeFile(),
       ...(Object.fromEntries(
         COPILOT.map(({ name }) => [
           name,
-          () =>
-            (focusedEditor()?.text.copilotCommands ?? agentPanel.copilot)[
-              name
-            ](),
+          () => {
+            const text = focusedEditor()?.text ?? margin.focusedText();
+            return (text?.copilotCommands ?? agentPanel.copilot)[name]();
+          },
         ]),
       ) as typeof agentPanel.copilot),
-      "insert-snippet": () =>
-        void (focusedEditor()?.text ?? agentPanel).insertSnippet(),
-      "new-snippet": () => (focusedEditor()?.text ?? agentPanel).newSnippet(),
-      "insert-date": () => (focusedEditor()?.text ?? agentPanel).insertDate(),
-      indent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("in"),
-      outdent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("out"),
+      "insert-snippet": () => void writingText().insertSnippet(),
+      "new-snippet": () => writingText().newSnippet(),
+      "insert-date": () => writingText().insertDate(),
+      indent: () => writingText().shiftLines("in"),
+      outdent: () => writingText().shiftLines("out"),
     };
 
     const {

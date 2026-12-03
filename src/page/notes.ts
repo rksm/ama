@@ -53,7 +53,7 @@ import {
   registerKeys,
   showTitle,
 } from "./keyboard.ts";
-import { NOTES } from "./keys.ts";
+import { COPILOT, NOTES } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, showMenu } from "./menu.ts";
 import {
@@ -747,6 +747,9 @@ export function openNotes(
       say("Write the note. ESC is done, and an empty note goes again");
     }
 
+    /** The edited note's editor, which the writing keys act on. */
+    const writing = () => editor.current()?.text;
+
     /** Runs `act` on the selected note, or says that none is. */
     const onNote = (act: (note: Note, el: HTMLElement) => unknown) => () => {
       const chosen = selectedNote();
@@ -1142,6 +1145,23 @@ export function openNotes(
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
+      // The writing keys apply only in a note's field, as in the prompt box.
+      // Its C-c ' opens the note's file (note-in-editor).
+      newline: (arg) => writing()?.newline(arg),
+      edit: onNote((note) => void openNoteFile(note, signal)),
+      "complete-word": () => writing()?.completeWord(),
+      "complete-file": () => writing()?.completeFile(),
+      ...(Object.fromEntries(
+        COPILOT.map(({ name }) => [
+          name,
+          () => writing()?.copilotCommands[name](),
+        ]),
+      ) as Record<(typeof COPILOT)[number]["name"], () => unknown>),
+      "insert-snippet": () => void writing()?.insertSnippet(),
+      "new-snippet": () => writing()?.newSnippet(),
+      "insert-date": () => writing()?.insertDate(),
+      indent: () => writing()?.shiftLines("in"),
+      outdent: () => writing()?.shiftLines("out"),
     };
 
     const keys = registerKeys(

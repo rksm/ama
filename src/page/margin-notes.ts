@@ -10,9 +10,11 @@
 // keys (keys.ts, NOTE and NOTE_EDITOR) act on the note that holds it. The
 // block point skips the margin, and has no block while the keys are here.
 
+import type { Entry } from "../conversation/entries.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentName } from "../view/agent-links.ts";
 import { isNoteOf, type Note, noteQuery, noteTitle } from "../view/notes.ts";
+import type { TextEditor } from "./agent-panel.ts";
 import type { PrefixArg } from "./keys.ts";
 import { showMenu } from "./menu.ts";
 import {
@@ -33,6 +35,7 @@ import {
   pointAfterEdit,
   pointIn,
   setMono,
+  showMono,
   showNote,
   shownPlace,
   toggleDone,
@@ -91,6 +94,8 @@ export interface Margin {
   selected(key: string | undefined): void;
   /** N: a new note on a block, with a quote of its text or without, and its edit starts. */
   write(source: { link: string; what: string }, quote?: string): Promise<void>;
+  /** The edited note's editor while its field has the focus: the writing keys act on it. */
+  focusedText(): TextEditor | null;
 }
 
 function savedShows(): boolean {
@@ -120,9 +125,16 @@ export function createMargin(options: {
   open: (address: string) => void;
   copy: (text: string) => void;
   echo: (text: string, stay?: boolean) => void;
+  /** What the note editor's completion offers, as the block editor's (noteEditor). */
+  writing: {
+    agent: () => { machine: string; pane: string } | null;
+    entries: () => readonly Entry[];
+  };
   signal: AbortSignal;
 }): Margin {
   const { view, signal, echo } = options;
+  // The monospace switch that another tab or an earlier page set.
+  showMono();
   let shows = savedShows();
   /** The note that the keys are in, or null while the blocks have them. */
   let current: string | null = null;
@@ -144,6 +156,7 @@ export function createMargin(options: {
 
   const editor = noteEditor({
     signal,
+    ...options.writing,
     resized: () => measure(),
     // A click elsewhere ended the edit: the point stays where the click put it.
     left: () => {
@@ -721,5 +734,9 @@ export function createMargin(options: {
       queueMicrotask(placeCommands);
     },
     write,
+    focusedText: () => {
+      const edit = editor.current();
+      return edit?.field === document.activeElement ? edit.text : null;
+    },
   };
 }

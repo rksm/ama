@@ -1,21 +1,21 @@
 /*
  * A note (note.ts), on the notes page (notes.css) and beside a
  * conversation's blocks (conversation.css), which import this sheet.
- * style.css holds the notes' colors and the source's font. A note shows
- * rendered, or as its source while it is edited. Both forms stand on one
- * grid of rows, in one font and size, so a note keeps its height when it
- * changes its form. --lh is the height of every row.
+ * style.css holds the notes' colors and the prompt box's look, which a
+ * note's edit shares. A note shows rendered, or as its source while it is
+ * edited. Both forms stand on one grid of rows, in one font and size, so a
+ * note keeps its height when it changes its form. --lh is the height of
+ * every row.
  */
 .note-text {
   --size: 16px;
   --lh: 25px;
-  --nf: "Ama Sans Edit", var(--prose);
   position: relative;
   border-radius: 3px;
   cursor: text;
   font: var(--size) / var(--lh) var(--prose);
 }
-:is(.note-md, .note-under, .note-src, .note-mirror) {
+.note-md {
   margin: 0;
   padding: 6px 8px;
   overflow-wrap: break-word;
@@ -96,90 +96,27 @@
   text-decoration: line-through;
   text-decoration-color: var(--edge);
 }
-/* The source form: the field's own text is clear, and a styled copy of it
-   shows through from below. A third copy, hidden, measures the caret. */
-.note-text.source {
-  background: var(--bg);
-  outline: 1px solid var(--focus);
+/* The source form: the prompt box's editor (note.ts), in the note's font,
+   size, and rows, so its frame's border and the editor's padding put the
+   text where the rendered note's stood. With the monospace switch, the
+   pages' switch, it keeps the prompt box's own Iosevka, size, and rows. */
+body:not(.edit-mono) .note-editor .overtype-wrapper {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType sets its font on the element itself */
+  --instance-font-family: var(--prose) !important;
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  --instance-font-size: var(--size) !important;
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  --instance-line-height: var(--lh) !important;
 }
-:is(.note-under, .note-src, .note-mirror) {
-  font: var(--size) / var(--lh) var(--nf);
-  white-space: pre-wrap;
-  letter-spacing: normal;
+/* The completion's list, the frame, and Copilot's accept button, which
+   shows on a touch screen while a suggestion shows (style.css). */
+.note-editor {
+  display: flex;
+  flex-direction: column;
 }
-:is(.note-under, .note-mirror) {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.note-mirror {
-  visibility: hidden;
-}
-.note-src {
-  position: relative;
-  display: block;
-  width: 100%;
-  color: transparent;
-  caret-color: var(--text);
-  background: none;
-  border: 0;
-  outline: 0;
-  resize: none;
-  overflow: hidden;
-}
-.note-src::selection {
-  color: transparent;
-  background: color-mix(in srgb, var(--focus) 34%, transparent);
-}
-.note-src::placeholder {
-  color: var(--dim);
-}
-/* The copy's styles change no letter's width. Ama Sans is wider in bold, so
-   its bold is a stroke around the same letters. */
-.s-m {
-  color: var(--dim);
-}
-:is(.s-h, .s-b) {
-  -webkit-text-stroke: 0.55px currentColor;
-}
-.s-h {
-  font-weight: 400;
-}
-.s-i {
-  font-style: italic;
-}
-.s-c {
-  background: var(--code);
-  border-radius: 2px;
-}
-.s-l {
-  text-decoration: underline;
-  text-decoration-color: var(--dim);
-  text-underline-offset: 3px;
-}
-.s-quote {
-  color: var(--dim);
-}
-:is(.s-code, .s-fence) {
-  margin-inline: -8px;
-  padding-inline: 8px;
-  background: var(--code);
-}
-.s-fence {
-  color: var(--dim);
-}
-/* The monospace edit, the pages' switch: the source in the fields' font and
-   size, as ama's other editors show it. Its rows are not the rendered
-   note's, so the note changes its height when the edit starts. Iosevka
-   keeps its widths in bold. */
-.edit-mono .note-text.source {
-  --size: 14px;
-  --lh: 21px;
-  --nf: var(--mono);
-}
-.edit-mono .note-text.source :is(.s-h, .s-b) {
-  -webkit-text-stroke: 0;
-  font-weight: 600;
+.note-editor .accept {
+  align-self: flex-end;
+  margin-top: 4px;
 }
 /* The box that says whether a note is done. */
 .note-check {
@@ -247,8 +184,7 @@
 }
 /* On a phone: a field's text is 16 px, so the page does not zoom, and every note shows its buttons. */
 @media (pointer: coarse) {
-  .note-text,
-  .edit-mono .note-text.source {
+  .note-text {
     --size: 16px;
     --lh: 24px;
   }

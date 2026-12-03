@@ -2,13 +2,14 @@
 // beside a conversation's blocks (margin-notes.ts) do with a note
 // (BRIEF.org, "Notes"). A note is one Markdown text. It shows rendered, and
 // the page's point (point.ts) moves through its text as through a
-// conversation's blocks. RET or e turns the note into its source, in a text
-// field that saves as it changes, and ESC turns it back. Both forms stand on
-// one grid of lines: a line of the source is a row of the rendered note, a
-// blank line a gap of one row, and a list item's text starts where it
-// starts in the source. So a note keeps its height, and the cursor its
-// place, when the note changes its form.
+// conversation's blocks. RET or e turns the note into its source, in the
+// prompt box's editor (createTextEditor), which saves as it changes, and ESC
+// turns it back. Both forms stand on one grid of lines: a line of the source
+// is a row of the rendered note, a blank line a gap of one row, and a list
+// item's text starts where it starts in the source. So a note keeps its
+// height, and the cursor its place, when the note changes its form.
 
+import type { Entry } from "../conversation/entries.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type Note,
@@ -17,12 +18,20 @@ import {
   sourceAgent,
 } from "../view/notes.ts";
 import { splitName } from "../view/view.ts";
-import { AnswerError, post, postJson } from "./agent-panel.ts";
-import { esc, labelChip } from "./html.ts";
+import {
+  AnswerError,
+  createTextEditor,
+  post,
+  postJson,
+  type TextEditor,
+} from "./agent-panel.ts";
+import { pointLine } from "./avy-ui.ts";
+import { esc, ICONS, labelChip } from "./html.ts";
 import { cancel, echo } from "./keyboard.ts";
 import { agentLabels, pickLabels } from "./labels.ts";
 import { inline } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
+import { savedCompletion } from "./start.ts";
 import { store } from "./store.ts";
 
 /** Where new-note goes: the notes page, which starts a new note's edit. */
@@ -44,8 +53,8 @@ export function shortTitle(note: Note, max = 44): string {
 // ---------------------------------------------------------------------------
 // The two forms
 
-/** The font of the source, which the markers' widths come from (style.css). */
-const EDIT_FONT = '100px "Ama Sans Edit"';
+/** The font of the source in the editor, which the markers' widths come from (note.css). */
+const EDIT_FONT = '100px "Ama Sans"';
 /** The width of each marker in em, once the edit font loaded. It depends on the font alone. */
 const widths = new Map<string, number>();
 
@@ -211,37 +220,6 @@ export function renderedNote(note: Note): string {
   close();
   spacer();
   return `<div class="note-md">${html}</div>`;
-}
-
-/** A line of source with its markup dimmed, and no letter moved. */
-const marks = (text: string) =>
-  esc(text)
-    .replace(/`([^`]+)`/g, '<span class="s-c">`$1`</span>')
-    .replace(
-      /\*\*([^*]+)\*\*/g,
-      '<span class="s-m">**</span><span class="s-b">$1</span><span class="s-m">**</span>',
-    )
-    .replace(
-      /(^|[\s(])\*([^*\s][^*]*)\*/g,
-      '$1<span class="s-m">*</span><span class="s-i">$2</span><span class="s-m">*</span>',
-    )
-    .replace(
-      /\[([^\]]+)\]\(([^)\s]+)\)/g,
-      '<span class="s-m">[</span><span class="s-l">$1</span><span class="s-m">]($2)</span>',
-    );
-
-/** The styled copy of a source, which shows under the text field's own clear text. */
-function styledSource(body: string): string {
-  return noteLines(body)
-    .map((line) => {
-      const code = line.kind === "code" || line.kind === "fence";
-      const mark = line.mark
-        ? `<span class="s-m">${esc(line.raw.slice(0, line.mark))}</span>`
-        : "";
-      const text = code ? esc(line.raw) : marks(line.text);
-      return `<div class="s-line s-${line.kind}">${mark}${text}${mark || text ? "" : "<br>"}</div>`;
-    })
-    .join("");
 }
 
 // ---------------------------------------------------------------------------
@@ -663,8 +641,10 @@ interface Saves {
 
 export interface NoteEdit {
   id: string;
-  /** The note's text element, which shows the field. */
+  /** The note's text element, which shows the editor. */
   host: HTMLElement;
+  /** The prompt box's editor, which the writing keys act on. */
+  text: TextEditor;
   field: HTMLTextAreaElement;
   /** The note that the edit builds on, which stays while the edit lasts, also when it went elsewhere. */
   note: Note;
@@ -696,8 +676,8 @@ export interface NoteEditor {
    * edit of its own, and the texts that wait get their saves again.
    */
   heard(): void;
-  /** The field's caret on the screen: its row's top and its left edge. */
-  caret(): { top: number; left: number; height: number } | null;
+  /** The top of the caret's row on the screen. */
+  caret(): { top: number } | null;
   /** C-c C-c in the field: on a check box's line, it checks or unchecks the box. Returns whether the line has one. */
   toggleTask(): boolean;
 }
@@ -715,6 +695,10 @@ export function noteEditor(options: {
   resized?: () => void;
   /** The field lost the focus to the page, as at a click elsewhere: the view ends the edit. */
   left?: () => void;
+  /** The agent whose commands and files the completion offers, as the block editor's. */
+  agent?: () => { machine: string; pane: string } | null;
+  /** The entries whose newest prompts and replies supply the words and Copilot's context. */
+  entries?: () => readonly Entry[];
 }): NoteEditor {
   const { signal } = options;
   const say = (text: string) => echo(text, false, signal);
@@ -725,11 +709,14 @@ export function noteEditor(options: {
   const saves = new Map<string, Saves>();
   let edit:
     | (Omit<NoteEdit, "note"> & {
-        under: HTMLElement;
+        /** The editor's frame, which a render's new host takes over (remount). */
+        box: HTMLElement;
         saves: Saves;
         timer?: ReturnType<typeof setTimeout>;
       })
     | null = null;
+  /** Whether the edit puts a text into the editor itself, which is no typing. */
+  let setting = false;
 
   const savesOf = (note: Note, fresh: boolean): Saves => {
     let found = saves.get(note.id);
@@ -754,26 +741,13 @@ export function noteEditor(options: {
     if (!edit) return;
     const { field } = edit;
     const [start, end] = [field.selectionStart, field.selectionEnd];
-    field.value = text;
+    setting = true;
+    edit.text.editor.setValue(text);
+    setting = false;
     field.setSelectionRange(
       Math.min(start, text.length),
       Math.min(end, text.length),
     );
-    showSource();
-  }
-
-  /** The styled copy follows the field's text, and the field grows to hold it. */
-  function showSource(): void {
-    if (!edit) return;
-    edit.under.innerHTML = styledSource(edit.field.value);
-    grow();
-  }
-
-  function grow(): void {
-    if (!edit) return;
-    const { field } = edit;
-    field.style.height = "auto";
-    field.style.height = `${field.scrollHeight}px`;
     options.resized?.();
   }
 
@@ -915,35 +889,59 @@ export function noteEditor(options: {
     save(edit.saves);
   }
 
+  /**
+   * Shows the note's source in `host`, in the prompt box's editor, as the
+   * block editor shows a block's text. It sets as the rendered note does
+   * (note.css), or in the prompt box's Iosevka with the monospace switch.
+   */
   function build(
     host: HTMLElement,
     note: Note,
     target: Saves,
     text: string,
   ): HTMLTextAreaElement {
-    const under = document.createElement("div");
-    under.className = "note-under";
-    under.setAttribute("aria-hidden", "true");
-    const field = document.createElement("textarea");
-    field.className = "note-src";
-    field.rows = 1;
-    field.spellcheck = false;
-    field.placeholder = "Write the note in Markdown";
-    field.setAttribute("aria-label", "The note's text");
-    field.value = text;
-    const mirror = document.createElement("div");
-    mirror.className = "note-mirror";
-    mirror.setAttribute("aria-hidden", "true");
+    const box = document.createElement("div");
+    box.className = "note-editor text-editor";
+    // Static markup only: the note's text goes into the editor as its value.
+    box.innerHTML = `
+      <div class="prompt-box"><div class="prompt-editor"></div></div>
+      <button type="button" class="icon accept" title="Accept the suggestion" aria-label="Accept the suggestion" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.accept}</svg></button>`;
     host.classList.add("source");
-    host.replaceChildren(under, field, mirror);
-    edit = { id: note.id, host, field, under, saves: target };
-    field.addEventListener("input", () => {
-      if (edit?.field !== field) return;
-      showSource();
-      clearTimeout(edit.timer);
-      edit.timer = setTimeout(() => flush(), SAVE_MS);
+    host.replaceChildren(box);
+    const editor = createTextEditor({
+      parent: box.querySelector(".prompt-editor") as HTMLElement,
+      label: "The note's text",
+      placeholder: "Write the note in Markdown",
+      // With the frame's border, the text stands where the rendered note's stood.
+      padding: "5px 7px",
+      onChange: () => {
+        // The editor calls this once while it starts, before `edit` holds it.
+        if (setting || !edit || edit.text !== editor) return;
+        clearTimeout(edit.timer);
+        edit.timer = setTimeout(() => flush(), SAVE_MS);
+        options.resized?.();
+      },
+      agent: options.agent ?? (() => null),
+      entries: options.entries ?? (() => []),
+      completion: savedCompletion,
+      // As tall as its text, up to its window less room for the note's
+      // head, as the block editor. A longer text scrolls inside it.
+      maxHeight: () =>
+        Math.max(100, (box.closest(".buffer")?.clientHeight ?? 0) - 80),
+      acceptButton: box.querySelector("button.accept") as HTMLButtonElement,
+      refusal: () => null,
+      owner: () => (edit?.text === editor ? note.id : ""),
     });
-    field.addEventListener("grow", grow);
+    box.prepend(editor.completion.node);
+    const field = editor.box;
+    field.classList.add("note-src");
+    edit = { id: note.id, host, box, text: editor, field, saves: target };
+    setText(text);
+    // The monospace switch changes the rows.
+    field.addEventListener("grow", () => {
+      editor.fit();
+      options.resized?.();
+    });
     field.addEventListener("blur", () =>
       setTimeout(() => {
         // A dialog, as the label picker, gives the focus back when it closes.
@@ -958,7 +956,6 @@ export function noteEditor(options: {
         options.left?.();
       }),
     );
-    showSource();
     return field;
   }
 
@@ -969,7 +966,7 @@ export function noteEditor(options: {
 
   function close(): ReturnType<NoteEditor["close"]> {
     if (!edit) return null;
-    const { host, field, saves: target } = edit;
+    const { host, field, text: editor, saves: target } = edit;
     const index = field.selectionStart;
     const top = caret()?.top ?? host.getBoundingClientRect().top;
     const text = field.value;
@@ -977,6 +974,7 @@ export function noteEditor(options: {
     flush();
     edit = null;
     if (document.activeElement === field) field.blur();
+    editor.destroy();
     const note: Note = { ...target.base, body: text };
     if (target.fresh && !text.trim()) {
       // A new note that stayed empty goes again.
@@ -995,18 +993,13 @@ export function noteEditor(options: {
 
   function caret(): ReturnType<NoteEditor["caret"]> {
     if (!edit) return null;
-    const { field, host } = edit;
-    const mirror = host.querySelector(".note-mirror");
-    if (!mirror) return null;
-    const mark = document.createElement("span");
-    const at = field.selectionEnd;
-    mirror.replaceChildren(
-      field.value.slice(0, at),
-      mark,
-      `${field.value.slice(at)}\u200b`,
-    );
-    const box = mark.getBoundingClientRect();
-    return { top: box.top, left: box.left, height: box.height };
+    // The row in OverType's copy of the text, which scrolls with the field.
+    const line = pointLine(edit.field);
+    const copy = edit.text.editor.preview;
+    if (!line) return null;
+    return {
+      top: copy.getBoundingClientRect().top + line.top - copy.scrollTop,
+    };
   }
 
   // The page unloads: each text that the server lacks goes, a text whose
@@ -1056,6 +1049,7 @@ export function noteEditor(options: {
       edit && {
         id: edit.id,
         host: edit.host,
+        text: edit.text,
         field: edit.field,
         note: edit.saves.base,
       },
@@ -1077,13 +1071,15 @@ export function noteEditor(options: {
 
     remount(host) {
       if (!edit || edit.field.isConnected) return;
-      const { field, saves: target } = edit;
+      const { field } = edit;
       const [start, end] = [field.selectionStart, field.selectionEnd];
-      const timer = edit.timer;
-      const next = build(host, target.base, target, field.value);
-      if (edit) edit.timer = timer;
-      next.focus({ preventScroll: true });
-      next.setSelectionRange(start, end);
+      host.classList.add("source");
+      host.replaceChildren(edit.box);
+      edit.host = host;
+      // The editor measures its text only on the page.
+      edit.text.fit();
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(start, end);
     },
 
     heard() {

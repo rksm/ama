@@ -208,9 +208,9 @@ export interface KeyPage<T extends Table> {
   editor?: string;
   /**
    * The page's notes (note.ts): while the focus is in a note's text field,
-   * which `editor` selects, the "note-editor" bindings apply, and while the
-   * cursor is in a note's rendered text (`has`), the "note" bindings come
-   * before the list's.
+   * which `editor` selects, the "note-editor" bindings apply, and then the
+   * "writing" ones, as in the prompt box. While the cursor is in a note's
+   * rendered text (`has`), the "note" bindings come before the list's.
    */
   notes?: { editor: string; has(): boolean };
   /**
@@ -4103,7 +4103,7 @@ function contexts(): Context[] {
   if (editor && focus?.closest(editor))
     return ["editor", "writing", "text", "everywhere"];
   if (notes && focus?.closest(notes.editor))
-    return ["note-editor", "text", "everywhere"];
+    return ["note-editor", "writing", "text", "everywhere"];
   if (isTextField(focus)) return ["text", "everywhere"];
   if (notes?.has()) return ["note", "list", "everywhere"];
   return ["list", "everywhere"];

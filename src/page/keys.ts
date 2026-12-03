@@ -969,7 +969,7 @@ const NOTE = {
   ],
 } as const;
 
-/** The keys of a note's text field while it is edited (note.ts). The editing keys of "text" apply there too. */
+/** The keys of a note's text field while it is edited (note.ts). The writing keys of the prompt box and the editing keys of "text" apply there too. */
 const NOTE_EDITOR = {
   title: "While a note is edited (it saves as you type)",
   context: "note-editor",
@@ -1029,9 +1029,10 @@ export const QUESTION = {
 } as const;
 
 /**
- * The aids for writing in the prompt box and in the conversation page's
- * block editor, which share one text editor (createTextEditor in
- * agent-panel.ts). The page runs them on the box that has the focus.
+ * The aids for writing in the prompt box, in the conversation page's block
+ * editor, and in a note's field, which share one text editor
+ * (createTextEditor in agent-panel.ts). The page runs them on the box that
+ * has the focus.
  */
 export const WRITING = {
   title: "Writing text",
@@ -2668,6 +2669,9 @@ export const NOTES = [
   },
   EVERYWHERE,
   WINDOWS,
+  WRITING,
+  MULTIPLE_CURSORS,
+  LINES,
   EDITING,
 ] as const satisfies Table;
 

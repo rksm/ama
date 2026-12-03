@@ -416,15 +416,10 @@
     --size: 14px;
     --lh: 21px;
   }
-  .edit-mono :scope.with-margin .mnote .note-text.source {
-    --size: 13px;
-    --lh: 20px;
-  }
   /* On a phone, a field's text is 16 px, so the page does not zoom (style.css). */
   @media (pointer: coarse) {
     .mnote .note-text,
-    :scope.with-margin .mnote .note-text,
-    .edit-mono :scope.with-margin .mnote .note-text.source {
+    :scope.with-margin .mnote .note-text {
       --size: 16px;
       --lh: 24px;
     }
@@ -1579,18 +1574,6 @@
     line-height: inherit !important;
     /* biome-ignore lint/complexity/noImportantStyles: as above */
     font-weight: inherit !important;
-  }
-  /* Ama Sans's bold and italic letters are wider than its regular ones, and
-     OverType's copy of the text must stay in line with the textarea's. So
-     the copy keeps the regular letters, and a stroke marks bold text. */
-  .block-editor .overtype-preview :is(strong, .header, h1, h2, h3) {
-    /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
-    font-weight: inherit !important;
-    -webkit-text-stroke: 0.04em currentColor;
-  }
-  .block-editor .overtype-preview em {
-    /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
-    font-style: inherit !important;
   }
   /*
    * Clippy's box (clippy.ts): the mode line is the box's bar, with minimize
