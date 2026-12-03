@@ -550,6 +550,7 @@ export function editNoteLabels(note: Note, signal: AbortSignal): void {
         remove: add ? [] : [name],
       }),
     notice: (text) => echo(text, true, signal),
+    signal,
   });
 }
 
@@ -635,8 +636,13 @@ interface Saves {
   /** The server's note that the field's text builds on. */
   base: Note;
   queue: Promise<void>;
-  /** A change elsewhere that waits for Robert's choice: no save goes out meanwhile. */
-  conflict: boolean;
+  /** The field's text when its edit ended: an edit that opens again while the saves go out goes on from it. */
+  text: string;
+  /**
+   * The other note of a change elsewhere that waits for Robert's choice. No
+   * save goes out meanwhile: each one asks again.
+   */
+  conflict: Note | null;
   /** Whether this view made the note for this edit: it goes again if it stays empty. */
   fresh: boolean;
 }
@@ -710,7 +716,8 @@ export function noteEditor(options: {
         id: note.id,
         base: note,
         queue: Promise.resolve(),
-        conflict: false,
+        text: note.body,
+        conflict: null,
         fresh,
       };
       saves.set(note.id, found);
@@ -750,7 +757,9 @@ export function noteEditor(options: {
   /** Saves `body` after the saves before it, unless the server has it. */
   function save(target: Saves, body: string): void {
     target.queue = target.queue.then(async () => {
-      if (target.conflict || body === target.base.body) return;
+      const other = target.conflict;
+      if (other) ask(target, other, body);
+      if (other || body === target.base.body) return;
       try {
         const { note } = await postJson<{ note: Note }>(noteUrl(target.id), {
           action: "edit",
@@ -773,23 +782,30 @@ export function noteEditor(options: {
    * changed no text, as a label, the field keeps its text, with the addition
    * at its end. Else the palette asks which text stays.
    */
-  function changedElsewhere(target: Saves, other: Note, mine: string): void {
+  function changedElsewhere(target: Saves, other: Note, sent: string): void {
     const base = target.base.body.trimEnd();
-    const shown = edit?.saves === target;
+    // The field can hold more than the save sent: Robert typed on.
+    const mine = edit?.saves === target ? edit.field.value : sent;
     if (other.body.startsWith(base)) {
       const added = other.body.slice(base.length);
-      const merged = added.trim() ? `${mine.trimEnd()}${added}` : mine;
       target.base = other;
+      const merged = added.trim() ? `${mine.trimEnd()}${added}` : mine;
       if (merged !== mine) {
-        if (shown) setText(merged);
+        if (edit?.saves === target) setText(merged);
         say("The note changed meanwhile: its addition is at the end");
       }
-      save(target, shown && edit ? edit.field.value : merged);
+      save(target, merged);
       return;
     }
-    target.conflict = true;
+    target.conflict = other;
+    ask(target, other, mine);
+  }
+
+  /** Asks which text stays, the field's or the other change's. */
+  function ask(target: Saves, other: Note, sent: string): void {
+    const mine = () => (edit?.saves === target ? edit.field.value : sent);
     const resolve = (text: string) => {
-      target.conflict = false;
+      target.conflict = null;
       target.base = other;
       if (edit?.saves === target) setText(text);
       save(target, text);
@@ -798,7 +814,7 @@ export function noteEditor(options: {
       [
         {
           label: "Keep my text, in place of the other change",
-          run: () => resolve(edit?.saves === target ? edit.field.value : mine),
+          run: () => resolve(mine()),
         },
         {
           label: "Take the other text, and drop my edit",
@@ -890,6 +906,7 @@ export function noteEditor(options: {
     const top = caret()?.top ?? host.getBoundingClientRect().top;
     flush();
     const text = field.value;
+    target.text = text;
     edit = null;
     if (document.activeElement === field) field.blur();
     const note: Note = { ...target.base, body: text };
@@ -946,11 +963,11 @@ export function noteEditor(options: {
 
     open(host, note, at, { fresh = false, focus = true } = {}) {
       if (edit) close();
+      // While the saves of an earlier edit go out, the store may not know
+      // their text yet: the edit goes on from it.
+      const going = saves.get(note.id);
       const target = savesOf(note, fresh);
-      // The field's text builds on the newest note that the view heard of.
-      const stored = store.notes.get(note.id);
-      if (stored && stored.updated > target.base.updated) target.base = stored;
-      const field = build(host, note, target, note.body);
+      const field = build(host, note, target, going?.text ?? note.body);
       if (focus) field.focus({ preventScroll: true });
       const length = field.value.length;
       const [start, end] = Array.isArray(at) ? at : [at, at];

@@ -268,6 +268,13 @@ test("x marks the note done and active again, and C-c C-c checks the box on the 
   for (let i = 0; i < 8 && !(await point()).text.includes("Write"); i++)
     await press("C-n");
   expect((await point()).text).toContain("Write the ticket");
+  // The arrows move the cursor in the note's text too, as in a block's.
+  await press("<down>");
+  const below = await point();
+  expect(below.inNote).toBe(true);
+  expect(below.text).toContain("Ping the team");
+  await press("<up>");
+  expect((await point()).text).toContain("Write the ticket");
   await press("C-c C-c");
   await waitFor(
     async () =>

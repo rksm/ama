@@ -436,6 +436,12 @@ export function openNotes(
       if (left) pointAfterEdit(left, root);
     }
 
+    /** Asks whether to delete `note`, after the edit ended, as the note goes with it. */
+    function removeNote(note: Note): void {
+      if (editor.current()) leaveEdit();
+      deleteNote(note, signal);
+    }
+
     // ---------------------------------------------------------------------
     // The render
 
@@ -981,7 +987,7 @@ export function openNotes(
           return;
         }
         if (act === "labels") return editNoteLabels(note, signal);
-        if (act === "delete") return deleteNote(note, signal);
+        if (act === "delete") return removeNote(note);
         if (act === "done") return void toggleDone(note, signal);
         if (act === "go") return void goToSource(note);
         const box = target.closest("li.task > input");
@@ -1041,10 +1047,7 @@ export function openNotes(
         void toggleDone(note, signal);
       }),
       "note-labels": onNote((note) => editNoteLabels(note, signal)),
-      "delete-note": onNote((note) => {
-        if (editor.current()) leaveEdit();
-        deleteNote(note, signal);
-      }),
+      "delete-note": onNote(removeNote),
       "note-source": onNote((note) => void goToSource(note)),
       "note-in-editor": onNote((note) => void openNoteFile(note, signal)),
       "leave-note": () => {

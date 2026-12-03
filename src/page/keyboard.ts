@@ -4313,9 +4313,9 @@ document.addEventListener("keydown", (e) => {
       sharedCommands.cancel();
       return;
     }
-    // The page's cursor in its text: a cancel key turns its region off
-    // first, and the browser's move keys move it.
-    const point = where[0] === "list" ? page.page.point : undefined;
+    // The page's cursor in its text, also in a note's (contexts): a cancel
+    // key turns its region off first, and the browser's move keys move it.
+    const point = where.includes("list") ? page.page.point : undefined;
     if (point && quits(name) && point.drop()) {
       e.preventDefault();
       return;
@@ -4362,7 +4362,7 @@ function handleUnbound(
       return true;
     }
   }
-  if (where[0] === "list") {
+  if (where.includes("list")) {
     const point = page.page.point;
     const moveCmd = point ? MOVE_KEYS[name] : undefined;
     if (moveCmd && point?.commands[moveCmd]) {

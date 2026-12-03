@@ -224,7 +224,6 @@ export function createMargin(options: {
     if (signal.aborted || !list) return;
     if (heard) editor.heard();
     const editing = editor.current();
-    const focus = document.activeElement;
     const notes = agent
       ? [...store.notes.values()].filter((n) => isNoteOf(n, agent))
       : [];
@@ -263,9 +262,11 @@ export function createMargin(options: {
     }
     for (const id of shown.keys()) if (!keep.has(id)) shown.delete(id);
     if (current !== null && !keep.has(current)) leave(false);
-    // A move of the edited note's element took its field's focus.
+    // A move of the edited note's element took its field's focus, and so did
+    // the removal of its block's old node, when the conversation built the
+    // block again before this render.
     const field = editor.current()?.field;
-    if (field && focus === field && document.activeElement !== field)
+    if (field?.isConnected && document.activeElement === document.body)
       field.focus({ preventScroll: true });
     const segment = view.querySelector<HTMLElement>("#notes");
     const count = String(notes.length);
@@ -457,6 +458,12 @@ export function createMargin(options: {
     if (left) pointAfterEdit(left, view);
   }
 
+  /** Asks whether to delete `note`, after the edit ended, as the note goes with it. */
+  function removeNote(note: Note): void {
+    if (editor.current()) leaveEdit();
+    deleteNote(note, signal);
+  }
+
   function setShows(on: boolean): void {
     if (!on) leave();
     shows = on;
@@ -600,7 +607,7 @@ export function createMargin(options: {
           {
             label: "Delete it",
             key: "D",
-            run: () => deleteNote(it.note, signal),
+            run: () => removeNote(it.note),
           },
         ]);
       const box = target.closest("li.task > input");
@@ -651,10 +658,7 @@ export function createMargin(options: {
     }),
     "toggle-note-done": onNote((note) => void toggleDone(note, signal)),
     "note-labels": onNote((note) => editNoteLabels(note, signal)),
-    "delete-note": onNote((note) => {
-      if (editor.current()) leaveEdit();
-      deleteNote(note, signal);
-    }),
+    "delete-note": onNote(removeNote),
     // The note's block is the one beside it: the keys go back there.
     "note-source": () => {
       if (leave()) echo("The note's block, beside it");

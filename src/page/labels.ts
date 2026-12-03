@@ -113,6 +113,8 @@ export function pickLabels(options: {
   fixed?: (name: string) => string | undefined;
   change: (name: string, add: boolean) => Promise<string | undefined>;
   notice: (text: string) => void;
+  /** The view's signal: the picker closes when it aborts. */
+  signal?: AbortSignal;
 }): void {
   const { title, has, notice } = options;
   const on = new Set(has);
@@ -154,7 +156,11 @@ export function pickLabels(options: {
         show(i);
       },
     }));
-    openPalette(entries, title, { start, forTyped: create });
+    openPalette(entries, title, {
+      start,
+      forTyped: create,
+      signal: options.signal,
+    });
   };
   const create = (typed: string): PaletteEntry | undefined => {
     const { name, error } = typedLabel(typed);
