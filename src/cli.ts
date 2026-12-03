@@ -133,14 +133,16 @@ export const USAGE = `Usage:
   ama notes label ID add|remove NAME...
   ama notes done|reopen|delete ID...
       Reads and writes Robert's notes: Markdown, whose first line "# TITLE"
-      names the note. list prints the active notes by default, newest change
-      first, with each note's ID. A source is an agent link, as
-      ama:storm:quiet-otter-k7m2x or one to a block of its conversation;
-      --here names the agent that runs the command ($AMA_AGENT), and on
-      list shows its notes. --title puts a heading first, or replaces the
-      note's own on edit. append adds a paragraph, and edit replaces the
-      text, but fails when the note changed while it ran. Every command
-      takes --format md|json and --url URL. ama skill notes says more.
+      names the note. list, also a bare ama notes, prints the active notes
+      by default, newest change first, with each note's ID. A source is an
+      agent link, as ama:storm:quiet-otter-k7m2x or one to a block of its
+      conversation; --here names the agent that runs the command
+      ($AMA_AGENT), and on list shows its notes. --title puts a heading
+      first, or replaces the note's own on edit. append adds a paragraph,
+      and edit replaces the text, but fails when the note changed while it
+      ran. Every command takes --format md|json and --url URL, and asks
+      the dashboard of this machine unless --url or $AMA_URL names another.
+      ama skill notes says more.
 
   ama watch MACHINE:ID... [--url URL]
       Watches the agents and prints one line for each event, for a
@@ -512,7 +514,7 @@ function parseNotes(
     throw new Failure((err as Error).message, 2);
   }
   const { values } = parsed;
-  const [action = "", ...ids] = parsed.positionals;
+  const [action = "list", ...ids] = parsed.positionals;
   if (!Object.hasOwn(NOTES_FLAGS, action))
     throw new Failure(
       `notes takes ${Object.keys(NOTES_FLAGS).join(", ")}, not "${action}"`,

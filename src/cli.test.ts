@@ -1300,10 +1300,12 @@ test("notes parses each command, and refuses bad arguments with exit code 2", ()
     ids: ["n1", "n2"],
     change: { action: "done", done: false },
   });
+  // Without a command, notes lists.
+  expect(notes(["--state", "done"])).toMatchObject({ action: "list" });
   for (const [args, message] of [
     [
-      ["notes"],
-      'notes takes list, show, add, append, edit, label, done, reopen, delete, not ""',
+      ["notes", "rename"],
+      'notes takes list, show, add, append, edit, label, done, reopen, delete, not "rename"',
     ],
     [["notes", "list", "--title", "x"], "notes list takes no --title"],
     [["notes", "list", "--here"], "--here needs $AMA_AGENT"],

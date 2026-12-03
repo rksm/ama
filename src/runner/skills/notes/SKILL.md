@@ -5,7 +5,7 @@ description: Read and write Robert's notes on the all-my-agents dashboard with `
 
 # Robert's notes
 
-You run as an agent of all-my-agents (`ama`). Robert keeps notes on the dashboard: Markdown notes beside the conversations and on its notes page. Each note can name its sources, the conversations or blocks of conversations that it comes from. `ama notes` reads and writes them over the dashboard's HTTP API, from any machine.
+You run as an agent of all-my-agents (`ama`). Robert keeps notes on the dashboard: Markdown notes beside the conversations and on its notes page. Each note can name its sources, the conversations or blocks of conversations that it comes from. `ama notes` reads and writes them over the HTTP API of the dashboard on your machine. Where no dashboard runs, it cannot connect: then tell Robert that you cannot reach his notes from this machine.
 
 Write a note only when Robert asks for one. Never take notes on your own.
 
