@@ -11,6 +11,12 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/keys-buffers.ts=, in ~just keys~.
 - Seen :: [2026-12-03 Thu], 2 of 5 runs of the file at 9e15a6af on the branch of the per-window overview filters, in its own worktree, at a load of 2.1 to 2.4: once beside =test/keys.ts= and =test/keys-windows.ts=, once alone. The last wait timed out after 3 s: after ~history.back()~ the overview showed with its row selected, but the ~C-x <right>~ that followed did not bring window 1 back to =/agents/local/one=. The same file passed in the other 3 runs, and in a second worktree at the same commit and at three of the branch's earlier commits. Nobody has run it at the branch's base yet, so it is not known whether the failure predates the branch, whose window memory this check goes through.
 
+** "refresh without --wait starts the refresh, then prints the view"
+
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-03 Thu], once, in a full run of ~just test~ at a load of about 2: the fake dashboard's list of requests held stray ~GET /~ requests besides ~POST /api/refresh~ and ~GET /api/agents~. It passed alone, and in the next full run.
+- Guess :: another test's client reached the fake dashboard's port, which the system had given out again. The check compares every request that the fake dashboard saw.
+
 * Failing every run, not flaky
 
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes.
