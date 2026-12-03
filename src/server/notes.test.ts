@@ -96,6 +96,13 @@ test("a known key that the note cannot hold makes the file no note, so no write 
   expect(front("sources:\n  - link: nope")).toStartWith(
     'its source "nope" is no agent link',
   );
+  const link = "ama:storm:fox-k7m2x";
+  expect(front(`sources:\n  - link: ${link}\n    what: [plan, 2]`)).toBe(
+    `its source ${link} holds what: a source holds only link, agent, workspace, what, each as text`,
+  );
+  expect(front(`sources:\n  - link: ${link}\n    mine: x`)).toStartWith(
+    `its source ${link} holds mine:`,
+  );
   expect(typeof front("labels:\ndone:\nsources:")).not.toBe("string");
 });
 

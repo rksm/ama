@@ -54,6 +54,8 @@ export type NoteFields = Omit<Note, "id" | "rev">;
 
 /** The keys of the front matter that a note reads. It keeps the others as they are. */
 const KNOWN = ["created", "updated", "done", "labels", "sources"];
+/** The keys of a source, each text or null. A source holds no others. */
+const SOURCE_KEYS = ["link", "agent", "workspace", "what"];
 
 const FRONT = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
@@ -114,6 +116,13 @@ export function parseNoteFile(
     const v = (s ?? {}) as Record<string, unknown>;
     if (typeof v.link !== "string" || agentName(v.link) === null)
       return `its source ${JSON.stringify(v.link)} is no agent link, as ama:storm:quiet-otter-k7m2x`;
+    const odd = Object.entries(v).find(
+      ([key, value]) =>
+        !SOURCE_KEYS.includes(key) ||
+        (value !== null && typeof value !== "string"),
+    );
+    if (odd)
+      return `its source ${v.link} holds ${odd[0]}: a source holds only ${SOURCE_KEYS.join(", ")}, each as text`;
     sources.push({
       link: v.link,
       agent: text(v.agent),
@@ -454,24 +463,35 @@ export type Locate = (id: string, machine?: string) => Located | undefined;
 /**
  * The sources that a request names, with the agents' names, and each link
  * with the machine's label, or why one names no agent that the dashboard
- * knows.
+ * knows. A link as a note holds it keeps the note's names, also when its
+ * agent was forgotten or its machine has not connected yet, as in the copy
+ * of a note whose edit met another change.
  */
 function noteSources(
   requests: SourceRequest[],
   locate: Locate,
+  notes: Notes,
 ): NoteSource[] | string {
   const sources: NoteSource[] = [];
   for (const { link, what } of requests) {
     const [agent = "", block] = (agentName(link) ?? "").split("#");
     const [machine, id] = splitName(agent) ?? [undefined, agent];
     const found = locate(id, machine);
-    if (!found) return `no agent ${agent} on any machine`;
-    sources.push({
-      link: blockLink(`${found.target.label}:${id}`, block),
-      agent: found.name,
-      workspace: found.workspace,
-      what,
-    });
+    const held =
+      !found &&
+      notes
+        .snapshot()
+        .notes.flatMap((note) => note.sources)
+        .find((source) => source.link === link);
+    if (found)
+      sources.push({
+        link: blockLink(`${found.target.label}:${id}`, block),
+        agent: found.name,
+        workspace: found.workspace,
+        what,
+      });
+    else if (held) sources.push({ ...held, what });
+    else return `no agent ${agent} on any machine`;
   }
   return sources;
 }
@@ -491,7 +511,7 @@ export async function notesRoute(
   if (req.method !== "POST") return errorResponse(405, "use GET or POST");
   const draft = readNoteDraft(await req.json().catch(() => undefined));
   if (typeof draft === "string") return errorResponse(400, draft);
-  const sources = noteSources(draft.sources, locate);
+  const sources = noteSources(draft.sources, locate, notes);
   if (typeof sources === "string") return errorResponse(400, sources);
   return Response.json({ note: await notes.create({ ...draft, sources }) });
 }
@@ -513,7 +533,9 @@ export async function noteRoute(
   const change = readNoteChange(await req.json().catch(() => undefined));
   if (typeof change === "string") return errorResponse(400, change);
   const sources =
-    change.action === "append" ? noteSources(change.sources, locate) : [];
+    change.action === "append"
+      ? noteSources(change.sources, locate, notes)
+      : [];
   if (typeof sources === "string") return errorResponse(400, sources);
   const result = await notes.change(id, change, sources);
   if (!result) return errorResponse(404, `there is no note ${id}`);

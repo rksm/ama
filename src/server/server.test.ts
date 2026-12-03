@@ -731,6 +731,29 @@ test("the notes routes make, list, change, and delete notes, and the stream tell
       })
     ).status,
   ).toBe(400);
+  // A link as a note holds it names an agent that the dashboard no longer
+  // knows: the new note takes the note's names, as a copy of a note does.
+  const gone = {
+    link: "ama:storm:gone-k7m2x#2.0.abc",
+    agent: "gone",
+    workspace: "beta",
+    what: "reply at 9:00",
+  };
+  await notes.create({
+    body: "old\n",
+    labels: [],
+    done: false,
+    sources: [gone],
+  });
+  const copied = await post("/api/notes", {
+    body: "mine\n",
+    sources: [{ link: gone.link, what: gone.what }],
+  });
+  expect((await copied.json()).note.sources).toEqual([gone]);
+  expect(
+    (await post("/api/notes", { sources: [{ link: "ama:storm:gone-k7m2x" }] }))
+      .status,
+  ).toBe(400);
   expect(
     (await post(`/api/notes/${note.id}`, { action: "done", done: true }))
       .status,
