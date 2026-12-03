@@ -524,6 +524,30 @@ test("c writes a new note on the notes page, and an empty one goes again", async
   );
 });
 
+test("a note deleted elsewhere during its edit keeps its field on the notes page", async () => {
+  const before = (await notes()).length;
+  await press("c");
+  await until(`document.activeElement === ${FIELD}`);
+  await type("Doomed");
+  await waitFor(
+    async () => (await notes()).some((n) => n.body === "Doomed"),
+    "the new note",
+  );
+  const doomed = (await notes()).find((n) => n.body === "Doomed");
+  if (!doomed) throw new Error("no doomed note");
+  await api(`api/notes/${doomed.id}`, { action: "delete" });
+  await until(
+    `document.getElementById("echo").textContent.includes("deleted elsewhere")`,
+  );
+  // The field stays, with the focus, and takes more keys.
+  await type(" still here");
+  expect(await js<string>(`${FIELD}.value`)).toBe("Doomed still here");
+  expect(await js<boolean>(`document.activeElement === ${FIELD}`)).toBe(true);
+  await press("ESC");
+  await until(`!${FIELD}`);
+  expect((await notes()).length).toBe(before);
+});
+
 test("t d shows the done notes too, and / searches the notes", async () => {
   const fresh = (await notes()).find((n) => n.body === "Fresh note");
   if (!fresh) throw new Error("no fresh note");

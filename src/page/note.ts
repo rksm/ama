@@ -666,6 +666,8 @@ export interface NoteEdit {
   /** The note's text element, which shows the field. */
   host: HTMLElement;
   field: HTMLTextAreaElement;
+  /** The note that the edit builds on, which stays while the edit lasts, also when it went elsewhere. */
+  note: Note;
 }
 
 export interface NoteEditor {
@@ -687,7 +689,7 @@ export interface NoteEditor {
    * Returns where the caret stood, and its row's top on the screen.
    */
   close(): { host: HTMLElement; note: Note; index: number; top: number } | null;
-  /** After a render built the note's host again, the edit goes on in `host`, with its caret. */
+  /** After a render built the note's host again, the edit goes on in `host`, with its caret and the focus. */
   remount(host: HTMLElement): void;
   /**
    * The store's note changed: the field takes the change when it holds no
@@ -722,7 +724,7 @@ export function noteEditor(options: {
   /** The saves of each note that this view edited, until they went out. */
   const saves = new Map<string, Saves>();
   let edit:
-    | (NoteEdit & {
+    | (Omit<NoteEdit, "note"> & {
         under: HTMLElement;
         saves: Saves;
         timer?: ReturnType<typeof setTimeout>;
@@ -794,8 +796,10 @@ export function noteEditor(options: {
     target.pending++;
     target.queue = target.queue.then(async () => {
       const body = textOf(target);
-      if (target.conflict) ask(target, target.conflict);
-      else if (body !== target.base.body) await send(target, body);
+      // After the view went, the copy that it made holds the text.
+      if (target.conflict) {
+        if (!signal.aborted) ask(target, target.conflict);
+      } else if (body !== target.base.body) await send(target, body);
       target.pending--;
       const saved = !target.conflict && textOf(target) === target.base.body;
       if (saved && !target.pending && edit?.saves !== target)
@@ -1048,7 +1052,13 @@ export function noteEditor(options: {
   });
 
   return {
-    current: () => edit && { id: edit.id, host: edit.host, field: edit.field },
+    current: () =>
+      edit && {
+        id: edit.id,
+        host: edit.host,
+        field: edit.field,
+        note: edit.saves.base,
+      },
 
     open(host, note, at, { fresh = false, focus = true } = {}) {
       if (edit) close();
@@ -1068,12 +1078,11 @@ export function noteEditor(options: {
     remount(host) {
       if (!edit || edit.field.isConnected) return;
       const { field, saves: target } = edit;
-      const had = document.activeElement === field || !field.isConnected;
       const [start, end] = [field.selectionStart, field.selectionEnd];
       const timer = edit.timer;
       const next = build(host, target.base, target, field.value);
       if (edit) edit.timer = timer;
-      if (had) next.focus({ preventScroll: true });
+      next.focus({ preventScroll: true });
       next.setSelectionRange(start, end);
     },
 
@@ -1087,6 +1096,9 @@ export function noteEditor(options: {
         target.fresh = false;
         return;
       }
+      // The stream and the saves' answers travel apart: an older text can
+      // come after the answer of a newer save.
+      if (note.updated < target.base.updated) return;
       const text = edit.field.value;
       if (note.body === target.base.body || note.body === text)
         target.base = note;

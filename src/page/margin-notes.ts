@@ -237,8 +237,7 @@ export function createMargin(options: {
       ? [...store.notes.values()].filter((n) => isNoteOf(n, agent))
       : [];
     // A note that went elsewhere while it was edited stays, with its field.
-    const gone = editing && seen.get(editing.id);
-    if (gone && !store.notes.has(gone.id)) notes.push(gone);
+    if (editing && !store.notes.has(editing.id)) notes.push(editing.note);
     seen = new Map(notes.map((n) => [n.id, n]));
     notes.sort((a, b) => a.created.localeCompare(b.created));
     const byBlock = new Map<string, Note[]>();
@@ -382,7 +381,10 @@ export function createMargin(options: {
   // a change inside the observer would resize what the observers of this
   // frame watch, which they then miss.
   let next = 0;
-  const sizes = new ResizeObserver(() => {
+  const sizes = new ResizeObserver((changes) => {
+    // A margin that left the page reports its size of 0 once, and goes.
+    for (const { target } of changes)
+      if (!target.isConnected) sizes.unobserve(target);
     cancelAnimationFrame(next);
     next = requestAnimationFrame(() => {
       if (signal.aborted) return;

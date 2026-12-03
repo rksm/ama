@@ -201,6 +201,8 @@ export function openNotes(
     render(animate?: boolean, flyer?: string): void;
     changed(change?: Change): void;
     leaveEdit(): void;
+    /** The note that the view edits. */
+    edited(): Note | undefined;
   }>();
   const update = (animate = false, flyer?: string) => {
     for (const view of views) view.render(animate, flyer);
@@ -244,6 +246,16 @@ export function openNotes(
     // The note that the cursor is in stays, also when the filters no longer show it.
     const kept = held && store.notes.get(held.id);
     if (kept && !notes.includes(kept)) notes.push(kept);
+    // A note that went elsewhere while a window edits it stays, with its field.
+    for (const view of views) {
+      const gone = view.edited();
+      if (
+        gone &&
+        !store.notes.has(gone.id) &&
+        !notes.some((n) => n.id === gone.id)
+      )
+        notes.push(gone);
+    }
     notes.sort(compare[sort]);
     const group = (key: string, heading: string | null, list: Note[]) => ({
       key,
@@ -295,7 +307,11 @@ export function openNotes(
     if (grouping === "day") {
       const now = Date.now();
       const day = (n: Note) => dayLabel(Date.parse(sortOf(n).updated), now);
-      return [...new Set(notes.map(day))].map((d) =>
+      // The newest day first, whatever the sort inside the days.
+      const newest = notes.toSorted((a, b) =>
+        sortOf(b).updated.localeCompare(sortOf(a).updated),
+      );
+      return [...new Set(newest.map(day))].map((d) =>
         group(
           `d:${d}`,
           `<span class="title">${esc(d)}</span><span class="muted">last change</span>`,
@@ -1185,6 +1201,7 @@ export function openNotes(
       leaveEdit: () => {
         if (editor.current()) leaveEdit();
       },
+      edited: () => editor.current()?.note,
       changed(change?: Change) {
         if (change?.type === "config")
           keys.bindKeys(change.config.keys.notes, change.config.keys.palette);
