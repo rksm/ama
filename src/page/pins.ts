@@ -9,6 +9,10 @@
 // the agent shows the same. The pins themselves live on the server
 // (src/view/pins.ts).
 
+// A block's first words live in src/view/pins.ts, since a note's title
+// uses them too (src/view/notes.ts).
+export { firstWords } from "../view/pins.ts";
+
 /** The box of an agent: open or folded, and the address of the pin it shows. */
 interface Shown {
   open: boolean;
@@ -51,32 +55,6 @@ export interface PinItem {
   first: string;
   /** A rewind dropped the block from the agent's context. */
   rewound: boolean;
-}
-
-/**
- * A name for a block without one of Robert's: its text's first heading, or
- * else its first sentence, cut to 60 characters, and the words after it.
- */
-export function firstWords(text: string): { name: string; rest: string } {
-  const line =
-    text
-      .split("\n")
-      .map((l) =>
-        l
-          .replace(/^\s*(#+|>|[-*+]|\d+[.)])\s+/, "")
-          .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-          .replace(/[*_`]/g, "")
-          .trim(),
-      )
-      .find((l) => l !== "") ?? "";
-  const sentence = /^.*?[.!?:](?=\s|$)/.exec(line)?.[0] ?? line;
-  const cut =
-    sentence.length > 60 ? `${sentence.slice(0, 59).trimEnd()}…` : sentence;
-  const rest = line
-    .slice(sentence.length)
-    .replace(/^[.!?:]?\s*/, "")
-    .trim();
-  return { name: cut.replace(/:$/, ""), rest };
 }
 
 export interface PinBox {

@@ -6,6 +6,8 @@
 //
 // The page bundle imports this file, so it uses no server, Bun, or DOM APIs.
 
+import { splitName } from "./view.ts";
+
 /** What a block link reads of an entry (Entry in src/conversation/entries.ts). */
 export interface Linked {
   at: number;
@@ -53,4 +55,27 @@ export function blockLink(name: string, part?: string): string {
 /** The Markdown link with the text `label` to `url`, such as a blockLink. */
 export function markdownLink(label: string, url: string): string {
   return `[${label.replace(/[[\]\\]/g, "\\$&")}](${url})`;
+}
+
+/** An agent's ID, as src/runner/paths.ts takes it. */
+const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** A block's part of an agent link, after the "#": the offset of its line, its place in the line, and the line's stamp. */
+const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,9})$/;
+
+/**
+ * The dashboard's name of the agent that an agent link names, as
+ * "machine:ID" or "ID", with "#<block>" when it names a block, or null for
+ * another link. When `machine` is given, a bare link without a machine takes
+ * that machine (the conversation's own), so Ctrl-clicks and lookups target
+ * the right host.
+ */
+export function agentName(url: string, machine?: string): string | null {
+  const [, name, block] = url.match(/^ama:([^#]+)(?:#(.*))?$/) ?? [];
+  if (!name || (block !== undefined && !BLOCK.test(block))) return null;
+  const split = splitName(name);
+  const id = split?.[1] ?? name;
+  if (!ID.test(id)) return null;
+  const full = !split && machine ? `${machine}:${id}` : name;
+  return block === undefined ? full : `${full}#${block}`;
 }

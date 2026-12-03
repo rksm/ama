@@ -24,9 +24,11 @@ import { type Held, stamp } from "../view/agent-links.ts";
 import { buildSearchRegex, parseSearchQuery } from "../view/search.ts";
 import { splitName } from "../view/view.ts";
 
-// The block part and the links moved to src/view/agent-links.ts, which the
-// server shares; the pages keep importing them from here.
+// The block part, the links, and their names moved to
+// src/view/agent-links.ts, which the server shares; the pages keep importing
+// them from here.
 export {
+  agentName,
   blockLink,
   blockPart,
   type Held,
@@ -34,29 +36,6 @@ export {
   markdownLink,
   stamp,
 } from "../view/agent-links.ts";
-
-/** An agent's ID, as src/runner/paths.ts takes it. */
-const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-
-/** A block's part of an agent link, after the "#": the offset of its line, its place in the line, and the line's stamp. */
-const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,9})$/;
-
-/**
- * The dashboard's name of the agent that an agent link names, as
- * "machine:ID" or "ID", with "#<block>" when it names a block, or null for
- * another link. When `machine` is given, a bare link without a machine takes
- * that machine (the conversation's own), so Ctrl-clicks and lookups target
- * the right host.
- */
-export function agentName(url: string, machine?: string): string | null {
-  const [, name, block] = url.match(/^ama:([^#]+)(?:#(.*))?$/) ?? [];
-  if (!name || (block !== undefined && !BLOCK.test(block))) return null;
-  const split = splitName(name);
-  const id = split?.[1] ?? name;
-  if (!ID.test(id)) return null;
-  const full = !split && machine ? `${machine}:${id}` : name;
-  return block === undefined ? full : `${full}#${block}`;
-}
 
 /**
  * The block that a conversation's hash #block=<block part> names: the
