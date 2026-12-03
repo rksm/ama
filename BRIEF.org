@@ -1983,6 +1983,7 @@ In the list:
 | =t= then =c= | Compact on or off |
 | =t= then =l= | filter by label: the labels in the palette (see [[*Labels]]) |
 | =t= then =g= | group by: pick Workspace, Status, Machine, or None in the palette, with the current one checked |
+| =G= | toggle workspace grouping on or off (between Workspace and None) |
 | =t= then =o= | sort by: pick the sort order in the palette, with the current one checked |
 | =/=, =C-s= | go to the search field and select its text |
 | =?= | show the keys |

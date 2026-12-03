@@ -3172,6 +3172,20 @@ test("S u marks an agent unread, t r shows only the unread agents, t c shows the
   await type("work");
   await press("RET");
   await until(`!location.search.includes("group=")`);
+  // G toggles between workspace grouping and ungrouped (none), and from another grouping goes to workspace.
+  await press("G");
+  await until(`location.search.includes("group=none")`);
+  await until(`document.querySelectorAll("#rows tr.group").length === 0`);
+  await press("G");
+  await until(`!location.search.includes("group=")`);
+  await until(`document.querySelectorAll("#rows tr.group").length > 0`);
+  await press("t g");
+  await type("sta");
+  await press("RET");
+  await until(`location.search.includes("group=status")`);
+  await press("G");
+  await until(`!location.search.includes("group=")`);
+  await until(`document.querySelectorAll("#rows tr.group").length > 0`);
   // t o picks the sort order the same way.
   await press("t o");
   expect(await text("#palette-list li[aria-checked=true]")).toBe(

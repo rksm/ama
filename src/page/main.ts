@@ -3342,6 +3342,10 @@ export function openOverview(
       "filter-label": () => filterByLabel(),
       "group-by": () =>
         pickOption(groupItems().slice(0, GROUPS.length), "Group by"),
+      "toggle-group": () =>
+        setView({
+          group: view.group === "workspace" ? "none" : "workspace",
+        }),
       "sort-by": () => pickOption(sortItems(), "Sort by"),
       search: () => byId<HTMLInputElement>("q").select(),
       "recently-closed": () => go(root, "/closed"),

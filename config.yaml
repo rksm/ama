@@ -690,6 +690,7 @@ keys:
     hide-stale: [t s]
     compact: [t c]
     filter-label: [t l]
+    toggle-group: [G]
     sort-by: [t o]
     next-agent: [M-n]
     previous-agent: [M-p]
