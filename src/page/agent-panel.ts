@@ -2063,17 +2063,14 @@ export function createAgentPanel(options: {
       result.textContent = "The prompt left the queue. It is in this box now.";
   }
 
-  /** Shows or hides the Steer all bar above the queue list. */
+  /** Shows the Steer all line above the queue list while the agent works and a prompt that is not held waits. */
   function showQueueActions(): void {
-    const key = agentKey();
     const unheld = queue.filter((p) => !p.held).length;
     const show = agent?.status === "working" && unheld > 0;
     queueActions.hidden = !show;
     if (!show) return;
-    queueCount.textContent = unheld === 1 ? "1 queued" : `${unheld} queued`;
-    steerQueueButton.textContent =
-      unheld === 1 ? "Steer" : `Steer all (${unheld})`;
-    steerQueueButton.disabled = steeringQueue.has(key);
+    queueCount.textContent = `${unheld} queued`;
+    steerQueueButton.disabled = steeringQueue.has(agentKey());
   }
 
   /** Sends all non-held queued prompts into the agent's running turn as steering messages. */

@@ -435,7 +435,7 @@ test("the steer-all bar shows while working with non-held queued prompts and pos
   expect(
     await js<boolean>(`document.querySelector(".queue-actions").hidden`),
   ).toBe(true);
-  // Two non-held prompts alongside the held one: shows Steer all (2).
+  // Two prompts that are not held, beside the held one: the line counts them.
   await js(`window.panels[0].update("working", null, "fake", {
     queue: [
       { id: "old", text: "held one", images: [], held: true },
@@ -448,8 +448,8 @@ test("the steer-all bar shows while working with non-held queued prompts and pos
     await js<boolean>(`document.querySelector(".queue-actions").hidden`),
   ).toBe(false);
   expect(
-    await js<string>(`document.querySelector(".steer-queue").textContent`),
-  ).toBe("Steer all (2)");
+    await js<string>(`document.querySelector(".queue-count").textContent`),
+  ).toBe("2 queued");
   // Clicking the button sends steer-queue and reports the result.
   await js(`document.querySelector(".steer-queue").click()`);
   await until(
