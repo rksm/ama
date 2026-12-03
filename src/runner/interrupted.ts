@@ -6,6 +6,7 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir, uptime } from "node:os";
 import { basename, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { antigravityActiveWalk } from "../conversation/antigravity.ts";
 import { activeBranch } from "../conversation/pi.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -1100,7 +1101,8 @@ export async function readRunnerErrors(
   const text = await readFile(logFile, "utf8").catch(() => null);
   if (!text) return [];
   const matches: string[] = [];
-  for (const raw of text.split("\n")) {
+  for (const line of text.split("\n")) {
+    const raw = stripVTControlCharacters(line);
     const m = LOG_TS.exec(raw);
     if (!m?.[1] || !m[2]) continue;
     const at = Date.parse(m[1]);
