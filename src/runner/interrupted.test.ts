@@ -437,10 +437,7 @@ describe("inspectInterrupted end-to-end", () => {
     const projectDir = join(claudeDir, "projects", "demo");
     const existingCwd = join(dir, "work");
     const missingCwd = join(dir, "gone-work");
-    const existingTmp = join(
-      tmpdir(),
-      `ama-interrupted-present-${process.pid}`,
-    );
+    const existingTmp = `/tmp/ama-interrupted-present-${process.pid}-${Date.now()}`;
     mkdirSync(projectDir, { recursive: true });
     mkdirSync(existingCwd, { recursive: true });
     writeFileSync(existingTmp, "ok");
