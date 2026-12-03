@@ -1498,6 +1498,20 @@ test("C-x k on the overview kills it in the active window alone, which starts it
       `JSON.parse(sessionStorage.getItem("ama-buffers")).recent`,
     ),
   ).toContain("/");
+
+  // Alone on the overview, the window starts at the top, not at a place
+  // that the tab kept, as at a reload.
+  await press("C-x 1");
+  await press("n n");
+  await js("location.reload()");
+  await overviewShows("1");
+  await until(`${rootIn("1")}.querySelector("#rows .selected")`);
+  await press("n");
+  await press("C-x k");
+  await until(`!${rootIn("1")}.querySelector("#rows .selected")`);
+  await overviewShows("1");
+  await nextFrames();
+  expect(await selectedIn("1")).toEqual([]);
 });
 
 test("C-x b's overview in a window that never showed it takes no other window's filters, and C-o's new window takes its window's", async () => {

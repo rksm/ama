@@ -960,10 +960,14 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
     const name = bufferOf(window.address);
     if (!window.memory?.[name]) return killBufferOf(window.address);
     // A buffer whose state each window keeps dies in this window alone, and
-    // the window forgets that state. Its next view of the buffer starts
-    // anew, also when it has no other buffer to show and shows this one.
+    // the window forgets that state and its place, and so does the tab. Its
+    // next view of the buffer starts anew, or at the place of another window
+    // that shows it, also when it has no other buffer to show and shows this
+    // one.
     const { [name]: _, ...memory } = window.memory;
     unmount(window.id);
+    const { [name]: _place, ...places } = tab.places;
+    tab = { ...tab, places };
     const [killed] = killBuffer([{ ...window, memory }], name);
     if (killed) setWindows([killed], true);
   },
