@@ -1016,16 +1016,15 @@ test("Collapse all button folds and unfolds workspace groups, and collapse state
 });
 
 test("R on a workspace header resurrects all of its agents and opens the overview with that workspace selected and open", async () => {
-  // Pre-seed the overview with local team collapsed so we verify resurrection unfolds it.
+  await load(new URL("closed?group=workspace", base).href);
+  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
+  // The window has no overview yet, so the overview starts from the saved
+  // view: with local team collapsed, so we verify resurrection unfolds it.
   await js(`(() => {
-    const collapsed = JSON.stringify(["workspace local team"]);
-    sessionStorage.setItem("herdr-dashboard-tab-collapsed", collapsed);
     const saved = JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}");
     saved.collapsed = ["workspace local team"];
     localStorage.setItem("herdr-dashboard-view", JSON.stringify(saved));
   })()`);
-  await load(new URL("closed?group=workspace", base).href);
-  await until(`document.querySelectorAll("#rows tr.group").length === 2`);
   await press("n");
   await press("M-n");
   expect(await selected()).toEqual(["group local/team"]);
