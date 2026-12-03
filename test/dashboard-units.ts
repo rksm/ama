@@ -485,9 +485,14 @@ test("the closed list holds the closed agents, also those that closed or went wh
   const forgotten = (await listed()).find(
     (e) => e.name === s2 && e.reason === "closed on request",
   );
-  expect((await post(`api/closed/${forgotten?.id}/forget`, {})).status).toBe(
-    200,
-  );
+  expect(
+    (
+      await post(
+        `api/closed/${encodeURIComponent(forgotten?.machine ?? "")}/${encodeURIComponent(forgotten?.agentId ?? "")}/forget`,
+        {},
+      )
+    ).status,
+  ).toBe(200);
   await expect(ama(["agent", "get", "s2"])).rejects.toThrow("no agent s2");
   expect((await listed()).map((e) => e.reason)).toEqual([
     "closed on request",
@@ -568,7 +573,10 @@ test("Resume brings a closed agent back under its ID, with its labels and held p
   expect(log).toContain("starts the agent");
 
   // Resume answers once the watch lists the agent again.
-  const resumed = await post(`api/closed/${entry?.id}/resume`, {});
+  const resumed = await post(
+    `api/closed/${encodeURIComponent(entry?.machine ?? "")}/${encodeURIComponent(entry?.agentId ?? "")}/resume`,
+    {},
+  );
   expect(resumed.status).toBe(200);
   expect(await resumed.json()).toEqual({
     workspace: "w1",
@@ -631,7 +639,7 @@ test("Resume says that the agent's folder is gone, and resumes it in another one
   );
   await rm(gone, { recursive: true });
   const entry = (await listed()).find((e) => e.name === "agent moved");
-  const route = `api/closed/${entry?.id}/resume`;
+  const route = `api/closed/${encodeURIComponent(entry?.machine ?? "")}/${encodeURIComponent(entry?.agentId ?? "")}/resume`;
   const refused = await post(route, {});
   expect(refused.status).toBe(409);
   expect(await refused.json()).toMatchObject({ folderGone: true });

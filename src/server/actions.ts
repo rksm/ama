@@ -4,7 +4,11 @@
 
 import { runScript, shellQuote } from "../conversation/read.ts";
 import { isName } from "../runner/paths.ts";
-import { conversationAddress, findMachine } from "../view/view.ts";
+import {
+  closedAddress,
+  conversationAddress,
+  findMachine,
+} from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
 import type { Target } from "./machine.ts";
@@ -64,17 +68,14 @@ export function agentAddress(
   const order = named
     ? [named, ...targets.filter((t) => t !== named)]
     : targets;
-  const open = order.find(
-    (t) => store.agent(t.id, id) || store.hides(t.id, id),
-  );
-  if (open) {
-    return Response.json({ address: conversationAddress(open.label, id) });
-  }
   for (const target of order) {
-    const entry = closed.ofMachine(target.id).find((e) => e.record.id === id);
+    if (store.agent(target.id, id) || store.hides(target.id, id)) {
+      return Response.json({ address: conversationAddress(target.label, id) });
+    }
+    const entry = closed.find(target.id, id);
     if (entry) {
       return Response.json({
-        address: `/closed/${encodeURIComponent(entry.id)}`,
+        address: closedAddress(target.label, entry.record.id),
       });
     }
   }

@@ -31,7 +31,7 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/quota$/, "quota"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
-  [/^\/closed\/[^/]+$/, "closed-agent"],
+  [/^\/closed\/[^/]+\/[^/]+$/, "closed-agent"],
 ];
 
 /** The kind of the buffer at `address`, or undefined when it names none. */

@@ -105,7 +105,7 @@ beforeAll(async () => {
     const res = await fetch(new URL("api/closed", base));
     const { entries } = (await res.json()) as ClosedAgentsJson;
     const entry = entries.find((e) => e.name === "done");
-    closedPage = entry ? `/closed/${encodeURIComponent(entry.id)}` : "";
+    closedPage = entry?.conversation ?? "";
     return closedPage !== "";
   }, "the closed agent");
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);

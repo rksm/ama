@@ -16,7 +16,7 @@ const agent1: Target = {
 function lookup(
   open: Record<string, string[]>,
   hidden: Record<string, string[]>,
-  closed: Record<string, { id: string; agent: string }[]>,
+  closed: Record<string, string[]>,
 ) {
   const store = {
     agent: (target: string, id: string) =>
@@ -24,11 +24,8 @@ function lookup(
     hides: (target: string, id: string) => !!hidden[target]?.includes(id),
   } as unknown as Store;
   const list = {
-    ofMachine: (target: string) =>
-      (closed[target] ?? []).map((e) => ({
-        id: e.id,
-        record: { id: e.agent },
-      })),
+    find: (target: string, id: string) =>
+      closed[target]?.includes(id) ? { record: { id } } : undefined,
   } as unknown as ClosedList;
   return async (machine: string, pane: string) => {
     const res = agentAddress({ machine, pane }, store, list, [storm, agent1]);
@@ -39,11 +36,11 @@ function lookup(
 
 test("an agent link finds the agent's page, on the named machine first, then on any other", async () => {
   const address = lookup(
-    { local: ["helper"], "agent-1": ["twin", "remote"] },
+    { local: ["helper"], "agent-1": ["twin", "remote", "shared"] },
     { local: ["worker"] },
     {
-      local: [{ id: "c1", agent: "done" }],
-      "agent-1": [{ id: "c2", agent: "twin" }],
+      local: ["done", "shared"],
+      "agent-1": ["twin"],
     },
   );
   expect(await address("local", "helper")).toEqual({
@@ -62,12 +59,17 @@ test("an agent link finds the agent's page, on the named machine first, then on 
   });
   expect(await address("local", "done")).toEqual({
     status: 200,
-    address: "/closed/c1",
+    address: "/closed/storm/done",
   });
-  // An open agent comes before a closed one of the same ID elsewhere.
+  // An open agent comes before a closed one on the same machine.
   expect(await address("local", "twin")).toEqual({
     status: 200,
     address: "/agents/agent-1/twin",
+  });
+  // A closed agent on the named machine wins over an open one of the same ID elsewhere.
+  expect(await address("storm", "shared")).toEqual({
+    status: 200,
+    address: "/closed/storm/shared",
   });
   expect(await address("local", "nobody")).toEqual({
     status: 404,

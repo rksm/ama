@@ -3,7 +3,7 @@
 // older pages when the top comes into view, and loads a whole transcript
 // line on request.
 //
-// At /closed/<id>, the page shows a closed agent read-only: it loads the
+// At /closed/<machine>/<id>, the page shows a closed agent read-only: it loads the
 // entry for the header and the newest page once, and opens no live stream.
 // Older pages and whole lines load as for a listed agent. At
 // /agents/<machine label>/<pane>/subagents/<id>, it shows one of the agent's
@@ -58,7 +58,11 @@ import type {
 import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
-import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
+import {
+  type ClosedAgentJson,
+  closedApiPath,
+  cutOffText,
+} from "../view/closed.ts";
 import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
@@ -386,18 +390,19 @@ export function openConversation(
     .split("/")
     .slice(1)
     .map(decodeURIComponent);
-  /** The ID at /closed/<id>, or null on a listed agent's page. */
-  const closedId = section === "closed" ? (names[0] ?? "") : null;
-  const [machine = "", pane = ""] = closedId === null ? names : [];
+  /** Whether the page shows a closed agent at /closed/<machine>/<id>. */
+  const closed = section === "closed";
+  const [machine = "", pane = ""] = names;
   /** The ID at /agents/<machine>/<pane>/subagents/<id>, or null on any other page. */
-  const subagentId = names[2] === "subagents" ? (names[3] ?? "") : null;
+  const subagentId =
+    !closed && names[2] === "subagents" ? (names[3] ?? "") : null;
   /** A closed agent's page and a subagent's page have no live stream, prompt panel, or terminal. */
-  const readOnly = closedId !== null || subagentId !== null;
+  const readOnly = closed || subagentId !== null;
   /** The closed agent's API path. A GET of it answers the entry. */
-  const closedBase = `/api/closed/${encodeURIComponent(closedId ?? "")}`;
+  const closedBase = closedApiPath(machine, pane);
   const api = (action: string) =>
-    closedId !== null
-      ? `${closedBase}/${action}`
+    closed
+      ? closedApiPath(machine, pane, action)
       : subagentId !== null
         ? agentUrl(
             machine,
@@ -1369,7 +1374,7 @@ export function openConversation(
   const liveObject = () => ({
     machine,
     pane,
-    closedId,
+    closed,
     subagentId,
     session,
     agentMessage,
@@ -1415,7 +1420,7 @@ export function openConversation(
    */
   async function openReadOnly(): Promise<void> {
     let page: OlderPage | null = null;
-    if (closedId === null || (await loadClosedEntry())) {
+    if (!closed || (await loadClosedEntry())) {
       try {
         page = await getJson<OlderPage>(api("conversation"));
       } catch (err) {
@@ -1435,7 +1440,7 @@ export function openConversation(
     } catch (err) {
       notice(
         err instanceof RequestError && err.status === 404
-          ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
+          ? "This agent is not in the list of closed agents. It was forgotten."
           : `Could not load the closed agent: ${errorMessage(err)}`,
         true,
       );
@@ -1561,8 +1566,8 @@ export function openConversation(
     // Recently closed page.
     if (readOnly) {
       const back = byId<HTMLAnchorElement>("back");
-      const label = closedId === null ? "Parent agent" : "Recently closed";
-      back.href = closedId === null ? agentPage() : "/closed";
+      const label = closed ? "Recently closed" : "Parent agent";
+      back.href = closed ? "/closed" : agentPage();
       back.title = `${label} (q)`;
       back.ariaLabel = label;
     }
@@ -1725,7 +1730,7 @@ export function openConversation(
 
     function renderHeader(): void {
       // A closed agent's header waits for its entry.
-      if (closedId !== null && !closedEntry) return;
+      if (closed && !closedEntry) return;
       const shown = shownAgent();
       const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
       if (!signal.aborted && !boxed && inActiveWindow(root))
@@ -2011,7 +2016,7 @@ export function openConversation(
         byId("name"),
         [
           command("edit-labels", "Labels…", readOnly || gone),
-          command("copy-agent-id", "Copy the agent's ID", closedId !== null),
+          command("copy-agent-id", "Copy the agent's ID", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
           // A closed agent and a subagent have no refresh.
@@ -2684,7 +2689,7 @@ export function openConversation(
         if (call?.input.trim()) body.append(el("pre", "input", call.input));
         if (!result) {
           // A closed agent's call never gets one.
-          const none = closedId === null ? "No result yet." : "No result.";
+          const none = closed ? "No result." : "No result yet.";
           body.append(el("p", "muted", none));
         } else {
           if (result.diff) body.append(diffNode(result.diff));
@@ -2741,7 +2746,7 @@ export function openConversation(
      * posts its page's height (see the message listener below).
      */
     function artifactNode({ artifact, result }: ArtifactBlock): HTMLElement {
-      const host = closedId === null ? machine : (closedEntry?.machine ?? "");
+      const host = closed ? (closedEntry?.machine ?? machine) : machine;
       const url = artifactUrl(host, artifact);
       const node = el("div", "artifact");
       const open = el("a", "", "Open");
@@ -3353,8 +3358,7 @@ export function openConversation(
     const pinBox =
       subagentId === null
         ? createPinBox({
-            key:
-              closedId !== null ? `closed/${closedId}` : `${machine}/${pane}`,
+            key: `${machine}/${pane}`,
             // As the side chat's blocks, the pin's block follows the
             // conversation's in the selection.
             changed: () => {
@@ -3398,7 +3402,7 @@ export function openConversation(
     const promptResizer = makeResizer("prompt", "prompt box");
     agentPanel.node.querySelector(".prompt-box")?.before(promptResizer);
 
-    const dockStorageKey = `ama-dock:${closedId !== null ? `closed/${closedId}` : `${machine}/${pane}`}`;
+    const dockStorageKey = `ama-dock:${machine}/${pane}`;
     const loadManual = (): DockManual => {
       try {
         const raw = sessionStorage.getItem(dockStorageKey);
@@ -3837,7 +3841,7 @@ export function openConversation(
     /** C-x r m: pins the selected block, or unpins it, also the pin box's. */
     async function pinSelected(): Promise<void> {
       if (subagentId !== null) return echo("A subagent's page has no pins");
-      if (closedId !== null)
+      if (closed)
         return echo(
           "A closed agent's pins show, but only a live agent's change",
         );
@@ -3899,7 +3903,7 @@ export function openConversation(
               if (e) renamePin(e.block, e.name);
             },
           },
-          ...(closedId === null
+          ...(!closed
             ? [
                 {
                   label: "Unpin",
@@ -3922,7 +3926,7 @@ export function openConversation(
     }
 
     function renamePin(address: string, name: string): void {
-      if (closedId !== null) {
+      if (closed) {
         echo("A closed agent's pins show, but only a live agent's change");
         return;
       }
@@ -4873,8 +4877,8 @@ export function openConversation(
         // stood, as wide.
         padding: "0",
         minHeight: () => 0,
-        // A closed agent has no pane, and a subagent's commands are its agent's.
-        agent: () => (closedId === null ? { machine, pane } : null),
+        // A closed agent has no live commands, and a subagent's commands are its agent's.
+        agent: () => (closed ? null : { machine, pane }),
         entries: loaded,
         completion: savedCompletion,
         // As tall as its text, up to the area between the bar and the panel,
@@ -5536,8 +5540,7 @@ export function openConversation(
     }
 
     async function pickModel(listIn: ListIn): Promise<void> {
-      if (closedId !== null)
-        return echo("A closed agent has no model to switch");
+      if (closed) return echo("A closed agent has no model to switch");
       if (subagentId !== null)
         return echo("Switch the model on the agent's page");
       if (agentState() === null) return echo("The agent is gone");
@@ -6039,11 +6042,9 @@ export function openConversation(
       "copy-block-part": () => void copyBlockPart(),
       "copy-quote": () => void copyQuote(),
       "quote-into-prompt": () => void quoteIntoPrompt(),
-      // A subagent's page copies its agent's ID.
+      // A subagent's page copies its parent agent's ID; a closed agent copies its own.
       "copy-agent-id": () => {
-        if (closedId !== null)
-          echo("A closed agent's page has no agent ID to copy");
-        else void copyValue(pane, "agent's ID");
+        void copyValue(closedEntry?.agentId ?? pane, "agent's ID");
       },
       "copy-session": () => {
         const session = closedEntry
@@ -6099,7 +6100,7 @@ export function openConversation(
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
       subagents: () => {
-        if (closedId !== null) {
+        if (closed) {
           echo("A closed agent's page lists no subagents");
         } else if (!listsSubagents()) {
           echo("Without a transcript, the page lists no subagents");
@@ -6142,7 +6143,7 @@ export function openConversation(
       "previous-pin": (arg) => stepPin(-1, arg),
       // On a closed agent's page, R resumes the agent itself.
       resume: () => {
-        if (closedId !== null) {
+        if (closed) {
           void resumeClosedAgent();
           return;
         }
@@ -6429,6 +6430,8 @@ export function openConversation(
         return echo("The conversation started over. Follow the link again");
       if (olderError && !entries.has(key))
         return echo(`Could not load the older pages: ${olderError}`);
+      if (closedEntry?.transcriptDeleted)
+        return echo("The transcript is deleted");
       // Another line at the same offset, as after Claude's /clear, is not the
       // quoted block (agent-links.ts).
       const entry = entries.get(key);

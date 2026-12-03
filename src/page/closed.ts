@@ -20,6 +20,7 @@ import {
   type ClosedAgentJson,
   type ClosedAgentsJson,
   type ClosedGroup,
+  closedApiPath,
   dayGroups,
   type WorkspaceClosedGroup,
   workspaceGroups,
@@ -99,7 +100,7 @@ const MARKUP = `
 </header>
 <main>
   <p class="sub">
-    Agents that closed in the last 365 days, newest first, with what the dashboard knew about them then. New ones
+    Closed agents, newest first, with what the dashboard knew about them then. New ones
     show after a reload.
   </p>
   <p id="notice" class="notice" role="status"></p>
@@ -491,7 +492,7 @@ export function openClosed(
     echo(`Summarizing ${entry.agent ?? "the agent"}…`);
     try {
       const res = await post(
-        `/api/closed/${encodeURIComponent(entry.id)}/refresh`,
+        closedApiPath(entry.machine, entry.agentId, "refresh"),
       );
       const reply = await res.json().catch(() => undefined);
       if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
@@ -511,11 +512,15 @@ export function openClosed(
   /** Removes the entry for good, without a confirmation. Returns whether it went. */
   async function forgetEntry(id: string): Promise<boolean> {
     if (forgetting.has(id)) return false;
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) return false;
     forgetting.add(id);
     update();
     let error: string | undefined;
     try {
-      const res = await post(`/api/closed/${encodeURIComponent(id)}/forget`);
+      const res = await post(
+        closedApiPath(entry.machine, entry.agentId, "forget"),
+      );
       // A 404 means that the entry is gone already, as after a Forget in
       // another tab, so it counts as done.
       if (!res.ok && res.status !== 404) {

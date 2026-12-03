@@ -70,7 +70,7 @@ test("entries group by the day they closed", () => {
     ["Today", 1],
     ["Yesterday", 2],
     ["Fri 30 Oct", 2],
-    ["Mon 3 Nov", 1],
+    ["Mon, 3 Nov 2025", 1],
   ]);
 });
 

@@ -983,6 +983,17 @@ export class Store {
   }
 
   /**
+   * The agent's record on `targetId`: open, hidden, or closed, in that order.
+   */
+  findRecord(targetId: string, id: string): RecordView | undefined {
+    const target = this.targets.get(targetId);
+    return (
+      target?.polled.find((a) => a.id === id) ??
+      this.closed?.find(targetId, id)?.record
+    );
+  }
+
+  /**
    * The agents of the target's runners, open and closed, without sub-agents.
    * The prompt search reads their prompts from their transcripts.
    */

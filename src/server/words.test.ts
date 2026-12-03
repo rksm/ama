@@ -40,7 +40,6 @@ function snapshot(agents: RecordView[]): Snapshot {
 
 function closedEntry(session: string, cwd: string, daysAgo: number) {
   return {
-    id: session,
     closedAt: NOW - daysAgo * DAY,
     target: "local",
     machine: "storm",

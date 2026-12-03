@@ -121,7 +121,6 @@ async function closedFixture(id: string): Promise<ClosedEntry> {
   });
   await session.closedRecord(closed);
   return {
-    id,
     closedAt,
     target: "local",
     machine: "local",
@@ -521,7 +520,7 @@ if (location.pathname !== "/not-a-page") {
 `;
   await withNewDocScript(seed, async () => {
     await load(new URL(closedUrl, base).href);
-    await until(`location.pathname === "/closed/closed-1"`);
+    await until(`location.pathname === "/closed/local/closed-1"`);
   });
 
   // No new browser history entry, and RESTORED_KEY was removed.
@@ -543,10 +542,10 @@ if (location.pathname !== "/not-a-page") {
     }[];
   }>(`JSON.parse(sessionStorage.getItem("ama-layout"))`);
   expect(savedLayout.children.map((c) => c.node)).toEqual([
-    { id: "1", address: "/closed/closed-1", back: ["/"], forward: [] },
+    { id: "1", address: "/closed/local/closed-1", back: ["/"], forward: [] },
     { id: "2", address: openUrl, back: [], forward: [] },
     { id: "3", address: offlineUrl, back: [], forward: [] },
-    { id: "4", address: "/closed/closed-1", back: [], forward: [] },
+    { id: "4", address: "/closed/local/closed-1", back: [], forward: [] },
   ]);
 });
 

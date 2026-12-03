@@ -30,7 +30,7 @@ import {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
-import { type ClosedList, KEEP_MS } from "./closed.ts";
+import type { ClosedList } from "./closed.ts";
 import {
   connectMachine,
   type MachineClient,
@@ -204,9 +204,8 @@ export function followMachine(
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
   const listings = new Set<Set<string>>();
 
-  /** The machine's closed agents within the closed list's time are its entries. */
+  /** The machine's closed agents are its entries, until forgotten. */
   async function syncClosed(): Promise<void> {
-    const since = String(Date.now() - KEEP_MS);
     // An entry that a close or a resume replaces or drops meanwhile is
     // newer than the listing, so only these can go.
     const known = closed.ofMachine(target.id);
@@ -214,7 +213,7 @@ export function followMachine(
     listings.add(gone);
     let output: string;
     try {
-      output = await client.run(["agent", "closed", "--since", since]);
+      output = await client.run(["agent", "closed"]);
       if (stopped) return;
     } catch (err) {
       // The next connect tries again.
@@ -235,7 +234,8 @@ export function followMachine(
       }
     }
     for (const entry of known) {
-      if (!listed.has(entry.record.id)) closed.forget(entry.id);
+      if (!listed.has(entry.record.id))
+        closed.forget(target.id, entry.record.id);
     }
   }
 
@@ -288,9 +288,7 @@ export function followMachine(
           if (unreadable.delete(event.id)) showProblems();
           records.delete(event.id);
           for (const gone of listings) gone.add(event.id);
-          for (const entry of closed.ofMachine(target.id)) {
-            if (entry.record.id === event.id) closed.forget(entry.id);
-          }
+          closed.forget(target.id, event.id);
           return apply();
         case "workspace":
           workspaces.set(event.workspace.id, event.workspace);

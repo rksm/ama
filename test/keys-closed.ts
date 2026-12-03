@@ -107,7 +107,6 @@ function entry(
   });
   RECORDS.push(closed);
   return {
-    id,
     closedAt,
     target: "local",
     machine: "local",
@@ -246,17 +245,19 @@ afterAll(async () => {
 test("n, p, and the arrows move the selection", async () => {
   expect(await selected()).toEqual([]);
   const steps: [string, string][] = [
-    ["n", "resumable"],
-    ["n", "plain"],
-    ["p", "resumable"],
-    ["<down>", "plain"],
-    ["<up>", "resumable"],
+    ["n", "local:resumable"],
+    ["n", "local:plain"],
+    ["p", "local:resumable"],
+    ["<down>", "local:plain"],
+    ["<up>", "local:resumable"],
   ];
   for (const [key, entry] of steps) {
     await press(key);
     expect(await selected(), `after ${key}`).toEqual([entry]);
   }
-  expect(await keysOf('#rows tr[aria-current="true"]')).toEqual(["resumable"]);
+  expect(await keysOf('#rows tr[aria-current="true"]')).toEqual([
+    "local:resumable",
+  ]);
 });
 
 test("SPC and S-SPC, which no command binds, scroll the page without a click into it", async () => {
@@ -274,7 +275,9 @@ test("SPC and S-SPC, which no command binds, scroll the page without a click int
 });
 
 test("C-l scrolls the selected entry to the center, then the top", async () => {
-  await js(`document.querySelector('#rows tr[data-key="older-50"]').click()`);
+  await js(
+    `document.querySelector('#rows tr[data-key="local:older-50"]').click()`,
+  );
   /** Where the selected entry is in the window: its center's or its top's distance from the window's. */
   const offset = (edge: "center" | "top") =>
     js<number>(`(() => {
@@ -295,13 +298,15 @@ test("C-l scrolls the selected entry to the center, then the top", async () => {
 
 test("n on the last loaded entry loads older entries, and the next n goes on", async () => {
   expect(await rows()).toHaveLength(100);
-  await js(`document.querySelector('#rows tr[data-key="older-96"]').click()`);
-  expect(await selected()).toEqual(["older-96"]);
+  await js(
+    `document.querySelector('#rows tr[data-key="local:older-96"]').click()`,
+  );
+  expect(await selected()).toEqual(["local:older-96"]);
   await press("n");
   await until(`document.querySelectorAll("#rows tr[data-key]").length === 101`);
-  expect(await selected()).toEqual(["older-96"]);
+  expect(await selected()).toEqual(["local:older-96"]);
   await press("n");
-  expect(await selected()).toEqual(["older-97"]);
+  expect(await selected()).toEqual(["local:older-97"]);
 });
 
 // ---------------------------------------------------------------------------
@@ -329,7 +334,7 @@ test("two windows on the page share its filters, entries, forgets, and summaries
   await press("/");
   await type("fixture");
   await until(`${two}.querySelectorAll("#rows tr[data-key]").length === 1`);
-  expect(await rowsOf(one)).toEqual(["resumable"]);
+  expect(await rowsOf(one)).toEqual(["local:resumable"]);
   expect(await js<string>(`${two}.querySelector("#q").value`)).toBe("fixture");
   expect(await loads()).toBe(1);
   await press("RET");
@@ -349,14 +354,16 @@ test("two windows on the page share its filters, entries, forgets, and summaries
   await press("n n");
   await press("SPC");
   await until(`${two}.scrollTop > 0`);
-  expect(await selectedOf(one)).toEqual(["resumable"]);
-  expect(await selectedOf(two)).toEqual(["plain"]);
+  expect(await selectedOf(one)).toEqual(["local:resumable"]);
+  expect(await selectedOf(two)).toEqual(["local:plain"]);
   expect(await js<number>(`${one}.scrollTop`)).toBe(scrollOne);
 
   // A Forget in one window takes the entry out of both.
-  await js(`${two}.querySelector('#rows tr[data-key="older-5"]').click()`);
+  await js(
+    `${two}.querySelector('#rows tr[data-key="local:older-5"]').click()`,
+  );
   await press("k y");
-  await until(`!${one}.querySelector('#rows tr[data-key="older-5"]')`);
+  await until(`!${one}.querySelector('#rows tr[data-key="local:older-5"]')`);
   expect(await rowsOf(two)).toEqual(await rowsOf(one));
 
   // Older entries that one window loads show in both, after one fetch.
@@ -370,7 +377,9 @@ test("two windows on the page share its filters, entries, forgets, and summaries
 
   // A summary that one window asks for shows in both. The page's fetch
   // answers it here, so that no Codex runs.
-  const entry = (await closedJson()).entries.find((e) => e.id === "resumable");
+  const entry = (await closedJson()).entries.find(
+    (e) => e.id === "local:resumable",
+  );
   const summarized = JSON.stringify({ ...entry, work: "Summarized again" });
   await js(`(() => {
     const fetch = window.fetch;
@@ -382,16 +391,18 @@ test("two windows on the page share its filters, entries, forgets, and summaries
   await press("C-x o");
   await press("r");
   await until(
-    `${two}.querySelector('#rows tr[data-key="resumable"] .work').textContent.includes("Summarized again")`,
+    `${two}.querySelector('#rows tr[data-key="local:resumable"] .work').textContent.includes("Summarized again")`,
   );
   expect(
-    await text('.window[data-window="1"] #rows tr[data-key="resumable"] .work'),
+    await text(
+      '.window[data-window="1"] #rows tr[data-key="local:resumable"] .work',
+    ),
   ).toContain("Summarized again");
   expect(await loads()).toBe(3);
 
   // Neither window's selection or scroll moved.
-  expect(await selectedOf(one)).toEqual(["resumable"]);
-  expect(await selectedOf(two)).toEqual(["older-6"]);
+  expect(await selectedOf(one)).toEqual(["local:resumable"]);
+  expect(await selectedOf(two)).toEqual(["local:older-6"]);
   expect(await js<number>(`${one}.scrollTop`)).toBe(scrollOne);
 });
 
@@ -418,7 +429,7 @@ test("/ goes to the search field and selects its text, RET leaves it, ESC emptie
   await press("ESC");
   expect(await focused()).not.toBe("q");
   await until(`!location.search.includes("search=")`);
-  expect(await selected()).toEqual(["resumable"]);
+  expect(await selected()).toEqual(["local:resumable"]);
 });
 
 test("the machine segment's menu filters by machine, and the chip line's Commands and Keys open the palette and the help", async () => {
@@ -595,13 +606,13 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   // The entry names the model and effort that the agent closed with.
   expect(
     await js<string[]>(
-      `[...document.querySelectorAll('#rows tr[data-key="resumable"] .pane .detail')].map((d) => d.textContent)`,
+      `[...document.querySelectorAll('#rows tr[data-key="local:resumable"] .pane .detail')].map((d) => d.textContent)`,
     ),
   ).toContain("anthropic/claude-opus-5-5 high");
   await press("n");
   const entry = await selected();
   await press("RET");
-  await until(`location.pathname === "/closed/resumable"`);
+  await until(`location.pathname === "/closed/local/resumable"`);
   // The conversation page, once it shows the transcript's entries.
   await until(`!!document.querySelector("#entries > [data-key]")`);
   // The mode line says that the agent closed, and offers no status menu.
@@ -672,7 +683,7 @@ test("q goes back to the overview", async () => {
 
 test("g loads the list again", async () => {
   // A Forget in another tab. The page does not update live.
-  const res = await fetch(new URL("api/closed/older-0/forget", base), {
+  const res = await fetch(new URL("api/closed/local/older-0/forget", base), {
     method: "POST",
     headers: {
       Origin: new URL(base).origin,
@@ -681,9 +692,9 @@ test("g loads the list again", async () => {
     body: "{}",
   });
   expect(res.status).toBe(200);
-  expect(await rows()).toContain("older-0");
+  expect(await rows()).toContain("local:older-0");
   await press("g");
-  await until(`!document.querySelector('#rows tr[data-key="older-0"]')`);
+  await until(`!document.querySelector('#rows tr[data-key="local:older-0"]')`);
 });
 
 // ---------------------------------------------------------------------------
@@ -722,7 +733,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   };
   const inHelp = await nextInHelp();
   await press("n");
-  expect(await selected()).toEqual(["resumable"]);
+  expect(await selected()).toEqual(["local:resumable"]);
   const length = await js<number>("history.length");
 
   await clickLink("/closed?search=fixture");
@@ -740,7 +751,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   );
   expect(await js<string>("document.title")).toBe("Recently closed agents");
   // The new buffer keeps the place of the old one, which shows the same path.
-  expect(await selected()).toEqual(["resumable"]);
+  expect(await selected()).toEqual(["local:resumable"]);
 
   await clickLink("/closed");
   await until(`location.search === ""`);
@@ -748,7 +759,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   expect(await js<string>(`document.getElementById("q").value`)).toBe("");
   // Each key, listener, and selection runs once, as before the remounts.
   await press("n");
-  expect(await selected()).toEqual(["plain"]);
+  expect(await selected()).toEqual(["local:plain"]);
   const loads = await js<number>("window.loads");
   await press("g");
   await until(`window.loads === ${loads + 1}`);
@@ -808,40 +819,48 @@ test("ama live eval page/<id> reaches the mounted buffer's live object", async (
     open()[0]?.id ?? "",
     "export default (live) => [live.filters.search, live.entries.map((e) => e.id)];\n",
   );
-  expect(answer).toEqual({ ok: true, result: ["fixture", ["resumable"]] });
+  expect(answer).toEqual({
+    ok: true,
+    result: ["fixture", ["local:resumable"]],
+  });
 });
 
 // Runs last, after the tests that need "plain".
 test("k then y forgets the entry, and k then another key keeps it", async () => {
   await press("n n");
-  expect(await selected()).toEqual(["plain"]);
+  expect(await selected()).toEqual(["local:plain"]);
   const keys = await rows();
-  const next = keys[keys.indexOf("plain") + 1];
+  const next = keys[keys.indexOf("local:plain") + 1];
   await press("k");
   expect(await text("#echo")).toContain("y Forget the entry");
   await press("n");
   expect(await text("#echo")).toBe("k n is undefined");
-  expect(await selected()).toEqual(["plain"]);
+  expect(await selected()).toEqual(["local:plain"]);
   await press("k y");
-  await until(`!document.querySelector('#rows tr[data-key="plain"]')`);
+  await until(`!document.querySelector('#rows tr[data-key="local:plain"]')`);
   // The next entry takes the selection, and no Forget button the focus, so
   // RET would open its conversation.
   expect(await selected()).toEqual([next]);
   expect(await js<boolean>("document.activeElement === document.body")).toBe(
     true,
   );
-  expect((await closedJson()).entries.map((e) => e.id)).not.toContain("plain");
+  expect((await closedJson()).entries.map((e) => e.id)).not.toContain(
+    "local:plain",
+  );
 });
 
 // Runs last: it closes the agent "fake", which R above resumed, and resumes it again.
 test("R on a closed agent's conversation resumes the agent and opens its live conversation", async () => {
   await session.ama(["agent", "close", "fake"]);
   let id = "";
+  let path = "";
   await waitFor(async () => {
-    id = (await closedJson()).entries.find((e) => e.name === "fake")?.id ?? "";
-    return id !== "";
+    const found = (await closedJson()).entries.find((e) => e.name === "fake");
+    id = found?.id ?? "";
+    path = found ? `/closed/${found.machine}/${found.agentId}` : "";
+    return path !== "";
   }, "the closed entry of the agent");
-  await load(new URL(`closed/${encodeURIComponent(id)}`, base).href);
+  await load(new URL(path, base).href);
   await until(`document.getElementById("back")?.href.endsWith("/closed")`);
   await press("R");
   await waitFor(
@@ -882,21 +901,23 @@ test("group by workspace switches via chip menu and t g, hides the Workspace col
   expect(await selected()).toEqual(["group local/team"]);
   expect(
     await js<boolean>(
-      `!!document.querySelector('#rows tr[data-key="ws-one"]')`,
+      `!!document.querySelector('#rows tr[data-key="local:ws-one"]')`,
     ),
   ).toBe(true);
   await press("TAB");
   expect(
-    await js<boolean>(`!document.querySelector('#rows tr[data-key="ws-one"]')`),
+    await js<boolean>(
+      `!document.querySelector('#rows tr[data-key="local:ws-one"]')`,
+    ),
   ).toBe(true);
   await press("<right>");
   expect(
     await js<boolean>(
-      `!!document.querySelector('#rows tr[data-key="ws-one"]')`,
+      `!!document.querySelector('#rows tr[data-key="local:ws-one"]')`,
     ),
   ).toBe(true);
   await press("n");
-  expect(await selected()).toEqual(["ws-one"]);
+  expect(await selected()).toEqual(["local:ws-one"]);
   await press("u");
   expect(await selected()).toEqual(["group local/team"]);
   // t g switches back to day grouping.
@@ -952,9 +973,9 @@ test("Collapse all button folds and unfolds workspace groups, and collapse state
   expect(await foldButtonLabel()).toBe("Collapse all");
 
   await press("n");
-  expect(await selected()).toEqual(["resumable"]);
+  expect(await selected()).toEqual(["local:resumable"]);
   await press("RET");
-  await until(`location.pathname === "/closed/resumable"`);
+  await until(`location.pathname === "/closed/local/resumable"`);
 
   // Browser Back restores /closed?group=workspace with local/team still folded.
   await js("history.back()");
@@ -964,7 +985,7 @@ test("Collapse all button folds and unfolds workspace groups, and collapse state
 
   // Browser Forward and Back again still preserve the collapsed state.
   await js("history.forward()");
-  await until(`location.pathname === "/closed/resumable"`);
+  await until(`location.pathname === "/closed/local/resumable"`);
   await js("history.back()");
   await until(`location.pathname === "/closed"`);
   await until(`document.querySelectorAll("#rows tr.group").length === 2`);
@@ -972,7 +993,7 @@ test("Collapse all button folds and unfolds workspace groups, and collapse state
 
   // Pressing q on the closed agent page also returns to workspace view with folds kept.
   await js("history.forward()");
-  await until(`location.pathname === "/closed/resumable"`);
+  await until(`location.pathname === "/closed/local/resumable"`);
   await press("q");
   await until(`location.pathname === "/closed"`);
   await until(`document.querySelectorAll("#rows tr.group").length === 2`);

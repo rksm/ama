@@ -84,7 +84,6 @@ function entry(
   });
   RECORDS.push(closed);
   return {
-    id,
     closedAt,
     target: "local",
     machine: "local",
@@ -322,7 +321,9 @@ test("RET on an agent's row opens the agent's page, and Back shows the stats pag
   expect(before.scroll).toBeGreaterThan(0);
   await press("RET");
   await until(`location.pathname.startsWith("/closed/")`);
-  expect(await address()).toBe(`/closed/${key?.slice("agent:local:".length)}`);
+  expect(await address()).toBe(
+    `/closed/local/${key?.slice("agent:local:".length)}`,
+  );
   await js("history.back()");
   await until(
     `location.pathname === "/stats" && document.querySelectorAll("#agents .agent-row").length === 2`,

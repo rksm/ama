@@ -31,7 +31,7 @@ import {
   type TurnRow,
   toRow,
 } from "../view/stats.ts";
-import { conversationAddress } from "../view/view.ts";
+import { closedAddress, conversationAddress } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
 import type { Price } from "./config.ts";
@@ -169,7 +169,7 @@ export class Stats {
           record: entry.record,
           conversation: entry.record.conversation ?? null,
           labels: entry.labels,
-          page: `/closed/${entry.id}`,
+          page: closedAddress(target.label, entry.record.id),
           closedAt: entry.closedAt,
           sub: false,
         });

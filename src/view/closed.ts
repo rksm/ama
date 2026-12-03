@@ -13,6 +13,14 @@ import type { ManualStatus } from "../server/state.ts";
 import type { Pin } from "./pins.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
 
+/** The API path of a closed agent, or one of its actions (`resume`, `refresh`, `forget`, `log`, `conversation`, `entry`). */
+export const closedApiPath = (
+  machine: string,
+  agentId: string,
+  action?: string,
+): string =>
+  `/api/closed/${encodeURIComponent(machine)}/${encodeURIComponent(agentId)}${action ? `/${action}` : ""}`;
+
 export const CLOSED_GROUPS = ["day", "workspace"] as const;
 export type ClosedGroup = (typeof CLOSED_GROUPS)[number];
 
@@ -121,8 +129,8 @@ export interface ClosedAgentJson {
   /** A shell command for the entry's machine that resumes the session in its directory. */
   resume: string | null;
   /**
-   * POST /api/closed/<id>/resume can start the agent again: a runner's
-   * agent, or one of a harness that a runner continues.
+   * POST /api/closed/<machine>/<id>/resume can start the agent again: a
+   * runner's agent, or one of a harness that a runner continues.
    */
   resumable: boolean;
   /** The path of the end of the runner's log, for a runner's agent. */
@@ -244,10 +252,11 @@ function dayLabel(ms: number, now: number): string {
   const day = new Date(ms);
   if (day.toDateString() === today.toDateString()) return "Today";
   if (day.toDateString() === yesterday.toDateString()) return "Yesterday";
-  // Within 365 days, the weekday tells two years' dates apart.
+  // Include the year for dates in earlier years, since closed entries stay until forgotten.
   return day.toLocaleDateString("en-GB", {
     weekday: "short",
     day: "numeric",
     month: "short",
+    ...(day.getFullYear() !== today.getFullYear() && { year: "numeric" }),
   });
 }

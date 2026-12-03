@@ -332,10 +332,10 @@ test("every route with data refuses another Host", async () => {
     ["/api/blocks/open", "POST"],
     ["/api/links/open", "POST"],
     ["/api/closed", "GET"],
-    ["/api/closed/c1", "GET"],
-    ["/api/closed/c1/forget", "POST"],
-    ["/api/closed/c1/conversation", "GET"],
-    ["/api/closed/c1/entry?at=0", "GET"],
+    ["/api/closed/storm/c1", "GET"],
+    ["/api/closed/storm/c1/forget", "POST"],
+    ["/api/closed/storm/c1/conversation", "GET"],
+    ["/api/closed/storm/c1/entry?at=0", "GET"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {
       method,
@@ -768,7 +768,7 @@ test("an agent's, a closed agent's, and a subagent's conversation are the frame'
   const { get } = setup();
   for (const path of [
     "/agents/storm/w1:p1",
-    "/closed/c1",
+    "/closed/storm/c1",
     "/agents/storm/w1:p1/subagents/a1",
   ]) {
     const res = await get(path);

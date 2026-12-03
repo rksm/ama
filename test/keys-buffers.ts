@@ -75,7 +75,6 @@ async function closed(id: string, days: number): Promise<ClosedEntry> {
   });
   await session.closedRecord(closed);
   return {
-    id,
     closedAt,
     target: "local",
     machine: "local",
@@ -288,15 +287,15 @@ test("C-x b and s-t list the buffers in sections, the ones shown before in Recen
 
   // A closed agent's conversation, and a buffer that another window shows.
   await pick("C-x b", "gone recent");
-  await showing("1", "/closed/recent");
+  await showing("1", "/closed/local/recent");
   await press("C-x 3");
   await pick("C-x b", "Overview");
   await showing("1", "/");
   await pick("s-t", "gone recent");
-  await showing("1", "/closed/recent");
+  await showing("1", "/closed/local/recent");
   expect(await windows()).toEqual({
-    "1": "/closed/recent",
-    "2": "/closed/recent",
+    "1": "/closed/local/recent",
+    "2": "/closed/local/recent",
   });
 });
 
@@ -315,7 +314,7 @@ test("typed words narrow the buffer menu in its sections, hide the empty ones, m
   // C-n goes on into the next section.
   await press("C-n");
   await press("RET");
-  await showing("1", "/closed/recent");
+  await showing("1", "/closed/local/recent");
   // From Agents, Pages, and Recent.
   await pick("C-x b", "buf two");
   await showing("1", agents.two);
@@ -467,7 +466,7 @@ test("C-x 4 b shows the pick in the other window and goes there, and C-o shows a
   await until(`${win("2")}.querySelectorAll("#rows tr[data-key]").length > 0`);
   await press("n");
   await press("C-o");
-  await showing("1", "/closed/recent");
+  await showing("1", "/closed/local/recent");
   expect(await activeWindow()).toBe("2");
   expect(await selectedIn("2")).toEqual(["recent"]);
 

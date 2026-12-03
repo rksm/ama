@@ -582,7 +582,9 @@ export function serve(options: ServeOptions): Server<undefined> {
       : undefined;
   const mcp = options.mcp;
   const closedEntry = (
-    req: Request & { params: { id: string; action?: string } },
+    req: Request & {
+      params: { machine: string; pane: string; action?: string };
+    },
     server: Server<undefined>,
   ) =>
     checkHost(req, server.port, tailnet) ??
@@ -612,7 +614,11 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/agents/:machine/:pane": framePage,
       "/agents/:machine/:pane/subagents/:id": framePage,
       "/closed": framePage,
-      "/closed/:id": framePage,
+      // Legacy single-segment /closed/<uuid> URLs redirect to Recently closed.
+      "/closed/:id": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        new Response(null, { status: 302, headers: { location: "/closed" } }),
+      "/closed/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,
       // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
@@ -724,7 +730,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/agents/:machine/:pane/pins": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        changePins(req, req.params, store, closed, targets, save),
+        changePins(req, req.params, store, targets, save),
       "/api/pins": (req, server) =>
         checkHost(req, server.port, tailnet) ?? listPins(store, closed),
       "/api/workspaces/:machine/:workspace/rename": (req, server) =>
@@ -872,34 +878,34 @@ export function serve(options: ServeOptions): Server<undefined> {
           ? mcp?.loginRoute(req, req.params.loginId, req.params.action)
           : undefined) ??
         errorResponse(404, "Not found"),
-      "/api/closed/:id": closedEntry,
-      "/api/closed/:id/resume": (req, server) =>
+      "/api/closed/:machine/:pane": closedEntry,
+      "/api/closed/:machine/:pane/resume": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         resumeClosed(
           req,
           server,
-          req.params.id,
+          req.params,
           closed,
           store,
           targets,
           machines,
           save,
         ),
-      "/api/closed/:id/refresh": (req, server) =>
+      "/api/closed/:machine/:pane/refresh": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
         refreshClosed(
           req,
           server,
-          req.params.id,
+          req.params,
           closed,
           store,
           targets,
           refresher,
           machines,
         ),
-      "/api/closed/:id/:action": closedEntry,
+      "/api/closed/:machine/:pane/:action": closedEntry,
     },
     fetch: () => new Response("Not found", { status: 404 }),
   });
@@ -1145,21 +1151,13 @@ async function changePins(
   req: Request,
   path: { machine: string; pane: string },
   store: Store,
-  closed: ClosedList,
   targets: Target[],
   save: () => void,
 ): Promise<Response> {
   const change = readPinChange(await req.json().catch(() => undefined));
   if (typeof change === "string") return errorResponse(400, change);
   const target = findMachine(targets, path.machine);
-  const record =
-    store
-      .state()
-      .targets.find((t) => t.id === target?.id)
-      ?.agents.find((a) => a.record.id === path.pane)?.record ??
-    (target &&
-      closed.ofMachine(target.id).find((e) => e.record.id === path.pane)
-        ?.record);
+  const record = target && store.findRecord(target.id, path.pane);
   if (!target || !record) return errorResponse(404, "no such agent");
   const pins = store.changePins(summaryKey(target.id, record), change);
   save();

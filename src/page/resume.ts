@@ -11,7 +11,7 @@
 
 import type { SessionsAnswer } from "../server/sessions.ts";
 import { errorMessage } from "../shared/errors.ts";
-import type { ClosedAgentJson } from "../view/closed.ts";
+import { type ClosedAgentJson, closedApiPath } from "../view/closed.ts";
 import { age } from "../view/view.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
@@ -141,7 +141,7 @@ export async function resumeClosed(
     ...(allowEnvrc ? { allowEnvrc: true } : {}),
   };
   const res = await fetch(
-    `/api/closed/${encodeURIComponent(entry.id)}/resume`,
+    closedApiPath(entry.machine, entry.agentId, "resume"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },

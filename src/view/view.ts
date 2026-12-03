@@ -269,6 +269,13 @@ export const conversationAddress = (
 ): string =>
   `/agents/${encodeURIComponent(machineLabel)}/${encodeURIComponent(agentId)}`;
 
+/**
+ * The address of a closed agent's read-only conversation page, by its
+ * machine's label and its agent ID.
+ */
+export const closedAddress = (machineLabel: string, agentId: string): string =>
+  `/closed/${encodeURIComponent(machineLabel)}/${encodeURIComponent(agentId)}`;
+
 /** Splits "<machine>:<rest>" at the first colon. */
 export function splitName(name: string): [string, string] | undefined {
   const at = name.indexOf(":");

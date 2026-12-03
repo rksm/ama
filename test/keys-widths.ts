@@ -112,7 +112,6 @@ const CLOSED_RECORD = recordOf({
   },
 });
 const CLOSED: ClosedEntry = {
-  id: "long-closed",
   closedAt: CLOSED_AT,
   target: "local",
   machine: "local",
@@ -271,7 +270,7 @@ const PAGES: [string, () => string, string][] = [
   ],
   [
     "a closed agent's page",
-    () => `/closed/${CLOSED.id}`,
+    () => `/closed/local/${CLOSED.record.id}`,
     `document.getElementById("title").textContent === ${JSON.stringify(NAME)}`,
   ],
 ];

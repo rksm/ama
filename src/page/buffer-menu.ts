@@ -231,7 +231,7 @@ export async function closedAgentEntries(
             address: agent.conversation,
             name: `${agent.machine}:${agent.agentId}`,
             entry: {
-              label: line(agent.workspaceLabel, agent.name || agent.id),
+              label: line(agent.workspaceLabel, agent.name || agent.agentId),
               chip: { text: "Closed" },
               labels: agent.labels.map((name) => ({ name, ai: false })),
               aside: line(
