@@ -733,6 +733,7 @@ describe("inspectInterrupted end-to-end", () => {
         "2026-12-03T10:00:00.000Z error too old",
         "2026-12-03T14:05:00.000Z holder: 1234 holds the agent fix-timeout",
         "2026-12-03T14:05:15.000Z codex: \u001b[2m2026-12-03T14:05:15Z\u001b[0m \u001b[32m INFO\u001b[0m app_server.request{error=none}",
+        "2026-12-03T14:05:20.000Z codex: 2026-12-03T14:05:20Z ERROR codex_app_server: Codex could not find bubblewrap on PATH. Install bubblewrap.",
         "2026-12-03T14:05:30.000Z started fix-timeout ok",
         "2026-12-03T14:06:00.000Z harness killed with SIGTERM",
       ].join("\n"),

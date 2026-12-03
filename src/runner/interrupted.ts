@@ -1088,7 +1088,7 @@ async function readTailJsonl(
 
 const LOG_TS = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/;
 const LOG_BENIGN =
-  /^(?:holder:\s+\d+\s+holds the agent\b|(?:runner|logic):\s+(?:started|attached|reloaded)\b|codex:\s+\S+\s+INFO\s)/;
+  /^(?:holder:\s+\d+\s+holds the agent\b|(?:runner|logic):\s+(?:started|attached|reloaded)\b|codex:\s+\S+\s+INFO\s|codex:\s+\S+\s+ERROR\s+codex_app_server:\s+Codex could not find bubblewrap on PATH\b)/;
 const LOG_ERROR =
   /\b(error|failed|fail|crash|killed|terminated|timeout|enoent|eacces|sigkill|sigterm|panic|exception)\b/i;
 
