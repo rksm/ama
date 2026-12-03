@@ -194,7 +194,7 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
   expect(list.saved()).toEqual([]);
 });
 
-test("the store records a runner's close with its view, or else with its saved state, and no sub-agent", () => {
+test("the store records a runner's close with its view, or else with its saved state, and hides sub-agents from query", () => {
   const closed = new ClosedList([]);
   const store = new Store([machine], undefined, closed);
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
@@ -235,7 +235,12 @@ test("the store records a runner's close with its view, or else with its saved s
     }),
   );
   store.recordClosedRunner("local", sub, "one");
-  expect(closed.saved()).toHaveLength(1);
+  // Sub-agents are stored for direct links and stats, but hidden from query().
+  expect(closed.saved()).toHaveLength(2);
+  expect(closed.find("local", "s1")?.record.id).toBe("s1");
+  expect(closed.query(null, "", null).entries.map((e) => e.record.id)).toEqual([
+    "a1",
+  ]);
 });
 
 test("forget removes one entry for good", () => {

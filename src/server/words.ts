@@ -97,6 +97,7 @@ export function otherWords(
     );
     const since = now() - closedDays * DAY_MS;
     for (const entry of closed.saved()) {
+      if (entry.record.runner.parent !== null) continue;
       const target = online.find((t) => t.id === entry.target);
       if (target && entry.closedAt >= since)
         add(target, entry.record, entry.lastActivity ?? entry.closedAt);

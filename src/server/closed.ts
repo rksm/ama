@@ -231,6 +231,9 @@ export class ClosedList {
     const matches = this.entries
       .filter(
         (e) =>
+          // Sub-agents stay in closed.json for persistent links and stats,
+          // but do not clutter the Recently closed list.
+          e.record.runner.parent === null &&
           (target === null || e.target === target) &&
           (!text || searchText(e).includes(text)) &&
           (before === null || newestFirst(cursorOf(e), before) > 0),

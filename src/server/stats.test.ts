@@ -197,15 +197,29 @@ test("a sub-agent's turns and a harness's subagent's turns count, each marked", 
       targets: [{ id: "local", status: "online", agents: [open] }],
     }),
     agentLabels: () => [],
-    subAgents: () => [hidden, gone],
+    subAgents: () => [hidden],
   } as unknown as Store;
+  const closed = new ClosedList([
+    {
+      closedAt: 9,
+      target: "local",
+      machine: "storm",
+      record: gone,
+      workspaceLabel: "demo",
+      labels: [],
+      summary: null,
+      manualStatus: null,
+      lastActivity: null,
+      outdated: false,
+    },
+  ]);
   const reads: string[] = [];
   let written = 5;
   const stats = new Stats(
     {},
     () => {},
     store,
-    new ClosedList([]),
+    closed,
     [target],
     new Prices(null),
     async (agent, from) => {
@@ -229,8 +243,8 @@ test("a sub-agent's turns and a harness's subagent's turns count, each marked", 
   const json = stats.json(PRICES);
   expect(json.agents.map((a) => [a.name, a.kind, a.parent, a.page])).toEqual([
     ["m", "meta", null, "/agents/storm/m"],
+    ["x", "worker", "storm:m", "/closed/storm/x"],
     ["w", "worker", "storm:m", "/agents/storm/w"],
-    ["x", "worker", "storm:m", ""],
   ]);
   // The agent's own turn, its subagent's turn under it, and the sub-agents' turns.
   expect(json.turns.map((row) => [row[0], row[17]])).toEqual([

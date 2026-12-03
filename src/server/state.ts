@@ -301,12 +301,6 @@ interface TargetEntry {
   agents: Map<string, AgentView>;
   /** The machine's last list of open agents, hidden sub-agents included, so the switch can apply at once. */
   polled: RecordView[];
-  /**
-   * The machine's sub-agents that closed, by agent ID: those that closed
-   * while the server ran, and those that the machine listed closed at a
-   * connect (records.ts). The closed list holds none of them.
-   */
-  closedSubAgents: Map<string, RecordView>;
   /** The workspaces of the last snapshot. */
   workspaces: SnapshotWorkspace[];
   /** By agent ID: the labels of a start, until the machine lists the agent. */
@@ -397,7 +391,6 @@ export class Store {
       info,
       agents: new Map(),
       polled: [],
-      closedSubAgents: new Map(),
       workspaces: [],
       startLabels: new Map(),
     });
@@ -912,7 +905,9 @@ export class Store {
    * Records a runner's agent that closed, from its final record, with what
    * the store knows about it: its view while the store shows it, or else
    * its saved state, as for a close that the dashboard did not see. Then
-   * its last activity is unknown. Sub-agents never count.
+   * its last activity is unknown. Sub-agents are saved in closed.json too so
+   * agent links and stats reach them, while ClosedList.query hides them from
+   * the Recently closed page.
    */
   recordClosedRunner(
     targetId: string,
@@ -923,11 +918,6 @@ export class Store {
     const runner = record.runner;
     if (!runner.closed) return;
     const target = this.entry(targetId);
-    // A sub-agent leaves no entry in the closed list. The stats still count it.
-    if (runner.parent !== null) {
-      target.closedSubAgents.set(record.id, record);
-      return;
-    }
     const view =
       target.agents.get(record.id) ?? this.agentView(targetId, record, 0, null);
     this.closed?.add({
@@ -1005,18 +995,11 @@ export class Store {
   }
 
   /**
-   * The machine's sub-agents, the agents that another agent started: the open
-   * ones, also while the store hides them, and the closed ones that it knows.
-   * The stats page counts their turns (stats.ts).
+   * The machine's open sub-agents, also while the store hides them. Closed
+   * sub-agents live in ClosedList. The stats page counts their turns (stats.ts).
    */
   subAgents(targetId: string): RecordView[] {
-    const target = this.entry(targetId);
-    const open = target.polled.filter((a) => a.runner.parent !== null);
-    const ids = new Set(open.map((a) => a.id));
-    return [
-      ...open,
-      ...[...target.closedSubAgents.values()].filter((a) => !ids.has(a.id)),
-    ];
+    return this.entry(targetId).polled.filter((a) => a.runner.parent !== null);
   }
 
   /** Replaces the target's agents and pushes only those that changed. */
