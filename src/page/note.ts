@@ -517,6 +517,11 @@ export async function createNote(draft: Partial<NoteDraft>): Promise<Note> {
   return note;
 }
 
+/** Deletes a new note whose edit never started, as when its view went meanwhile, unless it holds text. */
+export function dropEmpty(note: Note): void {
+  if (!note.body.trim()) void post(noteUrl(note.id), { action: "delete" });
+}
+
 /** Marks a note done, or active again. */
 export async function toggleDone(
   note: Note,
@@ -628,10 +633,13 @@ async function sendKept(id: string, change: object): Promise<void> {
 const SAVE_MS = 600;
 
 /**
- * One note's edit in a view, which outlives its field while its saves go
- * out. The saves go out one after the other, and each sends the note's
- * newest text when its turn comes, with the revision of the note that the
- * text builds on. So the last save sends the last text.
+ * One note's edit in a view, which outlives its field until the server has
+ * its text. The saves go out one after the other, and each sends the
+ * note's newest text when its turn comes, with the revision of the note
+ * that the text builds on. So the last save sends the last text. A text
+ * whose save failed, or whose question has no answer yet, waits here, and
+ * its save runs again at each change of the notes that the view hears,
+ * when the view goes, and when the page unloads.
  */
 interface Saves {
   id: string;
@@ -640,6 +648,8 @@ interface Saves {
   /** The note's newest text in this view. While an edit shows the note, its field holds it (textOf). */
   text: string;
   queue: Promise<void>;
+  /** The saves that wait in the queue or go out. */
+  pending: number;
   /**
    * The other note of a change elsewhere that waits for Robert's choice. No
    * save goes out meanwhile: each one asks again.
@@ -677,7 +687,10 @@ export interface NoteEditor {
   close(): { host: HTMLElement; note: Note; index: number; top: number } | null;
   /** After a render built the note's host again, the edit goes on in `host`, with its caret. */
   remount(host: HTMLElement): void;
-  /** The store's note changed: the field takes the change when it holds no edit of its own. */
+  /**
+   * The store's note changed: the field takes the change when it holds no
+   * edit of its own, and the texts that wait get their saves again.
+   */
   heard(): void;
   /** The field's caret on the screen: its row's top and its left edge. */
   caret(): { top: number; left: number; height: number } | null;
@@ -721,6 +734,7 @@ export function noteEditor(options: {
         id: note.id,
         base: note,
         queue: Promise.resolve(),
+        pending: 0,
         text: note.body,
         conflict: null,
         fresh,
@@ -771,17 +785,26 @@ export function noteEditor(options: {
 
   /**
    * Saves the note's newest text after the saves before it, unless the
-   * server has it. The last save of a note that no edit shows ends its entry.
+   * server has it. The entry ends once the server has the text and no edit
+   * shows the note.
    */
   function save(target: Saves): void {
-    const step: Promise<void> = target.queue.then(async () => {
+    target.pending++;
+    target.queue = target.queue.then(async () => {
       const body = textOf(target);
       if (target.conflict) ask(target, target.conflict);
       else if (body !== target.base.body) await send(target, body);
-      if (target.queue === step && !target.conflict && edit?.saves !== target)
+      target.pending--;
+      const saved = !target.conflict && textOf(target) === target.base.body;
+      if (saved && !target.pending && edit?.saves !== target)
         saves.delete(target.id);
     });
-    target.queue = step;
+  }
+
+  /** The texts that wait, as after a failed save or a question without an answer: their saves run again. */
+  function retry(): void {
+    for (const target of saves.values())
+      if (target !== edit?.saves && !target.pending) save(target);
   }
 
   async function send(target: Saves, body: string): Promise<void> {
@@ -794,9 +817,16 @@ export function noteEditor(options: {
       target.base = note;
     } catch (err) {
       const other = err instanceof AnswerError ? err.reply?.note : undefined;
+      const title = shortTitle(target.base);
       if (err instanceof AnswerError && err.status === 409 && other)
         changedElsewhere(target, other as Note);
-      else warn(`Saving the note failed: ${errorMessage(err)}`);
+      else if (err instanceof AnswerError && err.status === 404) {
+        saves.delete(target.id);
+        warn(`The note ${title} went elsewhere: its last text is not saved`);
+      } else
+        warn(
+          `Saving the note ${title} failed: ${errorMessage(err)}. ${signal.aborted ? "Its last text is lost" : "This window keeps its text, and tries again at the next change of the notes"}`,
+        );
     }
   }
 
@@ -850,25 +880,12 @@ export function noteEditor(options: {
     );
   }
 
-  /**
-   * Saves the field's text now. While the page unloads (`keepalive`), the
-   * request goes at once, past the queue.
-   * lessismore: a save that is still on its way then makes this one
-   * conflict, and the last keys' change is lost. Revisit when a reload
-   * loses text in use.
-   */
-  function flush(keepalive = false): void {
+  /** Saves the field's text now. */
+  function flush(): void {
     if (!edit) return;
     clearTimeout(edit.timer);
     edit.timer = undefined;
-    const { saves: target, field } = edit;
-    if (!keepalive) save(target);
-    else if (!target.conflict && field.value !== target.base.body)
-      void sendKept(target.id, {
-        action: "edit",
-        rev: target.base.rev,
-        body: field.value,
-      });
+    save(edit.saves);
   }
 
   function build(
@@ -965,19 +982,35 @@ export function noteEditor(options: {
     return { top: box.top, left: box.left, height: box.height };
   }
 
-  // The page unloads: the edit saves, or a new note that stayed empty goes,
-  // with requests that outlive the page.
+  // The page unloads: each text that the server lacks goes, and a new note
+  // that stayed empty goes again, with requests that outlive the page, at
+  // once, past the queues.
+  // lessismore: a save that is still on its way makes such a request
+  // conflict, and a browser sends none whose body passes 64 KiB, so the
+  // last keys' change is lost then. Revisit when a reload loses text in use.
   window.addEventListener(
     "pagehide",
     () => {
-      if (edit?.saves.fresh && !edit.field.value.trim())
-        void sendKept(edit.id, { action: "delete" });
-      else flush(true);
+      for (const target of saves.values()) {
+        const body = textOf(target);
+        if (target.fresh && !body.trim())
+          void sendKept(target.id, { action: "delete" });
+        else if (!target.conflict && body !== target.base.body)
+          void sendKept(target.id, {
+            action: "edit",
+            rev: target.base.rev,
+            body,
+          });
+      }
     },
     { signal },
   );
-  // The view goes: the edit ends as ESC ends it.
-  signal.addEventListener("abort", () => close());
+  // The view goes: the edit ends as ESC ends it, and the texts that wait
+  // get a last save.
+  signal.addEventListener("abort", () => {
+    close();
+    retry();
+  });
 
   return {
     current: () => edit && { id: edit.id, host: edit.host, field: edit.field },
@@ -1010,6 +1043,7 @@ export function noteEditor(options: {
     },
 
     heard() {
+      retry();
       if (!edit) return;
       const note = store.notes.get(edit.id);
       const target = edit.saves;
@@ -1021,8 +1055,13 @@ export function noteEditor(options: {
       const text = edit.field.value;
       if (note.body === target.base.body || note.body === text)
         target.base = note;
-      else if (text === target.base.body && edit.timer === undefined) {
-        // The field holds no edit of its own: it shows the other change.
+      else if (
+        text === target.base.body &&
+        edit.timer === undefined &&
+        !target.pending
+      ) {
+        // The field holds no edit of its own, and no save of it goes out
+        // (whose echo this could be): it shows the other change.
         target.base = note;
         setText(note.body);
       }

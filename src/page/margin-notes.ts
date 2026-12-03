@@ -19,6 +19,7 @@ import {
   createNote,
   deleteNote,
   doneBox,
+  dropEmpty,
   dropsSelection,
   editNoteLabels,
   monoEdit,
@@ -505,13 +506,16 @@ export function createMargin(options: {
     } catch (err) {
       return echo(`Making the note failed: ${errorMessage(err)}`);
     }
-    if (signal.aborted) return;
+    if (signal.aborted) return dropEmpty(note);
     // The stream brings the note too, maybe later: the margin shows it now.
     store.notes.set(note.id, note);
     shows = true;
     render();
     const el = elOf(note.id);
-    if (!el) return echo("The note is made. Its block does not show here");
+    if (!el) {
+      dropEmpty(note);
+      return echo("The note is made. Its block does not show here");
+    }
     current = note.id;
     edit(note, el, body.length, true);
     echo(

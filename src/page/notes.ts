@@ -60,6 +60,7 @@ import {
   createNote,
   deleteNote,
   doneBox,
+  dropEmpty,
   dropsSelection,
   editNoteLabels,
   monoEdit,
@@ -352,9 +353,10 @@ export function openNotes(
     let shownKeys: string[] = [];
 
     const isHeading = (key: string | undefined) => !!key?.startsWith("g|");
+    // A group's key holds no "|", and a note's ID, a file's name, may.
     const groupOfKey = (key: string) =>
-      isHeading(key) ? key.slice(2) : key.slice(0, key.lastIndexOf("|"));
-    const noteIdOf = (key: string) => key.slice(key.lastIndexOf("|") + 1);
+      isHeading(key) ? key.slice(2) : key.slice(0, key.indexOf("|"));
+    const noteIdOf = (key: string) => key.slice(key.indexOf("|") + 1);
     /** The selected note's item and note, unless a heading is selected. */
     function selectedNote(): {
       key: string;
@@ -707,7 +709,7 @@ export function openNotes(
       } catch (err) {
         return say(`Making the note failed: ${(err as Error).message}`);
       }
-      if (signal.aborted) return;
+      if (signal.aborted) return dropEmpty(note);
       // The stream brings the note too, maybe later: the page shows it now.
       store.notes.set(note.id, note);
       arrange(() => {
@@ -717,11 +719,11 @@ export function openNotes(
       });
       for (const g of groups())
         if (g.notes.some((n) => n.id === note.id)) folded.delete(g.key);
-      render();
+      update();
       const key = shownKeys.find(
         (k) => !isHeading(k) && noteIdOf(k) === note.id,
       );
-      if (!key) return;
+      if (!key) return dropEmpty(note);
       keys.select(key, true);
       editSelected(0, true);
       say("Write the note. ESC is done, and an empty note goes again");
@@ -1200,14 +1202,12 @@ export function openNotes(
 
     // The address of the window: other filters, a note to select, or a new note.
     const asked = start.address;
-    if (
-      asked.search &&
-      asked.search !== new URL(query(), location.href).search
-    ) {
-      filters = readNoteFilters(asked.searchParams).filters;
-      ({ grouping, sort } = arrangement(asked));
-      input.value = filters.search;
-    }
+    if (asked.search && asked.search !== new URL(query(), location.href).search)
+      arrange(() => {
+        filters = readNoteFilters(asked.searchParams).filters;
+        ({ grouping, sort } = arrangement(asked));
+      });
+    input.value = filters.search;
     render();
     if (asked.hash === "#new") void newNote();
     showWanted(false);
