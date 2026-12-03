@@ -2323,7 +2323,7 @@ The selected item is a line of the grep buffer: a session's heading, a match, or
 | =M-n=, =M-p=, =C-↓=, =C-↑= | next or previous session |
 | =u= | the line's session |
 | =M-<=, =M->=, =Home=, =End= | first or last line |
-| =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
+| =C-v=, =M-v=, =PgDn=, =PgUp= | scroll the page one screen down or up, and leave the selection |
 | =C-l= | scroll the line to the center, then the top, then the bottom |
 | =TAB= | fold or unfold the session |
 | =S-TAB= | fold all sessions, or unfold all when all are folded |
@@ -2335,6 +2335,8 @@ The selected item is a line of the grep buffer: a session's heading, a match, or
 | =t= then =r= | match the query literally, or as a regex |
 | =t= then =w= | match whole words only, or any part |
 | =t= then =c= | case: ignore, smart, or sensitive, in turn |
+| =t= then =s= | state: all, open, closed, or outside, in turn |
+| =t= then =a= | toggle "Show sub-agents", as on the overview |
 | =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
 In the query's field, =RET= runs the search and gives the keys back to the lines. =ESC= and =C-g= put the query back and leave the field, since the field filters nothing as it changes. The other pages have ~search-sessions~, without a default key.
@@ -2901,7 +2903,7 @@ What the answer holds:
 - A closed agent and an outside session have a resume command, as the Recently closed page's ([[*Recently closed agents]]), with a non-default config folder in its variable.
 - The dashboard adds what only it knows: an open agent's status, the summaries' work, and the closed list's name and workspace.
 
-The page =/search= is a buffer of the frame, as a grep buffer in Emacs. Its address holds the query and its switches. A search runs only on =RET=, Search, =g=, or a switch that changes while the query holds text, never while Robert types. It asks ~GET /api/search~ once per machine, side by side, and shows each machine's sessions as they come, newest first. Each session is a heading, its matches, and an outside session's resume command, one line each. =v= or =RET= opens a match's block, or copies an outside session's resume command, and =w= copies a match's =ama:= link. The command ~search-sessions~, the menu of =ama= in the overview's mode line, and the buffer menu open it, and the Recently closed page's "Search transcripts" hands it the search field's text. Its keys are in [[*The search page]].
+The page =/search= is a buffer of the frame, as a grep buffer in Emacs. Its address holds the query and its switches. A search runs only on =RET=, Search, =g=, or a switch that changes while the query holds text, never while Robert types. It asks ~GET /api/search~ once per machine, side by side, and shows each machine's sessions as they come, newest first. Each session is a heading, its matches, and an outside session's resume command, one line each. =v= or =RET= opens a match's block, or copies an outside session's resume command, and =w= copies a match's =ama:= link. The page follows "Show sub-agents" as every page does: while it is off, the page hides the sessions of sub-agents, and the tally counts them as hidden, with the key that shows them. The answers keep them, so the switch shows them without a new search. The command ~search-sessions~, the menu of =ama= in the overview's mode line, and the buffer menu open it, and the Recently closed page's "Search transcripts" hands it the search field's text. Its keys are in [[*The search page]].
 
 =src/view/search.ts= holds what the server, the machines, the page, and the CLI share: the query parameters and their checks, the JS regex, the JSON that a machine reads and answers, and the JSON of ~GET /api/search~.
 

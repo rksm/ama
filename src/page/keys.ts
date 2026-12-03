@@ -2263,8 +2263,17 @@ export const SEARCH = [
       { name: "group-header", label: "This line's session", keys: ["u"] },
       { name: "first-row", label: "First line", keys: ["M-<", "Home"] },
       { name: "last-row", label: "Last line", keys: ["M->", "End"] },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      // As on the quota page, these scroll the page and leave the selection.
+      {
+        name: "page-down",
+        label: "Scroll the page one screen down",
+        keys: ["C-v", "PgDn"],
+      },
+      {
+        name: "page-up",
+        label: "Scroll the page one screen up",
+        keys: ["M-v", "PgUp"],
+      },
       {
         name: "recenter",
         label: "Scroll the line to the center, top, or bottom, in turn",
@@ -2322,6 +2331,11 @@ export const SEARCH = [
         label: "Case: ignore, smart, or sensitive, in turn",
         keys: ["t c"],
       },
+      {
+        name: "cycle-state",
+        label: "State: all, open, closed, or outside, in turn",
+        keys: ["t s"],
+      },
     ],
   },
   {
@@ -2333,6 +2347,7 @@ export const SEARCH = [
       STATS_PAGE,
       QUOTA_PAGE,
       MANAGE_GLOBAL_MCP,
+      SUB_AGENTS,
       HELP,
     ],
   },

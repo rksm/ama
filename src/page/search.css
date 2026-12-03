@@ -111,6 +111,10 @@
   .tally b {
     font-weight: 600;
   }
+  .tally .hidden-subs {
+    color: var(--dim);
+    white-space: nowrap;
+  }
   .tally .m {
     display: inline-flex;
     align-items: baseline;
@@ -182,12 +186,15 @@
   .line:hover {
     background-color: var(--hdr);
   }
+  /* The heading takes the match lines' columns, and its state spans the kind
+     and the time, so the longest status, "■ not summarized", fits, and the
+     session's name starts where a match's text does. */
   .head {
-    grid-template-columns: var(--c1) var(--c2) minmax(0, 1fr) auto;
+    grid-template-columns: var(--c1) var(--c2) 6ch minmax(0, 1fr) auto;
     grid-template-areas:
-      "fold state name count"
-      ". . sub sub"
-      ". . work work";
+      "fold state state name count"
+      ". . . sub sub"
+      ". . . work work";
     padding-top: 3px;
     padding-bottom: 2px;
   }
@@ -196,9 +203,13 @@
     color: var(--dim);
     font-size: 11px;
   }
+  /* A wider state cuts off rather than runs into the name. */
   .head .state {
     grid-area: state;
+    min-width: 0;
+    overflow: hidden;
     white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .head .state .tag {
     margin-left: 0;

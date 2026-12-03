@@ -39,6 +39,7 @@ import {
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
 import {
+  checkedCount,
   copyToClipboard,
   echo,
   type Run,
@@ -112,7 +113,7 @@ const MARKUP = `
     </div>
     <div class="row">
       <span class="k">In</span>
-      <span class="pick"><button type="button" class="drop-down" id="state" aria-haspopup="menu" aria-expanded="false"><span class="muted">state:</span> <span class="value"></span> ▾</button></span>
+      <span class="pick"><button type="button" class="drop-down" id="state" aria-haspopup="menu" aria-expanded="false"><span class="muted">state:</span> <span class="value"></span> ▾</button><kbd data-key="cycle-state"></kbd></span>
       <span class="pick"><button type="button" class="drop-down" id="harness" aria-haspopup="menu" aria-expanded="false"><span class="muted">harness:</span> <span class="value"></span> ▾</button></span>
     </div>
   </div>
@@ -409,11 +410,22 @@ export function openSearch(
     update();
   }
 
-  /** Folds every session, or unfolds them all when all are folded. */
+  /**
+   * The sessions that the page shows: all of them, or, while the server's
+   * "Show sub-agents" is off, those of no sub-agent, as on every other page.
+   * The answers keep the sub-agents, so the switch shows them at once.
+   */
+  const shownResults = () =>
+    store.settings.showSubAgents
+      ? results
+      : results.filter((r) => r.parentId === null);
+
+  /** Folds every shown session, or unfolds them all when all are folded. */
   function toggleFoldAll(): void {
-    const all = results.every((r) => folded.has(r.key));
+    const shown = shownResults();
+    const all = shown.every((r) => folded.has(r.key));
     if (all) folded.clear();
-    else for (const r of results) folded.add(r.key);
+    else for (const r of shown) folded.add(r.key);
     update();
   }
 
@@ -465,22 +477,31 @@ export function openSearch(
       setQuery({ ...change, q }, search);
     }
 
-    /** The tally: the counts so far, each machine's state, and what a machine that gave no full answer says. */
+    /**
+     * The tally: the counts so far of the shown sessions, each machine's
+     * state, the sub-agents that "Show sub-agents" hides, and what a machine
+     * that gave no full answer says.
+     */
     function tallyHtml(): string {
       if (problem) return `<p class="problem">${esc(problem)}</p>`;
       if (!machines.length) return "";
       const searching = machines.some((m) => m.phase === "searching");
-      const matches = results.reduce((n, r) => n + r.matches, 0);
+      const shown = shownResults();
+      const hidden = results.length - shown.length;
+      const matches = shown.reduce((n, r) => n + r.matches, 0);
       const sum =
         searching && !results.length
           ? "Searching…"
-          : `${plural(matches, "match", "matches")} in ${plural(results.length, "session")}${searching ? " so far" : ""}`;
+          : `${plural(matches, "match", "matches")} in ${plural(shown.length, "session")}${searching ? " so far" : ""}`;
+      const hiddenNote = hidden
+        ? `<span class="hidden-subs">${plural(hidden, "sub-agent")} hidden <kbd data-key="sub-agents"></kbd></span>`
+        : "";
       const now = performance.now();
       const pills = machines.map((m) => {
         if (m.phase === "searching")
           return `<span class="m"><span class="spin"></span> ${esc(m.label)} <span data-elapsed="${m.started}">${((now - m.started) / 1000).toFixed(1)}s</span></span>`;
         if (m.phase === "ok")
-          return `<span class="m"><span class="square"></span> ${esc(m.label)} ${m.status?.count ?? 0}</span>`;
+          return `<span class="m"><span class="square"></span> ${esc(m.label)} ${shown.filter((r) => r.machine === m.label).length}</span>`;
         return `<span class="m failed"><span class="square off"></span> ${esc(m.label)} ${m.phase === "timeout" ? "timed out" : m.phase}</span>`;
       });
       const retry = ` <button type="button" class="link" data-act="run">Search again <kbd data-key="reload"></kbd></button>`;
@@ -507,20 +528,24 @@ export function openSearch(
           ];
         return [];
       });
-      let html = `<p><b>${sum}</b>${pills.join("")}</p>`;
+      let html = `<p><b>${sum}</b>${hiddenNote}${pills.join("")}</p>`;
       for (let i = 0; i < notes.length; i += 2)
         html += `<p class="note">${esc(notes[i])}${notes[i + 1]}</p>`;
       return html;
     }
 
     function resultsHtml(): string {
-      if (results.length) {
+      const shown = shownResults();
+      if (shown.length) {
         const regex = ran && buildSearchRegex(ran);
         const now = Date.now();
-        return results
+        return shown
           .map((r) => sessionHtml(r, folded.has(r.key), regex, now))
           .join("");
       }
+      const hidden = results.length;
+      if (hidden)
+        return `<p class="empty">${plural(hidden, "matching sub-agent")} hidden. Press <kbd data-key="sub-agents"></kbd> to show them.</p>`;
       if (!ran)
         return `<p class="empty">Type a query and press RET to search open, closed, and outside sessions across all machines.</p>`;
       if (machines.some((m) => m.phase === "searching")) return "";
@@ -641,7 +666,7 @@ export function openSearch(
           else if (name === "word") act({ word: !query.word });
           return;
         }
-        const line = target.closest<HTMLElement>(".results [data-key]");
+        const line = target.closest<HTMLElement>(".results .line");
         if (!line) return;
         select(line.dataset.key);
         if (target.closest(".fold")) {
@@ -721,7 +746,7 @@ export function openSearch(
         }
       | undefined {
       const item = selectedItem();
-      const result = results.find((r) => r.key === item?.group);
+      const result = shownResults().find((r) => r.key === item?.group);
       if (!item || !result) return undefined;
       const kind = item.key.slice(0, 1);
       const n =
@@ -774,6 +799,10 @@ export function openSearch(
       else echo("This session has no link", false, signal);
     }
 
+    const screen = () =>
+      root.clientHeight -
+      (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
+
     const RUN: Run<typeof SEARCH> = {
       "next-row": (arg) => moveSelection("next-row", arg),
       "previous-row": (arg) => moveSelection("previous-row", arg),
@@ -782,8 +811,16 @@ export function openSearch(
       "group-header": () => moveSelection("group-header"),
       "first-row": () => moveSelection("first-row"),
       "last-row": () => moveSelection("last-row"),
-      "page-down": (arg) => moveSelection("page-down", arg),
-      "page-up": (arg) => moveSelection("page-up", arg),
+      // As the wheel does: the selection stays. A screen is the root's
+      // height under the sticky mode line.
+      "page-down": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop += n * screen();
+      },
+      "page-up": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop -= n * screen();
+      },
       recenter: () => recenter(),
 
       "toggle-fold": () => {
@@ -821,6 +858,14 @@ export function openSearch(
           ];
         act({ case: next ?? "ignore" });
         echo(`Case: ${query.case}`, false, signal);
+      },
+      "cycle-state": () => {
+        const next =
+          SEARCH_STATES[
+            (SEARCH_STATES.indexOf(query.state) + 1) % SEARCH_STATES.length
+          ];
+        act({ state: next ?? "all" });
+        echo(`State: ${query.state}`, false, signal);
       },
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
@@ -866,7 +911,8 @@ export function openSearch(
         table: SEARCH,
         place: start.place,
         run: RUN,
-        items: "#results [data-key]",
+        // The lines alone: a key of the notes, kbd[data-key], is no line.
+        items: "#results .line",
         paletteEntries,
       },
       signal,
@@ -878,6 +924,8 @@ export function openSearch(
       changed(change?: Change) {
         if (change?.type === "config")
           bindKeys(change.config.keys.search, change.config.keys.palette);
+        // "Show sub-agents" changed, or may have, with a new state.
+        if (change?.type === "settings" || change?.type === "state") render();
         // A search of the address waited for the machines.
         if (waiting && store.loaded) run();
       },

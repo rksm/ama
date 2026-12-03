@@ -5,7 +5,9 @@
 // scans a transcript: it answers for two machines, the session's own
 // ("local") and "away", which answers later, or times out when a check says
 // so. Its sessions hold "TamperMonkey" in several cases, so the switches of
-// case, word, and regex change what it finds.
+// case, word, and regex change what it finds. Two more hold "Pinecone": an
+// agent's and its sub-agent's, which "Show sub-agents" hides, and only the
+// sub-agent holds "Rhododendron".
 
 import {
   afterAll,
@@ -169,6 +171,33 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
       },
       180 * MINUTE,
     ),
+    result(
+      {
+        key: "local:pine-d",
+        machine: "local",
+        state: "open",
+        status: "in_progress",
+        agentId: "pine-d",
+        name: "pine-d",
+        snippets: [snippet("prompt", "Plant the Pinecone", null, "4.0.p")],
+      },
+      400 * MINUTE,
+    ),
+    result(
+      {
+        key: "local:sub-c",
+        machine: "local",
+        state: "open",
+        status: "unsummarized",
+        agentId: "sub-c",
+        parentId: "pine-d",
+        name: "sub-c",
+        snippets: [
+          snippet("reply", "The Pinecone grew a Rhododendron", null, "5.0.q"),
+        ],
+      },
+      500 * MINUTE,
+    ),
     // Only a query that can match empty text finds it.
     result(
       {
@@ -269,7 +298,7 @@ const searchSessions: SearchSessions = async (query, _targets, signal) => {
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 
-const lines = () => keysOf("#results [data-key]");
+const lines = () => keysOf("#results .line");
 const address = () => js<string>("location.pathname + location.search");
 /** Waits until no machine searches, and the tally counts. */
 const searched = () =>
@@ -633,4 +662,148 @@ test("ESC and C-g in the field put the query back, and a switch takes the typed 
     "c:local:outside:sess-1",
   ]);
   expect(await value()).toBe("loader");
+});
+
+/** Turns the server's "Show sub-agents" on or off with t a, and waits until the page follows. */
+async function showSubAgents(on: boolean): Promise<void> {
+  const shown = () =>
+    js<boolean>(`!!document.querySelector('[data-key="s:local:sub-c"]')`);
+  if ((await shown()) === on) return;
+  await press("t a");
+  await until(
+    `!!document.querySelector('[data-key="s:local:sub-c"]') === ${on}`,
+  );
+}
+
+test("t a shows and hides the sub-agents' sessions, and the tally counts the hidden ones", async () => {
+  await load(new URL("search?q=Pinecone", base).href);
+  await searched();
+  try {
+    expect(await lines()).toEqual(["s:local:pine-d", "m:local:pine-d:0"]);
+    expect(await text("#tally b")).toBe("1 match in 1 session");
+    expect(await text("#tally .hidden-subs")).toBe("1 sub-agent hidden t a");
+    expect(await text("#tally .m")).toContain("local 1");
+    await showSubAgents(true);
+    expect(await lines()).toEqual([
+      "s:local:pine-d",
+      "m:local:pine-d:0",
+      "s:local:sub-c",
+      "m:local:sub-c:0",
+    ]);
+    expect(await text("#tally b")).toBe("2 matches in 2 sessions");
+    expect(
+      await js<boolean>(`!!document.querySelector("#tally .hidden-subs")`),
+    ).toBe(false);
+    await showSubAgents(false);
+    expect(await text("#tally b")).toBe("1 match in 1 session");
+
+    // A search whose only match is a hidden sub-agent's says how to show it.
+    await press("/");
+    await type("Rhododendron");
+    await press("RET");
+    await searched();
+    expect(await lines()).toEqual([]);
+    expect(await text("#results .empty")).toBe(
+      "1 matching sub-agent hidden. Press t a to show them.",
+    );
+  } finally {
+    await showSubAgents(false);
+  }
+});
+
+test("t s takes the state through all, open, closed, and outside, and searches again", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  expect(await text(".rg-head kbd[data-key='cycle-state']")).toBe("t s");
+  const state = () => text("#state .value");
+  for (const next of ["open", "closed", "outside"] as const) {
+    await press("t s");
+    await until(`location.search === "?q=TamperMonkey&state=${next}"`);
+    await searched();
+    expect(asked.at(-1)?.state).toBe(next);
+    expect(await state()).toBe(next);
+    expect(await text("#echo")).toBe(`State: ${next}`);
+  }
+  expect(await lines()).toEqual([
+    "s:away:outside:sess-2",
+    "m:away:outside:sess-2:0",
+    "c:away:outside:sess-2",
+    "s:local:outside:sess-1",
+    "m:local:outside:sess-1:0",
+    "c:local:outside:sess-1",
+  ]);
+  await press("t s");
+  await until(`location.search === "?q=TamperMonkey"`);
+  await searched();
+  expect(await state()).toBe("all");
+  expect(await text("#tally b")).toBe("5 matches in 4 sessions");
+});
+
+test("PgDn and PgUp, C-v and M-v, scroll the page and leave the selection", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  const scrollTop = () =>
+    js<number>(`document.querySelector(".window.active > .buffer").scrollTop`);
+  try {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 1000,
+      height: 320,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await until(`innerHeight === 320`);
+    await press("M-< n");
+    expect(await selected()).toEqual(["m:local:found-a:0"]);
+    const top = await scrollTop();
+    for (const [down, up] of [
+      ["PgDn", "PgUp"],
+      ["C-v", "M-v"],
+    ] as const) {
+      await press(down);
+      expect(await scrollTop()).toBeGreaterThan(top + 100);
+      expect(await selected()).toEqual(["m:local:found-a:0"]);
+      await press(up);
+      expect(await scrollTop()).toBe(top);
+      expect(await selected()).toEqual(["m:local:found-a:0"]);
+    }
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("the longest states, in progress and not summarized, end before the session's name", async () => {
+  await load(new URL("search?q=Pinecone", base).href);
+  await searched();
+  try {
+    await showSubAgents(true);
+    for (const width of [1280, 600]) {
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await until(`innerWidth === ${width}`);
+      const gaps = await js<[string, number, number][]>(
+        `[...document.querySelectorAll("#results .head")].map((head) => {
+          const badge = head.querySelector(".state .badge").getBoundingClientRect();
+          const state = head.querySelector(".state").getBoundingClientRect();
+          const name = head.querySelector(".name").getBoundingClientRect();
+          return [head.querySelector(".state").textContent.trim(), name.left - badge.right, state.right - badge.right];
+        })`,
+      );
+      expect(gaps.map(([label]) => label)).toEqual([
+        "in progress",
+        "not summarized",
+      ]);
+      for (const [, beforeName, inside] of gaps) {
+        // A clear gap before the name, and no part of the badge cut off.
+        expect(beforeName).toBeGreaterThan(5);
+        expect(inside).toBeGreaterThanOrEqual(0);
+      }
+    }
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+    await showSubAgents(false);
+  }
 });
