@@ -185,6 +185,7 @@ import {
   type PrefixArg,
 } from "./keys.ts";
 import { editLabels } from "./labels.ts";
+import { createMargin } from "./margin-notes.ts";
 import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import {
@@ -193,6 +194,7 @@ import {
   openGlobalMcpDialog,
 } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { NEW_NOTE_ADDRESS, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
 import { createPinBox, firstWords, type PinItem } from "./pins.ts";
 import { createPoint } from "./point.ts";
@@ -266,6 +268,8 @@ const MARKUP = `
       <button type="button" class="segment" id="model" aria-haspopup="menu" aria-expanded="false" title="Switch the model and the effort (m)" hidden></button>
       <!-- The agent's MCP servers (mcp-dialog.ts). It names the servers that need a sign-in or failed. -->
       <button type="button" class="segment mcp-issues" id="mcp" data-command="manage-mcp" title="Manage the agent's MCP servers" hidden>MCP<span class="mcp-detail"></span></button>
+      <!-- The agent's notes (margin-notes.ts): a click shows them beside their blocks, or hides them. -->
+      <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
       <span class="segment" id="context" hidden></span>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
@@ -291,9 +295,10 @@ const MARKUP = `
   <div id="sent"></div>
   <div id="tasks" class="tasks-panel"></div>
   <p id="end" class="end" role="status"></p>
-  <!-- The selected block's commands, in the right margin beside it (conversation.css). -->
+  <!-- The selected block's commands, in the right margin beside it (conversation.css), or after its notes there (margin-notes.ts). -->
   <nav class="block-commands" aria-label="The selected block">
     <button type="button" class="pin" data-command="pin-block">pin <kbd data-key="pin-block"></kbd></button>
+    <button type="button" class="note" data-command="note-block">note <kbd data-key="note-block"></kbd></button>
     <button type="button" data-command="copy-block">copy <kbd data-key="copy-block"></kbd></button>
     <button type="button" class="edit" data-command="edit-block">edit <kbd data-key="edit-block"></kbd></button>
     <button type="button" data-command="view-block">view <kbd data-key="view-block"></kbd></button>
@@ -2620,6 +2625,7 @@ export function openConversation(
       }
       nodes = nextNodes;
       runs = nextRuns;
+      margin.render();
       // The folds that the state opened or closed since the last render, as
       // S-TAB and the restore do. A node built now opened as it was built.
       const open = [...opened].join("\n");
@@ -4762,8 +4768,19 @@ export function openConversation(
     // (renderHeader), and each block what it is (blockWhat), so a selection in
     // another window quotes from there.
 
-    /** The quote of the selected text or block, or null once the echo area said why there is none. */
-    async function quoteFrom(): Promise<string | null> {
+    /**
+     * What a quote of the selected text or block names: its block, its
+     * agent, the link to the block, what the block is, and the text, which
+     * is the block's whole text without selected text when `whole` holds,
+     * or else empty. Null once the echo area said why there is none.
+     */
+    async function quoteParts(whole: boolean): Promise<{
+      block: HTMLElement;
+      source: string;
+      link: string;
+      what: string;
+      text: string;
+    } | null> {
       const selection = document.getSelection();
       const range =
         selection?.rangeCount && !selection.isCollapsed
@@ -4828,19 +4845,48 @@ export function openConversation(
       const subagent = page.dataset.quoteSubagent !== undefined;
       const source = page.dataset.quoteSource || agent;
       // Last, since the load of a clipped text builds the block's node again.
-      const text = selected || (await selectedText(from));
+      const text = selected || (whole ? await selectedText(from) : "");
       if (text === null) return null;
       // A large line stamps its block once it loaded in full.
-      if (!selected) {
+      if (!selected && whole) {
         const entry = entries.get(key);
         part = entry && blockPart(entry);
       }
-      return quoteText({
+      return {
+        block,
         source,
         link: blockLink(agent, subagent ? undefined : part),
         what: what || "block",
         text,
-      });
+      };
+    }
+
+    /** The quote of the selected text or block, or null once the echo area said why there is none. */
+    async function quoteFrom(): Promise<string | null> {
+      const parts = await quoteParts(true);
+      return parts && quoteText(parts);
+    }
+
+    /**
+     * N: a note on the selected block, or on the block of the selected text,
+     * with the text as a quote (margin-notes.ts). Its edit starts beside the
+     * block.
+     */
+    async function writeNote(): Promise<void> {
+      if (subagentId !== null)
+        return echo("Notes go on an agent's own conversation");
+      const quote = await quoteParts(false);
+      if (!quote || signal.aborted) return;
+      if (quote.block.parentElement !== byId("entries"))
+        return echo("Notes go on this conversation's blocks");
+      // A folded block hides its margin.
+      if (quote.block instanceof HTMLDetailsElement)
+        return echo("Notes go on prompts, replies, and pages");
+      document.getSelection()?.removeAllRanges();
+      await margin.write(
+        { link: quote.link, what: quote.what },
+        quote.text || undefined,
+      );
     }
 
     async function copyQuote(): Promise<void> {
@@ -5236,16 +5282,19 @@ export function openConversation(
      * part and in the prompt box going down, where windmove goes on to the
      * window above or below.
      */
-    function stepPart(direction: "up" | "down"): boolean {
+    function stepPart(direction: "up" | "down" | "left" | "right"): boolean {
       const focus = document.activeElement;
       const inPanel = agentPanel.node.contains(focus);
+      const inField =
+        focus instanceof HTMLElement && focus.matches("input, textarea");
+      // s-f into the note beside the selected block, and s-b back to the
+      // block, also from the note's text field.
+      if (direction === "left") return margin.leave();
+      if (direction === "right")
+        return !inField && !margin.active() && margin.enter();
       // Another text field, as the block editor, keeps windmove's keys.
-      if (
-        !inPanel &&
-        focus instanceof HTMLElement &&
-        focus.matches("input, textarea")
-      )
-        return false;
+      if (!inPanel && inField) return false;
+      margin.leave();
       const parts = point.parts();
       const all =
         byId("dock").hidden || readOnly ? parts : [...parts, "prompt"];
@@ -5288,11 +5337,34 @@ export function openConversation(
       };
     }
 
+    /**
+     * The notes beside the blocks (margin-notes.ts), with their own cursor,
+     * which the keys move while they are in a note. A subagent's page shows
+     * none: a note's link names an agent's own conversation.
+     */
+    const margin = createMargin({
+      view,
+      agent: () =>
+        subagentId === null ? (root.dataset.quoteAgent ?? null) : null,
+      block: selectedBlock,
+      select: (key) => select(key),
+      frame: () => frame,
+      area: readingArea,
+      hold: (action) => hold(action, false),
+      back: () => point.restore(),
+      open: (address) => go(root, address),
+      copy: (text) => void copyLong(text, "text"),
+      echo,
+      signal,
+    });
+
     /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
       blocks: ITEMS,
-      block: selectedBlock,
+      // The point in a note's text has the keys meanwhile.
+      block: () => (margin.active() ? null : selectedBlock()),
+      skip: ".margin",
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
@@ -6035,6 +6107,8 @@ export function openConversation(
     };
 
     const RUN: Run<typeof CONVERSATION> = {
+      ...margin.run,
+      "note-block": () => void writeNote(),
       "next-block": (arg) => hold(() => moveSelection("next-row", arg)),
       "previous-block": (arg) => hold(() => moveSelection("previous-row", arg)),
       "backward-block": (arg) => blockMove("backward", arg),
@@ -6179,6 +6253,8 @@ export function openConversation(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      notes: () => go(root, "/notes"),
+      "new-note": () => go(root, NEW_NOTE_ADDRESS),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
@@ -6349,7 +6425,10 @@ export function openConversation(
         place: start.place,
         followsBottom: () => pinned,
         // The keys tell before the selection moves.
-        onSelect: (key): void => showPinCommand(key),
+        onSelect: (key): void => {
+          showPinCommand(key);
+          margin.selected(key);
+        },
         placeState: () => {
           const text = point.save();
           const prompt = agentPanel.selection();
@@ -6373,9 +6452,15 @@ export function openConversation(
         },
         stepPart,
         editor: ".block-editor",
-        point,
-        // A search goes through the blocks and on into the prompt box.
+        // The cursor in a note's text while the keys are in a note.
+        get point() {
+          return margin.active() ? margin.point : point;
+        },
+        notes: { editor: NOTE_FIELD, has: () => margin.active() },
+        // A search goes through the blocks and on into the prompt box, and
+        // in a note through the notes.
         texts: () => {
+          if (margin.active()) return [margin.point.text()];
           const box = [
             ...byId("dock").querySelectorAll<HTMLTextAreaElement>(
               "textarea.overtype-input",
@@ -6467,8 +6552,14 @@ export function openConversation(
       }
       // The frame saved config.yaml's settings in the saved view before, and
       // showed its emacs-selection. The completion reads them at each use.
+      if (change?.type === "notes") {
+        margin.render(true);
+        fitBar();
+        return;
+      }
       if (change?.type !== "config") return;
       frame = showSavedColumn(view);
+      margin.layout();
       showNarrow();
       fitBar();
       agentPanel.setHeight(change.config.conversation.promptHeight);

@@ -199,12 +199,20 @@ export interface KeyPage<T extends Table> {
   focusPanel?: () => boolean;
   /**
    * With windmove-prompts, a step of s-n or s-p between the page's own
-   * parts, such as the conversation page's boxes above its prompt box.
-   * Returns false where windmove goes on to the window above or below.
+   * parts, such as the conversation page's boxes above its prompt box. And
+   * always, a step of s-f or s-b, as from a block into the note beside it
+   * and back. Returns false where windmove goes on to the window beside.
    */
-  stepPart?: (direction: "up" | "down") => boolean;
+  stepPart?: (direction: "up" | "down" | "left" | "right") => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
+  /**
+   * The page's notes (note.ts): while the focus is in a note's text field,
+   * which `editor` selects, the "note-editor" bindings apply, and while the
+   * cursor is in a note's rendered text (`has`), the "note" bindings come
+   * before the list's.
+   */
+  notes?: { editor: string; has(): boolean };
   /**
    * The page's cursor in its text, as the conversation page's (point.ts),
    * for the keys of the list. `commands` are the editing commands that the
@@ -4008,6 +4016,14 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
   ...(Object.fromEntries(
     WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
   ) as Record<WindowCommand, () => void>),
+  // s-f and s-b step between a page's parts side by side first, as from a
+  // conversation's block into the note beside it.
+  "windmove-right": () => {
+    if (!active()?.page.stepPart?.("right")) windowCommand("windmove-right");
+  },
+  "windmove-left": () => {
+    if (!active()?.page.stepPart?.("left")) windowCommand("windmove-left");
+  },
   // With config.yaml's windmove-prompts, a page's prompt box, while it
   // shows, is a step between the page and the windows above and below. s-n
   // goes from the page into the box, and from the box to the window below.
@@ -4078,7 +4094,7 @@ function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
 /** The contexts of the bindings that apply where the focus is (see Context). */
 function contexts(): Context[] {
   const focus = document.activeElement;
-  const { panel, editor } = active()?.page ?? {};
+  const { panel, editor, notes } = active()?.page ?? {};
   // A row of the question form: an option's pick or its "Other" field
   // (question-form.ts).
   if (panel?.contains(focus) && focus?.closest(".question-page"))
@@ -4086,7 +4102,10 @@ function contexts(): Context[] {
   if (panel?.contains(focus)) return ["panel", "writing", "text", "everywhere"];
   if (editor && focus?.closest(editor))
     return ["editor", "writing", "text", "everywhere"];
+  if (notes && focus?.closest(notes.editor))
+    return ["note-editor", "text", "everywhere"];
   if (isTextField(focus)) return ["text", "everywhere"];
+  if (notes?.has()) return ["note", "list", "everywhere"];
   return ["list", "everywhere"];
 }
 

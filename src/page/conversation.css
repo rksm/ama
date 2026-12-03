@@ -1,9 +1,11 @@
 /* The conversation page. style.css holds the colors, the themes, the badges,
    the tags, the buttons, the mode lines, and the menus that it shares with
-   the overview. The import puts it first. @scope keeps the rules here inside
+   the overview, and note.css the look of the notes beside its blocks. The
+   imports put them first. @scope keeps the rules here inside
    the page's root, and makes them win over style.css's at the same
    specificity. */
 @import "./style.css";
+@import "./note.css";
 
 @scope (.conversation) {
   /*
@@ -330,6 +332,113 @@
   }
   .block-commands button[hidden] {
     display: none;
+  }
+
+  /*
+   * The notes beside a block (margin-notes.ts; style.css holds a note's own
+   * look): under the block's text, and right of the column where the window
+   * has room. There the view has the class with-margin, which widens the
+   * frame by the margin's room, an entry is at least as tall as its notes
+   * (margin-notes.ts measures them), and the selected block's commands
+   * follow its notes, as a row.
+   */
+  .margin {
+    margin-top: 8px;
+  }
+  .mnote {
+    margin-bottom: 6px;
+    background: var(--note-wash);
+    border-left: 2px solid var(--note);
+    border-radius: 0 3px 3px 0;
+  }
+  .mnote.is-done {
+    background: none;
+    border-left-color: var(--edge);
+  }
+  .mnote.selected {
+    outline: 1px solid color-mix(in srgb, var(--note) 70%, transparent);
+    outline-offset: -1px;
+  }
+  .mnote .note-text {
+    --size: 15px;
+    --lh: 23px;
+  }
+  .mn-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-height: 24px;
+    margin: 0;
+    padding: 4px 8px 0;
+    font: 13px / 1.5 var(--mono);
+    color: var(--dim);
+  }
+  .mn-head .spacer {
+    flex: 1;
+  }
+  /* A done note shows its first row, and all of it once the keys are in it. */
+  .mnote.is-done:not(.selected) .note-md {
+    max-height: calc(var(--lh) + 6px);
+    margin-bottom: 6px;
+    padding-bottom: 0;
+    overflow: hidden;
+  }
+  /* With the margin hidden, a block with notes says so under its time. */
+  .entry > .head > .noted {
+    flex-basis: 100%;
+    color: var(--note);
+    cursor: pointer;
+  }
+  :where(:scope.narrow) .entry > .head > .noted {
+    flex-basis: auto;
+  }
+  #notes[aria-pressed="false"] {
+    color: var(--ml-dim);
+  }
+  :scope.with-margin {
+    --end: 330px;
+  }
+  :scope.with-margin .entry:has(> .margin) {
+    position: relative;
+  }
+  :scope.with-margin .entry > .margin {
+    position: absolute;
+    top: 4px;
+    left: calc(100% - var(--end) + var(--head-gap));
+    width: calc(var(--end) - var(--head-gap) - 12px);
+    margin: 0;
+  }
+  :scope.with-margin .prompt > .margin {
+    top: 12px;
+  }
+  :scope.with-margin .mnote .note-text {
+    --size: 14px;
+    --lh: 21px;
+  }
+  .edit-mono :scope.with-margin .mnote .note-text.source {
+    --size: 13px;
+    --lh: 20px;
+  }
+  /* On a phone, a field's text is 16 px, so the page does not zoom (style.css). */
+  @media (pointer: coarse) {
+    .mnote .note-text,
+    :scope.with-margin .mnote .note-text,
+    .edit-mono :scope.with-margin .mnote .note-text.source {
+      --size: 16px;
+      --lh: 24px;
+    }
+  }
+  :scope.with-margin:not(.narrow)
+    main:has(#entries > .selected)
+    .margin
+    > .block-commands {
+    position: static;
+    width: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0 16px;
+    padding: 0 0 4px;
   }
 
   /* Narrower than the frame, as on a phone, the mode line's segments draw closer and the head of an entry takes its own line. */

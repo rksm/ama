@@ -1007,6 +1007,7 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
       ),
     ).toEqual([
       "pin",
+      "note",
       "copy",
       "edit",
       "view",

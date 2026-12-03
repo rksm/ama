@@ -54,6 +54,7 @@ import {
 import { keyName, SEARCH } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openActions, type PaletteEntry } from "./palette.ts";
 import { savedKeys, savedOpenFiles } from "./start.ts";
 import { store } from "./store.ts";
@@ -1104,6 +1105,8 @@ export function openSearch(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      notes: () => go(root, "/notes"),
+      "new-note": () => go(root, NEW_NOTE_ADDRESS),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 

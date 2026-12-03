@@ -78,6 +78,7 @@ import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { STATS } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { NEW_NOTE_ADDRESS } from "./note.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import {
@@ -1417,6 +1418,8 @@ export function openStats(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       quota: () => go(root, "/quota"),
+      notes: () => go(root, "/notes"),
+      "new-note": () => go(root, NEW_NOTE_ADDRESS),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 

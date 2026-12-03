@@ -131,6 +131,7 @@ import {
   windows,
 } from "./layout.ts";
 import { openOverview } from "./main.ts";
+import { openNotes } from "./notes.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
@@ -209,6 +210,7 @@ const OPENS: Record<BufferKind, Open> = {
   stats: openStats,
   quota: openQuota,
   search: openSearch,
+  notes: openNotes,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,

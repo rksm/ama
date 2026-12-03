@@ -32,6 +32,7 @@ test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/closed")).toBe("recently-closed");
   expect(bufferKind("/stats")).toBe("stats");
   expect(bufferKind("/search")).toBe("search");
+  expect(bufferKind("/notes")).toBe("notes");
   expect(bufferKind("/agents/storm/a")).toBe("agent");
   expect(bufferKind("/agents/storm/a/subagents/x")).toBe("subagent");
   expect(bufferKind("/closed/storm/a")).toBe("closed-agent");
@@ -372,6 +373,7 @@ test("the buffer menu lists buffers never shown in the overview's order", () => 
     "/stats",
     "/quota",
     "/search",
+    "/notes",
     A,
     B,
     "/closed/storm/new",
@@ -408,6 +410,7 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
     "/stats",
     "/quota",
     "/search",
+    "/notes",
     "/agents/storm/c",
     B,
     A,

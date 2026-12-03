@@ -123,7 +123,11 @@ export function typedChar(name: string): string | undefined {
 
 /**
  * Where a binding applies. "list": the focus is neither in the page's panel,
- * such as the overview's agent panel, nor in a text field. "panel": the
+ * such as the overview's agent panel, nor in a text field. "note": as
+ * "list", while the cursor is in a note's rendered text (note.ts), on the
+ * notes page and beside a conversation's blocks; its bindings come before
+ * the list's. "note-editor": the focus is in a note's text field, where
+ * "text" applies too. "panel": the
  * focus is in the panel. "editor": the focus is in the conversation page's
  * block editor. "question": the focus is on a row of the panel's question
  * form, where "panel" applies too. "writing": in the panel or the block
@@ -139,6 +143,8 @@ export function typedChar(name: string): string | undefined {
  */
 export type Context =
   | "list"
+  | "note"
+  | "note-editor"
   | "panel"
   | "question"
   | "editor"
@@ -880,6 +886,108 @@ export const QUOTA_PAGE = {
   keys: [],
 } as const;
 
+/** Opens the notes page (notes.ts). Every page binds it. */
+export const NOTES_PAGE = {
+  name: "notes",
+  label: "Open the notes page",
+  keys: ["C-c n a"],
+} as const;
+
+/** Writes a new note without a conversation, on the notes page. Every page binds it. */
+export const NEW_NOTE = {
+  name: "new-note",
+  label: "Write a new note without a conversation, on the notes page",
+  keys: ["C-c n s"],
+} as const;
+
+/**
+ * The commands on a note, which the notes page and the conversation page
+ * bind both in their note section and in their note editor's section
+ * (NOTE, NOTE_EDITOR). In the note's text field, a key that types a
+ * character types it, so only the C-c keys apply there.
+ */
+const NOTE_DONE = {
+  name: "toggle-note-done",
+  label: "Mark the note done, or active again",
+  keys: ["x", "C-c C-t"],
+} as const;
+const NOTE_LABELS = {
+  name: "note-labels",
+  label: "Edit the note's labels",
+  keys: ["l", "C-c C-q"],
+} as const;
+const DELETE_NOTE = {
+  name: "delete-note",
+  label: "Delete the note, after a question",
+  keys: ["D", "C-c C-d"],
+} as const;
+const TOGGLE_TASK = {
+  name: "toggle-task",
+  label:
+    "Check or uncheck the box of the line at the cursor. While you edit, on a line without one: done",
+  keys: ["C-c C-c"],
+} as const;
+const NOTE_IN_EDITOR = {
+  name: "note-in-editor",
+  label: "Open the note's file in $EDITOR, on the server's machine",
+  keys: ["C-c '"],
+} as const;
+
+/** The keys of a note whose rendered text has the cursor (note.ts). */
+const NOTE = {
+  title: "In a note, with the cursor in its text",
+  context: "note",
+  commands: [
+    {
+      name: "open-note",
+      label: "Edit the note at the cursor, or follow the link there",
+      keys: ["RET"],
+    },
+    { name: "edit-note", label: "Edit the note at the cursor", keys: ["e"] },
+    { name: "next-note", label: "Next note", keys: ["n"] },
+    { name: "previous-note", label: "Previous note", keys: ["p"] },
+    {
+      name: "next-link",
+      label: "To the next link, also in the notes below",
+      keys: ["TAB"],
+    },
+    {
+      name: "previous-link",
+      label: "To the previous link, also in the notes above",
+      keys: ["S-TAB"],
+    },
+    TOGGLE_TASK,
+    NOTE_DONE,
+    NOTE_LABELS,
+    DELETE_NOTE,
+    {
+      name: "note-source",
+      label: "Go to the block that the note comes from",
+      keys: ["M-."],
+    },
+    NOTE_IN_EDITOR,
+  ],
+} as const;
+
+/** The keys of a note's text field while it is edited (note.ts). The editing keys of "text" apply there too. */
+const NOTE_EDITOR = {
+  title: "While a note is edited (it saves as you type)",
+  context: "note-editor",
+  commands: [
+    {
+      name: "leave-note",
+      label:
+        "Done: the note shows rendered, with the cursor where it stood. With selected text: drop the selection",
+      keys: ["ESC", "C-g"],
+    },
+    TOGGLE_TASK,
+    NOTE_DONE,
+    NOTE_LABELS,
+    DELETE_NOTE,
+    NOTE_IN_EDITOR,
+  ],
+} as const;
+
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
 const FETCH_QUOTA = {
   name: "fetch-quota",
@@ -1472,6 +1580,8 @@ export const OVERVIEW = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      NOTES_PAGE,
+      NEW_NOTE,
       MANAGE_GLOBAL_MCP,
     ],
   },
@@ -1594,6 +1704,47 @@ const PROMPT_MOVES = [
 
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
+  NOTE,
+  {
+    title: "In a note beside its block",
+    context: "note",
+    commands: [
+      { name: "leave-notes", label: "Back to the note's block", keys: ["ESC"] },
+    ],
+  },
+  NOTE_EDITOR,
+  {
+    title: "Notes beside the blocks",
+    context: "list",
+    commands: [
+      {
+        name: "note-block",
+        label:
+          "Write a note on the selected block. With selected text in it: quote the text",
+        keys: ["N", "C-c n n"],
+      },
+      {
+        name: "into-note",
+        label: "Step into the note beside the selected block",
+        keys: ["C-c n o"],
+      },
+      {
+        name: "toggle-margin",
+        label: "Show the notes beside their blocks, or hide them",
+        keys: ["C-c n b"],
+      },
+      {
+        name: "list-notes",
+        label: "List this conversation's notes, and go to one",
+        keys: ["C-c n l"],
+      },
+      {
+        name: "toggle-note-mono",
+        label: "Edit notes in monospace, or in the notes' own font",
+        keys: ["C-c n m"],
+      },
+    ],
+  },
   {
     title: "Moving",
     context: "list",
@@ -1835,6 +1986,8 @@ export const CONVERSATION = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      NOTES_PAGE,
+      NEW_NOTE,
       MANAGE_GLOBAL_MCP,
       { ...FETCH_QUOTA, keys: [] },
       {
@@ -2063,6 +2216,8 @@ export const CLOSED = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       STATS_PAGE,
       QUOTA_PAGE,
+      NOTES_PAGE,
+      NEW_NOTE,
       MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
@@ -2146,6 +2301,8 @@ export const STATS = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       QUOTA_PAGE,
+      NOTES_PAGE,
+      NEW_NOTE,
       MANAGE_GLOBAL_MCP,
       HELP,
     ],
@@ -2246,6 +2403,8 @@ export const QUOTA = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       STATS_PAGE,
+      NOTES_PAGE,
+      NEW_NOTE,
       MANAGE_GLOBAL_MCP,
       HELP,
     ],
@@ -2376,8 +2535,121 @@ export const SEARCH = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
+      NOTES_PAGE,
+      NEW_NOTE,
       MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
+      HELP,
+    ],
+  },
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The notes page's bindings (notes.ts). See BRIEF.org, "Notes". The
+ * selected item is a group's heading or a note. While a note is selected,
+ * the cursor is in its text, and the note's keys come first.
+ */
+export const NOTES = [
+  NOTE,
+  {
+    title: "The cursor in a note's text (also the arrows, Home, and End)",
+    context: "note",
+    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
+  },
+  NOTE_EDITOR,
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Next note or group heading",
+        keys: ["n", "C-n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label: "Previous note or group heading",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "next-group", label: "Next group", keys: ["M-n", "C-↓"] },
+      { name: "previous-group", label: "Previous group", keys: ["M-p", "C-↑"] },
+      { name: "first-row", label: "First note", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last note", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the note to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "Groups",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-fold",
+        label: "On a group's heading: fold or unfold the group",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Fold all groups, or unfold all when all are folded",
+        keys: ["S-TAB"],
+      },
+    ],
+  },
+  {
+    title: "The notes",
+    context: "list",
+    commands: [
+      { ...NEW_NOTE, keys: ["c", "C-c n s"] },
+      {
+        name: "search",
+        label: "Filter the notes by their text",
+        keys: ["/", "C-s"],
+      },
+      {
+        name: "cycle-state",
+        label: "Show active, done, or all notes, in turn",
+        keys: ["t d"],
+      },
+      {
+        name: "filter-label",
+        label:
+          "Filter by label, as on the overview: RET shows only the notes with it, M-RET hides them",
+        keys: ["t l"],
+      },
+      {
+        name: "cycle-group",
+        label: "Group by conversation, label, day, status, or not at all",
+        keys: ["t g"],
+      },
+      {
+        name: "cycle-sort",
+        label: "Sort by place, last change, newest, or title",
+        keys: ["t s"],
+      },
+      {
+        name: "toggle-note-mono",
+        label: "Edit notes in monospace, or in the notes' own font",
+        keys: ["t m"],
+      },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      RECENTLY_CLOSED,
+      STATS_PAGE,
+      QUOTA_PAGE,
+      MANAGE_GLOBAL_MCP,
       HELP,
     ],
   },
@@ -2477,6 +2749,7 @@ export const TABLES = {
   stats: STATS,
   quota: QUOTA,
   search: SEARCH,
+  notes: NOTES,
   palette: PALETTE,
 } as const;
 
@@ -2621,6 +2894,8 @@ export function keyProblems(table: Table): string[] {
     ["list", "everywhere"],
     ["question", "panel", "writing", "text", "everywhere"],
     ["editor", "writing", "text", "everywhere"],
+    ["note", "list", "everywhere"],
+    ["note-editor", "text", "everywhere"],
   ];
   const found = new Set<string>();
   const isArgCommand = (name: string): boolean =>
@@ -2672,11 +2947,11 @@ export function keyProblems(table: Table): string[] {
     .flatMap((s) => s.commands)
     .filter((c) => c.name === "cancel")
     .flatMap((c) => c.keys);
-  // A command of a list section takes its typing keys there, and they do
-  // not apply in its text field sections (applies).
+  // A command of a list section, or of a note's, takes its typing keys
+  // there, and they do not apply in its text field sections (applies).
   const inList = new Set(
     table
-      .filter((s) => s.context === "list")
+      .filter((s) => s.context === "list" || s.context === "note")
       .flatMap((s) => s.commands.map((c) => c.name)),
   );
   for (const { context, commands } of table) {
@@ -2700,7 +2975,12 @@ export function keyProblems(table: Table): string[] {
           found.add(
             `"${sequence}" (${name}) is a chord, which works only in text fields and for the cursor in a block's text`,
           );
-        if (context !== "list" && typesText(first) && !inList.has(name))
+        if (
+          context !== "list" &&
+          context !== "note" &&
+          typesText(first) &&
+          !inList.has(name)
+        )
           found.add(
             `"${sequence}" (${name}) applies in text fields, so it must not start with a key that types a character`,
           );

@@ -445,6 +445,7 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     stats: {},
     quota: {},
     search: {},
+    notes: {},
     palette: { "next-entry": ["C-j"] },
   });
 });
@@ -468,6 +469,7 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     stats: { help: ["F1"], "next-row": ["j"] },
     quota: { help: ["F1"], "next-row": ["j"] },
     search: { help: ["F1"], "next-row": ["j"] },
+    notes: { help: ["F1"], "next-row": ["j"] },
     palette: { "next-entry": ["C-j"] },
   });
 });

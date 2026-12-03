@@ -40,6 +40,9 @@
   --unread: light-dark(#0a6cff, #4c9dff);
   /* Pins (conversation.css): the palette's cyan, which no status uses. */
   --pin: light-dark(#0f7c86, #6fd3dc);
+  /* Notes (note.ts): an olive yellow, with a wash for a note's box. */
+  --note: light-dark(#6f6500, #dccf6a);
+  --note-wash: color-mix(in srgb, var(--note) 13%, transparent);
   /* The ANSI colors of a background task's output (ansi.ts). Red, green,
      yellow, blue, and magenta are the status colors. */
   --ansi-fg: var(--text);
@@ -100,6 +103,14 @@
   src: url("./fonts/ama-sans-400.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
+  size-adjust: 100.8%;
+}
+/* A note's source (note.ts): Ama Sans with its upright face alone. The
+   styled copy under the note's field can then make a word bold or slant
+   it, and no letter changes its width. */
+@font-face {
+  font-family: "Ama Sans Edit";
+  src: url("./fonts/ama-sans-400.woff2") format("woff2");
   size-adjust: 100.8%;
 }
 @font-face {

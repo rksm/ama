@@ -139,6 +139,7 @@ import {
 } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
 import { moves } from "./motion.ts";
+import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
@@ -1358,6 +1359,7 @@ export function openOverview(
           key: keyOf("search-sessions"),
           run: () => go(root, "/search"),
         },
+        { label: "Notes", key: keyOf("notes"), run: () => go(root, "/notes") },
         {
           label: "Global MCP servers…",
           key: keyOf("manage-global-mcp"),
@@ -3411,6 +3413,8 @@ export function openOverview(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      notes: () => go(root, "/notes"),
+      "new-note": () => go(root, NEW_NOTE_ADDRESS),
 
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),
