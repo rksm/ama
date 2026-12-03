@@ -3222,7 +3222,7 @@ Filters, the same in the page's URL, in ~GET /api/agents~, in ~POST /api/refresh
 | ~sort~ | ~date-desc~, ~date-asc~, ~age-desc~, ~age-asc~, ~status~, ~workspace~, ~workspace-order~, ~workspace-activity~. ~workspace-order~ was ~herdr~ until 2026-11-22, and the old name still reads | ~date-desc~ |
 | ~group~ | ~workspace~, ~status~, ~machine~, ~none~ | ~workspace~ |
 
-~show~ and ~status~ exclude each other. An unknown parameter, a repeated one, a bad value, or a machine or workspace that the server does not list gets a 400 that names each problem. While a machine lists no workspaces, as before its first snapshot, any workspace on it passes. The page drops a filter for a machine or workspace that is gone by the same rule.
+~show~ and ~status~ exclude each other. An unknown parameter, a repeated one, a bad value, or a machine or workspace that the server does not list gets a 400 that names each problem. While a machine lists no workspaces, as before its first snapshot, any workspace on it passes. The page drops a filter for a machine or workspace that is gone by the same rule, once the server's first state came.
 
 ~GET /api/agents~ returns:
 - ~query~: the filters as a query string. It always names the statuses and leaves out the other defaults. The page at ~/?<query>~ shows the same view.

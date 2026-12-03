@@ -3590,12 +3590,14 @@ export function openOverview(
       changed: (change) => {
         // A saved filter for a machine or workspace that is gone would hide
         // every agent. A machine's workspaces come with its first snapshot,
-        // after the state.
-        const infos = [...targets.values()].map((t) => t.info);
-        if (view.machine !== "all" && !findMachine(infos, view.machine))
-          view.machine = "all";
-        if (!workspaceFilterStands(infos, view.workspace))
-          view.workspace = "all";
+        // after the state, and before the state the store has no machines.
+        if (store.loaded) {
+          const infos = [...targets.values()].map((t) => t.info);
+          if (view.machine !== "all" && !findMachine(infos, view.machine))
+            view.machine = "all";
+          if (!workspaceFilterStands(infos, view.workspace))
+            view.workspace = "all";
+        }
         if (change?.type === "config") {
           agentPanel.setHeight(change.config.conversation.promptHeight);
           bindKeys(change.config.keys.overview, change.config.keys.palette);

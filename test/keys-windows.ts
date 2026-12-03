@@ -1531,6 +1531,17 @@ test("C-x b's overview in a window that never showed it takes no other window's 
   expect((await overviewIn("2")).search).toBe("thr");
 });
 
+test("a load of /?machine=… keeps the machine and workspace filters once the state comes", async () => {
+  const query = "?machine=local&workspace=local%3Awin";
+  await load(new URL(`/${query}`, base).href);
+  await overviewShows("1");
+  // The stream's first change.
+  await until(`document.querySelector("#rows tr[data-key^='agent ']")`);
+  await nextFrames();
+  expect(await js<string>("location.search")).toContain("machine=local");
+  expect(await js<string>("location.search")).toContain("workspace=local");
+});
+
 test("a link with a query and a reload of two windows write no settings to localStorage, and a change by hand writes only itself", async () => {
   const saved = () =>
     js<Record<string, unknown>>(
