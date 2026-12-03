@@ -31,7 +31,9 @@ import {
   keysOf,
   load,
   press,
+  rootIn,
   selected,
+  splitWindow,
   startChrome,
   startTestDashboard,
   stopChrome,
@@ -167,6 +169,18 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
       },
       180 * MINUTE,
     ),
+    // Only a query that can match empty text finds it.
+    result(
+      {
+        key: "local:outside:emoji",
+        machine: "local",
+        state: "outside",
+        name: "😀 emoji",
+        work: "😀😀",
+        snippets: [snippet("prompt", "😀 smile 😀", null, "3.0.z")],
+      },
+      300 * MINUTE,
+    ),
   ],
   away: [
     result(
@@ -202,7 +216,10 @@ const searchSessions: SearchSessions = async (query, _targets, signal) => {
   if (label === "away") {
     await new Promise((done) => {
       const timer = setTimeout(done, away.ms);
-      signal.addEventListener("abort", () => clearTimeout(timer));
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        done(undefined);
+      });
     });
     if (away.timesOut)
       return {
@@ -511,4 +528,109 @@ test("the page fits a narrow split and a wide window", async () => {
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
+});
+
+test("a regex that matches empty text renders next to an emoji", async () => {
+  await load(
+    new URL(`search?${new URLSearchParams({ q: "x?", regex: "1" })}`, base)
+      .href,
+  );
+  await searched();
+  expect(await lines()).toContain("m:local:outside:emoji:0");
+  expect(await text('[data-key="m:local:outside:emoji:0"] .text')).toBe(
+    "😀 smile 😀",
+  );
+});
+
+test("a new search drops the late answer of the one before", async () => {
+  away.ms = 2500;
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await until(`document.querySelectorAll("#results .ses").length === 3`);
+  away.ms = 100;
+  await press("/");
+  await type("loader");
+  await press("RET");
+  await searched();
+  expect(await text("#tally b")).toBe("1 match in 1 session");
+  // The first search's answer of "away" comes after the second's.
+  await Bun.sleep(2600);
+  expect(await lines()).toEqual([
+    "s:local:outside:sess-1",
+    "m:local:outside:sess-1:0",
+    "c:local:outside:sess-1",
+  ]);
+  expect(await text("#tally b")).toBe("1 match in 1 session");
+});
+
+test("two windows show one search, each with its own selection", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  await press("n");
+  const two = await splitWindow();
+  const one = await js<string>(
+    `document.querySelector(".window.active").dataset.window`,
+  );
+  const selectedIn = (id: string) =>
+    js<string[]>(
+      `[...${rootIn(id)}.querySelectorAll(".selected")].map((el) => el.dataset.key)`,
+    );
+  // The new window shows the answers without a search of its own.
+  expect(
+    await js<number>(`${rootIn(two)}.querySelectorAll("#results .ses").length`),
+  ).toBe(4);
+  const before = asked.length;
+  await press("C-x o");
+  await press("M-< n n");
+  expect(await selectedIn(two)).toEqual(["m:local:found-a:1"]);
+  expect(await selectedIn(one)).toEqual(["s:local:found-a"]);
+  await press("t c");
+  await until(
+    `[...document.querySelectorAll("#tally b")].map((b) => b.textContent).join() === "1 match in 1 session,1 match in 1 session"`,
+  );
+  expect(asked.length).toBe(before + 2);
+  expect(
+    await js<string>(
+      `${rootIn(one)}.querySelector('[data-case="smart"]').getAttribute("aria-pressed")`,
+    ),
+  ).toBe("true");
+  expect(await selectedIn(one)).toEqual(["s:local:found-a"]);
+});
+
+test("ESC and C-g in the field put the query back, and a switch takes the typed text", async () => {
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await searched();
+  const value = () => js<string>(`document.getElementById("q").value`);
+  const before = asked.length;
+  for (const cancel of ["ESC", "C-g"]) {
+    await press("/");
+    await type("zzz");
+    await press(cancel);
+    expect(await value()).toBe("TamperMonkey");
+    expect(await focused()).not.toBe("q");
+    expect(
+      await js<number>(`document.querySelectorAll("#results .ses").length`),
+    ).toBe(4);
+  }
+  // g runs the query that the field shows again.
+  await press("g");
+  await searched();
+  expect(asked.length).toBe(before + 2);
+  expect(asked.at(-1)?.q).toBe("TamperMonkey");
+
+  // A menu's pick takes the draft in the field.
+  await press("/");
+  await type("loader");
+  await js(`document.getElementById("state").click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  await js(
+    `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.textContent.includes("outside")).click()`,
+  );
+  await until(`location.search === "?q=loader&state=outside"`);
+  await searched();
+  expect(await lines()).toEqual([
+    "s:local:outside:sess-1",
+    "m:local:outside:sess-1:0",
+    "c:local:outside:sess-1",
+  ]);
+  expect(await value()).toBe("loader");
 });

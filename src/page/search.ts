@@ -45,7 +45,7 @@ import {
   registerKeys,
   showTitle,
 } from "./keyboard.ts";
-import { SEARCH } from "./keys.ts";
+import { keyName, SEARCH } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import type { PaletteEntry } from "./palette.ts";
@@ -65,6 +65,12 @@ interface MachineRun {
   status?: SearchMachineStatus;
   /** Why the request failed, for an answer that holds no status. */
   error?: string;
+}
+
+/** What a reload keeps of a view: its scroll, and the field's text, which may be a draft that no search took yet. */
+interface SavedView {
+  scrollY: number;
+  draft: string;
 }
 
 /** What a reload keeps of the buffer: the query, and the last search's answers and folds. */
@@ -147,12 +153,11 @@ function highlight(text: string, regex: RegExp | null): string {
   if (!regex) return esc(text);
   let out = "";
   let last = 0;
-  regex.lastIndex = 0;
-  for (let m = regex.exec(text); m; m = regex.exec(text)) {
-    if (m[0] === "") {
-      regex.lastIndex++;
-      continue;
-    }
+  // matchAll steps past an empty match by a code point, as the flag "u"
+  // asks. A step of lastIndex by one could land inside a surrogate pair,
+  // where the same empty match comes again and again.
+  for (const m of text.matchAll(regex)) {
+    if (m[0] === "") continue;
     out += `${esc(text.slice(last, m.index))}<mark>${esc(m[0])}</mark>`;
     last = m.index + m[0].length;
   }
@@ -162,25 +167,24 @@ function highlight(text: string, regex: RegExp | null): string {
 /**
  * The part of a snippet's text that its line shows: for a tool call the line
  * that holds the match, and else the text from a little before the first
- * match, so that a long excerpt does not cut its match off.
+ * match, so that a long excerpt does not cut its match off. It keeps the
+ * text's whitespace, so a match that spans spaces or lines is marked too:
+ * the line's CSS shows each run of whitespace as one space.
  */
 function excerpt(snippet: SearchSnippetJson, regex: RegExp | null): string {
-  const has = (line: string) => {
-    if (!regex) return false;
-    regex.lastIndex = 0;
-    return regex.test(line);
-  };
-  if (snippet.kind === "tool") {
-    const lines = snippet.text.split("\n");
-    return lines.find(has) ?? lines[0] ?? "";
+  const text = snippet.text;
+  const first = regex ? text.matchAll(regex).next().value : undefined;
+  if (snippet.kind === "tool" && first) {
+    // The line that holds the match, unless the match spans lines.
+    const start = text.lastIndexOf("\n", first.index) + 1;
+    const end = text.indexOf("\n", first.index);
+    if (end < 0 || end >= first.index + first[0].length)
+      return text.slice(start, end < 0 ? undefined : end);
   }
-  const text = snippet.text.replace(/\s+/g, " ");
-  if (regex) regex.lastIndex = 0;
-  const at = regex?.exec(text)?.index ?? 0;
+  const at = first?.index ?? 0;
   if (at < 40) return text;
-  const space = text.indexOf(" ", at - 36);
-  const start = space >= 0 && space < at ? space + 1 : at - 36;
-  return `…${text.slice(start)}`;
+  const space = text.slice(at - 36, at).search(/\s/);
+  return `…${text.slice(space < 0 ? at - 36 : at - 36 + space + 1)}`;
 }
 
 /** A snippet's time: the hour on its day, and else the day. */
@@ -279,7 +283,11 @@ export function openSearch(
   /** The query of the last search, whose matches the lines mark, or null before the first. */
   let ran: Query | null = restored?.ran ?? null;
   /** Each searched machine's request, in the store's order. */
-  let machines: MachineRun[] = restored?.machines ?? [];
+  // The times of the old document's clock mean nothing in this one.
+  let machines: MachineRun[] = (restored?.machines ?? []).map((m) => ({
+    ...m,
+    started: performance.now(),
+  }));
   /** The sessions that the machines answered so far, newest first. */
   let results: SearchResultJson[] = restored?.results ?? [];
   /** The keys of the folded sessions. */
@@ -383,10 +391,10 @@ export function openSearch(
     update();
   }
 
-  /** Changes the query's switches, and runs it again when it holds text. */
-  function setQuery(change: Partial<Query>): void {
+  /** Changes the query, and runs it when it holds text, or with `search` also to say that it holds none. */
+  function setQuery(change: Partial<Query>, search = false): void {
     query = { ...query, ...change };
-    if (query.q.trim()) run();
+    if (search || query.q.trim()) run();
     else update();
   }
 
@@ -419,7 +427,7 @@ export function openSearch(
     root: HTMLElement,
     signal: AbortSignal,
     start: ViewStart,
-  ): { snapshot(): { scrollY: number }; restored: Promise<void> } {
+  ): { snapshot(): SavedView; restored: Promise<void> } {
     root.classList.add("search-page");
     root.innerHTML = MARKUP;
     bindReferences(root);
@@ -434,12 +442,22 @@ export function openSearch(
     const harnessButton = find<HTMLButtonElement>("harness");
     const tally = find("tally");
     const list = find("results");
-    input.value = query.q;
+    const savedView = start.saved as SavedView | undefined;
+    /** The query that the field showed last. The field shows a new one, and else keeps what Robert typed. */
+    let shownQ = query.q;
+    input.value = savedView?.draft ?? query.q;
 
-    /** Runs the query with this view's text. */
-    function search(): void {
-      query = { ...query, q: input.value };
-      run();
+    /**
+     * The one rule of the field: it is no live filter, so what Robert typed
+     * waits there as a draft. Each action of the view that searches or
+     * changes a switch, by a key, a click, a menu, or the palette, goes
+     * through here and takes the draft as the query. An empty field keeps
+     * the query that ran.
+     */
+    function act(change: Partial<Query> = {}, search = false): void {
+      const q = input.value.trim() ? input.value : query.q;
+      input.value = q;
+      setQuery({ ...change, q }, search);
     }
 
     /** The tally: the counts so far, each machine's state, and what a machine that gave no full answer says. */
@@ -547,7 +565,9 @@ export function openSearch(
       (harnessButton.querySelector(".value") as HTMLElement).textContent =
         query.harness;
       // The field shows what Robert types into it, and else the buffer's query.
-      if (document.activeElement !== input) input.value = query.q;
+      if (query.q !== shownQ) input.value = query.q;
+      shownQ = query.q;
+      const pinned = pinnedLine();
       tally.innerHTML = tallyHtml();
       list.innerHTML = resultsHtml();
       showCommandKeys();
@@ -556,6 +576,23 @@ export function openSearch(
       const params = searchQueryParams(query);
       setAddress(root, `/search${params.size ? `?${params}` : ""}`);
       updateSelection();
+      const line = list.querySelector<HTMLElement>(".selected");
+      if (pinned && line?.dataset.key === pinned.key)
+        root.scrollTop += line.getBoundingClientRect().top - pinned.top;
+    }
+
+    /**
+     * The selected line and its place on screen, while it shows. The render
+     * keeps it there, so that the sessions of a late machine, which go above
+     * it when they are newer, do not move it away under the pointer.
+     */
+    function pinnedLine(): { key: string; top: number } | undefined {
+      const line = list.querySelector<HTMLElement>(".selected");
+      if (!line?.dataset.key) return undefined;
+      const box = root.getBoundingClientRect();
+      const { top, bottom } = line.getBoundingClientRect();
+      if (bottom <= box.top || top >= box.bottom) return undefined;
+      return { key: line.dataset.key, top };
     }
 
     // -----------------------------------------------------------------------
@@ -564,11 +601,20 @@ export function openSearch(
     input.addEventListener(
       "keydown",
       (e) => {
+        // A cancel key leaves the field and puts the query that ran back:
+        // the field is no live filter, so the shared cancel, which would
+        // empty it, does not run.
+        if (keysOf("cancel").includes(keyName(e) ?? "")) {
+          e.preventDefault();
+          input.value = query.q;
+          input.blur();
+          return;
+        }
         if (e.key !== "Enter" || e.altKey || e.ctrlKey || e.metaKey) return;
         // The keys go back to the lines, as RET in any search field does.
         e.preventDefault();
         input.blur();
-        search();
+        act({}, true);
       },
       { signal },
     );
@@ -579,17 +625,15 @@ export function openSearch(
         const target = event.target as Element;
         const button = target.closest<HTMLElement>("[data-act], [data-case]");
         if (button?.dataset.case) {
-          query.q = input.value;
-          setQuery({ case: button.dataset.case as Query["case"] });
+          act({ case: button.dataset.case as Query["case"] });
           return;
         }
-        const act = button?.dataset.act;
-        if (act) {
-          query.q = input.value;
-          if (act === "run") search();
-          else if (act === "literal") setQuery({ regex: false });
-          else if (act === "regex") setQuery({ regex: true });
-          else if (act === "word") setQuery({ word: !query.word });
+        const name = button?.dataset.act;
+        if (name) {
+          if (name === "run") act({}, true);
+          else if (name === "literal") act({ regex: false });
+          else if (name === "regex") act({ regex: true });
+          else if (name === "word") act({ word: !query.word });
           return;
         }
         const line = target.closest<HTMLElement>(".results [data-key]");
@@ -635,23 +679,18 @@ export function openSearch(
       choices(
         machineChoices(),
         query.machine,
-        (machine) => setQuery({ machine }),
+        (machine) => act({ machine }),
         "machines",
       ),
     );
     menu(stateButton, () =>
-      choices(
-        SEARCH_STATES,
-        query.state,
-        (state) => setQuery({ state }),
-        "states",
-      ),
+      choices(SEARCH_STATES, query.state, (state) => act({ state }), "states"),
     );
     menu(harnessButton, () =>
       choices(
         SEARCH_HARNESSES,
         query.harness,
-        (harness) => setQuery({ harness }),
+        (harness) => act({ harness }),
         "harnesses",
       ),
     );
@@ -757,17 +796,17 @@ export function openSearch(
       "display-other-window": () => open(true),
       "copy-match": () => copyMatch(),
 
-      reload: () => search(),
+      reload: () => act({}, true),
       search: () => {
         input.focus();
         input.select();
       },
       "toggle-regex": () => {
-        setQuery({ regex: !query.regex });
+        act({ regex: !query.regex });
         echo(query.regex ? "Regex" : "Literal", false, signal);
       },
       "toggle-word": () => {
-        setQuery({ word: !query.word });
+        act({ word: !query.word });
         echo(query.word ? "Whole words" : "Any part of a word", false, signal);
       },
       "cycle-case": () => {
@@ -775,7 +814,7 @@ export function openSearch(
           SEARCH_CASES[
             (SEARCH_CASES.indexOf(query.case) + 1) % SEARCH_CASES.length
           ];
-        setQuery({ case: next ?? "ignore" });
+        act({ case: next ?? "ignore" });
         echo(`Case: ${query.case}`, false, signal);
       },
       overview: () => go(root, "/"),
@@ -790,25 +829,26 @@ export function openSearch(
       return [
         ...machineChoices().map((machine) => ({
           label: `Machine: ${machine === "all" ? "all machines" : machine}`,
-          run: () => setQuery({ machine }),
+          run: () => act({ machine }),
         })),
         ...SEARCH_STATES.map((state) => ({
           label: `State: ${state}`,
-          run: () => setQuery({ state }),
+          run: () => act({ state }),
         })),
         ...SEARCH_HARNESSES.map((harness) => ({
           label: `Harness: ${harness}`,
-          run: () => setQuery({ harness }),
+          run: () => act({ harness }),
         })),
         ...SEARCH_CASES.map((c) => ({
           label: `Case: ${c}`,
-          run: () => setQuery({ case: c }),
+          run: () => act({ case: c }),
         })),
       ];
     }
 
     const {
       bindKeys,
+      keysOf,
       moveSelection,
       recenter,
       select,
@@ -845,17 +885,17 @@ export function openSearch(
     // buffer, runs it.
     const asked = queryOf(start.address);
     if (start.address.search && !sameQuery(asked, query)) {
-      query = asked;
-      run();
+      input.value = asked.q;
+      setQuery(asked);
     }
     render();
     // An empty search waits for its text.
     if (!query.q && !start.place && inActiveWindow(root)) input.focus();
 
-    const scrollY = (start.saved as { scrollY?: number } | undefined)?.scrollY;
+    const scrollY = savedView?.scrollY;
     if (typeof scrollY === "number") root.scrollTop = scrollY;
     return {
-      snapshot: () => ({ scrollY: root.scrollTop }),
+      snapshot: () => ({ scrollY: root.scrollTop, draft: input.value }),
       restored: Promise.resolve(),
     };
   }
