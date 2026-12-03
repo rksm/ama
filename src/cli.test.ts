@@ -10,11 +10,14 @@ import {
   closedMarkdown,
   codeSpan,
   markdown,
+  noteMarkdown,
+  notesMarkdown,
   parseCommand,
   pricesMarkdown,
   searchMarkdown,
 } from "./cli.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
+import type { Note } from "./view/notes.ts";
 import type {
   SearchAnswerJson,
   SearchResultJson,
@@ -1250,4 +1253,195 @@ test("search asks the dashboard and prints its answer as JSON or Markdown", asyn
   expect(md.code).toBe(0);
   expect(md.stdout).toStartWith('Session search: "deploy" — 9+ matches');
   expect(fake.seen[1]?.path).toBe("/api/search?q=deploy");
+}, 15_000);
+
+// ---------------------------------------------------------------------------
+// ama notes
+
+test("notes parses each command, and refuses bad arguments with exit code 2", () => {
+  const notes = (args: string[], env: Record<string, string> = {}) =>
+    parseCommand(["notes", ...args], env).notes;
+  const list = notes(["list", "--here", "--label", "A,!b", "--state", "all"], {
+    AMA_AGENT: "fox-k7m2x",
+  });
+  expect(list?.action === "list" && list.query.toString()).toBe(
+    "agent=fox-k7m2x&label=a%2C%21b&state=all",
+  );
+  expect(
+    notes(
+      ["add", "--title", "T", "--label", "x", "--source", "ama:a", "--here"],
+      { AMA_AGENT: "fox-k7m2x" },
+    ),
+  ).toEqual({
+    action: "add",
+    title: "T",
+    body: undefined,
+    labels: ["x"],
+    sources: ["ama:a", "ama:fox-k7m2x"],
+  });
+  // A list item is text, not a flag.
+  expect(notes(["add", "--body", "- [ ] x", "--title", "-t-"])).toMatchObject({
+    body: { text: "- [ ] x" },
+    title: "-t-",
+  });
+  expect(notes(["append", "n1", "--file", "-"])).toEqual({
+    action: "append",
+    id: "n1",
+    text: { file: "-" },
+    sources: [],
+  });
+  expect(notes(["label", "n1", "remove", "Old"])).toEqual({
+    action: "label",
+    ids: ["n1"],
+    change: { action: "labels", remove: ["old"] },
+  });
+  expect(notes(["reopen", "n1", "n2"])).toEqual({
+    action: "reopen",
+    ids: ["n1", "n2"],
+    change: { action: "done", done: false },
+  });
+  for (const [args, message] of [
+    [
+      ["notes"],
+      'notes takes list, show, add, append, edit, label, done, reopen, delete, not ""',
+    ],
+    [["notes", "list", "--title", "x"], "notes list takes no --title"],
+    [["notes", "list", "--here"], "--here needs $AMA_AGENT"],
+    [["notes", "list", "--agent", "a:b", "--here"], "give --agent or --here"],
+    [["notes", "show"], "notes show takes one ID"],
+    [
+      ["notes", "add", "--body", "x", "--body-file", "f"],
+      "give --body or --body-file",
+    ],
+    [["notes", "append", "n1"], "notes append takes --text or --file"],
+    [
+      ["notes", "edit", "n1"],
+      "notes edit takes --title, --body, or --body-file",
+    ],
+    [
+      ["notes", "label", "n1", "rename", "a"],
+      "notes label takes ID, add or remove",
+    ],
+    [["notes", "done"], "notes done takes an ID"],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
+});
+
+test("notes Markdown lists the notes, and shows one with its sources", () => {
+  const note: Note = {
+    id: "relay-plan-k7m2x",
+    body: "# Relay plan\n\nText\n",
+    labels: ["relay"],
+    done: true,
+    created: "2026-12-03T10:00:00.000Z",
+    updated: "2026-12-03T10:00:00.000Z",
+    sources: [
+      {
+        link: "ama:storm:fox-k7m2x#1.0.abc",
+        agent: "fox",
+        workspace: "alpha",
+        what: "reply at 10:00",
+      },
+    ],
+    rev: "r",
+  };
+  const now = Date.parse("2026-12-03T12:00:00.000Z");
+  expect(notesMarkdown([note], ["bad.md: no YAML"], now)).toBe(
+    [
+      "1 note.",
+      "",
+      "- `relay-plan-k7m2x` Relay plan #relay (done) · changed 2 h ago · from fox",
+      "",
+      "Problems of the notes' folder:",
+      "- bad.md: no YAML",
+    ].join("\n"),
+  );
+  expect(notesMarkdown([], [], now)).toBe("No notes.");
+  expect(noteMarkdown(note)).toBe(
+    [
+      `Note \`relay-plan-k7m2x\` #relay · done · changed ${when(Date.parse(note.updated))}`,
+      "Sources:",
+      "- [fox, reply at 10:00](ama:storm:fox-k7m2x#1.0.abc)",
+      "",
+      "# Relay plan",
+      "",
+      "Text",
+    ].join("\n"),
+  );
+});
+
+test("notes add, edit, and finish notes through the dashboard", async () => {
+  const note = {
+    id: "n1",
+    body: "# Old\n\nText\n",
+    labels: [],
+    done: false,
+    created: "2026-12-03T10:00:00.000Z",
+    updated: "2026-12-03T10:00:00.000Z",
+    sources: [],
+    rev: "r1",
+  };
+  let conflict = false;
+  const fake = fakeDashboard((path) =>
+    path === "/api/notes/n1" && conflict
+      ? Response.json(
+          { error: "the note changed since you read it", note },
+          { status: 409 },
+        )
+      : Response.json({ note }),
+  );
+  const dir = await mkdtemp(join(tmpdir(), "ama-notes-cli-"));
+  const file = join(dir, "body.md");
+  await Bun.write(file, "From a file\n");
+  try {
+    const add = await run(
+      [
+        "notes",
+        "add",
+        "--title",
+        "Plan",
+        "--body-file",
+        file,
+        "--here",
+        "--label",
+        "x",
+      ],
+      fake.url,
+      { AMA_AGENT: "fox-k7m2x" },
+    );
+    expect([add.code, add.stdout]).toEqual([0, "Made note n1: Old\n"]);
+    expect(fake.seen[0]?.body).toEqual({
+      body: "# Plan\n\nFrom a file\n",
+      labels: ["x"],
+      sources: [{ link: "ama:fox-k7m2x" }],
+    });
+
+    const edit = await run(["notes", "edit", "n1", "--title", "New"], fake.url);
+    expect([edit.code, edit.stdout]).toEqual([0, "Edited note n1.\n"]);
+    expect(fake.seen.slice(1).map((s) => [s.method, s.path, s.body])).toEqual([
+      ["GET", "/api/notes/n1", undefined],
+      [
+        "POST",
+        "/api/notes/n1",
+        { action: "edit", rev: "r1", body: "# New\n\nText\n" },
+      ],
+    ]);
+
+    const done = await run(
+      ["notes", "done", "n1", "--format", "json"],
+      fake.url,
+    );
+    expect([done.code, JSON.parse(done.stdout)]).toEqual([0, { note }]);
+    expect(fake.seen.at(-1)?.body).toEqual({ action: "done", done: true });
+
+    conflict = true;
+    const stale = await run(["notes", "edit", "n1", "--body", "x"], fake.url);
+    expect([stale.code, stale.stderr]).toEqual([
+      1,
+      `The dashboard at ${fake.url} answered 409: the note changed since you read it\n`,
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }, 15_000);

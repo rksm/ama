@@ -6,8 +6,9 @@
 // image and a file, a read, and an unread reach the agent through the
 // dashboard's HTTP API. The test stops only the units of its own session.
 //
-// It also runs the CLI against the dashboard: GET /api/agents, and a refresh
-// that waits for its summary. Then it closes agents through the dashboard
+// It also runs the CLI against the dashboard: GET /api/agents, a refresh
+// that waits for its summary, and `ama notes`, which takes a note on the
+// agent into the state folder's notes. Then it closes agents through the dashboard
 // and finds them in GET /api/closed and in `ama closed`. `ama search` finds
 // a closed agent's and an outside session's text through GET /api/search
 // and the machine's own `ama agent search`, in a home folder of the test's.
@@ -44,6 +45,7 @@ import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
+import type { Note } from "../src/view/notes.ts";
 import type { SearchAnswerJson } from "../src/view/search.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
@@ -61,6 +63,7 @@ const MACHINE = session.target.label;
 const seen = {
   workspaces: [] as WorkspaceView[],
   agents: new Map<string, AgentView>(),
+  notes: new Map<string, Note>(),
 };
 function apply(change: Change) {
   if (change.type === "state") {
@@ -72,6 +75,10 @@ function apply(change: Change) {
   } else if (change.type === "agents") {
     for (const a of change.upsert) seen.agents.set(a.record.id, a);
     for (const paneId of change.remove) seen.agents.delete(paneId);
+  } else if (change.type === "notes") {
+    if (change.full) seen.notes.clear();
+    for (const note of change.notes) seen.notes.set(note.id, note);
+    for (const id of change.gone) seen.notes.delete(id);
   }
 }
 
@@ -389,6 +396,55 @@ test("the CLI and GET /api/agents show the agent, and a refresh waits for its su
   expect(bad.code).toBe(2);
   expect(bad.stderr).toContain('no machine "nowhere"');
 }, 40_000);
+
+test("ama notes takes a note on the agent, which the SSE stream and the notes' folder show", async () => {
+  const added = await cli(
+    "notes",
+    "add",
+    "--title",
+    "Smoke note",
+    "--label",
+    "smoke",
+    "--source",
+    `ama:${paneId}`,
+    "--body",
+    "- [ ] check the echo",
+  );
+  expect([added.code, added.stderr]).toEqual([0, ""]);
+  const id = /^Made note (\S+): Smoke note$/m.exec(added.stdout)?.[1] ?? "";
+  expect(id).toMatch(/^smoke-note-/);
+  await waitFor(() => seen.notes.has(id), "the note on the SSE stream");
+  expect(seen.notes.get(id)?.sources).toEqual([
+    {
+      link: `ama:${MACHINE}:${paneId}`,
+      agent: "smoke worker",
+      workspace: "smoke",
+      what: null,
+    },
+  ]);
+
+  const appended = await cli("notes", "append", id, "--text", "Echo works.");
+  expect(appended.code).toBe(0);
+  expect((await cli("notes", "done", id)).code).toBe(0);
+  const listed = await cli(
+    "notes",
+    "list",
+    "--agent",
+    `${MACHINE}:${paneId}`,
+    "--state",
+    "done",
+    "--format",
+    "json",
+  );
+  const { notes } = JSON.parse(listed.stdout) as { notes: Note[] };
+  expect(notes.map((n) => [n.id, n.body, n.done])).toEqual([
+    [id, "# Smoke note\n\n- [ ] check the echo\n\nEcho works.\n", true],
+  ]);
+  const file = readFileSync(join(STATE_DIR, "notes", `${id}.md`), "utf8");
+  expect(file).toContain("done: true");
+  expect(file).toEndWith("Echo works.\n");
+  await waitFor(() => seen.notes.get(id)?.done === true, "the done note");
+}, 30_000);
 
 test("closed agents show in GET /api/closed and in the CLI", async () => {
   const base = dashboard?.url;

@@ -104,7 +104,10 @@ export const NOTE_STATES = ["active", "done", "all"] as const;
 export type NoteState = (typeof NOTE_STATES)[number];
 
 export interface NoteFilters {
-  /** The notes of one agent, "<machine>:<agent ID>", or null for all. */
+  /**
+   * The notes of one agent, "<machine>:<agent ID>", or its ID alone, which
+   * an agent knows of itself ($AMA_AGENT), or null for all.
+   */
   agent: string | null;
   /** The label filter's terms, as the overview's (readLabelFilter). */
   labels: string[];
@@ -129,9 +132,8 @@ export function readNoteFilters(params: URLSearchParams): {
   const errors: string[] = [];
   const agent = params.get("agent");
   if (agent !== null) {
-    if (splitName(agent) && sourceAgent(`ama:${agent}`) === agent)
-      filters.agent = agent;
-    else errors.push(`agent names <machine>:<agent ID>, not "${agent}"`);
+    if (agentName(`ama:${agent}`) === agent) filters.agent = agent;
+    else errors.push(`agent names [<machine>:]<agent ID>, not "${agent}"`);
   }
   const labels = readLabelFilter(params.get("label"));
   if (typeof labels === "string") errors.push(labels);
@@ -158,9 +160,12 @@ export function noteQuery(filters: NoteFilters): URLSearchParams {
   return params;
 }
 
-/** Whether `note` has a source in the conversation of `agent`, "<machine>:<agent ID>". */
+/** Whether `note` has a source in the conversation of `agent`, as NoteFilters names it. */
 export const isNoteOf = (note: Note, agent: string): boolean =>
-  note.sources.some((s) => sourceAgent(s.link) === agent);
+  note.sources.some((s) => {
+    const name = sourceAgent(s.link);
+    return name === agent || (!splitName(agent) && name?.endsWith(`:${agent}`));
+  });
 
 /** The notes that pass `filters`, newest change first. */
 export function filterNotes(

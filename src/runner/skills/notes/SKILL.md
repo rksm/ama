@@ -1,0 +1,43 @@
+---
+name: notes
+description: Read and write Robert's notes on the all-my-agents dashboard with `ama notes`. Use when Robert asks you to take a note, to note something down, or to read, update, label, or finish a note.
+---
+
+# Robert's notes
+
+You run as an agent of all-my-agents (`ama`). Robert keeps notes on the dashboard: Markdown notes beside the conversations and on its notes page. Each note can name its sources, the conversations or blocks of conversations that it comes from. `ama notes` reads and writes them over the dashboard's HTTP API, from any machine.
+
+Write a note only when Robert asks for one. Never take notes on your own.
+
+## Read notes
+
+```bash
+ama notes list                  # the active notes, newest change first, with IDs
+ama notes list --here           # the notes on your own conversation
+ama notes list --label relay --state all --search "token"
+ama notes show ID               # one note with its sources and text
+```
+
+`--state` takes `active` (the default), `done`, or `all`. `--label` takes labels as the overview does: `a,b` needs both, `!a` lacks `a`, and `none` has no label.
+
+## Write notes
+
+```bash
+ama notes add --title "Relay plan" --here --body "The relay waits for the token."
+ama notes add --title "Findings" --here --body-file findings.md
+ama notes append ID --here --text "One more point."
+ama notes edit ID --title "Better title"
+ama notes edit ID --body-file new.md
+ama notes label ID add relay
+ama notes done ID
+ama notes reopen ID
+ama notes delete ID
+```
+
+- A note is Markdown. Its first line `# Title` names it; `--title` writes that line for you. Use task lines (`- [ ] step`) for steps that Robert can tick off.
+- `--here` names your own conversation as the note's source, so the note shows beside it on the dashboard. `--source LINK` names another one, as an agent link: `ama:storm:quiet-otter-k7m2x`, or a block of its conversation.
+- Prefer `append` to add to a note: it keeps what Robert wrote. `edit` replaces the whole text, and it fails with exit code 1 when the note changed while it ran. Then show the note again and redo the edit.
+- `--body-file -` and `--file -` read the text from stdin.
+- Use labels as Robert does: only the labels that he named, or those that his other notes and agents use for the same topic. A label holds 1 to 30 lowercase letters, digits, `-`, or `_`.
+- Delete a note only when Robert asks you to.
+- `--format json` prints the server's answer as JSON, also with each note's `id`, `rev`, `labels`, `done`, and `sources`.

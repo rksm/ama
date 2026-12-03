@@ -2,8 +2,8 @@
 // `ama refresh` asks for new summaries first,
 // `ama closed` prints the recently closed agents,
 // `ama label` changes labels, `ama search` searches the full text of the
-// sessions on every machine, and `ama watch` watches a group of agents
-// (src/group-watch.ts). They talk to
+// sessions on every machine, `ama notes` reads and writes the notes, and
+// `ama watch` watches a group of agents (src/group-watch.ts). They talk to
 // the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
@@ -17,6 +17,7 @@ import {
 } from "./group-watch.ts";
 import { markdownLink } from "./view/agent-links.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
+import { type Note, noteTitle, withTitle } from "./view/notes.ts";
 import {
   PREVIEW_SNIPPETS,
   previewSnippetIndices,
@@ -51,6 +52,7 @@ export const COMMANDS = [
   "prices",
   "label",
   "search",
+  "notes",
   "watch",
 ] as const;
 
@@ -118,8 +120,27 @@ export const USAGE = `Usage:
 
   ama label rename OLD NEW [--url URL]
   ama label delete NAME [--url URL]
-      Renames a label, or takes it off, on every agent, workspace, and
-      closed agent.
+      Renames a label, or takes it off, on every agent, workspace, closed
+      agent, and note.
+
+  ama notes list [--agent MACHINE:ID | --here] [--label L,L,...]
+                 [--state active|done|all] [--search TEXT]
+  ama notes show ID
+  ama notes add [--title TITLE] [--label L,L,...] [--source LINK]... [--here]
+                [--body TEXT | --body-file FILE|-]
+  ama notes append ID (--text TEXT | --file FILE|-) [--here] [--source LINK]...
+  ama notes edit ID [--title TITLE] [--body TEXT | --body-file FILE|-]
+  ama notes label ID add|remove NAME...
+  ama notes done|reopen|delete ID...
+      Reads and writes Robert's notes: Markdown, whose first line "# TITLE"
+      names the note. list prints the active notes by default, newest change
+      first, with each note's ID. A source is an agent link, as
+      ama:storm:quiet-otter-k7m2x or one to a block of its conversation;
+      --here names the agent that runs the command ($AMA_AGENT), and on
+      list shows its notes. --title puts a heading first, or replaces the
+      note's own on edit. append adds a paragraph, and edit replaces the
+      text, but fails when the note changed while it ran. Every command
+      takes --format md|json and --url URL. ama skill notes says more.
 
   ama watch MACHINE:ID... [--url URL]
       Watches the agents and prints one line for each event, for a
@@ -160,8 +181,9 @@ export const USAGE = `Usage:
       Prints the text of one of the app's own skills, as the code that runs
       has it. spawn says how an agent starts another agent, show how it
       shows a page or a picture in its conversation, close how it closes
-      itself, quota how it checks model pool limits and paces work, and
-      live how a meta agent changes the running app. A skill of the same
+      itself, quota how it checks model pool limits and paces work, notes
+      how it reads and writes Robert's notes, and live how a meta agent
+      changes the running app. A skill of the same
       name in the user's own skills can pass on to it this way.
 
 Filters, as on the page and in GET /api/agents:
@@ -224,14 +246,39 @@ export interface Command {
   watch?: string[];
   /** For the command "prices": get the price list anew first. */
   fetch?: boolean;
+  /** What the command "notes" asks. */
+  notes?: NotesRequest;
 }
+
+/** Text from a flag, or from a file, or from stdin for "-". */
+type Text = { text: string } | { file: string };
+
+/** What `ama notes` asks the dashboard. */
+export type NotesRequest =
+  | { action: "list"; query: URLSearchParams }
+  | { action: "show"; id: string }
+  | {
+      action: "add";
+      title?: string;
+      body?: Text;
+      labels: string[];
+      sources: string[];
+    }
+  | { action: "append"; id: string; text: Text; sources: string[] }
+  | { action: "edit"; id: string; title?: string; body?: Text }
+  | {
+      action: "label" | "done" | "reopen" | "delete";
+      ids: string[];
+      change: Record<string, unknown>;
+    };
 
 export function parseCommand(
   args: string[],
   env: Record<string, string | undefined>,
 ): Command {
-  // search has flags of its own, short ones as ripgrep's.
+  // search has flags of its own, short ones as ripgrep's, and notes too.
   if (args[0] === "search") return parseSearch(args.slice(1), env);
+  if (args[0] === "notes") return parseNotes(args.slice(1), env);
   let parsed: ReturnType<typeof parseFlags>;
   try {
     parsed = parseFlags(args);
@@ -408,6 +455,155 @@ function parseSearch(
   return { name: "search", ...connection(values, env), query };
 }
 
+/** The flags of each `ama notes` command, besides --format and --url. */
+const NOTES_FLAGS: Record<NotesRequest["action"], string[]> = {
+  list: ["agent", "here", "label", "state", "search"],
+  show: [],
+  add: ["title", "label", "source", "here", "body", "body-file"],
+  append: ["text", "file", "here", "source"],
+  edit: ["title", "body", "body-file"],
+  label: [],
+  done: [],
+  reopen: [],
+  delete: [],
+};
+
+/** The flags of `ama notes` whose value is text that may start with "-". */
+const TEXT_FLAGS = ["--body", "--text", "--title", "--search"];
+
+/** The arguments of `ama notes`. The server checks the names, the links, and the filters. */
+function parseNotes(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Command {
+  const text = { type: "string" } as const;
+  const options = {
+    agent: text,
+    here: { type: "boolean" },
+    label: text,
+    state: text,
+    search: text,
+    title: text,
+    body: text,
+    "body-file": text,
+    text: text,
+    file: text,
+    source: { type: "string", multiple: true },
+    format: text,
+    url: text,
+  } as const;
+  // A note's text often starts with "-", as a list does, and parseArgs
+  // takes such a value for a flag unless it comes as --body=VALUE.
+  const joined: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    const next = args[i + 1];
+    if (TEXT_FLAGS.includes(arg) && next !== undefined) {
+      joined.push(`${arg}=${next}`);
+      i++;
+    } else joined.push(arg);
+  }
+  let parsed: ReturnType<
+    typeof parseArgs<{ options: typeof options; allowPositionals: true }>
+  >;
+  try {
+    parsed = parseArgs({ args: joined, allowPositionals: true, options });
+  } catch (err) {
+    throw new Failure((err as Error).message, 2);
+  }
+  const { values } = parsed;
+  const [action = "", ...ids] = parsed.positionals;
+  if (!Object.hasOwn(NOTES_FLAGS, action))
+    throw new Failure(
+      `notes takes ${Object.keys(NOTES_FLAGS).join(", ")}, not "${action}"`,
+      2,
+    );
+  const flags = NOTES_FLAGS[action as NotesRequest["action"]];
+  const other = Object.keys(values).find(
+    (key) => !["format", "url", ...flags].includes(key),
+  );
+  if (other) throw new Failure(`notes ${action} takes no --${other}`, 2);
+  const here = () => {
+    if (!env.AMA_AGENT)
+      throw new Failure(
+        "--here needs $AMA_AGENT, which only an agent that ama runs has",
+        2,
+      );
+    return env.AMA_AGENT;
+  };
+  const textOf = (flag: "body" | "text", file: "body-file" | "file") => {
+    if (values[flag] !== undefined && values[file] !== undefined)
+      throw new Failure(`give --${flag} or --${file}, not both`, 2);
+    const path = values[file];
+    if (path !== undefined) return { file: path };
+    const given = values[flag];
+    return given === undefined ? undefined : { text: given };
+  };
+  const one = () => {
+    if (ids.length !== 1) throw new Failure(`notes ${action} takes one ID`, 2);
+    return ids[0] as string;
+  };
+  const sources = () => [
+    ...(values.source ?? []),
+    ...(values.here ? [`ama:${here()}`] : []),
+  ];
+  const labels = (values.label ?? "").toLowerCase().split(",").filter(Boolean);
+  const command = { name: "notes", ...connection(values, env) } as const;
+  const query = new URLSearchParams();
+  let notes: NotesRequest;
+  if (action === "list") {
+    if (ids.length) throw new Failure(`unexpected "${ids[0]}"`, 2);
+    if (values.agent !== undefined && values.here)
+      throw new Failure("give --agent or --here, not both", 2);
+    const agent = values.here ? here() : values.agent;
+    if (agent !== undefined) query.set("agent", agent);
+    if (labels.length) query.set("label", labels.join(","));
+    if (values.state !== undefined) query.set("state", values.state);
+    if (values.search !== undefined) query.set("search", values.search);
+    notes = { action, query };
+  } else if (action === "show") {
+    notes = { action, id: one() };
+  } else if (action === "add") {
+    if (ids.length) throw new Failure(`unexpected "${ids[0]}"`, 2);
+    const body = textOf("body", "body-file");
+    notes = { action, title: values.title, body, labels, sources: sources() };
+  } else if (action === "append") {
+    const id = one();
+    const appended = textOf("text", "file");
+    if (!appended) throw new Failure("notes append takes --text or --file", 2);
+    notes = { action, id, text: appended, sources: sources() };
+  } else if (action === "edit") {
+    const id = one();
+    const body = textOf("body", "body-file");
+    if (body === undefined && values.title === undefined)
+      throw new Failure("notes edit takes --title, --body, or --body-file", 2);
+    notes = { action, id, title: values.title, body };
+  } else if (action === "label") {
+    const [id, verb, ...names] = ids;
+    if (!id || (verb !== "add" && verb !== "remove") || !names.length)
+      throw new Failure("notes label takes ID, add or remove, and NAME...", 2);
+    notes = {
+      action,
+      ids: [id],
+      change: {
+        action: "labels",
+        [verb]: names.map((name) => name.toLowerCase()),
+      },
+    };
+  } else {
+    if (!ids.length) throw new Failure(`notes ${action} takes an ID`, 2);
+    notes = {
+      action: action as "done" | "reopen" | "delete",
+      ids,
+      change:
+        action === "delete"
+          ? { action: "delete" }
+          : { action: "done", done: action === "done" },
+    };
+  }
+  return { ...command, query, notes };
+}
+
 /** The route and the body of a `label` command. The server checks the label names. */
 function labelRequest(
   [action, ...typed]: string[],
@@ -520,6 +716,10 @@ export async function runCli(
       }
       return 0;
     }
+    if (command.notes) {
+      await runNotes(command, command.notes);
+      return 0;
+    }
     if (command.name === "prices") {
       const prices = (await call(
         new URL("/api/stats/prices", url),
@@ -620,6 +820,88 @@ export function pricesMarkdown(prices: PricesJson): string {
   ].join("\n");
 }
 
+/** Runs a command of `ama notes`, and prints the server's answer. */
+async function runNotes(
+  command: Command,
+  request: NotesRequest,
+): Promise<void> {
+  const { url, format } = command;
+  const route = (id?: string) =>
+    new URL(
+      id === undefined ? "/api/notes" : `/api/notes/${encodeURIComponent(id)}`,
+      url,
+    );
+  const print = (answer: unknown, line: string) =>
+    console.log(format === "json" ? JSON.stringify(answer, null, 2) : line);
+  const asLinks = (sources: string[]) => sources.map((link) => ({ link }));
+  if (request.action === "list") {
+    const answer = (await call(
+      new URL(`/api/notes?${request.query}`, url),
+    )) as { notes: Note[]; problems: string[] };
+    print(answer, notesMarkdown(answer.notes, answer.problems, Date.now()));
+  } else if (request.action === "show") {
+    const answer = (await call(route(request.id))) as { note: Note };
+    print(answer, noteMarkdown(answer.note));
+  } else if (request.action === "add") {
+    const text = request.body ? await readText(request.body) : "";
+    const body =
+      request.title === undefined || text.startsWith("# ")
+        ? text
+        : withTitle(text, request.title);
+    const { labels, sources } = request;
+    const answer = (await call(
+      route(),
+      post(url, { body, labels, sources: asLinks(sources) }),
+    )) as { note: Note };
+    print(
+      answer,
+      `Made note ${answer.note.id}: ${noteTitle(answer.note.body)}`,
+    );
+  } else if (request.action === "append") {
+    const text = await readText(request.text);
+    const answer = await call(
+      route(request.id),
+      post(url, { action: "append", text, sources: asLinks(request.sources) }),
+    );
+    print(answer, `Appended to note ${request.id}.`);
+  } else if (request.action === "edit") {
+    const { note } = (await call(route(request.id))) as { note: Note };
+    const text = request.body ? await readText(request.body) : note.body;
+    const body =
+      request.title === undefined ? text : withTitle(text, request.title);
+    const answer = await call(
+      route(request.id),
+      post(url, { action: "edit", rev: note.rev, body }),
+    );
+    print(answer, `Edited note ${request.id}.`);
+  } else {
+    for (const id of request.ids) {
+      const answer = (await call(route(id), post(url, request.change))) as {
+        note?: Note;
+      };
+      const line = {
+        label: `Labels of note ${id}: ${answer.note?.labels.join(", ") || "none"}`,
+        done: `Note ${id} is done.`,
+        reopen: `Note ${id} is active again.`,
+        delete: `Deleted note ${id}.`,
+      }[request.action];
+      print(answer, line);
+    }
+  }
+}
+
+/** The text of a flag, or of a file, or stdin for "-". */
+async function readText(text: Text): Promise<string> {
+  if ("text" in text) return text.text;
+  try {
+    return text.file === "-"
+      ? await Bun.stdin.text()
+      : await Bun.file(text.file).text();
+  } catch (err) {
+    throw new Failure(`cannot read ${text.file}: ${(err as Error).message}`, 2);
+  }
+}
+
 /** Where the dashboard shows the agent, or null when no machine has it. */
 async function agentAddress(
   url: URL,
@@ -695,6 +977,51 @@ function print(command: Command, view: AgentsJson): void {
 
 // ---------------------------------------------------------------------------
 // Markdown
+
+/** The notes as a Markdown list, with each note's ID, and the folder's problems. */
+export function notesMarkdown(
+  notes: Note[],
+  problems: string[],
+  now: number,
+): string {
+  const lines = notes.length
+    ? [`${notes.length} note${notes.length === 1 ? "" : "s"}.`, ""]
+    : ["No notes."];
+  for (const note of notes) {
+    const agents = [
+      ...new Set(note.sources.flatMap((s) => (s.agent ? [s.agent] : []))),
+    ];
+    lines.push(
+      `- ${codeSpan(note.id)} ${noteTitle(note.body)}${hashtags(note.labels)}${note.done ? " (done)" : ""} · changed ${age(Date.parse(note.updated), now)}${agents.length ? ` · from ${agents.join(", ")}` : ""}`,
+    );
+  }
+  if (problems.length)
+    lines.push(
+      "",
+      "Problems of the notes' folder:",
+      ...problems.map((p) => `- ${p}`),
+    );
+  return lines.join("\n");
+}
+
+/** A note as Markdown: a line with its ID, labels, state, and time, its sources, and its text. */
+export function noteMarkdown(note: Note): string {
+  const head = [
+    `Note ${codeSpan(note.id)}${hashtags(note.labels)}`,
+    note.done ? "done" : "active",
+    `changed ${when(Date.parse(note.updated))}`,
+  ].join(" · ");
+  const sources = note.sources.map((s) => {
+    const label = [s.agent ?? s.link, s.what].filter(Boolean).join(", ");
+    return `- ${markdownLink(label, s.link)}`;
+  });
+  return [
+    head,
+    ...(sources.length ? ["Sources:", ...sources] : []),
+    "",
+    note.body.trimEnd(),
+  ].join("\n");
+}
 
 /** The view as Markdown: a note on the machines, then a table per group, like the page. */
 export function markdown(view: AgentsJson, base: URL, now: number): string {

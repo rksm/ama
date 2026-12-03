@@ -110,7 +110,12 @@ test("the filters read the query and filter the notes", () => {
       search: "",
     }),
   ).toEqual([]);
-  for (const bad of ["agent=fox", "state=open", "label=Bad", "label=none,b"])
+  expect(
+    filterNotes(notes, { ...filters, agent: "fox-k7m2x", labels: [] }).map(
+      (n) => n.id,
+    ),
+  ).toEqual(["1", "2"]);
+  for (const bad of ["agent=a:b#1", "state=open", "label=Bad", "label=none,b"])
     expect(readNoteFilters(new URLSearchParams(bad)).errors).toHaveLength(1);
 });
 
