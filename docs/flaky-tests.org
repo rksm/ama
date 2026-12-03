@@ -17,6 +17,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-03 Thu], once, in a full run of ~just test~ at a load of about 2: the fake dashboard's list of requests held stray ~GET /~ requests besides ~POST /api/refresh~ and ~GET /api/agents~. It passed alone, and in the next full run.
 - Guess :: another test's client reached the fake dashboard's port, which the system had given out again. The check compares every request that the fake dashboard saw.
 
+** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
+
+- File :: =test/keys-point.ts=, in ~just keys~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at 8241da69 (the notes on =live=), at a load of about 4 to 6: after =RET= the scroll stood 200 px off its place before the key, where the check allows 2 px. The whole file passed alone right after, 24 of 24. The check failed every run once before, until 2026-12-02 (see "Fixed").
+
 * Failing every run, not flaky
 
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes.
