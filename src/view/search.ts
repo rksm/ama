@@ -200,6 +200,31 @@ export function searchRegexError(query: RegexQuery): string | null {
 
 export type SearchSnippetKind = "prompt" | "reply" | "tool" | "thinking";
 
+/** How many matches of a session /search and `ama search` show until Robert asks for all. */
+export const PREVIEW_SNIPPETS = 5;
+
+/** Whether a match is in what Robert and the agent said to each other, which a cut keeps before thinking and tool runs. */
+export const isTalk = (kind: SearchSnippetKind): boolean =>
+  kind === "prompt" || kind === "reply";
+
+/**
+ * The places of the snippets that a cut to `limit` keeps, in their order:
+ * all of them while they fit, and else the first prompts and replies, and
+ * then the first thinking and tool runs while room is left. A session's
+ * snippets come newest first, so a cut keeps the newest of each.
+ */
+export function previewSnippetIndices(
+  snippets: readonly { kind: SearchSnippetKind }[],
+  limit = PREVIEW_SNIPPETS,
+): number[] {
+  if (snippets.length <= limit) return snippets.map((_, i) => i);
+  const talk: number[] = [];
+  const rest: number[] = [];
+  for (const [i, s] of snippets.entries())
+    (isTalk(s.kind) ? talk : rest).push(i);
+  return [...talk, ...rest].slice(0, limit).sort((a, b) => a - b);
+}
+
 export interface MachineSearchSnippet {
   kind: SearchSnippetKind;
   time: string | null;

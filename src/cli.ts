@@ -17,10 +17,12 @@ import {
 } from "./group-watch.ts";
 import { markdownLink } from "./view/agent-links.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
-import type {
-  SearchAnswerJson,
-  SearchMachineStatus,
-  SearchResultJson,
+import {
+  PREVIEW_SNIPPETS,
+  previewSnippetIndices,
+  type SearchAnswerJson,
+  type SearchMachineStatus,
+  type SearchResultJson,
 } from "./view/search.ts";
 import type { PricesJson } from "./view/stats.ts";
 import {
@@ -897,8 +899,14 @@ function machineNote(m: SearchMachineStatus): string {
   return `${m.label} ${notes.join(", ")}`;
 }
 
+/** A session's lines: its heading, and the matches that /search shows before Robert asks for all, with a count of the others. */
 function resultLines(r: SearchResultJson, now: number): string[] {
-  const link = r.snippets.find((sn) => sn.block)?.amaLink ?? r.amaLink;
+  const shown = previewSnippetIndices(r.snippets, PREVIEW_SNIPPETS).flatMap(
+    (i) => r.snippets[i] ?? [],
+  );
+  const link =
+    (shown.find((sn) => sn.block) ?? r.snippets.find((sn) => sn.block))
+      ?.amaLink ?? r.amaLink;
   const title = link ? markdownLink(r.name, link) : r.name;
   const facts = [
     r.state === "open" && r.status ? `open, ${r.status}` : r.state,
@@ -914,7 +922,7 @@ function resultLines(r: SearchResultJson, now: number): string[] {
   if (r.work) lines.push(`  ${oneLine(r.work)}`);
   if (r.resumeCommand)
     lines.push(`  Resume on ${r.machine}: ${codeSpan(r.resumeCommand)}`);
-  for (const sn of r.snippets) {
+  for (const sn of shown) {
     const what = [
       sn.kind,
       sn.tool,
@@ -927,6 +935,13 @@ function resultLines(r: SearchResultJson, now: number): string[] {
     const jump =
       sn.block && sn.amaLink ? ` ${markdownLink("jump", sn.amaLink)}` : "";
     lines.push(`  - ${what}${time}: ${oneLine(sn.text)}${jump}`);
+  }
+  const hidden = Math.max(0, r.matches - shown.length);
+  if (hidden > 0 || r.matchesMore) {
+    const more = r.matchesMore ? "+" : "";
+    lines.push(
+      `  - … ${hidden}${more} more ${hidden === 1 && !more ? "match" : "matches"}`,
+    );
   }
   return lines;
 }

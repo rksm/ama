@@ -2,8 +2,11 @@ import { expect, test } from "bun:test";
 import {
   buildSearchRegex,
   DEFAULT_SEARCH_LIMIT,
+  PREVIEW_SNIPPETS,
   parseSearchQuery,
+  previewSnippetIndices,
   type SearchQuery,
+  type SearchSnippetKind,
   searchQueryParams,
   searchRegexError,
 } from "./search.ts";
@@ -203,4 +206,32 @@ test("an empty text or a broken regex builds no regex", () => {
   expect(
     searchRegexError({ q: "a(", regex: false, word: false, case: "ignore" }),
   ).toBeNull();
+});
+
+test("previewSnippetIndices keeps all snippets that fit, in their order", () => {
+  const kinds: SearchSnippetKind[] = ["tool", "thinking", "reply", "tool"];
+  expect(previewSnippetIndices(kinds.map((kind) => ({ kind })))).toEqual([
+    0, 1, 2, 3,
+  ]);
+  expect(previewSnippetIndices([])).toEqual([]);
+});
+
+test("previewSnippetIndices puts prompts and replies before thinking and tool runs", () => {
+  // Newest first: tool results bury the older reply and prompt.
+  const kinds: SearchSnippetKind[] = [
+    "tool",
+    "tool",
+    "thinking",
+    "tool",
+    "tool",
+    "tool",
+    "reply",
+    "tool",
+    "prompt",
+  ];
+  const snippets = kinds.map((kind) => ({ kind }));
+  expect(PREVIEW_SNIPPETS).toBe(5);
+  expect(previewSnippetIndices(snippets)).toEqual([0, 1, 2, 6, 8]);
+  expect(previewSnippetIndices(snippets, 2)).toEqual([6, 8]);
+  expect(previewSnippetIndices(snippets, 1)).toEqual([6]);
 });

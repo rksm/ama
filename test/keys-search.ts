@@ -7,7 +7,8 @@
 // so. Its sessions hold "TamperMonkey" in several cases, so the switches of
 // case, word, and regex change what it finds. Two more hold "Pinecone": an
 // agent's and its sub-agent's, which "Show sub-agents" hides, and only the
-// sub-agent holds "Rhododendron". "Quillwort" is in the real transcript of
+// sub-agent holds "Rhododendron". "Marigold" is in eight matches of one
+// session, whose six newest are tool runs. "Quillwort" is in the real transcript of
 // the fake agent "long-e", far above its bottom: in a reply, and deep in the
 // output of a Bash call, which the session's config.yaml hides.
 
@@ -219,6 +220,43 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
         snippets: [snippet("prompt", "😀 smile 😀", null, "3.0.z")],
       },
       300 * MINUTE,
+    ),
+    // Newest first: tool runs bury a reply and a prompt.
+    result(
+      {
+        key: "local:many-f",
+        machine: "local",
+        state: "open",
+        status: "idle",
+        agentId: "found-a",
+        name: "many-f",
+        address: "/agents/local/found-a",
+        amaLink: "ama:local:found-a",
+        snippets: [
+          ...[0, 1, 2, 3, 4, 5].map((n) =>
+            snippet(
+              "tool",
+              `echo Marigold ${n}`,
+              "agents/local/found-a",
+              `${10 + n}.0.t`,
+              "Bash",
+            ),
+          ),
+          snippet(
+            "reply",
+            "The Marigold blooms",
+            "agents/local/found-a",
+            "8.0.r",
+          ),
+          snippet(
+            "prompt",
+            "Plant a Marigold",
+            "agents/local/found-a",
+            "7.0.p",
+          ),
+        ],
+      },
+      800 * MINUTE,
     ),
   ],
   away: [
@@ -1128,4 +1166,67 @@ test("a search that still runs on the way back selects the match again once its 
   await until(`document.querySelectorAll("#results .ses").length === 1`);
   await searched();
   expect(await selected()).toEqual(["m:local:found-a:0"]);
+});
+
+test("a session shows five matches, its prompts and replies kept, and RET on its last line shows all or fewer", async () => {
+  await load(new URL("search?q=Marigold", base).href);
+  await searched();
+  const preview = [
+    "s:local:many-f",
+    "m:local:many-f:0",
+    "m:local:many-f:1",
+    "m:local:many-f:2",
+    "m:local:many-f:6",
+    "m:local:many-f:7",
+    "e:local:many-f",
+  ];
+  const all = [
+    "s:local:many-f",
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map((n) => `m:local:many-f:${n}`),
+    "e:local:many-f",
+  ];
+  const kinds = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#results .match .kind")].map((el) => el.textContent)`,
+    );
+  const more = () => text('[data-key="e:local:many-f"]');
+  expect(await lines()).toEqual(preview);
+  expect(await kinds()).toEqual(["tool", "tool", "tool", "reply", "prompt"]);
+  expect(await more()).toBe("▸ 3 more matches");
+
+  // w on the last line copies the session's link, as on its heading.
+  await press("M-< M->");
+  expect(await selected()).toEqual(["e:local:many-f"]);
+  await press("w");
+  await untilClipboard("ama:local:found-a");
+
+  // RET on it shows all, newest first, at the first new one.
+  await press("RET");
+  expect(await lines()).toEqual(all);
+  expect(await selected()).toEqual(["m:local:many-f:3"]);
+  expect(await more()).toBe("▾ Show fewer matches");
+
+  // The way back from a match that only the expanded session shows.
+  await press("n");
+  expect(await selected()).toEqual(["m:local:many-f:4"]);
+  await press("RET");
+  await until(`location.pathname === "/agents/local/found-a"`);
+  await press("C-x <left>");
+  await until(`location.pathname === "/search"`);
+  await until(`!!document.querySelector("#results .selected")`);
+  expect(await lines()).toEqual(all);
+  expect(await selected()).toEqual(["m:local:many-f:4"]);
+
+  // RET on "Show fewer" shows the preview again, and stays on its line.
+  await press("M->");
+  await press("RET");
+  expect(await lines()).toEqual(preview);
+  expect(await selected()).toEqual(["e:local:many-f"]);
+  expect(await more()).toBe("▸ 3 more matches");
+
+  // A click does the same.
+  await js(`document.querySelector('[data-key="e:local:many-f"]').click()`);
+  expect(await lines()).toEqual(all);
+  await js(`document.querySelector('[data-key="e:local:many-f"]').click()`);
+  expect(await lines()).toEqual(preview);
 });

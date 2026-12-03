@@ -575,6 +575,13 @@ test("a Codex rewind's rollouts and a child thread fold into one agent", async (
         blockPart({ at: root.offsets[2] ?? -1, n: 0, time: time(2) }) ?? null,
       text: "zebra dropped",
     },
+    {
+      kind: "prompt",
+      time: time(1),
+      block:
+        blockPart({ at: root.offsets[1] ?? -1, n: 0, time: time(1) }) ?? null,
+      text: "zebra kept",
+    },
   ]);
 });
 
@@ -716,21 +723,40 @@ test("a search that runs out of time says it is partial", async () => {
   expect(answer.warning).toContain("ran out of time");
 });
 
-test("hidden matches before a file's real one starve it not, and the newest snippets show", async () => {
+test("hidden matches before a file's real one starve it not, and every snippet shows", async () => {
+  const minutes = [1, 2, 3, 4, 5, 6, 7, 8];
   await write(claudeFile(CLAUDE_ID), [
     ...Array.from({ length: 120 }, () => claude.reminder("Remember the zebra")),
-    ...[1, 2, 3, 4, 5].map((minute) =>
-      claude.prompt(`zebra ${minute}`, minute),
-    ),
+    ...minutes.map((minute) => claude.prompt(`zebra ${minute}`, minute)),
   ]);
   const answer = await search("zebra");
   expect(answer.partial).toBe(false);
-  expect(answer.sessions[0]).toMatchObject({ id: CLAUDE_ID, matches: 5 });
+  expect(answer.sessions[0]).toMatchObject({ id: CLAUDE_ID, matches: 8 });
   expect(answer.sessions[0]?.matchesMore).toBeUndefined();
-  expect(answer.sessions[0]?.snippets.map((s) => s.text)).toEqual([
-    "zebra 5",
-    "zebra 4",
-    "zebra 3",
+  expect(answer.sessions[0]?.snippets.map((s) => s.text)).toEqual(
+    minutes.toReversed().map((minute) => `zebra ${minute}`),
+  );
+});
+
+test("past 100 snippets, tool runs give way to the older prompts and replies", async () => {
+  await write(claudeFile(CLAUDE_ID), [
+    claude.prompt("zebra prompt", 1),
+    claude.reply("zebra reply", 2),
+    ...Array.from({ length: 120 }, (_, i) => claude.call(`echo zebra ${i}`, 3)),
+  ]);
+  const answer = await search("zebra");
+  const session = answer.sessions[0];
+  expect(session?.matches).toBe(122);
+  expect(session?.snippets).toHaveLength(100);
+  // Newest first: the 98 newest tool runs, then the reply and the prompt.
+  expect(session?.snippets.slice(0, 2).map((s) => s.text)).toEqual([
+    "echo zebra 119 echo zebra 119",
+    "echo zebra 118 echo zebra 118",
+  ]);
+  expect(session?.snippets.slice(-3).map((s) => [s.kind, s.text])).toEqual([
+    ["tool", "echo zebra 22 echo zebra 22"],
+    ["reply", "zebra reply"],
+    ["prompt", "zebra prompt"],
   ]);
 });
 

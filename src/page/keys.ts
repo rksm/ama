@@ -2298,7 +2298,7 @@ export const SEARCH = [
       {
         name: "conversation",
         label:
-          "Open the session at the match, or copy an outside session's resume command",
+          "Open the session at the match, show all of a session's matches or fewer, or copy an outside session's resume command",
         keys: ["v", "RET"],
       },
       DISPLAY_OTHER_WINDOW,

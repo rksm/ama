@@ -37,9 +37,11 @@ import type { AgentRecord } from "../runner/record.ts";
 import { blockPart } from "../view/agent-links.ts";
 import {
   buildSearchRegex,
+  isTalk,
   type MachineSearchAnswer,
   type MachineSearchSession,
   type MachineSearchSnippet,
+  previewSnippetIndices,
   type SearchCase,
   type SearchHarnessFilter,
   type SearchSnippetKind,
@@ -142,8 +144,12 @@ const DEFAULT_FOLDERS: Record<Harness, string> = {
  */
 const MAX_MATCHES = 500;
 const MAX_RAW_LINES = 5000;
-/** The snippets of one session. */
-const MAX_SNIPPETS = 3;
+/**
+ * The most snippets of one file and of one session: the newest prompts and
+ * replies first, and then the newest of the rest, as previewSnippetIndices
+ * picks them, so that a run of tool output buries no reply.
+ */
+const MAX_SNIPPETS = 100;
 /** How many candidate files the second phase checks at once. */
 const BATCH = 6;
 /** The most candidate files that one search checks: at least this, or 5 per session asked for. */
@@ -330,7 +336,7 @@ export async function searchSessions(
       const stint =
         owner?.record.conversation?.earlier?.[owner.stint]?.conversation.agent;
       // A file's newest matches first.
-      for (const { hit, at } of result.newest.toReversed()) {
+      for (const { hit, at } of result.kept.toReversed()) {
         session.snippets.push(
           snippet(hit, at, { stint, subagent: candidate.subagent }),
         );
@@ -615,8 +621,8 @@ function wanted(owner: Owner | undefined, options: SearchOptions): boolean {
 type FileResult = {
   /** Its verified matches outside copied history. */
   matches: number;
-  /** The newest MAX_SNIPPETS of them, oldest first, with their places. */
-  newest: { hit: Hit; at: number | null }[];
+  /** Those of them that MAX_SNIPPETS keeps, oldest first, with their places. */
+  kept: { hit: Hit; at: number | null }[];
   /** The read stopped at a cap, so the file may hold more. */
   more: boolean;
   /** The read stopped at the raw cap before any match: a match may lie after. */
@@ -659,7 +665,7 @@ async function checkFile(
   const parse = PARSERS[harness];
   const result: FileResult = {
     matches: 0,
-    newest: [],
+    kept: [],
     more: false,
     missed: false,
     error: null,
@@ -708,8 +714,13 @@ async function checkFile(
         index: match.index,
         length: match[0].length,
       };
-      result.newest.push({ hit, at });
-      if (result.newest.length > MAX_SNIPPETS) result.newest.shift();
+      result.kept.push({ hit, at });
+      // The hits come oldest first, so dropping the oldest thinking or tool
+      // run, or else the oldest hit, keeps what MAX_SNIPPETS says.
+      if (result.kept.length > MAX_SNIPPETS) {
+        const minor = result.kept.findIndex((h) => !isTalk(kindOf(h.hit.item)));
+        result.kept.splice(Math.max(minor, 0), 1);
+      }
       if (++result.matches >= MAX_MATCHES) {
         result.more = true;
         break read;
@@ -783,6 +794,13 @@ function shownText(item: Item): string | null {
   }
 }
 
+/** What a shown item counts as in the answer. */
+function kindOf(item: Item): SearchSnippetKind {
+  return item.kind === "call" || item.kind === "result"
+    ? "tool"
+    : (item.kind as SearchSnippetKind);
+}
+
 /** A hit as the answer shows it: a part of its text around the match, and its block. */
 function snippet(
   hit: Hit,
@@ -790,10 +808,6 @@ function snippet(
   tags: { stint?: string; subagent?: string },
 ): MachineSearchSnippet {
   const { item } = hit;
-  const kind: SearchSnippetKind =
-    item.kind === "call" || item.kind === "result"
-      ? "tool"
-      : (item.kind as SearchSnippetKind);
   const linked = {
     at: at ?? 0,
     n: hit.n,
@@ -803,7 +817,7 @@ function snippet(
   };
   const tool = item.kind === "call" ? item.tool : undefined;
   return {
-    kind,
+    kind: kindOf(item),
     time: item.time,
     block: at === null ? null : (blockPart(linked) ?? null),
     ...(tool !== undefined && { tool }),
@@ -885,12 +899,13 @@ async function sessionOf(
   home: string,
 ): Promise<MachineSearchSession> {
   const { candidate } = found;
-  const snippets = found.snippets
-    .toSorted(
-      (a, b) =>
-        (b.time ? Date.parse(b.time) : 0) - (a.time ? Date.parse(a.time) : 0),
-    )
-    .slice(0, MAX_SNIPPETS);
+  const newest = found.snippets.toSorted(
+    (a, b) =>
+      (b.time ? Date.parse(b.time) : 0) - (a.time ? Date.parse(a.time) : 0),
+  );
+  const snippets = previewSnippetIndices(newest, MAX_SNIPPETS).flatMap(
+    (i) => newest[i] ?? [],
+  );
   const counts = {
     modifiedAt: found.modifiedAt,
     matches: found.matches,

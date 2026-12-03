@@ -10,13 +10,17 @@
 // buffer of the page, which holds what every window on it shares: the
 // query, the machines' answers, and the folds. Each view holds the DOM, the
 // query's text field, the selection and the scroll, and the keys. The
-// selected item is a line: a session's heading (s:KEY), a match
-// (m:KEY:N), or an outside session's resume command (c:KEY).
+// selected item is a line: a session's heading (s:KEY), a match (m:KEY:N,
+// with N its place in the session's snippets), the line that shows or hides
+// a session's other matches (e:KEY), or an outside session's resume
+// command (c:KEY).
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   buildSearchRegex,
+  PREVIEW_SNIPPETS,
+  previewSnippetIndices,
   SEARCH_CASES,
   SEARCH_HARNESSES,
   SEARCH_STATES,
@@ -74,13 +78,15 @@ interface SavedView {
   draft: string;
 }
 
-/** What a reload keeps of the buffer: the query, and the last search's answers and folds. */
+/** What a reload keeps of the buffer: the query, and the last search's answers, folds, and sessions that show all their matches. */
 interface SavedBuffer {
   query: Query;
   ran: Query | null;
   machines: MachineRun[];
   results: SearchResultJson[];
   folded: string[];
+  /** Missing in a snapshot from before the preview of a session's matches. */
+  expanded?: string[];
 }
 
 /**
@@ -252,10 +258,31 @@ function stateMark(r: SearchResultJson): string {
 const plural = (n: number, one: string, more = `${one}s`) =>
   `${n} ${n === 1 ? one : more}`;
 
-/** A session's lines: its heading, unless folded its matches, and an outside session's resume command. */
+/** The places in its snippets of the matches that a session shows: all of them when expanded, and else its preview. */
+const shownSnippets = (r: SearchResultJson, expanded: boolean): number[] =>
+  expanded ? r.snippets.map((_, i) => i) : previewSnippetIndices(r.snippets);
+
+/** The line under a session's matches that shows all of them, or only the preview again, while they are more than the preview. */
+function moreHtml(r: SearchResultJson, expanded: boolean): string {
+  const shown = r.snippets.length;
+  if (shown <= PREVIEW_SNIPPETS) return "";
+  const capped = r.matches > shown || r.matchesMore;
+  const total = `${shown} of ${r.matches}${r.matchesMore ? "+" : ""}`;
+  const hidden = shown - PREVIEW_SNIPPETS;
+  const label = expanded
+    ? `▾ Show fewer matches${capped ? ` · ${total} shown` : ""}`
+    : capped
+      ? `▸ Show ${hidden} more (${total} total)`
+      : `▸ ${plural(hidden, "more match", "more matches")}`;
+  const key = esc(r.key);
+  return `<div class="line more" data-key="e:${key}" data-group="${key}"><span class="text">${esc(label)}</span></div>`;
+}
+
+/** A session's lines: its heading, unless folded its shown matches and the line that shows the others, and an outside session's resume command. */
 function sessionHtml(
   r: SearchResultJson,
   folded: boolean,
+  expanded: boolean,
   ran: Query | null,
   regex: RegExp | null,
   now: number,
@@ -297,7 +324,10 @@ function sessionHtml(
       ${r.work ? `<span class="work">${highlight(r.work, regex)}</span>` : ""}
     </div>`;
   if (folded) return `<section class="ses">${head}</section>`;
-  const lines = r.snippets.map((s, i) => {
+  // A match's key names its place in the snippets, which stays when the
+  // session expands or collapses, so the selection and a place keep it.
+  const lines = shownSnippets(r, expanded).map((i) => {
+    const s = r.snippets[i] as SearchSnippetJson;
     const where = [s.stint, s.subagent && `subagent ${s.subagent}`]
       .filter(Boolean)
       .join(", ");
@@ -310,7 +340,7 @@ function sessionHtml(
   const resume = r.resumeCommand
     ? `<div class="line cmd" data-key="c:${key}" ${group} title="Copy the resume command"><span class="kind">resume</span><span class="time">${esc(r.machine)}</span><span class="text"><code>${esc(r.resumeCommand)}</code></span></div>`
     : "";
-  return `<section class="ses">${head}${lines.join("")}${resume}</section>`;
+  return `<section class="ses">${head}${lines.join("")}${moreHtml(r, expanded)}${resume}</section>`;
 }
 
 /** Opens the search buffer, with the query of the address (frame.ts, Open). */
@@ -338,6 +368,8 @@ export function openSearch(
   let results: SearchResultJson[] = restored?.results ?? [];
   /** The keys of the folded sessions. */
   const folded = new Set<string>(restored?.folded ?? []);
+  /** The keys of the sessions that show all their matches, not only the preview. */
+  const expanded = new Set<string>(restored?.expanded ?? []);
   /** Why the query cannot run, such as a regex that does not compile. */
   let problem = "";
   /** A search that waits for the store to name the machines. */
@@ -397,6 +429,7 @@ export function openSearch(
     running = controller;
     ran = { ...query };
     results = [];
+    expanded.clear();
     const started = performance.now();
     machines = targets().map((label) => ({
       label,
@@ -450,6 +483,12 @@ export function openSearch(
     query = { ...query, ...change };
     if (search || query.q.trim()) run();
     else update();
+  }
+
+  function toggleExpanded(key: string): void {
+    if (expanded.has(key)) expanded.delete(key);
+    else expanded.add(key);
+    update();
   }
 
   function toggleFold(key: string): void {
@@ -597,7 +636,16 @@ export function openSearch(
         const regex = ran && buildSearchRegex(ran);
         const now = Date.now();
         return shown
-          .map((r) => sessionHtml(r, folded.has(r.key), ran, regex, now))
+          .map((r) =>
+            sessionHtml(
+              r,
+              folded.has(r.key),
+              expanded.has(r.key),
+              ran,
+              regex,
+              now,
+            ),
+          )
           .join("");
       }
       const hidden = results.length;
@@ -740,6 +788,7 @@ export function openSearch(
           event.preventDefault();
           toggleFold(line.dataset.group ?? "");
         } else if (line.matches(".cmd")) copyResume(line.dataset.group ?? "");
+        else if (line.matches(".more")) toggleMore(line.dataset.group ?? "");
         else if (line.matches("div.match")) open(false);
         // A match's link goes through the frame, as any link does.
       },
@@ -804,7 +853,7 @@ export function openSearch(
     // -----------------------------------------------------------------------
     // Actions on the selected line
 
-    /** The session and the match of the selected line. A heading and a resume line stand for the first match. */
+    /** The session and the match of the selected line. The other lines of a session stand for its first shown match. */
     function selectedLine():
       | {
           result: SearchResultJson;
@@ -819,8 +868,23 @@ export function openSearch(
       const n =
         kind === "m"
           ? Number(item.key.slice(item.key.lastIndexOf(":") + 1))
-          : 0;
+          : (shownSnippets(result, expanded.has(result.key))[0] ?? 0);
       return { result, snippet: result.snippets[n], kind };
+    }
+
+    /**
+     * Shows all of a session's matches, with the first that the preview
+     * left out selected, or only the preview again, with the line that
+     * shows them all selected.
+     */
+    function toggleMore(key: string): void {
+      const result = results.find((r) => r.key === key);
+      if (!result) return;
+      const opening = !expanded.has(key);
+      toggleExpanded(key);
+      const preview = previewSnippetIndices(result.snippets);
+      const first = result.snippets.findIndex((_, i) => !preview.includes(i));
+      select(opening && first >= 0 ? `m:${key}:${first}` : `e:${key}`);
     }
 
     async function copy(text: string, said: string): Promise<void> {
@@ -842,11 +906,16 @@ export function openSearch(
       else echo("This session has no resume command", false, signal);
     }
 
-    /** RET and C-o: the session's page at the match. An outside session has no page, so its resume command is copied. */
+    /**
+     * RET and C-o: the session's page at the match. An outside session has
+     * no page, so its resume command is copied. On the line under a
+     * session's matches, they show all, or only the preview again.
+     */
     function open(other: boolean) {
       const line = selectedLine();
       if (!line) return echo("No line selected", false, signal);
       const { result, snippet } = line;
+      if (line.kind === "e") return toggleMore(result.key);
       if (result.state === "outside" || line.kind === "c")
         return copyResume(result.key);
       const found = snippet?.address ?? result.address;
@@ -1025,13 +1094,20 @@ export function openSearch(
   }
 
   function snapshot(): SavedBuffer {
-    return { query, ran, machines, results, folded: [...folded] };
+    return {
+      query,
+      ran,
+      machines,
+      results,
+      folded: [...folded],
+      expanded: [...expanded],
+    };
   }
 
   return {
     title,
     view,
-    live: () => ({ query, ran, machines, results, folded }),
+    live: () => ({ query, ran, machines, results, folded, expanded }),
     snapshot,
     changed: (change) => {
       for (const view of views) view.changed(change);

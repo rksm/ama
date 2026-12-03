@@ -15,7 +15,11 @@ import {
   searchMarkdown,
 } from "./cli.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
-import type { SearchAnswerJson, SearchResultJson } from "./view/search.ts";
+import type {
+  SearchAnswerJson,
+  SearchResultJson,
+  SearchSnippetJson,
+} from "./view/search.ts";
 import { type AgentJson, type AgentsJson, when } from "./view/view.ts";
 
 const MAIN = join(import.meta.dir, "main.ts");
@@ -1163,16 +1167,64 @@ test("search Markdown shows the machines, then each session with its links, labe
       "  Fixes the deploy.",
       `  - prompt (${when(Date.parse("2026-12-03T11:41:00Z"))}): please fix the deploy [jump](ama:storm:open-1#${BLOCK})`,
       "  - tool Bash: just deploy",
+      "  - … 1 more match",
       "- **[old \\[work\\]](ama:storm:gone-1)** #old (closed · claude · storm · ~/projects/demo · 2 d ago · 1+ matches)",
       "  Resume on storm: `cd '/home/sample/old' && claude --resume 'c-2'`",
+      "  - … 1+ more matches",
       "- **Fix CI** (outside · codex · storm · ~/projects/demo · 3 d ago · 5 matches)",
       "  Resume on storm: `cd '/home/sample/x' && CODEX_HOME='/home/sample/.codex-private' codex resume '019b'`",
       "  - reply in the claude stint: deployed",
+      "  - … 4 more matches",
     ].join("\n"),
   );
   expect(searchMarkdown({ ...SEARCH, results: [] }, NOW)).toEndWith(
     "\n\nNo sessions match.",
   );
+});
+
+test("search Markdown shows five matches of a session, keeps its prompts and replies, and counts the others", () => {
+  const snippet = (
+    kind: SearchSnippetJson["kind"],
+    text: string,
+    block: string | null = null,
+  ): SearchSnippetJson => ({
+    kind,
+    time: null,
+    block,
+    address: null,
+    amaLink: block && `ama:storm:open-1#${block}`,
+    text,
+  });
+  const many = result({
+    labels: [],
+    work: null,
+    matches: 9,
+    matchesMore: true,
+    // Newest first: tool runs bury the reply and the prompt.
+    snippets: [
+      snippet("tool", "run 1", "1.0.a"),
+      snippet("tool", "run 2"),
+      snippet("tool", "run 3"),
+      snippet("thinking", "think 4"),
+      snippet("tool", "run 5"),
+      snippet("reply", "reply 6"),
+      snippet("tool", "run 7"),
+      snippet("prompt", "prompt 8", "8.0.b"),
+    ],
+  });
+  expect(
+    searchMarkdown({ ...SEARCH, results: [many] }, NOW)
+      .split("\n")
+      .slice(3),
+  ).toEqual([
+    "- **[deploy fixer](ama:storm:open-1#1.0.a)** (open, working · claude · storm · ~/projects/demo · 5 min ago · 9+ matches)",
+    "  - tool: run 1 [jump](ama:storm:open-1#1.0.a)",
+    "  - tool: run 2",
+    "  - tool: run 3",
+    "  - reply: reply 6",
+    "  - prompt: prompt 8 [jump](ama:storm:open-1#8.0.b)",
+    "  - … 4+ more matches",
+  ]);
 });
 
 test("a resume command's code span holds its backticks", () => {

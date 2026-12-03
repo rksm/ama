@@ -284,6 +284,14 @@
   .cmd .text {
     color: var(--text);
   }
+  /* The line under a session's matches that shows all of them, or fewer. */
+  .more {
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .more .text {
+    grid-column: 4;
+  }
   .cmd.selected .text {
     white-space: normal;
     overflow-wrap: anywhere;
@@ -326,7 +334,8 @@
       padding-block: 4px;
     }
     .match .text,
-    .cmd .text {
+    .cmd .text,
+    .more .text {
       grid-column: 2 / -1;
     }
     .pick kbd,
