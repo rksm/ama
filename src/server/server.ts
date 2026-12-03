@@ -29,7 +29,7 @@ import {
   unknownNames,
   viewJson,
 } from "../view/view.ts";
-import { agentAddress } from "./actions.ts";
+import { agentAddress, locateAgent } from "./actions.ts";
 import { trackActivity } from "./activity.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
@@ -80,6 +80,13 @@ import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
+import {
+  editNoteRoute,
+  Notes,
+  noteRoute,
+  notesFolder,
+  notesRoute,
+} from "./notes.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
@@ -233,6 +240,11 @@ export async function startDashboard(options: DashboardOptions) {
     (snippets) => store.setSnippets(snippets),
     options.pollMs,
   );
+  const notes = new Notes(
+    () => notesFolder(store.getConfig().notesDir, options.stateDir),
+    (change) => store.notesChanged(change),
+  );
+  await notes.start(options.pollMs);
   // watchConfig has read the file by now. A later change to on-at-start waits
   // for the next start, and a switch that Robert set stays as he left it.
   store.setSettings({
@@ -382,6 +394,7 @@ export async function startDashboard(options: DashboardOptions) {
     closed,
     stats,
     quota,
+    notes,
     editor: options.editor,
     configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
@@ -439,6 +452,7 @@ export async function startDashboard(options: DashboardOptions) {
       stopTracking();
       stopConfig();
       stopSnippets();
+      notes.stop();
       server.stop(true);
       await Promise.all([
         flushed(),
@@ -497,6 +511,8 @@ export interface ServeOptions {
   stats?: Stats;
   /** The model accounts' quota. Without it, the quota route answers 404. */
   quota?: Quota;
+  /** The notes' files. Without them, the notes routes answer 404. */
+  notes?: Notes;
   waitMs?: number;
   editor?: string;
   /** config.yaml, which edit-config opens (config.ts). */
@@ -542,7 +558,10 @@ export function serve(options: ServeOptions): Server<undefined> {
     browser,
     pages,
     app,
+    notes,
   } = options;
+  const locate = (id: string, machine?: string) =>
+    locateAgent(id, machine, store, closed, targets);
   const waitMs = options.waitMs ?? WAIT_MS;
   const ask = options.askProgram ?? askProgram;
   const write = options.writeReply ?? writeReply;
@@ -627,6 +646,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/stats": framePage,
       "/quota": framePage,
       "/search": framePage,
+      "/notes": framePage,
       // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
       // Chrome ignores an SVG data: URL in a manifest and takes a changed icon
       // only from a new URL, so a change to icon.svg needs a new `v` there.
@@ -641,7 +661,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        eventStream(req, server, store, pages),
+        eventStream(req, server, store, notes, pages),
       // lessismore: tabs that ran live's code at phase 1's apply. Revisit
       // when phase 2 applies (PageStreams.codeStream).
       "/api/code": (req, server) =>
@@ -754,7 +774,25 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/labels/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        renameLabel(req, req.params.action, store, closed, save),
+        renameLabel(req, req.params.action, store, closed, notes, save),
+      "/api/notes": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (req.method === "GET" ? undefined : checkAction(req)) ??
+        (notes
+          ? notesRoute(req, notes, locate)
+          : errorResponse(404, "Not found")),
+      "/api/notes/:id": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (req.method === "GET" ? undefined : checkAction(req)) ??
+        (notes
+          ? noteRoute(req, req.params.id, notes, locate)
+          : errorResponse(404, "Not found")),
+      "/api/notes/:id/editor": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        (notes
+          ? editNoteRoute(req, req.params.id, notes, editor)
+          : errorResponse(404, "Not found")),
       "/api/workspaces/:machine": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1230,15 +1268,17 @@ function listPins(store: Store, closed: ClosedList): Response {
 /**
  * POST /api/labels/rename gives a label another name, `{from, to}`, and
  * POST /api/labels/remove takes a label off everything, `{label}`: stored
- * labels of agents, workspaces, and sessions that are gone, and the labels of
- * closed agents. Answers in how many places it was stored: `{changed}`
- * counts each agent, session, workspace, and closed entry.
+ * labels of agents, workspaces, and sessions that are gone, the labels of
+ * closed agents, and the notes' labels. Answers in how many places it was
+ * stored: `{changed}` counts each agent, session, workspace, closed entry,
+ * and note.
  */
 async function renameLabel(
   req: Request,
   action: string,
   store: Store,
   closed: ClosedList,
+  notes: Notes | undefined,
   save: () => void,
 ): Promise<Response> {
   if (action !== "rename" && action !== "remove") {
@@ -1253,7 +1293,8 @@ async function renameLabel(
   if (from === to) return Response.json({ changed: 0 });
   const changed =
     store.renameLabel(from as string, to) +
-    closed.renameLabel(from as string, to);
+    closed.renameLabel(from as string, to) +
+    ((await notes?.renameLabel(from as string, to)) ?? 0);
   save();
   return Response.json({ changed });
 }
@@ -1263,6 +1304,7 @@ function eventStream(
   req: Request,
   server: Server<undefined>,
   store: Store,
+  notes: Notes | undefined,
   pages: PageStreams | undefined,
 ): Response {
   // Changes can be minutes apart, so the connection must not time out while idle.
@@ -1285,6 +1327,7 @@ function eventStream(
       send(store.configChange());
       send(store.snippetsChange());
       send(store.quotaChange());
+      if (notes) send({ type: "notes", ...notes.snapshot() });
       const stop = store.listen(send);
       unlisten = () => {
         stop();

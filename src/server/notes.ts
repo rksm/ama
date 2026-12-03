@@ -6,7 +6,7 @@
 // front matter as a note of its own, and reads the folder again every second.
 // A write goes to a temporary file that then replaces the note's file, one
 // write at a time. The pages hear of each change through the store's event
-// stream (Store.notesChanged).
+// stream (Store.notesChanged). The routes of /api/notes are at the end.
 
 import {
   mkdir,
@@ -21,15 +21,23 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId } from "../shared/ids.ts";
-import { agentName } from "../view/agent-links.ts";
+import { agentName, blockLink } from "../view/agent-links.ts";
 import {
   appendText,
+  filterNotes,
   type Note,
   type NoteChange,
   type NoteSource,
   noteTitle,
+  readNoteChange,
+  readNoteDraft,
+  readNoteFilters,
+  type SourceRequest,
 } from "../view/notes.ts";
-import { labelError } from "../view/view.ts";
+import { labelError, splitName } from "../view/view.ts";
+import type { Located } from "./actions.ts";
+import { errorResponse } from "./checks.ts";
+import { openInEditor } from "./edit.ts";
 
 /** What changed in the notes: the new and changed ones, the IDs of those that went, and the folder's problems. */
 export interface NotesChange {
@@ -189,6 +197,13 @@ export class Notes {
 
   get(id: string): Note | undefined {
     return this.held.get(id)?.note;
+  }
+
+  /** The file of note `id`, or undefined when there is none. */
+  path(id: string): string | undefined {
+    return this.held.has(id)
+      ? join(this.dir ?? this.folder(), `${id}.md`)
+      : undefined;
   }
 
   /** All notes and problems, as an event stream starts with. */
@@ -402,4 +417,100 @@ function changed(
     case "done":
       return { ...fields, done: change.done };
   }
+}
+
+/** Finds an agent by its ID, its machine first when given (locateAgent in actions.ts). */
+export type Locate = (id: string, machine?: string) => Located | undefined;
+
+/**
+ * The sources that a request names, with the agents' names, and each link
+ * with the machine's label, or why one names no agent that the dashboard
+ * knows.
+ */
+function noteSources(
+  requests: SourceRequest[],
+  locate: Locate,
+): NoteSource[] | string {
+  const sources: NoteSource[] = [];
+  for (const { link, what } of requests) {
+    const [agent = "", block] = (agentName(link) ?? "").split("#");
+    const [machine, id] = splitName(agent) ?? [undefined, agent];
+    const found = locate(id, machine);
+    if (!found) return `no agent ${agent} on any machine`;
+    sources.push({
+      link: blockLink(`${found.target.label}:${id}`, block),
+      agent: found.name,
+      workspace: found.workspace,
+      what,
+    });
+  }
+  return sources;
+}
+
+/** GET /api/notes lists the notes that its query's filters pass, and POST makes one. */
+export async function notesRoute(
+  req: Request,
+  notes: Notes,
+  locate: Locate,
+): Promise<Response> {
+  if (req.method === "GET") {
+    const { filters, errors } = readNoteFilters(new URL(req.url).searchParams);
+    if (errors.length) return errorResponse(400, errors.join("; "));
+    const { notes: all, problems } = notes.snapshot();
+    return Response.json({ notes: filterNotes(all, filters), problems });
+  }
+  if (req.method !== "POST") return errorResponse(405, "use GET or POST");
+  const draft = readNoteDraft(await req.json().catch(() => undefined));
+  if (typeof draft === "string") return errorResponse(400, draft);
+  const sources = noteSources(draft.sources, locate);
+  if (typeof sources === "string") return errorResponse(400, sources);
+  return Response.json({ note: await notes.create({ ...draft, sources }) });
+}
+
+/** GET /api/notes/<id> answers the note, and POST changes it (NoteChange). */
+export async function noteRoute(
+  req: Request,
+  id: string,
+  notes: Notes,
+  locate: Locate,
+): Promise<Response> {
+  if (req.method === "GET") {
+    const note = notes.get(id);
+    return note
+      ? Response.json({ note })
+      : errorResponse(404, `there is no note ${id}`);
+  }
+  if (req.method !== "POST") return errorResponse(405, "use GET or POST");
+  const change = readNoteChange(await req.json().catch(() => undefined));
+  if (typeof change === "string") return errorResponse(400, change);
+  const sources =
+    change.action === "append" ? noteSources(change.sources, locate) : [];
+  if (typeof sources === "string") return errorResponse(400, sources);
+  const result = await notes.change(id, change, sources);
+  if (!result) return errorResponse(404, `there is no note ${id}`);
+  if ("conflict" in result)
+    return Response.json(
+      {
+        error: "the note changed since you read it",
+        note: result.conflict,
+      },
+      { status: 409 },
+    );
+  return Response.json("deleted" in result ? { ok: true } : result);
+}
+
+/** POST /api/notes/<id>/editor opens the note's file in the server's $EDITOR. */
+export async function editNoteRoute(
+  req: Request,
+  id: string,
+  notes: Notes,
+  editor: string | undefined,
+): Promise<Response> {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  if (!editor) return errorResponse(409, "the server has no $EDITOR");
+  const path = notes.path(id);
+  if (!path) return errorResponse(404, `there is no note ${id}`);
+  const failed = await openInEditor(editor, [path]);
+  if (failed) return errorResponse(500, failed);
+  return Response.json({ path });
 }

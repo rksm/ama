@@ -19,9 +19,11 @@ function lookup(
   closed: Record<string, string[]>,
 ) {
   const store = {
-    agent: (target: string, id: string) =>
-      open[target]?.includes(id) ? {} : undefined,
-    hides: (target: string, id: string) => !!hidden[target]?.includes(id),
+    record: (target: string, id: string) =>
+      open[target]?.includes(id) || hidden[target]?.includes(id)
+        ? { id }
+        : undefined,
+    labels: () => ({ workspace: null, name: null }),
   } as unknown as Store;
   const list = {
     find: (target: string, id: string) =>

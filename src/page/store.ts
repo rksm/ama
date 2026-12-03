@@ -13,6 +13,7 @@ import type {
   State,
   TargetInfo,
 } from "../server/state.ts";
+import type { Note } from "../view/notes.ts";
 import type { QuotaJson } from "../view/quota.ts";
 import { findMachine } from "../view/view.ts";
 import {
@@ -48,6 +49,10 @@ export const store = {
   quota: null as QuotaJson | null,
   /** Why the server's last fetch of the quota failed, or null. */
   quotaError: null as string | null,
+  /** The notes by ID (BRIEF.org, "Notes"). */
+  notes: new Map<string, Note>(),
+  /** The problems of the notes' folder, as the server words them. */
+  noteProblems: [] as string[],
   /** The theme that the overview's menu picked. */
   theme: savedTheme(),
 };
@@ -114,6 +119,11 @@ export function apply(change: Change): void {
   } else if (change.type === "quota") {
     store.quota = change.quota;
     store.quotaError = change.error;
+  } else if (change.type === "notes") {
+    if (change.full) store.notes.clear();
+    for (const note of change.notes) store.notes.set(note.id, note);
+    for (const id of change.gone) store.notes.delete(id);
+    store.noteProblems = change.problems;
   } else {
     const target = store.targets.get(change.target);
     if (!target) return;
