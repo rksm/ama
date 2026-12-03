@@ -11,12 +11,17 @@
 //
 // 1. One `rg --files-with-matches` per harness over its config folders lists
 //    the candidate files, which sort newest first.
-// 2. One `rg` per candidate, a few at a time, prints its matching lines with
+// 2. One `rg` per candidate, a few at a time, streams its matching lines with
 //    their byte offsets. Each line parses with its harness's parser, and only
 //    a shown prompt, reply, thinking, or tool run whose text matches the
 //    query's JS regex (src/view/search.ts) counts. The walk stops once it
 //    found `limit` sessions, checked a number of files, or ran out of time,
 //    so a file whose matches are all noise costs one rg and starves nothing.
+//
+// ripgrep must pass every line that the JS check accepts. So a literal query
+// goes to it as its longest piece that JSON never escapes, which every
+// encoding holds as is, also JSON inside a JSON string. A regex goes as
+// given, and so runs on the raw JSON line (USAGE in src/runner/commands.ts).
 //
 // A file maps to its session by its path: the ID in its name, or for Pi the
 // path itself. The records of the session's agents map each conversation of
@@ -27,6 +32,7 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { lines } from "../runner/lines.ts";
 import type { AgentRecord } from "../runner/record.ts";
 import { blockPart } from "../view/agent-links.ts";
 import {
@@ -42,7 +48,15 @@ import {
 import { readAntigravityCwd } from "./antigravity-store.ts";
 import { type OwnPart, readChain } from "./chain.ts";
 import { type Item, isShown } from "./entries.ts";
-import { type ConversationRef, LINE_BYTES, PARSERS, source } from "./read.ts";
+import {
+  CLAUDE_FORK,
+  CLAUDE_FORK_START,
+  CODEX_CHILD_START,
+  type ConversationRef,
+  LINE_BYTES,
+  PARSERS,
+  source,
+} from "./read.ts";
 
 type Harness = Exclude<SearchHarnessFilter, "all">;
 const HARNESSES: readonly Harness[] = [
@@ -121,8 +135,13 @@ const DEFAULT_FOLDERS: Record<Harness, string> = {
   antigravity: ".gemini",
 };
 
-/** The most lines of one file that the second phase reads, and so counts. */
-const MAX_LINES = 100;
+/**
+ * Where the second phase stops reading one file: at this many verified
+ * matches, or this many matching lines of rg, as of noise. The file then
+ * counts "more" matches.
+ */
+const MAX_MATCHES = 500;
+const MAX_RAW_LINES = 5000;
 /** The snippets of one session. */
 const MAX_SNIPPETS = 3;
 /** How many candidate files the second phase checks at once. */
@@ -139,6 +158,12 @@ const THREADS = "3";
 
 /** The agent that a conversation belongs to, and which stint of its chain it is. */
 type Owner = { record: SearchRecord; stint: number };
+
+/** The owners of a conversation by its harness and ID, each with the real path of its config folder. */
+type Owners = {
+  byConversation: Map<string, (Owner & { folder: string })[]>;
+  byId: Map<string, SearchRecord>;
+};
 
 /** A file that the first phase found. */
 type Candidate = {
@@ -186,7 +211,7 @@ export async function searchSessions(
   });
   if (!regex) throw new SearchQueryError("the query is no valid regex");
   const deadline = AbortSignal.timeout(options.timeoutMs);
-  const owners = ownerIndex(options.records);
+  const owners = ownerIndex(options.records, options.home);
   const roots = searchRoots(options);
   const pattern = patternArgs(options);
   let partial = false;
@@ -247,7 +272,7 @@ export async function searchSessions(
   const placerOf = (record: SearchRecord): Placer => {
     let placer = placers.get(record.id);
     if (!placer) {
-      placer = blockPlacer(record);
+      placer = blockPlacer(record, deadline);
       placers.set(record.id, placer);
     }
     return placer;
@@ -262,23 +287,28 @@ export async function searchSessions(
   ) {
     const batch = candidates.slice(checked, Math.min(checked + BATCH, cap));
     const results = await Promise.all(
-      batch.map((candidate) => checkFile(candidate, regex, pattern, deadline)),
+      batch.map((candidate) => {
+        const { owner } = candidate;
+        const place = owner
+          ? (offset: number) =>
+              placerOf(owner.record)(owner.stint, candidate, offset)
+          : async () => null;
+        return checkFile(candidate, regex, pattern, deadline, place);
+      }),
     );
     if (deadline.aborted) break;
     checked += batch.length;
     for (const [i, result] of results.entries()) {
       const candidate = batch[i] as Candidate;
-      if (!result || result.hits.length === 0) continue;
-      const { owner } = candidate;
-      const kept: { hit: Hit; at: number | null }[] = [];
-      for (const hit of result.hits) {
-        if (hit.offset < result.base) continue;
-        const at = owner
-          ? await placerOf(owner.record)(owner.stint, candidate, hit.offset)
-          : null;
-        if (at !== "copied") kept.push({ hit, at });
+      if (!result) continue;
+      if (result.error !== null) {
+        partial = true;
+        warnings.push(`${candidate.file} could not be read: ${result.error}`);
       }
-      if (kept.length === 0) continue;
+      // Noise to the cap: a real match may lie after it.
+      if (result.missed) partial = true;
+      if (result.matches === 0) continue;
+      const { owner } = candidate;
       const key = owner
         ? `ama:${owner.record.id}`
         : `${candidate.harness}:${candidate.root}:${candidate.value}`;
@@ -294,13 +324,13 @@ export async function searchSessions(
       if (session.candidate.subagent && !candidate.subagent)
         session.candidate = candidate;
       session.modifiedAt = Math.max(session.modifiedAt, candidate.mtime);
-      session.matches += kept.length;
+      session.matches += result.matches;
       session.matchesMore ||= result.more;
       // The newest stint has no entry in `earlier`, so it names none.
       const stint =
         owner?.record.conversation?.earlier?.[owner.stint]?.conversation.agent;
       // A file's newest matches first.
-      for (const { hit, at } of kept.toReversed().slice(0, MAX_SNIPPETS)) {
+      for (const { hit, at } of result.newest.toReversed()) {
         session.snippets.push(
           snippet(hit, at, { stint, subagent: candidate.subagent }),
         );
@@ -328,25 +358,39 @@ export async function searchSessions(
 
 /**
  * Each conversation of each agent under its harness and ID, also each
- * earlier stint's. A newer record takes a conversation that an older one
- * names too.
+ * earlier stint's, with the config folder that holds its files: the one
+ * that the record names, or the harness's default. A copy of a transcript
+ * in another folder, such as a synced one, is no file of the agent.
  */
-function ownerIndex(records: readonly SearchRecord[]): {
-  byConversation: Map<string, Owner>;
-  byId: Map<string, SearchRecord>;
-} {
-  const byConversation = new Map<string, Owner>();
+function ownerIndex(records: readonly SearchRecord[], home: string): Owners {
+  const byConversation: Owners["byConversation"] = new Map();
   const byId = new Map<string, SearchRecord>();
+  // Oldest first, so a newer record wins a conversation that both name.
   for (const record of records.toSorted((a, b) => a.createdAt - b.createdAt)) {
     byId.set(record.id, record);
     stints(record).forEach((conversation, stint) => {
-      byConversation.set(`${conversation.agent}\0${conversation.value}`, {
-        record,
-        stint,
-      });
+      const { agent, value, configDir } = conversation;
+      if (!isHarness(agent)) return;
+      const key = `${agent}\0${value}`;
+      const folder = configFolder({ agent, configDir }, home);
+      byConversation.set(key, [
+        ...(byConversation.get(key) ?? []),
+        { record, stint, folder: realPath(folder) ?? folder },
+      ]);
     });
   }
   return { byConversation, byId };
+}
+
+/** The folder that holds the conversation's files: the record's, or the harness's default. */
+function configFolder(
+  conversation: { agent: Harness; configDir?: string },
+  home: string,
+): string {
+  const { agent, configDir } = conversation;
+  return configDir?.startsWith("/")
+    ? configDir
+    : join(home, DEFAULT_FOLDERS[agent]);
 }
 
 /** The conversations of the record's chain, oldest first: its earlier stints, then its own. */
@@ -415,10 +459,10 @@ function searchRoots(options: SearchOptions): Map<Harness, string[]> {
 }
 
 /**
- * ripgrep's flags for the query: the text as a fixed string, JSON-escaped as
- * the transcripts hold it, or the regex as given, with the case of the
- * query's JS regex. Whole words are left to the JS regex: in JSON, the "n"
- * of an escaped newline sticks to the word after it.
+ * ripgrep's flags for the query: a piece of the text as a fixed string
+ * (plainPiece), or the regex as given, with the case of the query's JS
+ * regex. Whole words are left to the JS regex: in JSON, the "n" of an
+ * escaped newline sticks to the word after it.
  */
 function patternArgs(options: SearchOptions): string[] {
   const { query } = options;
@@ -435,8 +479,21 @@ function patternArgs(options: SearchOptions): string[] {
     sensitive ? "--case-sensitive" : "--ignore-case",
     ...(options.regex ? ["--engine", "auto"] : ["--fixed-strings"]),
     "--",
-    options.regex ? query : JSON.stringify(query).slice(1, -1),
+    options.regex ? query : plainPiece(query),
   ];
+}
+
+/**
+ * The longest piece of the text without a quote, a backslash, or a control
+ * character, which JSON escapes: a line holds it as is wherever it holds
+ * the text, also in JSON inside a JSON string, such as a Codex call's
+ * arguments. The JS check then matches the whole text. A text of such
+ * characters alone goes JSON-escaped once.
+ */
+function plainPiece(text: string): string {
+  const pieces = text.split(/["\\\p{Cc}]/u);
+  const longest = pieces.reduce((a, b) => (b.length > a.length ? b : a));
+  return longest || JSON.stringify(text).slice(1, -1);
 }
 
 /** Runs ripgrep until it ends or the signal aborts, and returns its exit code, or null after the abort. */
@@ -466,11 +523,16 @@ async function rg(
  */
 async function locate(
   found: { file: string; harness: Harness; root: string },
-  owners: ReturnType<typeof ownerIndex>,
+  owners: Owners,
 ): Promise<Pick<Candidate, "value" | "subagent" | "owner"> | null> {
   const { file, harness, root } = found;
-  const ownerOf = (value: string) =>
-    owners.byConversation.get(`${harness}\0${value}`);
+  const real = realFile(file);
+  const ownerOf = (value: string): Owner | undefined => {
+    const owner = owners.byConversation
+      .get(`${harness}\0${value}`)
+      ?.findLast(({ folder }) => real.startsWith(folder + sep));
+    return owner && { record: owner.record, stint: owner.stint };
+  };
   const name = basename(file);
   switch (harness) {
     case "claude": {
@@ -514,17 +576,21 @@ async function locate(
       if (!id) return null;
       const owner = ownerOf(id);
       if (owner) return { value: id, owner };
-      // An agent's own data folder, <gemini>/ama/<agent>, holds only its conversations.
+      // An agent's own data folder, <gemini>/ama/<agent>, holds only its
+      // conversations: its children, and those that it left, which its page
+      // does not show.
       const agent = file.match(/\/ama\/([^/]+)\/brain\//)?.[1];
       const record = agent && owners.byId.get(agent);
       if (!record) return { value: id };
       const stint = stints(record).findLastIndex(
         (c) =>
-          c.agent === "antigravity" && c.configDir?.endsWith(`/ama/${agent}`),
+          c.agent === "antigravity" &&
+          c.configDir?.endsWith(`/ama/${agent}`) &&
+          real.startsWith((realPath(c.configDir) ?? c.configDir) + sep),
       );
       return stint < 0
         ? { value: id }
-        : { value: id, owner: { record, stint } };
+        : { value: id, subagent: id, owner: { record, stint } };
     }
   }
 }
@@ -545,21 +611,38 @@ function wanted(owner: Owner | undefined, options: SearchOptions): boolean {
   );
 }
 
+/** What one file holds, as the second phase read it. */
+type FileResult = {
+  /** Its verified matches outside copied history. */
+  matches: number;
+  /** The newest MAX_SNIPPETS of them, oldest first, with their places. */
+  newest: { hit: Hit; at: number | null }[];
+  /** The read stopped at a cap, so the file may hold more. */
+  more: boolean;
+  /** The read stopped at the raw cap before any match: a match may lie after. */
+  missed: boolean;
+  /** Why rg failed, such as for a file that went away. */
+  error: string | null;
+};
+
 /**
- * The verified matches of one file, its newest MAX_LINES matching lines at
- * most, with whether it holds more, and where its own part starts: a Codex
- * child starts with a copy of its parent's history (subagentBase in
- * read.ts). Null when the search ran out of time.
+ * Reads the matching lines of one file as rg prints them, and counts each
+ * shown entry that holds the query: after the history that a subagent
+ * copied (ownStart), and where `place` puts it on its agent's page, unless
+ * a harness switch copied it. Null when the search ran out of time.
  */
 async function checkFile(
   candidate: Candidate,
   regex: RegExp,
   pattern: string[],
   signal: AbortSignal,
-): Promise<{ hits: Hit[]; more: boolean; base: number } | null> {
+  place: (offset: number) => Promise<number | null | "copied">,
+): Promise<FileResult | null> {
   const { file, harness } = candidate;
-  const run = await rg(
+  const base = await ownStart(candidate, signal);
+  const proc = Bun.spawn(
     [
+      "rg",
       "--byte-offset",
       "--no-filename",
       "--no-line-number",
@@ -567,22 +650,30 @@ async function checkFile(
       // A longer line prints as a note, which no parser reads.
       "--max-columns",
       String(LINE_BYTES),
-      "--max-count",
-      String(MAX_LINES),
       ...pattern,
       file,
     ],
-    signal,
+    { stdin: "ignore", stdout: "pipe", stderr: "pipe", signal },
   );
-  if (run.code === null) return null;
+  const stderr = new Response(proc.stderr).text();
   const parse = PARSERS[harness];
-  const hits: Hit[] = [];
-  let lines = 0;
-  for (const row of run.stdout.split("\n")) {
+  const result: FileResult = {
+    matches: 0,
+    newest: [],
+    more: false,
+    missed: false,
+    error: null,
+  };
+  let raw = 0;
+  read: for await (const row of lines(proc.stdout)) {
+    if (++raw > MAX_RAW_LINES) {
+      result.more = true;
+      result.missed = result.matches === 0;
+      break;
+    }
     const colon = row.indexOf(":");
-    if (colon < 0) continue;
-    lines++;
     const offset = Number(row.slice(0, colon));
+    if (colon < 0 || offset < base) continue;
     let items: Item[];
     try {
       items =
@@ -594,28 +685,65 @@ async function checkFile(
     // A line that starts a rewind gets a rewind entry first on the page, so
     // its blocks' n is one more there. Revisit when such links miss.
     for (const [n, item] of items.filter(isShown).entries()) {
+      // The page hides a Codex script once its output came, since other
+      // items show what it did. lessismore: a script whose output never
+      // came shows on the page, but not here. Revisit when such a script
+      // is the only trace that a search should find.
+      if ("repeated" in item && item.repeated) continue;
       const text = shownText(item);
       if (text === null) continue;
+      // lessismore: a regex that backtracks badly blocks the event loop past
+      // the deadline. Revisit when the server's own time limit over SSH
+      // does not bound it.
       regex.lastIndex = 0;
       const match = regex.exec(text);
-      if (match)
-        hits.push({
-          item,
-          offset,
-          n,
-          text,
-          index: match.index,
-          length: match[0].length,
-        });
+      if (!match) continue;
+      const at = await place(offset);
+      if (at === "copied") continue;
+      const hit = {
+        item,
+        offset,
+        n,
+        text,
+        index: match.index,
+        length: match[0].length,
+      };
+      result.newest.push({ hit, at });
+      if (result.newest.length > MAX_SNIPPETS) result.newest.shift();
+      if (++result.matches >= MAX_MATCHES) {
+        result.more = true;
+        break read;
+      }
     }
   }
-  const base =
-    harness === "codex" && candidate.subagent ? await childBase(file) : 0;
-  return { hits, more: lines >= MAX_LINES, base };
+  if (result.more) proc.kill();
+  const code = await proc.exited;
+  if (signal.aborted) return null;
+  if (code === 2 && !result.more) result.error = firstLine(await stderr);
+  return result;
 }
 
-/** Where a Codex child's own conversation starts: at its first inter-agent line. */
-async function childBase(file: string): Promise<number> {
+/**
+ * Where a subagent's own conversation starts in its file, after the history
+ * that it copied, as subagentBase in read.ts finds it: a Codex child's at
+ * its first inter-agent line, and a Claude fork's at its first prompt. 0
+ * for any other file.
+ */
+async function ownStart(
+  candidate: Candidate,
+  signal: AbortSignal,
+): Promise<number> {
+  const { file, harness, subagent } = candidate;
+  if (subagent === undefined) return 0;
+  let start: string | null = null;
+  if (harness === "codex") start = CODEX_CHILD_START;
+  if (harness === "claude") {
+    const meta = await Bun.file(`${file.slice(0, -".jsonl".length)}.meta.json`)
+      .text()
+      .catch(() => "");
+    if (new RegExp(CLAUDE_FORK).test(meta)) start = CLAUDE_FORK_START;
+  }
+  if (start === null) return 0;
   const run = await rg(
     [
       "--byte-offset",
@@ -630,10 +758,10 @@ async function childBase(file: string): Promise<number> {
       "--no-config",
       "--fixed-strings",
       "--",
-      '"type":"inter_agent_communication_metadata"',
+      start,
       file,
     ],
-    AbortSignal.timeout(10_000),
+    signal,
   );
   const offset = Number(run.stdout.slice(0, run.stdout.indexOf(":")));
   return offset > 0 ? offset : 0;
@@ -713,21 +841,19 @@ type Placer = (
  * subagent's file, and a conversation that the record does not name, have
  * no place on the agent's page.
  */
-function blockPlacer(record: SearchRecord): Placer {
+function blockPlacer(record: SearchRecord, signal: AbortSignal): Placer {
   const conversations = stints(record);
   const chained = conversations.length > 1 || !!record.conversation?.marker;
   let chain: Promise<OwnPart[] | null> | undefined;
   const rollouts = new Map<number, Promise<Map<string, number> | null>>();
-  return async (stint, { file, subagent, value }, offset) => {
+  return async (stint, { file, subagent }, offset) => {
     const conversation = conversations[stint];
-    // Another conversation of the agent, such as one in its own data folder
-    // that the record no longer names, is not on its page.
-    if (subagent !== undefined || conversation?.value !== value) return null;
+    if (subagent !== undefined || !conversation) return null;
     let local = offset;
     if (conversation.agent === "codex") {
       let parts = rollouts.get(stint);
       if (!parts) {
-        parts = source({ conversation }, null)
+        parts = source({ conversation }, null, signal)
           .then((found) => new Map(found?.parts.map((p) => [p.path, p.start])))
           .catch(() => null);
         rollouts.set(stint, parts);
@@ -737,7 +863,7 @@ function blockPlacer(record: SearchRecord): Placer {
       local = start + offset;
     }
     if (!chained || !record.conversation) return local;
-    chain ??= readChain(record.conversation, null).catch(() => null);
+    chain ??= readChain(record.conversation, null, signal).catch(() => null);
     const parts = await chain;
     const part = parts?.[stint];
     if (!parts || !part) return null;
@@ -788,7 +914,11 @@ async function sessionOf(
     };
   }
   const { harness, root, value } = candidate;
-  const meta = await outsideMeta(candidate);
+  // A child's file names the child: its parent's names the session.
+  const main = candidate.subagent ? parentFile(candidate) : candidate.file;
+  const meta = main
+    ? await outsideMeta(main, harness)
+    : { cwd: outsideCwd(candidate.file, harness, ""), name: null, model: null };
   const configDir =
     root === join(home, DEFAULT_FOLDERS[harness]) ? undefined : root;
   return {
@@ -809,15 +939,51 @@ async function sessionOf(
 }
 
 /**
+ * The transcript of an outside subagent's parent, or null when it is gone:
+ * Claude's beside the subagents' folder, Pi's that the child names, and
+ * Codex's first rollout of the parent's thread.
+ */
+function parentFile(candidate: Candidate): string | null {
+  const { file, harness, root, value } = candidate;
+  const exists = (path: string) =>
+    statSync(path, { throwIfNoEntry: false })?.isFile() ? path : null;
+  switch (harness) {
+    case "claude":
+      return exists(`${dirname(dirname(file))}.jsonl`);
+    case "pi":
+      return exists(value);
+    case "codex": {
+      if (!/^[A-Za-z0-9-]+$/.test(value)) return null;
+      const patterns = [
+        `sessions/*/*/*/rollout-*-${value}.jsonl`,
+        `archived_sessions/rollout-*-${value}.jsonl`,
+      ];
+      const found = patterns.flatMap((pattern) => [
+        ...new Bun.Glob(pattern).scanSync({ cwd: root, absolute: true }),
+      ]);
+      // The names start with the time, so the first one sorts first.
+      return (
+        found.toSorted((a, b) => basename(a).localeCompare(basename(b)))[0] ??
+        null
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+/**
  * The folder, name, and model of a session that ama did not start, from its
  * file's start and end: Claude's newest title, or else the first prompt.
  */
-async function outsideMeta(candidate: Candidate): Promise<{
+async function outsideMeta(
+  file: string,
+  harness: Harness,
+): Promise<{
   cwd: string | null;
   name: string | null;
   model: string | null;
 }> {
-  const { file, harness } = candidate;
   const parse = PARSERS[harness];
   const first = await head(file, HEAD_BYTES);
   const last = await tail(file, TAIL_BYTES);
@@ -854,11 +1020,15 @@ async function outsideMeta(candidate: Candidate): Promise<{
     if (item.kind === "model") model = item.model;
     if (item.kind === "usage" && item.model) model = item.model;
   }
-  return { cwd: outsideCwd(candidate, first), name, model };
+  return { cwd: outsideCwd(file, harness, first), name, model };
 }
 
-function outsideCwd(candidate: Candidate, first: string): string | null {
-  const { file, harness } = candidate;
+/** The session's folder: from its file's start, Grok's folder name, or agy's database. */
+function outsideCwd(
+  file: string,
+  harness: Harness,
+  first: string,
+): string | null {
   if (harness === "grok") {
     try {
       return decodeURIComponent(basename(dirname(dirname(file))));
@@ -867,16 +1037,15 @@ function outsideCwd(candidate: Candidate, first: string): string | null {
     }
   }
   if (harness !== "antigravity") return jsonField(first, "cwd");
-  // agy keeps the folder in its database, <data>/conversations/<id>.db. A
-  // write-ahead log newer than the transcript belongs to an agy that runs,
-  // and a read must not checkpoint it.
+  // agy keeps the folder in its database, <data>/conversations/<id>.db. The
+  // search opens it as an immutable file, which writes nothing, and so
+  // reads only a database without a write-ahead log, as of an agy that ran.
   const [data, id] = file.split("/brain/");
   const db = join(data ?? "", "conversations", `${id?.split("/")[0]}.db`);
+  if (statSync(`${db}-wal`, { throwIfNoEntry: false })) return null;
+  if (!statSync(db, { throwIfNoEntry: false })) return null;
   try {
-    const wal = statSync(`${db}-wal`, { throwIfNoEntry: false });
-    if (wal && wal.mtimeMs > statSync(file).mtimeMs) return null;
-    if (!statSync(db, { throwIfNoEntry: false })) return null;
-    return readAntigravityCwd(db);
+    return readAntigravityCwd(db, { immutable: true });
   } catch {
     return null;
   }
@@ -935,6 +1104,15 @@ function isHarness(agent: string): agent is Harness {
 
 function isFolder(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+/** The file's real path, or the path itself when it went away. */
+function realFile(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 function realPath(path: string): string | null {

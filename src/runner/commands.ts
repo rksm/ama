@@ -39,14 +39,7 @@ import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
-import {
-  DEFAULT_SEARCH_LIMIT,
-  MAX_SEARCH_LIMIT,
-  SEARCH_CASES,
-  SEARCH_HARNESSES,
-  SEARCH_STATES,
-  searchRegexError,
-} from "../view/search.ts";
+import { parseSearchQuery } from "../view/search.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import { lines } from "./lines.ts";
@@ -228,6 +221,7 @@ export const USAGE = `Usage:
                    [--harness all|claude|codex|pi|antigravity|grok]
                    [--limit N] [--exclude-agent ID] [--timeout MS]
                    [--folder DIR]...
+  ama agent search --json
       Searches the shown prompts, replies, thinking, and tool runs of the
       transcripts on this machine with ripgrep: of the session's agents,
       open and closed, and of the sessions that ama did not start, in each
@@ -236,7 +230,12 @@ export const USAGE = `Usage:
       newest sessions that match, up to N (40 by default, at most 100),
       also when the search stopped early, which its "partial" says. Give
       a text that starts with "-" as --query=TEXT. --case defaults to
-      ignore, and --timeout to 25000 ms.
+      ignore, and --timeout to 25000 ms. A --regex first runs on the raw
+      JSON lines of the transcripts, so its ^, $, quotes, and backslashes
+      match those of the JSON, not of the text.
+      With --json, the options come from stdin as one JSON object, with the
+      fields q, regex, word, case, state, harness, limit, excludeAgent,
+      timeout, and folders, a list of DIRs, so that no text passes a shell.
 
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
       Creates a workspace after the workspace ID, or after the last one, and
@@ -896,57 +895,37 @@ const AGENT_COMMANDS: Record<string, Command> = {
 
   async search(args, env) {
     const { values, positionals } = parse(args, {
-      query: { type: "string" },
-      regex: { type: "boolean" },
-      word: { type: "boolean" },
-      case: { type: "string" },
-      state: { type: "string" },
-      harness: { type: "string" },
-      limit: { type: "string" },
-      "exclude-agent": { type: "string" },
-      timeout: { type: "string" },
-      folder: { type: "string", multiple: true },
+      ...SEARCH_FLAGS,
+      json: { type: "boolean" },
     });
-    const { paths } = sessionOf(values, env);
-    if (values.query !== undefined && positionals.length > 0) {
-      throw new UsageError("give the text with --query or as TEXT, not both");
-    }
-    const query = values.query ?? positionals.join(" ");
-    if (query.trim() === "") throw new UsageError("give the text to find");
-    const regex = values.regex === true;
-    const word = values.word === true;
-    const searchCase = choice("--case", values.case, SEARCH_CASES, "ignore");
-    const error = searchRegexError({ q: query, regex, word, case: searchCase });
-    if (error) throw new UsageError(error);
-    const limit = values.limit ?? String(DEFAULT_SEARCH_LIMIT);
-    if (!/^\d+$/.test(limit) || +limit < 1 || +limit > MAX_SEARCH_LIMIT) {
-      throw new UsageError(
-        `--limit takes a whole number from 1 to ${MAX_SEARCH_LIMIT}`,
-      );
-    }
-    const timeout = values.timeout ?? String(SEARCH_TIMEOUT_MS);
-    if (!/^\d+$/.test(timeout) || +timeout < 1) {
-      throw new UsageError("--timeout takes a whole number of ms above 0");
-    }
-    // The open and closed records alike: a record that cannot be read is
-    // left out, as the watch leaves it out.
+    const { session, paths } = sessionOf(values, env);
+    const ask = values.json
+      ? await searchFromStdin(values, positionals)
+      : searchFromFlags(values, positionals);
+    // The dashboard's checks of the query, in their one home.
+    const parsed = parseSearchQuery(ask.params);
+    if (!parsed.ok) throw new UsageError(parsed.error);
+    const { query } = parsed;
+    // The open and closed records alike, as all readers show them: an
+    // agent whose runner died shows as closed. A record that cannot be read
+    // is left out, as the watch leaves it out.
     const records: SearchRecord[] = [];
     for (const id of await readdir(paths.agents).catch((): string[] => [])) {
-      const record = await readRecord(join(paths.agents, id)).catch(() => null);
+      const record = await shownRecord(session, id, env).catch(() => null);
       if (record) records.push(record);
     }
     try {
       const answer = await searchSessions({
-        query,
-        regex,
-        word,
-        case: searchCase,
-        state: choice("--state", values.state, SEARCH_STATES, "all"),
-        harness: choice("--harness", values.harness, SEARCH_HARNESSES, "all"),
-        limit: Number(limit),
-        excludeAgent: values["exclude-agent"] ?? null,
-        timeoutMs: Number(timeout),
-        folders: values.folder ?? [],
+        query: query.q,
+        regex: query.regex,
+        word: query.word,
+        case: query.case,
+        state: query.state,
+        harness: query.harness,
+        limit: query.limit,
+        excludeAgent: query.excludeAgent,
+        timeoutMs: ask.timeout,
+        folders: ask.folders,
         home: env.HOME || homedir(),
         records,
       });
@@ -959,6 +938,127 @@ const AGENT_COMMANDS: Record<string, Command> = {
     }
   },
 };
+
+const SEARCH_FLAGS = {
+  query: { type: "string" },
+  regex: { type: "boolean" },
+  word: { type: "boolean" },
+  case: { type: "string" },
+  state: { type: "string" },
+  harness: { type: "string" },
+  limit: { type: "string" },
+  "exclude-agent": { type: "string" },
+  timeout: { type: "string" },
+  folder: { type: "string", multiple: true },
+} as const;
+
+/**
+ * What a search asks: its query as the parameters of GET /api/search, which
+ * parseSearchQuery checks, and what only the machine's search takes.
+ */
+type SearchAsk = {
+  params: URLSearchParams;
+  timeout: number;
+  folders: string[];
+};
+
+function searchFromFlags(
+  values: ReturnType<typeof parse<typeof SEARCH_FLAGS>>["values"],
+  positionals: string[],
+): SearchAsk {
+  if (values.query !== undefined && positionals.length > 0) {
+    throw new UsageError("give the text with --query or as TEXT, not both");
+  }
+  const params = new URLSearchParams({
+    q: values.query ?? positionals.join(" "),
+  });
+  if (values.regex) params.set("regex", "1");
+  if (values.word) params.set("word", "1");
+  for (const name of ["case", "state", "harness", "limit"] as const) {
+    const value = values[name];
+    if (value !== undefined) params.set(name, value);
+  }
+  const exclude = values["exclude-agent"];
+  if (exclude !== undefined) params.set("exclude_agent", exclude);
+  const given = values.timeout;
+  const timeout =
+    given === undefined ? SEARCH_TIMEOUT_MS : /^\d+$/.test(given) ? +given : 0;
+  if (!isTimeout(timeout)) {
+    throw new UsageError("--timeout takes a whole number of ms above 0");
+  }
+  return { params, timeout, folders: values.folder ?? [] };
+}
+
+/**
+ * The fields of `ama agent search --json`, with the parameter of GET
+ * /api/search that each one becomes, and the type of its value.
+ */
+const SEARCH_FIELDS: Record<
+  string,
+  { param?: string; type: "string" | "boolean" | "number" | "strings" }
+> = {
+  q: { param: "q", type: "string" },
+  regex: { param: "regex", type: "boolean" },
+  word: { param: "word", type: "boolean" },
+  case: { param: "case", type: "string" },
+  state: { param: "state", type: "string" },
+  harness: { param: "harness", type: "string" },
+  limit: { param: "limit", type: "number" },
+  excludeAgent: { param: "exclude_agent", type: "string" },
+  timeout: { type: "number" },
+  folders: { type: "strings" },
+};
+
+/**
+ * The search that stdin asks as one JSON object of SEARCH_FIELDS, so that
+ * no text of it passes a shell, as over SSH.
+ */
+async function searchFromStdin(
+  values: Record<string, unknown>,
+  positionals: string[],
+): Promise<SearchAsk> {
+  const flags = Object.keys(values).filter(
+    (key) => key !== "json" && key !== "session",
+  );
+  if (flags.length > 0 || positionals.length > 0) {
+    throw new UsageError("with --json, the search's options come from stdin");
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(await Bun.stdin.text());
+  } catch {
+    throw new UsageError("search --json needs a JSON object on stdin");
+  }
+  if (!isObject(data)) {
+    throw new UsageError("search --json needs a JSON object on stdin");
+  }
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(data)) {
+    const field = Object.hasOwn(SEARCH_FIELDS, key)
+      ? SEARCH_FIELDS[key]
+      : undefined;
+    if (!field) throw new UsageError(`search --json has no field ${key}`);
+    const valid =
+      field.type === "strings"
+        ? Array.isArray(value) && value.every((v) => typeof v === "string")
+        : typeof value === field.type;
+    if (!valid) {
+      const what =
+        field.type === "strings" ? "a list of strings" : `a ${field.type}`;
+      throw new UsageError(`${key} must be ${what}`);
+    }
+    if (field.param) params.set(field.param, String(value));
+  }
+  const timeout = data.timeout ?? SEARCH_TIMEOUT_MS;
+  if (!isTimeout(timeout)) {
+    throw new UsageError("timeout must be a whole number of ms above 0");
+  }
+  return { params, timeout, folders: (data.folders as string[]) ?? [] };
+}
+
+function isTimeout(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
 
 /** Deletes a closed agent's folder, and an Antigravity agent's own data folders. */
 async function forgetAgent(
@@ -1568,18 +1668,6 @@ function timeOf(value: string): number {
   const time = /^\d+$/.test(value) ? Number(value) : Date.parse(value);
   if (Number.isNaN(time)) throw new UsageError(`no time ${value}`);
   return time;
-}
-
-/** The flag's value, one of `allowed`, or `fallback` without one. */
-function choice<T extends string>(
-  flag: string,
-  value: string | undefined,
-  allowed: readonly T[],
-  fallback: T,
-): T {
-  if (value === undefined) return fallback;
-  if ((allowed as readonly string[]).includes(value)) return value as T;
-  throw new UsageError(`${flag} takes one of ${allowed.join(", ")}`);
 }
 
 function positiveNumber(flag: string, value: string): number {

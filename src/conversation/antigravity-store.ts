@@ -4,7 +4,7 @@
 //
 // Checked against Antigravity CLI 1.5.17 (BRIEF.org, "Antigravity's ACP mode").
 
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import {
   cpSync,
   existsSync,
@@ -115,14 +115,33 @@ function uriToPath(raw: string): string | null {
 }
 
 /**
+ * Opens agy's store as an immutable file: SQLite then takes no lock, and
+ * writes, checkpoints, and deletes nothing, also no -wal or -shm file. It
+ * ignores what a -wal file holds, so it suits only a store without one.
+ * Bun reads the URI only with SQLITE_OPEN_URI.
+ */
+function openImmutable(dbPath: string): Database {
+  const path = dbPath.replace(/[%?#]/g, (c) => encodeURIComponent(c));
+  return new Database(
+    `file:${path}?immutable=1`,
+    constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+  );
+}
+
+/**
  * Reads the working folder of an Antigravity conversation from its SQLite
- * `trajectory_metadata_blob` ('main'). It only reads the database.
+ * `trajectory_metadata_blob` ('main'). It only reads the database, but its
+ * open can checkpoint a store's WAL, unless `immutable` holds (openImmutable),
+ * as for the session search, which must change no store of another agy.
  * Field 7 (repeated URI) and field 1.1 (workspace metadata URI) both record
  * the session's cwd first as a percent-encoded `file://` URI (BRIEF.org, "Antigravity's ACP mode").
  * Returns null when the blob has no workspace URI.
  */
-export function readAntigravityCwd(dbPath: string): string | null {
-  const db = openStore(dbPath);
+export function readAntigravityCwd(
+  dbPath: string,
+  { immutable = false } = {},
+): string | null {
+  const db = immutable ? openImmutable(dbPath) : openStore(dbPath);
   try {
     assertSchema(db, { trajectory_metadata_blob: ["id", "data"] });
     const meta = db

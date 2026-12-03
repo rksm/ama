@@ -1352,7 +1352,8 @@ test("search finds an agent's and an outside session's matches as JSON", async (
       value: claudeId,
       configDir: join(root, ".claude"),
     },
-    activity: "closed",
+    // Open in its record, but its runner died: it shows as closed.
+    activity: "idle",
     requests: [],
     turns: 1,
     readTurns: 1,
@@ -1362,7 +1363,7 @@ test("search finds an agent's and an outside session's matches as JSON", async (
     context: null,
     notes: [],
     run: null,
-    closed: { at: 2, by: "request", reason: "closed", turn: false, call: null },
+    closed: null,
   };
   await writeWhole(join(dir, RECORD), record);
 
@@ -1375,6 +1376,13 @@ test("search finds an agent's and an outside session's matches as JSON", async (
     unchecked: 0,
     sessions: [{ id: "s1", origin: "ama", open: false, name: "searcher" }],
   });
+  const ids = (res: { json: () => { sessions: { id: string }[] } }) =>
+    res
+      .json()
+      .sessions.map((s) => s.id)
+      .sort();
+  expect(ids(await search("zebra", "--state", "open"))).toEqual([]);
+  expect(ids(await search("zebra", "--state", "closed"))).toEqual(["s1"]);
   const all = await search("zebra", "--limit", "5");
   expect(
     all
@@ -1412,6 +1420,71 @@ test("search finds an agent's and an outside session's matches as JSON", async (
     const res = await search(...bad);
     expect({ bad, code: res.code }).toEqual({ bad, code: 2 });
   }
+
+  // --json: no text of the search passes a shell.
+  const json = (body: unknown, ...args: string[]) =>
+    ama(
+      ["agent", "search", "--json", ...args],
+      typeof body === "string" ? body : JSON.stringify(body),
+      { PATH: [env.PATH, ...tools].join(":") },
+    );
+  await writeFile(
+    join(projects, "0c0c0c0c-1111-4222-8333-444444444444.jsonl"),
+    `${line("rm -rf build, not $(rm -rf ~)")}\n`,
+  );
+  const extra = join(root, "extra");
+  const piSession = join(extra, "sessions/--w--/2026_p1.jsonl");
+  await mkdir(dirname(piSession), { recursive: true });
+  await writeFile(
+    piSession,
+    `${JSON.stringify({ type: "session", version: 3, id: "p", timestamp: "2026-11-01T09:00:00.000Z", cwd: "/w" })}
+${JSON.stringify({ type: "message", id: "a1", parentId: null, timestamp: "2026-11-01T09:00:00.000Z", message: { role: "user", content: [{ type: "text", text: "a zebra given" }] } })}
+`,
+  );
+  expect(ids(await json({ q: "a zebra outside" }))).toEqual([otherId]);
+  expect(ids(await json({ q: "-rf" }))).toEqual([
+    "0c0c0c0c-1111-4222-8333-444444444444",
+  ]);
+  expect(ids(await json({ q: "$(rm -rf ~)", case: "sensitive" }))).toEqual([
+    "0c0c0c0c-1111-4222-8333-444444444444",
+  ]);
+  expect((await stat(root)).isDirectory()).toBe(true);
+  expect(
+    ids(
+      await json({
+        q: "zebra",
+        regex: false,
+        word: true,
+        state: "all",
+        harness: "all",
+        limit: 10,
+        excludeAgent: "s1",
+        timeout: 20000,
+        folders: [extra],
+      }),
+    ),
+  ).toEqual([otherId, piSession].sort());
+  for (const bad of [
+    "no JSON",
+    "[1]",
+    {},
+    { q: " " },
+    { q: "zebra", extra: 1 },
+    { q: "zebra", regex: "yes" },
+    { q: "zebra", case: "loud" },
+    { q: "zebra", limit: "5" },
+    { q: "zebra", limit: 1.5 },
+    { q: "zebra", timeout: 0 },
+    { q: "zebra", timeout: 1.5 },
+    { q: "zebra", folders: "x" },
+    { q: "zebra", folders: [1] },
+    { q: "(", regex: true },
+  ]) {
+    const res = await json(bad);
+    expect({ bad, code: res.code }).toEqual({ bad, code: 2 });
+  }
+  expect((await json({ q: "zebra" }, "zebra")).code).toBe(2);
+  expect((await json({ q: "zebra" }, "--limit", "3")).code).toBe(2);
 
   // The PATH of the stand-ins alone holds no rg.
   const missing = await ama(["agent", "search", "zebra"]);

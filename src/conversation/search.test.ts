@@ -2,12 +2,17 @@
 // harness, of agents that records name and of sessions that ama did not
 // start. It never reads Robert's folders: each test passes its own home.
 
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   appendFile,
+  chmod,
+  copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   rm,
+  stat,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -459,13 +464,16 @@ test("Antigravity: only transcript_full.jsonl, and an agent's own data folder na
     origin: "ama",
     matches: 2,
   });
-  expect(answer.sessions[0]?.snippets.map((s) => [s.text, s.block])).toEqual([
+  expect(
+    answer.sessions[0]?.snippets.map((s) => [s.text, s.block, s.subagent]),
+  ).toEqual([
     [
       "the zebra step",
       blockPart({ at: own.offsets[1] ?? -1, n: 0, time: time(1) }) ?? null,
+      undefined,
     ],
     // Not the conversation that the agent's page shows.
-    ["an older zebra", null],
+    ["an older zebra", null, "conv0"],
   ]);
 });
 
@@ -706,4 +714,244 @@ test("a search that runs out of time says it is partial", async () => {
   const answer = await search("zebra", { timeoutMs: 1 });
   expect(answer.partial).toBe(true);
   expect(answer.warning).toContain("ran out of time");
+});
+
+test("hidden matches before a file's real one starve it not, and the newest snippets show", async () => {
+  await write(claudeFile(CLAUDE_ID), [
+    ...Array.from({ length: 120 }, () => claude.reminder("Remember the zebra")),
+    ...[1, 2, 3, 4, 5].map((minute) =>
+      claude.prompt(`zebra ${minute}`, minute),
+    ),
+  ]);
+  const answer = await search("zebra");
+  expect(answer.partial).toBe(false);
+  expect(answer.sessions[0]).toMatchObject({ id: CLAUDE_ID, matches: 5 });
+  expect(answer.sessions[0]?.matchesMore).toBeUndefined();
+  expect(answer.sessions[0]?.snippets.map((s) => s.text)).toEqual([
+    "zebra 5",
+    "zebra 4",
+    "zebra 3",
+  ]);
+});
+
+/** A length-delimited protobuf field, as agy's metadata blob holds them. */
+function pb(field: number, text: string): Buffer {
+  const bytes = Buffer.from(text);
+  return Buffer.concat([Buffer.from([(field << 3) | 2, bytes.length]), bytes]);
+}
+
+/** agy's store of a conversation, with its folder in the metadata, in WAL mode or not. */
+async function agyStore(path: string, wal: boolean): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  // Copies of an open database in WAL mode are the files that an agy left
+  // that died: the database, its -wal, and its -shm.
+  const scratch = join(home, "scratch.db");
+  const db = new Database(scratch, { create: true });
+  if (wal) db.exec("PRAGMA journal_mode=WAL");
+  db.exec(
+    "CREATE TABLE trajectory_metadata_blob (id text DEFAULT 'main', data blob, PRIMARY KEY (id))",
+  );
+  db.run("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [
+    pb(7, "file:///work/agy"),
+  ]);
+  for (const suffix of wal ? ["", "-wal", "-shm"] : [""])
+    await copyFile(scratch + suffix, path + suffix);
+  db.close();
+  await rm(scratch, { force: true });
+}
+
+test("an outside agy session's folder comes from its store, which the search never changes", async () => {
+  await write(
+    agyFile("antigravity-cli", "done"),
+    [agy.prompt(0, "zebra done")],
+    2,
+  );
+  await agyStore(
+    join(home, ".gemini/antigravity-cli/conversations/done.db"),
+    false,
+  );
+  await write(
+    agyFile("antigravity-cli", "live"),
+    [agy.prompt(0, "zebra live")],
+    1,
+  );
+  const live = join(home, ".gemini/antigravity-cli/conversations/live.db");
+  await agyStore(live, true);
+  const files = async () => {
+    const dir = join(home, ".gemini/antigravity-cli/conversations");
+    const names = (await readdir(dir)).sort();
+    return Promise.all(
+      names.map(async (name) => [name, (await stat(join(dir, name))).size]),
+    );
+  };
+  const before = await files();
+  expect(before.map(([name]) => name)).toEqual([
+    "done.db",
+    "live.db",
+    "live.db-shm",
+    "live.db-wal",
+  ]);
+
+  const answer = await search("zebra");
+  expect(answer.sessions.map((s) => [s.id, s.cwd])).toEqual([
+    ["done", "/work/agy"],
+    // A store with a write-ahead log stays unread.
+    ["live", null],
+  ]);
+  expect(await files()).toEqual(before);
+});
+
+test("a literal query finds its text in JSON inside a JSON string", async () => {
+  await write(codexFile(CODEX_ID), [
+    codex.meta(CODEX_ID),
+    {
+      timestamp: time(1),
+      type: "response_item",
+      payload: {
+        type: "function_call",
+        name: "exec_command",
+        call_id: "c1",
+        arguments: JSON.stringify({ cmd: 'echo "hello"' }),
+      },
+    },
+  ]);
+  const answer = await search('"hello"');
+  expect(answer.sessions[0]).toMatchObject({
+    matches: 1,
+    snippets: [
+      { kind: "tool", tool: "shell", text: 'echo "hello" echo "hello"' },
+    ],
+  });
+});
+
+test("a Codex script, which the page hides behind its commands, counts not", async () => {
+  const records = [
+    record("x1", {
+      agent: "codex",
+      kind: "id",
+      value: CODEX_ID,
+      configDir: join(home, ".codex"),
+    }),
+  ];
+  const script = (ordinal: number, type: string, extra: object) => ({
+    timestamp: time(ordinal),
+    ordinal,
+    type: "response_item",
+    payload: { type, call_id: "c1", ...extra },
+  });
+  await write(codexFile(CODEX_ID), [
+    codex.meta(CODEX_ID),
+    script(1, "custom_tool_call", {
+      name: "exec",
+      input: 'await tools.exec_command({cmd: "echo zebra"})',
+    }),
+    script(2, "custom_tool_call_output", { output: "zebra" }),
+    codex.prompt("zebra for real", 3),
+  ]);
+  const answer = await search("zebra", { records });
+  expect(answer.sessions[0]).toMatchObject({
+    matches: 1,
+    snippets: [{ kind: "prompt", text: "zebra for real" }],
+  });
+});
+
+test("a Claude fork's copied history counts not as the fork's", async () => {
+  await write(claudeFile(CLAUDE_ID), [claude.prompt("Start a fork")]);
+  const fork = join(
+    home,
+    ".claude/projects/-work",
+    CLAUDE_ID,
+    "subagents/agent-f1",
+  );
+  await write(`${fork}.jsonl`, [
+    claude.reply("zebra in the copied history", 1),
+    {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "<fork-boilerplate>Go on</fork-boilerplate>" },
+        ],
+      },
+      uuid: "fb",
+      timestamp: time(2),
+    },
+    claude.reply("zebra of the fork", 3),
+  ]);
+  await writeFile(`${fork}.meta.json`, JSON.stringify({ isFork: true }));
+  const answer = await search("zebra");
+  expect(answer.sessions[0]).toMatchObject({
+    matches: 1,
+    snippets: [{ text: "zebra of the fork", subagent: "f1" }],
+  });
+});
+
+test("a copy of an agent's transcript in another config folder is no file of the agent", async () => {
+  await write(claudeFile(CLAUDE_ID), [claude.prompt("zebra of the agent")]);
+  await write(claudeFile(CLAUDE_ID, ".claude-work"), [
+    claude.prompt("zebra of the copy"),
+  ]);
+  const records = [
+    record("c1", {
+      agent: "claude",
+      kind: "id",
+      value: CLAUDE_ID,
+      configDir: join(home, ".claude"),
+    }),
+  ];
+  const answer = await search("zebra", { records });
+  expect(
+    answer.sessions.map((s) => [s.id, s.origin, s.session.configDir]).sort(),
+  ).toEqual(
+    [
+      ["c1", "ama", join(home, ".claude")],
+      [CLAUDE_ID, "outside", join(home, ".claude-work")],
+    ].sort(),
+  );
+});
+
+test("an outside child's match names its parent's session", async () => {
+  const sessions = join(home, ".pi/agent/sessions");
+  const parent = join(sessions, "--work-pi--", "2026_parent.jsonl");
+  await write(parent, [pi.session("/work/pi"), pi.prompt("Review the zoo")]);
+  await write(join(sessions, "--work-pi--", "2026_kid.jsonl"), [
+    pi.session("/work/pi", { parentSession: parent }),
+    pi.prompt("zebra for the child"),
+  ]);
+  const child = "0cc00000-0000-7000-8000-00000000000c";
+  await write(codexFile(CODEX_ID), [
+    codex.meta(CODEX_ID),
+    codex.prompt("Plan the zoo"),
+  ]);
+  await write(codexFile(child, "2026-11-01T09-10-00"), [
+    codex.meta(child, { parent_thread_id: CODEX_ID, cwd: "/work/child" }),
+    {
+      timestamp: time(1),
+      type: "inter_agent_communication_metadata",
+      payload: {},
+    },
+    codex.prompt("zebra for the Codex child"),
+  ]);
+  const answer = await search("zebra");
+  expect(answer.sessions.map((s) => [s.id, s.name, s.cwd]).sort()).toEqual(
+    [
+      [CODEX_ID, "Plan the zoo", "/work/codex"],
+      [parent, "Review the zoo", "/work/pi"],
+    ].sort(),
+  );
+  expect(answer.sessions.map((s) => s.snippets[0]?.subagent).sort()).toEqual([
+    child,
+    "kid",
+  ]);
+});
+
+test("a file that rg cannot read makes the answer partial", async () => {
+  await write(claudeFile(CLAUDE_ID), [claude.prompt("zebra")]);
+  const locked = claudeFile("0b0b0b0b-1111-4222-8333-444444444444");
+  await write(locked, [claude.prompt("zebra")]);
+  await chmod(locked, 0);
+  const answer = await search("zebra");
+  expect(answer.partial).toBe(true);
+  expect(answer.warning).toContain("could not be read");
+  expect(answer.sessions.map((s) => s.id)).toEqual([CLAUDE_ID]);
 });
