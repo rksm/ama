@@ -7,10 +7,10 @@
 // overview buffer, which holds what its views share: the force switch and
 // the notice. A change of them renders every view (update). Each window
 // that shows the buffer builds a view of it (openView), with its own view
-// settings: the filters, the search, the folded groups, the compact switch,
-// and the "+ filter" chips, which its window remembers (frame.ts, remember),
-// and its own DOM, selected row, scroll, keys, menus, dialogs, and agent
-// panel.
+// settings: the filters, the search, the folded groups, and the compact
+// switch, which its window remembers (frame.ts, remember), and its own
+// "+ filter" chips, DOM, selected row, scroll, keys, menus, dialogs, and
+// agent panel.
 
 import type { PendingQuestion } from "../conversation/question.ts";
 import type {
@@ -440,8 +440,9 @@ export function openOverview(
     /**
      * The saved view's fields as JSON, as this view started with them or
      * last wrote them. Every view saves at each render, so save writes only
-     * the fields that Robert changed in this view: a view that sat open
-     * undoes no other's filters, and a bookmark or a reload changes none.
+     * the fields that changed in this view since: a view that sat open
+     * undoes no other's filters, and a bookmark or a reload by itself
+     * changes none.
      */
     const savedFields = new Map(
       Object.entries(view).map(([key, value]) => [key, JSON.stringify(value)]),
