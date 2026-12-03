@@ -225,9 +225,11 @@ export class Notes {
   create(fields: Omit<NoteFields, "created" | "updated">): Promise<Note> {
     return this.queued(async () => {
       await this.read();
-      let id = agentId(noteTitle(fields.body));
+      // A note that starts empty, as the pages make one, has no title yet.
+      const name = fields.body.trim() ? noteTitle(fields.body) : "note";
+      let id = agentId(name);
       while (this.held.has(id) || this.broken.has(`${id}.md`))
-        id = agentId(noteTitle(fields.body));
+        id = agentId(name);
       const now = new Date().toISOString();
       return this.write(id, { ...fields, created: now, updated: now }, {});
     });

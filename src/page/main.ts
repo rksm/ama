@@ -36,7 +36,6 @@ import {
   countStatuses,
   countUnread,
   DEFAULT_FILTERS,
-  EXCLUDE,
   type Filters,
   filtersQuery,
   findMachine,
@@ -44,8 +43,11 @@ import {
   GROUPS,
   type Group,
   isUnread,
+  type LabelChoice,
+  labelChoice as labelChoiceOf,
   labelError,
   MANUAL_STATUSES,
+  NEXT_CHOICE,
   NO_LABEL,
   PRESETS,
   type Preset,
@@ -66,6 +68,7 @@ import {
   tasksLine,
   unknownNames,
   when,
+  withLabelChoice,
   workspaceFilterStands,
 } from "../view/view.ts";
 import {
@@ -494,40 +497,13 @@ export function openOverview(
       render();
     }
 
-    /** What the label filter does with a label, or with NO_LABEL: show only the agents with it, hide them, or neither. */
-    type LabelChoice = "off" | "include" | "exclude";
+    const labelChoice = (label: string) => labelChoiceOf(view.labels, label);
 
-    function labelChoice(label: string): LabelChoice {
-      if (view.labels.includes(label)) return "include";
-      return view.labels.includes(EXCLUDE + label) ? "exclude" : "off";
-    }
-
-    /**
-     * Sets what the label filter does with a label. Including "No label" turns
-     * the other included labels off, and including any of them turns "No label"
-     * off. Excluded labels stay.
-     */
+    /** Sets what the label filter does with a label (withLabelChoice). */
     function setLabel(label: string, choice: LabelChoice): void {
-      const others = view.labels.filter((t) => {
-        const term = readLabelTerm(t);
-        const clashes =
-          choice === "include" &&
-          !term.excluded &&
-          (label === NO_LABEL || term.label === NO_LABEL);
-        return term.label !== label && !clashes;
-      });
-      if (choice === "include") others.push(label);
-      if (choice === "exclude") others.push(EXCLUDE + label);
-      view.labels = others.sort();
+      view.labels = withLabelChoice(view.labels, label, choice);
       render();
     }
-
-    /** A click on a label in the label menu: off, then include, then exclude, then off again. */
-    const NEXT_CHOICE: Record<LabelChoice, LabelChoice> = {
-      off: "include",
-      include: "exclude",
-      exclude: "off",
-    };
 
     function showPreset(name: Preset): void {
       view.statuses = [...PRESETS[name]];

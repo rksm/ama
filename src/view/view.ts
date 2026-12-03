@@ -166,6 +166,47 @@ export function readLabelFilter(value: string | null): string[] | string {
   return labels;
 }
 
+/** What a label filter does with a label, or with NO_LABEL: show only those with it, hide them, or neither. */
+export type LabelChoice = "off" | "include" | "exclude";
+
+/** A click on a label in a label menu: off, then include, then exclude, then off again. */
+export const NEXT_CHOICE: Record<LabelChoice, LabelChoice> = {
+  off: "include",
+  include: "exclude",
+  exclude: "off",
+};
+
+export function labelChoice(
+  terms: readonly string[],
+  label: string,
+): LabelChoice {
+  if (terms.includes(label)) return "include";
+  return terms.includes(EXCLUDE + label) ? "exclude" : "off";
+}
+
+/**
+ * The label filter's terms with `choice` for `label`. Including "No label"
+ * turns the other included labels off, and including any of them turns "No
+ * label" off. Excluded labels stay.
+ */
+export function withLabelChoice(
+  terms: readonly string[],
+  label: string,
+  choice: LabelChoice,
+): string[] {
+  const others = terms.filter((t) => {
+    const term = readLabelTerm(t);
+    const clashes =
+      choice === "include" &&
+      !term.excluded &&
+      (label === NO_LABEL || term.label === NO_LABEL);
+    return term.label !== label && !clashes;
+  });
+  if (choice === "include") others.push(label);
+  if (choice === "exclude") others.push(EXCLUDE + label);
+  return others.sort();
+}
+
 /** Whether `labels` pass the label filter's `terms`. */
 export function matchesLabels(
   labels: readonly string[],

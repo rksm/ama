@@ -249,9 +249,9 @@ export function paths(text: string): string[] {
   return found;
 }
 
-/** HTML for one line of text, such as a summary line with `code`. */
-export function inline(text: string): string {
-  return replies.renderInline(text);
+/** HTML for one line of text, such as a summary line with `code` or a line of a note, resolving bare `ama:<id>` links against `machine`. */
+export function inline(text: string, machine?: string): string {
+  return replies.renderInline(text, { machine });
 }
 
 /** A part of a prompt or a reply that "w b" offers to copy alone. */

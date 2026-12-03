@@ -242,7 +242,8 @@ export function workspaceGroups<
   return [...groups.values()];
 }
 
-function dayLabel(ms: number, now: number): string {
+/** The day of `ms` as a group's label: "Today", "Yesterday", or a date such as "Fri 30 Oct". */
+export function dayLabel(ms: number, now: number): string {
   const today = new Date(now);
   const yesterday = new Date(
     today.getFullYear(),

@@ -135,6 +135,8 @@ export function createPoint(options: {
   selectEdge: (edge: "first" | "last") => void;
   /** The part of the page that holds a block, such as its conversation or a box above the prompt box. */
   part: (block: HTMLElement) => string;
+  /** The CSS selector of what in a block is no text of the block, such as the notes beside it, which have a point of their own. */
+  skip?: string;
   /** A move went on below the last text (EDGE), into the prompt box: the view goes to the bottom and follows it again. */
   below: () => void;
   /**
@@ -156,6 +158,8 @@ export function createPoint(options: {
   signal: AbortSignal;
 }): Point {
   const { view, signal } = options;
+  /** What in a block is no text of the conversation: its head, its buttons, and options.skip. */
+  const notText = `.head, button${options.skip ? `, ${options.skip}` : ""}`;
   /** Whether the mark is active, so that a move selects from it, also while the selection is still empty. */
   let marked = false;
   /**
@@ -207,6 +211,7 @@ export function createPoint(options: {
   /** The block that holds the node. */
   function blockOf(node: Node | null): HTMLElement | null {
     const element = node instanceof Element ? node : node?.parentElement;
+    if (options.skip && element?.closest(options.skip)) return null;
     const block = element?.closest<HTMLElement>(options.blocks);
     return block && view.contains(block) ? block : null;
   }
@@ -240,9 +245,7 @@ export function createPoint(options: {
   /** Whether the page shows the text node as text of the conversation: not hidden, as in a folded block, and no head or button. */
   function rendered(node: Node): boolean {
     const parent = node.parentElement;
-    return (
-      !!parent && parent.checkVisibility() && !parent.closest(".head, button")
-    );
+    return !!parent && parent.checkVisibility() && !parent.closest(notText);
   }
 
   /** The texts with words after or before a node, in the order of the page. */
