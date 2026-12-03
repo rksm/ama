@@ -224,6 +224,14 @@ export function createMargin(options: {
     if (signal.aborted || !list) return;
     if (heard) editor.heard();
     const editing = editor.current();
+    // The edit's field has the focus, or lost it with its block's old node,
+    // which the conversation took out before this render when it built the
+    // block again. The move below takes the focus too, and gives it back.
+    const refocus =
+      editing &&
+      (document.activeElement === editing.field ||
+        (!editing.field.isConnected &&
+          document.activeElement === document.body));
     const notes = agent
       ? [...store.notes.values()].filter((n) => isNoteOf(n, agent))
       : [];
@@ -261,12 +269,16 @@ export function createMargin(options: {
       placeChildren(margin, nav ? [...els, nav as HTMLElement] : els);
     }
     for (const id of shown.keys()) if (!keep.has(id)) shown.delete(id);
-    if (current !== null && !keep.has(current)) leave(false);
-    // A move of the edited note's element took its field's focus, and so did
-    // the removal of its block's old node, when the conversation built the
-    // block again before this render.
+    if (current !== null && !keep.has(current)) {
+      // lessismore: the edit of a note whose block left the page, as an
+      // older page when the conversation's stream opened again, ends and
+      // saves. Revisit when that happens in use.
+      if (editing?.id === current)
+        echo("The note's block left the page: its edit ended and saves");
+      leave(false);
+    }
     const field = editor.current()?.field;
-    if (field?.isConnected && document.activeElement === document.body)
+    if (refocus && field?.isConnected && document.activeElement !== field)
       field.focus({ preventScroll: true });
     const segment = view.querySelector<HTMLElement>("#notes");
     const count = String(notes.length);

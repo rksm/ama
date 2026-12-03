@@ -628,16 +628,18 @@ async function sendKept(id: string, change: object): Promise<void> {
 const SAVE_MS = 600;
 
 /**
- * The saves of one note's edit, which outlive the field: they go out one
- * after the other, each with the revision that the last one answered.
+ * One note's edit in a view, which outlives its field while its saves go
+ * out. The saves go out one after the other, and each sends the note's
+ * newest text when its turn comes, with the revision of the note that the
+ * text builds on. So the last save sends the last text.
  */
 interface Saves {
   id: string;
-  /** The server's note that the field's text builds on. */
+  /** The server's note that `text` builds on. */
   base: Note;
-  queue: Promise<void>;
-  /** The field's text when its edit ended: an edit that opens again while the saves go out goes on from it. */
+  /** The note's newest text in this view. While an edit shows the note, its field holds it (textOf). */
   text: string;
+  queue: Promise<void>;
   /**
    * The other note of a change elsewhere that waits for Robert's choice. No
    * save goes out meanwhile: each one asks again.
@@ -698,7 +700,10 @@ export function noteEditor(options: {
   left?: () => void;
 }): NoteEditor {
   const { signal } = options;
-  const say = (text: string, stay = false) => echo(text, stay, signal);
+  const say = (text: string) => echo(text, false, signal);
+  // The saves outlive the view, and so do their failures and questions:
+  // the text is nowhere else.
+  const warn = (text: string) => echo(text, true);
   /** The saves of each note that this view edited, until they went out. */
   const saves = new Map<string, Saves>();
   let edit:
@@ -754,75 +759,94 @@ export function noteEditor(options: {
     options.resized?.();
   }
 
-  /** Saves `body` after the saves before it, unless the server has it. */
-  function save(target: Saves, body: string): void {
-    target.queue = target.queue.then(async () => {
-      const other = target.conflict;
-      if (other) ask(target, other, body);
-      if (other || body === target.base.body) return;
-      try {
-        const { note } = await postJson<{ note: Note }>(noteUrl(target.id), {
-          action: "edit",
-          rev: target.base.rev,
-          body,
-        });
-        target.base = note;
-      } catch (err) {
-        const other = err instanceof AnswerError ? err.reply?.note : undefined;
-        if (err instanceof AnswerError && err.status === 409 && other)
-          changedElsewhere(target, other as Note, body);
-        else say(`Saving the note failed: ${errorMessage(err)}`, true);
-      }
-    });
+  /** The note's newest text in this view. */
+  const textOf = (target: Saves): string =>
+    edit?.saves === target ? edit.field.value : target.text;
+
+  /** Makes `text` the note's newest text, also in the field while it shows the note. */
+  function putText(target: Saves, text: string): void {
+    target.text = text;
+    if (edit?.saves === target) setText(text);
   }
 
   /**
-   * The note changed elsewhere since the field's text built on it. When the
-   * other change kept the text and only added at its end, as an append, or
-   * changed no text, as a label, the field keeps its text, with the addition
-   * at its end. Else the palette asks which text stays.
+   * Saves the note's newest text after the saves before it, unless the
+   * server has it. The last save of a note that no edit shows ends its entry.
    */
-  function changedElsewhere(target: Saves, other: Note, sent: string): void {
-    const base = target.base.body.trimEnd();
-    // The field can hold more than the save sent: Robert typed on.
-    const mine = edit?.saves === target ? edit.field.value : sent;
-    if (other.body.startsWith(base)) {
-      const added = other.body.slice(base.length);
-      target.base = other;
-      const merged = added.trim() ? `${mine.trimEnd()}${added}` : mine;
-      if (merged !== mine) {
-        if (edit?.saves === target) setText(merged);
-        say("The note changed meanwhile: its addition is at the end");
-      }
-      save(target, merged);
-      return;
-    }
-    target.conflict = other;
-    ask(target, other, mine);
+  function save(target: Saves): void {
+    const step: Promise<void> = target.queue.then(async () => {
+      const body = textOf(target);
+      if (target.conflict) ask(target, target.conflict);
+      else if (body !== target.base.body) await send(target, body);
+      if (target.queue === step && !target.conflict && edit?.saves !== target)
+        saves.delete(target.id);
+    });
+    target.queue = step;
   }
 
-  /** Asks which text stays, the field's or the other change's. */
-  function ask(target: Saves, other: Note, sent: string): void {
-    const mine = () => (edit?.saves === target ? edit.field.value : sent);
-    const resolve = (text: string) => {
+  async function send(target: Saves, body: string): Promise<void> {
+    try {
+      const { note } = await postJson<{ note: Note }>(noteUrl(target.id), {
+        action: "edit",
+        rev: target.base.rev,
+        body,
+      });
+      target.base = note;
+    } catch (err) {
+      const other = err instanceof AnswerError ? err.reply?.note : undefined;
+      if (err instanceof AnswerError && err.status === 409 && other)
+        changedElsewhere(target, other as Note);
+      else warn(`Saving the note failed: ${errorMessage(err)}`);
+    }
+  }
+
+  /**
+   * The note changed elsewhere since its text here built on it. When the
+   * other change kept the text and only added at its end, as an append, or
+   * changed no text, as a label, the text here stays, with the addition at
+   * its end. Else the palette asks which text stays.
+   */
+  function changedElsewhere(target: Saves, other: Note): void {
+    const base = target.base.body.trimEnd();
+    if (!other.body.startsWith(base)) {
+      target.conflict = other;
+      ask(target, other);
+      return;
+    }
+    const added = other.body.slice(base.length);
+    target.base = other;
+    if (added.trim()) {
+      putText(target, `${textOf(target).trimEnd()}${added}`);
+      say("The note changed meanwhile: its addition is at the end");
+    }
+    save(target);
+  }
+
+  /**
+   * Asks which text stays, the note's text here or the other change's, which
+   * the newest note that the store heard of holds.
+   */
+  function ask(target: Saves, other: Note): void {
+    const resolve = (mine: boolean) => {
+      const heard = store.notes.get(target.id);
+      const latest = heard && heard.updated > other.updated ? heard : other;
       target.conflict = null;
-      target.base = other;
-      if (edit?.saves === target) setText(text);
-      save(target, text);
+      target.base = latest;
+      if (!mine) putText(target, latest.body);
+      save(target);
     };
     openPalette(
       [
         {
           label: "Keep my text, in place of the other change",
-          run: () => resolve(mine()),
+          run: () => resolve(true),
         },
         {
           label: "Take the other text, and drop my edit",
-          run: () => resolve(other.body),
+          run: () => resolve(false),
         },
       ],
       `The note ${shortTitle(other)} changed elsewhere while you edited it`,
-      { signal },
     );
   }
 
@@ -838,7 +862,7 @@ export function noteEditor(options: {
     clearTimeout(edit.timer);
     edit.timer = undefined;
     const { saves: target, field } = edit;
-    if (!keepalive) save(target, field.value);
+    if (!keepalive) save(target);
     else if (!target.conflict && field.value !== target.base.body)
       void sendKept(target.id, {
         action: "edit",
@@ -904,9 +928,9 @@ export function noteEditor(options: {
     const { host, field, saves: target } = edit;
     const index = field.selectionStart;
     const top = caret()?.top ?? host.getBoundingClientRect().top;
-    flush();
     const text = field.value;
     target.text = text;
+    flush();
     edit = null;
     if (document.activeElement === field) field.blur();
     const note: Note = { ...target.base, body: text };
@@ -921,9 +945,6 @@ export function noteEditor(options: {
       host.innerHTML = "";
       return null;
     }
-    void target.queue.then(() => {
-      if (edit?.saves !== target && !target.conflict) saves.delete(target.id);
-    });
     renderInto(host, note);
     return { host, note, index, top };
   }
@@ -965,9 +986,8 @@ export function noteEditor(options: {
       if (edit) close();
       // While the saves of an earlier edit go out, the store may not know
       // their text yet: the edit goes on from it.
-      const going = saves.get(note.id);
       const target = savesOf(note, fresh);
-      const field = build(host, note, target, going?.text ?? note.body);
+      const field = build(host, note, target, target.text);
       if (focus) field.focus({ preventScroll: true });
       const length = field.value.length;
       const [start, end] = Array.isArray(at) ? at : [at, at];

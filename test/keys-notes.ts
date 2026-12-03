@@ -329,6 +329,33 @@ test("an edit keeps a change from elsewhere in the meantime, with the addition a
   await until(`!${FIELD}`);
 });
 
+test("a change of the same text elsewhere asks at ESC, and the other text, once taken, stays through the next edit", async () => {
+  await press("e");
+  await until(`document.activeElement === ${FIELD}`);
+  const before = await noteById(plan);
+  if (!before) throw new Error("no note");
+  // One key, the change elsewhere, and ESC, well within the field's pause.
+  await type("?");
+  const other = before.body.replace("The relay waits.", "The relay goes.");
+  await api(`api/notes/${plan}`, {
+    action: "edit",
+    rev: before.rev,
+    body: other,
+  });
+  await press("ESC");
+  await until(`document.getElementById("palette").open`);
+  await type("take the other");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  await press("e");
+  await until(`document.activeElement === ${FIELD}`);
+  expect(await js<string>(`${FIELD}.value`)).toBe(other);
+  await press("ESC");
+  await until(`!${FIELD}`);
+  await Bun.sleep(300);
+  expect((await noteById(plan))?.body).toBe(other);
+});
+
 test("N writes a note on the block of the selected text, with the text as a quote", async () => {
   await press("ESC");
   await until(`!document.querySelector(".mnote.selected")`);
