@@ -790,6 +790,17 @@ test("the stream prints the running reply, ends with its input, and ends when th
   first.child.stdin.end();
   expect(await first.child.exited).toBe(0);
 
+  // A stream whose input is already closed exits right away instead of
+  // stranding `once(conn, "connect")` when stdin EOF races the connect.
+  const closed = Bun.spawn([process.execPath, MAIN, "agent", "stream", "a1"], {
+    env: env as Record<string, string>,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  closed.stdin.end();
+  expect(await closed.exited).toBe(0);
+
   // A close ends the stream, and the socket that is gone ends the command.
   const second = stream();
   await second.until(() => true);

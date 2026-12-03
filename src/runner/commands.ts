@@ -428,25 +428,37 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const id = oneId(positionals);
     // Typed by a cast: TypeScript narrows a plain null to it for good.
     let conn = null as Socket | null;
-    let stopped = false;
+    const stop = new AbortController();
     void (async () => {
-      for await (const _ of Bun.stdin.stream());
-      stopped = true;
+      try {
+        for await (const _ of Bun.stdin.stream());
+      } catch {
+        // A broken stdin ends the stream as EOF does.
+      }
+      stop.abort();
+      conn?.on("error", () => {});
       conn?.destroy();
     })();
     // A reload of the logic ends the stream, and the next logic answers a
     // new one. A socket that refuses ends it for good: the agent closed.
-    while (!stopped) {
+    while (!stop.signal.aborted) {
       conn = createConnection(socketFile(paths, id));
-      const open = await once(conn, "connect").then(
+      // Pass the signal so destroying `conn` before "connect" still settles
+      // `once`, rather than leaving a pending top-level await that spins Bun.
+      const open = await once(conn, "connect", { signal: stop.signal }).then(
         () => true,
         (err) => {
+          if (stop.signal.aborted) return false;
           const code = (err as { code?: string }).code;
           if (code === "ECONNREFUSED" || code === "ENOENT") return false;
           throw err;
         },
       );
-      if (!open) return 0;
+      if (!open || stop.signal.aborted) {
+        conn.on("error", () => {});
+        conn.destroy();
+        return 0;
+      }
       // The client keeps its side open: its end would end the stream.
       conn.write(`${JSON.stringify({ type: "stream" })}\n`);
       let answer: RunnerAnswer | null = null;
@@ -461,6 +473,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       }
       // An older logic has no stream.
       if (answer?.ok === false) throw new Error(String(answer.message));
+      if (stop.signal.aborted) return 0;
       // Without a pause, a logic that ends each stream at once would spin.
       await Bun.sleep(200);
     }
