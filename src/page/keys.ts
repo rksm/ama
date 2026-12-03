@@ -416,6 +416,11 @@ export const WINDOWS = {
       keys: ["C-x r L"],
     },
     {
+      name: "search-sessions",
+      label: "Search all sessions",
+      keys: ["M-s r"],
+    },
+    {
       name: "previous-buffer",
       label: "Show the window's previous buffer",
       keys: ["C-x ←"],
@@ -851,17 +856,6 @@ export const STATS_PAGE = {
 export const QUOTA_PAGE = {
   name: "quota",
   label: "Open the quota page",
-  keys: [],
-} as const;
-
-/**
- * Opens the search of all sessions' transcripts (search.ts). The other
- * pages bind it, without default keys: config.yaml's keys section can give
- * it some.
- */
-export const SEARCH_SESSIONS = {
-  name: "search-sessions",
-  label: "Search all sessions",
   keys: [],
 } as const;
 
@@ -1456,7 +1450,6 @@ export const OVERVIEW = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
-      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
     ],
   },
@@ -1819,7 +1812,6 @@ export const CONVERSATION = [
       RECENTLY_CLOSED,
       STATS_PAGE,
       QUOTA_PAGE,
-      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
       { ...FETCH_QUOTA, keys: [] },
       {
@@ -2046,7 +2038,6 @@ export const CLOSED = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       STATS_PAGE,
       QUOTA_PAGE,
-      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
@@ -2130,7 +2121,6 @@ export const STATS = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       QUOTA_PAGE,
-      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
       HELP,
     ],
@@ -2231,7 +2221,6 @@ export const QUOTA = [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
       RECENTLY_CLOSED,
       STATS_PAGE,
-      SEARCH_SESSIONS,
       MANAGE_GLOBAL_MCP,
       HELP,
     ],

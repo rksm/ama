@@ -1083,7 +1083,7 @@ export function openSearch(
     }
     render();
     // An empty search waits for its text.
-    if (!query.q && !start.place && inActiveWindow(root)) input.focus();
+    if (!query.q && inActiveWindow(root)) input.focus();
 
     const scrollY = savedView?.scrollY;
     if (typeof scrollY === "number") root.scrollTop = scrollY;

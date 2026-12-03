@@ -3424,7 +3424,6 @@ export function openOverview(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
-      "search-sessions": () => go(root, "/search"),
 
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

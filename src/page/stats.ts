@@ -1417,7 +1417,6 @@ export function openStats(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       quota: () => go(root, "/quota"),
-      "search-sessions": () => go(root, "/search"),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 

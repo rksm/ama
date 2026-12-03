@@ -946,6 +946,15 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "switch-to-buffer": switchToBuffer,
   "all-pins": allPins,
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
+  // M-s r on the search page goes to its query, which keeps its text.
+  "search-sessions": () => {
+    const window = activeWindow();
+    if (!window || bufferOf(window.address) !== "/search")
+      return show(active, "/search");
+    const input = windowElement(active).querySelector<HTMLInputElement>("#q");
+    input?.focus();
+    input?.select();
+  },
   "previous-buffer": () => {
     const window = activeWindow();
     if (window?.back.length) setWindows([previousBuffer(window)]);

@@ -551,6 +551,54 @@ test("the overview's ama menu opens the search, which runs only on RET, on each 
   ).toEqual(["TamperMonkey", "tampermonkey"]);
 });
 
+test("M-s r opens the search from any page, also from a prompt box, and on the search goes to the query", async () => {
+  await load(base);
+  await until(`!!document.querySelector('[data-ctl="app"]')`);
+  // The ama menu names the key.
+  await js(`document.querySelector('[data-ctl="app"]').click()`);
+  await until(`document.querySelector(".menu")?.matches(":popover-open")`);
+  expect(
+    await js<string>(
+      `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.textContent.startsWith("Search all sessions")).querySelector("kbd")?.textContent`,
+    ),
+  ).toBe("M-s r");
+  await press("ESC");
+  await until(`!document.querySelector(".menu")?.matches(":popover-open")`);
+
+  await press("M-s r");
+  await until(`location.pathname === "/search"`);
+  await until(`document.activeElement?.id === "q"`);
+  await type("TamperMonkey");
+  await press("RET");
+  await searched();
+  expect(await focused()).not.toBe("q");
+
+  // On the search, the key goes to the query and selects it.
+  await press("M-s r");
+  await until(`document.activeElement?.id === "q"`);
+  expect(
+    await js<boolean>(
+      `document.activeElement.selectionStart === 0 && document.activeElement.selectionEnd === "TamperMonkey".length`,
+    ),
+  ).toBe(true);
+  expect(await address()).toBe("/search?q=TamperMonkey");
+
+  // From a conversation's prompt box, after the search above left its place
+  // in the tab, a new search waits for its text in the field.
+  await press("ESC");
+  await press("n n");
+  expect(await selected()).toEqual(["m:local:found-a:0"]);
+  await press("RET");
+  await until(`location.pathname === "/agents/local/found-a"`);
+  await until(`!!document.querySelector(".window.active #dock textarea")`);
+  await js(`document.querySelector(".window.active #dock textarea").focus()`);
+  await press("M-s r");
+  await until(`location.pathname === "/search"`);
+  await until(`document.activeElement?.id === "q"`);
+  expect(await address()).toBe("/search");
+  expect(await js<string>(`document.activeElement.value`)).toBe("");
+});
+
 test("n and p move over the lines, M-n and M-p over the sessions, and TAB folds one, S-TAB all", async () => {
   await load(new URL("search?q=TamperMonkey", base).href);
   await searched();
