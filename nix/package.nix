@@ -13,6 +13,7 @@
   findutils,
   flock,
   gnutar,
+  ripgrep,
   omnisession,
 }:
 let
@@ -85,6 +86,7 @@ stdenvNoCC.mkDerivation {
     # launcher's Bun, which the compiled build cannot stand in for. The
     # Antigravity harness switch runs `omni` on the agent's machine, so the
     # runner's own executable (`libexec/all-my-agents/ama`) gets this PATH too.
+    # The session search (`ama agent search`) runs ripgrep on the agent's machine.
     for program in $out/bin/ama $out/libexec/all-my-agents/ama $out/libexec/all-my-agents/rollback $out/libexec/all-my-agents/launchd-serve; do
       wrapProgram $program \
         --prefix PATH : ${
@@ -95,6 +97,7 @@ stdenvNoCC.mkDerivation {
             findutils
             flock
             gnutar
+            ripgrep
             omnisession
           ]
         }
