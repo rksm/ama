@@ -582,6 +582,7 @@ keys:
     stage-prompt: [C-M-s]
     pop-staged-prompt: [C-M-S]
     take-out-queued: [C-c u]
+    steer-queued: [C-c s]
     immediate-send: []
     immediate-send-on: []
     immediate-send-off: []
