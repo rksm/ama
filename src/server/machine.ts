@@ -142,9 +142,6 @@ export interface MachineClient {
   stop(): void;
 }
 
-/** SSH could not reach the machine, so no runner got the request. */
-export class Unreachable extends Error {}
-
 /** A machine command that failed, with what it printed before, such as the agents that a resume after a boot resumed. */
 export class CommandFailed extends Error {
   constructor(
@@ -152,6 +149,17 @@ export class CommandFailed extends Error {
     readonly output: string,
   ) {
     super(message);
+  }
+}
+
+/**
+ * SSH could not reach the machine, so no runner got the request and no
+ * command ran. A failed command, so the callers of `run` that read what a
+ * command printed before it failed read nothing.
+ */
+export class Unreachable extends CommandFailed {
+  constructor(message: string, output = "") {
+    super(message, output);
   }
 }
 
@@ -318,10 +326,12 @@ export function connectMachine(
         timeoutMs,
       );
       if (code !== 0) {
-        throw new CommandFailed(
-          stderr.trim() || `ama ${args.join(" ")} ended with the code ${code}`,
-          stdout,
-        );
+        const why =
+          stderr.trim() || `ama ${args.join(" ")} ended with the code ${code}`;
+        // ssh ends with 255 when it cannot reach the machine; ama never does.
+        throw target.ssh && code === 255
+          ? new Unreachable(why, stdout)
+          : new CommandFailed(why, stdout);
       }
       return stdout;
     },

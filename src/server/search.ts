@@ -115,7 +115,7 @@ export function searchMachines(
             },
             results: [],
           };
-        const args = searchArgs(
+        const request = searchRequest(
           query,
           excludedId(query.excludeAgent, target, targets),
           folders,
@@ -124,7 +124,11 @@ export function searchMachines(
         try {
           const output = await inTurn(machine, signal, () => {
             started = Date.now();
-            return machine.run(args, undefined, answerMs);
+            return machine.run(
+              ["agent", "search", "--json"],
+              JSON.stringify(request),
+              answerMs,
+            );
           });
           const answer = JSON.parse(output) as MachineSearchAnswer;
           const results = answer.sessions
@@ -171,32 +175,28 @@ export function searchMachines(
   };
 }
 
-/** The machine command of the query, as the runner's `ama agent search` takes it. */
-function searchArgs(
+/**
+ * What `ama agent search --json` reads on stdin. The query and the folders
+ * are free text, so they never go on the command line: SSH joins its words
+ * for the remote shell, and a word that starts with "-" reads as a flag.
+ */
+function searchRequest(
   query: SearchQuery,
-  excludeId: string | null,
+  excludeAgent: string | null,
   folders: string[],
-): string[] {
-  return [
-    "agent",
-    "search",
-    "--query",
-    query.q,
-    ...(query.regex ? ["--regex"] : []),
-    ...(query.word ? ["--word"] : []),
-    "--case",
-    query.case,
-    "--state",
-    query.state,
-    "--harness",
-    query.harness,
-    "--limit",
-    String(query.limit),
-    ...(excludeId ? ["--exclude-agent", excludeId] : []),
-    "--timeout",
-    String(MACHINE_SEARCH_TIMEOUT_MS),
-    ...folders.flatMap((dir) => ["--folder", dir]),
-  ];
+) {
+  return {
+    q: query.q,
+    regex: query.regex,
+    word: query.word,
+    case: query.case,
+    state: query.state,
+    harness: query.harness,
+    limit: query.limit,
+    ...(excludeAgent && { excludeAgent }),
+    timeout: MACHINE_SEARCH_TIMEOUT_MS,
+    ...(folders.length && { folders }),
+  };
 }
 
 /**

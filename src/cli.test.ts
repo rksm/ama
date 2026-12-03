@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   closedMarkdown,
+  codeSpan,
   markdown,
   parseCommand,
   pricesMarkdown,
@@ -1168,6 +1169,13 @@ test("search Markdown shows the machines, then each session with its links, resu
   expect(searchMarkdown({ ...SEARCH, results: [] }, NOW)).toEndWith(
     "\n\nNo sessions match.",
   );
+});
+
+test("a resume command's code span holds its backticks", () => {
+  expect(codeSpan("codex resume '019b'")).toBe("`codex resume '019b'`");
+  expect(codeSpan("cd '/a`b' && x")).toBe("``cd '/a`b' && x``");
+  expect(codeSpan("cd '/a``b' && x")).toBe("```cd '/a``b' && x```");
+  expect(codeSpan("`x` y")).toBe("`` `x` y ``");
 });
 
 test("search asks the dashboard and prints its answer as JSON or Markdown", async () => {

@@ -10,7 +10,12 @@ import type {
 import { type ClosedEntry, ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
-import { CommandFailed, type MachineClient, type Target } from "./machine.ts";
+import {
+  CommandFailed,
+  type MachineClient,
+  type Target,
+  Unreachable,
+} from "./machine.ts";
 import { agentOf } from "./records.ts";
 import { searchMachines } from "./search.ts";
 import { Store, summaryKey } from "./state.ts";
@@ -33,19 +38,25 @@ const QUERY: SearchQuery = {
   excludeAgent: null,
 };
 
-/** A machine that answers each search with `answer(args, timeoutMs)`, and records the arguments. */
+/** What a machine got: the command's words, and the request on stdin. */
+interface Asked {
+  args: string[];
+  request: Record<string, unknown>;
+}
+
+/** A machine that answers each search with `answer(timeoutMs)`, and records what it got. */
 function machine(
-  answer: (args: string[], timeoutMs?: number) => Promise<string>,
-): MachineClient & { asked: string[][] } {
-  const asked: string[][] = [];
+  answer: (timeoutMs?: number) => Promise<string>,
+): MachineClient & { asked: Asked[] } {
+  const asked: Asked[] = [];
   return {
     asked,
     async call() {
       return { ok: true };
     },
-    run(args, _stdin, timeoutMs) {
-      asked.push(args);
-      return answer(args, timeoutMs);
+    run(args, stdin, timeoutMs) {
+      asked.push({ args, request: JSON.parse(String(stdin)) });
+      return answer(timeoutMs);
     },
     stream: () => ({ stop() {} }),
     stop() {},
@@ -142,7 +153,7 @@ test("the search asks every machine and tells how each one answered", async () =
     // Bun kills the command at its time limit.
     [
       "tuxedo",
-      machine(async (_args, timeoutMs = 0) => {
+      machine(async (timeoutMs = 0) => {
         await Bun.sleep(timeoutMs + 5);
         throw new CommandFailed("ama agent search ended with the code 143", "");
       }),
@@ -207,6 +218,27 @@ test("the search asks every machine and tells how each one answered", async () =
   expect(offline.asked).toEqual([]);
 });
 
+test("a machine that SSH cannot reach shows offline before the store notices", async () => {
+  const { store, closed } = setup();
+  const machines = new Map([
+    [
+      "tuxedo",
+      machine(async () => {
+        throw new Unreachable("ssh: connect to host tuxedo: No route to host");
+      }),
+    ],
+  ]);
+  const answer = await searchMachines(store, machines, closed)(
+    QUERY,
+    [tuxedo],
+    new AbortController().signal,
+  );
+  expect(answer.machines[0]).toMatchObject({
+    status: "offline",
+    error: "ssh: connect to host tuxedo: No route to host",
+  });
+});
+
 test("a machine gets the query, the agent to leave out, and the profiles' folders", async () => {
   const { store, closed } = setup();
   store.setConfig(
@@ -239,46 +271,51 @@ test("a machine gets the query, the agent to leave out, and the profiles' folder
     ["tuxedo", tux],
   ]);
   const search = searchMachines(store, machines, closed);
+  // Free text that SSH's remote shell or a flag parser would take apart.
+  const q = "fix the deploy $(rm -rf ~) `x` 'a|b'";
   await search(
-    { ...QUERY, regex: true, word: true, excludeAgent: "storm:me", limit: 5 },
+    {
+      ...QUERY,
+      q,
+      regex: true,
+      word: true,
+      excludeAgent: "storm:me",
+      limit: 5,
+    },
     [storm, tuxedo],
     new AbortController().signal,
   );
   expect(local.asked).toEqual([
-    [
-      "agent",
-      "search",
-      "--query",
-      "deploy",
-      "--regex",
-      "--word",
-      "--case",
-      "smart",
-      "--state",
-      "all",
-      "--harness",
-      "all",
-      "--limit",
-      "5",
-      "--exclude-agent",
-      "me",
-      "--timeout",
-      "25000",
-      "--folder",
-      "/home/sample/.claude-work",
-    ],
+    {
+      args: ["agent", "search", "--json"],
+      request: {
+        q,
+        regex: true,
+        word: true,
+        case: "smart",
+        state: "all",
+        harness: "all",
+        limit: 5,
+        excludeAgent: "me",
+        timeout: 25_000,
+        folders: ["/home/sample/.claude-work"],
+      },
+    },
   ]);
   // The agent to leave out runs on storm, not on tuxedo.
-  expect(tux.asked[0]).not.toContain("--exclude-agent");
+  expect(tux.asked[0]?.request.excludeAgent).toBeUndefined();
 
-  // A bare ID leaves the agent out everywhere.
+  // A bare ID leaves the agent out everywhere, and a query may start with "-".
   await search(
-    { ...QUERY, excludeAgent: "me" },
+    { ...QUERY, q: "-rf", excludeAgent: "me" },
     [storm, tuxedo],
     new AbortController().signal,
   );
-  expect(local.asked[1]).toContain("--exclude-agent");
-  expect(tux.asked[1]).toContain("--exclude-agent");
+  for (const machine of [local, tux])
+    expect(machine.asked[1]).toMatchObject({
+      args: ["agent", "search", "--json"],
+      request: { q: "-rf", excludeAgent: "me" },
+    });
 
   // machine=NAME asks that machine only.
   await search(

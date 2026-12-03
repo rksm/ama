@@ -531,10 +531,20 @@ export async function runCli(
       return 0;
     }
     if (command.name === "search") {
-      const answer = (await call(withQuery("/api/search"), {
-        timeout: false,
-        signal: AbortSignal.timeout(SEARCH_DEADLINE_MS),
-      })) as SearchAnswerJson;
+      const deadline = AbortSignal.timeout(SEARCH_DEADLINE_MS);
+      let answer: SearchAnswerJson;
+      try {
+        answer = (await call(withQuery("/api/search"), {
+          timeout: false,
+          signal: deadline,
+        })) as SearchAnswerJson;
+      } catch (err) {
+        if (!deadline.aborted) throw err;
+        throw new Failure(
+          `The session search found no answer within ${SEARCH_DEADLINE_MS / 60_000} minutes: a machine may be slow, or other searches ran first. Try again, or narrow it with --machine.`,
+          1,
+        );
+      }
       console.log(
         command.format === "json"
           ? JSON.stringify(answer, null, 2)
@@ -901,7 +911,7 @@ function resultLines(r: SearchResultJson, now: number): string[] {
   const lines = [`- **${title}** (${facts.join(" · ")})`];
   if (r.work) lines.push(`  ${oneLine(r.work)}`);
   if (r.resumeCommand)
-    lines.push(`  Resume on ${r.machine}: \`${r.resumeCommand}\``);
+    lines.push(`  Resume on ${r.machine}: ${codeSpan(r.resumeCommand)}`);
   for (const sn of r.snippets) {
     const what = [
       sn.kind,
@@ -920,3 +930,15 @@ function resultLines(r: SearchResultJson, now: number): string[] {
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * `text` as a Markdown code span: its fence is longer than any run of
+ * backticks in it, and a backtick at either end gets a space between it and
+ * the fence, which CommonMark strips.
+ */
+export function codeSpan(text: string): string {
+  const runs = text.match(/`+/g) ?? [];
+  const fence = "`".repeat(Math.max(0, ...runs.map((r) => r.length)) + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
