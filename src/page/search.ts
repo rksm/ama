@@ -487,6 +487,22 @@ export function openSearch(
     else update();
   }
 
+  /** s-k: the buffer as a fresh /search shows it, with the defaults of an empty address. */
+  function reset(): void {
+    running?.abort();
+    running = undefined;
+    query = queryOf(new URL("/search", address));
+    ran = null;
+    machines = [];
+    results = [];
+    folded.clear();
+    expanded.clear();
+    problem = "";
+    waiting = false;
+    if (shownActive()) showTitle(title());
+    update();
+  }
+
   function toggleExpanded(key: string): void {
     if (expanded.has(key)) expanded.delete(key);
     else expanded.add(key);
@@ -1100,6 +1116,13 @@ export function openSearch(
           ];
         act({ state: next ?? "all" });
         echo(`State: ${query.state}`, false, signal);
+      },
+      // The draft goes too, and the field waits for the next query.
+      "reset-search": () => {
+        input.value = "";
+        reset();
+        root.scrollTop = 0;
+        input.focus();
       },
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),

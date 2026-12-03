@@ -811,6 +811,7 @@ keys:
     toggle-word: [t w]
     cycle-case: [t c]
     cycle-state: [t s]
+    reset-search: [s-k]
   # The notes page at /notes.
   notes:
     new-note: [c, C-c n s]

@@ -2356,9 +2356,10 @@ The selected item is a line of the grep buffer: a session's heading, a match, th
 | =t= then =c= | case: ignore, smart, or sensitive, in turn |
 | =t= then =s= | state: all, open, closed, or outside, in turn |
 | =t= then =a= | toggle "Show sub-agents", as on the overview |
+| =s-k= | start over, also from the query's field: an empty query with the default switches, no answers, and the focus in the field (~reset-search~), as =s-k= starts an agent over on the other pages |
 | =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
 
-In the query's field, =RET= runs the search and gives the keys back to the lines. =ESC= and =C-g= put the query back and leave the field, since the field filters nothing as it changes. =M-s r= (~search-sessions~) goes to the query and selects its text, and on every other page, also from a text field such as the prompt box, opens the search page with the focus in its query.
+In the query's field, =RET= runs the search and gives the keys back to the lines. =ESC= and =C-g= put the query back and leave the field, since the field filters nothing as it changes. =s-k= empties it and starts the search over. =M-s r= (~search-sessions~) goes to the query and selects its text, and on every other page, also from a text field such as the prompt box, opens the search page with the focus in its query.
 
 ** Statuses
 

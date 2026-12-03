@@ -1093,6 +1093,44 @@ test("t s takes the state through all, open, closed, and outside, and searches a
   expect(await text("#tally b")).toBe("5 matches in 4 sessions");
 });
 
+test("s-k starts the search over, also from the query's field, and drops a late answer", async () => {
+  away.ms = 2500;
+  await load(new URL("search?q=TamperMonkey&case=smart&state=open", base).href);
+  await until(`!!document.querySelector("#results .line")`);
+  const value = () => js<string>(`document.getElementById("q").value`);
+  const fresh = async () => {
+    await until(`location.search === ""`);
+    expect(await lines()).toEqual([]);
+    expect(await text("#tally")).toBe("");
+    expect(await value()).toBe("");
+    expect(await focused()).toBe("q");
+    expect(await js<string>("document.title")).not.toContain("TamperMonkey");
+    expect(await text("#state .value")).toBe("all");
+    expect(
+      await js<string>(
+        `document.querySelector('[data-case="ignore"]').getAttribute("aria-pressed")`,
+      ),
+    ).toBe("true");
+  };
+  // From the lines, while "away" still searches: its answer shows nothing.
+  await press("s-k");
+  await fresh();
+  const before = asked.length;
+  await Bun.sleep(2600);
+  expect(await lines()).toEqual([]);
+  expect(asked.length).toBe(before);
+
+  // In the field, with a draft after a search: the draft goes too.
+  away.ms = 100;
+  await type("TamperMonkey");
+  await press("RET");
+  await searched();
+  await press("/");
+  await type("zzz");
+  await press("s-k");
+  await fresh();
+});
+
 test("PgDn and PgUp, C-v and M-v, scroll the page and leave the selection", async () => {
   await load(new URL("search?q=TamperMonkey", base).href);
   await searched();

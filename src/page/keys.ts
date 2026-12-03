@@ -2528,6 +2528,19 @@ export const SEARCH = [
     ],
   },
   {
+    title: "The search, also in the query field",
+    context: "everywhere",
+    commands: [
+      // As new-conversation starts an agent over on the other pages.
+      {
+        name: "reset-search",
+        label:
+          "Start over: an empty query, the default switches, and no answers",
+        keys: ["s-k"],
+      },
+    ],
+  },
+  {
     title: "The page",
     context: "list",
     commands: [
