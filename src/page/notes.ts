@@ -671,7 +671,8 @@ export function openNotes(
     }
 
     function toggleFold(key: string): void {
-      if (editor.current()) leaveEdit();
+      // The folds are the buffer's: an edit in any window may lose its note.
+      for (const view of views) view.leaveEdit();
       if (folded.has(key)) folded.delete(key);
       else folded.add(key);
       // The selected note's group folds: its heading takes the selection.
@@ -689,6 +690,7 @@ export function openNotes(
         say("The notes have no groups to fold");
         return;
       }
+      for (const view of views) view.leaveEdit();
       const allFolded = all.every((k) => folded.has(k));
       if (allFolded) folded.clear();
       else for (const k of all) folded.add(k);

@@ -620,8 +620,8 @@ export function toggleTaskOf(
 // The edit of a note
 
 /** Sends a change of a note while the page unloads: no answer comes back to a page. */
-async function sendKept(id: string, change: object): Promise<void> {
-  await fetch(noteUrl(id), {
+async function sendKept(url: string, change: object): Promise<void> {
+  await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(change),
@@ -637,9 +637,11 @@ const SAVE_MS = 600;
  * its text. The saves go out one after the other, and each sends the
  * note's newest text when its turn comes, with the revision of the note
  * that the text builds on. So the last save sends the last text. A text
- * whose save failed, or whose question has no answer yet, waits here, and
- * its save runs again at each change of the notes that the view hears,
- * when the view goes, and when the page unloads.
+ * whose save failed waits here, and its save runs again at each change of
+ * the notes that the view hears, when the view goes, and when the page
+ * unloads. A text whose question has no answer asks again at its note's
+ * next save, and becomes a note of its own when the view goes or the page
+ * unloads.
  */
 interface Saves {
   id: string;
@@ -801,10 +803,24 @@ export function noteEditor(options: {
     });
   }
 
-  /** The texts that wait, as after a failed save or a question without an answer: their saves run again. */
+  /** The texts that wait after a failed save: their saves run again, also the open edit's while Robert pauses. */
   function retry(): void {
-    for (const target of saves.values())
-      if (target !== edit?.saves && !target.pending) save(target);
+    for (const target of saves.values()) {
+      const typing = edit?.saves === target && edit.timer !== undefined;
+      const saved = textOf(target) === target.base.body;
+      if (!target.pending && !target.conflict && !typing && !saved)
+        save(target);
+    }
+  }
+
+  /** The text of a question without an answer, as a note of its own, when its view or page goes. */
+  function copyOf(target: Saves): NoteDraft {
+    return {
+      body: textOf(target),
+      labels: target.base.labels,
+      done: false,
+      sources: target.base.sources.map(({ link, what }) => ({ link, what })),
+    };
   }
 
   async function send(target: Saves, body: string): Promise<void> {
@@ -819,7 +835,7 @@ export function noteEditor(options: {
       const other = err instanceof AnswerError ? err.reply?.note : undefined;
       const title = shortTitle(target.base);
       if (err instanceof AnswerError && err.status === 409 && other)
-        changedElsewhere(target, other as Note);
+        changedElsewhere(target, other as Note, body);
       else if (err instanceof AnswerError && err.status === 404) {
         saves.delete(target.id);
         warn(`The note ${title} went elsewhere: its last text is not saved`);
@@ -836,7 +852,14 @@ export function noteEditor(options: {
    * changed no text, as a label, the text here stays, with the addition at
    * its end. Else the palette asks which text stays.
    */
-  function changedElsewhere(target: Saves, other: Note): void {
+  function changedElsewhere(target: Saves, other: Note, sent: string): void {
+    // The server has the text already, as when the answer of a save got
+    // lost and the save went again.
+    if (other.body === sent || other.body === textOf(target)) {
+      target.base = other;
+      save(target);
+      return;
+    }
     const base = target.base.body.trimEnd();
     if (!other.body.startsWith(base)) {
       target.conflict = other;
@@ -982,9 +1005,10 @@ export function noteEditor(options: {
     return { top: box.top, left: box.left, height: box.height };
   }
 
-  // The page unloads: each text that the server lacks goes, and a new note
-  // that stayed empty goes again, with requests that outlive the page, at
-  // once, past the queues.
+  // The page unloads: each text that the server lacks goes, a text whose
+  // question has no answer as a note of its own, and a new note that stayed
+  // empty goes again, with requests that outlive the page, at once, past
+  // the queues.
   // lessismore: a save that is still on its way makes such a request
   // conflict, and a browser sends none whose body passes 64 KiB, so the
   // last keys' change is lost then. Revisit when a reload loses text in use.
@@ -994,9 +1018,10 @@ export function noteEditor(options: {
       for (const target of saves.values()) {
         const body = textOf(target);
         if (target.fresh && !body.trim())
-          void sendKept(target.id, { action: "delete" });
-        else if (!target.conflict && body !== target.base.body)
-          void sendKept(target.id, {
+          void sendKept(noteUrl(target.id), { action: "delete" });
+        else if (target.conflict) void sendKept("/api/notes", copyOf(target));
+        else if (body !== target.base.body)
+          void sendKept(noteUrl(target.id), {
             action: "edit",
             rev: target.base.rev,
             body,
@@ -1005,11 +1030,21 @@ export function noteEditor(options: {
     },
     { signal },
   );
-  // The view goes: the edit ends as ESC ends it, and the texts that wait
-  // get a last save.
+  // The view goes: the edit ends as ESC ends it, the texts that wait get a
+  // last save, and a text whose question has no answer becomes a note of
+  // its own.
   signal.addEventListener("abort", () => {
     close();
     retry();
+    for (const target of saves.values()) {
+      if (!target.conflict) continue;
+      const title = shortTitle(target.base);
+      createNote(copyOf(target)).then(
+        () => warn(`Your text of the note ${title} is a note of its own now`),
+        (err) =>
+          warn(`Your text of the note ${title} is lost: ${errorMessage(err)}`),
+      );
+    }
   });
 
   return {
