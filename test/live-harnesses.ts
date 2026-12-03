@@ -85,6 +85,14 @@ const FILE_WORD = "brindlewick";
 const REWIND_WORD = "tanglewood";
 /** A made-up word that Antigravity's edit replaces WORD with. */
 const EDIT_WORD = "copperfinch";
+/**
+ * Made-up words that the Antigravity check's tool files hold, which each
+ * switch must carry. Words, not tokens: Codex once redacted a value named
+ * CLAUDE_TOKEN_8520 as a secret.
+ */
+const AGY_TOOL_WORD = "gorsemantle";
+const CLAUDE_TOOL_WORD = "thistlecomb";
+const CODEX_TOOL_WORD = "marrowfen";
 
 const REPO = new URL("..", import.meta.url).pathname;
 const session = `ama-test-${process.pid}-1`;
@@ -601,7 +609,10 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   await ama(["agent", "prompt", id], FIRST_REPLY);
   now = await settle(id);
   expect(now.activity).toBe("idle");
-  expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+  const resumedReply = (await ama(["agent", "read", id])).toLowerCase();
+  expect(resumedReply).toContain("pong");
+  // The edit below relies on no reply of the agent's naming WORD.
+  expect(resumedReply).not.toContain(WORD);
 
   // A fork copies the SQLite store and transcript into its own data folder.
   started.push(forkId);
@@ -631,47 +642,12 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   await checkClear(forkId);
   await ama(["agent", "close", forkId]);
 
-  // A rewind cuts SQLite in place and restarts agy acp so the next prompt
-  // forgets the dropped turn and keeps the earlier one.
-  await ama(
-    ["agent", "prompt", id],
-    `Remember the second made-up codeword ${REWIND_WORD} for later. Reply with exactly one word: noted`,
-  );
-  now = await settle(id);
-  expect(now.activity).toBe("idle");
-  expect((await ama(["agent", "read", id])).toLowerCase()).toContain("noted");
-  const beforeRewind = await newestPage(agentOf(now), null);
-  const rewindEntry = beforeRewind?.entries.find(
-    (e) => e.kind === "prompt" && e.text.includes(REWIND_WORD),
-  );
-  const rewindPromptId =
-    rewindEntry?.kind === "prompt" ? rewindEntry.id : undefined;
-  expect(rewindPromptId).toBeTruthy();
-  await ama(
-    ["agent", "call", id],
-    JSON.stringify({
-      type: "rewind",
-      conversation: now.conversation?.value,
-      prompt: rewindPromptId,
-      files: false,
-    }),
-  );
-  expect((await record(id)).conversation?.rewind?.prompt).toBe(rewindPromptId);
-  await ama(
-    ["agent", "prompt", id],
-    "Without running any tool: list every made-up codeword I asked you to remember in this conversation, separated by spaces.",
-  );
-  now = await settle(id);
-  expect(now.activity).toBe("idle");
-  const afterRewindReply = (await ama(["agent", "read", id])).toLowerCase();
-  expect(afterRewindReply).toContain(WORD);
-  expect(afterRewindReply).not.toContain(REWIND_WORD);
-  const afterRewindPage = await newestPage(agentOf(now), null);
-  expect(afterRewindPage?.entries.some((e) => e.kind === "rewind")).toBe(true);
-
   // An edit copies the conversation, rewrites prompt 0 in SQLite and the
-  // transcript, and switches the agent onto the copy.
-  const firstPrompt = afterRewindPage?.entries.find(
+  // transcript, and switches the agent onto the copy. It keeps every later
+  // turn, so it comes before any reply of the agent's names WORD: the model
+  // would take the codeword from such a reply.
+  const beforeEdit = await newestPage(agentOf(now), null);
+  const firstPrompt = beforeEdit?.entries.find(
     (e) => e.kind === "prompt" && e.text.includes(WORD),
   );
   expect(firstPrompt).toBeDefined();
@@ -717,15 +693,56 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   expect(afterEditReply).toContain(EDIT_WORD);
   expect(afterEditReply).not.toContain(WORD);
 
-  // Run a shell command in Antigravity so the switch carries tool history too.
-  await writeFile(join(folder, "agy-tool.txt"), "TOOL_TOKEN_7419\n");
+  // A rewind cuts SQLite in place and restarts agy acp so the next prompt
+  // forgets the dropped turn and keeps the earlier one: here in the edited
+  // copy.
   await ama(
     ["agent", "prompt", id],
-    "Run the shell command `cat agy-tool.txt` in the current folder and reply with the token it prints only.",
+    `Remember the second made-up codeword ${REWIND_WORD} for later. Reply with exactly one word: noted`,
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
-  expect(await ama(["agent", "read", id])).toContain("TOOL_TOKEN_7419");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain("noted");
+  const beforeRewind = await newestPage(agentOf(now), null);
+  const rewindEntry = beforeRewind?.entries.find(
+    (e) => e.kind === "prompt" && e.text.includes(REWIND_WORD),
+  );
+  const rewindPromptId =
+    rewindEntry?.kind === "prompt" ? rewindEntry.id : undefined;
+  expect(rewindPromptId).toBeTruthy();
+  await ama(
+    ["agent", "call", id],
+    JSON.stringify({
+      type: "rewind",
+      conversation: now.conversation?.value,
+      prompt: rewindPromptId,
+      files: false,
+    }),
+  );
+  expect((await record(id)).conversation?.rewind?.prompt).toBe(rewindPromptId);
+  await ama(
+    ["agent", "prompt", id],
+    "Without running any tool: list every made-up codeword I asked you to remember in this conversation, separated by spaces.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  const afterRewindReply = (await ama(["agent", "read", id])).toLowerCase();
+  expect(afterRewindReply).toContain(EDIT_WORD);
+  expect(afterRewindReply).not.toContain(REWIND_WORD);
+  const afterRewindPage = await newestPage(agentOf(now), null);
+  expect(afterRewindPage?.entries.some((e) => e.kind === "rewind")).toBe(true);
+
+  // Run a shell command in Antigravity so the switch carries tool history too.
+  await writeFile(join(folder, "agy-tool.txt"), `${AGY_TOOL_WORD}\n`);
+  await ama(
+    ["agent", "prompt", id],
+    "Run the shell command `cat agy-tool.txt` in the current folder and reply with the word it prints only.",
+  );
+  now = await settle(id);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+    AGY_TOOL_WORD,
+  );
 
   // Preview has no side effects.
   const beforePreview = await record(id);
@@ -792,24 +809,26 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   expect((await record(id)).harness).toBe("claude");
   await ama(
     ["agent", "prompt", id],
-    "Without running any tool: state the codeword from my first message and the token that `cat agy-tool.txt` printed.",
+    "Without running any tool: state the codeword from my first message and the word that `cat agy-tool.txt` printed.",
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
   const claudeReply = await ama(["agent", "read", id]);
   expect(claudeReply.toLowerCase()).toContain(EDIT_WORD);
-  expect(claudeReply).toContain("TOOL_TOKEN_7419");
+  expect(claudeReply.toLowerCase()).toContain(AGY_TOOL_WORD);
   expect(claudeReply.toLowerCase()).not.toContain(REWIND_WORD);
 
   // New tool work + resume in Claude Code.
-  await writeFile(join(folder, "claude-tool.txt"), "CLAUDE_TOKEN_8520\n");
+  await writeFile(join(folder, "claude-tool.txt"), `${CLAUDE_TOOL_WORD}\n`);
   await ama(
     ["agent", "prompt", id],
-    "Run `cat claude-tool.txt` with your shell tool and reply with the token it prints only.",
+    "Run `cat claude-tool.txt` with your shell tool and reply with the word it prints only.",
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
-  expect(await ama(["agent", "read", id])).toContain("CLAUDE_TOKEN_8520");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+    CLAUDE_TOOL_WORD,
+  );
   await closeAndResume(id);
 
   // 2) Claude Code -> Antigravity (via OmniSession, multi-stint switch back).
@@ -822,13 +841,13 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   expect(agyAfterClaude.conversation?.earlier?.length).toBe(2);
   await ama(
     ["agent", "prompt", id],
-    "Without running any tool: state the codeword from the first message and the token from `cat claude-tool.txt`.",
+    "Without running any tool: state the codeword from the first message and the word from `cat claude-tool.txt`.",
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
   const agyReply1 = await ama(["agent", "read", id]);
   expect(agyReply1.toLowerCase()).toContain(EDIT_WORD);
-  expect(agyReply1).toContain("CLAUDE_TOKEN_8520");
+  expect(agyReply1.toLowerCase()).toContain(CLAUDE_TOOL_WORD);
   // Resume Antigravity in a fresh process and verify it kept the reply + chain.
   await closeAndResume(id);
 
@@ -840,21 +859,23 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   expect((await record(id)).harness).toBe("codex");
   await ama(
     ["agent", "prompt", id],
-    "Without running any tool: state the codeword from the first message and the token from `cat claude-tool.txt`.",
+    "Without running any tool: state the codeword from the first message and the word from `cat claude-tool.txt`.",
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
   const codexReply = await ama(["agent", "read", id]);
   expect(codexReply.toLowerCase()).toContain(EDIT_WORD);
-  expect(codexReply).toContain("CLAUDE_TOKEN_8520");
-  await writeFile(join(folder, "codex-tool.txt"), "CODEX_TOKEN_9631\n");
+  expect(codexReply.toLowerCase()).toContain(CLAUDE_TOOL_WORD);
+  await writeFile(join(folder, "codex-tool.txt"), `${CODEX_TOOL_WORD}\n`);
   await ama(
     ["agent", "prompt", id],
-    "Run `cat codex-tool.txt` with your shell tool and reply with the token it prints only.",
+    "Run `cat codex-tool.txt` with your shell tool and reply with the word it prints only.",
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
-  expect(await ama(["agent", "read", id])).toContain("CODEX_TOKEN_9631");
+  expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+    CODEX_TOOL_WORD,
+  );
   await closeAndResume(id);
 
   // 4) Codex -> Antigravity (via OmniSession).
@@ -867,13 +888,13 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   expect(agyAfterCodex.conversation?.earlier?.length).toBe(4);
   await ama(
     ["agent", "prompt", id],
-    "Without running any tool: state the codeword from the first message and the token from `cat codex-tool.txt`.",
+    "Without running any tool: state the codeword from the first message and the word from `cat codex-tool.txt`.",
   );
   now = await settle(id);
   expect(now.activity).toBe("idle");
   const agyReply2 = await ama(["agent", "read", id]);
   expect(agyReply2.toLowerCase()).toContain(EDIT_WORD);
-  expect(agyReply2).toContain("CODEX_TOKEN_9631");
+  expect(agyReply2.toLowerCase()).toContain(CODEX_TOOL_WORD);
 
   // Walk chainPage from newest to oldest and verify switch dividers appear and no prompt is duplicated.
   const allEntries = [];
