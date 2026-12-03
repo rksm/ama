@@ -1895,6 +1895,7 @@ test("ama's menu switches the theme and compact rows, the chip line's buttons op
     "Stats",
     "Quota",
     "Search all sessions",
+    "Notes",
     "Global MCP servers…",
     "Keys",
   ]);
@@ -3444,7 +3445,7 @@ test("l labels an agent and a workspace, M-j shows the labels, the label chip's 
     await press("RET");
     expect(await entries()).toEqual([
       "Keep it",
-      `Remove ${label} from every agent and workspace`,
+      `Remove ${label} from every agent, workspace, and note`,
     ]);
     await press("C-n");
     await press("RET");
