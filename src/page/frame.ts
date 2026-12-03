@@ -18,7 +18,10 @@
 // Each window keeps its previous and next buffers, and the tab keeps the
 // recent order of its buffers and the place of each buffer that no window
 // shows (buffers.ts), in sessionStorage too. Back and Forward step through
-// the active window's buffers (see popstate), as C-x ← and C-x → do.
+// the active window's buffers (see popstate), as C-x ← and C-x → do. A
+// window also keeps the state of a buffer whose state each window keeps for
+// itself, such as the overview's filters, and its place while the window
+// shows another buffer (remember, Window.memory).
 //
 // Clippy's box (clippy.ts) is a window of its own, with the ID "clippy",
 // that floats over the layout and is no part of it. It shows Clippy's
@@ -58,13 +61,14 @@
 //   late write or list, and clear or close it when the signal aborts,
 // - goes to another address with go(root), never through location, and
 //   names a change of its own arguments, such as a filter, with
-//   setAddress(root),
+//   setAddress(root), and a buffer whose state each window keeps for itself,
+//   as the overview's filters, keeps it with remember(root),
 // - reads the store and config.yaml's settings from the frame: the store
 //   from store.ts, the settings through start.ts's saved view, and each
 //   change through its buffer's `changed`.
 //
-// A page module imports go and setAddress from this file, so it runs only in
-// the frame's document.
+// A page module imports go, setAddress, and remember from this file, so it
+// runs only in the frame's document.
 
 import type { Change } from "../server/state.ts";
 import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
@@ -170,6 +174,8 @@ export interface ViewStart {
   place: Place | undefined;
   /** The view's part of the reload snapshot, or undefined. */
   saved: unknown;
+  /** What the view last remembered in this window (remember), or undefined. */
+  memory: unknown;
   /**
    * The address of the buffer that the window showed before, when the window
    * went from there to this buffer, as by q, C-x ←, Back, or the buffer menu,
@@ -347,8 +353,9 @@ function closeUnviewed(name: string): void {
 
 /**
  * Ends the view of the window `id`. Its buffer ends with its last view, and
- * the tab keeps the buffer's place, unless `keep`: the window goes on to a
- * view of the same buffer.
+ * the window keeps the view's place when it remembers the buffer's state,
+ * or else the tab keeps the buffer's place. Unless `keep`: the window goes
+ * on to a view of the same buffer.
  */
 function unmount(id: string, keep = false): void {
   const old = shown.get(id);
@@ -357,9 +364,27 @@ function unmount(id: string, keep = false): void {
   const place = placeOf(old.root);
   old.unmount.abort();
   // The tab keeps no place of the box's buffer, which no list names.
-  if (place && !viewed(old.name) && id !== BOX)
-    tab = rememberPlace(tab, old.name, place);
+  if (place && id !== BOX) {
+    if (windowById(id)?.memory?.[old.name]) keepPlace(id, old.name, place);
+    else if (!viewed(old.name)) tab = rememberPlace(tab, old.name, place);
+  }
   if (!keep) closeUnviewed(old.name);
+}
+
+/**
+ * Sets the place in the memory of the window `id` of the buffer `name`, or
+ * with undefined takes it out. The memory holds a place only while the
+ * window shows another buffer, so a split's copy starts at its window's
+ * live place.
+ */
+function keepPlace(id: string, name: string, place: Place | undefined): void {
+  layout = replaceWindow(layout, id, (window) => {
+    const { place: _, ...kept } = window.memory?.[name] ?? {};
+    return {
+      ...window,
+      memory: { ...window.memory, [name]: place ? { ...kept, place } : kept },
+    };
+  });
 }
 
 /**
@@ -455,7 +480,9 @@ function mount(
   root.className = "buffer";
   holder.replaceChildren(root);
   const name = bufferOf(address);
-  const place = saved.places[id] ?? placeFor(id, address);
+  const memory = windowById(id)?.memory?.[name];
+  const place = saved.places[id] ?? memory?.place ?? placeFor(id, address);
+  if (memory?.place) keepPlace(id, name, undefined);
   let open = opened.get(name);
   if (!open) {
     const end = new AbortController();
@@ -473,6 +500,7 @@ function mount(
     address: url,
     place,
     saved: saved.windows[id],
+    memory: memory?.state,
     from,
   });
   // A view that went to another address while it started left its window
@@ -769,6 +797,27 @@ export function setAddress(root: HTMLElement, address: string): void {
 }
 
 /**
+ * Keeps `state` of the buffer of `root` in its window's memory, such as the
+ * overview's filters, which the window's next view of the buffer starts
+ * from (ViewStart.memory), also after a reload. So each window keeps its own
+ * state of the buffer, and a split's copy starts with a copy of it.
+ */
+export function remember(root: HTMLElement, state: unknown): void {
+  const id = windowOf(root);
+  const window = id && windowById(id);
+  if (!id || !window) return;
+  const name = bufferOf(window.address);
+  const kept = window.memory?.[name];
+  if (kept && JSON.stringify(kept.state) === JSON.stringify(state)) return;
+  layout = replaceWindow(layout, id, (w) => ({
+    ...w,
+    memory: { ...w.memory, [name]: { ...kept, state } },
+  }));
+  // Not render: a buffer may call it while it mounts, inside render.
+  saveLayout();
+}
+
+/**
  * The tab's view, as the view block before each of Clippy's prompts names
  * it (CLIPPY.org, "The view block"): the tab's ID, the time, the layout as
  * a tree, the layout's active window, and for each window its address, the
@@ -846,13 +895,15 @@ export function displayOtherWindow(root: HTMLElement, address: string): void {
  * Where a pick of the buffer menu shows the buffer `name` in the window
  * `id`: at the address that the window's lists hold for it, with its
  * arguments, such as the Recently closed page's filters, or else another
- * window's, or else at its bare name.
+ * window's, or else at its bare name. The arguments of a buffer whose state
+ * another window remembers stay that window's.
  */
 function pickedAddress(id: string, name: string): string {
   const own = windowById(id);
-  return (
-    addressIn(own ? [own, ...windows(layout)] : windows(layout), name) ?? name
+  const others = windows(layout).filter(
+    (window) => window.id !== id && !window.memory?.[name],
   );
+  return addressIn(own ? [own, ...others] : others, name) ?? name;
 }
 
 /** C-x b: the buffer menu, whose pick the active window shows. */
@@ -905,7 +956,16 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   },
   "kill-buffer": () => {
     const window = activeWindow();
-    if (window) killBufferOf(window.address);
+    if (!window) return;
+    const name = bufferOf(window.address);
+    if (!window.memory?.[name]) return killBufferOf(window.address);
+    // A buffer whose state each window keeps dies in this window alone, and
+    // the window forgets that state. Its next view of the buffer starts
+    // anew, also when it has no other buffer to show and shows this one.
+    const { [name]: _, ...memory } = window.memory;
+    unmount(window.id);
+    const [killed] = killBuffer([{ ...window, memory }], name);
+    if (killed) setWindows([killed], true);
   },
 };
 
@@ -1017,14 +1077,21 @@ frame.addEventListener("pointerdown", (e) => {
 });
 
 // A reload keeps the place of each shown buffer, and the windows start
-// there again. A reload for new code keeps each window's own place.
-// lessismore: at another reload, two windows on one buffer come back at the
-// place of one of them. Revisit when that bothers Robert.
-addEventListener("pagehide", () => {
+// there again. A reload for new code keeps each window's own place, and so
+// does any reload for a window that remembers its buffer's state. A page that
+// the browser keeps alive in its back-forward cache still shows its buffers,
+// so their windows keep no place.
+// lessismore: at another reload, two windows on one buffer whose state the
+// windows share come back at the place of one of them. Revisit when that
+// bothers Robert.
+addEventListener("pagehide", (e: PageTransitionEvent) => {
   for (const [id, { root, name }] of shown) {
     if (id === BOX) continue;
     const place = placeOf(root);
-    if (place) tab = rememberPlace(tab, name, place);
+    if (!place) continue;
+    tab = rememberPlace(tab, name, place);
+    if (!e.persisted && windowById(id)?.memory?.[name])
+      keepPlace(id, name, place);
   }
   saveLayout();
 });

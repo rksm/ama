@@ -8,17 +8,29 @@
 //   split of the same direction adds a sibling, as in Emacs
 // - window IDs are unique decimal counters: "1", "2", …
 
-import type { History } from "./buffers.ts";
+import { type History, type Place, readPlace } from "./buffers.ts";
 
 /**
  * A window: the address of the buffer that it shows, its history, and where
  * its focus was when it last stopped being the active window: in its page's
  * prompt box or in its list. A window that never was left, or whose buffer
- * changed since, has none.
+ * changed since, has none. `memory` holds, by the buffer's name, what the
+ * window keeps of a buffer whose state each window keeps for itself, such
+ * as the overview's filters (frame.ts, remember).
  */
 export interface Window extends History {
   id: string;
   focus?: "prompt" | "list";
+  memory?: Record<string, WindowMemory>;
+}
+
+/**
+ * What a window keeps of a buffer: the state that the buffer's view
+ * remembered, and the view's place while the window shows another buffer.
+ */
+export interface WindowMemory {
+  state?: unknown;
+  place?: Place;
 }
 
 /** "row" lays its children out side by side, "column" one above the other. */
@@ -68,7 +80,7 @@ export function replaceWindow(
 /**
  * Split the window `id` in half, side by side for "row" and one above the
  * other for "column". The new window comes after the old one and shows the
- * same buffer, with a copy of its history.
+ * same buffer, with a copy of its history and its memory.
  */
 export function splitWindow(
   layout: Layout,
@@ -88,6 +100,7 @@ export function splitWindow(
             address: window.address,
             back: [...window.back],
             forward: [...window.forward],
+            ...(window.memory && { memory: structuredClone(window.memory) }),
           },
         },
       ],
@@ -387,7 +400,7 @@ function readNode(
     if (Math.abs(total - 1) > 1e-6) return undefined;
     return { split, children: read };
   }
-  const { id, address, back, forward, focus } = node;
+  const { id, address, back, forward, focus, memory } = node;
   if (typeof id !== "string" || !/^[1-9][0-9]*$/.test(id)) return undefined;
   if (typeof address !== "string" || !isStrings(back) || !isStrings(forward))
     return undefined;
@@ -398,7 +411,33 @@ function readNode(
     forward: [...forward],
   };
   if (focus === "prompt" || focus === "list") window.focus = focus;
+  if (memory !== undefined) {
+    const read = readMemory(memory);
+    if (!read) return undefined;
+    window.memory = read;
+  }
   return window;
+}
+
+// A window's memory, with each place checked, or undefined.
+function readMemory(data: unknown): Window["memory"] {
+  if (typeof data !== "object" || data === null || Array.isArray(data))
+    return undefined;
+  const read: Record<string, WindowMemory> = {};
+  for (const [name, value] of Object.entries(data)) {
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      return undefined;
+    const { state, place } = value as Record<string, unknown>;
+    const kept: WindowMemory = {};
+    if (state !== undefined) kept.state = state;
+    if (place !== undefined) {
+      const checked = readPlace(place);
+      if (!checked) return undefined;
+      kept.place = checked;
+    }
+    read[name] = kept;
+  }
+  return read;
 }
 
 function isStrings(data: unknown): data is string[] {

@@ -108,6 +108,29 @@ test("a split halves the window, and the new one copies its buffer and history",
   });
 });
 
+test("a split's new window copies the old one's memory, deeply", () => {
+  const old: Window = {
+    ...win("1"),
+    memory: {
+      "/": { state: { query: "show=done", collapsed: ["status done"] } },
+      "/closed": { state: 1, place: { selected: "x", scrollY: 40 } },
+    },
+  };
+  const layout = splitWindow(old, "1", "row");
+  const [first, copy] = windows(layout);
+  expect(first).toBe(old);
+  expect(copy).toEqual({ ...old, id: "2" });
+  // A change to the copy's memory leaves the old window's as it was.
+  const state = copy?.memory?.["/"]?.state as { collapsed: string[] };
+  state.collapsed.push("status working");
+  expect(old.memory?.["/"]?.state).toEqual({
+    query: "show=done",
+    collapsed: ["status done"],
+  });
+  // A window without memory splits into one without.
+  expect(windows(splitWindow(win("1"), "1", "row"))[1]).toEqual(win("2"));
+});
+
 test("a split inside a split of the same direction adds a sibling", () => {
   const layout = split("row", [0.5, win("1")], [0.5, win("2")]);
   expect(shape(splitWindow(layout, "2", "row"))).toEqual({
@@ -437,6 +460,29 @@ test("a stored layout reads back", () => {
   expect(parseLayout(JSON.stringify({ ...history, focus: "dock" }))).toEqual(
     history,
   );
+  // A window's memory keeps any state, and only the known fields of a place.
+  const remembering: Window = {
+    ...history,
+    memory: {
+      "/": {
+        state: { query: "show=done", compact: true },
+        place: { selected: "agent local/a", scrollY: 120 },
+      },
+      "/closed": {},
+    },
+  };
+  expect(parseLayout(JSON.stringify(remembering))).toEqual(remembering);
+  expect(
+    parseLayout(
+      JSON.stringify({
+        ...history,
+        memory: { "/": { state: 1, place: { scrollY: 0, extra: 2 } } },
+      }),
+    ),
+  ).toEqual({
+    ...history,
+    memory: { "/": { state: 1, place: { selected: undefined, scrollY: 0 } } },
+  });
 });
 
 test("stored data that does not fit the types is refused", () => {
@@ -459,6 +505,13 @@ test("stored data that does not fit the types is refused", () => {
       [0.5, split("row", [0.5, win("2")], [0.5, win("3")])],
     ),
     { split: "row", children: [{ share: 0.5, node: win("1") }, null] },
+    // A window's memory that does not fit.
+    { ...win("1"), memory: [] },
+    { ...win("1"), memory: "/" },
+    { ...win("1"), memory: { "/": null } },
+    { ...win("1"), memory: { "/": [] } },
+    { ...win("1"), memory: { "/": { place: { scrollY: "0" } } } },
+    { ...win("1"), memory: { "/": { place: { scrollY: 0, focus: "x" } } } },
   ];
   expect(parseLayout(null)).toBeUndefined();
   for (const data of bad)

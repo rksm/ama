@@ -327,6 +327,18 @@ test("a window without a previous buffer shows the overview", () => {
   // The overview itself can go, and comes back.
   const overview = [{ id: "w1", address: "/", back: [], forward: [A] }];
   expect(killBuffer(overview, "/")).toEqual(overview);
+  // A kill in one window, as of a buffer whose state each window keeps,
+  // leaves the window's other fields.
+  const remembering = {
+    id: "w1",
+    address: "/?show=done",
+    back: [A],
+    forward: [],
+    memory: { "/closed": {} },
+  };
+  expect(killBuffer([remembering], "/")).toEqual([
+    { ...remembering, address: A, back: [] },
+  ]);
   // A window that shows the buffer with arguments shows `fallback`.
   expect(
     killBuffer(
