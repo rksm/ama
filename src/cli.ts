@@ -1,7 +1,8 @@
 // The command-line client: `ama agents` prints the page's view,
 // `ama refresh` asks for new summaries first,
 // `ama closed` prints the recently closed agents,
-// `ama label` changes labels, and `ama watch` watches a group of agents
+// `ama label` changes labels, `ama search` searches the full text of the
+// sessions on every machine, and `ama watch` watches a group of agents
 // (src/group-watch.ts). They talk to
 // the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
@@ -14,7 +15,13 @@ import {
   WatchError,
   watchGroup,
 } from "./group-watch.ts";
+import { markdownLink } from "./view/agent-links.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
+import type {
+  SearchAnswerJson,
+  SearchMachineStatus,
+  SearchResultJson,
+} from "./view/search.ts";
 import type { PricesJson } from "./view/stats.ts";
 import {
   type AgentJson,
@@ -25,6 +32,7 @@ import {
   contextLabel,
   PARAMS,
   STATUS,
+  shortFolder,
   splitName,
   stateLabel,
   tasksLine,
@@ -40,6 +48,7 @@ export const COMMANDS = [
   "closed",
   "prices",
   "label",
+  "search",
   "watch",
 ] as const;
 
@@ -89,6 +98,21 @@ export const USAGE = `Usage:
             NAME... [--url URL]
       Adds labels to an agent or a workspace, or removes them, and prints
       the labels then stored on it. An agent also has its workspace's labels.
+
+  ama search QUERY [--regex | -F] [-w] [-i | -s | -S] [--machine NAME]
+             [--state all|open|closed|outside]
+             [--harness all|claude|codex|pi|antigravity|grok] [--limit N]
+             [--include-self] [--format md|json] [--url URL]
+      Searches the full text of every session on every machine: the open
+      and closed agents of ama, and the sessions that ama did not start.
+      Prints the newest matching sessions, each with its matches, an ama:
+      link to each matching block, and a command that resumes the session
+      in a terminal. QUERY is plain text, or a regex with --regex (-F
+      keeps it plain); -w matches whole words. The case is ignored by
+      default, or with -i; -s matches it, and -S (smart case) matches it
+      only when QUERY holds a capital letter. --limit gives the most
+      sessions, 40 by default, at most 100. Inside an ama agent
+      ($AMA_AGENT), the agent leaves itself out, unless --include-self.
 
   ama label rename OLD NEW [--url URL]
   ama label delete NAME [--url URL]
@@ -164,6 +188,8 @@ arguments; 3 the wait ran out, and the output shows the summaries so far.`;
 /** Longer than the server's own limit on a wait, which ends a wait first. */
 const WAIT_DEADLINE_MS = 10 * 60_000;
 const DEADLINE_MS = 30_000;
+/** A search waits for each machine's scan, one at a time per machine. */
+const SEARCH_DEADLINE_MS = 2 * 60_000;
 
 /** A failure to report to the user, with the exit code. */
 class Failure extends Error {
@@ -179,7 +205,7 @@ export interface Command {
   name: (typeof COMMANDS)[number];
   url: URL;
   format: "md" | "json";
-  /** The filters, as query parameters. */
+  /** The filters, or for the command "search" its query, as query parameters. */
   query: URLSearchParams;
   /** The body of POST /api/refresh, for the command "refresh". */
   refresh?: {
@@ -202,6 +228,8 @@ export function parseCommand(
   args: string[],
   env: Record<string, string | undefined>,
 ): Command {
+  // search has flags of its own, short ones as ripgrep's.
+  if (args[0] === "search") return parseSearch(args.slice(1), env);
   let parsed: ReturnType<typeof parseFlags>;
   try {
     parsed = parseFlags(args);
@@ -214,14 +242,7 @@ export function parseCommand(
   if (!name) throw new Failure(`unknown command "${given}"`, 2);
   if (extra.length && name !== "label" && name !== "watch")
     throw new Failure(`unexpected "${extra[0]}"`, 2);
-
-  const format = values.format ?? "md";
-  if (format !== "md" && format !== "json")
-    throw new Failure(`--format must be md or json, not "${format}"`, 2);
-  const urlText = values.url ?? env.AMA_URL ?? DEFAULT_URL;
-  const url = URL.parse(urlText);
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
-    throw new Failure(`--url needs an http URL, not "${urlText}"`, 2);
+  const { url, format } = connection(values, env);
 
   const query = new URLSearchParams();
   for (const param of PARAMS) {
@@ -302,6 +323,87 @@ export function parseCommand(
     command.refresh = { scope: "all", ...flags };
   }
   return command;
+}
+
+/** The dashboard to call and the output's format, from --url, $AMA_URL, and --format. */
+function connection(
+  values: { url?: string; format?: string },
+  env: Record<string, string | undefined>,
+): Pick<Command, "url" | "format"> {
+  const format = values.format ?? "md";
+  if (format !== "md" && format !== "json")
+    throw new Failure(`--format must be md or json, not "${format}"`, 2);
+  const urlText = values.url ?? env.AMA_URL ?? DEFAULT_URL;
+  const url = URL.parse(urlText);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
+    throw new Failure(`--url needs an http URL, not "${urlText}"`, 2);
+  return { url, format };
+}
+
+/**
+ * The arguments of `ama search` as the query of GET /api/search. The server
+ * checks the values, such as the state and the limit.
+ */
+function parseSearch(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Command {
+  const text = { type: "string" } as const;
+  const flag = (short?: string) =>
+    ({ type: "boolean", ...(short && { short }) }) as const;
+  const options = {
+    regex: flag(),
+    "fixed-strings": flag("F"),
+    word: flag("w"),
+    "ignore-case": flag("i"),
+    "case-sensitive": flag("s"),
+    "smart-case": flag("S"),
+    machine: text,
+    state: text,
+    harness: text,
+    limit: text,
+    "include-self": flag(),
+    format: text,
+    url: text,
+  };
+  let parsed: ReturnType<
+    typeof parseArgs<{ options: typeof options; allowPositionals: true }>
+  >;
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, options });
+  } catch (err) {
+    throw new Failure((err as Error).message, 2);
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length !== 1)
+    throw new Failure(
+      "search takes one QUERY; quote a QUERY with spaces for the shell",
+      2,
+    );
+  const cases = (
+    [
+      ["ignore-case", "ignore"],
+      ["case-sensitive", "sensitive"],
+      ["smart-case", "smart"],
+    ] as const
+  ).filter(([name]) => values[name]);
+  if (cases.length > 1)
+    throw new Failure("give one of -i, -s, and -S, not several", 2);
+  if (values.regex && values["fixed-strings"])
+    throw new Failure("give --regex or -F, not both", 2);
+
+  const query = new URLSearchParams({ q: positionals[0] ?? "" });
+  if (values.regex) query.set("regex", "1");
+  if (values.word) query.set("word", "1");
+  if (cases[0]) query.set("case", cases[0][1]);
+  for (const name of ["machine", "state", "harness", "limit"] as const) {
+    const value = values[name];
+    if (value !== undefined) query.set(name, value);
+  }
+  // An agent that searches would find its own prompt first.
+  if (env.AMA_AGENT && !values["include-self"])
+    query.set("exclude_agent", env.AMA_AGENT);
+  return { name: "search", ...connection(values, env), query };
 }
 
 /** The route and the body of a `label` command. The server checks the label names. */
@@ -425,6 +527,18 @@ export async function runCli(
         command.format === "json"
           ? JSON.stringify(prices, null, 2)
           : pricesMarkdown(prices),
+      );
+      return 0;
+    }
+    if (command.name === "search") {
+      const answer = (await call(withQuery("/api/search"), {
+        timeout: false,
+        signal: AbortSignal.timeout(SEARCH_DEADLINE_MS),
+      })) as SearchAnswerJson;
+      console.log(
+        command.format === "json"
+          ? JSON.stringify(answer, null, 2)
+          : searchMarkdown(answer, Date.now()),
       );
       return 0;
     }
@@ -737,3 +851,72 @@ export function closedMarkdown(
   }
   return lines.join("\n");
 }
+
+/**
+ * The search's answer as Markdown: a line with the counts and each
+ * machine's answer, then a bullet per session, newest first, with its
+ * summary, its resume command, and a bullet per match. An ama session links
+ * its first matching block, and each match its own.
+ */
+export function searchMarkdown(answer: SearchAnswerJson, now: number): string {
+  const { results } = answer;
+  const matches = results.reduce((sum, r) => sum + r.matches, 0);
+  const more = results.some((r) => r.matchesMore) ? "+" : "";
+  const lines = [
+    `Session search: "${answer.query.q}" — ${matches}${more} matches in ${results.length} sessions`,
+    `Machines: ${answer.machines.map(machineNote).join("; ")}`,
+  ];
+  if (!results.length) lines.push("", "No sessions match.");
+  else lines.push("");
+  for (const r of results) lines.push(...resultLines(r, now));
+  return lines.join("\n");
+}
+
+function machineNote(m: SearchMachineStatus): string {
+  if (m.status === "offline")
+    return `${m.label} offline${m.error ? ` (${m.error})` : ""}`;
+  if (m.status === "timeout") return `${m.label} timed out`;
+  if (m.status === "error")
+    return `${m.label} failed: ${m.error ?? "unknown error"}`;
+  const notes = [
+    `${m.count} sessions`,
+    m.partial ? "partial" : "",
+    m.unchecked ? `${m.unchecked} files unchecked` : "",
+    m.error ?? "",
+  ].filter(Boolean);
+  return `${m.label} ${notes.join(", ")}`;
+}
+
+function resultLines(r: SearchResultJson, now: number): string[] {
+  const link = r.snippets.find((sn) => sn.block)?.amaLink ?? r.amaLink;
+  const title = link ? markdownLink(r.name, link) : r.name;
+  const facts = [
+    r.state === "open" && r.status ? `open, ${r.status}` : r.state,
+    r.harness,
+    r.machine,
+    r.cwd && shortFolder(r.cwd),
+    age(Date.parse(r.modifiedAt), now),
+    `${r.matches}${r.matchesMore ? "+" : ""} matches`,
+  ].filter(Boolean);
+  const lines = [`- **${title}** (${facts.join(" · ")})`];
+  if (r.work) lines.push(`  ${oneLine(r.work)}`);
+  if (r.resumeCommand)
+    lines.push(`  Resume on ${r.machine}: \`${r.resumeCommand}\``);
+  for (const sn of r.snippets) {
+    const what = [
+      sn.kind,
+      sn.tool,
+      sn.stint && `in the ${sn.stint} stint`,
+      sn.subagent && `in subagent ${sn.subagent}`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const time = sn.time ? ` (${when(Date.parse(sn.time))})` : "";
+    const jump =
+      sn.block && sn.amaLink ? ` ${markdownLink("jump", sn.amaLink)}` : "";
+    lines.push(`  - ${what}${time}: ${oneLine(sn.text)}${jump}`);
+  }
+  return lines;
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();

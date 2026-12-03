@@ -816,8 +816,14 @@ test("GET /api/search checks the query and hands it to the search", async () => 
   ]);
 });
 
-test("GET /api/search answers 501 without a search backend", async () => {
+test("GET /api/search without a stand-in asks the machines that are not offline", async () => {
   const { get } = setup();
   const res = await get("/api/search?q=x");
-  expect(res.status).toBe(501);
+  expect(res.status).toBe(200);
+  // The test's machine answers nothing, and agent-1 is offline.
+  const { machines } = (await res.json()) as SearchAnswerJson;
+  expect(machines.map((m) => [m.label, m.status])).toEqual([
+    ["storm", "error"],
+    ["agent-1", "offline"],
+  ]);
 });
