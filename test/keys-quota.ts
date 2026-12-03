@@ -141,7 +141,7 @@ test("the Ledger shows each pool's windows, and TAB opens one into its accounts"
   expect(await rows()).toEqual([
     "claude 5h",
     "claude 7d",
-    "claude 7d_oi",
+    "claude 7d_fable",
     "claude 7d_opus",
     "codex 7d",
     "antigravity gemini 5h",

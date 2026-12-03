@@ -540,7 +540,11 @@ async function askLive(
     const usage = await ask({
       method: "GET",
       url: "https://api.anthropic.com/api/oauth/usage",
-      header: { ...token, "anthropic-beta": "oauth-2025-04-20" },
+      header: {
+        ...token,
+        "anthropic-beta": "oauth-2025-04-20",
+        "User-Agent": "claude-cli/2.1.280 (external, cli)",
+      },
     });
     return { windows: claudeWindows(usage, now), plan: null, credits: null };
   }
@@ -595,23 +599,99 @@ async function askLive(
   return null;
 }
 
-/** Claude's usage: five_hour, seven_day, and a model's seven_day_opus and the like, in percent. */
+/** Parses a finite number or numeric string, or null. */
+function finiteNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/** Normalizes Anthropic's header alias `7d_oi` to `7d_fable` so live and header windows share one key. */
+function claudeWindowName(name: string): string {
+  return name.toLowerCase() === "7d_oi" ? "7d_fable" : name;
+}
+
+/**
+ * Finds Fable's weekly limit in Claude's modern `limits` array (`kind:
+ * "weekly_scoped"` and model display name "Fable" / "Fable 5"), preferring an
+ * active entry.
+ */
+function claudeFableLimit(
+  usage: Record<string, unknown>,
+  now: number,
+): QuotaWindow | null {
+  if (!Array.isArray(usage.limits)) return null;
+  const candidates: { active: boolean; percent: number; resetsAt: unknown }[] =
+    [];
+  for (const item of usage.limits) {
+    if (!isObject(item)) continue;
+    if (text(item.kind).trim().toLowerCase() !== "weekly_scoped") continue;
+    const scope = isObject(item.scope) ? item.scope : null;
+    const model = scope && isObject(scope.model) ? scope.model : null;
+    const displayName = text(model?.display_name).trim().toLowerCase();
+    if (!/^fable(?:\b|$)/.test(displayName)) continue;
+    const percent = finiteNumber(item.percent);
+    if (percent === null) continue;
+    candidates.push({
+      active: item.is_active === true,
+      percent,
+      resetsAt: item.resets_at,
+    });
+  }
+  const picked = candidates.find((c) => c.active) ?? candidates[0];
+  return picked
+    ? window("7d_fable", picked.percent / 100, time(picked.resetsAt), now)
+    : null;
+}
+
+/** Whether a Claude usage object represents a dollar-denominated balance rather than a quota percentage. */
+const isDollarWindow = (value: Record<string, unknown>): boolean =>
+  finiteNumber(value.limit_dollars) !== null ||
+  finiteNumber(value.used_dollars) !== null ||
+  finiteNumber(value.remaining_dollars) !== null;
+
+/**
+ * Claude's usage: five_hour, seven_day, model-specific seven_day_* keys, and
+ * Fable's weekly limit from the modern `limits` array or legacy `iguana_necktie`
+ * key (ignoring dollar-denominated cloud-session credits), in percent.
+ */
 export function claudeWindows(usage: unknown, now: number): QuotaWindow[] {
   if (!isObject(usage)) throw new Error("Anthropic's answer is no object");
-  return Object.entries(usage).flatMap(([key, value]) => {
-    const match = /^(five_hour|seven_day)(?:_(.+))?$/.exec(key);
-    if (!match || !isObject(value) || typeof value.utilization !== "number")
-      return [];
-    const span = match[1] === "five_hour" ? "5h" : "7d";
-    return [
-      window(
-        match[2] ? `${span}_${match[2]}` : span,
-        value.utilization / 100,
-        time(value.resets_at),
-        now,
-      ),
-    ];
-  });
+  const windows: QuotaWindow[] = Object.entries(usage).flatMap(
+    ([key, value]) => {
+      const match = /^(five_hour|seven_day)(?:_(.+))?$/.exec(key);
+      const util = isObject(value) ? finiteNumber(value.utilization) : null;
+      if (!match || !isObject(value) || util === null) return [];
+      const span = match[1] === "five_hour" ? "5h" : "7d";
+      const name = claudeWindowName(match[2] ? `${span}_${match[2]}` : span);
+      return [window(name, util / 100, time(value.resets_at), now)];
+    },
+  );
+  if (!windows.some((w) => w.name === "7d_fable")) {
+    const modern = claudeFableLimit(usage, now);
+    if (modern) {
+      windows.push(modern);
+    } else if (
+      isObject(usage.iguana_necktie) &&
+      !isDollarWindow(usage.iguana_necktie)
+    ) {
+      const util = finiteNumber(usage.iguana_necktie.utilization);
+      if (util !== null) {
+        windows.push(
+          window(
+            "7d_fable",
+            util / 100,
+            time(usage.iguana_necktie.resets_at),
+            now,
+          ),
+        );
+      }
+    }
+  }
+  return windows;
 }
 
 /** Codex's usage: a primary and a secondary window, a limit of its own for some models, its plan, and its credits. */
@@ -841,10 +921,10 @@ function windowsOf(
     if (!Number.isFinite(used)) continue;
     const claude = provider === "claude" && CLAUDE_WINDOW.exec(header);
     if (claude) {
-      const name = claude[1] as string;
-      const head = `Anthropic-Ratelimit-Unified-${name}`;
+      const raw = claude[1] as string;
+      const head = `Anthropic-Ratelimit-Unified-${raw}`;
       windows.push({
-        name,
+        name: claudeWindowName(raw),
         used,
         resetAt: seconds(signals[`${head}-Reset`]),
         status: text(signals[`${head}-Status`]) || null,
