@@ -62,7 +62,7 @@ ama agent start --id 'ID' --name 'TASK NAME' [--profile PROFILE] [--model MODEL]
 - The worker joins your workspace and names you as its parent, so the dashboard lists it as your sub-agent, with the label `worker`.
 - **Standalone:** when the user asks for a standalone or independent agent, which they follow themselves, add `--standalone`. Step 1 holds for it too, and it joins your workspace, but the dashboard lists it as an agent of its own. Send its task as in step 4, check with `ama agent get 'ID'` that the prompt arrived, and report its name and ID. Then you are done: skip steps 5 and 6, and leave it open, unless the user asks for a part of them, such as a report when it finishes.
 - With `--machine LABEL`, the worker starts on that machine of `config.yaml`. Give it `--profile`, `--folder`, and `--workspace` there, and add `--machine LABEL` to each later command.
-- Whenever you name the worker to the user, link it with its ID, as in [the reviewer](ama:review-login-1). The dashboard opens the worker's conversation from the link.
+- Whenever you name the worker to the user, link it with its ID, as in [the reviewer](ama:review-login-1) (or [the reviewer](ama:LABEL:review-login-1) on another machine). The dashboard opens the worker's conversation from the link, both while it runs and after you close it.
 
 ## 4. Send the task
 
@@ -97,7 +97,7 @@ ama agent read 'ID'
 
 - Send a follow-up to the same worker, as in step 4, with only what is new.
 - Check the worker's result before you pass it on: read the files that it changed, and run the checks that matter. Say what you checked and what you did not.
-- After you checked its work, close it: `ama agent close 'ID'`. Its record stays, and `ama agent resume 'ID'` brings it back with its conversation.
+- After you checked its work, close it: `ama agent close 'ID'`. Its record and links to its conversation stay valid until forgotten, and `ama agent resume 'ID'` brings it back with its conversation.
 - Leave it open when the user asks, or when a problem remains. Then report its ID.
 
 Close only workers that you started. Never close, stop, or restart another agent of the user's.
