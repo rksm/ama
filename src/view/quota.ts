@@ -318,7 +318,13 @@ export function windowSpan(name: string): number | null {
   return w.count * unit;
 }
 
-/** A window's name for the quota page, such as "7 days", "7 days, opus", or "Gemini, 5 hours". */
+/** Anthropic's names of a model's own window that differ from the model's: its headers name Fable's week "7d_oi". */
+const WINDOW_MODELS: Record<string, string> = { oi: "fable" };
+
+const windowModel = (after: string | null): string | null =>
+  after ? (WINDOW_MODELS[after.toLowerCase()] ?? after) : null;
+
+/** A window's name for the quota page, such as "7 days", "7 days, fable", or "Gemini, 5 hours". */
 export function windowLabel(name: string): string {
   const w = parseWindow(name);
   if (!w) return name;
@@ -326,11 +332,11 @@ export function windowLabel(name: string): string {
   const span = `${w.count} ${units}${w.count === 1 ? "" : "s"}`;
   const before =
     w.before && w.before.charAt(0).toUpperCase() + w.before.slice(1);
-  return [before, span, w.after].filter(Boolean).join(", ");
+  return [before, span, windowModel(w.after)].filter(Boolean).join(", ");
 }
 
 /**
- * A window's short name for a mode line, such as "7d" or "7d opus". An
+ * A window's short name for a mode line, such as "7d" or "7d fable". An
  * Antigravity group goes, since an agent's model names it.
  */
 export function windowShort(name: string, provider: string): string {
@@ -338,11 +344,8 @@ export function windowShort(name: string, provider: string): string {
   if (!w) return name;
   const span = `${w.count}${w.unit}`;
   const before = provider === "antigravity" ? null : w.before;
-  return [span, w.after, before].filter(Boolean).join(" ");
+  return [span, windowModel(w.after), before].filter(Boolean).join(" ");
 }
-
-/** Anthropic's names of a model's own window that differ from the model's: its headers name Fable's week "7d_oi". */
-const WINDOW_MODELS: Record<string, string> = { oi: "fable" };
 
 /**
  * Whether a pool's window binds a model: the pool's own windows, such as
@@ -361,10 +364,8 @@ export function windowBinds(
   const m = model.toLowerCase();
   if (group) return w.before === group && !w.after;
   if (w.before) return m.includes(w.before.toLowerCase());
-  if (w.after) {
-    const after = w.after.toLowerCase();
-    return m.includes(WINDOW_MODELS[after] ?? after);
-  }
+  const after = windowModel(w.after);
+  if (after) return m.includes(after.toLowerCase());
   return true;
 }
 

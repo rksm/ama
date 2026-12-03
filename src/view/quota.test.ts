@@ -96,8 +96,10 @@ describe("a window's name", () => {
     expect(windowSpan("7d_opus")).toBe(7 * 24 * HOUR);
     expect(windowLabel("5h")).toBe("5 hours");
     expect(windowLabel("7d_opus")).toBe("7 days, opus");
+    expect(windowLabel("7d_oi")).toBe("7 days, fable");
     expect(windowLabel("gemini 5h")).toBe("Gemini, 5 hours");
     expect(windowShort("7d_fable", "claude")).toBe("7d fable");
+    expect(windowShort("7d_oi", "claude")).toBe("7d fable");
     expect(windowShort("gemini 7d", "antigravity")).toBe("7d");
     expect(windowShort("gpt-6-astra 7d", "codex")).toBe("7d gpt-6-astra");
   });
