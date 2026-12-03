@@ -1636,6 +1636,12 @@ export function openConversation(
 
     /** Where the first page starts, as a split's copy or C-x ← (frame.ts), until it came. */
     let startPlace = start.place;
+    /**
+     * The block that the address's #block= names, which the view goes to
+     * once it restored its place (goToBlock). The view then starts there:
+     * neither its old place nor the prompt box takes it.
+     */
+    const linked = blockOfHash(start.address.hash);
     const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const container = byId("entries");
@@ -2479,7 +2485,7 @@ export function openConversation(
             (from.anchor?.y ?? 0);
         };
         place();
-        requestAnimationFrame(() => requestAnimationFrame(place));
+        if (!linked) requestAnimationFrame(() => requestAnimationFrame(place));
       } else {
         if (!hasTextSelection(saved?.text) || !byKey(saved?.selected))
           select(lastBlock);
@@ -4157,7 +4163,7 @@ export function openConversation(
       if (status !== null && focusPanel) {
         focusPanel = false;
         if (
-          (started || (savedFocusPrompt() && !keepSelection)) &&
+          (started || (savedFocusPrompt() && !keepSelection && !linked)) &&
           inActiveWindow(root)
         )
           agentPanel.focus();
@@ -6470,13 +6476,18 @@ export function openConversation(
     /**
      * Goes to the block that the address's #block= named (agent-links.ts),
      * as a click on a quote's link does, once the view restored its place.
-     * Older pages load until one holds the block.
+     * Older pages load until one holds the block. A search's match also
+     * shows the block where it hides, opens its fold, and puts the point on
+     * the match's first place in the block's text, in the middle of the
+     * reading area (or at the block's start where the page shows the text
+     * otherwise than the transcript holds it).
      * lessismore: a block far back in a long transcript loads every page
      * after it, one by one. Revisit when such a link takes long in use.
      */
     async function goToBlock({
       key,
       same,
+      match,
     }: NonNullable<ReturnType<typeof blockOfHash>>): Promise<void> {
       const at = Number(key.split(" ")[0]);
       const started = epoch;
@@ -6528,16 +6539,59 @@ export function openConversation(
         showing[0])?.[0];
       if (shown === undefined)
         return echo("The conversation no longer holds the quoted block");
-      const header = runs.get(shown);
-      if (header && nodes.get(shown)?.node.hidden) {
-        setFolds([runKey(header, shown)], true);
-        update();
+      const found = nodes.get(shown);
+      if (match && found) {
+        const kind =
+          found.block.kind === "entry"
+            ? found.block.entry.kind
+            : found.block.kind;
+        if (kind === "call") showTools = true;
+        if (kind === "thinking") showThinking = true;
+        if (kind === "context") showContext = true;
+        const closed = [found.node, ...found.node.querySelectorAll("details")]
+          .filter((fold) => fold instanceof HTMLDetailsElement && !fold.open)
+          .flatMap((fold) => folds.get(fold as HTMLDetailsElement)?.keys ?? []);
+        setFolds(closed, true);
       }
+      const header = runs.get(shown);
+      if (header && found?.node.hidden) setFolds([runKey(header, shown)], true);
+      if (match || (header && found?.node.hidden)) update();
       const node = nodes.get(shown)?.node;
       if (!node) return;
-      hold(() => select(shown, true));
-      if (node.hidden)
-        echo("The quoted block is hidden: t t, t T, or t c shows it");
+      if (!match) {
+        hold(() => select(shown, true));
+        if (node.hidden)
+          echo("The quoted block is hidden: t t, t T, or t c shows it");
+        return;
+      }
+      // The point is the list's: a field that took the keys meanwhile gives them back.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && root.contains(focused))
+        focused.blur();
+      const toMatch = () => {
+        hold(() => select(shown, false), false);
+        if (!point.toMatch(match)) hold(() => select(shown, true));
+      };
+      toMatch();
+      // Blocks lay out only near the view (content-visibility in
+      // conversation.css), so those around the match take their height a
+      // frame later, and the match can move. It takes its place again then,
+      // unless Robert moved the point meanwhile.
+      const placed = document.getSelection();
+      const { focusNode, focusOffset } = placed ?? {};
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const now = document.getSelection();
+          if (
+            going() &&
+            now?.focusNode === focusNode &&
+            now?.focusOffset === focusOffset &&
+            now?.isCollapsed &&
+            selectedItem()?.key === shown
+          )
+            toMatch();
+        }),
+      );
     }
 
     const shows = { root, hash: start.address.hash, render, changed };
@@ -6547,7 +6601,6 @@ export function openConversation(
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");
     const restored = restoreView();
-    const linked = blockOfHash(start.address.hash);
     if (linked) void restored.then(() => goToBlock(linked));
     return { snapshot, restored };
   }

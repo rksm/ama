@@ -78,3 +78,21 @@ test("a block link opens only the line that it quoted, not another line at the s
   expect(blockPart({ at: 0, n: 0, time: null })).toBeUndefined();
   expect(blockOfHash("#block=0.0.0")?.same({ time: null })).toBe(false);
 });
+
+test("a search match's block link carries its query, which the page puts the cursor on", () => {
+  const part = blockPart({ at: 81234, n: 2, time: "2026-11-25T12:34:56.789Z" });
+  // A link without a query, as a quote writes, has no match.
+  expect(blockOfHash(`#block=${part}`)?.match).toBeNull();
+  const link = blockOfHash(`#block=${part}&q=foo.bar&word=1&case=sensitive`);
+  expect(link?.key).toBe("81234 2");
+  expect(link?.same({ time: "2026-11-25T12:34:56.789Z" })).toBe(true);
+  expect(link?.match?.test("a foo.bar b")).toBe(true);
+  // Literal, whole words, and case-sensitive, as the query says.
+  expect("a fooxbar Foo.bar foo.bars".match(link?.match ?? /x/)).toBeNull();
+  const regex = blockOfHash(`#block=${part}&q=ba%2B&regex=1`)?.match;
+  expect("a BAAA b".match(regex ?? /x/)?.[0]).toBe("BAAA");
+  // A query that is no valid search names the block without a match.
+  expect(blockOfHash(`#block=${part}&q=(&regex=1`)?.match).toBeNull();
+  expect(blockOfHash(`#block=${part}&case=odd&q=x`)?.match).toBeNull();
+  expect(blockOfHash(`#block=${part}&`)?.key).toBe("81234 2");
+});

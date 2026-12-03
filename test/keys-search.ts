@@ -7,7 +7,9 @@
 // so. Its sessions hold "TamperMonkey" in several cases, so the switches of
 // case, word, and regex change what it finds. Two more hold "Pinecone": an
 // agent's and its sub-agent's, which "Show sub-agents" hides, and only the
-// sub-agent holds "Rhododendron".
+// sub-agent holds "Rhododendron". "Quillwort" is in the real transcript of
+// the fake agent "long-e", far above its bottom: in a reply, and deep in the
+// output of a Bash call, which the session's config.yaml hides.
 
 import {
   afterAll,
@@ -17,7 +19,9 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { blockPart } from "../src/page/agent-links.ts";
 import type { Target } from "../src/server/machine.ts";
 import type { SearchSessions } from "../src/server/search.ts";
 import {
@@ -25,6 +29,7 @@ import {
   type SearchQuery,
   type SearchResultJson,
 } from "../src/view/search.ts";
+import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
   FITS,
@@ -44,9 +49,11 @@ import {
   until,
   untilClipboard,
 } from "./browser.ts";
-import { CHECK_MS, fakeSession } from "./fake-session.ts";
+import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys-search");
+const CLAUDE_DIR = join(session.dir, "claude");
+const longSession = crypto.randomUUID();
 
 setDefaultTimeout(CHECK_MS);
 
@@ -240,11 +247,15 @@ const SESSIONS: Record<string, SearchResultJson[]> = {
 const asked: SearchQuery[] = [];
 /** How long "away" takes, and whether it times out. */
 const away = { ms: 1500, timesOut: false };
+/** How long "local" takes. */
+const local = { ms: 0 };
 
 /** The stand-in: each machine's sessions whose snippets match, with the snippets that match. */
 const searchSessions: SearchSessions = async (query, _targets, signal) => {
   asked.push(query);
   const label = query.machine;
+  if (label === "local" && local.ms)
+    await new Promise((done) => setTimeout(done, local.ms));
   if (label === "away") {
     await new Promise((done) => {
       const timer = setTimeout(done, away.ms);
@@ -298,6 +309,83 @@ const searchSessions: SearchSessions = async (query, _targets, signal) => {
   };
 };
 
+/**
+ * The Claude transcript of "long-e", and the block parts of its two lines
+ * that hold "Quillwort", a reply after 12 turns and the result of a Bash
+ * call after 5 more, with 30 turns below it, and of the call's line. Each
+ * line has a time of its own.
+ */
+function longTranscript(): {
+  jsonl: string;
+  reply: string;
+  call: string;
+  tool: string;
+} {
+  let jsonl = "";
+  let second = 0;
+  /** Adds a line, and returns its block part. */
+  const add = (record: object) => {
+    const at = Buffer.byteLength(jsonl);
+    const time = new Date(Date.UTC(2026, 11, 1, 9, 0, second++)).toISOString();
+    jsonl += `${JSON.stringify({ timestamp: time, ...record })}\n`;
+    return blockPart({ at, n: 0, time }) ?? "";
+  };
+  const say = (role: "user" | "assistant", text: string) =>
+    add(
+      role === "user"
+        ? { type: "user", message: { role, content: text } }
+        : {
+            type: "assistant",
+            message: {
+              role,
+              content: [{ type: "text", text }],
+              stop_reason: "end_turn",
+            },
+          },
+    );
+  const turns = (from: number, count: number) => {
+    for (let i = from; i < from + count; i++) {
+      say("user", `Question ${i}`);
+      say("assistant", `Answer ${i}.\n\nIt takes a second paragraph.`);
+    }
+  };
+  turns(0, 12);
+  const reply = say(
+    "assistant",
+    "The first paragraph names no plant.\n\nThe second one: the Quillwort grows by the pond.",
+  );
+  turns(12, 5);
+  const call = add({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id: "bash-q",
+          name: "Bash",
+          input: { command: "cat plants.log" },
+        },
+      ],
+    },
+  });
+  const output = Array.from({ length: 80 }, (_, i) =>
+    i === 60 ? "line 60: Quillwort spores counted" : `line ${i} of the log`,
+  ).join("\n");
+  const tool = add({
+    type: "user",
+    message: {
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "bash-q", content: output },
+      ],
+    },
+  });
+  turns(17, 30);
+  return { jsonl, reply, call, tool };
+}
+const LONG = longTranscript();
+
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 
@@ -313,7 +401,57 @@ beforeAll(async () => {
   await session.start();
   const workspace = await session.workspace("search", "search", "/tmp");
   await session.agent("found-a", workspace);
+  await session.agent("long-e", workspace, {
+    folder: "/tmp",
+    continue: longSession,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
+  });
+  const transcripts = join(CLAUDE_DIR, "projects", "-tmp");
+  mkdirSync(transcripts, { recursive: true });
+  await Bun.write(join(transcripts, `${longSession}.jsonl`), LONG.jsonl);
+  // Tool calls hide, so a match in one shows them.
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    "conversation:\n  show-tools: false\n",
+  );
+  SESSIONS.local?.push(
+    result(
+      {
+        key: "local:long-e",
+        machine: "local",
+        state: "open",
+        status: "idle",
+        agentId: "long-e",
+        name: "long-e",
+        address: "/agents/local/long-e",
+        amaLink: "ama:local:long-e",
+        snippets: [
+          snippet(
+            "reply",
+            "The second one: the Quillwort grows by the pond.",
+            "agents/local/long-e",
+            LONG.reply,
+          ),
+          snippet(
+            "tool",
+            "line 60: Quillwort spores counted",
+            "agents/local/long-e",
+            LONG.tool,
+            "Bash",
+          ),
+        ],
+      },
+      700 * MINUTE,
+    ),
+  );
   dashboard = await startTestDashboard(session, 0, [AWAY], { searchSessions });
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents", dashboard?.url));
+    const view = (await res.json()) as AgentsJson;
+    return view.groups
+      .flatMap((g) => g.agents)
+      .some((a) => a.agentId === "long-e" && a.session?.agent === "claude");
+  }, "long-e's conversation");
   base = dashboard.url.href;
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
@@ -322,6 +460,7 @@ beforeEach(() => {
   asked.length = 0;
   away.ms = 1500;
   away.timesOut = false;
+  local.ms = 0;
 });
 
 afterAll(async () => {
@@ -472,7 +611,7 @@ test("RET opens the match at its block, C-o in the other window, and w copies it
     await js<string>(
       `document.querySelector('[data-key="m:local:gone-b:0"]').getAttribute("href")`,
     ),
-  ).toBe("/closed/local/gone-b#block=300.0.abe");
+  ).toBe("/closed/local/gone-b#block=300.0.abe&q=TamperMonkey");
   await press("n n");
   await press("w");
   await untilClipboard("ama:local:found-a#100.0.abc");
@@ -839,4 +978,154 @@ test("the longest states, in progress and not summarized, end before the session
     await cdp("Emulation.clearDeviceMetricsOverride");
     await showSubAgents(false);
   }
+});
+
+/**
+ * Where the point is on the conversation page of the active window: whether
+ * the block `key` is selected and holds it, the 9 characters from it, and
+ * whether it shows between the mode line and the prompt box, which does not
+ * have the keys.
+ */
+const point = (key: string) =>
+  js<{
+    selected: boolean;
+    inBlock: boolean;
+    collapsed: boolean;
+    word: string;
+    inView: boolean;
+    cursor: boolean;
+    prompt: boolean;
+    output: boolean;
+  }>(`(() => {
+    const root = document.querySelector(".window.active > .buffer");
+    const block = root.querySelector('#entries > [data-key=${JSON.stringify(key)}]');
+    const s = getSelection();
+    const node = s.focusNode;
+    const text = node?.nodeType === Node.TEXT_NODE ? node.data : "";
+    const range = document.createRange();
+    if (node) {
+      range.setStart(node, s.focusOffset);
+      range.setEnd(node, Math.min(s.focusOffset + 1, text.length));
+    }
+    const box = range.getBoundingClientRect();
+    const top = root.querySelector("header").getBoundingClientRect().bottom;
+    const bottom = root.querySelector("#dock").getBoundingClientRect().top;
+    return {
+      selected: !!block?.classList.contains("selected"),
+      inBlock: !!block?.contains(node),
+      collapsed: s.isCollapsed,
+      word: text.slice(s.focusOffset, s.focusOffset + 9),
+      inView: box.height > 0 && box.top >= top && box.bottom <= bottom,
+      cursor: !root.querySelector(".point")?.hidden,
+      prompt: root.querySelector("#dock").contains(document.activeElement),
+      output: !!node?.parentElement?.closest("pre.output"),
+    };
+  })()`);
+
+/** The selected line of the search page in the active window, and whether it shows below the mode line. */
+const searchLine = () =>
+  js<{ key: string; inView: boolean }>(`(() => {
+    const root = document.querySelector(".window.active > .buffer");
+    const line = root.querySelector("#results .selected");
+    const box = line.getBoundingClientRect();
+    const top = root.querySelector("header").getBoundingClientRect().bottom;
+    return {
+      key: line.dataset.key,
+      inView: box.top >= top && box.bottom <= root.getBoundingClientRect().bottom,
+    };
+  })()`);
+
+test("RET on a match puts the point on it in view, and the way back selects the match again without a search", async () => {
+  await load(new URL("search?q=Quillwort", base).href);
+  await searched();
+  expect(await lines()).toEqual([
+    "s:local:long-e",
+    "m:local:long-e:0",
+    "m:local:long-e:1",
+  ]);
+  const replyKey = `${LONG.reply.split(".")[0]} 0`;
+  // The call's block shows its result, under the call's key.
+  const callKey = `${LONG.call.split(".")[0]} 0`;
+
+  // A reply's match, in its second paragraph, far above the bottom.
+  await press("n n");
+  expect(await selected()).toEqual(["m:local:long-e:0"]);
+  const searches = asked.length;
+  await press("RET");
+  await until(`location.pathname === "/agents/local/long-e"`);
+  await waitFor(async () => {
+    const at = await point(replyKey);
+    return at.selected && at.inBlock && at.word === "Quillwort" && at.inView;
+  }, "the point on the reply's match");
+  // Two frames later, after the blocks around it laid out, and after the
+  // agent's status came: still there, and the prompt box took no keys.
+  await Bun.sleep(300);
+  expect(await point(replyKey)).toMatchObject({
+    selected: true,
+    inBlock: true,
+    collapsed: true,
+    word: "Quillwort",
+    inView: true,
+    cursor: true,
+    prompt: false,
+  });
+  expect(await js<string>("location.hash")).toBe("");
+
+  // C-x ← goes back to the search, at the match, without a search.
+  await press("C-x <left>");
+  await until(`location.pathname === "/search"`);
+  await until(`!!document.querySelector("#results .selected")`);
+  expect(await searchLine()).toEqual({ key: "m:local:long-e:0", inView: true });
+  expect(await address()).toBe("/search?q=Quillwort");
+  expect(await text("#tally b")).toBe("2 matches in 1 session");
+
+  // A match deep in the output of a hidden tool call.
+  await press("n");
+  expect(await selected()).toEqual(["m:local:long-e:1"]);
+  await press("RET");
+  await until(`location.pathname === "/agents/local/long-e"`);
+  await waitFor(async () => {
+    const at = await point(callKey);
+    return at.selected && at.inBlock && at.word === "Quillwort" && at.inView;
+  }, "the point on the output's match");
+  await Bun.sleep(300);
+  expect(await point(callKey)).toMatchObject({
+    word: "Quillwort",
+    collapsed: true,
+    inView: true,
+    cursor: true,
+    prompt: false,
+    output: true,
+  });
+  expect(
+    await js<boolean>(
+      `document.querySelector('.window.active #entries > [data-key="${callKey}"]').open`,
+    ),
+  ).toBe(true);
+
+  // Back goes back to the search, at that match.
+  await js("history.back()");
+  await until(`location.pathname === "/search"`);
+  await until(`!!document.querySelector("#results .selected")`);
+  expect(await searchLine()).toEqual({ key: "m:local:long-e:1", inView: true });
+  expect(asked.length).toBe(searches);
+});
+
+test("a search that still runs on the way back selects the match again once its machine answers", async () => {
+  away.ms = 3000;
+  await load(new URL("search?q=TamperMonkey", base).href);
+  await until(`document.querySelectorAll("#results .ses").length === 3`);
+  await press("n n");
+  expect(await selected()).toEqual(["m:local:found-a:0"]);
+  // Away still searches when the window leaves.
+  await press("RET");
+  await until(`location.pathname === "/agents/local/found-a"`);
+  // On the way back, the search runs again, and away answers first.
+  away.ms = 100;
+  local.ms = 1500;
+  await press("C-x <left>");
+  await until(`location.pathname === "/search"`);
+  await until(`document.querySelectorAll("#results .ses").length === 1`);
+  await searched();
+  expect(await selected()).toEqual(["m:local:found-a:0"]);
 });

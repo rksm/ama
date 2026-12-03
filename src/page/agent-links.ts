@@ -21,6 +21,7 @@
 // (frame.ts), as o does (conversation.ts). No DOM code here.
 
 import { type Held, stamp } from "../view/agent-links.ts";
+import { buildSearchRegex, parseSearchQuery } from "../view/search.ts";
 import { splitName } from "../view/view.ts";
 
 // The block part and the links moved to src/view/agent-links.ts, which the
@@ -61,17 +62,26 @@ export function agentName(url: string, machine?: string): string | null {
  * The block that a conversation's hash #block=<block part> names: the
  * page's key of its entry (keyOf in blocks.ts), and whether `entry`, the
  * page's entry of that key, is the same line. Null for another hash.
+ *
+ * A match of the search page (search.ts) adds its query after the block
+ * part, as #block=<block part>&q=…&regex=1, with the parameters of
+ * src/view/search.ts. `match` is the query's regex then, which the page
+ * puts the text cursor on, and else null.
  */
 export function blockOfHash(hash: string): {
   key: string;
   same: (entry: Held) => boolean;
+  match: RegExp | null;
 } | null {
-  const [, at, n, mark] =
-    hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,9})$/) ?? [];
+  const [, at, n, mark, query] =
+    hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,9})(?:&(.*))?$/) ?? [];
   if (at === undefined) return null;
+  const parsed =
+    query === undefined ? null : parseSearchQuery(new URLSearchParams(query));
   return {
     key: `${at} ${n}`,
     same: (entry) => stamp(entry) === mark,
+    match: parsed?.ok ? buildSearchRegex(parsed.query) : null,
   };
 }
 

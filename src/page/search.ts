@@ -83,6 +83,30 @@ interface SavedBuffer {
   folded: string[];
 }
 
+/**
+ * The key in sessionStorage of the tab's last search buffer, as the reload
+ * keeps it (SavedBuffer). The buffer ends when its last window leaves it,
+ * as for a match's conversation. The way back opens it again from here when
+ * the address names the same query: with its answers, so the place's match
+ * line is there at once, and without a second search, which can take
+ * seconds (g searches again).
+ */
+const LAST_SEARCH = "ama-search";
+
+/** The tab's last search buffer, when it searched for the query of `address`. */
+function lastSearch(address: URL): SavedBuffer | undefined {
+  try {
+    const last = JSON.parse(
+      sessionStorage.getItem(LAST_SEARCH) ?? "null",
+    ) as SavedBuffer | null;
+    return last?.ran && sameQuery(last.query, queryOf(address))
+      ? last
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const MARKUP = `
 <header class="top">
   <nav class="mode-line" aria-label="Search all sessions">
@@ -193,6 +217,17 @@ function excerpt(snippet: SearchSnippetJson, regex: RegExp | null): string {
   return `…${text.slice(space < 0 ? at - 36 : at - 36 + space + 1)}`;
 }
 
+/**
+ * The address of a match's block with the query that found it after the
+ * block part, so the conversation puts its cursor on the match
+ * (agent-links.ts, blockOfHash). Its copied ama: link stays without it.
+ */
+function matchAddress(address: string, ran: Query | null): string {
+  if (!ran || !address.includes("#block=")) return address;
+  const { q, regex, word, case: letters } = ran;
+  return `${address}&${searchQueryParams({ q, regex, word, case: letters })}`;
+}
+
 /** A snippet's time: the hour on its day, and else the day. */
 function snippetTime(time: string | null, now: number): string {
   if (!time) return "";
@@ -221,6 +256,7 @@ const plural = (n: number, one: string, more = `${one}s`) =>
 function sessionHtml(
   r: SearchResultJson,
   folded: boolean,
+  ran: Query | null,
   regex: RegExp | null,
   now: number,
 ): string {
@@ -268,7 +304,7 @@ function sessionHtml(
     const body = `<span class="kind k-${esc(s.kind)}">${esc(s.kind)}</span><span class="time">${esc(snippetTime(s.time, now))}</span><span class="text">${s.tool ? `<b>${esc(s.tool)}</b> ` : ""}${where ? `<span class="muted">(${esc(where)})</span> ` : ""}${highlight(excerpt(s, regex), regex)}</span>`;
     const address = s.address ?? r.address;
     return address
-      ? `<a class="line match" href="${esc(address)}" data-key="m:${key}:${i}" ${group}>${body}</a>`
+      ? `<a class="line match" href="${esc(matchAddress(address, ran))}" data-key="m:${key}:${i}" ${group}>${body}</a>`
       : `<div class="line match" data-key="m:${key}:${i}" ${group}>${body}</div>`;
   });
   const resume = r.resumeCommand
@@ -287,7 +323,7 @@ export function openSearch(
   // The buffer's state. Only the buffer's functions change it, and then call
   // update(), which renders every view.
 
-  const restored = saved as SavedBuffer | undefined;
+  const restored = (saved as SavedBuffer | undefined) ?? lastSearch(address);
   /** The query, with the switches that the next search takes. */
   let query: Query = restored?.query ?? queryOf(address);
   /** The query of the last search, whose matches the lines mark, or null before the first. */
@@ -308,7 +344,15 @@ export function openSearch(
   let waiting = false;
   /** Ends the requests of the search that runs. */
   let running: AbortController | undefined;
-  signal.addEventListener("abort", () => running?.abort());
+  signal.addEventListener("abort", () => {
+    running?.abort();
+    // Answers too large for sessionStorage are not kept, nor older ones.
+    try {
+      sessionStorage.setItem(LAST_SEARCH, JSON.stringify(snapshot()));
+    } catch {
+      sessionStorage.removeItem(LAST_SEARCH);
+    }
+  });
 
   const views = new Set<{
     render(): void;
@@ -437,7 +481,7 @@ export function openSearch(
   const roots = new Set<HTMLElement>();
   const shownActive = () => [...roots].some(inActiveWindow);
 
-  // A search of the address runs at once, unless the reload brought back its answers.
+  // A search of the address runs at once, unless the reload or the tab's last search brought back its answers.
   if (!restored && query.q.trim()) run();
   else if (restored?.machines.some((m) => m.phase === "searching")) run();
 
@@ -464,6 +508,15 @@ export function openSearch(
     const tally = find("tally");
     const list = find("results");
     const savedView = start.saved as SavedView | undefined;
+    /**
+     * The line of the view's place, such as the match that Robert went to a
+     * conversation from, while a search that runs may still bring it: the
+     * answer of another machine would else move the selection away for good
+     * (keepSelection in keys.ts). A move or a click of Robert's ends the wait.
+     */
+    let awaited = start.place?.selected;
+    /** Whether render moves the selection, which ends no wait. */
+    let rendering = false;
     /** The query that the field showed last. The field shows a new one, and else keeps what Robert typed. */
     let shownQ = query.q;
     input.value = savedView?.draft ?? query.q;
@@ -544,7 +597,7 @@ export function openSearch(
         const regex = ran && buildSearchRegex(ran);
         const now = Date.now();
         return shown
-          .map((r) => sessionHtml(r, folded.has(r.key), regex, now))
+          .map((r) => sessionHtml(r, folded.has(r.key), ran, regex, now))
           .join("");
       }
       const hidden = results.length;
@@ -609,7 +662,17 @@ export function openSearch(
         ticker = setInterval(tick, 100);
       const params = searchQueryParams(query);
       setAddress(root, `/search${params.size ? `?${params}` : ""}`);
+      rendering = true;
       updateSelection();
+      if (
+        awaited &&
+        list.querySelector(`[data-key="${CSS.escape(awaited)}"]`)
+      ) {
+        select(awaited, true);
+        awaited = undefined;
+      } else if (!machines.some((m) => m.phase === "searching"))
+        awaited = undefined;
+      rendering = false;
       const line = list.querySelector<HTMLElement>(".selected");
       if (pinned && line?.dataset.key === pinned.key)
         root.scrollTop += line.getBoundingClientRect().top - pinned.top;
@@ -786,8 +849,9 @@ export function openSearch(
       const { result, snippet } = line;
       if (result.state === "outside" || line.kind === "c")
         return copyResume(result.key);
-      const address = snippet?.address ?? result.address;
-      if (!address) return echo("This session has no page", false, signal);
+      const found = snippet?.address ?? result.address;
+      if (!found) return echo("This session has no page", false, signal);
+      const address = matchAddress(found, ran);
       if (other) displayOtherWindow(root, address);
       else go(root, address);
     }
@@ -918,6 +982,9 @@ export function openSearch(
         // The lines alone: a key of the notes, kbd[data-key], is no line.
         items: "#results .line",
         paletteEntries,
+        onSelect: () => {
+          if (!rendering) awaited = undefined;
+        },
       },
       signal,
     );
@@ -957,17 +1024,15 @@ export function openSearch(
     };
   }
 
+  function snapshot(): SavedBuffer {
+    return { query, ran, machines, results, folded: [...folded] };
+  }
+
   return {
     title,
     view,
     live: () => ({ query, ran, machines, results, folded }),
-    snapshot: (): SavedBuffer => ({
-      query,
-      ran,
-      machines,
-      results,
-      folded: [...folded],
-    }),
+    snapshot,
     changed: (change) => {
       for (const view of views) view.changed(change);
     },
