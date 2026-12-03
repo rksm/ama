@@ -4,11 +4,13 @@
 // while it shows.
 //
 // It is a page module as frame.ts says. openOverview opens the tab's one
-// overview buffer, which holds the view settings: the filters, the folded
-// groups, the compact switch, the "+ filter" chips, the force switch, and the
-// notice. Each window that shows the buffer builds a view of it (openView):
-// its own DOM, selected row, scroll, keys, menus, dialogs, and agent panel.
-// A change of the settings renders every view (update).
+// overview buffer, which holds what its views share: the force switch and
+// the notice. A change of them renders every view (update). Each window
+// that shows the buffer builds a view of it (openView), with its own view
+// settings: the filters, the search, the folded groups, the compact switch,
+// and the "+ filter" chips, which its window remembers (frame.ts, remember),
+// and its own DOM, selected row, scroll, keys, menus, dialogs, and agent
+// panel.
 
 import type { PendingQuestion } from "../conversation/question.ts";
 import type {
@@ -92,6 +94,7 @@ import {
   displayOtherWindow,
   go,
   inActiveWindow,
+  remember,
   setAddress,
   type ViewHandle,
   type ViewStart,
@@ -261,10 +264,9 @@ const MARKUP = `
 </dialog>`;
 
 // ---------------------------------------------------------------------------
-// View settings: the filters, kept in the address, in the tab's
-// sessionStorage, and in localStorage, and the page's own settings, kept in
-// localStorage only. The theme and config.yaml's settings belong to the
-// frame (frame.ts).
+// View settings: the filters, kept in the address, in the window's memory,
+// and in localStorage, and the page's own settings, kept in localStorage
+// only. The theme and config.yaml's settings belong to the frame (frame.ts).
 
 interface View extends Filters {
   /**
@@ -282,15 +284,40 @@ const DEFAULTS: View = {
   collapsed: [],
   compact: false,
 };
+
 /**
- * The sessionStorage keys of the tab's last query, collapsed groups, and
- * compact switch. With filters-per-tab, each tab keeps its own filters, folds,
- * and rows, so "/", as from a conversation page's "All agents", shows the
- * tab's view, not the one that another tab saved last.
+ * What a window remembers of its overview (frame.ts, remember): its query,
+ * with the search, its collapsed groups, and its Compact switch. With
+ * filters-per-tab, "/", as from a conversation page's "All agents", shows
+ * the window's own view, not the one that another window saved last. The
+ * layout in sessionStorage keeps it, so the view checks each field.
  */
-const TAB_QUERY = "herdr-dashboard-tab-query";
-const TAB_COLLAPSED = "herdr-dashboard-tab-collapsed";
-const TAB_COMPACT = "herdr-dashboard-tab-compact";
+interface Memory {
+  query?: unknown;
+  collapsed?: unknown;
+  compact?: unknown;
+}
+
+/**
+ * What the tab kept of its overview before each window kept its own.
+ * lessismore: only a tab that was open when that change went live holds
+ * these keys, and a window without a memory of the overview takes them.
+ * Revisit when no such tab is left, and delete this.
+ */
+function legacyMemory(): Memory {
+  try {
+    const compact = sessionStorage.getItem("herdr-dashboard-tab-compact");
+    return {
+      query: sessionStorage.getItem("herdr-dashboard-tab-query"),
+      collapsed: JSON.parse(
+        sessionStorage.getItem("herdr-dashboard-tab-collapsed") ?? "null",
+      ),
+      compact: compact === null ? null : compact === "true",
+    };
+  } catch {
+    return {};
+  }
+}
 
 /** What a reload keeps of a view: the agent whose panel is open. */
 interface Saved {
@@ -299,19 +326,26 @@ interface Saved {
 
 /** What the buffer asks of each of its views. */
 interface Shows {
+  /** The view's root. */
+  root: HTMLElement;
+  /** The view's settings. */
+  view(): View;
   /** Renders the view from the buffer's state at once. */
   render(): void;
   /** Hears of a change of the store, and renders at the next frame. */
   changed(change?: Change): void;
+  /** After a rename, or a removal with `to` null: the label filter follows. */
+  fixLabelFilter(from: string, to: string | null): void;
 }
 
 /**
- * Opens the tab's overview buffer, with the filters of the address's query
- * (frame.ts, Open). It holds the view settings, and each window's view
- * renders from them.
+ * Opens the tab's overview buffer (frame.ts, Open). It holds what its views
+ * share: the notice, the force switch, and the timer of the ages. Each
+ * window's view keeps its own settings, with the filters of its address's
+ * query.
  */
 export function openOverview(
-  address: URL,
+  _address: URL,
   bufferSignal: AbortSignal,
 ): BufferHandle {
   const { targets } = store;
@@ -324,12 +358,6 @@ export function openOverview(
 
   /** Hears of a change of the store, after the frame applied it (frame.ts). */
   function changed(change?: Change): void {
-    // A saved filter for a machine or workspace that is gone would hide every
-    // agent. A machine's workspaces come with its first snapshot, after the state.
-    const infos = [...targets.values()].map((t) => t.info);
-    if (view.machine !== "all" && !findMachine(infos, view.machine))
-      view.machine = "all";
-    if (!workspaceFilterStands(infos, view.workspace)) view.workspace = "all";
     for (const shown of views) shown.changed(change);
   }
   // Keeps the ages ("5 min ago") current, as a live change does.
@@ -348,142 +376,12 @@ export function openOverview(
     update();
   }
 
-  // ---------------------------------------------------------------------------
-  // The view settings
-
-  let view: View = { ...DEFAULTS };
-  try {
-    const stored = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
-    if (stored) {
-      view = { ...DEFAULTS, ...stored, search: "" };
-      view.sort = readSort(stored.sort) ?? DEFAULTS.sort;
-    }
-  } catch {
-    // Storage is unavailable: use the defaults.
-  }
-  /**
-   * The saved view's fields as JSON, as this tab last read or wrote them. Every
-   * tab saves at each render, so save writes only the fields that the tab
-   * changed since: a tab that sat open undoes no other tab's filters.
-   */
-  const tabSaved = new Map(
-    Object.entries(view).map(([key, value]) => [key, JSON.stringify(value)]),
-  );
-  // A URL with a query names the whole view, so a bookmark shows what it
-  // showed. A URL without one shows the filters that any tab saved last,
-  // without their search, unless config.yaml's filters-per-tab has the tab
-  // show its own last view.
-  let query = address.search.slice(1);
-  try {
-    if (savedFiltersPerTab()) {
-      query ||= sessionStorage.getItem(TAB_QUERY) ?? "";
-      const collapsed = JSON.parse(
-        sessionStorage.getItem(TAB_COLLAPSED) ?? "null",
-      );
-      if (Array.isArray(collapsed)) view.collapsed = collapsed;
-      const compact = sessionStorage.getItem(TAB_COMPACT);
-      if (compact) view.compact = compact === "true";
-    }
-  } catch {
-    // Storage is unavailable: the saved filters, folds, and rows.
-  }
-  const urlParams = new URLSearchParams(query);
-  if (urlParams.size) {
-    const { filters, errors } = parseFilters(urlParams);
-    view = { ...view, ...filters };
-    if (errors.length) noticeText = `Ignored in the URL: ${errors.join("; ")}.`;
-  }
-
-  /**
-   * Saves the settings, and puts the filters into the tab's storage and into
-   * the address of the window of `root`, a view's root.
-   */
-  function save(root: HTMLElement): void {
-    // A new tab starts without a search. The tab's own query keeps it.
-    const { search: _, ...fields } = view;
-    const query = filtersQuery(view);
-    try {
-      const changed = Object.entries(fields).filter(
-        ([key, value]) => JSON.stringify(value) !== tabSaved.get(key),
-      );
-      if (changed.length) {
-        saveView(Object.fromEntries(changed));
-        for (const [key, value] of changed) {
-          tabSaved.set(key, JSON.stringify(value));
-        }
-      }
-      sessionStorage.setItem(TAB_QUERY, query);
-      sessionStorage.setItem(TAB_COLLAPSED, JSON.stringify(view.collapsed));
-      sessionStorage.setItem(TAB_COMPACT, String(view.compact));
-    } catch {
-      // Storage is unavailable: the settings last until the page reloads.
-    }
-    setAddress(root, query ? `/?${query}` : "/");
-  }
-
-  /**
-   * The filter words that "+ filter" adds as chips, which show then though
-   * they filter nothing yet, so that their menus can pick a value. × removes
-   * them again.
-   */
-  const added = new Set<"machine" | "workspace" | "label">();
-
   /** Whether every refresh also summarizes agents without new activity. Off at each load. */
   let force = false;
 
-  /** Changes the view and shows it. */
-  function setView(change: Partial<View>): void {
-    Object.assign(view, change);
-    update();
-  }
-
-  /** Turns a status on or off in the filter. `solo` selects only that status, or the statuses of "All" again. */
-  function toggleChip(status: Status, solo: boolean): void {
-    if (solo) view.statuses = soloChip(view.statuses, status, PRESETS.all);
-    else if (view.statuses.includes(status))
-      view.statuses = view.statuses.filter((s) => s !== status);
-    else view.statuses = [...view.statuses, status];
-    update();
-  }
-
-  /** What the label filter does with a label, or with NO_LABEL: show only the agents with it, hide them, or neither. */
-  type LabelChoice = "off" | "include" | "exclude";
-
-  function labelChoice(label: string): LabelChoice {
-    if (view.labels.includes(label)) return "include";
-    return view.labels.includes(EXCLUDE + label) ? "exclude" : "off";
-  }
-
-  /**
-   * Sets what the label filter does with a label. Including "No label" turns
-   * the other included labels off, and including any of them turns "No label"
-   * off. Excluded labels stay.
-   */
-  function setLabel(label: string, choice: LabelChoice): void {
-    const others = view.labels.filter((t) => {
-      const term = readLabelTerm(t);
-      const clashes =
-        choice === "include" &&
-        !term.excluded &&
-        (label === NO_LABEL || term.label === NO_LABEL);
-      return term.label !== label && !clashes;
-    });
-    if (choice === "include") others.push(label);
-    if (choice === "exclude") others.push(EXCLUDE + label);
-    view.labels = others.sort();
-    update();
-  }
-
-  /** A click on a label in the label menu: off, then include, then exclude, then off again. */
-  const NEXT_CHOICE: Record<LabelChoice, LabelChoice> = {
-    off: "include",
-    include: "exclude",
-    exclude: "off",
-  };
-
-  function showPreset(name: Preset): void {
-    view.statuses = [...PRESETS[name]];
-    update();
+  /** After a rename, or a removal with `to` null: every view's label filter follows. */
+  function fixLabelFilters(from: string, to: string | null): void {
+    for (const shown of views) shown.fixLabelFilter(from, to);
   }
 
   /**
@@ -493,11 +391,143 @@ export function openOverview(
   function openView(
     root: HTMLElement,
     signal: AbortSignal,
-    { address, place, saved, from }: ViewStart,
+    { address, place, saved, from, memory }: ViewStart,
   ): ViewHandle {
     root.classList.add("overview");
     root.innerHTML = MARKUP;
     bindReferences(root);
+
+    // -------------------------------------------------------------------------
+    // The view settings, which each window keeps for itself
+
+    // The settings saved last in localStorage, without their search, then
+    // with config.yaml's filters-per-tab what the window remembered, then
+    // the address's query. A query names the whole view, so a bookmark shows
+    // what it showed, and the window's own query takes the place of an
+    // empty one, as from a conversation page's "All agents".
+    let view: View = { ...DEFAULTS };
+    try {
+      const stored = JSON.parse(localStorage.getItem(SAVED_VIEW) ?? "null");
+      if (stored) {
+        view = { ...DEFAULTS, ...stored, search: "" };
+        view.sort = readSort(stored.sort) ?? DEFAULTS.sort;
+      }
+    } catch {
+      // Storage is unavailable: use the defaults.
+    }
+    let query = address.search.slice(1);
+    if (savedFiltersPerTab()) {
+      const kept = (memory ?? legacyMemory()) as Memory;
+      if (!query && typeof kept.query === "string") query = kept.query;
+      const { collapsed, compact } = kept;
+      if (
+        Array.isArray(collapsed) &&
+        collapsed.every((key) => typeof key === "string")
+      )
+        view.collapsed = collapsed;
+      if (typeof compact === "boolean") view.compact = compact;
+    }
+    const urlParams = new URLSearchParams(query);
+    if (urlParams.size) {
+      const { filters, errors } = parseFilters(urlParams);
+      view = { ...view, ...filters };
+      if (errors.length) notice(`Ignored in the URL: ${errors.join("; ")}.`);
+    }
+    /**
+     * The saved view's fields as JSON, as this view started with them or
+     * last wrote them. Every view saves at each render, so save writes only
+     * the fields that Robert changed in this view: a view that sat open
+     * undoes no other's filters, and a bookmark or a reload changes none.
+     */
+    const savedFields = new Map(
+      Object.entries(view).map(([key, value]) => [key, JSON.stringify(value)]),
+    );
+
+    /**
+     * Saves the settings that this view changed in localStorage, and puts
+     * the filters into its window's address and memory.
+     */
+    function save(): void {
+      // A new window starts without a search. The window's own query keeps it.
+      const { search: _, ...fields } = view;
+      const query = filtersQuery(view);
+      const changed = Object.entries(fields).filter(
+        ([key, value]) => JSON.stringify(value) !== savedFields.get(key),
+      );
+      if (changed.length) {
+        saveView(Object.fromEntries(changed));
+        for (const [key, value] of changed)
+          savedFields.set(key, JSON.stringify(value));
+      }
+      setAddress(root, query ? `/?${query}` : "/");
+      remember(root, {
+        query,
+        collapsed: [...view.collapsed],
+        compact: view.compact,
+      } satisfies Memory);
+    }
+
+    /**
+     * The filter words that "+ filter" adds as chips, which show then though
+     * they filter nothing yet, so that their menus can pick a value. × removes
+     * them again.
+     */
+    const added = new Set<"machine" | "workspace" | "label">();
+
+    /** Changes the view and shows it. */
+    function setView(change: Partial<View>): void {
+      Object.assign(view, change);
+      render();
+    }
+
+    /** Turns a status on or off in the filter. `solo` selects only that status, or the statuses of "All" again. */
+    function toggleChip(status: Status, solo: boolean): void {
+      if (solo) view.statuses = soloChip(view.statuses, status, PRESETS.all);
+      else if (view.statuses.includes(status))
+        view.statuses = view.statuses.filter((s) => s !== status);
+      else view.statuses = [...view.statuses, status];
+      render();
+    }
+
+    /** What the label filter does with a label, or with NO_LABEL: show only the agents with it, hide them, or neither. */
+    type LabelChoice = "off" | "include" | "exclude";
+
+    function labelChoice(label: string): LabelChoice {
+      if (view.labels.includes(label)) return "include";
+      return view.labels.includes(EXCLUDE + label) ? "exclude" : "off";
+    }
+
+    /**
+     * Sets what the label filter does with a label. Including "No label" turns
+     * the other included labels off, and including any of them turns "No label"
+     * off. Excluded labels stay.
+     */
+    function setLabel(label: string, choice: LabelChoice): void {
+      const others = view.labels.filter((t) => {
+        const term = readLabelTerm(t);
+        const clashes =
+          choice === "include" &&
+          !term.excluded &&
+          (label === NO_LABEL || term.label === NO_LABEL);
+        return term.label !== label && !clashes;
+      });
+      if (choice === "include") others.push(label);
+      if (choice === "exclude") others.push(EXCLUDE + label);
+      view.labels = others.sort();
+      render();
+    }
+
+    /** A click on a label in the label menu: off, then include, then exclude, then off again. */
+    const NEXT_CHOICE: Record<LabelChoice, LabelChoice> = {
+      off: "include",
+      include: "exclude",
+      exclude: "off",
+    };
+
+    function showPreset(name: Preset): void {
+      view.statuses = [...PRESETS[name]];
+      render();
+    }
 
     // ---------------------------------------------------------------------------
     // Rendering
@@ -1201,7 +1231,7 @@ export function openOverview(
       }
       // A menu follows its anchor's new element.
       showOpenMenu();
-      save(root);
+      save();
       openStarted(table.rows, table.groups);
       selectTargetWorkspace(state, table.rows, table.groups);
       selectCameFrom(table.rows, table.groups);
@@ -1524,7 +1554,7 @@ export function openOverview(
             label: name,
             run: () => {
               added.add(name);
-              update();
+              render();
               openChip(name);
             },
           });
@@ -1568,7 +1598,7 @@ export function openOverview(
       const add = (word: "machine" | "workspace" | "label") =>
         open(word, () => {
           added.add(word);
-          update();
+          render();
         });
       return [
         open("show"),
@@ -2847,7 +2877,7 @@ export function openOverview(
         const { label } = readLabelTerm(t);
         return label !== from && label !== to;
       });
-      if (to === null) update();
+      if (to === null) render();
       else setLabel(to, choice);
     }
 
@@ -3474,12 +3504,12 @@ export function openOverview(
         { label: "Resume a session by its ID", run: askSession },
         {
           label: "Rename a label",
-          run: () => renameLabel(notice, labelsInUse(), fixLabelFilter),
+          run: () => renameLabel(notice, labelsInUse(), fixLabelFilters),
         },
         {
           label: "Remove a label everywhere",
           run: () =>
-            removeLabel(notice, labelsInUse(), (l) => fixLabelFilter(l, null)),
+            removeLabel(notice, labelsInUse(), (l) => fixLabelFilters(l, null)),
         },
         { label: "Copy the view link", run: () => copy(location.href) },
       );
@@ -3554,8 +3584,18 @@ export function openOverview(
     });
 
     const shows: Shows = {
+      root,
+      view: () => view,
       render: () => render(),
       changed: (change) => {
+        // A saved filter for a machine or workspace that is gone would hide
+        // every agent. A machine's workspaces come with its first snapshot,
+        // after the state.
+        const infos = [...targets.values()].map((t) => t.info);
+        if (view.machine !== "all" && !findMachine(infos, view.machine))
+          view.machine = "all";
+        if (!workspaceFilterStands(infos, view.workspace))
+          view.workspace = "all";
         if (change?.type === "config") {
           agentPanel.setHeight(change.config.conversation.promptHeight);
           bindKeys(change.config.keys.overview, change.config.keys.palette);
@@ -3565,6 +3605,7 @@ export function openOverview(
         if (change?.type === "state")
           void restoreOnce().finally(restoredView.resolve);
       },
+      fixLabelFilter,
     };
     views.add(shows);
     signal.addEventListener("abort", () => views.delete(shows));
@@ -3583,8 +3624,14 @@ export function openOverview(
   return {
     title: () => "All My Agents",
     view: openView,
-    live: () => ({ view, settings: store.settings, targets }),
-    // The filters live in the address and the tab's storage.
+    // The settings of the view in the window that takes the keys, the one
+    // whose buffer the frame asks.
+    live: () => ({
+      view: [...views].find((shown) => inActiveWindow(shown.root))?.view(),
+      settings: store.settings,
+      targets,
+    }),
+    // The filters live in the address and the window's memory.
     snapshot: () => undefined,
     changed,
   };

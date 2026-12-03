@@ -764,14 +764,14 @@ test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset
   expect(await agentPanes()).toHaveLength(4);
 });
 
-test("a tab keeps its own filters, folds, and compact switch at /, a new tab starts from those saved last, without their search, and filters-per-tab: false turns that off", async () => {
+test("a window keeps its own filters, folds, and compact switch at /, a new tab starts from those saved last, without their search, and filters-per-tab: false turns that off", async () => {
   const goTo = (url: string) => cdp("Page.navigate", { url });
-  /** Shows a view and waits until the tab saved it. */
+  /** What the tab's one window remembers of its overview, from the saved layout. */
+  const remembered = `JSON.parse(sessionStorage.getItem("ama-layout"))?.memory?.["/"]?.state`;
+  /** Shows a view and waits until the window remembered it. */
   const show = async (query: string) => {
     await goTo(`${base}?${query}`);
-    await until(
-      `sessionStorage.getItem("herdr-dashboard-tab-query") === ${JSON.stringify(query)}`,
-    );
+    await until(`${remembered}?.query === ${JSON.stringify(query)}`);
   };
   /** Runs `script` on a page of the same origin without the overview, so no save overwrites it. */
   const away = async (script: string) => {
@@ -782,9 +782,15 @@ test("a tab keeps its own filters, folds, and compact switch at /, a new tab sta
   };
   const otherTabSaved = (more = "") =>
     `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ statuses: ["working"], sort: "status", collapsed: ["other"]${more} }))`;
-  const tabFolds = `sessionStorage.setItem("herdr-dashboard-tab-collapsed", '["mine"]'); sessionStorage.setItem("herdr-dashboard-tab-compact", "true")`;
-  /** The folds that the page shows, as it saved them. */
-  const folds = () =>
+  const ownFolds = `(() => {
+    const layout = JSON.parse(sessionStorage.getItem("ama-layout"));
+    layout.memory["/"].state = { ...layout.memory["/"].state, collapsed: ["mine"], compact: true };
+    sessionStorage.setItem("ama-layout", JSON.stringify(layout));
+  })()`;
+  /** The folds that the page shows, as the window remembered them. */
+  const folds = () => js<string[]>(`${remembered}.collapsed`);
+  /** The folds in localStorage, which only a change by hand writes. */
+  const savedFolds = () =>
     js<string[]>(
       `JSON.parse(localStorage.getItem("herdr-dashboard-view")).collapsed`,
     );
@@ -793,12 +799,13 @@ test("a tab keeps its own filters, folds, and compact switch at /, a new tab sta
 
   await show("show=done&search=zzz");
   // "/", as from a conversation page's "All agents".
-  await away(`${tabFolds}; ${otherTabSaved()}`);
+  await away(`${ownFolds}; ${otherTabSaved()}`);
   await goTo(base);
   await until(`location.search === "?show=done&search=zzz"`);
   expect(await js<string>(`document.getElementById("q").value`)).toBe("zzz");
   expect(await folds()).toEqual(["mine"]);
   expect(await compact()).toBe(true);
+  expect(await savedFolds()).toEqual(["other"]);
   // A new tab has no sessionStorage of its own.
   await away(`sessionStorage.clear(); ${otherTabSaved()}`);
   await goTo(base);
@@ -806,9 +813,9 @@ test("a tab keeps its own filters, folds, and compact switch at /, a new tab sta
   expect(await folds()).toEqual(["other"]);
   expect(await compact()).toBe(false);
   // With filters-per-tab: false, as the page saw it last, "/" takes the
-  // saved filters and folds in a tab with its own too.
+  // saved filters and folds in a window with its own too.
   await show("show=done&search=zzz");
-  await away(`${tabFolds}; ${otherTabSaved(", filtersPerTab: false")}`);
+  await away(`${ownFolds}; ${otherTabSaved(", filtersPerTab: false")}`);
   await goTo(base);
   await until(`location.search === "?status=working&sort=status"`);
   expect(await folds()).toEqual(["other"]);
@@ -3532,7 +3539,7 @@ test("a hash #workspace= selects the workspace's header, and leaves the address"
   expect(await js<string>("location.hash")).toBe("");
 });
 
-test("two windows on the overview share its filters, folds, and search, and each keeps its own selected row, scroll, and agent panel", async () => {
+test("two windows on the overview each keep their own filters, folds, search, selected row, scroll, and agent panel", async () => {
   const other = await splitWindow();
   try {
     const rowsIn = (id: string) =>
@@ -3566,15 +3573,15 @@ test("two windows on the overview share its filters, folds, and search, and each
     await selectIn(other, agentKey(pane.other));
     expect(await selectedIn("1")).toEqual([agentKey(pane.idle)]);
 
-    // A fold in one window shows in both, and each keeps its selection.
+    // A fold in one window leaves the other's rows and selection.
     await press("TAB");
-    await until(`!${rootIn("1")}.querySelector('${rowOf(pane.other)}')`);
-    expect(await rowsIn("1")).toEqual(await rowsIn(other));
+    await until(`!${rootIn(other)}.querySelector('${rowOf(pane.other)}')`);
+    expect(await rowsIn("1")).toContain(agentKey(pane.other));
     expect(await selectedIn("1")).toEqual([agentKey(pane.idle)]);
     const header = (await selectedIn(other))[0] ?? "";
     expect(header).toStartWith("group ");
     await press("TAB");
-    await until(`!!${rootIn("1")}.querySelector('${rowOf(pane.other)}')`);
+    await until(`!!${rootIn(other)}.querySelector('${rowOf(pane.other)}')`);
 
     // So do a filter and the search, which each window's own box shows.
     const unread = (id: string) =>
@@ -3582,34 +3589,28 @@ test("two windows on the overview share its filters, folds, and search, and each
         id,
         `root.querySelector('[data-ctl="unread"]').ariaPressed`,
       );
+    const searched = (id: string) =>
+      inWindow<string>(id, `root.querySelector("#q").value`);
     await press("t r");
-    await waitFor(async () => (await unread("1")) === "true", "the filter");
-    expect(await unread(other)).toBe("true");
+    await waitFor(async () => (await unread(other)) === "true", "the filter");
+    expect(await unread("1")).toBe("false");
     await press("t r");
-    await waitFor(async () => (await unread("1")) === "false", "no filter");
+    await waitFor(async () => (await unread(other)) === "false", "no filter");
     await press("/");
     await type("n");
-    await waitFor(
-      async () =>
-        (await inWindow<string>("1", `root.querySelector("#q").value`)) === "n",
-      "the search in the other box",
-    );
+    await waitFor(async () => (await searched(other)) === "n", "the search");
+    expect(await searched("1")).toBe("");
     await press("ESC");
     await press("ESC");
-    await waitFor(
-      async () =>
-        (await inWindow<string>("1", `root.querySelector("#q").value`)) === "",
-      "the empty search",
-    );
+    await waitFor(async () => (await searched(other)) === "", "no search");
 
-    // Each window keeps its own scroll while the other one renders.
+    // Each window keeps its own scroll while it renders.
     for (const id of ["1", other])
       await inWindow(
         id,
         `root.querySelector("main").style.paddingBottom = "2000px"`,
       );
     await inWindow(other, "root.scrollTop = 500");
-    await press("C-x o");
     await press("t r");
     await press("t r");
     await waitFor(async () => (await unread(other)) === "false", "no filter");
@@ -3620,6 +3621,7 @@ test("two windows on the overview share its filters, folds, and search, and each
         id,
         `(root.querySelector("main").style.paddingBottom = "", root.scrollTop = 0)`,
       );
+    await press("C-x o");
 
     // Each window's agent panel works on its own window's row.
     const panelTitle = (id: string) =>
