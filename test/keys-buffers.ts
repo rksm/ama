@@ -468,7 +468,7 @@ test("C-x 4 b shows the pick in the other window and goes there, and C-o shows a
   await press("C-o");
   await showing("1", "/closed/local/recent");
   expect(await activeWindow()).toBe("2");
-  expect(await selectedIn("2")).toEqual(["recent"]);
+  expect(await selectedIn("2")).toEqual(["local:recent"]);
 
   // With one window, C-x 4 b splits.
   await press("C-x 1");

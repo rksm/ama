@@ -105,7 +105,9 @@ beforeAll(async () => {
     const res = await fetch(new URL("api/closed", base));
     const { entries } = (await res.json()) as ClosedAgentsJson;
     const entry = entries.find((e) => e.name === "done");
-    closedPage = entry?.conversation ?? "";
+    closedPage = entry
+      ? `/closed/${encodeURIComponent(entry.machine)}/${encodeURIComponent(entry.agentId)}`
+      : "";
     return closedPage !== "";
   }, "the closed agent");
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
@@ -179,7 +181,7 @@ test("a link to no agent stays where it is and says why", async () => {
   await waitFor(
     async () =>
       (await text("#echo")) ===
-      "Cannot open nobody: no agent nobody on any machine",
+      "Cannot open local:nobody: no agent nobody on any machine",
     "the echo",
   );
   expect(await js<string>("location.pathname")).toBe(`/agents/local/${talker}`);
