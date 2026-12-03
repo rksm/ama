@@ -8,12 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   closedMarkdown,
+  codeSpan,
   markdown,
   parseCommand,
   pricesMarkdown,
+  searchMarkdown,
 } from "./cli.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
-import type { AgentJson, AgentsJson } from "./view/view.ts";
+import type { SearchAnswerJson, SearchResultJson } from "./view/search.ts";
+import { type AgentJson, type AgentsJson, when } from "./view/view.ts";
 
 const MAIN = join(import.meta.dir, "main.ts");
 
@@ -532,9 +535,13 @@ function fakeDashboard(answer: (path: string) => Response) {
   return { seen, url: `http://127.0.0.1:${server.port}` };
 }
 
-async function run(args: string[], url: string) {
+async function run(
+  args: string[],
+  url: string,
+  env: Record<string, string> = {},
+) {
   const proc = Bun.spawn(["bun", MAIN, ...args], {
-    env: { ...process.env, AMA_URL: url },
+    env: { ...process.env, AMA_URL: url, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -932,3 +939,259 @@ async function waitForServer(port: string): Promise<void> {
   }
   throw new Error(`no server on ${port}`);
 }
+
+// ---------------------------------------------------------------------------
+// search
+
+test("search passes its flags on as the query of GET /api/search", () => {
+  const query = (args: string[], env: Record<string, string> = {}) =>
+    parseCommand(["search", ...args], env).query.toString();
+  expect(query(["fix the deploy"])).toBe("q=fix+the+deploy");
+  expect(
+    query([
+      "deploy.*prod",
+      "--regex",
+      "-w",
+      "-S",
+      "--machine",
+      "storm",
+      "--state",
+      "outside",
+      "--harness",
+      "codex",
+      "--limit",
+      "5",
+    ]),
+  ).toBe(
+    "q=deploy.*prod&regex=1&word=1&case=smart&machine=storm&state=outside&harness=codex&limit=5",
+  );
+  expect(query(["x", "-i"])).toBe("q=x&case=ignore");
+  expect(query(["x", "--case-sensitive", "-F"])).toBe("q=x&case=sensitive");
+  expect(query(["x", "--ignore-case", "--word", "--fixed-strings"])).toBe(
+    "q=x&word=1&case=ignore",
+  );
+  // An agent leaves itself out, unless --include-self.
+  expect(query(["x"], { AMA_AGENT: "quiet-otter-k7m2x" })).toBe(
+    "q=x&exclude_agent=quiet-otter-k7m2x",
+  );
+  expect(
+    query(["x", "--include-self"], { AMA_AGENT: "quiet-otter-k7m2x" }),
+  ).toBe("q=x");
+  const command = parseCommand(
+    ["search", "x", "--format", "json", "--url", "http://127.0.0.1:4791"],
+    {},
+  );
+  expect([command.name, command.format, command.url.port]).toEqual([
+    "search",
+    "json",
+    "4791",
+  ]);
+});
+
+test("search refuses flags that contradict each other", () => {
+  for (const [args, message] of [
+    [["search"], "search takes one QUERY"],
+    [["search", "a", "b"], "search takes one QUERY"],
+    [["search", "x", "-i", "-s"], "give one of -i, -s, and -S, not several"],
+    [["search", "x", "-S", "--ignore-case"], "give one of -i, -s, and -S"],
+    [["search", "x", "--regex", "-F"], "give --regex or -F, not both"],
+    [["search", "x", "--show", "all"], "Unknown option '--show'"],
+    [["search", "x", "--format", "html"], "--format must be md or json"],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
+  // search's short flags stay its own.
+  expect(() => parseCommand(["agents", "-s"], {})).toThrow("Unknown option");
+});
+
+const BLOCK = "81234.0.mif3k2l9";
+const NOW = Date.parse("2026-12-03T12:00:00Z");
+
+function result(patch: Partial<SearchResultJson>): SearchResultJson {
+  return {
+    key: "local:ama:open-1",
+    machine: "storm",
+    target: "local",
+    state: "open",
+    status: "working",
+    agentId: "open-1",
+    parentId: null,
+    name: "deploy fixer",
+    harness: "claude",
+    model: null,
+    workspace: "alpha",
+    cwd: "/home/sample/projects/demo",
+    configDir: null,
+    work: "Fixes the deploy.",
+    switched: null,
+    closedAt: null,
+    modifiedAt: "2026-12-03T11:55:00Z",
+    address: "/agents/storm/open-1",
+    amaLink: "ama:storm:open-1",
+    resumeCommand: null,
+    matches: 3,
+    snippets: [
+      {
+        kind: "prompt",
+        time: "2026-12-03T11:41:00Z",
+        block: BLOCK,
+        address: `/agents/storm/open-1#block=${BLOCK}`,
+        amaLink: `ama:storm:open-1#${BLOCK}`,
+        text: "please fix\nthe deploy",
+      },
+      {
+        kind: "tool",
+        tool: "Bash",
+        time: null,
+        block: null,
+        address: "/agents/storm/open-1",
+        amaLink: "ama:storm:open-1",
+        text: "just deploy",
+      },
+    ],
+    ...patch,
+  };
+}
+
+const SEARCH: SearchAnswerJson = {
+  query: {
+    q: "deploy",
+    regex: false,
+    word: false,
+    case: "ignore",
+    machine: "all",
+    state: "all",
+    harness: "all",
+    limit: 40,
+  },
+  machines: [
+    {
+      id: "local",
+      label: "storm",
+      status: "ok",
+      count: 3,
+      unchecked: 2,
+      partial: true,
+    },
+    {
+      id: "agent-1",
+      label: "agent-1",
+      status: "offline",
+      count: 0,
+      unchecked: 0,
+      partial: false,
+      error: "ssh: no route",
+    },
+    {
+      id: "tuxedo",
+      label: "tuxedo",
+      status: "timeout",
+      count: 0,
+      unchecked: 0,
+      partial: false,
+    },
+    {
+      id: "airy",
+      label: "airy",
+      status: "error",
+      count: 0,
+      unchecked: 0,
+      partial: false,
+      error: "machine runs an older ama without session search",
+    },
+  ],
+  results: [
+    result({}),
+    result({
+      key: "local:ama:gone-1",
+      state: "closed",
+      status: undefined,
+      agentId: "gone-1",
+      name: "old [work]",
+      work: null,
+      closedAt: "2026-12-01T12:00:00Z",
+      modifiedAt: "2026-12-01T12:00:00Z",
+      address: "/closed/storm/gone-1",
+      amaLink: "ama:storm:gone-1",
+      resumeCommand: "cd '/home/sample/old' && claude --resume 'c-2'",
+      matches: 1,
+      matchesMore: true,
+      snippets: [],
+    }),
+    result({
+      key: "local:outside:019b",
+      state: "outside",
+      status: undefined,
+      agentId: null,
+      name: "Fix CI",
+      harness: "codex",
+      workspace: null,
+      configDir: "~/.codex-private",
+      work: null,
+      modifiedAt: "2026-11-30T12:00:00Z",
+      address: null,
+      amaLink: null,
+      resumeCommand:
+        "cd '/home/sample/x' && CODEX_HOME='/home/sample/.codex-private' codex resume '019b'",
+      matches: 5,
+      snippets: [
+        {
+          kind: "reply",
+          time: null,
+          block: "9.0.abc",
+          address: null,
+          amaLink: null,
+          text: "deployed",
+          stint: "claude",
+        },
+      ],
+    }),
+  ],
+};
+
+test("search Markdown shows the machines, then each session with its links, resume command, and matches", () => {
+  expect(searchMarkdown(SEARCH, NOW)).toBe(
+    [
+      'Session search: "deploy" — 9+ matches in 3 sessions',
+      "Machines: storm 3 sessions, partial, 2 files unchecked; agent-1 offline (ssh: no route); tuxedo timed out; airy failed: machine runs an older ama without session search",
+      "",
+      `- **[deploy fixer](ama:storm:open-1#${BLOCK})** (open, working · claude · storm · ~/projects/demo · 5 min ago · 3 matches)`,
+      "  Fixes the deploy.",
+      `  - prompt (${when(Date.parse("2026-12-03T11:41:00Z"))}): please fix the deploy [jump](ama:storm:open-1#${BLOCK})`,
+      "  - tool Bash: just deploy",
+      "- **[old \\[work\\]](ama:storm:gone-1)** (closed · claude · storm · ~/projects/demo · 2 d ago · 1+ matches)",
+      "  Resume on storm: `cd '/home/sample/old' && claude --resume 'c-2'`",
+      "- **Fix CI** (outside · codex · storm · ~/projects/demo · 3 d ago · 5 matches)",
+      "  Resume on storm: `cd '/home/sample/x' && CODEX_HOME='/home/sample/.codex-private' codex resume '019b'`",
+      "  - reply in the claude stint: deployed",
+    ].join("\n"),
+  );
+  expect(searchMarkdown({ ...SEARCH, results: [] }, NOW)).toEndWith(
+    "\n\nNo sessions match.",
+  );
+});
+
+test("a resume command's code span holds its backticks", () => {
+  expect(codeSpan("codex resume '019b'")).toBe("`codex resume '019b'`");
+  expect(codeSpan("cd '/a`b' && x")).toBe("``cd '/a`b' && x``");
+  expect(codeSpan("cd '/a``b' && x")).toBe("```cd '/a``b' && x```");
+  expect(codeSpan("`x` y")).toBe("`` `x` y ``");
+});
+
+test("search asks the dashboard and prints its answer as JSON or Markdown", async () => {
+  const fake = fakeDashboard(() => Response.json(SEARCH));
+  const json = await run(
+    ["search", "fix it", "-w", "--format", "json"],
+    fake.url,
+    { AMA_AGENT: "me-1" },
+  );
+  expect([json.code, json.stderr]).toEqual([0, ""]);
+  expect(JSON.parse(json.stdout)).toEqual(SEARCH);
+  expect(fake.seen[0]?.path).toBe(
+    "/api/search?q=fix+it&word=1&exclude_agent=me-1",
+  );
+  const md = await run(["search", "deploy"], fake.url, { AMA_AGENT: "" });
+  expect(md.code).toBe(0);
+  expect(md.stdout).toStartWith('Session search: "deploy" — 9+ matches');
+  expect(fake.seen[1]?.path).toBe("/api/search?q=deploy");
+}, 15_000);

@@ -339,14 +339,19 @@ const RESUME_COMMANDS = new Map<string, (id: string) => string>([
 
 /**
  * A shell command that changes to the agent's directory and resumes its
- * session, or null. A runner's agent names the config folder of its
- * profile, where its conversation lives, as the terminal hand-off needs.
+ * session, or null. A runner's agent, and a session that the search found
+ * outside ama, name the config folder where the conversation lives, as the
+ * terminal hand-off needs.
  */
-export function resumeCommand(record: RecordView): string | null {
+export function resumeCommand(record: {
+  conversation?: { agent: string; value: string; configDir?: unknown };
+  cwd?: string | null;
+}): string | null {
   const session = record.conversation;
   const resume = session && RESUME_COMMANDS.get(session.agent);
   if (!session || !resume) return null;
-  const configDir = runnerConfigDir(record);
+  const configDir =
+    typeof session.configDir === "string" ? session.configDir : "";
   // A terminal's agy opens only agy's default data folder, not an agent's own.
   if (
     session.agent === "antigravity" &&
@@ -357,12 +362,6 @@ export function resumeCommand(record: RecordView): string | null {
   const variable = CONFIG_VARIABLES[session.agent];
   const command = `${configDir && variable ? `${variable}=${shellQuote(configDir)} ` : ""}${resume(shellQuote(session.value))}`;
   return record.cwd ? `cd ${shellQuote(record.cwd)} && ${command}` : command;
-}
-
-/** The config folder that a runner's record names with its conversation, or "". */
-function runnerConfigDir(record: RecordView): string {
-  const session = record.conversation as { configDir?: unknown } | undefined;
-  return typeof session?.configDir === "string" ? session.configDir : "";
 }
 
 /**
