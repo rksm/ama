@@ -190,6 +190,8 @@ export function createSideBox(options: {
   fork?: () => void;
   /** Copies the text of all questions and answers, for the copy icon. */
   copy: (text: string) => void;
+  /** The conversation's machine, for bare `ama:<id>` links. */
+  machine?: () => string | undefined;
   signal?: AbortSignal;
 }): SideBox {
   const node = document.createElement("section");
@@ -284,7 +286,7 @@ export function createSideBox(options: {
       // The Markdown sits inside the answer, so the cursor in a block's text
       // takes the question and the answer as the block's text (point.ts).
       const text = el("div", "markdown");
-      text.innerHTML = markdown.reply(exchange.response);
+      text.innerHTML = markdown.reply(exchange.response, options.machine?.());
       const answer = el("div", "side-a", "", [text]);
       const block = el("div", "side-exchange", "", [
         el("div", "side-q", exchange.question),

@@ -123,10 +123,11 @@ function setUp(breaks: boolean) {
   const { escapeHtml } = md.utils;
   const titleOf = (url: string) =>
     `title="${escapeHtml(md.normalizeLinkText(url))}"`;
-  md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
     const href = String(token?.attrGet("href") ?? "");
-    const agent = agentName(href);
+    const machine = (env as { machine?: string } | undefined)?.machine;
+    const agent = agentName(href, machine);
     if (agent !== null) {
       // No target: the frame shows the agent's page in the link's window.
       token?.attrSet("href", agentHref(agent));
@@ -175,14 +176,14 @@ const replies = setUp(false);
 // A prompt is typed text: each line break is meant.
 const prompts = setUp(true);
 
-/** HTML for an agent's reply. */
-export function reply(text: string): string {
-  return replies.render(text);
+/** HTML for an agent's reply, resolving bare `ama:<id>` links against `machine`. */
+export function reply(text: string, machine?: string): string {
+  return replies.render(text, { machine });
 }
 
-/** HTML for a prompt. */
-export function prompt(text: string): string {
-  return prompts.render(text);
+/** HTML for a prompt, resolving bare `ama:<id>` links against `machine`. */
+export function prompt(text: string, machine?: string): string {
+  return prompts.render(text, { machine });
 }
 
 /**

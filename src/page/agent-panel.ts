@@ -1392,6 +1392,7 @@ export function createAgentPanel(options: {
         sent: was?.callId === callId && was.sent,
       });
     },
+    machine: () => agent?.machine,
   });
   promptForm.before(questionForm.node);
   const sideBox = options.side
@@ -1408,6 +1409,7 @@ export function createAgentPanel(options: {
             (err) =>
               echo(`Could not copy the side questions: ${errorMessage(err)}`),
           ),
+        machine: () => agent?.machine,
         signal: options.signal,
       })
     : null;

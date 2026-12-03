@@ -2794,7 +2794,7 @@ export function openConversation(
               ...(earlierStint(entry.at) ? [] : [rewindButton(entry.at)]),
             ),
             ...viewDetails(entry.view),
-            html("markdown", markdown.prompt(entry.text)),
+            html("markdown", markdown.prompt(entry.text, machine)),
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),
@@ -2808,7 +2808,7 @@ export function openConversation(
           if (!entry.final) top.title = "A progress note";
           node.append(
             top,
-            html("markdown", markdown.reply(entry.text)),
+            html("markdown", markdown.reply(entry.text, machine)),
             ...showAll([entry]),
           );
           return node;
@@ -4121,7 +4121,7 @@ export function openConversation(
           const node = el("article", "prompt sent");
           node.append(
             head("you", null, tag("sent", title)),
-            html("markdown", markdown.prompt(prompt.text)),
+            html("markdown", markdown.prompt(prompt.text, machine)),
             ...images(prompt.images.flatMap((url) => imageFromUrl(url) ?? [])),
             ...prompt.files.map((file) =>
               el("p", "muted", `File: ${file.name}`),
@@ -4155,7 +4155,7 @@ export function openConversation(
       const top = head(null, null, el("span", "muted", "writing"));
       top.title =
         "The agent writes this now. Its entry takes its place once the transcript holds it.";
-      node.append(top, html("markdown", markdown.reply(text)));
+      node.append(top, html("markdown", markdown.reply(text, machine)));
       const fromBottom = view.scrollHeight - view.scrollTop;
       byId("streamed").replaceChildren(node);
       markNewBelow(fromBottom);

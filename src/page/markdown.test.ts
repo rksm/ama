@@ -23,6 +23,14 @@ test("an agent link opens the agent's page in the dashboard, without a tab of it
   expect(reply("Ask [the reviewer](ama:quiet-otter-k7m2x).")).toBe(
     '<p data-line="0">Ask <a href="/agents/local/quiet-otter-k7m2x" data-agent="quiet-otter-k7m2x" title="quiet-otter-k7m2x">the reviewer</a>.</p>\n',
   );
+  // A bare link takes the conversation's machine when rendered on a host.
+  expect(reply("Ask [the reviewer](ama:quiet-otter-k7m2x).", "agent-1")).toBe(
+    '<p data-line="0">Ask <a href="/agents/agent-1/quiet-otter-k7m2x" data-agent="agent-1:quiet-otter-k7m2x" title="agent-1:quiet-otter-k7m2x">the reviewer</a>.</p>\n',
+  );
+  // An explicit machine always wins over the conversation's machine.
+  expect(reply("[w](ama:storm:quiet-otter-k7m2x)", "agent-1")).toContain(
+    '<a href="/agents/storm/quiet-otter-k7m2x" data-agent="storm:quiet-otter-k7m2x"',
+  );
   // A name with its machine, as ama agents prints it.
   expect(reply("[w](ama:agent-1:quiet-otter-k7m2x)")).toContain(
     '<a href="/agents/agent-1/quiet-otter-k7m2x" data-agent="agent-1:quiet-otter-k7m2x"',

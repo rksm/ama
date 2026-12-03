@@ -507,14 +507,15 @@ export function openLinks(
   openAgent?: (name: string, otherWindow?: boolean) => void,
 ): void {
   const agentEntries = (link: Link) => {
-    const name = agentName(link.url);
-    if (name === null || !openAgent) return [];
+    const raw = agentName(link.url);
+    const name = agentName(link.url, machine);
+    if (raw === null || name === null || !openAgent) return [];
     // A link to a block opens there, and names and copies its agent alone.
-    const agent = name.split("#")[0] ?? name;
+    const agent = raw.split("#")[0] ?? raw;
     return [
       {
         // A link whose text is the agent's ID names it once.
-        label: [link.url, name, agent].includes(link.label)
+        label: [link.url, raw, agent].includes(link.label)
           ? agent
           : `${link.label}: ${agent}`,
         text: agent,
