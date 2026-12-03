@@ -17,7 +17,6 @@ import {
   readTabBuffers,
   rememberPlace,
   replaceBuffer,
-  restoredMissingAgents,
   showBuffer,
   type TabBuffers,
   tabMarks,
@@ -536,73 +535,5 @@ describe("tabMarks", () => {
     expect(
       tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets),
     ).toEqual({ unread: 0, blocked: 0 });
-  });
-});
-
-describe("restoredMissingAgents", () => {
-  const agent = (id: string) => ({ record: { id } }) as unknown as AgentView;
-  const targets = new Map([
-    [
-      "local",
-      {
-        info: { id: "local", label: "storm", status: "online" } as TargetInfo,
-        agents: new Map([["open", agent("open")]]),
-      },
-    ],
-    [
-      "remote",
-      {
-        info: {
-          id: "remote",
-          label: "agent-1",
-          status: "offline",
-        } as TargetInfo,
-        agents: new Map<string, AgentView>(),
-      },
-    ],
-    [
-      "booting",
-      {
-        info: {
-          id: "booting",
-          label: "mac",
-          status: "connecting",
-        } as TargetInfo,
-        agents: new Map<string, AgentView>(),
-      },
-    ],
-  ]);
-
-  test("finds conversations missing from an online machine and leaves offline or open ones alone", () => {
-    const windows = [
-      { id: "1", address: "/" },
-      { id: "2", address: "/agents/storm/open" },
-      { id: "3", address: "/agents/storm/closed-1" },
-      { id: "4", address: "/agents/local/closed-2#block=1.0.a" },
-      { id: "5", address: "/agents/storm/closed-1/subagents/s1" },
-      { id: "6", address: "/agents/agent-1/away" },
-      { id: "7", address: "/agents/mac/connecting-one" },
-      { id: "8", address: "/closed/storm/c1" },
-    ];
-    expect(restoredMissingAgents(windows, targets)).toEqual([
-      {
-        id: "3",
-        address: "/agents/storm/closed-1",
-        machine: "storm",
-        agent: "closed-1",
-      },
-      {
-        id: "4",
-        address: "/agents/local/closed-2#block=1.0.a",
-        machine: "local",
-        agent: "closed-2",
-      },
-      {
-        id: "5",
-        address: "/agents/storm/closed-1/subagents/s1",
-        machine: "storm",
-        agent: "closed-1",
-      },
-    ]);
   });
 });

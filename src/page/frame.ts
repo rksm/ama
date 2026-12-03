@@ -87,7 +87,6 @@ import {
   readTabBuffers,
   rememberPlace,
   replaceBuffer,
-  restoredMissingAgents,
   showBuffer,
   type TabBuffers,
   tabMarks,
@@ -581,72 +580,6 @@ function sendMarks(): void {
   });
 }
 
-/**
- * For a restored or reopened tab (RESTORED_KEY in sessionStorage), checks
- * each window showing an agent's conversation once the store's first full
- * state arrives. When an online machine does not list the agent, asks the
- * server for its address and replaces the window with /closed/<id> in place,
- * without a new history entry. Removes RESTORED_KEY afterwards.
- */
-async function checkRestoredTab(): Promise<void> {
-  let restoredTab = false;
-  try {
-    restoredTab = sessionStorage.getItem(RESTORED_KEY) !== null;
-    if (restoredTab) sessionStorage.removeItem(RESTORED_KEY);
-  } catch {
-    return;
-  }
-  if (!restoredTab) return;
-  const missing = restoredMissingAgents(windows(layout), store.targets);
-  if (!missing.length) return;
-  const unique = new Map<string, { machine: string; agent: string }>();
-  for (const item of missing)
-    unique.set(`${item.machine}\0${item.agent}`, {
-      machine: item.machine,
-      agent: item.agent,
-    });
-  const answers = new Map<string, string>();
-  await Promise.all(
-    [...unique].map(async ([key, { machine, agent }]) => {
-      try {
-        const address = await agentAddress(`${machine}:${agent}`);
-        if (bufferKind(bufferOf(address)) === "closed-agent")
-          answers.set(key, address);
-      } catch {
-        // Gone from history or network error: leave the window at its address.
-      }
-    }),
-  );
-  if (!answers.size) return;
-  const changed: Window[] = [];
-  const oldBuffers = new Set<string>();
-  for (const item of missing) {
-    const closed = answers.get(`${item.machine}\0${item.agent}`);
-    if (!closed) continue;
-    const current = windowById(item.id);
-    if (!current || bufferOf(current.address) !== bufferOf(item.address))
-      continue;
-    // Keep a block hash only for the agent's own transcript; a subagent window
-    // falls back to its parent's closed page, where a subagent hash does not apply.
-    const hash =
-      bufferKind(bufferOf(current.address)) === "agent"
-        ? new URL(current.address, location.href).hash
-        : "";
-    changed.push(replaceBuffer(current, closed + hash));
-    oldBuffers.add(bufferOf(current.address));
-  }
-  if (!changed.length) return;
-  setWindows(changed, true);
-  let forgot = false;
-  for (const name of oldBuffers) {
-    if (!viewed(name)) {
-      tab = forgetBuffer(tab, name);
-      forgot = true;
-    }
-  }
-  if (forgot) saveLayout();
-}
-
 /** Puts the active window's address into the address bar, and the layout and the buffers into sessionStorage. */
 function saveLayout(): void {
   const address = activeWindow()?.address;
@@ -748,6 +681,27 @@ export function go(root: HTMLElement, address: string): void {
   const url = new URL(address, location.href);
   if (!openerOf(url)) location.assign(url);
   else show(id, addressOf(url));
+}
+
+/**
+ * Replaces the buffer in the window of `root` with `address` in place,
+ * without pushing onto the window's back list, clearing its forward list,
+ * or adding a browser history entry. Used when a conversation opens on an
+ * agent that has moved (closed, resumed, or on another machine).
+ */
+export function replaceIn(root: HTMLElement, address: string): void {
+  const id = windowOf(root);
+  if (!id) return;
+  const current = windowById(id);
+  if (!current) return;
+  const oldBuffer = bufferOf(current.address);
+  const url = new URL(address, location.href);
+  if (!openerOf(url)) return;
+  setWindows([replaceBuffer(current, addressOf(url))], true);
+  if (!viewed(oldBuffer)) {
+    tab = forgetBuffer(tab, oldBuffer);
+    saveLayout();
+  }
 }
 
 /**
@@ -1268,7 +1222,13 @@ queueMicrotask(() => {
       for (const { buffer } of opened.values()) buffer.changed?.(change);
       syncClippy();
       sendMarks();
-      if (firstState) void checkRestoredTab();
+      if (firstState) {
+        try {
+          sessionStorage.removeItem(RESTORED_KEY);
+        } catch {
+          // Storage is unavailable.
+        }
+      }
     },
     state: (up) => {
       store.down = !up;

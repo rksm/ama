@@ -89,7 +89,12 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { blockLink, blockOfHash, blockPart } from "./agent-links.ts";
+import {
+  blockLink,
+  blockOfHash,
+  blockPart,
+  agentAddress as resolveAgentAddress,
+} from "./agent-links.ts";
 import {
   act,
   agentUrl,
@@ -119,7 +124,7 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
-import { hasTextSelection } from "./buffers.ts";
+import { bufferOf, hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
@@ -146,6 +151,7 @@ import {
   inActiveWindow,
   killBufferOf,
   remount,
+  replaceIn,
   setAddress,
   tabView,
   type ViewHandle,
@@ -604,6 +610,20 @@ export function openConversation(
       const is = switchFailure(message.agent?.harnessSwitch);
       if (is && is !== was) lastingNotice(is);
       else if (was && !is && noticeText === was) notice("");
+      // A page that opens on an agent that isn't open here (closed, or on
+      // another machine) checks where the agent lives now and moves its views
+      // in place before showing "Gone". An agent that closes while already
+      // shown keeps the settled close rule (leaveClosed).
+      if (!message.agent && !agentMessage && !message.hidden) {
+        live?.close();
+        void tryMove(true).then((moved) => {
+          if (moved || signal.aborted) return;
+          agentMessage = message;
+          gone = true;
+          update();
+        });
+        return;
+      }
       // An agent that the server does not list never had a view: keep the
       // message anyway, for the machine's label.
       if (message.agent || !agentMessage) agentMessage = message;
@@ -1358,9 +1378,42 @@ export function openConversation(
   /** The views of the buffer, one per window that shows it. */
   const views = new Set<{
     root: HTMLElement;
+    hash: string;
     render(hint?: Hint): void;
     changed(change?: Change): void;
   }>();
+
+  let moveChecked = false;
+  /**
+   * Asks the server where this agent lives now (closed, resumed, or on
+   * another machine) and replaces every view of this buffer in place,
+   * preserving each view's #block= hash when `keepHash` holds. Refuses to
+   * move onto `refuse` (used by a harness subagent page so an open parent's
+   * missing subagent stays with its notice instead of jumping to the parent).
+   */
+  async function tryMove(keepHash: boolean, refuse?: string): Promise<boolean> {
+    if (moveChecked || signal.aborted) return false;
+    moveChecked = true;
+    let to: string;
+    try {
+      to = await resolveAgentAddress(`${machine}:${pane}`);
+    } catch {
+      return false;
+    }
+    if (signal.aborted) return false;
+    const targetBuffer = bufferOf(to);
+    if (
+      targetBuffer === bufferOf(address.pathname) ||
+      (refuse !== undefined && targetBuffer === bufferOf(refuse))
+    ) {
+      return false;
+    }
+    for (const view of [...views]) {
+      const hash = keepHash && blockOfHash(view.hash) ? view.hash : "";
+      replaceIn(view.root, to + hash);
+    }
+    return true;
+  }
 
   /** Renders every view from the buffer's state. Every change of the state ends here. */
   function update(hint?: Hint): void {
@@ -1420,12 +1473,28 @@ export function openConversation(
    */
   async function openReadOnly(): Promise<void> {
     let page: OlderPage | null = null;
-    if (!closed || (await loadClosedEntry())) {
+    if (closed) {
+      const state = await loadClosedEntry();
+      if (state === "moved") return;
+      if (state === "ok") {
+        try {
+          page = await getJson<OlderPage>(api("conversation"));
+        } catch (err) {
+          notice(`Could not read the transcript: ${errorMessage(err)}`, true);
+        }
+      }
+    } else {
       try {
         page = await getJson<OlderPage>(api("conversation"));
       } catch (err) {
-        // A 404 here can also mean that the closed agent was forgotten, or
-        // that the agent went, meanwhile.
+        if (
+          err instanceof RequestError &&
+          err.status === 404 &&
+          (await tryMove(false, agentPage()))
+        ) {
+          return;
+        }
+        if (signal.aborted) return;
         notice(`Could not read the transcript: ${errorMessage(err)}`, true);
       }
     }
@@ -1433,29 +1502,37 @@ export function openConversation(
     receive({ type: "page", session: null, page });
   }
 
-  /** Loads a closed agent's entry and shows it. Returns whether the agent has a transcript to read. */
-  async function loadClosedEntry(): Promise<boolean> {
+  /** Loads a closed agent's entry and shows it, or moves the view if the agent resumed. */
+  async function loadClosedEntry(): Promise<"ok" | "stop" | "moved"> {
     try {
       closedEntry = await getJson<ClosedAgentJson>(closedBase);
     } catch (err) {
+      if (
+        err instanceof RequestError &&
+        err.status === 404 &&
+        (await tryMove(true))
+      ) {
+        return "moved";
+      }
+      if (signal.aborted) return "moved";
       notice(
         err instanceof RequestError && err.status === 404
           ? "This agent is not in the list of closed agents. It was forgotten."
           : `Could not load the closed agent: ${errorMessage(err)}`,
         true,
       );
-      return false;
+      return "stop";
     }
     update();
     if (closedEntry.transcriptDeleted) {
       notice("The transcript is deleted.", true);
-      return false;
+      return "stop";
     }
     if (!closedEntry.conversation) {
       notice("The dashboard does not read this agent's transcript.", true);
-      return false;
+      return "stop";
     }
-    return true;
+    return "ok";
   }
 
   return {
@@ -6462,7 +6539,7 @@ export function openConversation(
         echo("The quoted block is hidden: t t, t T, or t c shows it");
     }
 
-    const shows = { root, render, changed };
+    const shows = { root, hash: start.address.hash, render, changed };
     views.add(shows);
     signal.addEventListener("abort", () => views.delete(shows));
     // A view that comes after the first page, as a split's new window does,
