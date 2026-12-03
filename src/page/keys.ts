@@ -561,6 +561,16 @@ export const TAKE_OUT = {
 } as const;
 
 /**
+ * Sends all non-held queued prompts of a working agent into its running turn
+ * as steering messages, in order. Both pages bind it in the list and the panel.
+ */
+export const STEER_QUEUED = {
+  name: "steer-queued",
+  label: "Steer all queued prompts into the running turn",
+  keys: ["C-c s"],
+} as const;
+
+/**
  * immediate-send, the mode of the prompt box in which RET sends
  * (agent-panel.ts). While it is off, RET starts a new line there, and
  * send's other keys send. The panel of the overview and of the conversation
@@ -1333,6 +1343,7 @@ export const OVERVIEW = [
           "Clean up the agent or the workspace's agents, then close them, or cancel that",
       },
       STOP,
+      STEER_QUEUED,
       RESUME,
       FORK,
       RESTART,
@@ -1478,6 +1489,7 @@ export const OVERVIEW = [
       ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,
+      STEER_QUEUED,
       ...IMMEDIATE_SEND,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
@@ -1842,6 +1854,7 @@ export const CONVERSATION = [
         keys: ["g"],
       },
       STOP,
+      STEER_QUEUED,
       {
         name: "edit-block",
         label:
@@ -1904,6 +1917,7 @@ export const CONVERSATION = [
       ...SENT_PROMPTS,
       ...STAGING,
       TAKE_OUT,
+      STEER_QUEUED,
       ...IMMEDIATE_SEND,
       FORK,
       ...BLOCK_MOVES,

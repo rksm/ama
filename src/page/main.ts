@@ -2095,6 +2095,12 @@ export function openOverview(
       agentPanel.stop();
     }
 
+    function steerQueuedAgent(machine: string, pane: string): void {
+      if (panel?.machine !== machine || panel.pane !== pane)
+        openPanel(machine, pane);
+      agentPanel.steerQueued();
+    }
+
     /** Marks an idle agent unread. */
     async function markUnread(machine: string, pane: string): Promise<void> {
       const error = await act(machine, pane, "unread");
@@ -3258,6 +3264,11 @@ export function openOverview(
       stop: () => {
         if (byId("panel").contains(document.activeElement)) agentPanel.stop();
         else withAgent((r) => stopAgent(r.target.id, r.agent.record.id));
+      },
+      "steer-queued": () => {
+        if (byId("panel").contains(document.activeElement))
+          agentPanel.steerQueued();
+        else withAgent((r) => steerQueuedAgent(r.target.id, r.agent.record.id));
       },
       fork: () =>
         withAgent((r) =>

@@ -1230,6 +1230,17 @@ a.work:focus-visible {
   background: color-mix(in srgb, var(--text) 20%, transparent);
 }
 /* The prompts that a runner's agent queued, one line each (agent-panel.ts). */
+.agent-panel .queue-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.agent-panel .queue-actions[hidden] {
+  display: none;
+}
 .agent-panel .queue {
   margin: 4px 0 0;
   padding: 0;

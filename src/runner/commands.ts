@@ -132,8 +132,14 @@ export const USAGE = `Usage:
       the reply's text, and N is 0 for a reply that starts. After a reload of
       the runner's logic, it starts over with how the reply is.
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
-      Sends TEXT, or stdin without TEXT. It waits in the queue for the turn's
-      end, or with --steer goes into the running turn.
+      Sends TEXT, or stdin without TEXT. Without --steer, it waits in the
+      queue until the agent's current turn ends, so a busy agent will not see
+      it right away. With --steer, it goes into the running turn; use --steer
+      for urgent messages (blockers, changed commits/PRs, course corrections)
+      and normal prompts for routine non-urgent updates.
+  ama agent steer-queue ID
+      Sends every queued prompt (except held ones) into the agent's running
+      turn as steering messages, in order.
   ama agent side ID [--history FILE] [QUESTION...]
       Asks the agent a side question, QUESTION or stdin without it, and
       prints the answer. The harness answers from a copy of the
@@ -562,6 +568,14 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { paths } = sessionOf(values, env);
     return printAnswer(
       await send(paths, oneId(positionals), { type: "interrupt" }),
+    );
+  },
+
+  async "steer-queue"(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    return printAnswer(
+      await send(paths, oneId(positionals), { type: "steer-queue" }),
     );
   },
 

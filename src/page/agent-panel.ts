@@ -331,6 +331,8 @@ const rewinding = new Set<string>();
  * automatic rewind after the turn ended). Send and Rewind wait meanwhile.
  */
 const stopPending = new Set<string>();
+/** Agents whose queued prompts are being steered into their running turn. */
+const steeringQueue = new Set<string>();
 /**
  * By agent: the ID and time of a prompt whose send got no answer, and its
  * text. It may have reached the runner, so a send of the same text goes
@@ -772,6 +774,8 @@ export interface AgentPanel {
   popStagedPrompt(): void;
   /** Takes the newest prompt of the runner's queue back into the box, as its Take out button does. */
   takeOutQueued(): void;
+  /** Sends all non-held queued prompts into the agent's running turn as steering messages. */
+  steerQueued(): void;
   /**
    * What the copilot commands do in the prompt box (COPILOT in keys.ts). A
    * command that needs a suggestion returns PASS when none shows, so its
@@ -1348,6 +1352,10 @@ export function createAgentPanel(options: {
           <button type="submit" class="icon send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.send}</svg></button>
         </div>
       </div>
+      <div class="queue-actions" hidden>
+        <span class="queue-count muted"></span>
+        <button type="button" class="steer-queue" title="Send all queued prompts into the running turn as steering messages (C-c s)">Steer all</button>
+      </div>
       <ul class="queue" aria-label="Queued prompts" hidden></ul>
       <p class="staged muted" hidden></p>
     </form>
@@ -1364,6 +1372,9 @@ export function createAgentPanel(options: {
   const fileInput = part<HTMLInputElement>("input.attach-input");
   const stopButton = part<HTMLButtonElement>("button.stop");
   const stagedNote = part("p.staged");
+  const queueActions = part("div.queue-actions");
+  const queueCount = part("span.queue-count");
+  const steerQueueButton = part<HTMLButtonElement>("button.steer-queue");
   const queueList = part("ul.queue");
   const result = part("p.result");
   const sentNotice = part("p.sent-notice");
@@ -2052,12 +2063,97 @@ export function createAgentPanel(options: {
       result.textContent = "The prompt left the queue. It is in this box now.";
   }
 
+  /** Shows or hides the Steer all bar above the queue list. */
+  function showQueueActions(): void {
+    const key = agentKey();
+    const unheld = queue.filter((p) => !p.held).length;
+    const show = agent?.status === "working" && unheld > 0;
+    queueActions.hidden = !show;
+    if (!show) return;
+    queueCount.textContent = unheld === 1 ? "1 queued" : `${unheld} queued`;
+    steerQueueButton.textContent =
+      unheld === 1 ? "Steer" : `Steer all (${unheld})`;
+    steerQueueButton.disabled = steeringQueue.has(key);
+  }
+
+  /** Sends all non-held queued prompts into the agent's running turn as steering messages. */
+  async function steerQueued(): Promise<void> {
+    if (!agent) return;
+    const key = agentKey();
+    if (steeringQueue.has(key)) return;
+    if (stopping.has(key) || stopPending.has(key)) {
+      result.textContent = "A stop runs. Wait for it to end.";
+      return;
+    }
+    if (rewinding.has(key)) {
+      result.textContent = "A rewind runs. Wait for it to end.";
+      return;
+    }
+    const unheld = queue.filter((p) => !p.held);
+    if (unheld.length === 0) {
+      echo(
+        queue.length > 0
+          ? "Only held prompts are in the queue. Take them out to send them."
+          : "No queued prompts",
+      );
+      return;
+    }
+    if (agent.status !== "working") {
+      result.textContent =
+        "The agent does not work, so there is no running turn to steer.";
+      return;
+    }
+    const { machine, pane } = agent;
+    steeringQueue.add(key);
+    showQueueActions();
+    result.textContent = "Steering queued prompts…";
+    let reply: Record<string, unknown> | undefined;
+    let error: string | undefined;
+    try {
+      reply = await postJson(agentUrl(machine, pane, "steer-queue"), {
+        id: crypto.randomUUID(),
+        at: Date.now(),
+      });
+    } catch (err) {
+      error = errorMessage(err);
+      if (err instanceof AnswerError) reply = err.reply;
+    } finally {
+      steeringQueue.delete(key);
+      showQueueActions();
+    }
+    if (error === undefined) {
+      if (agentKey() === key) {
+        const steered = Array.isArray(reply?.prompts)
+          ? reply.prompts.length
+          : unheld.length;
+        const failed = Array.isArray(reply?.failed) ? reply.failed.length : 0;
+        const failedNote = failed
+          ? ` ${failed} could not be sent and stayed held.`
+          : "";
+        result.textContent = `Steered ${steered} queued ${steered === 1 ? "prompt" : "prompts"} into the running turn.${failedNote}`;
+      }
+    } else if (agentKey() !== key) {
+      options.notice(
+        `Steering queued prompts for ${pane} failed: ${sentence(error)}`,
+      );
+    } else {
+      result.textContent = `Steering queued prompts failed: ${sentence(error)}`;
+    }
+  }
+
+  steerQueueButton.addEventListener("click", () => void steerQueued());
+
   /** Shows the runner's queue below the box, each prompt with its take-out button. */
   function showQueue(next: QueuedPrompt[]): void {
     const same = (a: QueuedPrompt, b: QueuedPrompt | undefined) =>
       a.id === b?.id && a.held === b.held;
-    if (next.length === queue.length && next.every((p, i) => same(p, queue[i])))
+    if (
+      next.length === queue.length &&
+      next.every((p, i) => same(p, queue[i]))
+    ) {
+      showQueueActions();
       return;
+    }
     queue = next;
     queueList.hidden = queue.length === 0;
     queueList.replaceChildren(
@@ -2076,6 +2172,7 @@ export function createAgentPanel(options: {
         return item;
       }),
     );
+    showQueueActions();
   }
 
   function rewindWait(): string | null {
@@ -2634,6 +2731,7 @@ export function createAgentPanel(options: {
       asked = next;
       agent.status = status;
       agent.program = program;
+      showQueueActions();
       // The stop took, or the agent stopped by itself.
       if (status !== "working" && stopping.has(agentKey())) endStop(agentKey());
       questionForm.node.hidden = asked === null;
@@ -2796,6 +2894,9 @@ export function createAgentPanel(options: {
       const newest = queue.at(-1);
       if (!newest) return echo("No queued prompt");
       void takeOut(newest);
+    },
+    steerQueued() {
+      void steerQueued();
     },
     copilot: text.copilotCommands,
     setHeight(next) {

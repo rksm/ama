@@ -6199,6 +6199,10 @@ export function openConversation(
         if (readOnly) echo("Only a live agent's page stops its agent");
         else agentPanel.stop();
       },
+      "steer-queued": () => {
+        if (readOnly) echo("Only a live agent's page steers its queue");
+        else agentPanel.steerQueued();
+      },
       "edit-block": () => onPinned(openEditor),
       "save-edit": () => void saveEdit(),
       "cancel-edit": closeEditor,

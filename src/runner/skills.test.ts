@@ -40,7 +40,7 @@ test("the skill names only commands and options that ama has", async () => {
   await writeSkills(dir);
   const skill = readFileSync(join(skillsDir(dir), "spawn", "SKILL.md"), "utf8");
   const commands = new Set(
-    [...skill.matchAll(/ama agent ([a-z]+)/g)].map((m) => m[1] as string),
+    [...skill.matchAll(/ama agent ([a-z][a-z-]*)/g)].map((m) => m[1] as string),
   );
   expect([...commands].sort()).toEqual([
     "answer",
@@ -51,6 +51,7 @@ test("the skill names only commands and options that ama has", async () => {
     "resume",
     "side",
     "start",
+    "steer-queue",
     "stop",
     "wait",
   ]);
@@ -94,7 +95,7 @@ test("the skill reboot-recovery is served by ama skill, stays out of the plugin,
   const skill = SKILLS["reboot-recovery"] ?? "";
   expect(skill).toMatch(/^---\nname: reboot-recovery\ndescription: .+\n/);
   const commands = new Set(
-    [...skill.matchAll(/ama agent ([a-z-]+)/g)].map((m) => m[1] as string),
+    [...skill.matchAll(/ama agent ([a-z][a-z-]*)/g)].map((m) => m[1] as string),
   );
   expect([...commands].sort()).toEqual([
     "closed",

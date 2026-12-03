@@ -444,6 +444,13 @@ test("the short forms reach the runner", async () => {
 
   await ama(["agent", "prompt", id, "work 20000"]);
   await until(id, (r) => r.activity === "working");
+  await ama(["agent", "prompt", id], "one");
+  await ama(["agent", "prompt", id], "two");
+  const steered = (await ama(["agent", "steer-queue", id])).json();
+  expect(steered.prompts.map((p: { text: string }) => p.text)).toEqual([
+    "one",
+    "two",
+  ]);
   await ama(["agent", "prompt", id], "later");
   const stopped = (await ama(["agent", "stop", id])).json();
   expect(stopped.prompts.map((p: { text: string }) => p.text)).toEqual([

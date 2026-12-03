@@ -78,6 +78,13 @@ A quoted heredoc passes quotes, backticks, and `$` as they are. Send each prompt
 
 Send every task of a parallel run before you wait on one.
 
+### Queued prompts vs `--steer`
+
+- A normal `ama agent prompt 'ID'` waits in the target's queue until its current turn ends. If the target is busy in a long turn, it will not see the message until that turn finishes.
+- `ama agent prompt --steer 'ID'` sends the message into the target's running turn right away (and starts a turn if idle). Use `--steer` for urgent messages — a blocker, a changed commit or PR that the receiver needs immediately, or a course correction. Use normal queued prompts for routine, non-urgent updates.
+- When you tell workers how to message you back, remind them to use `--steer` for urgent updates and normal prompts for routine ones.
+- If queued prompts pile up on a working agent, `ama agent steer-queue 'ID'` sends every non-held queued prompt into its running turn in order.
+
 ## 5. Wait, read, and answer
 
 ```bash
@@ -90,7 +97,8 @@ ama agent read 'ID'
 - A worker can leave tasks in the background, such as a shell or an agent of its own. The end of each one starts a turn of its own, so `wait` waits for them too. When `wait` ends with code 3 while `activity` is `idle` and `background` lists tasks, read the reply: the worker may have left a task running for good, such as a server.
 - `read` prints the newest turn's final reply. `--turns 3` adds the turns before it.
 - A request shows after the reply in `read`, with its options numbered. Answer it with `ama agent answer 'ID' 2`, or with a text. Answer from what you know and may decide. Ask the user for the rest.
-- `ama agent prompt --steer 'ID'` corrects a running turn. A prompt without `--steer` waits until the turn ends. `ama agent stop 'ID'` ends the turn.
+- **Do not sit in long blocking foreground loops:** normal queued prompts sent to you by workers are only delivered when your turn ends. If you stay in one long turn running blocking foreground `sleep` or `ama agent wait` loops, worker updates pile up undelivered in your queue. To receive normal messages from workers promptly, end your turn and wait through a background mechanism — such as `ama watch MACHINE:ID...` in a background monitor or task — or inspect worker progress directly with `ama agent read 'ID'` when polling.
+- `ama agent stop 'ID'` ends a worker's running turn.
 - `ama agent side 'ID' QUESTION` asks a read-only side question (`/btw`) about the worker's conversation, also during a turn, without changing its transcript, files, or last activity. Add `--history FILE` (JSON `[{"question": Q, "response": A}]`) for follow-ups.
 
 ## 6. Follow up, check, and close

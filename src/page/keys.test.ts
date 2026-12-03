@@ -613,12 +613,16 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, pending("C-c"), "C-c", PANEL)).toMatchObject({
       command: "send",
     });
-    // C-c in the list starts C-c C-k, which stops in the panel too, C-c f,
-    // and C-c c, which opens Clippy everywhere.
+    // C-c in the list starts C-c C-k, C-c s, which apply in the panel too,
+    // C-c f, and C-c c, which opens Clippy everywhere.
     expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", LIST)).toMatchObject({
       type: "prefix",
       next: [
         { key: "C-k", label: "Stop the agent's turn" },
+        {
+          key: "s",
+          label: "Steer all queued prompts into the running turn",
+        },
         {
           key: "f",
           label:
