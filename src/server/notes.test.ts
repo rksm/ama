@@ -47,8 +47,8 @@ test("a file round-trips, with the keys that the note does not know", () => {
     body: "# Title\n\nText\n",
     labels: ["a", "b"],
     done: true,
-    created: "2026-12-03T15:37:30Z",
-    updated: "2026-12-03T16:00:00Z",
+    created: "2026-12-03T15:37:30.000Z",
+    updated: "2026-12-03T16:00:00.000Z",
     sources: [
       {
         link: "ama:storm:fox-k7m2x",
@@ -97,6 +97,17 @@ test("a known key that the note cannot hold makes the file no note, so no write 
     'its source "nope" is no agent link',
   );
   expect(typeof front("labels:\ndone:\nsources:")).not.toBe("string");
+});
+
+test("a time by hand becomes an ISO time, which sorts as text", () => {
+  const parsed = parseNoteFile(
+    "---\ncreated: 2026-12-03T10:00:00+02:00\nupdated: nonsense\n---\nx",
+    new Date(5),
+  );
+  expect(typeof parsed !== "string" && parsed.fields).toMatchObject({
+    created: "2026-12-03T08:00:00.000Z",
+    updated: new Date(5).toISOString(),
+  });
 });
 
 test("create, edit, append, label, finish, and delete a note", async () => {

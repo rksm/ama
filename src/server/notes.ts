@@ -65,8 +65,11 @@ export function notesFolder(notesDir: string | null, stateDir: string): string {
     : notesDir;
 }
 
-const isTime = (value: unknown): value is string =>
-  typeof value === "string" && !Number.isNaN(Date.parse(value));
+/** A time of the front matter as an ISO time, which sorts as text, or `fallback`. */
+const isoTime = (value: unknown, fallback: string): string =>
+  typeof value === "string" && !Number.isNaN(Date.parse(value))
+    ? new Date(value).toISOString()
+    : fallback;
 
 const text = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
@@ -127,8 +130,8 @@ export function parseNoteFile(
       body: match ? file.slice(match[0].length).replace(/^\r?\n/, "") : file,
       labels: [...new Set(labels as string[])].sort(),
       done,
-      created: isTime(front.created) ? front.created : time,
-      updated: isTime(front.updated) ? front.updated : time,
+      created: isoTime(front.created, time),
+      updated: isoTime(front.updated, time),
       sources,
     },
     extra,
@@ -316,6 +319,9 @@ export class Notes {
     const file = noteFile(fields, extra);
     const path = join(dir, `${id}.md`);
     // A hidden name, which a scan skips.
+    // lessismore: an edit by hand or a sync that lands between the change's
+    // read of the folder and this rename is lost; plain files cannot close
+    // that gap. Revisit when a note loses such an edit in use.
     const temp = join(dir, `.${id}.md.${process.pid}.tmp`);
     await writeFile(temp, file);
     // The stamp of the file before it takes its place: a stamp of the path
