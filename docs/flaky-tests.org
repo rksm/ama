@@ -6,17 +6,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
-** The Antigravity edit question of ~just live-harnesses~
-
-- File :: =test/live-harnesses.ts=, "antigravity: lifecycle, rewind, edit, and OmniSession switches", line 717.
-- Seen :: [2026-12-03 Thu], once, in ~just update-harnesses~ with agy 1.5.22 and ~gemini-3.8-flash~, at a load of about 2: after the switch onto the edited copy, the model answered the old codeword =quillmere= in place of =copperfinch=. The rerun alone passed this step.
-- Symptom :: the edited copy was whole: its step 0 named only =copperfinch=. The only =quillmere= in the copy was the model's own reply to the question after the rewind (step 8), which an edit of the first prompt keeps. The model took the codeword from that reply, not from the first message.
-
-** The Codex token question of ~just live-harnesses~
-
-- File :: =test/live-harnesses.ts=, "antigravity: lifecycle, rewind, edit, and OmniSession switches", line 849.
-- Seen :: [2026-12-03 Thu], once, in a rerun of the Antigravity check alone, at a load of about 2: after the switch from Antigravity to Codex, ~gpt-6-luna~ at effort ~low~ answered =copperfinch and [REDACTED: TOKEN]= in place of =CLAUDE_TOKEN_8520=.
-- Symptom :: Codex's rollout held =CLAUDE_TOKEN_8520=, so the switch carried it. The model chose to redact a value that looks like a secret.
+None at the moment.
 
 * Failing every run, not flaky
 
@@ -25,6 +15,16 @@ These fail each time, so a rerun does not help. They are here so that nobody tak
 None at the moment.
 
 * Fixed
+
+** The Antigravity edit question of ~just live-harnesses~
+
+- Seen :: [2026-12-03 Thu], once, in ~just update-harnesses~ with agy 1.5.22 and ~gemini-3.8-flash~: after the switch onto the edited copy, the model answered the old codeword =quillmere= in place of =copperfinch=.
+- Fix :: [2026-12-03 Thu], in "live-harnesses: no secret-looking markers, and the edit before any reply names the codeword": the check built its own conflicting history. An edit changes only the first prompt and keeps every later turn, and the model's reply to the question after the rewind named =quillmere=, so the model took the codeword from there. The edit now comes before the rewind, while no reply of the agent's names the codeword, and the rewind runs on the edited copy. The resume step checks that its reply does not name the codeword either. The Antigravity check passed with both fixes in a run that day (98 s).
+
+** The Codex token question of ~just live-harnesses~
+
+- Seen :: [2026-12-03 Thu], once: after the switch from Antigravity to Codex, ~gpt-6-luna~ at effort ~low~ answered =[REDACTED: TOKEN]= in place of =CLAUDE_TOKEN_8520=, which its rollout held.
+- Fix :: [2026-12-03 Thu], in the same commit: the tool files' markers looked like secrets, and the model redacted one. They are made-up words now, as the other harnesses' switch checks use, and the prompts ask for "the word" that a file holds.
 
 ** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
 
