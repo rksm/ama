@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSummary } from "../ai/summary.ts";
+import { NOTE_MAX } from "../view/notes.ts";
 import type { PinsJson } from "../view/pins.ts";
 import type { SearchAnswerJson, SearchQuery } from "../view/search.ts";
 import { parseSnippet } from "../view/snippets.ts";
@@ -712,6 +713,15 @@ test("the notes routes make, list, change, and delete notes, and the stream tell
     sources: [{ link: "ama:storm:fox-k7m2x" }],
   });
   expect((await appended.json()).note.sources).toHaveLength(2);
+  // An append may not make the note longer than an edit may send.
+  expect(
+    (
+      await post(`/api/notes/${note.id}`, {
+        action: "append",
+        text: "x".repeat(NOTE_MAX),
+      })
+    ).status,
+  ).toBe(400);
   expect(
     (
       await post(`/api/notes/${note.id}`, {

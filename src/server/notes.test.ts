@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Notes, type NotesChange, noteFile, parseNoteFile } from "./notes.ts";
@@ -33,7 +40,7 @@ const source = {
 
 test("a file round-trips, with the keys that the note does not know", () => {
   const file =
-    "---\ncreated: 2026-12-03T15:37:30Z\nupdated: 2026-12-03T16:00:00Z\ndone: true\nlabels: [b, a, Bad]\nsources:\n  - link: ama:storm:fox-k7m2x\n    agent: fox\n  - link: nope\nmine: {keep: 1}\n---\n\n# Title\n\nText\n";
+    "---\ncreated: 2026-12-03T15:37:30Z\nupdated: 2026-12-03T16:00:00Z\ndone: true\nlabels: [b, a, a]\nsources:\n  - link: ama:storm:fox-k7m2x\n    agent: fox\nmine: {keep: 1}\n---\n\n# Title\n\nText\n";
   const parsed = parseNoteFile(file, new Date(0));
   if (typeof parsed === "string") throw new Error(parsed);
   expect(parsed.fields).toEqual({
@@ -75,6 +82,21 @@ test("a file without front matter is a note, and a bad one is none", () => {
   );
   const empty = parseNoteFile("---\n---\nx", new Date(0));
   expect(typeof empty !== "string" && empty.fields.body).toBe("x");
+});
+
+test("a known key that the note cannot hold makes the file no note, so no write drops it", () => {
+  const front = (yaml: string) =>
+    parseNoteFile(`---\n${yaml}\n---\nx`, new Date(0));
+  expect(front("labels: relay")).toBe("its labels are no list");
+  expect(front("labels: [relay, Urgent]")).toStartWith(
+    'its labels: a label holds 1 to 30 lowercase letters, digits, "-", or "_", not "Urgent"',
+  );
+  expect(front("done: yes")).toBe("its done is neither true nor false");
+  expect(front("sources: ama:storm:fox-k7m2x")).toBe("its sources are no list");
+  expect(front("sources:\n  - link: nope")).toStartWith(
+    'its source "nope" is no agent link',
+  );
+  expect(typeof front("labels:\ndone:\nsources:")).not.toBe("string");
 });
 
 test("create, edit, append, label, finish, and delete a note", async () => {
@@ -178,6 +200,29 @@ test("a scan reads the edits by hand once, and reports the bad files", async () 
       problems: [expect.stringContaining("Syncthing")],
     },
   ]);
+});
+
+test("a folder that cannot be read keeps its notes, with a problem, until a read works", async () => {
+  const made = await notes.create({
+    body: "One\n",
+    labels: [],
+    done: false,
+    sources: [],
+  });
+  changes = [];
+  await chmod(join(dir, "notes"), 0o000);
+  try {
+    await notes.scan();
+  } finally {
+    await chmod(join(dir, "notes"), 0o700);
+  }
+  expect(changes).toEqual([
+    { notes: [], gone: [], problems: [expect.stringContaining("EACCES")] },
+  ]);
+  expect(notes.get(made.id)?.body).toBe("One\n");
+  changes = [];
+  await notes.scan();
+  expect(changes).toEqual([{ notes: [], gone: [], problems: [] }]);
 });
 
 test("another folder replaces all notes", async () => {

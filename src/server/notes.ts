@@ -25,6 +25,7 @@ import { agentName, blockLink } from "../view/agent-links.ts";
 import {
   appendText,
   filterNotes,
+  NOTE_MAX,
   type Note,
   type NoteChange,
   type NoteSource,
@@ -95,33 +96,37 @@ export function parseNoteFile(
       return "its front matter is no YAML mapping";
     front = (parsed ?? {}) as Record<string, unknown>;
   }
+  // A known key with a value that the note cannot hold makes the file no
+  // note, so that no write of the dashboard drops what Robert wrote there.
+  const labels = front.labels ?? [];
+  if (!Array.isArray(labels)) return "its labels are no list";
+  const bad = labels.map(labelError).find((e) => e !== null);
+  if (bad) return `its labels: ${bad}`;
+  const done = front.done ?? false;
+  if (typeof done !== "boolean") return "its done is neither true nor false";
+  const listed = front.sources ?? [];
+  if (!Array.isArray(listed)) return "its sources are no list";
+  const sources: NoteSource[] = [];
+  for (const s of listed) {
+    const v = (s ?? {}) as Record<string, unknown>;
+    if (typeof v.link !== "string" || agentName(v.link) === null)
+      return `its source ${JSON.stringify(v.link)} is no agent link, as ama:storm:quiet-otter-k7m2x`;
+    sources.push({
+      link: v.link,
+      agent: text(v.agent),
+      workspace: text(v.workspace),
+      what: text(v.what),
+    });
+  }
   const time = modified.toISOString();
-  const labels = Array.isArray(front.labels)
-    ? front.labels.filter((l): l is string => labelError(l) === null)
-    : [];
-  const sources = Array.isArray(front.sources)
-    ? front.sources.flatMap((s): NoteSource[] => {
-        const v = (s ?? {}) as Record<string, unknown>;
-        return typeof v.link === "string" && agentName(v.link) !== null
-          ? [
-              {
-                link: v.link,
-                agent: text(v.agent),
-                workspace: text(v.workspace),
-                what: text(v.what),
-              },
-            ]
-          : [];
-      })
-    : [];
   const extra = Object.fromEntries(
     Object.entries(front).filter(([key]) => !KNOWN.includes(key)),
   );
   return {
     fields: {
       body: match ? file.slice(match[0].length).replace(/^\r?\n/, "") : file,
-      labels: [...new Set(labels)].sort(),
-      done: front.done === true,
+      labels: [...new Set(labels as string[])].sort(),
+      done,
       created: isTime(front.created) ? front.created : time,
       updated: isTime(front.updated) ? front.updated : time,
       sources,
@@ -323,11 +328,13 @@ export class Notes {
     }
     const problems: string[] = [];
     let names: string[] = [];
+    // A folder that cannot be read now keeps its notes until a read works.
+    let unread = false;
     try {
       names = await readdir(dir);
     } catch (err) {
-      if ((err as { code?: string }).code !== "ENOENT")
-        problems.push(`${dir}: ${errorMessage(err)}`);
+      unread = (err as { code?: string }).code !== "ENOENT";
+      if (unread) problems.push(`${dir}: ${errorMessage(err)}`);
     }
     const notes: Note[] = [];
     const seen = new Set<string>();
@@ -371,10 +378,12 @@ export class Notes {
       this.held.set(id, { note, extra: parsed.extra, stamp });
       if (held?.note.rev !== note.rev) notes.push(note);
     }
-    const gone = [...this.held.keys()].filter((id) => !seen.has(id));
+    const gone = unread
+      ? []
+      : [...this.held.keys()].filter((id) => !seen.has(id));
     for (const id of gone) this.held.delete(id);
     for (const name of this.broken.keys())
-      if (!names.includes(name)) this.broken.delete(name);
+      if (!unread && !names.includes(name)) this.broken.delete(name);
     const same = JSON.stringify(problems) === JSON.stringify(this.problems);
     this.problems = problems;
     if (full) this.emit(this.snapshot());
@@ -485,6 +494,14 @@ export async function noteRoute(
   if (req.method !== "POST") return errorResponse(405, "use GET or POST");
   const change = readNoteChange(await req.json().catch(() => undefined));
   if (typeof change === "string") return errorResponse(400, change);
+  // An edit sends the whole text, which may not pass NOTE_MAX: nor may an append make it.
+  const note = notes.get(id);
+  if (
+    change.action === "append" &&
+    note &&
+    appendText(note.body, change.text).length > NOTE_MAX
+  )
+    return errorResponse(400, `a note holds at most ${NOTE_MAX} characters`);
   const sources =
     change.action === "append" ? noteSources(change.sources, locate) : [];
   if (typeof sources === "string") return errorResponse(400, sources);
