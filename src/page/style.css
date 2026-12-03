@@ -542,6 +542,10 @@ kbd {
 .mode-line.heading :is(button, a).segment:hover {
   background: var(--sel);
 }
+.mode-line.heading .segment[aria-haspopup][aria-expanded="true"] {
+  background: var(--sel);
+  box-shadow: inset 0 -2px 0 var(--text);
+}
 .mode-line.heading .title {
   font: 600 16px / 1 var(--prose);
 }

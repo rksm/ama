@@ -719,10 +719,15 @@ test("on a phone, a thumb bar takes the mode line's counts: Needs attention show
     ).toBe("Switch to buffer");
     await press("ESC");
     expect(await isOpen("palette")).toBe(false);
-    // A row's status and actions take 44 px targets.
+    // A row's status and actions, and a workspace heading's ⋯ button, take 44 px targets.
     expect(
       await js<number[]>(
         `[...document.querySelectorAll("#rows tr.agent")].slice(0, 1).flatMap((tr) => [tr.querySelector("button.badge"), tr.querySelector("button.more")].map((b) => b.getBoundingClientRect().height))`,
+      ),
+    ).toEqual([44, 44]);
+    expect(
+      await js<[number, number]>(
+        `(() => { const r = document.querySelector('#rows tr.group button[data-act="workspace-more"]').getBoundingClientRect(); return [r.width, r.height]; })()`,
       ),
     ).toEqual([44, 44]);
     expect(await js<boolean>(FITS)).toBe(true);
@@ -2196,7 +2201,7 @@ test("the palette's Resume a session by its ID sends the typed ID, and says why 
   );
 });
 
-test("a and a workspace header's + button start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
+test("a and a workspace header's ⋯ menu start an agent in a new tab, in the folder and with the labels typed in the dialog, and open its conversation", async () => {
   const frontend = "frontend";
   await select(agentKey(pane.idle));
   await press("a");
@@ -2217,9 +2222,8 @@ test("a and a workspace header's + button start an agent in a new tab, in the fo
 
   // TAB folds the group. The new agent's row unfolds it again.
   await press("TAB");
-  await js(
-    `document.querySelector('#rows tr.group [data-act="new-agent"][data-workspace="${frontend}"]').click()`,
-  );
+  await openMenuOf(`workspace-more local/${frontend}`);
+  await pick("Start an agent");
   await until(`document.getElementById("start-dialog").open`);
   const folder = join(session.dir, "tab");
   mkdirSync(folder);
@@ -3234,6 +3238,17 @@ test("an agent's ⋯ menu silences it, and Unsilence all brings it back", async 
     "MCP servers…",
     "Close",
   ]);
+  await pick("Silence");
+  await until(`!document.querySelector('${rowOf(pane.closable)}')`);
+  await press("M-x");
+  await type("unsilence all");
+  await press("RET");
+  await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
+});
+
+test("a workspace heading's ⋯ menu silences its agents, and Unsilence all brings them back", async () => {
+  await openMenuOf("workspace-more local/backend");
+  expect(await menuItems()).toEqual(["Start an agent", "Silence"]);
   await pick("Silence");
   await until(`!document.querySelector('${rowOf(pane.closable)}')`);
   await press("M-x");
