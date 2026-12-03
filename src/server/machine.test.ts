@@ -18,6 +18,7 @@ import {
 import { SELF } from "../runner/units.ts";
 import {
   amaCommand,
+  CommandFailed,
   connectMachine,
   type MachineClient,
   type MachineEvent,
@@ -306,6 +307,23 @@ test("a machine whose ama is too old shows that it needs a deploy", async () => 
   expect(events[at]).toMatchObject({
     problem: expect.stringContaining("needs a deploy"),
   });
+});
+
+test("a command that SSH could not bring to the machine throws Unreachable, which is a failed command", async () => {
+  const offline = await machine(
+    'echo partial; echo "ssh: connect timed out" >&2; exit 255',
+  );
+  const run = follow(offline).client.run(["agent", "list"]);
+  await expect(run).rejects.toBeInstanceOf(Unreachable);
+  await expect(run).rejects.toBeInstanceOf(CommandFailed);
+  await expect(run).rejects.toThrow("ssh: connect timed out");
+
+  const broken = await machine(
+    'echo "ama: no command agent search" >&2; exit 2',
+  );
+  const failed = follow(broken).client.run(["agent", "search", "--json"]);
+  await expect(failed).rejects.toBeInstanceOf(CommandFailed);
+  await expect(failed).rejects.not.toBeInstanceOf(Unreachable);
 });
 
 test("run returns a command's output, and throws with its error", async () => {

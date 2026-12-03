@@ -298,6 +298,7 @@ Each feature has an ID, which code comments also name. The runners' IDs start wi
 - F76 :: The prompt search (=M-r=) finds the prompts of runner agents.
 - F77 :: The conversation page shows the reply while the harness writes it, once, until the transcript holds it. Claude Code, Codex, and Pi stream.
 - F78 :: The conversation page shows the whole conversation of an agent that switched, each stint from its own transcript.
+- F79 :: The session search finds a text in the transcripts of every session on every machine: ama's open and closed agents, and the sessions that ama did not start. Each match links its block, and a closed or outside session has a command that resumes it in a terminal. See [[*Session search]].
 
 ** Machine commands and skills
 
@@ -1160,6 +1161,7 @@ A start from a history starts a new conversation. When the profile's arguments n
 | ~ama agent closed~ | Lists closed agents, newest first, from a time on. |
 | ~ama agent interrupted~ | Read-only post-reboot audit of a session (including subagents): boot health, ~/tmp~ persistence, failed units, closed/unreadable records, mid-turn cutoffs, stopped background tasks, held queues, missing folders, ~runner.log~ errors, and bottom-up resume order. |
 | ~ama agent forget <id>~ | Deletes a closed agent's folder, and for an Antigravity agent its own =<Gemini folder>/ama/<id>= data folder (which holds its conversation). |
+| ~ama agent search~ | Searches the shown entries of every transcript on this machine with ripgrep, and prints the newest matching sessions as one JSON object. With ~--json~ it reads the query from stdin, so that no text of it passes a shell. See [[*Session search]]. |
 | ~ama agent resume-after-boot~ | Resumes each agent that the last reboot closed. A marker file for the boot makes the automatic run happen once. |
 | ~ama workspace create~, ~rename~, ~move~ | Write a workspace file. |
 | ~ama mcp list~, ~add~, ~remove~, ~toggle~, ~sync~, ~login~, ~logout~ | Read and change the MCP servers in the harnesses' config files of this machine, and sign in or out with a harness's own command. They take no session. See [[*The MCP command]]. |
@@ -1793,7 +1795,7 @@ Robert's settings live in his own =config.yaml=, outside the repo: =~/.config/al
 | ~labels.rules~ | a list of rules, each ~{label, folder, workspace}~ with ~folder~, ~workspace~, or both | ~[]~ | The rules that give agents labels by their working directory or their workspace's name (see [[*Labels]]). |
 | ~labels.ai~ | ~true~ or ~false~ | ~true~ | Whether an agent's summary also picks labels for the agent, from the labels in use (see [[*Labels]]). |
 | ~labels.ai-exclude~ | a list of labels, such as ~[urgent, today]~, or ~[]~ | ~[]~ | The labels that a summary never picks. |
-| ~keys.<page>.<command>~ | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~ | the keys in [[*Keyboard]] | The keys of one command on one page: ~overview~, ~conversation~, or ~closed~, or in the palette of every page: ~palette~. ~[]~ unbinds the command. |
+| ~keys.<page>.<command>~ | a list of key sequences, such as ~[n, C-n, ↓]~, or ~[]~ | the keys in [[*Keyboard]] | The keys of one command on one page: ~overview~, ~conversation~, ~closed~, ~stats~, ~quota~, or ~search~, or in the palette of every page: ~palette~. ~[]~ unbinds the command. |
 
 A missing key in the summaries, reply, auto-summaries, or completion section keeps its default, so a new harness needs a model and an effort that it knows. Each Codex call reads the summaries section as it is right then, so a change applies to the next call, also within a running refresh. Each recommended reply reads the reply section likewise.
 
@@ -1864,9 +1866,9 @@ The overview at =/= lists the open agents of every machine. Plain shells and oth
 - The AI line of each workspace under its heading.
 - The last activity of each group in its heading, as a time: the newest last activity of the group's agents that pass the filters. For a workspace group, that is the workspace's last activity. The tooltip shows its age, such as "last activity 5 min ago".
 - The agent actions from [[*Agent actions]].
-- A "New workspace" button in the chip line, and a "+ agent" button in each workspace heading, before its silence button. Both open the Start dialog of [[*Starting agents]].
+- A "New workspace" button in the chip line, and a "Start an agent" entry in each workspace heading's =⋯= menu. Both open the Start dialog of [[*Starting agents]].
 - A "Show sub-agents" switch, off by default (see [[*Live state]]). Counts, groups, and workspace headers ignore hidden agents. A workspace with only sub-agents disappears while they are hidden.
-- A =⋯= button at the end of each agent row, which opens a menu of the agent's actions: Prompt the agent or Answer the question, Set the status, Silence, Mark unread, and Close, each with its key. It shows at the selected row and under the pointer, and always on a touch screen (~pointer: coarse~) and on a phone, where it is 44 px. A workspace heading's buttons, =+ agent= and =silence=, always show. Icon buttons elsewhere, such as in the agent panel, are 22 px with a 14 px icon, keep a visible focus ring, and grow to 44 px on touch screens. One style sets the size of every icon button.
+- A =⋯= button at the end of each agent row, which opens a menu of the agent's actions: Prompt the agent or Answer the question, Set the status, Silence, Mark unread, and Close, each with its key. It shows at the selected row and under the pointer, and always on a touch screen (~pointer: coarse~) and on a phone, where it is 44 px. Each workspace heading has a =⋯= button that always shows and opens a menu of its actions: Start an agent and Silence, each with its key. Icon buttons elsewhere, such as in the agent panel, are 22 px with a 14 px icon, keep a visible focus ring, and grow to 44 px on touch screens. One style sets the size of every icon button.
 - Collapsible groups, in every grouping except "None". A click on a group heading collapses or expands the group. The fold mark and the name in the heading are a button, so Enter and Space work too. A collapsed group keeps its heading: name, counts, last activity, and the workspace's AI line, which moves into the heading's line and ends in an ellipsis where the room runs out, with the whole line in its tooltip. Collapsed headings that follow each other stack without space between them, one line each. An alt-click gives every group the clicked group's new state. A click on the heading's buttons does not toggle. The page keeps the collapsed groups as it keeps the filters (see below), keyed by the grouping and the group ID. Live updates continue for collapsed groups.
 - "Collapse all" in the group chip's menu. It folds every shown group, as =S-TAB= does, so a phone can do it too. When all groups are folded, it says "Expand all" and unfolds them. It is disabled when the view has no groups, such as in the grouping "None".
 - A group reads as one block: its heading, a small mode line, and under it the workspace's AI line, indented under the name, in the prose face, and muted. Groups have more space around them than lines within a group.
@@ -1893,7 +1895,7 @@ On the overview, two lines of chrome stay at the top of the page, and on the des
 - The mode line has two zones. On the left, what wants attention: =ama ▾=, a count per status, and the unread agents. =ama ▾= opens a menu with the connection ("Live: 6 agents on storm, 3 on agent-1."), the theme, Compact rows, Recently closed, and Keys. A count, such as =■ 2 working=, turns its status on or off in the filter: a filled square is in the filter, a hollow one is out. Not summarized and Silenced show only while their count is not zero; the five others always show. The show chip's menu toggles all seven. On the right, the summaries and the machines: =Refresh all g=; a segment that says "auto ✓" or "auto off" with the age of the newest summary, or "summarizing 1, 2 queued" while summaries run, whose menu holds Refresh all, Refresh all also without new activity (=C-u g=), "Force every refresh", and "Auto summaries", under a note with the summaries' age and progress; the machine segment; and the connection, "live", or "reconnecting…" in the color of Blocked while the page's stream is down.
 - The machine segment is one segment for all machines. It says "3 machines", "2 of 3 machines" with "mbp offline" in dim text, "storm reconnecting…" while a machine connects, or "agent-1 only" while the machine filter is on. A warning mark follows while a machine is offline or reports an error. Its menu lists All machines, then each machine with its state and agent count under its name, such as "online, 6 agents" or "offline, retrying at 09:14: ssh: no route to host", and the error of an online machine, such as an ~ama~ too old for the dashboard or a record that the watch cannot read. A pick filters to the machine. Machine errors show there, not as banners. A config.yaml that the server refused and a snippet file that does not parse still show as banners over the table.
 - The chip line holds the filter as chips and the page's commands. =+ filter= comes first, with a dashed edge. Its menu lists the filter words that the line lacks: status, which opens the show chip's menu, machine, workspace, and label, which add their chip and open its menu, and stale, unread, and sub-agents, which turn on. Then =show: all ▾=, =group: workspace ▾=, and =sort: newest ▾=, always there, and a chip for each filter that is on, such as =machine: agent-1 ▾ ×=, =workspace: storm · nixos ▾ ×=, =label: urgent, −meta ▾ ×=, =stale: hide ×=, =unread ×=, and =sub-agents ×=. =▾= opens a chip's menu, and =×= turns its filter off. The show chip's menu lists the presets with their keys =1= to =5=, then each status with its key, which turns on or off and keeps the menu open. The group chip's menu lists the groupings and Collapse all or Expand all (=S-TAB=). The label chip's menu lists each label of a listed agent with its count, and No label: a click moves a label from off to included, to excluded, with a minus, and back, and the menu stays open. After the chips comes a text field, "type a filter word or search". A word =name:value= with a name of the URL's query, =show=, =status=, =machine=, =workspace=, =stale=, =unread=, =label=, =sort=, or =group=, becomes its chip once a space follows it or the field loses the focus, as on =RET=. The view module's ~parseFilters~ reads it, so the page, the API, and the CLI share one vocabulary. A label word adds to the label filter, and the other words replace theirs. A word that does not parse stays in the field, and the echo area says why. The other text is the search. At the right: =New workspace A=, =Commands M-x=, and =Keys ?=.
-- A workspace heading is a small mode line: the fold mark and the name, the machine, the counts by status and of the unread agents, the workspace's labels, the last activity, the progress mark, =+ agent=, and =silence=. A heading of another grouping holds the fold mark, the name, the counts, and the last activity.
+- A workspace heading is a small mode line: the fold mark and the name, the machine, the counts by status and of the unread agents, the workspace's labels, the last activity, the progress mark, and =⋯=. A heading of another grouping holds the fold mark, the name, the counts, and the last activity.
 - A row's columns: the status in its color with the agent's state under it, and the flags such as the permission mode, "set by hand", a pending cleanup, and the progress mark; the Workspace column in the groupings other than by workspace; the agent's name, labels, and ID; the work in Ama Sans, with the session, the model, and the folder under it; the question, the runner's note, the Restart offer, the open tasks, and the next step in Ama Sans, with when the summary ran under it; the time and age of the last activity and the agent's age, with its creation time in the tooltip; and the =⋯= button. The work takes 27% of the table and the next step the rest, so that one long next step, question, or error does not squeeze every agent's work to its longest word.
 - A click on a status word or on =⋯= opens its menu (=src/page/menu.ts=). The status menu offers the statuses that can be set by hand, Needs you, In progress, and Done, then Silence, Mark unread, and Stop while the agent works. Its note says that a status set by hand lasts until the next summary, and that it ends a silence. Blocked and Working come from the agent's state.
 - Below 1050 px, the top lines no longer stick. Down to 481 px, a narrow window keeps the header to two lines, and with the Compact switch off each agent takes one line:
@@ -1903,7 +1905,7 @@ On the overview, two lines of chrome stay at the top of the page, and on the des
   - As the window narrows, the status word becomes a dot in its color at 800 px, which still opens the status menu. The name's column narrows at 700 and 600 px, and the labels shorten to an ellipsis before the name does. At 540 px the labels go.
   - The mode line shows each count as its square and number, such as =■ 2=, with the status in its tooltip. Below 640 px, the counts of zero leave it. Refresh all, the summaries' segment, and the machine segment fold into one segment, such as =auto ✓ 5 min · 2 of 3 ⚠ ▾=, whose menu holds Refresh all's menu and the machine menu, under the summaries' note. Below 700 px it drops its words: =✓ 5 min · 2 of 3 ⚠ ▾=.
   - The chip line keeps to one line. =+ filter= says =+=, and below 700 px a chip leaves out its word, such as =all ▾= for =show: all ▾=. Of the tools, only =Commands M-x= stays: the palette has New workspace and Keys, and their keys still work.
-  - A heading leaves out the counts and the last activity, and =+ agent= says =+=. The workspace's AI line under it takes one line, two below 700 px, and ends with an ellipsis.
+  - A heading leaves out the counts and the last activity. The workspace's AI line under it takes one line, two below 700 px, and ends with an ellipsis.
   - The header and the headings take this form also with the Compact switch on.
 - On a phone, up to 480 px wide:
   - A thumb bar at the bottom holds =Needs attention 2=, which shows that preset or all again, =Filters=, whose menu lists every filter word (show, group, sort, machine, workspace, and label open their chip's menu; stale, unread, and sub-agents turn on or off), =Buffers=, which opens the buffer menu, and =Commands=, which opens the palette. Each is 44 px tall.
@@ -2310,6 +2312,35 @@ The selected item is an entry, or a workspace header when grouped by workspace.
 
 A move down that has no entry to go to, such as =n= on the last entry, loads the next 100 entries, as "Load older" does. The selection stays, and the next move goes on. An entry without a resume command or a conversation says so in the echo area. The palette lists the page's commands, the grouping choices, one entry per machine for the Machine select, and Load older while there are older entries.
 
+*** The search page
+
+The selected item is a line of the grep buffer: a session's heading, a match, or an outside session's resume command ([[*Session search]]).
+
+| Keys | Command |
+|------+---------|
+| =n=, =C-n=, =↓= | next line |
+| =p=, =C-p=, =↑= | previous line |
+| =M-n=, =M-p=, =C-↓=, =C-↑= | next or previous session |
+| =u= | the line's session |
+| =M-<=, =M->=, =Home=, =End= | first or last line |
+| =C-v=, =M-v=, =PgDn=, =PgUp= | scroll the page one screen down or up, and leave the selection |
+| =C-l= | scroll the line to the center, then the top, then the bottom |
+| =TAB= | fold or unfold the session |
+| =S-TAB= | fold all sessions, or unfold all when all are folded |
+| =v=, =RET= | open the session at the match, or copy an outside session's resume command |
+| =C-o= | show the session in the other window |
+| =w= | copy the =ama:= link to the match, or an outside session's resume command |
+| =g= | run the search again |
+| =/=, =C-s= | go to the query |
+| =t= then =r= | match the query literally, or as a regex |
+| =t= then =w= | match whole words only, or any part |
+| =t= then =c= | case: ignore, smart, or sensitive, in turn |
+| =t= then =s= | state: all, open, closed, or outside, in turn |
+| =t= then =a= | toggle "Show sub-agents", as on the overview |
+| =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
+
+In the query's field, =RET= runs the search and gives the keys back to the lines. =ESC= and =C-g= put the query back and leave the field, since the field filters nothing as it changes. The other pages have ~search-sessions~, without a default key.
+
 ** Statuses
 
 The page shows seven statuses:
@@ -2328,7 +2359,7 @@ The agent's state comes from its record ([[*Status and unread]]): blocked, worki
 
 The AI sometimes gets the status wrong, and it cannot see what Robert did outside the transcript. So Robert can set the status by hand: a click on a row's status badge opens a menu with Needs you, In progress, and Done, each with its key. The menu says that a status set by hand lasts until the next summary and ends a silence. A status set by hand wins over the agent's state and the AI status, until the agent's next summary replaces it. A refresh that skips the agent keeps it. The row marks it "set by hand", and the workspace line gets it in place of the AI status.
 
-Robert can silence an agent: the Silence entry of its row's =⋯= menu or of the status menu. The =silence= button in a workspace's heading silences all its agents. Silenced wins over every other status. The page, the API, and the CLI leave silenced agents out unless the Silenced chip or ~status=silenced~ selects them. No preset selects Silenced, so "All" shows all agents but the silenced ones.
+Robert can silence an agent: the Silence entry of its row's =⋯= menu or of the status menu. The Silence entry of a workspace heading's =⋯= menu silences all its agents. Silenced wins over every other status. The page, the API, and the CLI leave silenced agents out unless the Silenced chip or ~status=silenced~ selects them. No preset selects Silenced, so "All" shows all agents but the silenced ones.
 
 A silence ends by itself when the agent does something after it: its last activity is newer than the silence, or its record's ~seq~ grew, which counts each start and end of a turn and each change of the requests ([[*The record]]). So a new transcript message, a prompt, a turn, and a request all end it. A read and a mark unread do not, since they leave ~seq~ as it is, and neither do a close and a resume of an idle agent. So a silence holds over a Resume, a Restart, and a reboot, unless they cut a turn or dropped a question. A summary keeps a silence. A status set by hand ends it, so the status menu also unsilences. The workspace line still counts a silenced agent with its other status.
 
@@ -2646,7 +2677,7 @@ The overview starts an agent in a workspace, or in a new workspace. The server r
 - The page makes the agent's ID from the name's words, and a new workspace's ID (=src/shared/ids.ts=). So a start that the page sends again starts no second agent and makes no second workspace.
 - The start sends the whole profile, with its permission mode, and the model and effort that =config.yaml='s ~agent-models~ names for the profile's harness. Without a model or an effort there, the program takes its own. Only a new agent gets them: a resume and a fork go on with their record's.
 - The dialog's labels field takes names with spaces or commas between them, and may stay empty. A new workspace gets the labels, so each of its agents has them. In a workspace, the started agent gets them as its own, and the workspace's other agents do not. The page makes the names lowercase, and a name that is no label keeps the dialog open. The server keeps a new agent's labels by its ID until the machine lists the agent, for a minute at most.
-- In a workspace :: the =+ agent= button in a workspace heading, or =a= on an agent row or a workspace header (or without a selection, on the filtered machine or this machine). The folder field starts with the selected agent's folder, or for a workspace header with its first agent's.
+- In a workspace :: the "Start an agent" entry of a workspace heading's =⋯= menu, or =a= on an agent row or a workspace header (or without a selection, on the filtered machine or this machine). The folder field starts with the selected agent's folder, or for a workspace header with its first agent's.
 - New workspace :: the chip line's "New workspace" button, or =A=. The workspace defaults to the selected row's machine, right after the row's workspace, and the folder field starts as for a new agent. Without a selected agent or workspace header, it defaults to the filtered machine or this machine, at the end, and the folder field says =~=.
 - The folder field completes folders. Once Robert types in it, a list under it shows the folders under the home folder of the dialog's machine whose path holds the typed letters in order, such as =allag= for =~/projects/ai/all-my-agents/=, ranked as the files of the prompt box's =C-x C-f= (see [[*Agent actions]]). A typed path in the home folder, such as the folder that the field starts with, matches as =~/…=. A path outside the home folder gets no list. A pick puts in the folder, with a "/" at the end. After =TAB= or a click, the list goes on with what it holds. After =RET=, the list closes, and the dialog stays open for its other fields. The server lists the folders each time the dialog opens (~GET /api/folders/<machine>~, =src/server/files.ts=): 5 levels under the home folder, without hidden folders, =node_modules=, and =target=, up to 50,000. That takes about 0.1 s for 30,000 folders, and the matching about 15 ms per key. Other folders can still be typed.
 - The folder is an absolute path, =~=, or a path that starts with =~/=. The server first resolves the folder on the target machine with a shell script, and answers 400 when the machine has no such folder.
@@ -2848,6 +2879,33 @@ The page:
 - A turn that ran when the agent closed shows with the tool call that ran then, since a resume may run that call again.
 
 =src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day and workspace groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
+
+** Session search
+
+A search finds a text in the transcripts of every session on every machine: the open and closed agents of ama, and the sessions that ama did not start ("outside"). The page =/search=, ~GET /api/search~, ~ama search~, and Clippy's skill use it.
+
+Each machine searches its own files with ~ama agent search~ (=src/conversation/search.ts=), and the dashboard asks each machine at once over the machine client, with the query as JSON on stdin (=src/server/search.ts=). Each machine runs one search at a time. A machine that does not answer within 30 s shows as timed out, and one that SSH does not reach as offline. The package puts ripgrep on ama's =PATH=.
+
+What a machine searches:
+- Each harness's config folders in the home folder: =~/.claude=, =~/.codex=, Pi's, Antigravity's, and Grok's, and also each =~/.claude-*= with a =projects= folder and each =~/.codex-*= with a =sessions= or =archived_sessions= folder.
+- The config folders that the session's records name, also those of an earlier stint of a harness switch, and the folders of =config.yaml='s profiles, which the dashboard passes on.
+- A session maps to an agent of ama by its conversation, so all files of one agent, its stints and its harness's subagents, fold into one result. Every other session is an outside one.
+
+How a machine searches, in two phases:
+1. One ~rg --files-with-matches~ per harness lists the candidate files, newest first.
+2. One ~rg~ per candidate, a few at a time, streams its matching lines. Each line parses with its harness's parser, and only a shown prompt, reply, thinking, or tool run whose text matches the query counts. So a match in a key, a system prompt, or hidden context does not.
+
+The walk stops once it found ~limit~ sessions, checked its number of files, or ran 25 s. Its answer then says ~partial~, and ~unchecked~ counts the candidates that it skipped. A literal query goes to ripgrep as its longest piece that JSON never escapes, and the JS regex of =src/view/search.ts= checks the parsed text. A ~--regex~ runs on the raw JSON lines first, so its =^=, =$=, quotes, and backslashes match those of the JSON. ~word~ counts letters and digits of every script as word characters, as ripgrep's =-w= does.
+
+What the answer holds:
+- Each session: its state (~open~ with its status, ~closed~, or ~outside~), name, harness, model, machine, workspace, folder, the newest time of a matched file, the number of matches, and up to a few snippets around them.
+- A match of an agent of ama names its block in the conversation page's offsets, so its link opens the page at the block: =/agents/<machine>/<id>#block=…= while open, =/closed/<machine>/<id>#block=…= after the close, and as an agent link =ama:<machine>:<id>#<block>= ([[*Agent links]]). A match in a subagent or an earlier harness's copied part has no block and links the session.
+- A closed agent and an outside session have a resume command, as the Recently closed page's ([[*Recently closed agents]]), with a non-default config folder in its variable.
+- The dashboard adds what only it knows: an open agent's status, the summaries' work, the closed list's name and workspace, and an agent's labels ([[*Labels]]): an open agent's own, its workspace's, the rules', and the AI's, with those that only the AI gave marked (~aiLabels~), and a closed agent's as the closed list keeps them. A hidden sub-agent and an outside session have none.
+
+The page =/search= is a buffer of the frame, as a grep buffer in Emacs. Its address holds the query and its switches. A search runs only on =RET=, Search, =g=, or a switch that changes while the query holds text, never while Robert types. It asks ~GET /api/search~ once per machine, side by side, and shows each machine's sessions as they come, newest first. Each session is a heading, its matches, and an outside session's resume command, one line each. The heading shows the agent's labels after its name as Org writes tags, =:ama:urgent:=, as the overview does, with the AI's alone in italics. =v= or =RET= opens a match's block, or copies an outside session's resume command, and =w= copies a match's =ama:= link. The address of a match's block carries the query after the block part, as =#block=81234.0.mif3k2l9&q=foo=, with the parameters =q=, =regex=, =word=, and =case=. There the conversation page shows the block also where tool calls, thinking, or context hide, opens its fold, and puts the point on the first match in the block's text, in the middle of the view, and the prompt box does not take the keys. Where the page shows the text otherwise than the transcript holds it, as Markdown does, the point goes to the block's start. The copied =ama:= link stays without the query. The tab keeps its last search in its =sessionStorage= when the search buffer ends. So the way back to the same query, by =C-x ←=, Back, or the buffer menu, shows the answers again at once, with the match line selected, and runs no new search (=g= does). A search that still ran when the window left runs again, and the match line takes the selection back once its machine answers. The page follows "Show sub-agents" as every page does: while it is off, the page hides the sessions of sub-agents, and the tally counts them as hidden, with the key that shows them. The answers keep them, so the switch shows them without a new search. The command ~search-sessions~, the menu of =ama= in the overview's mode line, and the buffer menu open it, and the Recently closed page's "Search transcripts" hands it the search field's text. Its keys are in [[*The search page]].
+
+=src/view/search.ts= holds what the server, the machines, the page, and the CLI share: the query parameters and their checks, the JS regex, the JSON that a machine reads and answers, and the JSON of ~GET /api/search~.
 
 ** Stats
 
@@ -3062,6 +3120,7 @@ The pages:
 | GET | ~/closed/<machine>/<id>~ | a closed agent's conversation page |
 | GET | ~/stats~ | the stats page |
 | GET | ~/quota~ | the quota page |
+| GET | ~/search~ | the search of all sessions ([[*Session search]]) |
 | GET | ~/icon.svg~ | the web app's icon |
 
 The state and the view:
@@ -3202,6 +3261,12 @@ The closed agents:
 | GET | ~/api/closed/<machine>/<id>/conversation?before=<offset>~ | as for a listed agent; without ~before~, the newest page |
 | GET | ~/api/closed/<machine>/<id>/entry?at=<offset>~ | as for a listed agent |
 
+The session search ([[*Session search]]):
+
+| Method | Path | Purpose |
+|--------+------+---------|
+| GET | ~/api/search?q=<text>&regex=&word=&case=&machine=&state=&harness=&limit=&exclude_agent=~ | the newest sessions whose shown entries match, on every machine or on ~machine~: ~{query, machines, results}~, with each machine's status (~ok~, ~offline~, ~timeout~, or ~error~), its count, and whether its search was partial. ~regex~ and ~word~ take ~1~ or ~0~, ~case~ ~ignore~ (the default), ~smart~, or ~sensitive~, ~state~ ~all~, ~open~, ~closed~, or ~outside~, ~harness~ ~all~ or a harness, and ~limit~ 1 to 100 (40 by default). ~exclude_agent~ leaves an agent out, as =<machine>:<id>= or a bare ID. 400 for an empty ~q~, a regex that does not compile, or an unknown parameter, value, or machine |
+
 Names:
 - A machine is its ID or its label. This machine's ID is ~local~, and its label its host name. Each machine of =config.yaml='s ~machines~ has its label as its ID.
 - A workspace is ~<machine>:<workspace ID>~, such as ~storm:w1~.
@@ -3243,6 +3308,7 @@ These commands ask the running dashboard over HTTP for its view (=src/cli.ts=):
 - ~ama agents [filters] [--format md|json]~ prints the view. ~md~, the default, prints a Markdown table per group, like the page. A blocked agent's question starts its next-step cell, with every question and its options. The agent cell says how full the context is, as the page does, and lists the agent's labels, as =#ama #urgent=. A workspace's heading lists the workspace's labels the same way.
 - ~ama refresh [--workspace W | --agent A] [--force] [--wait] [filters] [--format md|json]~ starts a refresh of the agents that the filters show, of one workspace, or of one agent, then prints the view. With ~--workspace~ or ~--agent~, the other filters narrow only the output.
 - ~ama closed [--machine M] [--search TEXT] [--format md|json]~ prints the newest 100 closed agents that match, as ~GET /api/closed~ returns them. ~md~ prints a Markdown table per day, with each agent's labels as in ~agents~.
+- ~ama search QUERY [--regex | -F] [-w] [-i | -s | -S] [--machine M] [--state S] [--harness H] [--limit N] [--include-self] [--format md|json]~ searches the full text of every session on every machine, as ~GET /api/search~ does ([[*Session search]]). ~md~ prints each session with its labels as hashtags, its matches, an =ama:= link to each matching block, and the resume command of a closed or outside session. The short flags are ripgrep's. Inside an agent of ama, the agent leaves itself out, unless ~--include-self~. It waits up to 2 minutes, since each machine runs one search at a time.
 - ~ama prices [--fetch] [--format md|json]~ prints the price of each model that the stats page counts, in dollars per million tokens, and where the price is from, as ~GET /api/stats/prices~ returns them. With ~--fetch~, the dashboard gets the public price list anew first, as the page's "Fetch prices" does.
 - ~ama label add|remove (--agent A | --workspace W) NAME...~ adds labels to an agent or a workspace, or removes them, and prints the labels then stored on it. ~label rename OLD NEW~ and ~label delete NAME~ change a label on every agent, workspace, and closed agent, and print in how many places it was stored. The CLI makes the typed names lowercase.
 - ~ama watch MACHINE:ID...~ watches a group of agents for an agent's background monitor, and prints one line per event: an agent that needs Robert, finishes, closes, or cannot be seen. Once every agent finished or closed, it prints one line for the group and exits. =CLIPPY.org=, "The group watch", holds its rules.

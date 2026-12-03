@@ -79,6 +79,13 @@ export interface Point {
    */
   toEdge(direction: Direction): boolean;
   /**
+   * Puts the point on the first match of a global `regex` in the selected
+   * block's text, as the page shows it, and scrolls it to the middle of its
+   * reading area, as a search page's match asks (conversation.ts,
+   * goToBlock). Returns false where the text holds no match.
+   */
+  toMatch(regex: RegExp): boolean;
+  /**
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
    * its last line, and a move by more than a character goes on from there.
@@ -1541,6 +1548,31 @@ export function createPoint(options: {
     restore,
     save,
     toEdge,
+    toMatch(regex) {
+      const block = options.block();
+      const selection = document.getSelection();
+      if (!block || !selection) return false;
+      const text = readText(textsIn(textOf(block)));
+      let found: number | undefined;
+      for (const match of text.value.matchAll(regex))
+        if (match[0] !== "") {
+          found = match.index;
+          break;
+        }
+      const at = found === undefined ? null : text.placeOf(found, false);
+      if (!at) return false;
+      pending = undefined;
+      recentered = undefined;
+      selection.collapse(...at);
+      marked = false;
+      // The point only rests there, as after a move by blocks: RET follows no link at it.
+      resting = at;
+      const box = boxAt(...at);
+      const { top, bottom, scroller } = options.area(block);
+      if (box) scroller.scrollTop += (box.top + box.bottom - top - bottom) / 2;
+      draw();
+      return true;
+    },
     parts: () => [...new Set(allBlocks().map(options.part))],
     part: () => {
       const block = options.block();

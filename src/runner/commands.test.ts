@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FAKE_HARNESS } from "./fake.ts";
 import { fakeTools } from "./fixtures/tools.ts";
 import { agentDir, type Env, sessionPaths } from "./paths.ts";
@@ -1301,4 +1301,193 @@ test("ama agent start prints the target model's quota line to stderr while keepi
   expect(res.stderr).toContain(
     "quota (1 min ago): Claude (1/1 usable) · 7d 42%",
   );
+});
+
+test("search finds an agent's and an outside session's matches as JSON", async () => {
+  // rg and sh from this machine, next to the stand-ins.
+  const tools = [Bun.which("rg"), Bun.which("sh")].map((p) => dirname(p ?? ""));
+  const search = (...args: string[]) =>
+    ama(["agent", "search", ...args], "", {
+      PATH: [env.PATH, ...tools].join(":"),
+    });
+  const line = (text: string) =>
+    JSON.stringify({
+      type: "user",
+      message: { role: "user", content: text },
+      uuid: "u1",
+      parentUuid: null,
+      timestamp: "2026-11-01T09:00:00.000Z",
+      cwd: "/work",
+    });
+  const claudeId = "0a0a0a0a-1111-4222-8333-444444444444";
+  const otherId = "0b0b0b0b-1111-4222-8333-444444444444";
+  const projects = join(root, ".claude/projects/-work");
+  await mkdir(projects, { recursive: true });
+  await writeFile(join(projects, `${claudeId}.jsonl`), `${line("-v zebra")}\n`);
+  await writeFile(
+    join(projects, `${otherId}.jsonl`),
+    `${line("a zebra outside")}\n`,
+  );
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), "s1");
+  await mkdir(dir, { recursive: true });
+  const record: AgentRecord = {
+    proto: PROTO,
+    rev: 1,
+    id: "s1",
+    session: env.AMA_SESSION as string,
+    harness: "claude",
+    profile: { name: "claude", command: "claude", args: [], env: {} },
+    cwd: root,
+    name: "searcher",
+    workspace: { id: "w1", name: "one", folder: root },
+    parent: null,
+    createdAt: 1,
+    model: null,
+    effort: null,
+    permissionMode: null,
+    conversation: {
+      source: "claude",
+      agent: "claude",
+      kind: "id",
+      value: claudeId,
+      configDir: join(root, ".claude"),
+    },
+    // Open in its record, but its runner died: it shows as closed.
+    activity: "idle",
+    requests: [],
+    turns: 1,
+    readTurns: 1,
+    seq: 1,
+    queue: [],
+    handled: [],
+    context: null,
+    notes: [],
+    run: null,
+    closed: null,
+  };
+  await writeWhole(join(dir, RECORD), record);
+
+  // --query=TEXT takes a text that starts with "-".
+  const res = await search("--query=-v zebra");
+  expect(res.stderr).toBe("");
+  expect(res.code).toBe(0);
+  expect(res.json()).toMatchObject({
+    partial: false,
+    unchecked: 0,
+    sessions: [{ id: "s1", origin: "ama", open: false, name: "searcher" }],
+  });
+  const ids = (res: { json: () => { sessions: { id: string }[] } }) =>
+    res
+      .json()
+      .sessions.map((s) => s.id)
+      .sort();
+  expect(ids(await search("zebra", "--state", "open"))).toEqual([]);
+  expect(ids(await search("zebra", "--state", "closed"))).toEqual(["s1"]);
+  const all = await search("zebra", "--limit", "5");
+  expect(
+    all
+      .json()
+      .sessions.map((s: { id: string }) => s.id)
+      .sort(),
+  ).toEqual([otherId, "s1"].sort());
+  const outside = await search("zebra", "--state", "outside");
+  expect(outside.json().sessions.map((s: { id: string }) => s.id)).toEqual([
+    otherId,
+  ]);
+  const excluded = await search(
+    "zebra",
+    "--exclude-agent",
+    "s1",
+    "--harness",
+    "claude",
+  );
+  expect(excluded.json().sessions.map((s: { id: string }) => s.id)).toEqual([
+    otherId,
+  ]);
+
+  for (const bad of [
+    [],
+    ["   "],
+    ["--query", "zebra", "zebra"],
+    ["zebra", "--case", "loud"],
+    ["zebra", "--state", "gone"],
+    ["zebra", "--harness", "herdr"],
+    ["zebra", "--limit", "0"],
+    ["zebra", "--limit", "101"],
+    ["zebra", "--timeout", "-5"],
+    ["--regex", "--query", "("],
+  ]) {
+    const res = await search(...bad);
+    expect({ bad, code: res.code }).toEqual({ bad, code: 2 });
+  }
+
+  // --json: no text of the search passes a shell.
+  const json = (body: unknown, ...args: string[]) =>
+    ama(
+      ["agent", "search", "--json", ...args],
+      typeof body === "string" ? body : JSON.stringify(body),
+      { PATH: [env.PATH, ...tools].join(":") },
+    );
+  await writeFile(
+    join(projects, "0c0c0c0c-1111-4222-8333-444444444444.jsonl"),
+    `${line("rm -rf build, not $(rm -rf ~)")}\n`,
+  );
+  const extra = join(root, "extra");
+  const piSession = join(extra, "sessions/--w--/2026_p1.jsonl");
+  await mkdir(dirname(piSession), { recursive: true });
+  await writeFile(
+    piSession,
+    `${JSON.stringify({ type: "session", version: 3, id: "p", timestamp: "2026-11-01T09:00:00.000Z", cwd: "/w" })}
+${JSON.stringify({ type: "message", id: "a1", parentId: null, timestamp: "2026-11-01T09:00:00.000Z", message: { role: "user", content: [{ type: "text", text: "a zebra given" }] } })}
+`,
+  );
+  expect(ids(await json({ q: "a zebra outside" }))).toEqual([otherId]);
+  expect(ids(await json({ q: "-rf" }))).toEqual([
+    "0c0c0c0c-1111-4222-8333-444444444444",
+  ]);
+  expect(ids(await json({ q: "$(rm -rf ~)", case: "sensitive" }))).toEqual([
+    "0c0c0c0c-1111-4222-8333-444444444444",
+  ]);
+  expect((await stat(root)).isDirectory()).toBe(true);
+  expect(
+    ids(
+      await json({
+        q: "zebra",
+        regex: false,
+        word: true,
+        state: "all",
+        harness: "all",
+        limit: 10,
+        excludeAgent: "s1",
+        timeout: 20000,
+        folders: [extra],
+      }),
+    ),
+  ).toEqual([otherId, piSession].sort());
+  for (const bad of [
+    "no JSON",
+    "[1]",
+    {},
+    { q: " " },
+    { q: "zebra", extra: 1 },
+    { q: "zebra", regex: "yes" },
+    { q: "zebra", case: "loud" },
+    { q: "zebra", limit: "5" },
+    { q: "zebra", limit: 1.5 },
+    { q: "zebra", timeout: 0 },
+    { q: "zebra", timeout: 1.5 },
+    { q: "zebra", folders: "x" },
+    { q: "zebra", folders: [1] },
+    { q: "(", regex: true },
+  ]) {
+    const res = await json(bad);
+    expect({ bad, code: res.code }).toEqual({ bad, code: 2 });
+  }
+  expect((await json({ q: "zebra" }, "zebra")).code).toBe(2);
+  expect((await json({ q: "zebra" }, "--limit", "3")).code).toBe(2);
+
+  // The PATH of the stand-ins alone holds no rg.
+  const missing = await ama(["agent", "search", "zebra"]);
+  expect(missing.code).toBe(1);
+  expect(missing.stderr).toContain("rg is not installed on this machine");
 });

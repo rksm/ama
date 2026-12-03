@@ -132,6 +132,7 @@ import { openOverview } from "./main.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
+import { openSearch } from "./search.ts";
 import {
   refuseFrame,
   savedKeyHints,
@@ -205,6 +206,7 @@ const OPENS: Record<BufferKind, Open> = {
   "recently-closed": openClosed,
   stats: openStats,
   quota: openQuota,
+  search: openSearch,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,

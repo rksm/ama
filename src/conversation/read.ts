@@ -154,7 +154,7 @@ export type Ssh = readonly string[] | null;
 type Parse = (line: unknown, previous: unknown, at?: number) => Item[];
 
 /** Each harness's parser, with the view blocks of Clippy's prompts split off (entries.ts). */
-const PARSERS: Record<string, Parse> = Object.fromEntries(
+export const PARSERS: Record<string, Parse> = Object.fromEntries(
   Object.entries({
     claude: claudeItems,
     codex: codexItems,
@@ -1657,6 +1657,12 @@ export async function piContextWindow(
   return null;
 }
 
+/** The text of the line where a Codex child's own conversation starts (subagentBase). */
+export const CODEX_CHILD_START = '"type":"inter_agent_communication_metadata"';
+/** The text of the line where a Claude fork's own conversation starts, and what its meta file says of a fork (subagentBase). */
+export const CLAUDE_FORK_START = '"text":"<fork-boilerplate>';
+export const CLAUDE_FORK = '"isFork": *true';
+
 /**
  * The script lines that set $base to the byte offset where the subagent's
  * own conversation starts in $f. Some subagents start with a copy of
@@ -1676,11 +1682,11 @@ export function subagentBase(agent: string): string {
     `base=$(head -c ${16 * MB} "$f" | LC_ALL=C grep -a -b -m 1 -F ${shellQuote(text)} | cut -d : -f 1)`;
   switch (agent) {
     case "codex":
-      return `${firstLine('"type":"inter_agent_communication_metadata"')}
+      return `${firstLine(CODEX_CHILD_START)}
 base=\${base:-0}`;
     case "claude":
-      return `if grep -q -E '"isFork": *true' "\${f%.jsonl}.meta.json" 2>/dev/null; then
-${firstLine('"text":"<fork-boilerplate>')}
+      return `if grep -q -E ${shellQuote(CLAUDE_FORK)} "\${f%.jsonl}.meta.json" 2>/dev/null; then
+${firstLine(CLAUDE_FORK_START)}
 fi
 base=\${base:-0}`;
     default:

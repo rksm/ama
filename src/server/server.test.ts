@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSummary } from "../ai/summary.ts";
 import type { PinsJson } from "../view/pins.ts";
+import type { SearchAnswerJson, SearchQuery } from "../view/search.ts";
 import { parseSnippet } from "../view/snippets.ts";
 import type { AgentsJson } from "../view/view.ts";
 import { Cleaner } from "./cleanup.ts";
@@ -20,6 +21,7 @@ import type { MachineClient, Target } from "./machine.ts";
 import { McpManager } from "./mcp.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
+import type { SearchSessions } from "./search.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
 
@@ -64,7 +66,7 @@ class Gate {
 let stop = () => {};
 afterEach(() => stop());
 
-function setup(waitMs = 5_000) {
+function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
   const store = new Store([local, remote]);
   store.applySnapshot("local", {
     workspaces: [
@@ -145,6 +147,7 @@ function setup(waitMs = 5_000) {
     waitMs,
     // A stand-in for $EDITOR.
     editor: "sed -i s/draft/edited/",
+    searchSessions,
     mcp,
   });
   stop = () => {
@@ -336,6 +339,7 @@ test("every route with data refuses another Host", async () => {
     ["/api/closed/storm/c1/forget", "POST"],
     ["/api/closed/storm/c1/conversation", "GET"],
     ["/api/closed/storm/c1/entry?at=0", "GET"],
+    ["/api/search?q=x", "GET"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {
       method,
@@ -775,4 +779,51 @@ test("an agent's, a closed agent's, and a subagent's conversation are the frame'
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("/_bun/client/frame-");
   }
+});
+
+test("GET /api/search checks the query and hands it to the search", async () => {
+  const asked: SearchQuery[] = [];
+  const { get } = setup(5_000, async (query, targets) => {
+    asked.push(query);
+    const { excludeAgent: _, ...shown } = query;
+    return {
+      query: shown,
+      machines: targets.map((t) => ({
+        id: t.id,
+        label: t.label,
+        status: "ok",
+        count: 0,
+        unchecked: 0,
+        partial: false,
+      })),
+      results: [],
+    };
+  });
+  const bad = await get("/api/search?q=x&limit=500");
+  expect(bad.status).toBe(400);
+  expect((await bad.json()).error).toContain("limit must be");
+  const nowhere = await get("/api/search?q=x&machine=mars");
+  expect(nowhere.status).toBe(400);
+  expect((await nowhere.json()).error).toContain('no machine "mars"');
+  const res = await get(
+    "/api/search?q=deploy&machine=storm&exclude_agent=storm:a-1",
+  );
+  expect(res.status).toBe(200);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(((await res.json()) as SearchAnswerJson).machines).toHaveLength(2);
+  expect(asked).toMatchObject([
+    { q: "deploy", machine: "storm", excludeAgent: "storm:a-1" },
+  ]);
+});
+
+test("GET /api/search without a stand-in asks the machines that are not offline", async () => {
+  const { get } = setup();
+  const res = await get("/api/search?q=x");
+  expect(res.status).toBe(200);
+  // The test's machine answers nothing, and agent-1 is offline.
+  const { machines } = (await res.json()) as SearchAnswerJson;
+  expect(machines.map((m) => [m.label, m.status])).toEqual([
+    ["storm", "error"],
+    ["agent-1", "offline"],
+  ]);
 });

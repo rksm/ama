@@ -742,9 +742,10 @@ export function openOverview(
     /**
      * A group's heading: a small mode line with the fold mark and the name, the
      * machine, a count per status and of the unread agents, the workspace's
-     * labels, the last activity, and for a workspace its buttons + agent and
-     * silence. Under it, the workspace's AI line and a failed refresh. A click
-     * anywhere on the heading, except on its buttons, folds or unfolds the group.
+     * labels, the last activity, and for a workspace its progress mark and ⋯
+     * actions button. Under it, the workspace's AI line and a failed refresh. A
+     * click anywhere on the heading, except on its buttons, folds or unfolds
+     * the group.
      */
     function groupHtml(
       { key, label, rows, date }: RowGroup,
@@ -781,10 +782,11 @@ export function openOverview(
       let inline = "";
       if (workspace) {
         const id = workspace.agent.record.workspaceId;
-        const ids = `data-id="${esc(`${workspace.target.id}/${id}`)}" data-machine="${esc(workspace.target.id)}" data-workspace="${esc(id)}"`;
+        const wsKey = `${workspace.target.id}/${id}`;
+        const ids = `data-id="${esc(wsKey)}" data-machine="${esc(workspace.target.id)}" data-workspace="${esc(id)}"`;
         const { workspace: shown } = workspace;
         const progress = progressMark(shown?.progress);
-        buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment" title="Start an agent in this workspace" data-act="new-agent" ${ids}><span>+<span class="wide-only"> agent</span></span></button><button type="button" class="segment" title="Silence this workspace's agents until they do something" data-act="silence-workspace" ${ids}>silence</button>`;
+        buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment workspace-more" title="Workspace actions: start an agent, silence" aria-label="Workspace actions" data-act="workspace-more" data-ctl="workspace-more ${esc(wsKey)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button>`;
         const line = shown?.line?.line;
         if (line && !open)
           inline = `<span class="segment ws-segment"><span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span></span>`;
@@ -964,7 +966,7 @@ export function openOverview(
       const connection = store.down
         ? `<span class="segment down" role="status">reconnecting…</span>`
         : `<span class="segment" role="status">${targets.size ? "live" : "connecting…"}</span>`;
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, Recently closed, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1354,7 +1356,7 @@ export function openOverview(
       });
     }
 
-    /** ama's menu: the theme, compact rows, Recently closed, and the keys, under the connection. */
+    /** ama's menu: the theme, compact rows, the other pages, and the keys, under the connection. */
     function appItems(): MenuItem[] {
       return [
         ...THEMES.map((theme) => ({
@@ -1375,6 +1377,11 @@ export function openOverview(
         },
         { label: "Stats", key: keyOf("stats"), run: () => go(root, "/stats") },
         { label: "Quota", key: keyOf("quota"), run: () => go(root, "/quota") },
+        {
+          label: "Search all sessions",
+          key: keyOf("search-sessions"),
+          run: () => go(root, "/search"),
+        },
         {
           label: "Global MCP servers…",
           key: keyOf("manage-global-mcp"),
@@ -1914,12 +1921,11 @@ export function openOverview(
           return copy(button.dataset.copy, button);
         }
         if (!machine) return;
-        if (action === "silence-workspace" && workspace) {
-          return setStatus(workspaceStatusUrl(machine, workspace), "silenced");
+        if (action === "workspace-more" && workspace && group) {
+          return openMenu(`workspace-more ${machine}/${workspace}`, {
+            items: () => workspaceActionItems(machine, workspace, group),
+          });
         }
-        // The button sits in the header of its workspace's group.
-        const first = shownGroups.find((g) => g.key === group)?.rows[0];
-        if (action === "new-agent" && first) return askNewAgent(first);
         if (!pane) return;
         if (action === "status") return openStatusMenu(machine, pane);
         if (action === "more") {
@@ -1963,9 +1969,9 @@ export function openOverview(
     // Setting a status by hand. A click on a row's status opens a menu of the
     // statuses that the AI gives, Silence, and Mark unread. The keys S y, S i,
     // S d, and S s set a status without the menu, also for a whole workspace.
-    // A workspace heading's silence silences its agents. While the agent works,
-    // the menu's last entry, and C-c C-k, stop its turn in the agent panel. The
-    // row's ⋯ menu holds its actions.
+    // A workspace heading's ⋯ menu holds its actions, including Silence. While
+    // the agent works, the menu's last entry, and C-c C-k, stop its turn in the
+    // agent panel. The row's ⋯ menu holds its actions.
 
     function openStatusMenu(machine: string, pane: string): void {
       openMenu(`status ${machine}/${pane}`, {
@@ -2043,6 +2049,38 @@ export function openOverview(
           key: keyOf("close"),
           className: "s-blocked",
           run: () => askClose(notice, signal, machine, pane, "close", label),
+        },
+      ];
+    }
+
+    /** A workspace heading's ⋯ menu: start an agent in it, or silence its agents. */
+    function workspaceActionItems(
+      machine: string,
+      workspace: string,
+      group: string,
+    ): MenuItem[] {
+      const first =
+        shownGroups.find((g) => g.key === group)?.rows[0] ??
+        listedRows.find(
+          (r) =>
+            r.target.id === machine && r.agent.record.workspaceId === workspace,
+        );
+      return [
+        {
+          label: "Start an agent",
+          key: keyOf("new-agent"),
+          disabled: !first,
+          title: "Start an agent in this workspace",
+          run: () => {
+            if (first) askNewAgent(first);
+          },
+        },
+        {
+          label: "Silence",
+          key: keyOf("status-silenced"),
+          title: "Silence this workspace's agents until they do something",
+          run: () =>
+            setStatus(workspaceStatusUrl(machine, workspace), "silenced"),
         },
       ];
     }
@@ -3386,6 +3424,7 @@ export function openOverview(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      "search-sessions": () => go(root, "/search"),
 
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

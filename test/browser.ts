@@ -18,7 +18,7 @@ import { TIMERS, type TimerName } from "../src/page/timers.ts";
 import { testMcpBackend } from "../src/server/fixtures/mcp.ts";
 import { cannedCalls, cannedProxy } from "../src/server/fixtures/quota.ts";
 import type { Target } from "../src/server/machine.ts";
-import { startDashboard } from "../src/server/server.ts";
+import { type DashboardOptions, startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
 import { waitFor } from "./fake-session.ts";
 
@@ -27,6 +27,8 @@ export function startTestDashboard(
   session: Pick<FakeSession, "target" | "dir">,
   port = 0,
   extraTargets: Target[] = [],
+  /** Stand-ins that one check needs, such as searchSessions. */
+  more: Partial<DashboardOptions> = {},
 ) {
   return startDashboard({
     targets: [session.target, ...extraTargets],
@@ -122,6 +124,7 @@ export function startTestDashboard(
         { name: "$handoff", description: "Hand the work off" },
       ],
     }),
+    ...more,
   });
 }
 

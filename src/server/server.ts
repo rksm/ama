@@ -109,6 +109,7 @@ import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import { startScratchAgent } from "./scratch.ts";
+import { answerSearch, type SearchSessions } from "./search.ts";
 import {
   answerSessions,
   listSessions,
@@ -177,6 +178,8 @@ export interface DashboardOptions {
   askQuota?: AskProxy;
   /** Reads a machine's model calls for the seed of the quota's history (quota-seed.ts). Tests pass a stand-in, so no check reads Robert's transcripts. */
   readCalls?: ReadCalls;
+  /** Searches the sessions' transcripts on the machines for GET /api/search (search.ts). Tests pass a stand-in, so no check scans Robert's transcripts. */
+  searchSessions?: SearchSessions;
   /** Runs `ama mcp`, its sign-ins, and their SSH tunnels on the machines (mcp.ts): realMcpBackend. Tests pass a stand-in (fixtures/mcp.ts), so no check reads or writes Robert's config files or signs in. */
   mcp: McpBackend;
 }
@@ -388,6 +391,7 @@ export async function startDashboard(options: DashboardOptions) {
     writeReply: options.writeReply,
     listSessions: options.listSessions,
     askCopilot: options.askCopilot,
+    searchSessions: options.searchSessions,
     pages,
     app,
     clippyFolder: join(options.stateDir, "clippy"),
@@ -505,6 +509,7 @@ export interface ServeOptions {
   writeReply?: ReplyWriter;
   listSessions?: SessionLister;
   askCopilot?: CopilotAsker;
+  searchSessions?: SearchSessions;
   /** The code of the pages and the open pages. Without it, the streams name no code. */
   pages?: PageStreams;
   /** Ama desktop app logic bundle and SSE stream (app.ts). Without it, /api/app/* answers 404. */
@@ -621,6 +626,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/closed/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,
+      "/search": framePage,
       // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
       // Chrome ignores an SVG data: URL in a manifest and takes a changed icon
       // only from a new URL, so a change to icon.svg needs a new `v` there.
@@ -842,6 +848,17 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
+      "/api/search": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        answerSearch(
+          req,
+          server,
+          store,
+          targets,
+          machines,
+          closed,
+          options.searchSessions,
+        ),
       "/api/stats": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.stats?.respond(req, store.getConfig().stats.prices) ??
