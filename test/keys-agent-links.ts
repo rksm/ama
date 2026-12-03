@@ -304,3 +304,29 @@ test("a link in Clippy's box shows the agent in the layout's window, and the box
     ),
   ).toBe(true);
 });
+
+test("opening /closed/<machine>/<id> for an open agent moves in place to its live page", async () => {
+  await load(new URL("/closed/local/helper", base).href);
+  await until(`location.pathname === "/agents/local/helper"`);
+});
+
+test("a closed sub-agent stays hidden from /api/closed, yet its link and direct URL open /closed/<machine>/<id>", async () => {
+  await session.ama(["agent", "close", "worker"]);
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents/local/worker/address", base));
+    const body = (await res.json()) as { address?: string };
+    return body.address === "/closed/local/worker";
+  }, "the closed sub-agent's address");
+  // The Recently closed list still hides sub-agents.
+  const listed = (await (
+    await fetch(new URL("api/closed", base))
+  ).json()) as ClosedAgentsJson;
+  expect(listed.entries.some((e) => e.agentId === "worker")).toBe(false);
+  // Plain click from the parent's conversation opens the closed sub-agent.
+  await openTalker();
+  await js(`${link("the worker")}.click()`);
+  await until(`location.pathname === "/closed/local/worker"`);
+  // Direct navigation (as from Ctrl/Cmd-click) moves in place to /closed/local/worker.
+  await load(new URL("/agents/local/worker", base).href);
+  await until(`location.pathname === "/closed/local/worker"`);
+});

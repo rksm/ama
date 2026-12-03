@@ -580,4 +580,15 @@ test("a closed agent's page copies a quote, and the quote's link opens the close
     "the quoted prompt selected",
   );
   expect(await js<string>("location.hash")).toBe("");
+
+  // Opening the link's href directly (as Ctrl/Cmd-click or a bookmark does)
+  // moves in place to /closed/local/old and still selects the quoted block.
+  const block = name.split("#")[1] ?? "";
+  await load(new URL(`/agents/local/old#block=${block}`, base).href);
+  await until(`location.pathname === ${JSON.stringify(closedPage)}`);
+  await waitFor(
+    async () => (await selected()).includes(key),
+    "the quoted prompt selected after moving from /agents/ to /closed/",
+  );
+  expect(await js<string>("location.hash")).toBe("");
 });

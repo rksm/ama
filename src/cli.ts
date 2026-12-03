@@ -76,8 +76,8 @@ export const USAGE = `Usage:
 
   ama closed [--machine NAME] [--search TEXT] [--format md|json]
              [--url URL]
-      Prints the newest 100 agents that closed in the last 365 days and
-      match, with a resume command for each, in a table per day.
+      Prints the newest 100 closed agents that match, with a resume
+      command for each, in a table per day.
 
   ama prices [--fetch] [--format md|json] [--url URL]
       Prints the price of each model that the stats page counts, in dollars

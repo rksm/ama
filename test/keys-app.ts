@@ -484,7 +484,7 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   expect((await marksHistory()).at(-1)).toEqual({ unread: 0, blocked: 0 });
 });
 
-test("a restored tab redirects a closed agent to /closed/<id> in place and keeps open and offline windows", async () => {
+test("windows opened on a closed agent move to /closed/<machine>/<id> in place and keep open and offline windows", async () => {
   const closedUrl = "/agents/local/closed-1";
   const subagentUrl = "/agents/local/closed-1/subagents/sub-1#block=10.0.abc";
   const openUrl = agentAddress(agents.open);
@@ -549,7 +549,7 @@ if (location.pathname !== "/not-a-page") {
   ]);
 });
 
-test("an agent that closes while shown keeps today's rule instead of redirecting to /closed/<id>", async () => {
+test("an agent that closes while shown keeps today's rule instead of redirecting to /closed/<machine>/<id>", async () => {
   await load(new URL(agentAddress(agents.closing), base).href);
   await until(
     `document.querySelector(".window.active")?.textContent.includes("closing-c")`,
