@@ -8,7 +8,9 @@
 // harness's life. Each adapter names the folder to its harness: Claude Code
 // takes it as a plugin, Codex as an extra root of skills, and Pi as a skill
 // on its command line. `live` says how a meta agent changes the running app.
-// It stays out of the plugin, and only `ama skill live` prints it. `clippy`
+// It stays out of the plugin, and only `ama skill live` prints it.
+// `reboot-recovery` also stays out of the plugin, reached by `ama skill
+// reboot-recovery` from Clippy and meta agents. `clippy`
 // holds Clippy's instructions, which the server writes into Clippy's folder
 // (src/server/clippy.ts).
 //
@@ -23,6 +25,9 @@ import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import close from "./skills/close/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
 import quota from "./skills/quota/SKILL.md" with { type: "text" };
+import rebootRecovery from "./skills/reboot-recovery/SKILL.md" with {
+  type: "text",
+};
 import show from "./skills/show/SKILL.md" with { type: "text" };
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 
@@ -34,6 +39,7 @@ export const SKILLS: Record<string, string> = {
   quota,
   live,
   clippy,
+  "reboot-recovery": rebootRecovery,
 };
 
 /**

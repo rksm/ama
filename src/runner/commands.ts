@@ -42,6 +42,10 @@ import { agentId, randomId } from "../shared/ids.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
+import {
+  formatInterruptedMarkdown,
+  inspectInterrupted,
+} from "./interrupted.ts";
 import { lines } from "./lines.ts";
 import {
   agentDir,
@@ -192,6 +196,12 @@ export const USAGE = `Usage:
   ama agent closed [--since TIME]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
+  ama agent interrupted [--since TIME] [--format md|json]
+      Read-only post-reboot audit of this machine's session (including
+      subagents): boot health, /tmp persistence, failed user units, unreadable
+      or recently closed records, mid-turn transcript cutoffs, killed
+      background watches, held queues, missing working directories, runner.log
+      errors, and bottom-up resume order. --format defaults to md.
   ama agent log ID
       Prints the end of the runner's log.
   ama agent artifact ID ARTIFACT
@@ -764,6 +774,29 @@ const AGENT_COMMANDS: Record<string, Command> = {
     for (const record of await closedAgents(session, since, env)) {
       console.log(JSON.stringify(record));
     }
+    return 0;
+  },
+
+  async interrupted(args, env) {
+    const { values, positionals } = parse(args, {
+      since: { type: "string" },
+      format: { type: "string" },
+    });
+    noPositionals(positionals);
+    const format = values.format ?? "md";
+    if (format !== "md" && format !== "json") {
+      throw new UsageError("--format takes md or json");
+    }
+    const { session } = sessionOf(values, env);
+    const since = values.since === undefined ? undefined : timeOf(values.since);
+    const report = await inspectInterrupted(session, env, {
+      ...(since !== undefined ? { since } : {}),
+    });
+    console.log(
+      format === "json"
+        ? JSON.stringify(report)
+        : formatInterruptedMarkdown(report),
+    );
     return 0;
   },
 

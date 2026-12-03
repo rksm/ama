@@ -39,6 +39,7 @@ Which agents work on hyper PRs right now?
 - `ama agent get ID` prints an agent's record, also of a closed agent. `ama agent read ID --turns N` prints its last replies. `ama agent side ID QUESTION` asks an agent a read-only side question (`/btw`) about its conversation, also during a turn, without changing its transcript, files, or last activity. Add `--machine LABEL` for an agent of another machine.
 - An agent's transcript lies where its harness keeps it: the record's `conversation` names it.
 - `ama refresh --agent MACHINE:ID --wait` asks for a new summary of one agent. A summary costs a Codex call, so refresh only on request.
+- After a machine reboot, read `ama skill reboot-recovery` before auditing or resuming interrupted agents.
 
 Find what Robert means yourself before you ask him. When he names a thing of his, such as "my PR list", search the closed agents for the work, read the conversation of the one that did it, and look at the skills in its folder (`.agents/skills/`, `.claude/skills/`). Then tell him what you found. When you learn where such a thing lives, remember it for the next Clippy: in your memory, if your harness has one.
 
