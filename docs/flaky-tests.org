@@ -24,6 +24,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen again :: [2026-12-04 Fri], once, at a load of about 1.7, in one ~just keys~ run of eight files, with =test/keys-point.ts= second after =test/keys-avy.ts=: the scroll stood 178 px off. The file passed alone right after, 24 of 24. So the order of the files may matter more than the load.
 - Seen again :: [2026-12-04 Fri], twice in a row at a load of about 6.8, with the margin notes' marked text uncommitted on =meta-1-opus-xcz29= (no change to the isearch or to =C-l=): once in a run of the file after =test/keys-conversation.ts=, and once in a run of the file alone. The third run of the file passed, 24 of 24.
 
+** "a logic that does not start gives way to the code that ran before"
+
+- File :: =src/runner/holder.test.ts=, in ~just test~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at a load of about 3.6, right after three ~just keys~ runs, on =meta-1-opus-xcz29= with a change to the margin notes only (no change to the runner). It failed after 23 ms; the run's output was not kept. The file passed alone right after, 4 of 4, and the next full run passed, 1714 of 1714.
+
 * Failing every run, not flaky
 
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
