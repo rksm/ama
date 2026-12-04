@@ -156,6 +156,11 @@ async function showing(id: string, path: string): Promise<void> {
   if (kind !== "conversation")
     await until(`${win(id)}.querySelectorAll("#rows tr[data-key]").length > 0`);
 }
+/** The label of the active (selected) entry in the open palette. */
+const activeEntry = () =>
+  js<string>(
+    `document.querySelector("#palette-list li[aria-selected=true] .label").firstChild.textContent`,
+  );
 /** The labels of the open palette's entries, in their order. */
 const entries = () =>
   js<string[]>(
@@ -283,14 +288,28 @@ test("C-x b and s-t list the buffers in sections, the ones shown before in Recen
     "local · 1 d",
     null,
   ]);
+  // The active window's current buffer starts selected.
+  expect(await activeEntry()).toBe("buf · one");
   await press("ESC");
 
-  // A closed agent's conversation, and a buffer that another window shows.
+  // A closed agent's conversation starts selected once the closed agents join,
+  // and with two windows the active window's buffer starts selected.
   await pick("C-x b", "gone recent");
   await showing("1", "/closed/local/recent");
+  await openMenu("C-x b");
+  expect(await activeEntry()).toBe("gone · recent");
+  await press("ESC");
   await press("C-x 3");
   await pick("C-x b", "Overview");
   await showing("1", "/");
+  await openMenu("C-x b");
+  expect(await activeEntry()).toBe("Overview");
+  await press("ESC");
+  await activate("2");
+  await openMenu("C-x 4 b");
+  expect(await activeEntry()).toBe("gone · recent");
+  await press("ESC");
+  await activate("1");
   await pick("s-t", "gone recent");
   await showing("1", "/closed/local/recent");
   expect(await windows()).toEqual({
@@ -331,10 +350,6 @@ test("typed words narrow the buffer menu in its sections, hide the empty ones, m
 });
 
 test("→ and ← go to the first entry of the next and the previous section, and in a list without sections move the cursor", async () => {
-  const activeEntry = () =>
-    js<string>(
-      `document.querySelector("#palette-list li[aria-selected=true] .label").firstChild.textContent`,
-    );
   const cursor = () =>
     js<number>(`document.querySelector("#palette input").selectionStart`);
   await openMenu("C-x b");

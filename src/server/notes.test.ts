@@ -67,6 +67,20 @@ test("a file round-trips, with the keys that the note does not know", () => {
   expect(again).toEqual(parsed);
 });
 
+test("a source's range of marked text round-trips", () => {
+  const fields = {
+    body: "Check it.\n",
+    labels: [],
+    done: false,
+    section: null,
+    created: "2026-12-03T15:37:30.000Z",
+    updated: "2026-12-03T15:37:30.000Z",
+    sources: [{ ...source, range: [3, 19] as [number, number] }],
+  };
+  const parsed = parseNoteFile(noteFile(fields, {}), new Date(0));
+  expect(typeof parsed !== "string" && parsed.fields).toEqual(fields);
+});
+
 test("a section that Robert named stands in the file, and none leaves no key", () => {
   const fields = {
     body: "# Plan\n",
@@ -117,7 +131,10 @@ test("a known key that the note cannot hold makes the file no note, so no write 
   );
   const link = "ama:storm:fox-k7m2x";
   expect(front(`sources:\n  - link: ${link}\n    what: [plan, 2]`)).toBe(
-    `its source ${link} holds what: a source holds only link, agent, workspace, what, each as text`,
+    `its source ${link} holds what: a source holds only link, agent, workspace, what, each as text, and a range`,
+  );
+  expect(front(`sources:\n  - link: ${link}\n    range: [5, 2]`)).toStartWith(
+    `its source ${link}: a source's range is [start, end]`,
   );
   expect(front(`sources:\n  - link: ${link}\n    mine: x`)).toStartWith(
     `its source ${link} holds mine:`,
@@ -192,6 +209,18 @@ test("create, edit, append, label, finish, and delete a note", async () => {
   expect(changes.at(-1)).toEqual({ notes: [], gone: [made.id], problems: [] });
   expect(await readdir(join(dir, "notes"))).toEqual([]);
   expect(await notes.change("nope", { action: "done", done: true })).toBeNull();
+});
+
+test("a section's rename moves its notes and keeps their time of change", async () => {
+  const draft = { labels: [], done: false, sources: [] };
+  const a = await notes.create({ ...draft, body: "a\n", section: "Relay" });
+  const b = await notes.create({ ...draft, body: "b\n", section: "Other" });
+  const c = await notes.create({ ...draft, body: "c\n", section: null });
+  expect(await notes.renameSection("Relay", "Ops")).toBe(1);
+  expect(notes.get(a.id)).toMatchObject({ section: "Ops", updated: a.updated });
+  expect(notes.get(b.id)?.section).toBe("Other");
+  expect(notes.get(c.id)?.section).toBeNull();
+  expect(await notes.renameSection("Relay", "Ops")).toBe(0);
 });
 
 test("a scan reads the edits by hand once, and reports the bad files", async () => {

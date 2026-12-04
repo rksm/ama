@@ -155,6 +155,12 @@ test("a draft and a change are checked", () => {
   });
   for (const section of ["", " Ideas", "a\nb", "x".repeat(81), 3])
     expect(readNoteDraft({ section })).toBeString();
+  const marked = { link: "ama:fox-k7m2x#1.0.abc", what: null, range: [3, 19] };
+  expect(readNoteDraft({ sources: [marked] })).toMatchObject({
+    sources: [marked],
+  });
+  for (const range of [[3, 3], [-1, 2], [1], [1.5, 2], "3-19", null])
+    expect(readNoteDraft({ sources: [{ ...marked, range }] })).toBeString();
   expect(readNoteDraft({ labels: ["Bad"] })).toBeString();
   expect(readNoteDraft({ sources: [{ link: "https://x" }] })).toBeString();
   expect(

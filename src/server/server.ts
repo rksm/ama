@@ -86,6 +86,7 @@ import {
   noteRoute,
   notesFolder,
   notesRoute,
+  renameSectionRoute,
 } from "./notes.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
@@ -792,6 +793,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkAction(req) ??
         (notes
           ? editNoteRoute(req, req.params.id, notes, editor)
+          : errorResponse(404, "Not found")),
+      "/api/sections/rename": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        (notes
+          ? renameSectionRoute(req, notes)
           : errorResponse(404, "Not found")),
       "/api/workspaces/:machine": (req, server) =>
         checkHost(req, server.port, tailnet) ??

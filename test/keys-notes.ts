@@ -8,12 +8,15 @@
 // blocks, right of the column in a wide window and under the block in a
 // narrow one. s-f steps into a note and s-b back, C-' jumps into a note's
 // text and out of it, the note keys mark it done, check its boxes, and
-// edit it, N writes a note with a quote of the
-// selected text, an edit keeps a change that comes from elsewhere meanwhile,
-// and C-c n b and C-c n l hide and list the notes. The notes page lists
-// every note in groups, adds sections and notes, edits and deletes notes,
-// filters, groups, and sorts them through the palette, and goes to a note's
-// block. It stops only its own units.
+// edit it, N writes a note that marks the selected text, which its block
+// highlights, M-. goes to that text and M-, back, j shows a note on the notes
+// page, an edit keeps a change that comes from elsewhere meanwhile, and
+// C-c n b and C-c n l hide and list the notes. A note's ⋯ opens its
+// actions on both pages. The notes page lists every note in groups, with
+// each note's head on its title's row, adds sections and notes, moves the
+// cursor through the headings and renames a section, edits and deletes
+// notes, filters, groups, and sorts them through the palette, and goes to a
+// note's block. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -91,6 +94,8 @@ let base = "";
 let origin = "";
 let closedPage = "";
 let plan = "";
+/** The note that N wrote on the text "the fake harness". */
+let marked = "";
 
 /** Sends a request to the dashboard's API, as a page of its own would. */
 async function api<T>(path: string, body?: object): Promise<T> {
@@ -187,12 +192,44 @@ const FIELD = `document.querySelector("textarea.note-src")`;
 const POINT = `(() => { const s = getSelection(); const node = s.focusNode; const el = node instanceof Element ? node : node?.parentElement; return { text: node instanceof Text ? node.data : "", inNote: !!el?.closest(".mnote"), link: el?.closest("a")?.textContent ?? null }; })()`;
 const point = () =>
   js<{ text: string; inNote: boolean; link: string | null }>(POINT);
+/** The text after the cursor in its node. */
+const AFTER_POINT = `(() => { const s = getSelection(); return s.focusNode instanceof Text ? s.focusNode.data.slice(s.focusOffset) : null; })()`;
+/** The texts that the page highlights as noted. */
+const NOTED = `[...(CSS.highlights.get("ama-noted") ?? [])].map((r) => r.toString())`;
 /** Whether the palette is open and asks for `placeholder`. */
 const asks = (placeholder: string) =>
   `document.getElementById("palette").open && document.getElementById("palette-input").placeholder === ${JSON.stringify(placeholder)}`;
 /** Whether a confirmation dialog is open, one that says `text` when given. */
 const confirming = (text = "") =>
   `[...document.querySelectorAll("dialog.confirm")].some((d) => d.open && d.textContent.includes(${JSON.stringify(text)}))`;
+
+/** A note's ⋯ menu, on both pages, for an active note. */
+const MENU = [
+  "Edit",
+  "Mark it done",
+  "Labels…",
+  "Go to its block",
+  "Open its file in $EDITOR",
+  "Delete…",
+];
+const menuLabels = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".menu .menu-item .label")].map((l) => l.textContent)`,
+  );
+/** Opens the ⋯ menu of the note element that `note` finds, and picks the item `label`. */
+async function pickFromMenu(note: string, label: string) {
+  // A mouse's press first: the margin picks its note on mousedown.
+  await js(`(() => {
+    const button = ${note}.querySelector('button[data-act="more"]');
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button.click();
+  })()`);
+  await until(`document.querySelector(".menu") !== null`);
+  expect(await menuLabels()).toEqual(MENU);
+  await js(
+    `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.querySelector(".label").textContent === ${JSON.stringify(label)}).click()`,
+  );
+}
 
 /** Selects the conversation's block at `address`, with the keys in the blocks. */
 async function selectBlock(address: string) {
@@ -414,43 +451,42 @@ test("a change of the same text elsewhere asks at ESC, and the other text, once 
   expect((await noteById(plan))?.body).toBe(other);
 });
 
-test("N writes a note on the block of the selected text, with the text as a quote", async () => {
+test("N writes a note that marks the selected text, and the block highlights the text", async () => {
   await press("ESC");
   await until(`!document.querySelector(".mnote.selected")`);
   await selectBlock(TESTS);
-  await js(`(() => {
+  // The first text of the block, so the offset in it is the offset in the block's text.
+  const at = await js<number>(`(() => {
     const walker = document.createTreeWalker(${entryOf(TESTS)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT);
     const node = walker.nextNode();
     const at = node.data.indexOf("the fake harness");
     getSelection().setBaseAndExtent(node, at, node, at + "the fake harness".length);
-    return true;
+    return at;
   })()`);
   const before = (await notes()).length;
   await press("N");
   await until(`document.activeElement === ${FIELD}`);
-  expect(await js<string>(`${FIELD}.value`)).toBe("> the fake harness\n\n");
+  // No quote: the highlight shows the text.
+  expect(await js<string>(`${FIELD}.value`)).toBe("");
   expect(
     await js<string | undefined>(`${FIELD}.closest(".entry")?.dataset.block`),
   ).toBe(TESTS);
   await type("Check it.");
   await press("ESC");
   await until(`!${FIELD}`);
-  // The quote's text stands right of its bar, where it stood after "> ".
-  expect(
-    await js<number>(
-      `parseFloat(getComputedStyle(document.querySelector(".mnote .note-md blockquote")).paddingLeft)`,
-    ),
-  ).toBeGreaterThan(8);
   await waitFor(async () => {
     const all = await notes();
     const made = all.find((n) => n.body.includes("Check it."));
+    marked = made?.id ?? "";
     return (
       all.length === before + 1 &&
-      made?.body === "> the fake harness\n\nCheck it." &&
+      made?.body === "Check it." &&
       made.sources[0]?.link === `ama:local:work#${TESTS}` &&
-      made.sources[0]?.agent === "work"
+      made.sources[0]?.agent === "work" &&
+      made.sources[0]?.range?.join() === `${at},${at + 16}`
     );
   }, "the new note");
+  await until(`${NOTED}.join() === "the fake harness"`);
   expect(await js<string>(`document.getElementById("notes").textContent`)).toBe(
     "2 notes",
   );
@@ -472,6 +508,51 @@ test("N without selected text starts an empty note, which goes again when it sta
     "the empty note gone",
   );
   await until(`!${entryOf(addressOf(WORK, 5))}.querySelector(".mnote")`);
+});
+
+test("with emacs-selection, C-c n n starts no copy but a note on the selected text", async () => {
+  // The session has no config file: the check writes one, and then the default.
+  const file = join(session.dir, "config.yaml");
+  const savedSetting = () =>
+    js<unknown>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").emacsSelection`,
+    );
+  await Bun.write(file, "emacs-selection: true\n");
+  try {
+    await waitFor(
+      async () => (await savedSetting()) === true,
+      "the page with emacs-selection",
+    );
+    const done = addressOf(WORK, 5);
+    await selectBlock(done);
+    await js(`(() => {
+      const node = document.createTreeWalker(${entryOf(done)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
+      getSelection().setBaseAndExtent(node, 0, node, 4);
+      return true;
+    })()`);
+    await press("C-c n n");
+    await until(`document.activeElement === ${FIELD}`);
+    expect(
+      await js<string | undefined>(`${FIELD}.closest(".entry")?.dataset.block`),
+    ).toBe(done);
+    await type("Done how?");
+    await press("ESC");
+    await until(`!${FIELD}`);
+    let made: Note | undefined;
+    await waitFor(async () => {
+      made = (await notes()).find((n) => n.body === "Done how?");
+      return made?.sources[0]?.range?.join() === "0,4";
+    }, "the note on Done");
+    await until(`${NOTED}.includes("Done")`);
+    await api(`api/notes/${made?.id}`, { action: "delete" });
+    await until(`!${entryOf(done)}.querySelector(".mnote")`);
+  } finally {
+    await Bun.write(file, "emacs-selection: false\n");
+  }
+  await waitFor(
+    async () => (await savedSetting()) === false,
+    "the page without emacs-selection",
+  );
 });
 
 test("C-c n b hides the notes, and a block with one says so under its time", async () => {
@@ -509,6 +590,162 @@ test("C-c n l lists the conversation's notes, and a pick steps into its note", a
   await until(`!${noteEl(plan)}.classList.contains("selected")`);
 });
 
+test("a pick of C-c n l far above scrolls to its note, and C-l there recenters the cursor's line", async () => {
+  // Tall blocks, so that the note's block lies far above the bottom.
+  await js(`(() => {
+    const style = document.createElement("style");
+    style.id = "tall-blocks";
+    style.textContent = "#entries > .entry { min-height: 1500px }";
+    document.head.append(style);
+    const view = document.querySelector(".buffer");
+    view.scrollTop = view.scrollHeight;
+  })()`);
+  /** The middle of the cursor's line, as a share of the window's height. */
+  const pointAt = () =>
+    js<number>(`(() => {
+      const s = getSelection();
+      const r = document.createRange();
+      r.setStart(s.focusNode, s.focusOffset);
+      r.setEnd(s.focusNode, Math.min(s.focusOffset + 1, s.focusNode.length));
+      const box = r.getBoundingClientRect();
+      return (box.top + box.bottom) / 2 / innerHeight;
+    })()`);
+  await press("C-c n l");
+  await until(`document.getElementById("palette").open`);
+  await type("relay plan");
+  await press("RET");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  // The note's block holds the selection, and the cursor shows near the top.
+  expect(await selected()).toEqual([await keyOf(RELAY), `note:${plan}`]);
+  const shown = await pointAt();
+  expect(shown).toBeGreaterThan(0);
+  expect(shown).toBeLessThan(0.4);
+  await press("C-l");
+  expect(Math.abs((await pointAt()) - 0.45)).toBeLessThan(0.15);
+  await press("ESC");
+  await until(`!${noteEl(plan)}.classList.contains("selected")`);
+  await js(`document.getElementById("tall-blocks").remove()`);
+});
+
+test("the C-c n keys work in the prompt box too", async () => {
+  // From the top: the last block holds the cursor at its end, where M->
+  // would go on into the prompt box.
+  const relay = await keyOf(RELAY);
+  await press("M-<");
+  for (let i = 0; i < 6 && (await selected())[0] !== relay; i++)
+    await press("n");
+  expect(await selected()).toEqual([relay]);
+  const BOX = `document.querySelector("#dock textarea")`;
+  await js(`${BOX}.focus()`);
+  await until(`document.activeElement === ${BOX}`);
+  await press("C-c n b");
+  await until(`!document.querySelector(".mnote")`);
+  await press("C-c n b");
+  await until(`!!${noteEl(plan)}`);
+  // The keys go from the box into the note beside the selected block.
+  await press("C-c n o");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  expect(await js<boolean>(`document.activeElement === ${BOX}`)).toBe(false);
+  await press("ESC");
+  await until(`!${noteEl(plan)}.classList.contains("selected")`);
+});
+
+test("M-. in a note goes to the text that it marks, and M-, back to the same place in the note", async () => {
+  await selectBlock(TESTS);
+  await press("C-c n o");
+  await until(`${noteEl(marked)}.classList.contains("selected")`);
+  await press("C-f");
+  await press("C-f");
+  const there = await js<string | null>(AFTER_POINT);
+  expect(there).toBe("eck it.");
+  await press("M-.");
+  await until(`!document.querySelector(".mnote.selected")`);
+  expect(await js<string | null>(AFTER_POINT)).toStartWith("the fake harness");
+  expect(await selected()).toEqual([await keyOf(TESTS)]);
+  await press("M-,");
+  await until(`${noteEl(marked)}.classList.contains("selected")`);
+  expect(await js<string | null>(AFTER_POINT)).toBe(there);
+  expect((await point()).inNote).toBe(true);
+  await press("ESC");
+  await until(`!${noteEl(marked)}.classList.contains("selected")`);
+});
+
+test("C-c n o and s-f in marked text step into the note that marks it, and elsewhere into the first note, and the pointer over marked text lights its note", async () => {
+  const text = await js<string>(
+    `${entryOf(TESTS)}.querySelector(".markdown").textContent`,
+  );
+  const at = text.indexOf("one by one");
+  const {
+    note: { id: second },
+  } = await api<{ note: Note }>("api/notes", {
+    body: "One at a time\n",
+    sources: [
+      {
+        link: `ama:local:work#${TESTS}`,
+        what: "reply at 07:00",
+        range: [at, at + "one by one".length],
+      },
+    ],
+  });
+  await until(`!!${noteEl(second)}`);
+  /** Puts the cursor `offset` characters into the block's text, which one text node holds. */
+  const cursorAt = (offset: number) =>
+    js(`(() => {
+      const node = document.createTreeWalker(${entryOf(TESTS)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
+      getSelection().collapse(node, ${offset});
+      return true;
+    })()`);
+  const into = async (offset: number, key: string, id: string) => {
+    await selectBlock(TESTS);
+    await cursorAt(offset);
+    await press(key);
+    await until(`${noteEl(id)}.classList.contains("selected")`);
+    await press("ESC");
+    await until(`!${noteEl(id)}.classList.contains("selected")`);
+  };
+  await into(at + 4, "C-c n o", second);
+  await into(at + 4, "s-f", second);
+  await into(text.indexOf("the fake harness") + 4, "C-c n o", marked);
+  // Outside the marked texts: the first note beside the block.
+  await into(0, "C-c n o", marked);
+  /** Moves the pointer onto the character `offset` of the block's text, or else onto the block's head. */
+  const hover = async (offset?: number) => {
+    const { x, y } = await js<{ x: number; y: number }>(`(() => {
+      const entry = ${entryOf(TESTS)};
+      let box = entry.querySelector(".head").getBoundingClientRect();
+      if (${offset ?? -1} >= 0) {
+        const node = document.createTreeWalker(entry.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
+        const r = document.createRange();
+        r.setStart(node, ${offset ?? 0});
+        r.setEnd(node, ${(offset ?? 0) + 1});
+        box = r.getBoundingClientRect();
+      }
+      return { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+    })()`);
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  };
+  const lit = (id: string) => `${noteEl(id)}.classList.contains("lit")`;
+  await hover(at + 4);
+  await until(`${lit(second)} && !${lit(marked)}`);
+  await hover(text.indexOf("the fake harness") + 4);
+  await until(`${lit(marked)} && !${lit(second)}`);
+  await hover();
+  await until(`!${lit(marked)} && !${lit(second)}`);
+  await api(`api/notes/${second}`, { action: "delete" });
+  await until(`!${noteEl(second)}`);
+});
+
+test("a note's ⋯ beside its block holds its actions, and Edit edits it", async () => {
+  // The ⋯ stands for the buttons: no edit button is left.
+  expect(
+    await js<boolean>(`!!${noteEl(plan)}.querySelector('[data-act="edit"]')`),
+  ).toBe(false);
+  await pickFromMenu(noteEl(plan), "Edit");
+  await until(`document.activeElement === ${FIELD}`);
+  await press("ESC");
+  await until(`!${FIELD}`);
+});
+
 test("in a narrow window, a note stands under its block's text", async () => {
   await setWidth(820);
   await until(
@@ -526,6 +763,26 @@ test("in a narrow window, a note stands under its block's text", async () => {
   await until(
     `document.querySelector(".buffer").classList.contains("with-margin")`,
   );
+});
+
+test("j in a note beside its block shows the note on the notes page, and back the cursor is in the note again", async () => {
+  await selectBlock(RELAY);
+  await press("C-c n o");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  await press("C-f");
+  await press("C-f");
+  const there = await js<string | null>(AFTER_POINT);
+  await press("j");
+  await until(`location.pathname === "/notes"`);
+  await until(
+    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
+  );
+  // Back, as M-← in the app.
+  await js("history.back()");
+  await until(`location.pathname === "/agents/local/work"`);
+  await until(`${noteEl(plan)}?.classList.contains("selected")`);
+  expect((await point()).inNote).toBe(true);
+  expect(await js<string | null>(AFTER_POINT)).toBe(there);
 });
 
 test("a closed agent's conversation shows its notes too", async () => {
@@ -653,6 +910,205 @@ test("a note deleted elsewhere during its edit keeps its field on the notes page
   expect((await notes()).length).toBe(before);
 });
 
+test("a note's head stands on its title's row, and its ⋯ holds its actions", async () => {
+  const groceries = (await notes()).find((n) =>
+    n.body.startsWith("# Groceries"),
+  );
+  const el = `document.querySelector('.np-note[data-key$="|${groceries?.id}"]')`;
+  const rows = await js<{ meta: number; title: number; text: string }>(`(() => {
+    const meta = ${el}.querySelector(".np-meta");
+    const m = meta.getBoundingClientRect();
+    const t = ${el}.querySelector(".note-md .ln").getBoundingClientRect();
+    return { meta: m.top + m.height / 2, title: t.top + t.height / 2, text: meta.textContent };
+  })()`);
+  expect(Math.abs(rows.meta - rows.title)).toBeLessThan(3);
+  expect(rows.text).not.toContain("conversation");
+  await pickFromMenu(el, "Edit");
+  await until(`document.activeElement === ${FIELD}`);
+  expect(await js<string>(`${FIELD}.value`)).toStartWith("# Groceries");
+  await press("ESC");
+  await until(`!${FIELD}`);
+});
+
+test("the cursor moves onto a section's heading, and RET there renames the section", async () => {
+  await press("M-<");
+  for (
+    let i = 0;
+    i < 30 &&
+    !(await js<boolean>(
+      `!!document.querySelector('.np-group.selected[data-key="g|n:Ideas"]')`,
+    ));
+    i++
+  )
+    await press("C-n");
+  expect((await point()).text).toBe("Ideas");
+  await press("RET");
+  await until(asks("The new name of the section Ideas"));
+  await type("Plans");
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await notes()).filter((n) => n.section === "Plans").length === 2,
+    "the renamed section",
+  );
+  await until(
+    `!!document.querySelector('.np-group.selected[data-key="g|n:Plans"]')`,
+  );
+  expect(await headings()).not.toContain("Ideas");
+  // A conversation's section has its agent's name.
+  await press("M-<");
+  for (
+    let i = 0;
+    i < 30 &&
+    !(await js<boolean>(
+      `!!document.querySelector('.np-group.selected[data-key^="g|c:"]')`,
+    ));
+    i++
+  )
+    await press("n");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent.includes("agent's name")`,
+  );
+});
+
+test("k on a section's heading asks to delete the notes that the section lists, and y deletes them", async () => {
+  for (const title of ["One", "Two"])
+    await api("api/notes", { body: `# ${title}\n`, section: "Scratch" });
+  const SCRATCH = `document.querySelector('.np-group[data-key="g|n:Scratch"]')`;
+  await until(`!!${SCRATCH}`);
+  await press("M-<");
+  for (
+    let i = 0;
+    i < 30 && !(await js<boolean>(`${SCRATCH}.classList.contains("selected")`));
+    i++
+  )
+    await press("n");
+  const question = () =>
+    js<string>(
+      `[...document.querySelectorAll("dialog.confirm")].find((d) => d.open)?.querySelector("strong").textContent ?? ""`,
+    );
+  await press("k");
+  await until(confirming("Scratch"));
+  expect(await question()).toBe("Delete the section's 2 notes?");
+  await press("n");
+  await until(`!${confirming()}`);
+  expect((await notes()).filter((n) => n.section === "Scratch")).toHaveLength(
+    2,
+  );
+  await press("k");
+  await until(confirming("Scratch"));
+  await press("y");
+  await waitFor(
+    async () => !(await notes()).some((n) => n.section === "Scratch"),
+    "the section's notes gone",
+  );
+  await until(`!${SCRATCH}`);
+});
+
+test("← and → fold and unfold a group on its heading, and elsewhere move the cursor", async () => {
+  const HEADING = `document.querySelector(".np-group.selected")`;
+  await press("M-<");
+  await until(`!!${HEADING}`);
+  await press("<left>");
+  await until(`${HEADING}?.classList.contains("folded")`);
+  await press("<right>");
+  await until(`${HEADING}?.classList.contains("folded") === false`);
+  // On an open heading, → moves the cursor: the heading keeps the selection.
+  await press("<right>");
+  expect(await js<boolean>(`${HEADING}?.classList.contains("folded")`)).toBe(
+    false,
+  );
+  await press("n");
+  await until(`!!document.querySelector(".np-note.selected")`);
+  const start = await js<string>(AFTER_POINT);
+  await press("<right>");
+  expect(await js<string>(AFTER_POINT)).toBe(start.slice(1));
+  await press("<left>");
+  expect(await js<string>(AFTER_POINT)).toBe(start);
+});
+
+test("↑ and ↓ stop once on a heading whose row holds several parts", async () => {
+  // The slides of the fold before end first, so each row is in its place.
+  await js("document.getAnimations().forEach((a) => a.finish())");
+  const SELECTED = `document.querySelector(".np-doc .selected")?.dataset.key ?? ""`;
+  const items = await js<string[]>(
+    `[...document.querySelectorAll(".np-doc [data-key]")].map((e) => e.dataset.key)`,
+  );
+  // A conversation's heading: the agent's name, and its workspace and machine.
+  const heading = "g|c:local:work";
+  const at = items.indexOf(heading);
+  const [above, below] = [items[at - 1], items[at + 1]];
+  expect(above?.startsWith("c:local:old|")).toBe(true);
+  await press("M-<");
+  for (let i = 0; i < 30 && (await js<string>(SELECTED)) !== below; i++)
+    await press("n");
+  const stops: string[] = [];
+  for (const key of ["<up>", "<up>", "<down>", "<down>"]) {
+    await press(key);
+    stops.push(await js<string>(SELECTED));
+  }
+  expect(stops).toEqual([heading, above, heading, below] as string[]);
+});
+
+test("M-> puts the cursor at the end of the last note's text", async () => {
+  await press("M-<");
+  await press("M->");
+  const at = await js<{ selected: boolean; rest: string }>(`(() => {
+    const s = getSelection();
+    const last = [...document.querySelectorAll(".np-note")].at(-1);
+    const rest = document.createRange();
+    rest.setStart(s.focusNode, s.focusOffset);
+    rest.setEndAfter(last.querySelector(".note-md").lastChild);
+    return { selected: last.classList.contains("selected"), rest: rest.toString() };
+  })()`);
+  expect(at.selected).toBe(true);
+  expect(at.rest.trim()).toBe("");
+});
+
+test("C-c C-n and C-c C-p go from note to note, and M-j jumps to a note, also in a folded group", async () => {
+  const selectedKey = () =>
+    js<string>(
+      `document.querySelector(".np-note.selected, .np-group.selected")?.dataset.key ?? ""`,
+    );
+  /** Whether the point stands at the start of the selected note's text. */
+  const atStart = () =>
+    js<boolean>(`(() => {
+      const s = getSelection();
+      const before = document.createRange();
+      before.setStart(document.querySelector(".np-note.selected .note-md"), 0);
+      before.setEnd(s.focusNode, s.focusOffset);
+      return before.toString().trim() === "";
+    })()`);
+  await press("M-<");
+  await press("C-c C-n");
+  const first = await selectedKey();
+  expect(first).not.toStartWith("g|");
+  expect(await atStart()).toBe(true);
+  await press("C-n");
+  await press("C-c C-p");
+  expect(await selectedKey()).toBe(first);
+  expect(await atStart()).toBe(true);
+  await press("C-c C-n");
+  expect(await selectedKey()).not.toBe(first);
+
+  await press("S-TAB");
+  await until(`!document.querySelector(".np-note")`);
+  await press("M-j");
+  await until(asks("Jump to a group or a note"));
+  await type("groceries");
+  await press("RET");
+  await until(
+    `!!document.querySelector(".np-note.selected")?.textContent.includes("Groceries")`,
+  );
+  expect((await point()).text).toBe("Groceries");
+  // On a heading, S-TAB folds all, and unfolds all again.
+  await press("M-<");
+  await press("S-TAB");
+  await press("S-TAB");
+  await until(`!document.querySelector(".np-group.folded")`);
+});
+
 test("t d, t g, and t s pick in the palette, and / searches the notes", async () => {
   const fresh = (await notes()).find((n) => n.body.startsWith("# Fresh note"));
   if (!fresh) throw new Error("no fresh note");
@@ -741,16 +1197,28 @@ test("a on a conversation's note adds a note on the conversation, and k deletes 
   );
 });
 
-test("M-. goes from a note on the notes page to its block in its conversation", async () => {
+test("M-. goes from a note on the notes page to its block in its conversation, and M-, back to the same place in the note", async () => {
   await load(new URL(`/notes#note=${plan}`, base).href);
   await until(
     `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
   );
+  await press("C-n");
+  await press("C-n");
+  await press("C-f");
+  const there = await point();
+  const after = await js<string | null>(AFTER_POINT);
   await press("M-.");
   await until(`location.pathname === "/agents/local/work"`);
   await until(
     `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(RELAY)}`,
   );
+  await press("M-,");
+  await until(`location.pathname === "/notes"`);
+  await until(
+    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
+  );
+  expect(await point()).toEqual(there);
+  expect(await js<string | null>(AFTER_POINT)).toBe(after);
 });
 
 test("C-c n s on the overview opens the notes page and asks for a section, also a new one", async () => {
@@ -762,7 +1230,7 @@ test("C-c n s on the overview opens the notes page and asks for a section, also 
   const entries = await js<string[]>(
     `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.textContent)`,
   );
-  expect(entries).toContain("Ideas");
+  expect(entries).toContain("Plans");
   await type("Errands");
   await press("RET");
   await until(asks("The new note's title"));
@@ -780,7 +1248,7 @@ test("C-c n s on the overview opens the notes page and asks for a section, also 
   // An existing section takes the next note.
   await press("C-c n s");
   await until(asks("The note's section, or a new section's name"));
-  await type("Ideas");
+  await type("Plans");
   await press("RET");
   await until(asks("The new note's title"));
   await type("Third idea");
@@ -789,7 +1257,7 @@ test("C-c n s on the overview opens the notes page and asks for a section, also 
   await press("ESC");
   await waitFor(
     async () =>
-      (await notes()).filter((n) => n.section === "Ideas").length === 3,
+      (await notes()).filter((n) => n.section === "Plans").length === 3,
     "the section's third note",
   );
 });

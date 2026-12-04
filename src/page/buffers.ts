@@ -111,6 +111,8 @@ export interface Place {
   anchor?: { key: string; y: number };
   /** The text selection or cursor in a conversation's blocks (point.ts). */
   text?: TextSelection;
+  /** The cursor in the text of the note beside a block, when the keys were in it (margin-notes.ts). */
+  note?: TextSelection;
   /** The cursor and selection in the page's prompt box (agent-panel.ts). */
   prompt?: FieldSelection;
   /** Where the keys were when the buffer was left, for a conversation with a saved block selection. */
@@ -229,10 +231,11 @@ function readPrompt(value: unknown): FieldSelection | null | undefined {
  * only its known fields, or undefined when it does not fit.
  */
 export function readPlace(value: unknown): Place | undefined {
-  const { selected, scrollY, bottom, anchor, text, prompt, focus } = (value ??
-    {}) as Record<string, unknown>;
+  const { selected, scrollY, bottom, anchor, text, note, prompt, focus } =
+    (value ?? {}) as Record<string, unknown>;
   const { key, y } = (anchor ?? {}) as Record<string, unknown>;
   const checkedText = readText(text);
+  const checkedNote = readText(note);
   const checkedPrompt = readPrompt(prompt);
   if (
     !(selected === undefined || typeof selected === "string") ||
@@ -244,6 +247,7 @@ export function readPlace(value: unknown): Place | undefined {
       (typeof key === "string" && typeof y === "number" && Number.isFinite(y))
     ) ||
     checkedText === null ||
+    checkedNote === null ||
     checkedPrompt === null ||
     !(focus === undefined || focus === "list" || focus === "prompt")
   )
@@ -254,6 +258,7 @@ export function readPlace(value: unknown): Place | undefined {
     ...(bottom ? { bottom } : {}),
     ...(anchor ? { anchor: { key: key as string, y: y as number } } : {}),
     ...(checkedText ? { text: checkedText } : {}),
+    ...(checkedNote ? { note: checkedNote } : {}),
     ...(checkedPrompt ? { prompt: checkedPrompt } : {}),
     ...(focus ? { focus } : {}),
   };

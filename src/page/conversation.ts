@@ -90,6 +90,7 @@ import {
   when,
 } from "../view/view.ts";
 import {
+  agentMarkdownLink,
   blockLink,
   blockOfHash,
   blockPart,
@@ -101,7 +102,6 @@ import {
   createAgentPanel,
   createTextEditor,
   type Prompt,
-  post,
   postJson,
   type TextEditor,
 } from "./agent-panel.ts";
@@ -186,7 +186,7 @@ import {
   type PrefixArg,
 } from "./keys.ts";
 import { editLabels } from "./labels.ts";
-import { createMargin } from "./margin-notes.ts";
+import { createMargin, offsetsIn } from "./margin-notes.ts";
 import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import {
@@ -197,7 +197,13 @@ import {
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { deleteDialogKey, NEW_NOTE_ADDRESS, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
-import { createPinBox, firstWords, type PinItem } from "./pins.ts";
+import {
+  createPinBox,
+  firstWords,
+  notifyPins,
+  onPins,
+  type PinItem,
+} from "./pins.ts";
 import { createPoint } from "./point.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
@@ -1541,6 +1547,17 @@ export function openConversation(
     return "ok";
   }
 
+  if (closed)
+    onPins(
+      `${machine}/${pane}`,
+      (pins) => {
+        if (!closedEntry) return;
+        closedEntry = { ...closedEntry, pins };
+        update();
+      },
+      signal,
+    );
+
   return {
     title: headerTitle,
     view: mountView,
@@ -2106,6 +2123,7 @@ export function openConversation(
         [
           command("edit-labels", "Labels…", readOnly || gone),
           command("copy-agent-id", "Copy the agent's ID", false),
+          command("copy-agent-link", "Copy the agent's link", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
           // A closed agent and a subagent have no refresh.
@@ -2498,6 +2516,9 @@ export function openConversation(
         followBottom(false);
       }
       point.restore(true);
+      // The note that had the keys takes them again, in the active window,
+      // which holds the document's one selection.
+      if (saved?.note && inActiveWindow(root)) margin.restoreTo(saved.note);
       watchTop();
     }
 
@@ -3459,7 +3480,10 @@ export function openConversation(
             },
             action: (what, address) => {
               if (what === "go-to") void goToPinned(address);
-              else void changePin("unpin", address);
+              else
+                void changePin("unpin", address).then((ok) => {
+                  if (ok) echo("Unpinned");
+                });
             },
             signal,
           })
@@ -3852,7 +3876,7 @@ export function openConversation(
       return node;
     }
 
-    /** The selected block's pin command says "unpin" on a pinned block, the one with the key `key`. A closed agent's and a subagent's page pin nothing. */
+    /** The selected block's pin command says "unpin" on a pinned block, the one with the key `key`. A closed agent's page only unpins, and a subagent's has no pins. */
     function showPinCommand(
       key: string | undefined = selectedItem()?.key,
     ): void {
@@ -3865,7 +3889,7 @@ export function openConversation(
               (block) => block.dataset.key === key,
             )?.dataset.block;
       const on = agentPins().some((p) => p.block === address);
-      command.hidden = readOnly;
+      command.hidden = subagentId !== null || (closed && !on);
       command.classList.toggle("on", on);
       const word = command.firstChild as Text;
       word.textContent = on ? "unpin " : "pin ";
@@ -3918,23 +3942,27 @@ export function openConversation(
       name?: string | null,
       title?: string,
     ): Promise<boolean> {
-      const error = await post(agentUrl(machine, pane, "pins"), {
-        action,
-        block: address,
-        ...(action === "rename" && { name: name ?? null }),
-        ...(action === "pin" && title && { title }),
-      });
-      if (error) echo(`The pin did not change: ${error}`);
-      return error === undefined;
+      try {
+        const { pins } = await postJson<{ pins: Pin[] }>(
+          agentUrl(machine, pane, "pins"),
+          {
+            action,
+            block: address,
+            ...(action === "rename" && { name: name ?? null }),
+            ...(action === "pin" && title && { title }),
+          },
+        );
+        if (closed) notifyPins(`${machine}/${pane}`, pins);
+        return true;
+      } catch (err) {
+        echo(`The pin did not change: ${errorMessage(err)}`);
+        return false;
+      }
     }
 
-    /** C-x r m: pins the selected block, or unpins it, also the pin box's. */
+    /** C-x r m: pins the selected block, or unpins it, also the pin box's. On a closed page, only unpins. */
     async function pinSelected(): Promise<void> {
       if (subagentId !== null) return echo("A subagent's page has no pins");
-      if (closed)
-        return echo(
-          "A closed agent's pins show, but only a live agent's change",
-        );
       const node = selectedBlock();
       if (!node) return echo("No block selected");
       if (node.matches(SIDE_BLOCKS))
@@ -3946,6 +3974,8 @@ export function openConversation(
       if (!address)
         return echo("This block can be pinned once it loads in full");
       const unpin = agentPins().some((p) => p.block === address);
+      if (closed && !unpin)
+        return echo("Only a live agent's blocks can be pinned");
       const block = pinnedBlock(address);
       // The list of all pins names the pin by its block's first words.
       const title = block
@@ -3987,22 +4017,26 @@ export function openConversation(
             label: "Go to the block",
             run: ([e]) => e && void goToPinned(e.block),
           },
-          {
-            label: "Rename",
-            run: ([e]) => {
-              if (e) renamePin(e.block, e.name);
-            },
-          },
           ...(!closed
             ? [
                 {
-                  label: "Unpin",
-                  run: (chosen: typeof entries) => {
-                    for (const e of chosen) void changePin("unpin", e.block);
+                  label: "Rename",
+                  run: ([e]: typeof entries) => {
+                    if (e) renamePin(e.block, e.name);
                   },
                 },
               ]
             : []),
+          {
+            label: "Unpin",
+            run: (chosen) => {
+              void (async () => {
+                for (const e of chosen) {
+                  if (await changePin("unpin", e.block)) echo("Unpinned");
+                }
+              })();
+            },
+          },
         ],
         // The list starts on the pin that the box shows.
         {
@@ -4032,12 +4066,8 @@ export function openConversation(
       });
     }
 
-    /** Where M-. left from, which M-, goes back to: the scroll, the selection, and whether the prompt box had the keys. */
-    let pinFrom: {
-      top: number;
-      key: string | undefined;
-      prompt: boolean;
-    } | null = null;
+    /** M-,: goes back to where the last M-. left, a pinned block's or a note's (margin-notes.ts). */
+    let jumpBack: (() => void) | null = null;
 
     /** M-.: goes to the pinned block in the conversation, also on an older page. Returns whether it did. */
     async function goToPinned(address: string): Promise<boolean> {
@@ -4052,24 +4082,31 @@ export function openConversation(
       const there = selectedBlock();
       if (there?.dataset.block !== address || there.closest("#dock"))
         return false;
-      pinFrom = from;
+      jumpBack = () => {
+        if (from.key) select(from.key);
+        view.scrollTop = from.top;
+        pinned = false;
+        if (from.prompt) agentPanel.focus();
+      };
       if (from.prompt) (document.activeElement as HTMLElement | null)?.blur();
       echo("M-, goes back");
       return true;
     }
 
-    /** M-,: back to where M-. left from. */
+    /**
+     * M-,: back to where M-. left from on this page, or else to the notes
+     * page that the window showed before, whose M-. came here, at its place.
+     */
     function backFromPinned(): void {
-      if (!pinFrom) {
-        echo("M-. left no place to go back to");
-        return;
-      }
-      const { top, key, prompt } = pinFrom;
-      pinFrom = null;
-      if (key) select(key);
-      view.scrollTop = top;
-      pinned = false;
-      if (prompt) agentPanel.focus();
+      const back = jumpBack;
+      jumpBack = null;
+      if (back) back();
+      else if (
+        start.from &&
+        new URL(start.from, location.href).pathname === "/notes"
+      )
+        go(root, start.from);
+      else echo("M-. left no place to go back to");
     }
 
     /** C-x r n and C-x r p: the pin box shows the next pin, or the previous one, open or folded as it was. */
@@ -4166,7 +4203,8 @@ export function openConversation(
       // Keep the keys on the list when returning to a saved block text
       // selection, since focusing the prompt box would clear it.
       const keepSelection =
-        hasTextSelection(start.place?.text) && start.place?.focus !== "prompt";
+        (hasTextSelection(start.place?.text) || !!start.place?.note) &&
+        start.place?.focus !== "prompt";
       if (status !== null && focusPanel) {
         focusPanel = false;
         if (
@@ -4876,6 +4914,11 @@ export function openConversation(
     async function writeNote(): Promise<void> {
       if (subagentId !== null)
         return echo("Notes go on an agent's own conversation");
+      const selection = document.getSelection();
+      const picked =
+        selection?.rangeCount && !selection.isCollapsed
+          ? selection.getRangeAt(0).cloneRange()
+          : null;
       const quote = await quoteParts(false);
       if (!quote || signal.aborted) return;
       if (quote.block.parentElement !== byId("entries"))
@@ -4883,11 +4926,15 @@ export function openConversation(
       // A folded block hides its margin.
       if (quote.block instanceof HTMLDetailsElement)
         return echo("Notes go on prompts, replies, and pages");
+      // The selected text: the note marks its place in the block's text.
+      const text = quote.block.querySelector<HTMLElement>(":scope > .markdown");
+      const range = picked && text ? offsetsIn(text, picked) : null;
       document.getSelection()?.removeAllRanges();
-      await margin.write(
-        { link: quote.link, what: quote.what },
-        quote.text || undefined,
-      );
+      await margin.write({
+        link: quote.link,
+        what: quote.what,
+        ...(range ? { range } : {}),
+      });
     }
 
     async function copyQuote(): Promise<void> {
@@ -5371,10 +5418,14 @@ export function openConversation(
       frame: () => frame,
       area: readingArea,
       hold: (action) => hold(action, false),
-      back: () => point.restore(),
+      back: (at) => (at ? point.put(at) : point.restore()),
+      jumped: (back) => {
+        jumpBack = back;
+      },
       open: (address) => go(root, address),
       copy: (text) => void copyLong(text, "text"),
       echo,
+      keyOf: (command) => commandKey(command),
       // As the block editor's: a closed agent has no live commands.
       writing: {
         agent: () => (closed ? null : { machine, pane }),
@@ -6184,7 +6235,9 @@ export function openConversation(
       },
       "page-down": (arg) => pageScroll(1, arg),
       "page-up": (arg) => pageScroll(-1, arg),
-      recenter: () => hold(recenter),
+      // In a note, its cursor's line, as Emacs's C-l; else the selected block.
+      recenter: () =>
+        margin.active() ? margin.point.recenter() : hold(recenter),
       "scroll-down": (arg) => scrollFromPanel(1, arg),
       "scroll-up": (arg) => scrollFromPanel(-1, arg),
       // As the wheel does, wherever the focus is: it and the selection stay.
@@ -6229,6 +6282,29 @@ export function openConversation(
       // A subagent's page copies its parent agent's ID; a closed agent copies its own.
       "copy-agent-id": () => {
         void copyValue(closedEntry?.agentId ?? pane, "agent's ID");
+      },
+      "copy-agent-link": () => {
+        const link = closedEntry
+          ? agentMarkdownLink({
+              machine: closedEntry.machine,
+              id: closedEntry.agentId,
+              workspace: closedEntry.workspaceLabel,
+              name: closedEntry.name,
+            })
+          : subagentId !== null
+            ? agentMarkdownLink({
+                machine: subagentList?.machine ?? machine,
+                id: pane,
+                workspace: subagentList?.workspace,
+                name: subagentList?.name,
+              })
+            : agentMarkdownLink({
+                machine: agentMessage?.machine ?? machine,
+                id: pane,
+                workspace: agentMessage?.workspace,
+                name: agentMessage?.agent?.record.name || agentMessage?.name,
+              });
+        void copyValue(link, "agent's link");
       },
       "copy-session": () => {
         const session = closedEntry
@@ -6455,10 +6531,12 @@ export function openConversation(
         },
         placeState: () => {
           const text = point.save();
+          const note = margin.active() ? margin.point.save() : undefined;
           const prompt = agentPanel.selection();
           const inPrompt = byId("dock").contains(document.activeElement);
           return {
             ...(text ? { text } : {}),
+            ...(note ? { note } : {}),
             ...(prompt ? { prompt } : {}),
             ...(inPrompt ? { focus: "prompt" as const } : {}),
           };

@@ -5,13 +5,14 @@
 // window, and Unpin takes the pin off. The frame opens it for C-x r L.
 
 import { errorMessage } from "../shared/errors.ts";
-import type { PinEntryJson, PinsJson } from "../view/pins.ts";
+import type { Pin, PinEntryJson, PinsJson } from "../view/pins.ts";
 import { when } from "../view/view.ts";
 import { agentAddress } from "./agent-links.ts";
-import { getJson, post } from "./agent-panel.ts";
+import { getJson, postJson } from "./agent-panel.ts";
 import { line } from "./buffer-menu.ts";
 import { echo } from "./keyboard.ts";
 import { openActions } from "./palette.ts";
+import { notifyPins } from "./pins.ts";
 
 /**
  * Opens the list of all pins, and calls `show` with the address of the
@@ -57,13 +58,20 @@ export async function openPinList(
       {
         label: "Unpin",
         run: (chosen) => {
-          for (const { pin } of chosen)
-            void post(
-              `/api/agents/${encodeURIComponent(pin.machine)}/${encodeURIComponent(pin.agentId)}/pins`,
-              { action: "unpin", block: pin.block },
-            ).then((error) =>
-              echo(error ? `Unpinning failed: ${error}` : "Unpinned"),
-            );
+          void (async () => {
+            for (const { pin } of chosen) {
+              try {
+                const { pins } = await postJson<{ pins: Pin[] }>(
+                  `/api/agents/${encodeURIComponent(pin.machine)}/${encodeURIComponent(pin.agentId)}/pins`,
+                  { action: "unpin", block: pin.block },
+                );
+                notifyPins(`${pin.machine}/${pin.agentId}`, pins);
+                echo("Unpinned");
+              } catch (err) {
+                echo(`Unpinning failed: ${errorMessage(err)}`);
+              }
+            }
+          })();
         },
       },
     ],

@@ -178,6 +178,10 @@ test("a place reads back with its known fields, or not at all", () => {
       anchor: { key: "7", node: 0, offset: 2 },
       focus: { key: "7", node: 1, offset: 0 },
     },
+    note: {
+      anchor: { key: "note:plan", node: 2, offset: 5 },
+      focus: { key: "note:plan", node: 2, offset: 5 },
+    },
     prompt: { start: 1, end: 4 },
     focus: "list" as const,
   };
@@ -193,6 +197,7 @@ test("a place reads back with its known fields, or not at all", () => {
     { scrollY: Number.NaN },
     { scrollY: 0, selected: 1 },
     { scrollY: 0, text: { anchor: { key: "7" } } },
+    { scrollY: 0, note: "note:plan" },
   ])
     expect(readPlace(bad)).toBeUndefined();
 });

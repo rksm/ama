@@ -29,7 +29,7 @@ import {
 
 type Direction = "forward" | "backward";
 /** A place in the text: a text node and an offset in it. */
-type Place = [node: Text, offset: number];
+export type Place = [node: Text, offset: number];
 
 /** Emacs's mark-ring-max. */
 const MARK_RING = 16;
@@ -85,6 +85,12 @@ export interface Point {
    * goToBlock). Returns false where the text holds no match.
    */
   toMatch(regex: RegExp): boolean;
+  /** C-l: scrolls the point's line to the center, top, or bottom of its reading area in turn. */
+  recenter(): void;
+  /** Puts the point at a place in the selected block's text, and brings it into view. */
+  put(place: Place): void;
+  /** Puts the point, or its region, back where save() found it, as M-, after M-. does. */
+  restoreTo(saved: TextSelection): void;
   /**
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
@@ -769,13 +775,24 @@ export function createPoint(options: {
    * A move by a line. Chrome 155 jumps over a code block when it moves up
    * to it from below: a pre scrolls sideways, and its lines are no lines
    * for that move. So after the browser's move, the page looks for a line
-   * of text between the old place and the new one, and goes there.
+   * of text between the old place and the new one, and goes there. And
+   * Chrome takes texts side by side, as the flex items of a heading's row,
+   * for lines of their own, so the move goes on until it leaves the row.
    */
   function lineStep(selection: Selection, direction: Direction): void {
     const from = focusBox();
     const { focusNode, focusOffset } = selection;
     const extend = marked || !selection.isCollapsed;
-    selection.modify(extend ? "extend" : "move", direction, "line");
+    for (let i = 0; i < 8; i++) {
+      const at = [selection.focusNode, selection.focusOffset];
+      selection.modify(extend ? "extend" : "move", direction, "line");
+      const node = selection.focusNode;
+      const to = node instanceof Text && rendered(node) && focusBox();
+      const sameRow =
+        from && to && to.top < from.bottom - 1 && to.bottom > from.top + 1;
+      const moved = node !== at[0] || selection.focusOffset !== at[1];
+      if (!sameRow || !moved) break;
+    }
     if (!from) return;
     // Also a move that left the blocks' text, as into the text between the
     // conversation's blocks and the side chat's below them.
@@ -1582,6 +1599,19 @@ export function createPoint(options: {
       if (box) scroller.scrollTop += (box.top + box.bottom - top - bottom) / 2;
       draw();
       return true;
+    },
+    recenter,
+    put(place) {
+      const selection = document.getSelection();
+      if (!selection) return;
+      pending = undefined;
+      selection.collapse(...place);
+      marked = false;
+      settle();
+    },
+    restoreTo(saved) {
+      pending = saved;
+      restore();
     },
     parts: () => [...new Set(allBlocks().map(options.part))],
     part: () => {

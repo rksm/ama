@@ -1135,19 +1135,16 @@ a.work:focus-visible {
     caret-color: var(--cursor);
   }
 }
-/* The block editor, and a note's edit without the monospace switch, set
-   their text in prose. Ama Sans's bold and italic letters are wider than
+/* The block editor sets its text in prose. Ama Sans's bold and italic letters are wider than
    its regular ones, and OverType's copy of the text must stay in line with
    the textarea's. So the copy keeps the regular letters, and a stroke
    marks bold text. */
-:is(.block-editor, body:not(.edit-mono) .note-editor)
-  .overtype-preview
-  :is(strong, .header, h1, h2, h3) {
+.block-editor .overtype-preview :is(strong, .header, h1, h2, h3) {
   /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
   font-weight: inherit !important;
   -webkit-text-stroke: 0.04em currentColor;
 }
-:is(.block-editor, body:not(.edit-mono) .note-editor) .overtype-preview em {
+.block-editor .overtype-preview em {
   /* biome-ignore lint/complexity/noImportantStyles: OverType's styles set it with !important */
   font-style: inherit !important;
 }
@@ -1779,6 +1776,11 @@ a.work:focus-visible {
    keyboard.ts), as avy's matches. The selection shows the match itself. */
 ::highlight(isearch) {
   background-color: color-mix(in srgb, var(--needs) 40%, transparent);
+}
+/* The text of a block that a note marks (margin-notes.ts), as the notes
+   beside the blocks show it. */
+::highlight(ama-noted) {
+  background-color: color-mix(in srgb, var(--note) 28%, transparent);
 }
 /* Avy's marks (avy-ui.ts), in a layer over the windows: the matches while
    Robert types, then a label at each match, and with avy.background a

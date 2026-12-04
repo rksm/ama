@@ -3,8 +3,9 @@
  * conversation's blocks (conversation.css), which import this sheet.
  * style.css holds the notes' colors and the prompt box's look, which a
  * note's edit shares. A note shows rendered, or as its source while it is
- * edited. Both forms stand on one grid of rows, in one font and size, so a
- * note keeps its height when it changes its form. --lh is the height of
+ * edited. Both forms stand on one grid of rows, so a note keeps its height
+ * when it changes its form: the rendered form in prose, and the edit in the
+ * prompt box's Iosevka at the same size and rows. --lh is the height of
  * every row.
  */
 .note-text {
@@ -97,18 +98,6 @@
 .is-done .note-text:not(.source) h1 {
   text-decoration: line-through;
   text-decoration-color: var(--edge);
-}
-/* The source form: the prompt box's editor (note.ts), in the note's font,
-   size, and rows, so its frame's border and the editor's padding put the
-   text where the rendered note's stood. With the monospace switch, the
-   pages' switch, it keeps the prompt box's own Iosevka, size, and rows. */
-body:not(.edit-mono) .note-editor .overtype-wrapper {
-  /* biome-ignore lint/complexity/noImportantStyles: OverType sets its font on the element itself */
-  --instance-font-family: var(--prose) !important;
-  /* biome-ignore lint/complexity/noImportantStyles: as above */
-  --instance-font-size: var(--size) !important;
-  /* biome-ignore lint/complexity/noImportantStyles: as above */
-  --instance-line-height: var(--lh) !important;
 }
 /* The completion's list, the frame, and Copilot's accept button, which
    shows on a touch screen while a suggestion shows (style.css). */

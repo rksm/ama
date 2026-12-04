@@ -939,10 +939,12 @@ test("1 to 5 switch the presets, and t d and the mode line's count toggle Done",
   expect(await shown()).toBe("show:all ▾");
 });
 
-test("w i copies the agent's ID", async () => {
+test("w i copies the agent's ID, and w I copies its Markdown ama link", async () => {
   await select(agentKey(pane.idle));
   await press("w i");
   await untilClipboard(pane.idle);
+  await press("w I");
+  await untilClipboard(`[frontend · ${pane.idle}](ama:local:${pane.idle})`);
 });
 
 // The stand-ins run in the folder of their workspace.

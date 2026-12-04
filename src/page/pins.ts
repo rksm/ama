@@ -9,9 +9,38 @@
 // the agent shows the same. The pins themselves live on the server
 // (src/view/pins.ts).
 
+import type { Pin } from "../view/pins.ts";
+
 // A block's first words live in src/view/pins.ts, since a note's title
 // uses them too (src/view/notes.ts).
 export { firstWords } from "../view/pins.ts";
+
+/** Listeners for pin changes on closed agents (which have no live SSE stream), by `<machine>/<id>`. */
+const pinListeners = new Map<string, Set<(pins: Pin[]) => void>>();
+
+/** Subscribes to pin updates for agent `key` until `signal` aborts. */
+export function onPins(
+  key: string,
+  listener: (pins: Pin[]) => void,
+  signal: AbortSignal,
+): void {
+  if (signal.aborted) return;
+  let set = pinListeners.get(key);
+  if (!set) {
+    set = new Set();
+    pinListeners.set(key, set);
+  }
+  set.add(listener);
+  signal.addEventListener("abort", () => {
+    set.delete(listener);
+    if (!set.size) pinListeners.delete(key);
+  });
+}
+
+/** Tells open buffers of agent `key` its new pins after a change. */
+export function notifyPins(key: string, pins: Pin[]): void {
+  for (const listener of pinListeners.get(key) ?? []) listener(pins);
+}
 
 /** The box of an agent: open or folded, and the address of the pin it shows. */
 interface Shown {

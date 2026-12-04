@@ -1491,6 +1491,11 @@ export const OVERVIEW = [
         keys: [],
       },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
+      {
+        name: "copy-agent-link",
+        label: "Copy the agent's link",
+        keys: ["w I"],
+      },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -1616,6 +1621,8 @@ export const OVERVIEW = [
       ...IMMEDIATE_SEND,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
+      NOTES_PAGE,
+      NEW_NOTE,
     ],
   },
   WRITING,
@@ -1687,6 +1694,36 @@ const BLOCK_MOVES = [
 ] as const;
 
 /**
+ * The commands of the notes beside a conversation's blocks
+ * (margin-notes.ts). The conversation page binds them in the list and in
+ * the panel, so that the C-c n keys work from the prompt box too.
+ */
+const MARGIN_NOTES = [
+  {
+    name: "note-block",
+    label:
+      "Write a note on the selected block. With selected text in it: the note marks the text",
+    keys: ["N", "C-c n n"],
+  },
+  {
+    name: "into-note",
+    label:
+      "Step into the note that marks the text at the cursor, or else the first note beside the selected block",
+    keys: ["C-c n o"],
+  },
+  {
+    name: "toggle-margin",
+    label: "Show the notes beside their blocks, or hide them",
+    keys: ["C-c n b"],
+  },
+  {
+    name: "list-notes",
+    label: "List this conversation's notes, and go to one",
+    keys: ["C-c n l"],
+  },
+] as const;
+
+/**
  * The moves from prompt to prompt, which also work in the prompt box: it
  * holds the prompt after the last one. The conversation page binds them in
  * the list and in the panel.
@@ -1739,40 +1776,18 @@ export const CONVERSATION = [
     context: "note",
     commands: [
       { name: "leave-notes", label: "Back to the note's block", keys: ["ESC"] },
+      {
+        name: "show-on-notes-page",
+        label: "Show the note on the notes page",
+        keys: ["j"],
+      },
     ],
   },
   NOTE_EDITOR,
   {
     title: "Notes beside the blocks",
     context: "list",
-    commands: [
-      {
-        name: "note-block",
-        label:
-          "Write a note on the selected block. With selected text in it: quote the text",
-        keys: ["N", "C-c n n"],
-      },
-      {
-        name: "into-note",
-        label: "Step into the note beside the selected block",
-        keys: ["C-c n o"],
-      },
-      {
-        name: "toggle-margin",
-        label: "Show the notes beside their blocks, or hide them",
-        keys: ["C-c n b"],
-      },
-      {
-        name: "list-notes",
-        label: "List this conversation's notes, and go to one",
-        keys: ["C-c n l"],
-      },
-      {
-        name: "toggle-note-mono",
-        label: "Edit notes in monospace, or in the notes' own font",
-        keys: ["C-c n m"],
-      },
-    ],
+    commands: MARGIN_NOTES,
   },
   {
     title: "Moving",
@@ -1930,6 +1945,11 @@ export const CONVERSATION = [
         keys: ["w <"],
       },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
+      {
+        name: "copy-agent-link",
+        label: "Copy the agent's link",
+        keys: ["w I"],
+      },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -2094,6 +2114,9 @@ export const CONVERSATION = [
       FORK,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,
+      ...MARGIN_NOTES,
+      NOTES_PAGE,
+      NEW_NOTE,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -2576,8 +2599,9 @@ export const SEARCH = [
 export const NOTES = [
   NOTE,
   {
-    title: "The cursor in a note's text (also the arrows, Home, and End)",
-    context: "note",
+    title:
+      "The cursor in a note's text and in the groups' headings (also the arrows, Home, and End)",
+    context: "list",
     commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },
   NOTE_EDITOR,
@@ -2585,20 +2609,36 @@ export const NOTES = [
     title: "Moving",
     context: "list",
     commands: [
-      {
-        name: "next-row",
-        label: "Next note or group heading",
-        keys: ["n", "C-n", "↓"],
-      },
+      { name: "next-row", label: "Next note or group heading", keys: ["n"] },
       {
         name: "previous-row",
         label: "Previous note or group heading",
-        keys: ["p", "C-p", "↑"],
+        keys: ["p"],
       },
-      { name: "next-group", label: "Next group", keys: ["M-n", "C-↓"] },
-      { name: "previous-group", label: "Previous group", keys: ["M-p", "C-↑"] },
-      { name: "first-row", label: "First note", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last note", keys: ["M->", "End"] },
+      { name: "next-group", label: "Next group", keys: ["M-n"] },
+      { name: "previous-group", label: "Previous group", keys: ["M-p"] },
+      {
+        name: "backward-block",
+        label:
+          "The start of the note or heading at the cursor, or from there of the one before",
+        keys: ["C-c C-p"],
+      },
+      {
+        name: "forward-block",
+        label: "The start of the next note or heading",
+        keys: ["C-c C-n"],
+      },
+      {
+        name: "jump",
+        label: "Jump to a group or a note of the list",
+        keys: ["M-j"],
+      },
+      { name: "first-row", label: "First note", keys: ["M-<"] },
+      {
+        name: "last-row",
+        label: "The end of the last note's text",
+        keys: ["M->"],
+      },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
       {
@@ -2622,6 +2662,30 @@ export const NOTES = [
         label: "Fold all groups, or unfold all when all are folded",
         keys: ["S-TAB"],
       },
+      {
+        name: "fold",
+        label:
+          "On a group's heading: fold the group. Elsewhere it moves the cursor",
+        keys: ["←"],
+      },
+      {
+        name: "unfold",
+        label:
+          "On a folded group's heading: unfold the group. Elsewhere it moves the cursor",
+        keys: ["→"],
+      },
+      {
+        name: "delete-section",
+        label:
+          "On a section's heading: delete the notes that the section lists, after a question",
+        keys: ["k", "C-c C-d"],
+      },
+      {
+        name: "rename-section",
+        label:
+          "On the heading of a section that you named: rename the section, after its new name",
+        keys: ["RET", "e"],
+      },
     ],
   },
   {
@@ -2643,7 +2707,7 @@ export const NOTES = [
       {
         name: "search",
         label: "Filter the notes by their text",
-        keys: ["/", "C-s"],
+        keys: ["/"],
       },
       {
         name: "show-state",
@@ -2665,11 +2729,6 @@ export const NOTES = [
         name: "sort-by",
         label: "Sort by place, last change, newest, or title",
         keys: ["t s"],
-      },
-      {
-        name: "toggle-note-mono",
-        label: "Edit notes in monospace, or in the notes' own font",
-        keys: ["t m"],
       },
     ],
   },

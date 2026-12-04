@@ -3,8 +3,8 @@
 // (BRIEF.org, "Notes"). A note is one Markdown text. It shows rendered, and
 // the page's point (point.ts) moves through its text as through a
 // conversation's blocks. RET or e turns the note into its source, in the
-// prompt box's editor (createTextEditor), which saves as it changes, and ESC
-// turns it back. Both forms stand on one grid of lines: a line of the source
+// prompt box's editor (createTextEditor) and its Iosevka, which saves as it
+// changes, and ESC turns it back. Both forms stand on one grid of lines: a line of the source
 // is a row of the rendered note, a blank line a gap of one row, and a list
 // item's text starts where it starts in the source. So a note keeps its
 // height, and the cursor its place, when the note changes its form.
@@ -30,6 +30,7 @@ import { esc, ICONS, labelChip } from "./html.ts";
 import { cancel, echo } from "./keyboard.ts";
 import { agentLabels, pickLabels } from "./labels.ts";
 import { inline } from "./markdown.ts";
+import type { MenuItem } from "./menu.ts";
 import { openPalette } from "./palette.ts";
 import { savedCompletion } from "./start.ts";
 import { store } from "./store.ts";
@@ -434,54 +435,51 @@ export const noteLabels = (note: Note) =>
     ? `<span class="note-tags">${note.labels.map((l) => labelChip(l)).join("")}</span>`
     : "";
 
-/** A note's buttons. In a narrow margin, all but "edit" are in a menu. */
-export const noteActs = (menu: boolean) =>
-  `<span class="note-acts"><button type="button" data-act="edit" title="Edit the note (e)">edit</button>${
-    menu
-      ? '<button type="button" data-act="more" title="Labels, done, delete">⋯</button>'
-      : '<button type="button" data-act="labels" title="Its labels (l)">labels</button><button type="button" data-act="delete" title="Delete it (k)">delete</button>'
-  }</span>`;
+/** A note's ⋯ button, whose menu holds its actions (noteMenu), as an agent's row on the overview has one. */
+export const NOTE_ACTS =
+  '<span class="note-acts"><button type="button" data-act="more" title="Edit, done, labels, delete" aria-label="Actions" aria-haspopup="menu">⋯</button></span>';
 
-// ---------------------------------------------------------------------------
-// The monospace edit: the page's switch, which every window and buffer share
-
-const MONO = "ama-notes-mono";
-
-/** Whether notes are edited in monospace, as ama's other editors show their text. */
-export function monoEdit(): boolean {
-  try {
-    return localStorage.getItem(MONO) === "1";
-  } catch {
-    return false;
-  }
-}
-
-/** Shows the saved switch on the document, as a view's mount does. */
-export function showMono(): void {
-  const on = monoEdit();
-  document.body.classList.toggle("edit-mono", on);
-  for (const box of document.querySelectorAll<HTMLInputElement>("[data-mono]"))
-    box.checked = on;
-}
-
-/** Turns the monospace edit on or off, for every window, and saves it. */
-export function setMono(on: boolean, signal?: AbortSignal): void {
-  try {
-    localStorage.setItem(MONO, on ? "1" : "0");
-  } catch {
-    // The switch holds for this document.
-  }
-  showMono();
-  // The field's rows change, so it grows anew.
-  for (const field of document.querySelectorAll<HTMLTextAreaElement>(
-    NOTE_FIELD,
-  ))
-    field.dispatchEvent(new Event("grow"));
-  echo(
-    on ? "Notes are edited in monospace" : "Notes are edited in their own font",
-    false,
-    signal,
-  );
+/**
+ * The items of a note's ⋯ menu, the same on both pages, each with the key
+ * of its command as `keyOf` names it. `act` holds what the page does for
+ * the note: its edit, its delete, and the way to its block.
+ */
+export function noteMenu(
+  note: Note,
+  keyOf: (command: string) => string | undefined,
+  act: { edit(): void; remove(): void; source(): void },
+  signal: AbortSignal,
+): MenuItem[] {
+  return [
+    { label: "Edit", key: keyOf("edit-note"), run: act.edit },
+    {
+      label: note.done ? "Make it active again" : "Mark it done",
+      key: keyOf("toggle-note-done"),
+      run: () => void toggleDone(note, signal),
+    },
+    {
+      label: "Labels…",
+      key: keyOf("note-labels"),
+      run: () => editNoteLabels(note, signal),
+    },
+    {
+      label: "Go to its block",
+      key: keyOf("note-source"),
+      disabled: !note.sources.length,
+      run: act.source,
+    },
+    {
+      label: "Open its file in $EDITOR",
+      key: keyOf("note-in-editor"),
+      run: () => void openNoteFile(note, signal),
+    },
+    {
+      label: "Delete…",
+      key: keyOf("delete-note"),
+      className: "s-blocked",
+      run: act.remove,
+    },
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -537,19 +535,19 @@ export function editNoteLabels(note: Note, signal: AbortSignal): void {
   });
 }
 
-/** Asks whether to delete a note, in the palette, and deletes it. */
-// The question before a note goes, as the Close dialog asks before an agent
-// goes (close-dialog.ts). Cancel has the focus, so Enter does not delete by
-// accident, and y deletes (deleteDialogKey).
+// The question before notes go, as the Close dialog asks before an agent
+// goes (close-dialog.ts): one note, or the notes of a section. Cancel has
+// the focus, so Enter does not delete by accident, and y deletes
+// (deleteDialogKey).
 const deleteDialog = document.createElement("dialog");
 deleteDialog.className = "modal confirm";
 deleteDialog.setAttribute("aria-labelledby", "delete-note-title");
 deleteDialog.innerHTML = `
   <form method="dialog">
-    <strong id="delete-note-title">Delete this note?</strong>
+    <strong id="delete-note-title" data-question></strong>
     <p class="close-work" data-title></p>
     <p class="muted" data-where></p>
-    <p>Its file goes from the notes' folder.</p>
+    <p data-files></p>
     <div class="panel-row">
       <button type="submit" value="cancel" autofocus>Cancel</button>
       <button type="submit" value="delete" class="danger">Delete</button>
@@ -557,19 +555,42 @@ deleteDialog.innerHTML = `
   </form>`;
 document.body.append(deleteDialog);
 
-/** The note that the open dialog asks about, and the signal of the buffer that asked. */
-let deleting: { note: Note; signal: AbortSignal } | null = null;
+/** The notes that the open dialog asks about, and the signal of the buffer that asked. */
+let deleting: { notes: Note[]; signal: AbortSignal } | null = null;
 
-/** k: asks whether to delete `note`, in the dialog. When `signal` aborts, the dialog closes and the note stays. */
-export function deleteNote(note: Note, signal: AbortSignal): void {
+/** Asks in the dialog whether to delete `notes`. When `signal` aborts, the dialog closes and the notes stay. */
+function askDelete(
+  notes: Note[],
+  signal: AbortSignal,
+  text: { question: string; title: string; where: string },
+): void {
   if (signal.aborted || deleteDialog.open) return;
-  const asked = { note, signal };
+  const asked = { notes, signal };
   deleting = asked;
   signal.addEventListener("abort", () => {
     if (deleting !== asked) return;
     deleting = null;
     deleteDialog.close();
   });
+  const fill = (part: string, value: string) => {
+    (deleteDialog.querySelector(`[data-${part}]`) as HTMLElement).textContent =
+      value;
+  };
+  fill("question", text.question);
+  fill("title", text.title);
+  fill("where", text.where);
+  fill(
+    "files",
+    notes.length === 1
+      ? "Its file goes from the notes' folder."
+      : "Their files go from the notes' folder.",
+  );
+  deleteDialog.returnValue = "";
+  deleteDialog.showModal();
+}
+
+/** k: asks whether to delete `note`, in the dialog. */
+export function deleteNote(note: Note, signal: AbortSignal): void {
   const source = note.sources[0];
   const where =
     note.section !== null
@@ -578,12 +599,29 @@ export function deleteNote(note: Note, signal: AbortSignal): void {
         ? `On ${source.what ?? "the conversation"} of ${source.agent ?? sourceAgent(source.link) ?? "an agent"}`
         : "Without a conversation";
   const lines = note.body.split("\n").filter(Boolean).length;
-  (deleteDialog.querySelector("[data-title]") as HTMLElement).textContent =
-    noteTitle(note.body);
-  (deleteDialog.querySelector("[data-where]") as HTMLElement).textContent =
-    `${where}, ${lines} ${lines === 1 ? "line" : "lines"}, last changed ${age(Date.parse(note.updated), Date.now())}.`;
-  deleteDialog.returnValue = "";
-  deleteDialog.showModal();
+  askDelete([note], signal, {
+    question: "Delete this note?",
+    title: noteTitle(note.body),
+    where: `${where}, ${lines} ${lines === 1 ? "line" : "lines"}, last changed ${age(Date.parse(note.updated), Date.now())}.`,
+  });
+}
+
+/** k on a section's heading: asks whether to delete the notes that it lists, in the dialog. */
+export function deleteSection(
+  section: string,
+  notes: Note[],
+  signal: AbortSignal,
+): void {
+  const titles = notes.slice(0, 3).map((note) => noteTitle(note.body));
+  const more = notes.length - titles.length;
+  askDelete(notes, signal, {
+    question:
+      notes.length === 1
+        ? "Delete the section's note?"
+        : `Delete the section's ${notes.length} notes?`,
+    title: section,
+    where: `${titles.join(", ")}${more ? `, and ${more} more` : ""}.`,
+  });
 }
 
 /** The dialog's keys while it is open: y deletes, n and C-g cancel, as ESC does. Returns whether it took the key. */
@@ -603,12 +641,21 @@ deleteDialog.addEventListener("close", async () => {
   const asked = deleting;
   deleting = null;
   if (!asked || deleteDialog.returnValue !== "delete") return;
-  const title = shortTitle(asked.note);
-  const error = await post(noteUrl(asked.note.id), { action: "delete" });
+  const { notes, signal } = asked;
+  const errors = (
+    await Promise.all(
+      notes.map((note) => post(noteUrl(note.id), { action: "delete" })),
+    )
+  ).filter((error) => error);
+  const [first] = notes;
   echo(
-    error ? `Deleting the note failed: ${error}` : `Deleted ${title}`,
+    errors.length
+      ? `Deleting ${notes.length === 1 ? "the note" : `${errors.length} of the ${notes.length} notes`} failed: ${errors[0]}`
+      : notes.length === 1 && first
+        ? `Deleted ${shortTitle(first)}`
+        : `Deleted ${notes.length} notes`,
     false,
-    asked.signal,
+    signal,
   );
 });
 
@@ -849,7 +896,11 @@ export function noteEditor(options: {
       body: textOf(target),
       labels: target.base.labels,
       done: false,
-      sources: target.base.sources.map(({ link, what }) => ({ link, what })),
+      sources: target.base.sources.map(({ link, what, range }) => ({
+        link,
+        what,
+        ...(range ? { range } : {}),
+      })),
       section: target.base.section,
     };
   }
@@ -943,9 +994,9 @@ export function noteEditor(options: {
   }
 
   /**
-   * Shows the note's source in `host`, in the prompt box's editor, as the
-   * block editor shows a block's text. It sets as the rendered note does
-   * (note.css), or in the prompt box's Iosevka with the monospace switch.
+   * Shows the note's source in `host`, in the prompt box's editor, with the
+   * prompt box's Iosevka, size, and rows, as ama's other editors show their
+   * text.
    */
   function build(
     host: HTMLElement,
@@ -990,11 +1041,6 @@ export function noteEditor(options: {
     field.classList.add("note-src");
     edit = { id: note.id, host, box, text: editor, field, saves: target };
     setText(text);
-    // The monospace switch changes the rows.
-    field.addEventListener("grow", () => {
-      editor.fit();
-      options.resized?.();
-    });
     field.addEventListener("blur", () =>
       setTimeout(() => {
         // A dialog, as the label picker, gives the focus back when it closes.

@@ -188,6 +188,8 @@ let shown: List = {
 let matching: ShownEntry[] = [];
 /** The index of the active entry in `matching`. RET runs it. */
 let active = 0;
+/** Whether Robert has typed or moved since this list opened, or resumed one. */
+let touched = false;
 /** While the palette lists the actions (TAB): the list that TAB goes back to, with its typed text, active entry, and earlier state. */
 let back:
   | { list: List; typed: string; active: number; earlier: typeof earlier }
@@ -272,10 +274,17 @@ export function pickOption(
 /**
  * Puts `all`, when given, in place of the entries of `list`, with the typed
  * words and the active entry kept, while the palette still shows that list,
- * and returns whether it does. A list whose entries come late, such as the
+ * and returns whether it does. When `start` is given and Robert has not typed
+ * or moved yet (and the list was not resumed), it activates `start` instead,
+ * so a late-arriving initial entry (such as a closed agent's current buffer)
+ * can still start selected. A list whose entries come late, such as the
  * buffer menu's closed agents, so never shows over the palette's next list.
  */
-export function updatePalette(list: PaletteList, all?: ShownEntry[]): boolean {
+export function updatePalette(
+  list: PaletteList,
+  all?: ShownEntry[],
+  start?: number,
+): boolean {
   if (!paletteDialog.open) return false;
   if (back?.list === list && all) {
     back.list.entries = all;
@@ -286,7 +295,7 @@ export function updatePalette(list: PaletteList, all?: ShownEntry[]): boolean {
   const was = matching[active];
   shown.entries = all;
   showMatching();
-  activate(indexOf(was));
+  activate(start !== undefined && !touched ? start : indexOf(was));
   return true;
 }
 
@@ -360,6 +369,7 @@ function open(next: List, start: number): void {
         : undefined;
     paletteDialog.showModal();
   }
+  touched = !!was || input.value !== "";
   activate(was ? indexOf(was.active) : start);
 }
 
@@ -637,7 +647,10 @@ function showMatching(): void {
   if (current) current.typed = input.value;
   activate(matching.findIndex((entry) => !context.has(entry)));
 }
-input.addEventListener("input", showMatching);
+input.addEventListener("input", () => {
+  touched = true;
+  showMatching();
+});
 
 /** Shows which of the listed entries are marked. */
 function showMarks(): void {
@@ -858,7 +871,10 @@ const RUN: Record<Commands<typeof PALETTE>, () => unknown> = {
 export function paletteKey(name: string): boolean {
   const found = lookup(table, pending, name, ["everywhere"]);
   pending = found.type === "prefix" ? found.state : EMPTY_KEY_STATE;
-  if (found.type === "run")
-    return RUN[found.command as Commands<typeof PALETTE>]() !== false;
+  if (found.type === "run") {
+    const handled = RUN[found.command as Commands<typeof PALETTE>]() !== false;
+    if (handled) touched = true;
+    return handled;
+  }
   return found.type !== "unbound";
 }

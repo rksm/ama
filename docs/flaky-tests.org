@@ -22,6 +22,23 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/keys-point.ts=, in ~just keys~.
 - Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at 8241da69 (the notes on =live=), at a load of about 4 to 6: after =RET= the scroll stood 200 px off its place before the key, where the check allows 2 px. The whole file passed alone right after, 24 of 24. The check failed every run once before, until 2026-12-02 (see "Fixed").
 - Seen again :: [2026-12-04 Fri], once, at a load of about 1.7, in one ~just keys~ run of eight files, with =test/keys-point.ts= second after =test/keys-avy.ts=: the scroll stood 178 px off. The file passed alone right after, 24 of 24. So the order of the files may matter more than the load.
+- Seen again :: [2026-12-04 Fri], twice in a row at a load of about 6.8, with the margin notes' marked text uncommitted on =meta-1-opus-xcz29= (no change to the isearch or to =C-l=): once in a run of the file after =test/keys-conversation.ts=, and once in a run of the file alone. The third run of the file passed, 24 of 24.
+- Seen again :: [2026-12-04 Fri], once, at a load of about 2.5, in one ~just keys~ run of five files, with =test/keys-point.ts= second after =test/keys-notes.ts=, on =meta-1-opus-xcz29= with a change to the cursor's move by a line. The file passed alone right after, 24 of 24.
+
+** "while an agent works, its status menu offers Stop, and C-c C-k stops it in the panel"
+
+- File :: =test/keys.ts=, in ~just keys~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at =live= 69d22709, at a load of about 2 to 3, with no other check beside it: after =C-c C-k= the agent panel did not open within the wait. The file passed alone right after, 78 of 78.
+
+** "notes add, edit, and finish notes through the dashboard"
+
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at =live= 3dcfb00f, at a load of about 3, right after a ~just keys~ run of three files: after =ama notes done n1= the fake dashboard's last request had no body, where the check wants ~{ action: "done", done: true }~. The command itself exited 0 with the note. The file passed alone right after, 26 of 26.
+
+** "a logic that does not start gives way to the code that ran before"
+
+- File :: =src/runner/holder.test.ts=, in ~just test~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at a load of about 3.6, right after three ~just keys~ runs, on =meta-1-opus-xcz29= with a change to the margin notes only (no change to the runner). It failed after 23 ms; the run's output was not kept. The file passed alone right after, 4 of 4, and the next full run passed, 1714 of 1714.
 
 * Failing every run, not flaky
 

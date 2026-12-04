@@ -99,6 +99,7 @@ const WORK = [
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 let closedPage = "";
+let oldPinBlock = "";
 
 beforeAll(async () => {
   session.start();
@@ -132,6 +133,7 @@ beforeAll(async () => {
     );
   }, "the agents");
   // The old agent's answer gets a pin of its own, which outlives its close.
+  oldPinBlock = addressOf(OLD, 1);
   const pinned = await fetch(new URL("api/agents/local/old/pins", base), {
     method: "POST",
     headers: {
@@ -140,7 +142,7 @@ beforeAll(async () => {
     },
     body: JSON.stringify({
       action: "pin",
-      block: addressOf(OLD, 1),
+      block: oldPinBlock,
       title: "Old answer to keep",
     }),
   });
@@ -605,7 +607,23 @@ test("C-x r L lists the pins of all agents, the newest block first: Open shows a
   expect(pins.pins.map((p) => p.block)).not.toContain("9.0.zzzzzz");
 });
 
-test("a closed agent's page shows its pins without a prompt box, and pins nothing", async () => {
+test("a closed agent's page shows its pins without a prompt box, refuses new pins, and unpins them live", async () => {
+  const repinOld = async () => {
+    const res = await fetch(new URL("api/agents/local/old/pins", base), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: new URL(base).origin,
+      },
+      body: JSON.stringify({
+        action: "pin",
+        block: oldPinBlock,
+        title: "Old answer to keep",
+      }),
+    });
+    expect(res.status).toBe(200);
+  };
+
   await load(new URL(closedPage, base).href);
   await until(`!document.getElementById("dock").hidden`);
   await until(
@@ -616,10 +634,89 @@ test("a closed agent's page shows its pins without a prompt box, and pins nothin
       `document.querySelector("#dock .prompt-box")?.checkVisibility() ?? false`,
     ),
   ).toBe(false);
+  // The pinned block shows its margin unpin command.
+  expect(
+    await js<boolean>(`document.querySelector(".block-commands .pin").hidden`),
+  ).toBe(false);
+  expect(await text(".block-commands .pin")).toStartWith("unpin");
+
+  // Moving to the unpinned prompt hides the pin command and refuses C-x r m.
+  await press("p");
+  await until(
+    `document.querySelector("#entries > .selected")?.textContent.includes("Old question")`,
+  );
+  expect(
+    await js<boolean>(`document.querySelector(".block-commands .pin").hidden`),
+  ).toBe(true);
   await press("C-x r m");
   await until(
-    `document.getElementById("echo").textContent.includes("only a live agent's change")`,
+    `document.getElementById("echo").textContent.includes("Only a live agent's blocks can be pinned")`,
   );
+
+  // Moving back to the pinned block and pressing C-x r m unpins it immediately.
+  await press("n");
+  await until(
+    `document.querySelector("#entries > .selected")?.textContent.includes("Old answer to keep")`,
+  );
+  await press("C-x r m");
+  await until(`document.getElementById("echo").textContent === "Unpinned"`);
+  await until(`document.getElementById("dock").hidden`);
+  expect(
+    await js<boolean>(`!!document.querySelector("#entries > .entry.pinned")`),
+  ).toBe(false);
+  const afterKey = (await (await fetch(new URL("api/pins", base))).json()) as {
+    pins: { block: string }[];
+  };
+  expect(afterKey.pins.map((p) => p.block)).not.toContain(oldPinBlock);
+
+  // C-x r l unpins on the closed page too, updating it immediately.
+  await repinOld();
+  await load(new URL(closedPage, base).href);
+  await until(`!document.getElementById("dock").hidden`);
+  await press("C-x r l");
+  await until(`document.getElementById("palette").open`);
+  await press("TAB");
+  await until(
+    `[...document.querySelectorAll("#palette-list li")].some((l) => l.textContent.includes("Unpin"))`,
+  );
+  // Actions on a closed page: Show it in the pin box, Go to the block, Unpin (no Rename).
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+    ),
+  ).toEqual(["Show it in the pin box", "Go to the block", "Unpin"]);
+  await press("<down>");
+  await press("<down>");
+  await press("RET");
+  await until(`document.getElementById("echo").textContent === "Unpinned"`);
+  await until(`document.getElementById("dock").hidden`);
+
+  // The pin box's unpin button updates the closed page immediately.
+  await repinOld();
+  await load(new URL(closedPage, base).href);
+  await until(`!document.getElementById("dock").hidden`);
+  if (!(await boxOpen())) await press("C-x r b");
+  await until(`!!document.querySelector('#dock .pin-box [data-pin="unpin"]')`);
+  await js(
+    `document.querySelector('#dock .pin-box [data-pin="unpin"]').click()`,
+  );
+  await until(`document.getElementById("echo").textContent === "Unpinned"`);
+  await until(`document.getElementById("dock").hidden`);
+
+  // C-x r L unpinning updates an already-open closed page too.
+  await repinOld();
+  await load(new URL(closedPage, base).href);
+  await until(`!document.getElementById("dock").hidden`);
+  await press("C-x r L");
+  await until(`document.getElementById("palette").open`);
+  await press("TAB");
+  await until(
+    `[...document.querySelectorAll("#palette-list li")].some((l) => l.textContent.includes("Unpin"))`,
+  );
+  await press("<down>");
+  await press("RET");
+  await until(`document.getElementById("echo").textContent === "Unpinned"`);
+  await until(`document.getElementById("dock").hidden`);
 });
 
 test("open pin box, side chat, and a long prompt share the dock without hiding the conversation", async () => {

@@ -30,12 +30,14 @@ import {
   type NoteChange,
   type NoteSource,
   noteTitle,
+  rangeError,
   readNoteChange,
   readNoteDraft,
   readNoteFilters,
   type SourceRequest,
   sectionError,
   sourceAgent,
+  type TextRange,
 } from "../view/notes.ts";
 import { labelError, splitName } from "../view/view.ts";
 import type { Located } from "./actions.ts";
@@ -121,18 +123,22 @@ export function parseNoteFile(
     const v = (s ?? {}) as Record<string, unknown>;
     if (typeof v.link !== "string" || agentName(v.link) === null)
       return `its source ${JSON.stringify(v.link)} is no agent link, as ama:storm:quiet-otter-k7m2x`;
-    const odd = Object.entries(v).find(
+    const { range, ...texts } = v;
+    const odd = Object.entries(texts).find(
       ([key, value]) =>
         !SOURCE_KEYS.includes(key) ||
         (value !== null && typeof value !== "string"),
     );
     if (odd)
-      return `its source ${v.link} holds ${odd[0]}: a source holds only ${SOURCE_KEYS.join(", ")}, each as text`;
+      return `its source ${v.link} holds ${odd[0]}: a source holds only ${SOURCE_KEYS.join(", ")}, each as text, and a range`;
+    const badRange = range === undefined ? null : rangeError(range);
+    if (badRange) return `its source ${v.link}: ${badRange}`;
     sources.push({
       link: v.link,
       agent: text(v.agent),
       workspace: text(v.workspace),
       what: text(v.what),
+      ...(range === undefined ? {} : { range: range as TextRange }),
     });
   }
   const time = modified.toISOString();
@@ -327,6 +333,21 @@ export class Notes {
     });
   }
 
+  /** Moves every note of section `from` into section `to`, and returns how many notes moved. The notes keep their time of change. */
+  renameSection(from: string, to: string): Promise<number> {
+    return this.queued(async () => {
+      await this.read();
+      let count = 0;
+      for (const [id, held] of this.held) {
+        if (held.note.section !== from) continue;
+        const { id: _, rev: __, ...fields } = held.note;
+        await this.write(id, { ...fields, section: to }, held.extra);
+        count++;
+      }
+      return count;
+    });
+  }
+
   private queued<T>(work: () => Promise<T>): Promise<T> {
     const run = this.queue.then(work);
     this.queue = run.catch(() => {});
@@ -489,7 +510,7 @@ function noteSources(
   notes: Notes,
 ): NoteSource[] | string {
   const sources: NoteSource[] = [];
-  for (const { link, what } of requests) {
+  for (const { link, what, range } of requests) {
     const [agent = "", block] = (agentName(link) ?? "").split("#");
     const [machine, id] = splitName(agent) ?? [undefined, agent];
     const found = locate(id, machine);
@@ -503,15 +524,19 @@ function noteSources(
             source.link === link ||
             (block === undefined && sourceAgent(source.link) === agent),
         );
+    const marks = range ? { range } : {};
     if (found)
       sources.push({
         link: blockLink(`${found.target.label}:${id}`, block),
         agent: found.name,
         workspace: found.workspace,
         what,
+        ...marks,
       });
-    else if (held) sources.push({ ...held, link, what });
-    else return `no agent ${agent} on any machine`;
+    else if (held) {
+      const { range: _, ...names } = held;
+      sources.push({ ...names, link, what, ...marks });
+    } else return `no agent ${agent} on any machine`;
   }
   return sources;
 }
@@ -569,6 +594,21 @@ export async function noteRoute(
       { status: 409 },
     );
   return Response.json("deleted" in result ? { ok: true } : result);
+}
+
+/** POST /api/sections/rename, with {from, to}, moves the notes of section `from` into `to`, and answers how many moved. */
+export async function renameSectionRoute(
+  req: Request,
+  notes: Notes,
+): Promise<Response> {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  const body = await req.json().catch(() => undefined);
+  const { from, to } = (body ?? {}) as { from?: unknown; to?: unknown };
+  const bad = sectionError(from) ?? sectionError(to);
+  if (bad) return errorResponse(400, bad);
+  return Response.json({
+    changed: await notes.renameSection(from as string, to as string),
+  });
 }
 
 /** POST /api/notes/<id>/editor opens the note's file in the server's $EDITOR. */

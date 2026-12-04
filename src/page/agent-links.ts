@@ -28,6 +28,7 @@ import { splitName } from "../view/view.ts";
 // src/view/agent-links.ts, which the server shares; the pages keep importing
 // them from here.
 export {
+  agentMarkdownLink,
   agentName,
   blockLink,
   blockPart,

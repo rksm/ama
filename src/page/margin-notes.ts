@@ -13,8 +13,16 @@
 import type { Entry } from "../conversation/entries.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentName } from "../view/agent-links.ts";
-import { isNoteOf, type Note, noteQuery, noteTitle } from "../view/notes.ts";
+import {
+  isNoteOf,
+  type Note,
+  noteQuery,
+  noteTitle,
+  type SourceRequest,
+  type TextRange,
+} from "../view/notes.ts";
 import type { TextEditor } from "./agent-panel.ts";
+import type { TextSelection } from "./buffers.ts";
 import type { PrefixArg } from "./keys.ts";
 import { showMenu } from "./menu.ts";
 import {
@@ -24,25 +32,23 @@ import {
   dropEmpty,
   dropsSelection,
   editNoteLabels,
-  monoEdit,
+  NOTE_ACTS,
   NOTE_ICON,
-  noteActs,
   noteEditor,
   noteLabels,
+  noteMenu,
   onFontLoad,
   openNoteFile,
   placeChildren,
   pointAfterEdit,
   pointIn,
-  setMono,
-  showMono,
   showNote,
   shownPlace,
   toggleDone,
   toggleTaskOf,
 } from "./note.ts";
 import { openPalette } from "./palette.ts";
-import { createPoint, type Point } from "./point.ts";
+import { createPoint, type Place, type Point } from "./point.ts";
 import { store } from "./store.ts";
 
 /** Where the switch of C-c n b lives: one for every window and tab. */
@@ -70,7 +76,7 @@ type Command =
   | "into-note"
   | "toggle-margin"
   | "list-notes"
-  | "toggle-note-mono";
+  | "show-on-notes-page";
 
 export interface Margin {
   /**
@@ -86,16 +92,66 @@ export interface Margin {
   /** The cursor in the notes' text. */
   point: Point;
   run: Record<Command, (arg?: PrefixArg) => unknown>;
-  /** s-f: into the first note beside the selected block. Returns whether it has one. */
+  /**
+   * s-f and C-c n o: into the note whose marked text holds the cursor, or
+   * else the first note beside the selected block. Returns whether it has one.
+   */
   enter(): boolean;
   /** s-b: back to the note's block, or with `back` false, as for a jump elsewhere, nowhere. Returns whether the keys were in a note. */
   leave(back?: boolean): boolean;
   /** The selection goes to the block with the key `key`: the keys leave a note of another block. */
   selected(key: string | undefined): void;
-  /** N: a new note on a block, with a quote of its text or without, and its edit starts. */
-  write(source: { link: string; what: string }, quote?: string): Promise<void>;
+  /** Back into the note whose text `saved` names, with the cursor there, as a window's place keeps it. */
+  restoreTo(saved: TextSelection): void;
+  /** N: a new note on a block, which marks a range of its text or none, and its edit starts. */
+  write(source: SourceRequest): Promise<void>;
   /** The edited note's editor while its field has the focus: the writing keys act on it. */
   focusedText(): TextEditor | null;
+}
+
+/** The highlight of the text that the notes mark (style.css). */
+const MARKED = "ama-noted";
+
+/**
+ * Where a range starts and ends in an element's text, as the offsets of its
+ * text nodes in a row, or null where it holds none of the text. A source's
+ * range counts in the text of its block's rendered Markdown (rangeIn).
+ */
+export function offsetsIn(el: HTMLElement, range: Range): TextRange | null {
+  const whole = document.createRange();
+  whole.selectNodeContents(el);
+  const inner = range.cloneRange();
+  if (inner.compareBoundaryPoints(Range.START_TO_START, whole) < 0)
+    inner.setStart(el, 0);
+  if (inner.compareBoundaryPoints(Range.END_TO_END, whole) > 0)
+    inner.setEnd(el, el.childNodes.length);
+  const before = document.createRange();
+  before.setStart(el, 0);
+  before.setEnd(inner.startContainer, inner.startOffset);
+  const start = before.toString().length;
+  const end = start + inner.toString().length;
+  return start < end ? [start, end] : null;
+}
+
+/** The range of `start` to `end` in an element's text, or null where the text is shorter now. */
+function rangeIn(el: HTMLElement, [start, end]: TextRange): Range | null {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let at = 0;
+  let started = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const next = at + (node as Text).length;
+    if (!started && start < next) {
+      range.setStart(node, start - at);
+      started = true;
+    }
+    if (started && end <= next) {
+      range.setEnd(node, end - at);
+      return range;
+    }
+    at = next;
+  }
+  return null;
 }
 
 function savedShows(): boolean {
@@ -119,12 +175,16 @@ export function createMargin(options: {
   area: () => { top: number; bottom: number };
   /** Runs a key's move: the view stops following its bottom. */
   hold: (action: () => void) => void;
-  /** The keys went back to the blocks: the block point takes them. */
-  back: () => void;
+  /** The keys went back to the blocks: the block point takes them, at `at` when given. */
+  back: (at?: Place) => void;
+  /** M-. left a note: M-, runs `goBack` to come back to it. */
+  jumped: (goBack: () => void) => void;
   /** Shows another address in the view's window. */
   open: (address: string) => void;
   copy: (text: string) => void;
   echo: (text: string, stay?: boolean) => void;
+  /** The key of a command, as config.yaml binds it, for the ⋯ menu. */
+  keyOf: (command: string) => string | undefined;
   /** What the note editor's completion offers, as the block editor's (noteEditor). */
   writing: {
     agent: () => { machine: string; pane: string } | null;
@@ -133,8 +193,6 @@ export function createMargin(options: {
   signal: AbortSignal;
 }): Margin {
   const { view, signal, echo } = options;
-  // The monospace switch that another tab or an earlier page set.
-  showMono();
   let shows = savedShows();
   /** The note that the keys are in, or null while the blocks have them. */
   let current: string | null = null;
@@ -203,6 +261,43 @@ export function createMargin(options: {
     signal,
   });
 
+  /** The text that a note marks in the view's conversation: each source's block address and range. */
+  function marksOf(
+    note: Note,
+    agent: string,
+  ): { block: string; range: TextRange }[] {
+    return note.sources.flatMap((source) => {
+      const [, block] = (agentName(source.link) ?? "").split("#");
+      return block &&
+        source.range &&
+        isNoteOf({ ...note, sources: [source] }, agent)
+        ? [{ block, range: source.range }]
+        : [];
+    });
+  }
+
+  /** The range of the text that a mark names, in its block on the page, or null. */
+  function markedRange(mark: { block: string; range: TextRange }) {
+    const text = entries()?.querySelector<HTMLElement>(
+      `:scope > .entry[data-block="${CSS.escape(mark.block)}"] > .markdown`,
+    );
+    return text ? rangeIn(text, mark.range) : null;
+  }
+
+  /** The ranges that this view adds to the document's highlight of marked text, each with the ID of the note that marks it. */
+  const marked = new Map<Range, string>();
+  function highlight(ranges: [Range, string][]): void {
+    const all = CSS.highlights.get(MARKED) ?? new Highlight();
+    for (const range of marked.keys()) all.delete(range);
+    marked.clear();
+    for (const [range, id] of ranges) {
+      all.add(range);
+      marked.set(range, id);
+    }
+    CSS.highlights.set(MARKED, all);
+  }
+  signal.addEventListener("abort", () => highlight([]));
+
   /** The block address of the note's first source in the view's conversation. */
   function blockOf(note: Note, agent: string): string | null {
     for (const source of note.sources) {
@@ -216,7 +311,7 @@ export function createMargin(options: {
   /** The note's element. A change of its note builds its head again, and its text unless it is edited. */
   function noteEl(note: Note): HTMLElement {
     const known = shown.get(note.id);
-    const head = `<div class="mn-head head">${doneBox(note)}${noteLabels(note)}<span class="spacer"></span>${noteActs(true)}</div>`;
+    const head = `<div class="mn-head head">${doneBox(note)}${noteLabels(note)}<span class="spacer"></span>${NOTE_ACTS}</div>`;
     const el = known?.el ?? document.createElement("div");
     if (!known) {
       el.className = "mnote";
@@ -287,6 +382,17 @@ export function createMargin(options: {
       placeChildren(margin, nav ? [...els, nav as HTMLElement] : els);
     }
     for (const id of shown.keys()) if (!keep.has(id)) shown.delete(id);
+    // The text that the shown notes mark.
+    highlight(
+      shows && agent
+        ? notes.flatMap((note) =>
+            marksOf(note, agent).flatMap((mark) => {
+              const range = markedRange(mark);
+              return range ? [[range, note.id] as [Range, string]] : [];
+            }),
+          )
+        : [],
+    );
     if (current !== null && !keep.has(current)) {
       // lessismore: the edit of a note whose block left the page, as an
       // older page when the conversation's stream opened again, ends and
@@ -419,19 +525,46 @@ export function createMargin(options: {
       el.classList.toggle("selected", id === current);
   }
 
-  /** The keys go into the note `id`, with the point where it last was there, or at its start. */
+  /**
+   * Gives the keys to the note, also from the prompt box, with the cursor at
+   * the start of its text, in view: a pick of C-c n l can be far away. The
+   * note's block becomes the selected one, where the keys go back.
+   */
   function into(id: string): boolean {
     const el = elOf(id);
     if (!el) return false;
+    const focus = document.activeElement;
+    if (focus instanceof HTMLElement && !focus.closest(".mnote")) focus.blur();
+    const entry = el.closest<HTMLElement>("#entries > .entry");
     current = id;
+    if (entry?.dataset.key && entry !== options.block())
+      options.select(entry.dataset.key);
     mark();
-    options.hold(() => point.follow());
+    options.hold(() => point.toEdge("backward"));
     return true;
   }
 
   function enter(): boolean {
-    const first = options.block()?.querySelector<HTMLElement>(".mnote");
-    const id = first && idOf(first);
+    const block = options.block();
+    const beside = [...(block?.querySelectorAll<HTMLElement>(".mnote") ?? [])];
+    const { focusNode, focusOffset } = document.getSelection() ?? {};
+    const agent = options.agent();
+    const marking = beside.find((el) => {
+      const note = seen.get(idOf(el) ?? "");
+      return (
+        note &&
+        agent &&
+        focusNode &&
+        block?.contains(focusNode) &&
+        marksOf(note, agent).some(
+          (mark) =>
+            mark.block === block.dataset.block &&
+            markedRange(mark)?.isPointInRange(focusNode, focusOffset ?? 0),
+        )
+      );
+    });
+    const el = marking ?? beside[0];
+    const id = el && idOf(el);
     return !!id && shows && into(id);
   }
 
@@ -454,14 +587,7 @@ export function createMargin(options: {
       return;
     }
     const id = idOf(next);
-    if (!id) return;
-    // The note's block becomes the selected one, and keeps the keys in the note.
-    const entry = next.closest<HTMLElement>("#entries > .entry");
-    current = id;
-    if (entry?.dataset.key && entry !== options.block())
-      options.select(entry.dataset.key);
-    mark();
-    options.hold(() => point.follow());
+    if (id) into(id);
   }
 
   /** The note that holds the keys, with its element. */
@@ -508,21 +634,11 @@ export function createMargin(options: {
     render();
   }
 
-  async function write(
-    source: { link: string; what: string },
-    quote?: string,
-  ): Promise<void> {
+  async function write(source: SourceRequest): Promise<void> {
     leave(false);
-    const body = quote
-      ? `${quote
-          .trimEnd()
-          .split("\n")
-          .map((line) => (line ? `> ${line}` : ">"))
-          .join("\n")}\n\n`
-      : "";
     let note: Note;
     try {
-      note = await createNote({ body, sources: [source] });
+      note = await createNote({ body: "", sources: [source] });
     } catch (err) {
       return echo(`Making the note failed: ${errorMessage(err)}`);
     }
@@ -537,12 +653,8 @@ export function createMargin(options: {
       return echo("The note is made. Its block does not show here");
     }
     current = note.id;
-    edit(note, el, body.length, true);
-    echo(
-      quote
-        ? "Quoted. Write on, and ESC is done"
-        : "Write the note. ESC is done, and an empty note goes again",
-    );
+    edit(note, el, 0, true);
+    echo("Write the note. ESC is done, and an empty note goes again");
   }
 
   /** C-c n l: the conversation's notes in the palette. A pick goes to its note, beside its block or on the notes page. */
@@ -586,6 +698,33 @@ export function createMargin(options: {
     );
   }
 
+  // The pointer over a block's marked text lights the note that marks it.
+  function light(ids: string[]): void {
+    for (const [id, { el }] of shown)
+      el.classList.toggle("lit", ids.includes(id));
+  }
+  view.addEventListener(
+    "pointermove",
+    (e) => {
+      const inText = (e.target as Element).closest?.(".entry > .markdown");
+      const under = (range: Range) =>
+        [...range.getClientRects()].some(
+          (r) =>
+            r.left <= e.clientX &&
+            e.clientX <= r.right &&
+            r.top <= e.clientY &&
+            e.clientY <= r.bottom,
+        );
+      light(
+        inText
+          ? [...marked].flatMap(([range, id]) => (under(range) ? [id] : []))
+          : [],
+      );
+    },
+    { signal },
+  );
+  view.addEventListener("pointerleave", () => light([]), { signal });
+
   // A click into a note gives it the keys, and a click on its buttons acts on it.
   view.addEventListener(
     "mousedown",
@@ -617,35 +756,21 @@ export function createMargin(options: {
       if (!el || !it) return;
       const button = target.closest<HTMLElement>("[data-act]");
       const act = button?.dataset.act;
-      if (act === "edit") {
-        if (editor.current()?.id === it.note.id) leaveEdit();
-        else edit(it.note, el);
-        return;
-      }
       if (act === "done") return void toggleDone(it.note, signal);
       if (act === "more" && button)
-        return showMenu(button, [
-          {
-            label: it.note.done ? "Make it active again" : "Mark it done",
-            key: "x",
-            run: () => void toggleDone(it.note, signal),
-          },
-          {
-            label: "Labels",
-            key: "l",
-            run: () => editNoteLabels(it.note, signal),
-          },
-          {
-            label: "Open its file in $EDITOR",
-            key: "C-c '",
-            run: () => void openNoteFile(it.note, signal),
-          },
-          {
-            label: "Delete it",
-            key: "k",
-            run: () => removeNote(it.note),
-          },
-        ]);
+        return showMenu(
+          button,
+          noteMenu(
+            it.note,
+            options.keyOf,
+            {
+              edit: () => edit(it.note, el),
+              remove: () => removeNote(it.note),
+              source: () => run["note-source"](),
+            },
+            signal,
+          ),
+        );
       const box = target.closest("li.task > input");
       if (box) {
         // The click also puts the cursor on the box's line.
@@ -695,10 +820,28 @@ export function createMargin(options: {
     "toggle-note-done": onNote((note) => void toggleDone(note, signal)),
     "note-labels": onNote((note) => editNoteLabels(note, signal)),
     "delete-note": onNote(removeNote),
-    // The note's block is the one beside it: the keys go back there.
-    "note-source": () => {
-      if (leave()) echo("The note's block, beside it");
-    },
+    // M-.: the keys go to the note's block, beside it, with the cursor at
+    // the text that the note marks, and M-, comes back to this place.
+    "note-source": onNote((note) => {
+      const place = point.save();
+      const top = view.scrollTop;
+      const agent = options.agent();
+      const [mark] = agent ? marksOf(note, agent) : [];
+      const range = mark && markedRange(mark);
+      leave(false);
+      options.back(
+        range ? [range.startContainer as Text, range.startOffset] : undefined,
+      );
+      options.jumped(() => {
+        if (!into(note.id)) return;
+        if (place) point.restoreTo(place);
+        view.scrollTop = top;
+      });
+      echo("The note's block, beside it. M-, goes back");
+    }),
+    "show-on-notes-page": onNote((note) =>
+      options.open(`/notes#note=${encodeURIComponent(note.id)}`),
+    ),
     "note-in-editor": onNote((note) => void openNoteFile(note, signal)),
     "leave-note": () => {
       const field = editor.current()?.field;
@@ -721,7 +864,6 @@ export function createMargin(options: {
       );
     },
     "list-notes": listNotes,
-    "toggle-note-mono": () => setMono(!monoEdit(), signal),
   };
 
   return {
@@ -737,6 +879,9 @@ export function createMargin(options: {
       const entry = el?.closest<HTMLElement>("#entries > .entry");
       if (current !== null && entry?.dataset.key !== key) leave(false);
       queueMicrotask(placeCommands);
+    },
+    restoreTo: (saved) => {
+      if (into(saved.focus.key.slice("note:".length))) point.restoreTo(saved);
     },
     write,
     focusedText: () => {
