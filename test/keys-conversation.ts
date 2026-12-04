@@ -303,9 +303,11 @@ test("the mode line names the machine and the working directory, and a click or 
   await untilClipboard(cwd);
 });
 
-test("w i copies the agent's ID, and w s the session ID", async () => {
+test("w i copies the agent's ID, w I its Markdown ama link, and w s the session ID", async () => {
   await press("w i");
   await untilClipboard(pane);
+  await press("w I");
+  await untilClipboard(`[chat · ${pane}](ama:local:${pane})`);
   await press("w s");
   await untilClipboard(sessionId);
 });
@@ -321,6 +323,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
   ).toEqual([
     "Labels…l",
     "Copy the agent's IDw i",
+    "Copy the agent's linkw I",
     "Copy the session IDw s",
     "Copy the folderw d",
     "Refresh the summaryg",

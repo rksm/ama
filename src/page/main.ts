@@ -71,6 +71,7 @@ import {
   withLabelChoice,
   workspaceFilterStands,
 } from "../view/view.ts";
+import { agentMarkdownLink } from "./agent-links.ts";
 import {
   act,
   agentUrl,
@@ -3352,6 +3353,17 @@ export function openOverview(
       "copy-agent-id": () =>
         withAgent((r) =>
           copy(r.agent.record.id, copyButtonOf("copy-agent-id")),
+        ),
+      "copy-agent-link": () =>
+        withAgent((r) =>
+          copy(
+            agentMarkdownLink({
+              machine: r.target.label,
+              id: r.agent.record.id,
+              workspace: r.workspaceLabel,
+              name: r.agent.record.name,
+            }),
+          ),
         ),
       "copy-session": () =>
         withAgent((r) => {

@@ -57,6 +57,23 @@ export function markdownLink(label: string, url: string): string {
   return `[${label.replace(/[[\]\\]/g, "\\$&")}](${url})`;
 }
 
+/**
+ * The full Markdown agent link, as C-x i inserts and w I copies:
+ * "[workspace · name](ama:machine:id)", omitting the workspace when absent
+ * and falling back to the ID when the agent has no name.
+ */
+export function agentMarkdownLink(agent: {
+  machine: string;
+  id: string;
+  workspace?: string | null;
+  name?: string | null;
+}): string {
+  const label = [agent.workspace, agent.name || agent.id]
+    .filter(Boolean)
+    .join(" · ");
+  return markdownLink(label, blockLink(`${agent.machine}:${agent.id}`));
+}
+
 /** An agent's ID, as src/runner/paths.ts takes it. */
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 

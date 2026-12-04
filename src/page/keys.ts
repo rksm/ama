@@ -1491,6 +1491,11 @@ export const OVERVIEW = [
         keys: [],
       },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
+      {
+        name: "copy-agent-link",
+        label: "Copy the agent's link",
+        keys: ["w I"],
+      },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",
@@ -1940,6 +1945,11 @@ export const CONVERSATION = [
         keys: ["w <"],
       },
       { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
+      {
+        name: "copy-agent-link",
+        label: "Copy the agent's link",
+        keys: ["w I"],
+      },
       { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
       {
         name: "copy-folder",

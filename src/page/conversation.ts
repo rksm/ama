@@ -90,6 +90,7 @@ import {
   when,
 } from "../view/view.ts";
 import {
+  agentMarkdownLink,
   blockLink,
   blockOfHash,
   blockPart,
@@ -2122,6 +2123,7 @@ export function openConversation(
         [
           command("edit-labels", "Labels…", readOnly || gone),
           command("copy-agent-id", "Copy the agent's ID", false),
+          command("copy-agent-link", "Copy the agent's link", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
           // A closed agent and a subagent have no refresh.
@@ -6280,6 +6282,29 @@ export function openConversation(
       // A subagent's page copies its parent agent's ID; a closed agent copies its own.
       "copy-agent-id": () => {
         void copyValue(closedEntry?.agentId ?? pane, "agent's ID");
+      },
+      "copy-agent-link": () => {
+        const link = closedEntry
+          ? agentMarkdownLink({
+              machine: closedEntry.machine,
+              id: closedEntry.agentId,
+              workspace: closedEntry.workspaceLabel,
+              name: closedEntry.name,
+            })
+          : subagentId !== null
+            ? agentMarkdownLink({
+                machine: subagentList?.machine ?? machine,
+                id: pane,
+                workspace: subagentList?.workspace,
+                name: subagentList?.name,
+              })
+            : agentMarkdownLink({
+                machine: agentMessage?.machine ?? machine,
+                id: pane,
+                workspace: agentMessage?.workspace,
+                name: agentMessage?.agent?.record.name || agentMessage?.name,
+              });
+        void copyValue(link, "agent's link");
       },
       "copy-session": () => {
         const session = closedEntry

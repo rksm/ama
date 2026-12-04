@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import MarkdownIt from "markdown-it";
 import {
   agentHref,
+  agentMarkdownLink,
   agentName,
   blockLink,
   blockOfHash,
@@ -95,4 +96,31 @@ test("a search match's block link carries its query, which the page puts the cur
   expect(blockOfHash(`#block=${part}&q=(&regex=1`)?.match).toBeNull();
   expect(blockOfHash(`#block=${part}&case=odd&q=x`)?.match).toBeNull();
   expect(blockOfHash(`#block=${part}&`)?.key).toBe("81234 2");
+});
+
+test("agentMarkdownLink builds a full Markdown ama: link with workspace and name", () => {
+  expect(
+    agentMarkdownLink({
+      machine: "storm",
+      id: "porter-k7m2x",
+      workspace: "demo",
+      name: "porter",
+    }),
+  ).toBe("[demo · porter](ama:storm:porter-k7m2x)");
+  expect(
+    agentMarkdownLink({
+      machine: "storm",
+      id: "porter-k7m2x",
+      workspace: "",
+      name: "porter [v2]",
+    }),
+  ).toBe("[porter \\[v2\\]](ama:storm:porter-k7m2x)");
+  expect(
+    agentMarkdownLink({
+      machine: "storm",
+      id: "porter-k7m2x",
+      workspace: null,
+      name: null,
+    }),
+  ).toBe("[porter-k7m2x](ama:storm:porter-k7m2x)");
 });
