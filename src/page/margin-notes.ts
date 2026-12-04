@@ -426,6 +426,9 @@ export function createMargin(options: {
   function into(id: string): boolean {
     const el = elOf(id);
     if (!el) return false;
+    // The keys go to the note, also from the prompt box (C-c n o, C-c n l).
+    const focus = document.activeElement;
+    if (focus instanceof HTMLElement && !focus.closest(".mnote")) focus.blur();
     current = id;
     mark();
     options.hold(() => point.follow());

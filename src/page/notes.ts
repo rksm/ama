@@ -60,7 +60,7 @@ import {
   registerKeys,
   showTitle,
 } from "./keyboard.ts";
-import { COPILOT, NOTES } from "./keys.ts";
+import { COPILOT, NOTES, type PrefixArg } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, showMenu } from "./menu.ts";
 import {
@@ -213,6 +213,13 @@ function sectionHeading(key: string, note: Note | undefined): string {
   const source = note?.sources[0];
   const [machine = "", id = name] = splitName(name) ?? [];
   return `<span class="title clip">${esc(source?.agent ?? id)}</span><span class="muted clip">${source?.workspace ? `${esc(source.workspace)} on ` : ""}${esc(machine)}</span>${isOpen(name) ? "" : '<span class="tag">closed</span>'}`;
+}
+
+/** The words of a group's heading, from its HTML, part by part: its title first. */
+function headingWords(html: string): string[] {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return [...template.content.children].map((el) => el.textContent ?? "");
 }
 
 export function openNotes(
@@ -744,6 +751,79 @@ export function openNotes(
       if (chosen && !isHeading(chosen) && folded.has(groupOfKey(chosen)))
         keys.select(`g|${groupOfKey(chosen)}`);
       update(true);
+    }
+
+    /**
+     * C-c C-p and C-c C-n: to the start of the note or heading before or
+     * after, as on the conversation page, but C-c C-p first goes to the start
+     * of the one that holds the cursor.
+     */
+    function blockMove(direction: "forward" | "backward", arg?: PrefixArg) {
+      const n = checkedCount(arg);
+      if (!n) return;
+      const back = n < 0 !== (direction === "backward");
+      for (let i = 0; i < Math.abs(n); i++) {
+        if (back && point.toEdge("backward")) continue;
+        const before = keys.selectedItem()?.key;
+        keys.moveSelection(back ? "previous-row" : "next-row");
+        if (keys.selectedItem()?.key !== before) point.toEdge("backward");
+      }
+    }
+
+    /**
+     * M-j: lists the groups and notes that the filters show in the palette,
+     * as Emacs's imenu and the overview's M-j do, and puts the cursor at the
+     * start of the picked one. A group is a heading, and a pick of a note in
+     * a folded group unfolds the group. The palette starts on the selected
+     * item.
+     */
+    function jump(): void {
+      const items = groups().flatMap((g) => {
+        const [label = "", ...rest] =
+          g.heading === null ? [] : headingWords(g.heading);
+        const heading = {
+          key: `g|${g.key}`,
+          label,
+          aside: rest.join(" ") || undefined,
+          heading: { folded: folded.has(g.key), counts: [] },
+        };
+        return [
+          ...(g.heading === null ? [] : [heading]),
+          ...g.notes.map((note) => ({
+            key: `${g.key}|${note.id}`,
+            label: noteTitle(note.body),
+            detail: note.sources[0]?.what ?? undefined,
+            labels: note.labels.map((name) => ({ name, ai: false })),
+            aside: age(Date.parse(note.updated), Date.now()),
+            tag: note.done ? "done" : undefined,
+          })),
+        ];
+      });
+      if (!items.length) {
+        say("No notes match these filters");
+        return;
+      }
+      const chosen = keys.selectedItem()?.key;
+      openPalette(
+        items.map(({ key, ...shown }) => ({
+          ...shown,
+          run: () => {
+            const group = groupOfKey(key);
+            if (!isHeading(key) && folded.has(group)) toggleFold(group);
+            keys.select(key);
+            point.toEdge("backward");
+          },
+        })),
+        "Jump to a group or a note",
+        {
+          start: Math.max(
+            0,
+            items.findIndex((i) => i.key === chosen),
+          ),
+          resume: jump,
+          signal,
+        },
+      );
     }
 
     function toggleFoldAll(): void {
@@ -1320,9 +1400,9 @@ export function openNotes(
         keys.moveSelection("first-row");
         point.follow();
       },
+      // M->, as the end of the buffer: the end of the last note's text.
       "last-row": () => {
-        keys.moveSelection("last-row");
-        point.follow();
+        point.toPartEdge("notes", "forward");
       },
       "page-down": () => {
         root.scrollTop += root.clientHeight - head.offsetHeight;
@@ -1351,6 +1431,9 @@ export function openNotes(
         else say("TAB folds a group on its heading");
       },
       "toggle-fold-all": () => toggleFoldAll(),
+      "backward-block": (arg) => blockMove("backward", arg),
+      "forward-block": (arg) => blockMove("forward", arg),
+      jump: () => jump(),
       "rename-section": () => renameSection(),
       "add-note": () => addNote(),
       "add-section": () => addSection(),

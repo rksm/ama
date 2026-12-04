@@ -539,6 +539,29 @@ test("C-c n l lists the conversation's notes, and a pick steps into its note", a
   await until(`!${noteEl(plan)}.classList.contains("selected")`);
 });
 
+test("the C-c n keys work in the prompt box too", async () => {
+  // From the top: the last block holds the cursor at its end, where M->
+  // would go on into the prompt box.
+  const relay = await keyOf(RELAY);
+  await press("M-<");
+  for (let i = 0; i < 6 && (await selected())[0] !== relay; i++)
+    await press("n");
+  expect(await selected()).toEqual([relay]);
+  const BOX = `document.querySelector("#dock textarea")`;
+  await js(`${BOX}.focus()`);
+  await until(`document.activeElement === ${BOX}`);
+  await press("C-c n b");
+  await until(`!document.querySelector(".mnote")`);
+  await press("C-c n b");
+  await until(`!!${noteEl(plan)}`);
+  // The keys go from the box into the note beside the selected block.
+  await press("C-c n o");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  expect(await js<boolean>(`document.activeElement === ${BOX}`)).toBe(false);
+  await press("ESC");
+  await until(`!${noteEl(plan)}.classList.contains("selected")`);
+});
+
 test("a note's ⋯ beside its block holds its actions, and Edit edits it", async () => {
   // The ⋯ stands for the buttons: no edit button is left.
   expect(
@@ -754,6 +777,64 @@ test("the cursor moves onto a section's heading, and RET there renames the secti
   await until(
     `document.getElementById("echo").textContent.includes("agent's name")`,
   );
+});
+
+test("M-> puts the cursor at the end of the last note's text", async () => {
+  await press("M-<");
+  await press("M->");
+  const at = await js<{ selected: boolean; rest: string }>(`(() => {
+    const s = getSelection();
+    const last = [...document.querySelectorAll(".np-note")].at(-1);
+    const rest = document.createRange();
+    rest.setStart(s.focusNode, s.focusOffset);
+    rest.setEndAfter(last.querySelector(".note-md").lastChild);
+    return { selected: last.classList.contains("selected"), rest: rest.toString() };
+  })()`);
+  expect(at.selected).toBe(true);
+  expect(at.rest.trim()).toBe("");
+});
+
+test("C-c C-n and C-c C-p go from note to note, and M-j jumps to a note, also in a folded group", async () => {
+  const selectedKey = () =>
+    js<string>(
+      `document.querySelector(".np-note.selected, .np-group.selected")?.dataset.key ?? ""`,
+    );
+  /** Whether the point stands at the start of the selected note's text. */
+  const atStart = () =>
+    js<boolean>(`(() => {
+      const s = getSelection();
+      const before = document.createRange();
+      before.setStart(document.querySelector(".np-note.selected .note-md"), 0);
+      before.setEnd(s.focusNode, s.focusOffset);
+      return before.toString().trim() === "";
+    })()`);
+  await press("M-<");
+  await press("C-c C-n");
+  const first = await selectedKey();
+  expect(first).not.toStartWith("g|");
+  expect(await atStart()).toBe(true);
+  await press("C-n");
+  await press("C-c C-p");
+  expect(await selectedKey()).toBe(first);
+  expect(await atStart()).toBe(true);
+  await press("C-c C-n");
+  expect(await selectedKey()).not.toBe(first);
+
+  await press("S-TAB");
+  await until(`!document.querySelector(".np-note")`);
+  await press("M-j");
+  await until(asks("Jump to a group or a note"));
+  await type("groceries");
+  await press("RET");
+  await until(
+    `!!document.querySelector(".np-note.selected")?.textContent.includes("Groceries")`,
+  );
+  expect((await point()).text).toBe("Groceries");
+  // On a heading, S-TAB folds all, and unfolds all again.
+  await press("M-<");
+  await press("S-TAB");
+  await press("S-TAB");
+  await until(`!document.querySelector(".np-group.folded")`);
 });
 
 test("t d, t g, and t s pick in the palette, and / searches the notes", async () => {

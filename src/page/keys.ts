@@ -1616,6 +1616,8 @@ export const OVERVIEW = [
       ...IMMEDIATE_SEND,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
+      NOTES_PAGE,
+      NEW_NOTE,
     ],
   },
   WRITING,
@@ -1687,6 +1689,40 @@ const BLOCK_MOVES = [
 ] as const;
 
 /**
+ * The commands of the notes beside a conversation's blocks
+ * (margin-notes.ts). The conversation page binds them in the list and in
+ * the panel, so that the C-c n keys work from the prompt box too.
+ */
+const MARGIN_NOTES = [
+  {
+    name: "note-block",
+    label:
+      "Write a note on the selected block. With selected text in it: quote the text",
+    keys: ["N", "C-c n n"],
+  },
+  {
+    name: "into-note",
+    label: "Step into the note beside the selected block",
+    keys: ["C-c n o"],
+  },
+  {
+    name: "toggle-margin",
+    label: "Show the notes beside their blocks, or hide them",
+    keys: ["C-c n b"],
+  },
+  {
+    name: "list-notes",
+    label: "List this conversation's notes, and go to one",
+    keys: ["C-c n l"],
+  },
+  {
+    name: "toggle-note-mono",
+    label: "Edit notes in monospace, or in the notes' own font",
+    keys: ["C-c n m"],
+  },
+] as const;
+
+/**
  * The moves from prompt to prompt, which also work in the prompt box: it
  * holds the prompt after the last one. The conversation page binds them in
  * the list and in the panel.
@@ -1745,34 +1781,7 @@ export const CONVERSATION = [
   {
     title: "Notes beside the blocks",
     context: "list",
-    commands: [
-      {
-        name: "note-block",
-        label:
-          "Write a note on the selected block. With selected text in it: quote the text",
-        keys: ["N", "C-c n n"],
-      },
-      {
-        name: "into-note",
-        label: "Step into the note beside the selected block",
-        keys: ["C-c n o"],
-      },
-      {
-        name: "toggle-margin",
-        label: "Show the notes beside their blocks, or hide them",
-        keys: ["C-c n b"],
-      },
-      {
-        name: "list-notes",
-        label: "List this conversation's notes, and go to one",
-        keys: ["C-c n l"],
-      },
-      {
-        name: "toggle-note-mono",
-        label: "Edit notes in monospace, or in the notes' own font",
-        keys: ["C-c n m"],
-      },
-    ],
+    commands: MARGIN_NOTES,
   },
   {
     title: "Moving",
@@ -2094,6 +2103,9 @@ export const CONVERSATION = [
       FORK,
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,
+      ...MARGIN_NOTES,
+      NOTES_PAGE,
+      NEW_NOTE,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -2598,8 +2610,28 @@ export const NOTES = [
       },
       { name: "next-group", label: "Next group", keys: ["M-n"] },
       { name: "previous-group", label: "Previous group", keys: ["M-p"] },
+      {
+        name: "backward-block",
+        label:
+          "The start of the note or heading at the cursor, or from there of the one before",
+        keys: ["C-c C-p"],
+      },
+      {
+        name: "forward-block",
+        label: "The start of the next note or heading",
+        keys: ["C-c C-n"],
+      },
+      {
+        name: "jump",
+        label: "Jump to a group or a note of the list",
+        keys: ["M-j"],
+      },
       { name: "first-row", label: "First note", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last note", keys: ["M->", "End"] },
+      {
+        name: "last-row",
+        label: "The end of the last note's text",
+        keys: ["M->", "End"],
+      },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
       {
