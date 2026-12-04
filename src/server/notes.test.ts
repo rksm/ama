@@ -194,6 +194,18 @@ test("create, edit, append, label, finish, and delete a note", async () => {
   expect(await notes.change("nope", { action: "done", done: true })).toBeNull();
 });
 
+test("a section's rename moves its notes and keeps their time of change", async () => {
+  const draft = { labels: [], done: false, sources: [] };
+  const a = await notes.create({ ...draft, body: "a\n", section: "Relay" });
+  const b = await notes.create({ ...draft, body: "b\n", section: "Other" });
+  const c = await notes.create({ ...draft, body: "c\n", section: null });
+  expect(await notes.renameSection("Relay", "Ops")).toBe(1);
+  expect(notes.get(a.id)).toMatchObject({ section: "Ops", updated: a.updated });
+  expect(notes.get(b.id)?.section).toBe("Other");
+  expect(notes.get(c.id)?.section).toBeNull();
+  expect(await notes.renameSection("Relay", "Ops")).toBe(0);
+});
+
 test("a scan reads the edits by hand once, and reports the bad files", async () => {
   const made = await notes.create({
     body: "One\n",

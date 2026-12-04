@@ -25,10 +25,11 @@ import {
   dropsSelection,
   editNoteLabels,
   monoEdit,
+  NOTE_ACTS,
   NOTE_ICON,
-  noteActs,
   noteEditor,
   noteLabels,
+  noteMenu,
   onFontLoad,
   openNoteFile,
   placeChildren,
@@ -125,6 +126,8 @@ export function createMargin(options: {
   open: (address: string) => void;
   copy: (text: string) => void;
   echo: (text: string, stay?: boolean) => void;
+  /** The key of a command, as config.yaml binds it, for the ⋯ menu. */
+  keyOf: (command: string) => string | undefined;
   /** What the note editor's completion offers, as the block editor's (noteEditor). */
   writing: {
     agent: () => { machine: string; pane: string } | null;
@@ -216,7 +219,7 @@ export function createMargin(options: {
   /** The note's element. A change of its note builds its head again, and its text unless it is edited. */
   function noteEl(note: Note): HTMLElement {
     const known = shown.get(note.id);
-    const head = `<div class="mn-head head">${doneBox(note)}${noteLabels(note)}<span class="spacer"></span>${noteActs(true)}</div>`;
+    const head = `<div class="mn-head head">${doneBox(note)}${noteLabels(note)}<span class="spacer"></span>${NOTE_ACTS}</div>`;
     const el = known?.el ?? document.createElement("div");
     if (!known) {
       el.className = "mnote";
@@ -617,35 +620,21 @@ export function createMargin(options: {
       if (!el || !it) return;
       const button = target.closest<HTMLElement>("[data-act]");
       const act = button?.dataset.act;
-      if (act === "edit") {
-        if (editor.current()?.id === it.note.id) leaveEdit();
-        else edit(it.note, el);
-        return;
-      }
       if (act === "done") return void toggleDone(it.note, signal);
       if (act === "more" && button)
-        return showMenu(button, [
-          {
-            label: it.note.done ? "Make it active again" : "Mark it done",
-            key: "x",
-            run: () => void toggleDone(it.note, signal),
-          },
-          {
-            label: "Labels",
-            key: "l",
-            run: () => editNoteLabels(it.note, signal),
-          },
-          {
-            label: "Open its file in $EDITOR",
-            key: "C-c '",
-            run: () => void openNoteFile(it.note, signal),
-          },
-          {
-            label: "Delete it",
-            key: "k",
-            run: () => removeNote(it.note),
-          },
-        ]);
+        return showMenu(
+          button,
+          noteMenu(
+            it.note,
+            options.keyOf,
+            {
+              edit: () => edit(it.note, el),
+              remove: () => removeNote(it.note),
+              source: () => run["note-source"](),
+            },
+            signal,
+          ),
+        );
       const box = target.closest("li.task > input");
       if (box) {
         // The click also puts the cursor on the box's line.

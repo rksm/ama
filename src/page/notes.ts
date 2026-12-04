@@ -41,6 +41,7 @@ import {
   withLabelChoice,
 } from "../view/view.ts";
 import { agentAddress } from "./agent-links.ts";
+import { post } from "./agent-panel.ts";
 import { startAvy } from "./avy-ui.ts";
 import {
   type BufferHandle,
@@ -70,11 +71,12 @@ import {
   dropsSelection,
   editNoteLabels,
   monoEdit,
+  NOTE_ACTS,
   NOTE_FIELD,
   NOTE_ICON,
-  noteActs,
   noteEditor,
   noteLabels,
+  noteMenu,
   onFontLoad,
   openNoteFile,
   placeChildren,
@@ -428,10 +430,14 @@ export function openNotes(
 
     const point = createPoint({
       view: root,
-      blocks: ".np-note",
-      // A note's edit has its own text field.
-      skip: ".note-editor",
-      block: () => root.querySelector<HTMLElement>(".np-note.selected"),
+      // The notes and the groups' headings.
+      blocks: ".np-note, .np-group",
+      // A note's edit has its own text field, and a heading's count is no text.
+      skip: ".note-editor, .np-n",
+      block: () =>
+        root.querySelector<HTMLElement>(
+          ".np-note.selected, .np-group.selected",
+        ),
       select: (key) => keys.select(key),
       moveBlock: (direction) =>
         keys.moveSelection(
@@ -514,9 +520,11 @@ export function openNotes(
       const key = keys.selectedItem()?.key;
       state.innerHTML = editor.current()
         ? "editing, <kbd>ESC</kbd> is done"
-        : isHeading(key)
-          ? "<kbd>TAB</kbd> folds the group, <kbd>S-TAB</kbd> all groups"
-          : "<kbd>e</kbd> or <kbd>RET</kbd> edits the note at the cursor";
+        : !isHeading(key)
+          ? "<kbd>e</kbd> or <kbd>RET</kbd> edits the note at the cursor"
+          : grouping === "section" && groupOfKey(key ?? "").startsWith("n:")
+            ? "<kbd>TAB</kbd> folds the section, <kbd>RET</kbd> renames it"
+            : "<kbd>TAB</kbd> folds the group, <kbd>S-TAB</kbd> all groups";
       root.classList.toggle("typing", !!editor.current());
     }
 
@@ -537,11 +545,9 @@ export function openNotes(
       ]
         .filter(Boolean)
         .join(", ");
-      const where =
-        !source && note.section === null
-          ? "<span>no conversation</span>"
-          : `${source ? `<button type="button" class="src-go" data-act="go" title="Go to the block (M-.)">${esc(source.what ?? "the conversation")}${more}</button>` : ""}${places ? `<span>in ${places}</span>` : ""}`;
-      return `<div class="np-head head">${doneBox(note)}<span class="np-src">${where}</span>${noteLabels(note)}<span class="spacer"></span>${noteActs(false)}<span class="np-when" title="Last change: ${esc(new Date(note.updated).toLocaleString())}">${esc(age(Date.parse(note.updated), Date.now()))}</span></div><div class="note-text"></div>`;
+      const where = `${source ? `<button type="button" class="src-go" data-act="go" title="Go to the block (M-.)">${esc(source.what ?? "the conversation")}${more}</button>` : ""}${places ? `<span>in ${places}</span>` : ""}`;
+      // The head stands on the note's first row, its title's (notes.css).
+      return `<div class="np-head head">${doneBox(note)}<span class="np-meta">${where ? `<span class="np-src">${where}</span>` : ""}${noteLabels(note)}${NOTE_ACTS}<span class="np-when" title="Last change: ${esc(new Date(note.updated).toLocaleString())}">${esc(age(Date.parse(note.updated), Date.now()))}</span></span></div><div class="note-text"></div>`;
     }
 
     function render(animate = false, flyer?: string): void {
@@ -599,7 +605,8 @@ export function openNotes(
             headings.set(key, heading);
           }
           heading.classList.toggle("folded", isFolded);
-          const html = `<button type="button" class="segment group-toggle" aria-expanded="${!isFolded}" title="Fold or unfold (TAB). Alt-click: all groups (S-TAB)"><span class="fold-mark" aria-hidden="true">${isFolded ? "▶" : "▼"}</span>${g.heading}</button><span class="spacer"></span><span class="segment muted">${g.notes.length}</span>`;
+          // The heading's name is text, which the cursor moves through; its fold mark and its count are not.
+          const html = `<button type="button" class="segment group-toggle" aria-expanded="${!isFolded}" title="Fold or unfold (TAB). Alt-click: all groups (S-TAB)"><span class="fold-mark" aria-hidden="true">${isFolded ? "▶" : "▼"}</span></button><span class="segment np-name">${g.heading}</span><span class="spacer"></span><span class="segment muted np-n">${g.notes.length}</span>`;
           if (headingHtml.get(heading) !== html) {
             heading.innerHTML = html;
             headingHtml.set(heading, html);
@@ -796,6 +803,50 @@ export function openNotes(
         forTyped: newSection,
         signal,
       });
+    }
+
+    /** RET or e on a section's heading: the section's new name, which the palette asks for, and which every note of the section takes. */
+    function renameSection(): void {
+      const key = keys.selectedItem()?.key;
+      const group = key && isHeading(key) ? groupOfKey(key) : "";
+      if (grouping !== "section" || !group.startsWith("n:")) {
+        say(
+          group.startsWith("c:")
+            ? "A conversation's section has its agent's name"
+            : "RET and e rename a section that you named, on its heading",
+        );
+        return;
+      }
+      const from = decodeURIComponent(group.slice(2));
+      openPalette([], `The new name of the section ${from}`, {
+        forTyped: (typed) => {
+          const to = typed.trim();
+          return to && to !== from
+            ? {
+                label: `Rename it to ${to}`,
+                run: () => void sendRename(from, to),
+              }
+            : undefined;
+        },
+        signal,
+      });
+    }
+
+    async function sendRename(from: string, to: string): Promise<void> {
+      const bad = sectionError(to);
+      if (bad) return say(bad);
+      const error = await post("/api/sections/rename", { from, to });
+      if (signal.aborted) return;
+      if (error) return say(`Renaming the section failed: ${error}`);
+      // The stream brings the notes too, maybe later: the page shows them now, with the heading's fold and the selection.
+      for (const note of store.notes.values())
+        if (note.section === from)
+          store.notes.set(note.id, { ...note, section: to });
+      const [was, now] = [from, to].map((n) => `n:${encodeURIComponent(n)}`);
+      if (folded.delete(was as string)) folded.add(now as string);
+      update();
+      keys.select(`g|${now}`);
+      say(`Renamed the section ${from} to ${to}`);
     }
 
     /** C-c n s: a new note in a section that the palette asks for: one of the notes' sections, or a new one. */
@@ -1161,14 +1212,27 @@ export function openNotes(
         const note =
           section && store.notes.get(noteIdOf(section.dataset.key ?? ""));
         if (!section || !note) return;
-        const act = target.closest<HTMLElement>("[data-act]")?.dataset.act;
-        if (act === "edit") {
-          if (editor.current()?.id === note.id) leaveEdit();
-          else editSelected();
-          return;
+        const button = target.closest<HTMLElement>("[data-act]");
+        const act = button?.dataset.act;
+        if (act === "more" && button) {
+          const key = section.dataset.key ?? "";
+          return showMenu(
+            button,
+            noteMenu(
+              note,
+              keys.keyOf,
+              {
+                edit: () => {
+                  keys.select(key);
+                  editSelected();
+                },
+                remove: () => removeNote(note),
+                source: () => void goToSource(note),
+              },
+              signal,
+            ),
+          );
         }
-        if (act === "labels") return editNoteLabels(note, signal);
-        if (act === "delete") return removeNote(note);
         if (act === "done") return void toggleDone(note, signal);
         if (act === "go") return void goToSource(note);
         const box = target.closest("li.task > input");
@@ -1287,6 +1351,7 @@ export function openNotes(
         else say("TAB folds a group on its heading");
       },
       "toggle-fold-all": () => toggleFoldAll(),
+      "rename-section": () => renameSection(),
       "add-note": () => addNote(),
       "add-section": () => addSection(),
       "new-note": () => newNote(),
@@ -1343,8 +1408,6 @@ export function openNotes(
         helpNote: "In the Delete dialog, y deletes and n cancels.",
         placeState: () => ({ text: point.save() }),
         onSelect: (key) => {
-          // A heading has no text: the cursor goes.
-          if (isHeading(key)) document.getSelection()?.removeAllRanges();
           queueMicrotask(() => {
             showState();
             settle(key);

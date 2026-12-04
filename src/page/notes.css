@@ -100,25 +100,58 @@
     z-index: 1;
     box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
   }
+  /* A note's head stands on its first row, its title's: the done box on
+     the left, and on the right its source, labels, ⋯, and age, which the
+     title wraps around. Both sit 6 px down, where note.css's .note-md puts
+     the first row of 25 px. */
+  .np-note {
+    display: flow-root;
+  }
   .np-head {
+    display: contents;
+  }
+  .np-head .note-check {
+    float: left;
+    margin: calc(6px + (25px - 16px) / 2) 0 0 8px;
+  }
+  .np-note .note-text {
+    margin-left: 24px;
+  }
+  .np-meta {
+    float: right;
     display: flex;
     flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: 2px 10px;
-    min-height: 24px;
-    margin: 0;
-    padding: 0 8px;
+    max-width: 50%;
+    min-height: 25px;
+    margin: 6px 0 0 12px;
     font: 13px / 1.5 var(--mono);
     color: var(--dim);
     user-select: none;
   }
-  .np-head .spacer {
-    flex: 1;
+  /* The editor is a box of its own, which a float would narrow for its whole height. */
+  .np-note:has(.note-editor) .np-meta {
+    display: none;
+  }
+  /* A long source or label ends with an ellipsis, so the head keeps to its half of the row. */
+  .np-meta > * {
+    min-width: 0;
+  }
+  .np-meta .label-chip {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .np-src {
     display: inline-flex;
-    flex-wrap: wrap;
     gap: 0 1ch;
+    white-space: nowrap;
+  }
+  .np-src > * {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .np-src .src-go {
     padding: 0;
@@ -134,8 +167,13 @@
   .np-when {
     white-space: nowrap;
   }
-  .np-note .note-text {
-    margin-top: 3px;
+  @media (pointer: coarse) {
+    .np-head .note-check {
+      margin-top: calc(6px + (24px - 22px) / 2);
+    }
+    .np-note .note-text {
+      margin-left: 30px;
+    }
   }
   .empty {
     margin: 0;
@@ -178,9 +216,6 @@
     .np-note {
       padding-inline: 6px;
     }
-    .np-head {
-      min-height: 34px;
-    }
     /* The chips stay one row, which scrolls sideways. */
     .chip-line {
       flex-wrap: nowrap;
@@ -193,7 +228,7 @@
     .np-group {
       flex-wrap: nowrap;
     }
-    .np-group > .segment:first-child {
+    .np-group .np-name {
       flex: 1 1 0;
       overflow: hidden;
     }

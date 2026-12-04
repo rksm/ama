@@ -2576,8 +2576,9 @@ export const SEARCH = [
 export const NOTES = [
   NOTE,
   {
-    title: "The cursor in a note's text (also the arrows, Home, and End)",
-    context: "note",
+    title:
+      "The cursor in a note's text and in the groups' headings (also the arrows, Home, and End)",
+    context: "list",
     commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },
   NOTE_EDITOR,
@@ -2588,15 +2589,15 @@ export const NOTES = [
       {
         name: "next-row",
         label: "Next note or group heading",
-        keys: ["n", "C-n", "↓"],
+        keys: ["n", "↓"],
       },
       {
         name: "previous-row",
         label: "Previous note or group heading",
-        keys: ["p", "C-p", "↑"],
+        keys: ["p", "↑"],
       },
-      { name: "next-group", label: "Next group", keys: ["M-n", "C-↓"] },
-      { name: "previous-group", label: "Previous group", keys: ["M-p", "C-↑"] },
+      { name: "next-group", label: "Next group", keys: ["M-n"] },
+      { name: "previous-group", label: "Previous group", keys: ["M-p"] },
       { name: "first-row", label: "First note", keys: ["M-<", "Home"] },
       { name: "last-row", label: "Last note", keys: ["M->", "End"] },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
@@ -2622,6 +2623,12 @@ export const NOTES = [
         label: "Fold all groups, or unfold all when all are folded",
         keys: ["S-TAB"],
       },
+      {
+        name: "rename-section",
+        label:
+          "On the heading of a section that you named: rename the section, after its new name",
+        keys: ["RET", "e"],
+      },
     ],
   },
   {
@@ -2643,7 +2650,7 @@ export const NOTES = [
       {
         name: "search",
         label: "Filter the notes by their text",
-        keys: ["/", "C-s"],
+        keys: ["/"],
       },
       {
         name: "show-state",

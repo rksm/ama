@@ -30,6 +30,7 @@ import { esc, ICONS, labelChip } from "./html.ts";
 import { cancel, echo } from "./keyboard.ts";
 import { agentLabels, pickLabels } from "./labels.ts";
 import { inline } from "./markdown.ts";
+import type { MenuItem } from "./menu.ts";
 import { openPalette } from "./palette.ts";
 import { savedCompletion } from "./start.ts";
 import { store } from "./store.ts";
@@ -434,13 +435,52 @@ export const noteLabels = (note: Note) =>
     ? `<span class="note-tags">${note.labels.map((l) => labelChip(l)).join("")}</span>`
     : "";
 
-/** A note's buttons. In a narrow margin, all but "edit" are in a menu. */
-export const noteActs = (menu: boolean) =>
-  `<span class="note-acts"><button type="button" data-act="edit" title="Edit the note (e)">edit</button>${
-    menu
-      ? '<button type="button" data-act="more" title="Labels, done, delete">⋯</button>'
-      : '<button type="button" data-act="labels" title="Its labels (l)">labels</button><button type="button" data-act="delete" title="Delete it (k)">delete</button>'
-  }</span>`;
+/** A note's ⋯ button, whose menu holds its actions (noteMenu), as an agent's row on the overview has one. */
+export const NOTE_ACTS =
+  '<span class="note-acts"><button type="button" data-act="more" title="Edit, done, labels, delete" aria-label="Actions" aria-haspopup="menu">⋯</button></span>';
+
+/**
+ * The items of a note's ⋯ menu, the same on both pages, each with the key
+ * of its command as `keyOf` names it. `act` holds what the page does for
+ * the note: its edit, its delete, and the way to its block.
+ */
+export function noteMenu(
+  note: Note,
+  keyOf: (command: string) => string | undefined,
+  act: { edit(): void; remove(): void; source(): void },
+  signal: AbortSignal,
+): MenuItem[] {
+  return [
+    { label: "Edit", key: keyOf("edit-note"), run: act.edit },
+    {
+      label: note.done ? "Make it active again" : "Mark it done",
+      key: keyOf("toggle-note-done"),
+      run: () => void toggleDone(note, signal),
+    },
+    {
+      label: "Labels…",
+      key: keyOf("note-labels"),
+      run: () => editNoteLabels(note, signal),
+    },
+    {
+      label: "Go to its block",
+      key: keyOf("note-source"),
+      disabled: !note.sources.length,
+      run: act.source,
+    },
+    {
+      label: "Open its file in $EDITOR",
+      key: keyOf("note-in-editor"),
+      run: () => void openNoteFile(note, signal),
+    },
+    {
+      label: "Delete…",
+      key: keyOf("delete-note"),
+      className: "s-blocked",
+      run: act.remove,
+    },
+  ];
+}
 
 // ---------------------------------------------------------------------------
 // The monospace edit: the page's switch, which every window and buffer share

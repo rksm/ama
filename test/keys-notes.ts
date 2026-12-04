@@ -10,10 +10,12 @@
 // text and out of it, the note keys mark it done, check its boxes, and
 // edit it, N writes a note with a quote of the
 // selected text, an edit keeps a change that comes from elsewhere meanwhile,
-// and C-c n b and C-c n l hide and list the notes. The notes page lists
-// every note in groups, adds sections and notes, edits and deletes notes,
-// filters, groups, and sorts them through the palette, and goes to a note's
-// block. It stops only its own units.
+// and C-c n b and C-c n l hide and list the notes. A note's ⋯ opens its
+// actions on both pages. The notes page lists every note in groups, with
+// each note's head on its title's row, adds sections and notes, moves the
+// cursor through the headings and renames a section, edits and deletes
+// notes, filters, groups, and sorts them through the palette, and goes to a
+// note's block. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -193,6 +195,34 @@ const asks = (placeholder: string) =>
 /** Whether a confirmation dialog is open, one that says `text` when given. */
 const confirming = (text = "") =>
   `[...document.querySelectorAll("dialog.confirm")].some((d) => d.open && d.textContent.includes(${JSON.stringify(text)}))`;
+
+/** A note's ⋯ menu, on both pages, for an active note. */
+const MENU = [
+  "Edit",
+  "Mark it done",
+  "Labels…",
+  "Go to its block",
+  "Open its file in $EDITOR",
+  "Delete…",
+];
+const menuLabels = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".menu .menu-item .label")].map((l) => l.textContent)`,
+  );
+/** Opens the ⋯ menu of the note element that `note` finds, and picks the item `label`. */
+async function pickFromMenu(note: string, label: string) {
+  // A mouse's press first: the margin picks its note on mousedown.
+  await js(`(() => {
+    const button = ${note}.querySelector('button[data-act="more"]');
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button.click();
+  })()`);
+  await until(`document.querySelector(".menu") !== null`);
+  expect(await menuLabels()).toEqual(MENU);
+  await js(
+    `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.querySelector(".label").textContent === ${JSON.stringify(label)}).click()`,
+  );
+}
 
 /** Selects the conversation's block at `address`, with the keys in the blocks. */
 async function selectBlock(address: string) {
@@ -509,6 +539,17 @@ test("C-c n l lists the conversation's notes, and a pick steps into its note", a
   await until(`!${noteEl(plan)}.classList.contains("selected")`);
 });
 
+test("a note's ⋯ beside its block holds its actions, and Edit edits it", async () => {
+  // The ⋯ stands for the buttons: no edit button is left.
+  expect(
+    await js<boolean>(`!!${noteEl(plan)}.querySelector('[data-act="edit"]')`),
+  ).toBe(false);
+  await pickFromMenu(noteEl(plan), "Edit");
+  await until(`document.activeElement === ${FIELD}`);
+  await press("ESC");
+  await until(`!${FIELD}`);
+});
+
 test("in a narrow window, a note stands under its block's text", async () => {
   await setWidth(820);
   await until(
@@ -653,6 +694,68 @@ test("a note deleted elsewhere during its edit keeps its field on the notes page
   expect((await notes()).length).toBe(before);
 });
 
+test("a note's head stands on its title's row, and its ⋯ holds its actions", async () => {
+  const groceries = (await notes()).find((n) =>
+    n.body.startsWith("# Groceries"),
+  );
+  const el = `document.querySelector('.np-note[data-key$="|${groceries?.id}"]')`;
+  const rows = await js<{ meta: number; title: number; text: string }>(`(() => {
+    const meta = ${el}.querySelector(".np-meta");
+    const m = meta.getBoundingClientRect();
+    const t = ${el}.querySelector(".note-md .ln").getBoundingClientRect();
+    return { meta: m.top + m.height / 2, title: t.top + t.height / 2, text: meta.textContent };
+  })()`);
+  expect(Math.abs(rows.meta - rows.title)).toBeLessThan(3);
+  expect(rows.text).not.toContain("conversation");
+  await pickFromMenu(el, "Edit");
+  await until(`document.activeElement === ${FIELD}`);
+  expect(await js<string>(`${FIELD}.value`)).toStartWith("# Groceries");
+  await press("ESC");
+  await until(`!${FIELD}`);
+});
+
+test("the cursor moves onto a section's heading, and RET there renames the section", async () => {
+  await press("M-<");
+  for (
+    let i = 0;
+    i < 30 &&
+    !(await js<boolean>(
+      `!!document.querySelector('.np-group.selected[data-key="g|n:Ideas"]')`,
+    ));
+    i++
+  )
+    await press("C-n");
+  expect((await point()).text).toBe("Ideas");
+  await press("RET");
+  await until(asks("The new name of the section Ideas"));
+  await type("Plans");
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await notes()).filter((n) => n.section === "Plans").length === 2,
+    "the renamed section",
+  );
+  await until(
+    `!!document.querySelector('.np-group.selected[data-key="g|n:Plans"]')`,
+  );
+  expect(await headings()).not.toContain("Ideas");
+  // A conversation's section has its agent's name.
+  await press("M-<");
+  for (
+    let i = 0;
+    i < 30 &&
+    !(await js<boolean>(
+      `!!document.querySelector('.np-group.selected[data-key^="g|c:"]')`,
+    ));
+    i++
+  )
+    await press("n");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent.includes("agent's name")`,
+  );
+});
+
 test("t d, t g, and t s pick in the palette, and / searches the notes", async () => {
   const fresh = (await notes()).find((n) => n.body.startsWith("# Fresh note"));
   if (!fresh) throw new Error("no fresh note");
@@ -762,7 +865,7 @@ test("C-c n s on the overview opens the notes page and asks for a section, also 
   const entries = await js<string[]>(
     `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.textContent)`,
   );
-  expect(entries).toContain("Ideas");
+  expect(entries).toContain("Plans");
   await type("Errands");
   await press("RET");
   await until(asks("The new note's title"));
@@ -780,7 +883,7 @@ test("C-c n s on the overview opens the notes page and asks for a section, also 
   // An existing section takes the next note.
   await press("C-c n s");
   await until(asks("The note's section, or a new section's name"));
-  await type("Ideas");
+  await type("Plans");
   await press("RET");
   await until(asks("The new note's title"));
   await type("Third idea");
@@ -789,7 +892,7 @@ test("C-c n s on the overview opens the notes page and asks for a section, also 
   await press("ESC");
   await waitFor(
     async () =>
-      (await notes()).filter((n) => n.section === "Ideas").length === 3,
+      (await notes()).filter((n) => n.section === "Plans").length === 3,
     "the section's third note",
   );
 });

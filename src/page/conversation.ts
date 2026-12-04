@@ -5375,6 +5375,7 @@ export function openConversation(
       open: (address) => go(root, address),
       copy: (text) => void copyLong(text, "text"),
       echo,
+      keyOf: (command) => commandKey(command),
       // As the block editor's: a closed agent has no live commands.
       writing: {
         agent: () => (closed ? null : { machine, pane }),

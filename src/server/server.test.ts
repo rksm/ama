@@ -353,6 +353,7 @@ test("every route with data refuses another Host", async () => {
     ["/api/notes/n1", "GET"],
     ["/api/notes/n1", "POST"],
     ["/api/notes/n1/editor", "POST"],
+    ["/api/sections/rename", "POST"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {
       method,
@@ -771,8 +772,19 @@ test("the notes routes make, list, change, and delete notes, and the stream tell
     body: "# Mine\n",
     section: "Relay",
   });
-  expect((await named.json()).note.section).toBe("Relay");
+  const mine = (await named.json()).note;
+  expect(mine.section).toBe("Relay");
   expect((await post("/api/notes", { section: " Relay" })).status).toBe(400);
+  // A section's rename moves its notes.
+  const moved = await post("/api/sections/rename", {
+    from: "Relay",
+    to: "Ops",
+  });
+  expect(await moved.json()).toEqual({ changed: 1 });
+  expect(notes.get(mine.id)?.section).toBe("Ops");
+  expect(
+    (await post("/api/sections/rename", { from: "Ops", to: " Ops" })).status,
+  ).toBe(400);
   expect(
     (await post(`/api/notes/${note.id}`, { action: "done", done: true }))
       .status,

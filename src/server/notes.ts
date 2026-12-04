@@ -327,6 +327,21 @@ export class Notes {
     });
   }
 
+  /** Moves every note of section `from` into section `to`, and returns how many notes moved. The notes keep their time of change. */
+  renameSection(from: string, to: string): Promise<number> {
+    return this.queued(async () => {
+      await this.read();
+      let count = 0;
+      for (const [id, held] of this.held) {
+        if (held.note.section !== from) continue;
+        const { id: _, rev: __, ...fields } = held.note;
+        await this.write(id, { ...fields, section: to }, held.extra);
+        count++;
+      }
+      return count;
+    });
+  }
+
   private queued<T>(work: () => Promise<T>): Promise<T> {
     const run = this.queue.then(work);
     this.queue = run.catch(() => {});
@@ -569,6 +584,21 @@ export async function noteRoute(
       { status: 409 },
     );
   return Response.json("deleted" in result ? { ok: true } : result);
+}
+
+/** POST /api/sections/rename, with {from, to}, moves the notes of section `from` into `to`, and answers how many moved. */
+export async function renameSectionRoute(
+  req: Request,
+  notes: Notes,
+): Promise<Response> {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  const body = await req.json().catch(() => undefined);
+  const { from, to } = (body ?? {}) as { from?: unknown; to?: unknown };
+  const bad = sectionError(from) ?? sectionError(to);
+  if (bad) return errorResponse(400, bad);
+  return Response.json({
+    changed: await notes.renameSection(from as string, to as string),
+  });
 }
 
 /** POST /api/notes/<id>/editor opens the note's file in the server's $EDITOR. */
