@@ -137,6 +137,12 @@ export function createPoint(options: {
   part: (block: HTMLElement) => string;
   /** The CSS selector of what in a block is no text of the block, such as the notes beside it, which have a point of their own. */
   skip?: string;
+  /**
+   * Whether this point has the view's keys, where another point shares the
+   * view, as the notes beside the blocks share it with the blocks. By
+   * default it has them while the view has them.
+   */
+  has?: () => boolean;
   /** A move went on below the last text (EDGE), into the prompt box: the view goes to the bottom and follows it again. */
   below: () => void;
   /**
@@ -234,8 +240,9 @@ export function createPoint(options: {
     return selection && blockOf(selection.focusNode) ? selection : null;
   }
 
-  /** Whether the list has the keys: not the panel, a text field, or another window. */
+  /** Whether the list has the keys, and this point of the view: not the panel, a text field, or another window. */
   const here = () =>
+    (options.has?.() ?? true) &&
     !view.classList.contains("keys-elsewhere") &&
     !view.closest(".window:not(.active)");
 

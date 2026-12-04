@@ -38,6 +38,7 @@ import {
   withLabelChoice,
 } from "../view/view.ts";
 import { agentAddress } from "./agent-links.ts";
+import { startAvy } from "./avy-ui.ts";
 import {
   type BufferHandle,
   go,
@@ -47,8 +48,10 @@ import {
 } from "./frame.ts";
 import { bindReferences, esc, labelChip } from "./html.ts";
 import {
+  checkedCount,
   copyToClipboard,
   echo,
+  fieldText,
   type Run,
   registerKeys,
   showTitle,
@@ -403,6 +406,8 @@ export function openNotes(
     const point = createPoint({
       view: root,
       blocks: ".np-note",
+      // A note's edit has its own text field.
+      skip: ".note-editor",
       block: () => root.querySelector<HTMLElement>(".np-note.selected"),
       select: (key) => keys.select(key),
       moveBlock: (direction) =>
@@ -749,6 +754,13 @@ export function openNotes(
 
     /** The edited note's editor, which the writing keys act on. */
     const writing = () => editor.current()?.text;
+    /** How far S-↓ and S-↑ scroll, in pixels. */
+    const LINES = 60;
+    /** The texts that avy labels (avy-ui.ts): the notes, and a note's edit while it shows. */
+    const avyTexts = () => {
+      const field = editor.current()?.field;
+      return field ? [point.text(), fieldText(field)] : [point.text()];
+    };
 
     /** Runs `act` on the selected note, or says that none is. */
     const onNote = (act: (note: Note, el: HTMLElement) => unknown) => () => {
@@ -1111,6 +1123,18 @@ export function openNotes(
         point.follow();
       },
       recenter: () => keys.recenter(),
+      // As the wheel does, wherever the focus is: it and the cursor stay.
+      "scroll-line-down": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop += n * LINES;
+      },
+      "scroll-line-up": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop -= n * LINES;
+      },
+      "avy-goto-char-timer": () => startAvy("timer", avyTexts()),
+      "avy-goto-char-2-above": () => startAvy("above", avyTexts()),
+      "avy-goto-char-2-below": () => startAvy("below", avyTexts()),
       "toggle-fold": () => {
         const key = keys.selectedItem()?.key;
         if (isHeading(key) && key) toggleFold(groupOfKey(key));

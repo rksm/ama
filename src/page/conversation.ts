@@ -165,6 +165,7 @@ import {
   UNREAD_TITLE,
 } from "./html.ts";
 import {
+  type CursorText,
   cancel,
   checkedCount,
   copyToClipboard,
@@ -5255,17 +5256,31 @@ export function openConversation(
       keyScrolled = view.scrollTop !== top;
     }
 
-    /** The texts that avy labels (avy-ui.ts), in the page's order: the blocks, and the text fields that show, as the prompt box and the block editor. */
-    const avyTexts = () => [
-      point.text(),
-      ...[
+    /**
+     * The texts that avy labels (avy-ui.ts), in the page's order: the
+     * blocks, the notes beside them, and the text fields that show, as the
+     * prompt box, the block editor, and a note's edit. A jump from the notes
+     * into another text takes the keys out of the notes, as a click does.
+     */
+    const avyTexts = (): CursorText[] => {
+      const outOfNotes = (text: CursorText): CursorText => ({
+        ...text,
+        focus: () => {
+          margin.leave(false);
+          text.focus();
+        },
+      });
+      const fields = [
         ...root.querySelectorAll<HTMLTextAreaElement>(
           "textarea.overtype-input",
         ),
-      ]
-        .filter((field) => field.checkVisibility())
-        .map(fieldText),
-    ];
+      ].filter((field) => field.checkVisibility());
+      return [
+        outOfNotes(point.text()),
+        margin.point.text(),
+        ...fields.map((field) => outOfNotes(fieldText(field))),
+      ];
+    };
 
     /**
      * The part of the page that holds a block: the conversation, the pin box,
@@ -5374,7 +5389,9 @@ export function openConversation(
       blocks: ITEMS,
       // The point in a note's text has the keys meanwhile.
       block: () => (margin.active() ? null : selectedBlock()),
-      skip: ".margin",
+      has: () => !margin.active(),
+      // The block editor has its own text field.
+      skip: ".margin, .text-editor",
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),

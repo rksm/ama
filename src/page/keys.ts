@@ -1703,6 +1703,33 @@ const PROMPT_MOVES = [
   },
 ] as const;
 
+/**
+ * Avy (avy-ui.ts), on the conversation page and the notes page: a jump to
+ * text on screen, in the blocks, the notes, and the text fields.
+ */
+const AVY = {
+  title: "Avy: jump to text on screen, in the text and the text fields",
+  context: "everywhere",
+  commands: [
+    {
+      name: "avy-goto-char-timer",
+      label:
+        "Type characters and pause, then jump to one of their matches by its label",
+      keys: ["C-'"],
+    },
+    {
+      name: "avy-goto-char-2-above",
+      label: "Type two characters, then jump to a match before the cursor",
+      keys: ["C-;", "<key-chord> b f"],
+    },
+    {
+      name: "avy-goto-char-2-below",
+      label: "Type two characters, then jump to a match after the cursor",
+      keys: ["<key-chord> p n"],
+    },
+  ],
+} as const;
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   NOTE,
@@ -1781,28 +1808,7 @@ export const CONVERSATION = [
     context: "list",
     commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },
-  {
-    title: "Avy: jump to text on screen, in the blocks and the text fields",
-    context: "everywhere",
-    commands: [
-      {
-        name: "avy-goto-char-timer",
-        label:
-          "Type characters and pause, then jump to one of their matches by its label",
-        keys: ["C-'"],
-      },
-      {
-        name: "avy-goto-char-2-above",
-        label: "Type two characters, then jump to a match before the cursor",
-        keys: ["C-;", "<key-chord> b f"],
-      },
-      {
-        name: "avy-goto-char-2-below",
-        label: "Type two characters, then jump to a match after the cursor",
-        keys: ["<key-chord> p n"],
-      },
-    ],
-  },
+  AVY,
   {
     title: "The side question, also in text fields",
     context: "everywhere",
@@ -2665,6 +2671,23 @@ export const NOTES = [
       QUOTA_PAGE,
       MANAGE_GLOBAL_MCP,
       HELP,
+    ],
+  },
+  AVY,
+  {
+    title: "Scrolling, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "scroll-line-down",
+        label: "Scroll the notes a few lines down",
+        keys: ["S-↓"],
+      },
+      {
+        name: "scroll-line-up",
+        label: "Scroll the notes a few lines up",
+        keys: ["S-↑"],
+      },
     ],
   },
   EVERYWHERE,

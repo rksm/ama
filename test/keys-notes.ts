@@ -6,8 +6,9 @@
 // through the API: one on a reply of each, with a link and check boxes, and
 // one without a conversation. A conversation shows its notes beside their
 // blocks, right of the column in a wide window and under the block in a
-// narrow one. s-f steps into a note and s-b back, the note keys mark it
-// done, check its boxes, and edit it, N writes a note with a quote of the
+// narrow one. s-f steps into a note and s-b back, C-' jumps into a note's
+// text and out of it, the note keys mark it done, check its boxes, and
+// edit it, N writes a note with a quote of the
 // selected text, an edit keeps a change that comes from elsewhere meanwhile,
 // and C-c n b and C-c n l hide and list the notes. The notes page lists
 // every note in groups, edits and writes notes, filters them, and goes to a
@@ -255,6 +256,45 @@ test("s-f steps into the note beside the selected block, TAB goes to its link, a
   await press("s-b");
   await until(`!${noteEl(plan)}.classList.contains("selected")`);
   expect(await selected()).toEqual([key]);
+});
+
+test("C-' jumps from a block into a note's text and back, and from a note's edit, which keeps the note marked", async () => {
+  // "Ping" shows only in the plan beside the relay's reply, and "harness"
+  // only in the reply on the tests.
+  await press("C-'");
+  await type("Ping");
+  await press("RET");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  expect((await point()).text).toContain("Ping the team");
+  await press("C-'");
+  await type("harness");
+  await press("RET");
+  await until(`!${noteEl(plan)}.classList.contains("selected")`);
+  expect(await selected()).toEqual([await keyOf(TESTS)]);
+  expect((await point()).text).toContain("harness");
+  await selectBlock(RELAY);
+  await press("s-f");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  await press("e");
+  await until(`document.activeElement === ${FIELD}`);
+  await press("C-'");
+  await type("Ping");
+  await press("RET");
+  expect(
+    await js<string>(
+      `${FIELD}.value.slice(${FIELD}.selectionStart, ${FIELD}.selectionStart + 4)`,
+    ),
+  ).toBe("Ping");
+  expect(
+    await js<boolean>(`${noteEl(plan)}.classList.contains("selected")`),
+  ).toBe(true);
+  // A jump out of the edit ends it.
+  await press("C-'");
+  await type("harness");
+  await press("RET");
+  await until(`!${FIELD}`);
+  expect(await selected()).toEqual([await keyOf(TESTS)]);
+  await selectBlock(RELAY);
 });
 
 test("x marks the note done and active again, and C-c C-c checks the box on the cursor's line", async () => {
@@ -507,6 +547,24 @@ test("the notes page lists every note in groups, and RET edits the note at the c
   );
   await press("ESC");
   await until(`!${FIELD}`);
+});
+
+test("C-' on the notes page jumps into a note's text, and from a note's edit into another note", async () => {
+  const selectedHas = (text: string) =>
+    `!!document.querySelector(".np-note.selected")?.textContent.includes(${JSON.stringify(text)})`;
+  await press("C-'");
+  await type("Ping");
+  await press("RET");
+  await until(selectedHas("Ping the team"));
+  expect((await point()).text).toContain("Ping the team");
+  await press("e");
+  await until(`document.activeElement === ${FIELD}`);
+  await press("C-'");
+  await type("Milk");
+  await press("RET");
+  await until(`!${FIELD}`);
+  await until(selectedHas("Milk"));
+  expect((await point()).text).toContain("Milk");
 });
 
 test("c writes a new note on the notes page, and an empty one goes again", async () => {

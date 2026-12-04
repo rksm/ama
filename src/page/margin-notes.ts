@@ -88,8 +88,8 @@ export interface Margin {
   run: Record<Command, (arg?: PrefixArg) => unknown>;
   /** s-f: into the first note beside the selected block. Returns whether it has one. */
   enter(): boolean;
-  /** s-b: back to the note's block. Returns whether the keys were in a note. */
-  leave(): boolean;
+  /** s-b: back to the note's block, or with `back` false, as for a jump elsewhere, nowhere. Returns whether the keys were in a note. */
+  leave(back?: boolean): boolean;
   /** The selection goes to the block with the key `key`: the keys leave a note of another block. */
   selected(key: string | undefined): void;
   /** N: a new note on a block, with a quote of its text or without, and its edit starts. */
@@ -153,6 +153,8 @@ export function createMargin(options: {
     id === null ? null : (shown.get(id)?.el ?? null);
   /** The notes in the page's order. */
   const order = () => [...view.querySelectorAll<HTMLElement>(".mnote")];
+  /** Whether the keys are in a note. */
+  const active = () => current !== null && !!elOf(current)?.isConnected;
 
   const editor = noteEditor({
     signal,
@@ -172,6 +174,9 @@ export function createMargin(options: {
       const el = elOf(current);
       return el?.isConnected ? el : null;
     },
+    has: active,
+    // A note's edit has its own text field.
+    skip: ".note-editor",
     select: (key) => {
       current = key.slice("note:".length);
       mark();
@@ -722,11 +727,11 @@ export function createMargin(options: {
   return {
     render,
     layout: () => layout(),
-    active: () => current !== null && !!elOf(current)?.isConnected,
+    active,
     point,
     run,
     enter,
-    leave: () => leave(),
+    leave,
     selected: (key) => {
       const el = elOf(current);
       const entry = el?.closest<HTMLElement>("#entries > .entry");
