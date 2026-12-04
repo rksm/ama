@@ -92,7 +92,10 @@ export interface Margin {
   /** The cursor in the notes' text. */
   point: Point;
   run: Record<Command, (arg?: PrefixArg) => unknown>;
-  /** s-f: into the first note beside the selected block. Returns whether it has one. */
+  /**
+   * s-f and C-c n o: into the note whose marked text holds the cursor, or
+   * else the first note beside the selected block. Returns whether it has one.
+   */
   enter(): boolean;
   /** s-b: back to the note's block, or with `back` false, as for a jump elsewhere, nowhere. Returns whether the keys were in a note. */
   leave(back?: boolean): boolean;
@@ -539,8 +542,26 @@ export function createMargin(options: {
   }
 
   function enter(): boolean {
-    const first = options.block()?.querySelector<HTMLElement>(".mnote");
-    const id = first && idOf(first);
+    const block = options.block();
+    const beside = [...(block?.querySelectorAll<HTMLElement>(".mnote") ?? [])];
+    const { focusNode, focusOffset } = document.getSelection() ?? {};
+    const agent = options.agent();
+    const marking = beside.find((el) => {
+      const note = seen.get(idOf(el) ?? "");
+      return (
+        note &&
+        agent &&
+        focusNode &&
+        block?.contains(focusNode) &&
+        marksOf(note, agent).some(
+          (mark) =>
+            mark.block === block.dataset.block &&
+            markedRange(mark)?.isPointInRange(focusNode, focusOffset ?? 0),
+        )
+      );
+    });
+    const el = marking ?? beside[0];
+    const id = el && idOf(el);
     return !!id && shows && into(id);
   }
 

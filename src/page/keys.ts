@@ -1702,7 +1702,8 @@ const MARGIN_NOTES = [
   },
   {
     name: "into-note",
-    label: "Step into the note beside the selected block",
+    label:
+      "Step into the note that marks the text at the cursor, or else the first note beside the selected block",
     keys: ["C-c n o"],
   },
   {

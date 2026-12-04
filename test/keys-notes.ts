@@ -670,6 +670,48 @@ test("M-. in a note goes to the text that it marks, and M-, back to the same pla
   await until(`!${noteEl(marked)}.classList.contains("selected")`);
 });
 
+test("C-c n o and s-f in marked text step into the note that marks it, and elsewhere into the first note", async () => {
+  const text = await js<string>(
+    `${entryOf(TESTS)}.querySelector(".markdown").textContent`,
+  );
+  const at = text.indexOf("one by one");
+  const {
+    note: { id: second },
+  } = await api<{ note: Note }>("api/notes", {
+    body: "One at a time\n",
+    sources: [
+      {
+        link: `ama:local:work#${TESTS}`,
+        what: "reply at 07:00",
+        range: [at, at + "one by one".length],
+      },
+    ],
+  });
+  await until(`!!${noteEl(second)}`);
+  /** Puts the cursor `offset` characters into the block's text, which one text node holds. */
+  const cursorAt = (offset: number) =>
+    js(`(() => {
+      const node = document.createTreeWalker(${entryOf(TESTS)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
+      getSelection().collapse(node, ${offset});
+      return true;
+    })()`);
+  const into = async (offset: number, key: string, id: string) => {
+    await selectBlock(TESTS);
+    await cursorAt(offset);
+    await press(key);
+    await until(`${noteEl(id)}.classList.contains("selected")`);
+    await press("ESC");
+    await until(`!${noteEl(id)}.classList.contains("selected")`);
+  };
+  await into(at + 4, "C-c n o", second);
+  await into(at + 4, "s-f", second);
+  await into(text.indexOf("the fake harness") + 4, "C-c n o", marked);
+  // Outside the marked texts: the first note beside the block.
+  await into(0, "C-c n o", marked);
+  await api(`api/notes/${second}`, { action: "delete" });
+  await until(`!${noteEl(second)}`);
+});
+
 test("a note's ⋯ beside its block holds its actions, and Edit edits it", async () => {
   // The ⋯ stands for the buttons: no edit button is left.
   expect(
