@@ -31,6 +31,7 @@ import {
   type Table,
   withKeys,
 } from "./keys.ts";
+import type { MenuItem } from "./menu.ts";
 
 /** What the list shows of an entry, and what typed words match. */
 export interface ShownEntry {
@@ -245,6 +246,27 @@ export function openPalette(
   };
   open(list, start);
   return list;
+}
+
+/** Lists a menu's choices in the palette, with the current one checked and active, as t g does on the overview and the notes page. */
+export function pickOption(
+  items: MenuItem[],
+  placeholder: string,
+  signal: AbortSignal,
+): void {
+  const entries = items.map((item) => ({
+    label: item.label,
+    checked: item.checked === true,
+    run: item.run,
+  }));
+  openPalette(entries, placeholder, {
+    start: Math.max(
+      0,
+      entries.findIndex((e) => e.checked),
+    ),
+    resume: () => pickOption(items, placeholder, signal),
+    signal,
+  });
 }
 
 /**

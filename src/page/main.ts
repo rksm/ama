@@ -140,7 +140,12 @@ import {
 import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
 import { moves } from "./motion.ts";
 import { NEW_NOTE_ADDRESS } from "./note.ts";
-import { openActions, openPalette, type PaletteEntry } from "./palette.ts";
+import {
+  openActions,
+  openPalette,
+  type PaletteEntry,
+  pickOption,
+} from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
 import {
   changeFolder,
@@ -3403,12 +3408,12 @@ export function openOverview(
       compact: () => setView({ compact: !view.compact }),
       "filter-label": () => filterByLabel(),
       "group-by": () =>
-        pickOption(groupItems().slice(0, GROUPS.length), "Group by"),
+        pickOption(groupItems().slice(0, GROUPS.length), "Group by", signal),
       "toggle-group": () =>
         setView({
           group: view.group === "workspace" ? "none" : "workspace",
         }),
-      "sort-by": () => pickOption(sortItems(), "Sort by"),
+      "sort-by": () => pickOption(sortItems(), "Sort by", signal),
       search: () => byId<HTMLInputElement>("q").select(),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
@@ -3443,23 +3448,6 @@ export function openOverview(
       "next-agent": (arg) => stepPanel("next-agent", arg),
       "previous-agent": (arg) => stepPanel("previous-agent", arg),
     };
-
-    /** Lists a menu's choices in the palette, with the current one checked. */
-    function pickOption(items: MenuItem[], placeholder: string): void {
-      const entries = items.map((item) => ({
-        label: item.label,
-        checked: item.checked === true,
-        run: item.run,
-      }));
-      openPalette(entries, placeholder, {
-        start: Math.max(
-          0,
-          entries.findIndex((e) => e.checked),
-        ),
-        resume: () => pickOption(items, placeholder),
-        signal,
-      });
-    }
 
     /** The selected row's copy button, which then says "Copied". */
     const copyButtonOf = (
