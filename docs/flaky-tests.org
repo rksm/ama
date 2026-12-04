@@ -30,6 +30,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/keys.ts=, in ~just keys~.
 - Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at =live= 69d22709, at a load of about 2 to 3, with no other check beside it: after =C-c C-k= the agent panel did not open within the wait. The file passed alone right after, 78 of 78.
 
+** "notes add, edit, and finish notes through the dashboard"
+
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at =live= 3dcfb00f, at a load of about 3, right after a ~just keys~ run of three files: after =ama notes done n1= the fake dashboard's last request had no body, where the check wants ~{ action: "done", done: true }~. The command itself exited 0 with the note. The file passed alone right after, 26 of 26.
+
 ** "a logic that does not start gives way to the code that ran before"
 
 - File :: =src/runner/holder.test.ts=, in ~just test~.
