@@ -25,6 +25,22 @@ export interface NoteSource {
   workspace: string | null;
   /** What the source was, such as "reply at 13:19". */
   what: string | null;
+  /** The text of the block that the note marks: its start and end in the text of the block's rendered Markdown. */
+  range?: TextRange;
+}
+
+/** A start and an end in a text, start before end. */
+export type TextRange = [number, number];
+
+/** Why `value` is no TextRange, or null. */
+export function rangeError(value: unknown): string | null {
+  return Array.isArray(value) &&
+    value.length === 2 &&
+    value.every(Number.isSafeInteger) &&
+    0 <= value[0] &&
+    value[0] < value[1]
+    ? null
+    : `a source's range is [start, end], two whole numbers with 0 <= start < end, not ${JSON.stringify(value)}`;
 }
 
 export interface Note {
@@ -48,6 +64,7 @@ export interface Note {
 export interface SourceRequest {
   link: string;
   what: string | null;
+  range?: TextRange;
 }
 
 /** What POST /api/notes makes. */
@@ -219,7 +236,10 @@ function readSource(value: unknown): SourceRequest | string {
     (typeof what !== "string" || what.length > WHAT_MAX || /[\n\r]/.test(what))
   )
     return `a source's "what" is one line of at most ${WHAT_MAX} characters`;
-  return { link: v.link, what };
+  if (v.range === undefined) return { link: v.link, what };
+  return (
+    rangeError(v.range) ?? { link: v.link, what, range: v.range as TextRange }
+  );
 }
 
 function readSources(value: unknown): SourceRequest[] | string {

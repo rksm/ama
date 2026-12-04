@@ -186,7 +186,7 @@ import {
   type PrefixArg,
 } from "./keys.ts";
 import { editLabels } from "./labels.ts";
-import { createMargin } from "./margin-notes.ts";
+import { createMargin, offsetsIn } from "./margin-notes.ts";
 import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import {
@@ -4032,12 +4032,8 @@ export function openConversation(
       });
     }
 
-    /** Where M-. left from, which M-, goes back to: the scroll, the selection, and whether the prompt box had the keys. */
-    let pinFrom: {
-      top: number;
-      key: string | undefined;
-      prompt: boolean;
-    } | null = null;
+    /** M-,: goes back to where the last M-. left, a pinned block's or a note's (margin-notes.ts). */
+    let jumpBack: (() => void) | null = null;
 
     /** M-.: goes to the pinned block in the conversation, also on an older page. Returns whether it did. */
     async function goToPinned(address: string): Promise<boolean> {
@@ -4052,24 +4048,31 @@ export function openConversation(
       const there = selectedBlock();
       if (there?.dataset.block !== address || there.closest("#dock"))
         return false;
-      pinFrom = from;
+      jumpBack = () => {
+        if (from.key) select(from.key);
+        view.scrollTop = from.top;
+        pinned = false;
+        if (from.prompt) agentPanel.focus();
+      };
       if (from.prompt) (document.activeElement as HTMLElement | null)?.blur();
       echo("M-, goes back");
       return true;
     }
 
-    /** M-,: back to where M-. left from. */
+    /**
+     * M-,: back to where M-. left from on this page, or else to the notes
+     * page that the window showed before, whose M-. came here, at its place.
+     */
     function backFromPinned(): void {
-      if (!pinFrom) {
-        echo("M-. left no place to go back to");
-        return;
-      }
-      const { top, key, prompt } = pinFrom;
-      pinFrom = null;
-      if (key) select(key);
-      view.scrollTop = top;
-      pinned = false;
-      if (prompt) agentPanel.focus();
+      const back = jumpBack;
+      jumpBack = null;
+      if (back) back();
+      else if (
+        start.from &&
+        new URL(start.from, location.href).pathname === "/notes"
+      )
+        go(root, start.from);
+      else echo("M-. left no place to go back to");
     }
 
     /** C-x r n and C-x r p: the pin box shows the next pin, or the previous one, open or folded as it was. */
@@ -4876,6 +4879,11 @@ export function openConversation(
     async function writeNote(): Promise<void> {
       if (subagentId !== null)
         return echo("Notes go on an agent's own conversation");
+      const selection = document.getSelection();
+      const picked =
+        selection?.rangeCount && !selection.isCollapsed
+          ? selection.getRangeAt(0).cloneRange()
+          : null;
       const quote = await quoteParts(false);
       if (!quote || signal.aborted) return;
       if (quote.block.parentElement !== byId("entries"))
@@ -4883,11 +4891,15 @@ export function openConversation(
       // A folded block hides its margin.
       if (quote.block instanceof HTMLDetailsElement)
         return echo("Notes go on prompts, replies, and pages");
+      // The selected text: the note marks its place in the block's text.
+      const text = quote.block.querySelector<HTMLElement>(":scope > .markdown");
+      const range = picked && text ? offsetsIn(text, picked) : null;
       document.getSelection()?.removeAllRanges();
-      await margin.write(
-        { link: quote.link, what: quote.what },
-        quote.text || undefined,
-      );
+      await margin.write({
+        link: quote.link,
+        what: quote.what,
+        ...(range ? { range } : {}),
+      });
     }
 
     async function copyQuote(): Promise<void> {
@@ -5371,7 +5383,10 @@ export function openConversation(
       frame: () => frame,
       area: readingArea,
       hold: (action) => hold(action, false),
-      back: () => point.restore(),
+      back: (at) => (at ? point.put(at) : point.restore()),
+      jumped: (back) => {
+        jumpBack = back;
+      },
       open: (address) => go(root, address),
       copy: (text) => void copyLong(text, "text"),
       echo,

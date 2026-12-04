@@ -67,6 +67,20 @@ test("a file round-trips, with the keys that the note does not know", () => {
   expect(again).toEqual(parsed);
 });
 
+test("a source's range of marked text round-trips", () => {
+  const fields = {
+    body: "Check it.\n",
+    labels: [],
+    done: false,
+    section: null,
+    created: "2026-12-03T15:37:30.000Z",
+    updated: "2026-12-03T15:37:30.000Z",
+    sources: [{ ...source, range: [3, 19] as [number, number] }],
+  };
+  const parsed = parseNoteFile(noteFile(fields, {}), new Date(0));
+  expect(typeof parsed !== "string" && parsed.fields).toEqual(fields);
+});
+
 test("a section that Robert named stands in the file, and none leaves no key", () => {
   const fields = {
     body: "# Plan\n",
@@ -117,7 +131,10 @@ test("a known key that the note cannot hold makes the file no note, so no write 
   );
   const link = "ama:storm:fox-k7m2x";
   expect(front(`sources:\n  - link: ${link}\n    what: [plan, 2]`)).toBe(
-    `its source ${link} holds what: a source holds only link, agent, workspace, what, each as text`,
+    `its source ${link} holds what: a source holds only link, agent, workspace, what, each as text, and a range`,
+  );
+  expect(front(`sources:\n  - link: ${link}\n    range: [5, 2]`)).toStartWith(
+    `its source ${link}: a source's range is [start, end]`,
   );
   expect(front(`sources:\n  - link: ${link}\n    mine: x`)).toStartWith(
     `its source ${link} holds mine:`,

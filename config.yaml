@@ -729,6 +729,7 @@ keys:
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
     leave-notes: [ESC]
+    show-on-notes-page: [j]
     note-block: [N, C-c n n]
     into-note: [C-c n o]
     toggle-margin: [C-c n b]

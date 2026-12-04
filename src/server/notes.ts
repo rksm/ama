@@ -30,12 +30,14 @@ import {
   type NoteChange,
   type NoteSource,
   noteTitle,
+  rangeError,
   readNoteChange,
   readNoteDraft,
   readNoteFilters,
   type SourceRequest,
   sectionError,
   sourceAgent,
+  type TextRange,
 } from "../view/notes.ts";
 import { labelError, splitName } from "../view/view.ts";
 import type { Located } from "./actions.ts";
@@ -121,18 +123,22 @@ export function parseNoteFile(
     const v = (s ?? {}) as Record<string, unknown>;
     if (typeof v.link !== "string" || agentName(v.link) === null)
       return `its source ${JSON.stringify(v.link)} is no agent link, as ama:storm:quiet-otter-k7m2x`;
-    const odd = Object.entries(v).find(
+    const { range, ...texts } = v;
+    const odd = Object.entries(texts).find(
       ([key, value]) =>
         !SOURCE_KEYS.includes(key) ||
         (value !== null && typeof value !== "string"),
     );
     if (odd)
-      return `its source ${v.link} holds ${odd[0]}: a source holds only ${SOURCE_KEYS.join(", ")}, each as text`;
+      return `its source ${v.link} holds ${odd[0]}: a source holds only ${SOURCE_KEYS.join(", ")}, each as text, and a range`;
+    const badRange = range === undefined ? null : rangeError(range);
+    if (badRange) return `its source ${v.link}: ${badRange}`;
     sources.push({
       link: v.link,
       agent: text(v.agent),
       workspace: text(v.workspace),
       what: text(v.what),
+      ...(range === undefined ? {} : { range: range as TextRange }),
     });
   }
   const time = modified.toISOString();
@@ -504,7 +510,7 @@ function noteSources(
   notes: Notes,
 ): NoteSource[] | string {
   const sources: NoteSource[] = [];
-  for (const { link, what } of requests) {
+  for (const { link, what, range } of requests) {
     const [agent = "", block] = (agentName(link) ?? "").split("#");
     const [machine, id] = splitName(agent) ?? [undefined, agent];
     const found = locate(id, machine);
@@ -518,15 +524,19 @@ function noteSources(
             source.link === link ||
             (block === undefined && sourceAgent(source.link) === agent),
         );
+    const marks = range ? { range } : {};
     if (found)
       sources.push({
         link: blockLink(`${found.target.label}:${id}`, block),
         agent: found.name,
         workspace: found.workspace,
         what,
+        ...marks,
       });
-    else if (held) sources.push({ ...held, link, what });
-    else return `no agent ${agent} on any machine`;
+    else if (held) {
+      const { range: _, ...names } = held;
+      sources.push({ ...names, link, what, ...marks });
+    } else return `no agent ${agent} on any machine`;
   }
   return sources;
 }

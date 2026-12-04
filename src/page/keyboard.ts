@@ -4299,10 +4299,11 @@ document.addEventListener("keydown", (e) => {
       return;
     }
     // C-c copies selected text. Only without a selection does it start
-    // C-c C-c. With emacs-selection, a text field's C-c is a prefix, as in
-    // Emacs, so C-c j , joins the region's lines, and M-w copies. C-x is
-    // always a prefix, as in Emacs: C-w kills the text.
-    const copies = !(text && savedEmacsSelection());
+    // C-c C-c. With emacs-selection, C-c is a prefix, as in Emacs, in a text
+    // field and on a page with a cursor in its text (KeyPage.point): so
+    // C-c j , joins the region's lines, C-c n n notes the selected text, and
+    // M-w copies. C-x is always a prefix, as in Emacs: C-w kills the text.
+    const copies = !(savedEmacsSelection() && (text || page.page.point));
     if (name === "C-c" && copies && hasSelectedText()) return;
     // With other cursors, a cancel key drops their regions or them first.
     if (quits(name) && dropCursors()) {

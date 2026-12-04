@@ -13,7 +13,14 @@
 import type { Entry } from "../conversation/entries.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentName } from "../view/agent-links.ts";
-import { isNoteOf, type Note, noteQuery, noteTitle } from "../view/notes.ts";
+import {
+  isNoteOf,
+  type Note,
+  noteQuery,
+  noteTitle,
+  type SourceRequest,
+  type TextRange,
+} from "../view/notes.ts";
 import type { TextEditor } from "./agent-panel.ts";
 import type { PrefixArg } from "./keys.ts";
 import { showMenu } from "./menu.ts";
@@ -43,7 +50,7 @@ import {
   toggleTaskOf,
 } from "./note.ts";
 import { openPalette } from "./palette.ts";
-import { createPoint, type Point } from "./point.ts";
+import { createPoint, type Place, type Point } from "./point.ts";
 import { store } from "./store.ts";
 
 /** Where the switch of C-c n b lives: one for every window and tab. */
@@ -71,7 +78,8 @@ type Command =
   | "into-note"
   | "toggle-margin"
   | "list-notes"
-  | "toggle-note-mono";
+  | "toggle-note-mono"
+  | "show-on-notes-page";
 
 export interface Margin {
   /**
@@ -93,10 +101,55 @@ export interface Margin {
   leave(back?: boolean): boolean;
   /** The selection goes to the block with the key `key`: the keys leave a note of another block. */
   selected(key: string | undefined): void;
-  /** N: a new note on a block, with a quote of its text or without, and its edit starts. */
-  write(source: { link: string; what: string }, quote?: string): Promise<void>;
+  /** N: a new note on a block, which marks a range of its text or none, and its edit starts. */
+  write(source: SourceRequest): Promise<void>;
   /** The edited note's editor while its field has the focus: the writing keys act on it. */
   focusedText(): TextEditor | null;
+}
+
+/** The highlight of the text that the notes mark (style.css). */
+const MARKED = "ama-noted";
+
+/**
+ * Where a range starts and ends in an element's text, as the offsets of its
+ * text nodes in a row, or null where it holds none of the text. A source's
+ * range counts in the text of its block's rendered Markdown (rangeIn).
+ */
+export function offsetsIn(el: HTMLElement, range: Range): TextRange | null {
+  const whole = document.createRange();
+  whole.selectNodeContents(el);
+  const inner = range.cloneRange();
+  if (inner.compareBoundaryPoints(Range.START_TO_START, whole) < 0)
+    inner.setStart(el, 0);
+  if (inner.compareBoundaryPoints(Range.END_TO_END, whole) > 0)
+    inner.setEnd(el, el.childNodes.length);
+  const before = document.createRange();
+  before.setStart(el, 0);
+  before.setEnd(inner.startContainer, inner.startOffset);
+  const start = before.toString().length;
+  const end = start + inner.toString().length;
+  return start < end ? [start, end] : null;
+}
+
+/** The range of `start` to `end` in an element's text, or null where the text is shorter now. */
+function rangeIn(el: HTMLElement, [start, end]: TextRange): Range | null {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let at = 0;
+  let started = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const next = at + (node as Text).length;
+    if (!started && start < next) {
+      range.setStart(node, start - at);
+      started = true;
+    }
+    if (started && end <= next) {
+      range.setEnd(node, end - at);
+      return range;
+    }
+    at = next;
+  }
+  return null;
 }
 
 function savedShows(): boolean {
@@ -120,8 +173,10 @@ export function createMargin(options: {
   area: () => { top: number; bottom: number };
   /** Runs a key's move: the view stops following its bottom. */
   hold: (action: () => void) => void;
-  /** The keys went back to the blocks: the block point takes them. */
-  back: () => void;
+  /** The keys went back to the blocks: the block point takes them, at `at` when given. */
+  back: (at?: Place) => void;
+  /** M-. left a note: M-, runs `goBack` to come back to it. */
+  jumped: (goBack: () => void) => void;
   /** Shows another address in the view's window. */
   open: (address: string) => void;
   copy: (text: string) => void;
@@ -205,6 +260,43 @@ export function createMargin(options: {
     echo,
     signal,
   });
+
+  /** The text that a note marks in the view's conversation: each source's block address and range. */
+  function marksOf(
+    note: Note,
+    agent: string,
+  ): { block: string; range: TextRange }[] {
+    return note.sources.flatMap((source) => {
+      const [, block] = (agentName(source.link) ?? "").split("#");
+      return block &&
+        source.range &&
+        isNoteOf({ ...note, sources: [source] }, agent)
+        ? [{ block, range: source.range }]
+        : [];
+    });
+  }
+
+  /** The range of the text that a mark names, in its block on the page, or null. */
+  function markedRange(mark: { block: string; range: TextRange }) {
+    const text = entries()?.querySelector<HTMLElement>(
+      `:scope > .entry[data-block="${CSS.escape(mark.block)}"] > .markdown`,
+    );
+    return text ? rangeIn(text, mark.range) : null;
+  }
+
+  /** The ranges that this view adds to the document's highlight of marked text. */
+  const marked = new Set<Range>();
+  function highlight(ranges: Range[]): void {
+    const all = CSS.highlights.get(MARKED) ?? new Highlight();
+    for (const range of marked) all.delete(range);
+    marked.clear();
+    for (const range of ranges) {
+      all.add(range);
+      marked.add(range);
+    }
+    CSS.highlights.set(MARKED, all);
+  }
+  signal.addEventListener("abort", () => highlight([]));
 
   /** The block address of the note's first source in the view's conversation. */
   function blockOf(note: Note, agent: string): string | null {
@@ -290,6 +382,14 @@ export function createMargin(options: {
       placeChildren(margin, nav ? [...els, nav as HTMLElement] : els);
     }
     for (const id of shown.keys()) if (!keep.has(id)) shown.delete(id);
+    // The text that the shown notes mark.
+    highlight(
+      shows && agent
+        ? notes
+            .flatMap((note) => marksOf(note, agent))
+            .flatMap((mark) => markedRange(mark) ?? [])
+        : [],
+    );
     if (current !== null && !keep.has(current)) {
       // lessismore: the edit of a note whose block left the page, as an
       // older page when the conversation's stream opened again, ends and
@@ -514,21 +614,11 @@ export function createMargin(options: {
     render();
   }
 
-  async function write(
-    source: { link: string; what: string },
-    quote?: string,
-  ): Promise<void> {
+  async function write(source: SourceRequest): Promise<void> {
     leave(false);
-    const body = quote
-      ? `${quote
-          .trimEnd()
-          .split("\n")
-          .map((line) => (line ? `> ${line}` : ">"))
-          .join("\n")}\n\n`
-      : "";
     let note: Note;
     try {
-      note = await createNote({ body, sources: [source] });
+      note = await createNote({ body: "", sources: [source] });
     } catch (err) {
       return echo(`Making the note failed: ${errorMessage(err)}`);
     }
@@ -543,12 +633,8 @@ export function createMargin(options: {
       return echo("The note is made. Its block does not show here");
     }
     current = note.id;
-    edit(note, el, body.length, true);
-    echo(
-      quote
-        ? "Quoted. Write on, and ESC is done"
-        : "Write the note. ESC is done, and an empty note goes again",
-    );
+    edit(note, el, 0, true);
+    echo("Write the note. ESC is done, and an empty note goes again");
   }
 
   /** C-c n l: the conversation's notes in the palette. A pick goes to its note, beside its block or on the notes page. */
@@ -687,10 +773,28 @@ export function createMargin(options: {
     "toggle-note-done": onNote((note) => void toggleDone(note, signal)),
     "note-labels": onNote((note) => editNoteLabels(note, signal)),
     "delete-note": onNote(removeNote),
-    // The note's block is the one beside it: the keys go back there.
-    "note-source": () => {
-      if (leave()) echo("The note's block, beside it");
-    },
+    // M-.: the keys go to the note's block, beside it, with the cursor at
+    // the text that the note marks, and M-, comes back to this place.
+    "note-source": onNote((note) => {
+      const place = point.save();
+      const top = view.scrollTop;
+      const agent = options.agent();
+      const [mark] = agent ? marksOf(note, agent) : [];
+      const range = mark && markedRange(mark);
+      leave(false);
+      options.back(
+        range ? [range.startContainer as Text, range.startOffset] : undefined,
+      );
+      options.jumped(() => {
+        if (!into(note.id)) return;
+        if (place) point.restoreTo(place);
+        view.scrollTop = top;
+      });
+      echo("The note's block, beside it. M-, goes back");
+    }),
+    "show-on-notes-page": onNote((note) =>
+      options.open(`/notes#note=${encodeURIComponent(note.id)}`),
+    ),
     "note-in-editor": onNote((note) => void openNoteFile(note, signal)),
     "leave-note": () => {
       const field = editor.current()?.field;

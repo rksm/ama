@@ -661,7 +661,9 @@ test("the notes routes make, list, change, and delete notes, and the stream tell
   const made = await post("/api/notes", {
     body: "# Relay\n\ndraft\n",
     labels: ["relay"],
-    sources: [{ link: "ama:fox-k7m2x#1.0.abc", what: "reply at 13:19" }],
+    sources: [
+      { link: "ama:fox-k7m2x#1.0.abc", what: "reply at 13:19", range: [3, 9] },
+    ],
   });
   expect(made.status).toBe(200);
   const { note } = await made.json();
@@ -675,6 +677,7 @@ test("the notes routes make, list, change, and delete notes, and the stream tell
         agent: "fox",
         workspace: "alpha",
         what: "reply at 13:19",
+        range: [3, 9],
       },
     ],
   });

@@ -889,7 +889,11 @@ export function noteEditor(options: {
       body: textOf(target),
       labels: target.base.labels,
       done: false,
-      sources: target.base.sources.map(({ link, what }) => ({ link, what })),
+      sources: target.base.sources.map(({ link, what, range }) => ({
+        link,
+        what,
+        ...(range ? { range } : {}),
+      })),
       section: target.base.section,
     };
   }

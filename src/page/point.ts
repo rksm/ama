@@ -29,7 +29,7 @@ import {
 
 type Direction = "forward" | "backward";
 /** A place in the text: a text node and an offset in it. */
-type Place = [node: Text, offset: number];
+export type Place = [node: Text, offset: number];
 
 /** Emacs's mark-ring-max. */
 const MARK_RING = 16;
@@ -87,6 +87,10 @@ export interface Point {
   toMatch(regex: RegExp): boolean;
   /** C-l: scrolls the point's line to the center, top, or bottom of its reading area in turn. */
   recenter(): void;
+  /** Puts the point at a place in the selected block's text, and brings it into view. */
+  put(place: Place): void;
+  /** Puts the point, or its region, back where save() found it, as M-, after M-. does. */
+  restoreTo(saved: TextSelection): void;
   /**
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
@@ -1586,6 +1590,18 @@ export function createPoint(options: {
       return true;
     },
     recenter,
+    put(place) {
+      const selection = document.getSelection();
+      if (!selection) return;
+      pending = undefined;
+      selection.collapse(...place);
+      marked = false;
+      settle();
+    },
+    restoreTo(saved) {
+      pending = saved;
+      restore();
+    },
     parts: () => [...new Set(allBlocks().map(options.part))],
     part: () => {
       const block = options.block();

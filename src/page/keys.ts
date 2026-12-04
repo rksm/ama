@@ -1697,7 +1697,7 @@ const MARGIN_NOTES = [
   {
     name: "note-block",
     label:
-      "Write a note on the selected block. With selected text in it: quote the text",
+      "Write a note on the selected block. With selected text in it: the note marks the text",
     keys: ["N", "C-c n n"],
   },
   {
@@ -1775,6 +1775,11 @@ export const CONVERSATION = [
     context: "note",
     commands: [
       { name: "leave-notes", label: "Back to the note's block", keys: ["ESC"] },
+      {
+        name: "show-on-notes-page",
+        label: "Show the note on the notes page",
+        keys: ["j"],
+      },
     ],
   },
   NOTE_EDITOR,

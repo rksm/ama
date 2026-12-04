@@ -1780,6 +1780,11 @@ a.work:focus-visible {
 ::highlight(isearch) {
   background-color: color-mix(in srgb, var(--needs) 40%, transparent);
 }
+/* The text of a block that a note marks (margin-notes.ts), as the notes
+   beside the blocks show it. */
+::highlight(ama-noted) {
+  background-color: color-mix(in srgb, var(--note) 28%, transparent);
+}
 /* Avy's marks (avy-ui.ts), in a layer over the windows: the matches while
    Robert types, then a label at each match, and with avy.background a
    veil that dims the window's text behind them. */
