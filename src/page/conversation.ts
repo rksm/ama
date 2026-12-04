@@ -101,7 +101,6 @@ import {
   createAgentPanel,
   createTextEditor,
   type Prompt,
-  post,
   postJson,
   type TextEditor,
 } from "./agent-panel.ts";
@@ -197,7 +196,13 @@ import {
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { deleteDialogKey, NEW_NOTE_ADDRESS, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
-import { createPinBox, firstWords, type PinItem } from "./pins.ts";
+import {
+  createPinBox,
+  firstWords,
+  notifyPins,
+  onPins,
+  type PinItem,
+} from "./pins.ts";
 import { createPoint } from "./point.ts";
 import { requestQuota } from "./quota.ts";
 import { quoteText } from "./quote.ts";
@@ -1540,6 +1545,17 @@ export function openConversation(
     }
     return "ok";
   }
+
+  if (closed)
+    onPins(
+      `${machine}/${pane}`,
+      (pins) => {
+        if (!closedEntry) return;
+        closedEntry = { ...closedEntry, pins };
+        update();
+      },
+      signal,
+    );
 
   return {
     title: headerTitle,
@@ -3462,7 +3478,10 @@ export function openConversation(
             },
             action: (what, address) => {
               if (what === "go-to") void goToPinned(address);
-              else void changePin("unpin", address);
+              else
+                void changePin("unpin", address).then((ok) => {
+                  if (ok) echo("Unpinned");
+                });
             },
             signal,
           })
@@ -3855,7 +3874,7 @@ export function openConversation(
       return node;
     }
 
-    /** The selected block's pin command says "unpin" on a pinned block, the one with the key `key`. A closed agent's and a subagent's page pin nothing. */
+    /** The selected block's pin command says "unpin" on a pinned block, the one with the key `key`. A closed agent's page only unpins, and a subagent's has no pins. */
     function showPinCommand(
       key: string | undefined = selectedItem()?.key,
     ): void {
@@ -3868,7 +3887,7 @@ export function openConversation(
               (block) => block.dataset.key === key,
             )?.dataset.block;
       const on = agentPins().some((p) => p.block === address);
-      command.hidden = readOnly;
+      command.hidden = subagentId !== null || (closed && !on);
       command.classList.toggle("on", on);
       const word = command.firstChild as Text;
       word.textContent = on ? "unpin " : "pin ";
@@ -3921,23 +3940,27 @@ export function openConversation(
       name?: string | null,
       title?: string,
     ): Promise<boolean> {
-      const error = await post(agentUrl(machine, pane, "pins"), {
-        action,
-        block: address,
-        ...(action === "rename" && { name: name ?? null }),
-        ...(action === "pin" && title && { title }),
-      });
-      if (error) echo(`The pin did not change: ${error}`);
-      return error === undefined;
+      try {
+        const { pins } = await postJson<{ pins: Pin[] }>(
+          agentUrl(machine, pane, "pins"),
+          {
+            action,
+            block: address,
+            ...(action === "rename" && { name: name ?? null }),
+            ...(action === "pin" && title && { title }),
+          },
+        );
+        if (closed) notifyPins(`${machine}/${pane}`, pins);
+        return true;
+      } catch (err) {
+        echo(`The pin did not change: ${errorMessage(err)}`);
+        return false;
+      }
     }
 
-    /** C-x r m: pins the selected block, or unpins it, also the pin box's. */
+    /** C-x r m: pins the selected block, or unpins it, also the pin box's. On a closed page, only unpins. */
     async function pinSelected(): Promise<void> {
       if (subagentId !== null) return echo("A subagent's page has no pins");
-      if (closed)
-        return echo(
-          "A closed agent's pins show, but only a live agent's change",
-        );
       const node = selectedBlock();
       if (!node) return echo("No block selected");
       if (node.matches(SIDE_BLOCKS))
@@ -3949,6 +3972,8 @@ export function openConversation(
       if (!address)
         return echo("This block can be pinned once it loads in full");
       const unpin = agentPins().some((p) => p.block === address);
+      if (closed && !unpin)
+        return echo("Only a live agent's blocks can be pinned");
       const block = pinnedBlock(address);
       // The list of all pins names the pin by its block's first words.
       const title = block
@@ -3990,22 +4015,26 @@ export function openConversation(
             label: "Go to the block",
             run: ([e]) => e && void goToPinned(e.block),
           },
-          {
-            label: "Rename",
-            run: ([e]) => {
-              if (e) renamePin(e.block, e.name);
-            },
-          },
           ...(!closed
             ? [
                 {
-                  label: "Unpin",
-                  run: (chosen: typeof entries) => {
-                    for (const e of chosen) void changePin("unpin", e.block);
+                  label: "Rename",
+                  run: ([e]: typeof entries) => {
+                    if (e) renamePin(e.block, e.name);
                   },
                 },
               ]
             : []),
+          {
+            label: "Unpin",
+            run: (chosen) => {
+              void (async () => {
+                for (const e of chosen) {
+                  if (await changePin("unpin", e.block)) echo("Unpinned");
+                }
+              })();
+            },
+          },
         ],
         // The list starts on the pin that the box shows.
         {
