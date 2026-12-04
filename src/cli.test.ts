@@ -1269,12 +1269,24 @@ test("notes parses each command, and refuses bad arguments with exit code 2", ()
   );
   expect(
     notes(
-      ["add", "--title", "T", "--label", "x", "--source", "ama:a", "--here"],
+      [
+        "add",
+        "--title",
+        "T",
+        "--section",
+        "Ideas",
+        "--label",
+        "x",
+        "--source",
+        "ama:a",
+        "--here",
+      ],
       { AMA_AGENT: "fox-k7m2x" },
     ),
   ).toEqual({
     action: "add",
     title: "T",
+    section: "Ideas",
     body: undefined,
     labels: ["x"],
     sources: ["ama:a", "ama:fox-k7m2x"],
@@ -1336,6 +1348,7 @@ test("notes Markdown lists the notes, and shows one with its sources", () => {
     body: "# Relay plan\n\nText\n",
     labels: ["relay"],
     done: true,
+    section: null,
     created: "2026-12-03T10:00:00.000Z",
     updated: "2026-12-03T10:00:00.000Z",
     sources: [
@@ -1360,6 +1373,12 @@ test("notes Markdown lists the notes, and shows one with its sources", () => {
     ].join("\n"),
   );
   expect(notesMarkdown([], [], now)).toBe("No notes.");
+  expect(notesMarkdown([{ ...note, section: "Ideas" }], [], now)).toContain(
+    "changed 2 h ago · in Ideas · from fox",
+  );
+  expect(noteMarkdown({ ...note, section: "Ideas" })).toStartWith(
+    "Note `relay-plan-k7m2x` #relay · done · section Ideas · changed",
+  );
   expect(noteMarkdown(note)).toBe(
     [
       `Note \`relay-plan-k7m2x\` #relay · done · changed ${when(Date.parse(note.updated))}`,
@@ -1416,6 +1435,7 @@ test("notes add, edit, and finish notes through the dashboard", async () => {
     expect(fake.seen[0]?.body).toEqual({
       body: "# Plan\n\nFrom a file\n",
       labels: ["x"],
+      section: null,
       sources: [{ link: "ama:fox-k7m2x" }],
     });
 

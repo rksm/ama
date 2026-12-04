@@ -743,6 +743,7 @@ test("the notes routes make, list, change, and delete notes, and the stream tell
     body: "old\n",
     labels: [],
     done: false,
+    section: null,
     sources: [gone],
   });
   const copied = await post("/api/notes", {
@@ -750,10 +751,28 @@ test("the notes routes make, list, change, and delete notes, and the stream tell
     sources: [{ link: gone.link, what: gone.what }],
   });
   expect((await copied.json()).note.sources).toEqual([gone]);
+  // A link to its whole conversation takes them too, as a new note in the
+  // conversation's section does, and a link to another block does not.
+  const whole = await post("/api/notes", {
+    section: null,
+    sources: [{ link: "ama:storm:gone-k7m2x" }],
+  });
+  expect((await whole.json()).note.sources).toEqual([
+    { ...gone, link: "ama:storm:gone-k7m2x", what: null },
+  ]);
   expect(
-    (await post("/api/notes", { sources: [{ link: "ama:storm:gone-k7m2x" }] }))
-      .status,
+    (
+      await post("/api/notes", {
+        sources: [{ link: "ama:storm:gone-k7m2x#3.0.abc" }],
+      })
+    ).status,
   ).toBe(400);
+  const named = await post("/api/notes", {
+    body: "# Mine\n",
+    section: "Relay",
+  });
+  expect((await named.json()).note.section).toBe("Relay");
+  expect((await post("/api/notes", { section: " Relay" })).status).toBe(400);
   expect(
     (await post(`/api/notes/${note.id}`, { action: "done", done: true }))
       .status,
@@ -788,6 +807,7 @@ test("POST a note's editor opens its file in $EDITOR", async () => {
     body: "draft\n",
     labels: [],
     done: false,
+    section: null,
     sources: [],
   });
   const res = await post(`/api/notes/${note.id}/editor`, {});

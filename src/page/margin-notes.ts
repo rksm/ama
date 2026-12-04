@@ -642,7 +642,7 @@ export function createMargin(options: {
           },
           {
             label: "Delete it",
-            key: "D",
+            key: "k",
             run: () => removeNote(it.note),
           },
         ]);

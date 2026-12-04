@@ -11,8 +11,9 @@
 // edit it, N writes a note with a quote of the
 // selected text, an edit keeps a change that comes from elsewhere meanwhile,
 // and C-c n b and C-c n l hide and list the notes. The notes page lists
-// every note in groups, edits and writes notes, filters them, and goes to a
-// note's block. It stops only its own units.
+// every note in groups, adds sections and notes, edits and deletes notes,
+// filters, groups, and sorts them through the palette, and goes to a note's
+// block. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -186,6 +187,12 @@ const FIELD = `document.querySelector("textarea.note-src")`;
 const POINT = `(() => { const s = getSelection(); const node = s.focusNode; const el = node instanceof Element ? node : node?.parentElement; return { text: node instanceof Text ? node.data : "", inNote: !!el?.closest(".mnote"), link: el?.closest("a")?.textContent ?? null }; })()`;
 const point = () =>
   js<{ text: string; inNote: boolean; link: string | null }>(POINT);
+/** Whether the palette is open and asks for `placeholder`. */
+const asks = (placeholder: string) =>
+  `document.getElementById("palette").open && document.getElementById("palette-input").placeholder === ${JSON.stringify(placeholder)}`;
+/** Whether a confirmation dialog is open, one that says `text` when given. */
+const confirming = (text = "") =>
+  `[...document.querySelectorAll("dialog.confirm")].some((d) => d.open && d.textContent.includes(${JSON.stringify(text)}))`;
 
 /** Selects the conversation's block at `address`, with the keys in the blocks. */
 async function selectBlock(address: string) {
@@ -324,6 +331,17 @@ test("x marks the note done and active again, and C-c C-c checks the box on the 
   await until(
     `${noteEl(plan)}.querySelector("li.task > input").checked === true`,
   );
+});
+
+test("k in a note beside its block asks to delete the note, not to close the agent", async () => {
+  await press("k");
+  await until(confirming("Relay plan"));
+  expect(
+    await js<boolean>(`document.getElementById("close-dialog").open`),
+  ).toBe(false);
+  await press("n");
+  await until(`!${confirming()}`);
+  expect(await noteById(plan)).toBeDefined();
 });
 
 test("e edits the note at the cursor, it saves as you type, and ESC renders it with the cursor in place", async () => {
@@ -567,67 +585,160 @@ test("C-' on the notes page jumps into a note's text, and from a note's edit int
   expect((await point()).text).toContain("Milk");
 });
 
-test("c writes a new note on the notes page, and an empty one goes again", async () => {
-  const before = (await notes()).length;
-  await press("c");
-  await until(`document.activeElement === ${FIELD}`);
+const headings = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".np-group .title")].map((g) => g.textContent)`,
+  );
+
+test("A adds a section with its first note, and a adds a note to the section at the cursor", async () => {
+  await press("A");
+  await until(asks("The new section's name"));
+  await type("Ideas");
+  await press("RET");
+  await until(asks("The new note's title"));
   await type("Fresh note");
+  await press("RET");
+  await until(`document.activeElement === ${FIELD}`);
+  expect(await js<string>(`${FIELD}.value`)).toBe("# Fresh note\n\n");
+  await type("Body");
   await waitFor(
-    async () => (await notes()).some((n) => n.body === "Fresh note"),
-    "the new note",
+    async () =>
+      (await notes()).some(
+        (n) => n.section === "Ideas" && n.body === "# Fresh note\n\nBody",
+      ),
+    "the section's first note",
   );
   await press("ESC");
   await until(`!${FIELD}`);
-  expect((await notes()).length).toBe(before + 1);
-  await press("c");
+  expect(await headings()).toContain("Ideas");
+  await press("a");
+  await until(asks("The new note's title"));
+  await type("Second");
+  await press("RET");
   await until(`document.activeElement === ${FIELD}`);
   await press("ESC");
+  await until(`!${FIELD}`);
   await waitFor(
-    async () => (await notes()).length === before + 1,
-    "no empty note",
+    async () =>
+      (await notes()).filter((n) => n.section === "Ideas").length === 2,
+    "the section's second note",
+  );
+  await until(
+    `document.querySelectorAll('.np-note[data-group="n:Ideas"]').length === 2`,
   );
 });
 
 test("a note deleted elsewhere during its edit keeps its field on the notes page", async () => {
   const before = (await notes()).length;
-  await press("c");
-  await until(`document.activeElement === ${FIELD}`);
+  await press("a");
+  await until(asks("The new note's title"));
   await type("Doomed");
-  await waitFor(
-    async () => (await notes()).some((n) => n.body === "Doomed"),
-    "the new note",
-  );
-  const doomed = (await notes()).find((n) => n.body === "Doomed");
-  if (!doomed) throw new Error("no doomed note");
-  await api(`api/notes/${doomed.id}`, { action: "delete" });
+  await press("RET");
+  await until(`document.activeElement === ${FIELD}`);
+  let doomed: Note | undefined;
+  await waitFor(async () => {
+    doomed = (await notes()).find((n) => n.body.startsWith("# Doomed"));
+    return !!doomed;
+  }, "the new note");
+  await api(`api/notes/${doomed?.id}`, { action: "delete" });
   await until(
     `document.getElementById("echo").textContent.includes("deleted elsewhere")`,
   );
   // The field stays, with the focus, and takes more keys.
-  await type(" still here");
-  expect(await js<string>(`${FIELD}.value`)).toBe("Doomed still here");
+  await type("still here");
+  expect(await js<string>(`${FIELD}.value`)).toBe("# Doomed\n\nstill here");
   expect(await js<boolean>(`document.activeElement === ${FIELD}`)).toBe(true);
   await press("ESC");
   await until(`!${FIELD}`);
   expect((await notes()).length).toBe(before);
 });
 
-test("t d shows the done notes too, and / searches the notes", async () => {
-  const fresh = (await notes()).find((n) => n.body === "Fresh note");
+test("t d, t g, and t s pick in the palette, and / searches the notes", async () => {
+  const fresh = (await notes()).find((n) => n.body.startsWith("# Fresh note"));
   if (!fresh) throw new Error("no fresh note");
   await api(`api/notes/${fresh.id}`, { action: "done", done: true });
-  await until(`document.querySelectorAll(".np-note").length === 4`);
-  await press("t d");
+  const all = (await notes()).length;
+  await until(`document.querySelectorAll(".np-note").length === ${all - 1}`);
+  const pick = async (keys: string, placeholder: string, typed: string) => {
+    await press(keys);
+    await until(asks(placeholder));
+    await type(typed);
+    await press("RET");
+    await until(`!document.getElementById("palette").open`);
+  };
+  await pick("t d", "Show the notes", "done");
   await until(`location.search.includes("state=done")`);
   await until(`document.querySelectorAll(".np-note").length === 1`);
-  await press("t d");
+  await pick("t d", "Show the notes", "all");
   await until(`location.search.includes("state=all")`);
-  await until(`document.querySelectorAll(".np-note").length === 5`);
+  await until(`document.querySelectorAll(".np-note").length === ${all}`);
+  // The palette starts on the grouping that shows.
+  await press("t g");
+  await until(asks("Group by"));
+  expect(
+    await js<string>(
+      `document.querySelector("#palette-list li[aria-selected=true] .label").textContent`,
+    ),
+  ).toBe("Section");
+  await press("C-g");
+  await until(`!document.getElementById("palette").open`);
+  await pick("t g", "Group by", "label");
+  await until(`location.search.includes("group=label")`);
+  await pick("t s", "Sort by", "title");
+  await until(`location.search.includes("sort=title")`);
+  await pick("t g", "Group by", "section");
+  await pick("t s", "Sort by", "place");
+  await until(
+    `!location.search.includes("group=") && !location.search.includes("sort=")`,
+  );
   await press("/");
   await type("groceries");
   await until(`document.querySelectorAll(".np-note").length === 1`);
   await press("RET");
   await press("ESC");
+});
+
+test("a on a conversation's note adds a note on the conversation, and k deletes it after the dialog", async () => {
+  await load(new URL(`/notes#note=${plan}`, base).href);
+  await until(
+    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
+  );
+  const group = await js<string>(
+    `document.querySelector(".np-note.selected").dataset.group`,
+  );
+  await press("a");
+  await until(asks("The new note's title"));
+  await type("On the relay");
+  await press("RET");
+  await until(`document.activeElement === ${FIELD}`);
+  await press("ESC");
+  await until(`!${FIELD}`);
+  let made: Note | undefined;
+  await waitFor(async () => {
+    made = (await notes()).find((n) => n.body === "# On the relay\n\n");
+    return !!made;
+  }, "the note on the conversation");
+  const link = (await noteById(plan))?.sources[0]?.link.split("#")[0];
+  expect(made?.section).toBe(null);
+  expect(made?.sources.map((s) => s.link)).toEqual([link as string]);
+  expect(
+    await js<string>(
+      `document.querySelector(".np-note.selected").dataset.group`,
+    ),
+  ).toBe(group);
+  // k asks first: n keeps the note, and y deletes it.
+  await press("k");
+  await until(confirming("On the relay"));
+  await press("n");
+  await until(`!${confirming()}`);
+  expect(await noteById(made?.id ?? "")).toBeDefined();
+  await press("k");
+  await until(confirming("On the relay"));
+  await press("y");
+  await waitFor(
+    async () => !(await noteById(made?.id ?? "")),
+    "the deleted note",
+  );
 });
 
 test("M-. goes from a note on the notes page to its block in its conversation", async () => {
@@ -642,17 +753,43 @@ test("M-. goes from a note on the notes page to its block in its conversation", 
   );
 });
 
-test("C-c n s on the overview opens the notes page with a new note", async () => {
+test("C-c n s on the overview opens the notes page and asks for a section, also a new one", async () => {
   await load(new URL("/", base).href);
   await until(`!!document.querySelector(".overview")`);
-  const before = (await notes()).length;
   await press("C-c n s");
   await until(`location.pathname === "/notes"`);
-  await until(`document.activeElement === ${FIELD}`);
+  await until(asks("The note's section, or a new section's name"));
+  const entries = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.textContent)`,
+  );
+  expect(entries).toContain("Ideas");
+  await type("Errands");
+  await press("RET");
+  await until(asks("The new note's title"));
   await type("From the overview");
+  await press("RET");
+  await until(`document.activeElement === ${FIELD}`);
   await press("ESC");
   await waitFor(
-    async () => (await notes()).length === before + 1,
+    async () =>
+      (await notes()).some(
+        (n) => n.section === "Errands" && n.body === "# From the overview\n\n",
+      ),
     "the note from the overview",
+  );
+  // An existing section takes the next note.
+  await press("C-c n s");
+  await until(asks("The note's section, or a new section's name"));
+  await type("Ideas");
+  await press("RET");
+  await until(asks("The new note's title"));
+  await type("Third idea");
+  await press("RET");
+  await until(`document.activeElement === ${FIELD}`);
+  await press("ESC");
+  await waitFor(
+    async () =>
+      (await notes()).filter((n) => n.section === "Ideas").length === 3,
+    "the section's third note",
   );
 });

@@ -893,10 +893,11 @@ export const NOTES_PAGE = {
   keys: ["C-c n a"],
 } as const;
 
-/** Writes a new note without a conversation, on the notes page. Every page binds it. */
+/** Writes a new note on the notes page, in a section that the palette asks for. Every page binds it. */
 export const NEW_NOTE = {
   name: "new-note",
-  label: "Write a new note without a conversation, on the notes page",
+  label:
+    "Write a new note on the notes page, in a section that you pick or name",
   keys: ["C-c n s"],
 } as const;
 
@@ -919,7 +920,7 @@ const NOTE_LABELS = {
 const DELETE_NOTE = {
   name: "delete-note",
   label: "Delete the note, after a question",
-  keys: ["D", "C-c C-d"],
+  keys: ["k", "C-c C-d"],
 } as const;
 const TOGGLE_TASK = {
   name: "toggle-task",
@@ -2627,15 +2628,26 @@ export const NOTES = [
     title: "The notes",
     context: "list",
     commands: [
-      { ...NEW_NOTE, keys: ["c", "C-c n s"] },
+      {
+        name: "add-note",
+        label:
+          "Add a note to the section of the note or the group at the cursor, after its title",
+        keys: ["a"],
+      },
+      {
+        name: "add-section",
+        label: "Add a section, after its name and its first note's title",
+        keys: ["A"],
+      },
+      NEW_NOTE,
       {
         name: "search",
         label: "Filter the notes by their text",
         keys: ["/", "C-s"],
       },
       {
-        name: "cycle-state",
-        label: "Show active, done, or all notes, in turn",
+        name: "show-state",
+        label: "Show active, done, or all notes",
         keys: ["t d"],
       },
       {
@@ -2645,12 +2657,12 @@ export const NOTES = [
         keys: ["t l"],
       },
       {
-        name: "cycle-group",
-        label: "Group by conversation, label, day, status, or not at all",
+        name: "group-by",
+        label: "Group by section, label, day, status, or not at all",
         keys: ["t g"],
       },
       {
-        name: "cycle-sort",
+        name: "sort-by",
         label: "Sort by place, last change, newest, or title",
         keys: ["t s"],
       },

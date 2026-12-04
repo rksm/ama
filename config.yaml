@@ -527,6 +527,7 @@ keys:
     stats: []
     quota: []
     notes: [C-c n a]
+    new-note: [C-c n s]
     manage-global-mcp: []
     reset-filters: []
     reload: [g]
@@ -678,14 +679,13 @@ keys:
     toggle-task: [C-c C-c]
     toggle-note-done: [x, C-c C-t]
     note-labels: [l, C-c C-q]
-    delete-note: [D, C-c C-d]
+    delete-note: [k, C-c C-d]
     note-source: [M-.]
     note-in-editor: ["C-c '"]
     leave-note: [ESC, C-g]
     filter-label: [t l]
   # The overview at /.
   overview:
-    new-note: [C-c n s]
     next-waiting: [N]
     previous-waiting: [P]
     jump: [M-j]
@@ -726,7 +726,6 @@ keys:
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
-    new-note: [C-c n s]
     leave-notes: [ESC]
     note-block: [N, C-c n n]
     into-note: [C-c n o]
@@ -778,13 +777,11 @@ keys:
     quota-window: []
   # The Recently closed page at /closed.
   closed:
-    new-note: [C-c n s]
     show-log: []
     conversation: [v, RET]
     forget: [k y]
   # The stats page at /stats.
   stats:
-    new-note: [C-c n s]
     conversation: [v, RET]
     range: [t r]
     add-filter: [f]
@@ -793,7 +790,6 @@ keys:
     fetch-prices: []
   # The quota page at /quota.
   quota:
-    new-note: [C-c n s]
     windows-span: [v]
     windows-earlier: ["["]
     windows-later: ["]"]
@@ -801,7 +797,6 @@ keys:
     fetch-quota: [g]
   # The search of all sessions at /search.
   search:
-    new-note: [C-c n s]
     conversation: [v, RET]
     copy-file: [w f]
     copy-file-line: [w l]
@@ -814,10 +809,10 @@ keys:
     reset-search: [s-k]
   # The notes page at /notes.
   notes:
-    new-note: [c, C-c n s]
-    cycle-state: [t d]
-    cycle-group: [t g]
-    cycle-sort: [t s]
+    add-note: [a]
+    add-section: [A]
+    show-state: [t d]
+    sort-by: [t s]
     toggle-note-mono: [t m]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.

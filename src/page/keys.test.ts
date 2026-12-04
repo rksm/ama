@@ -632,7 +632,8 @@ describe("lookup", () => {
         { key: "n a", label: "Open the notes page" },
         {
           key: "n s",
-          label: "Write a new note without a conversation, on the notes page",
+          label:
+            "Write a new note on the notes page, in a section that you pick or name",
         },
         { key: "←" },
         { key: "→" },

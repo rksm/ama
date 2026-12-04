@@ -34,6 +34,8 @@ import {
   readNoteDraft,
   readNoteFilters,
   type SourceRequest,
+  sectionError,
+  sourceAgent,
 } from "../view/notes.ts";
 import { labelError, splitName } from "../view/view.ts";
 import type { Located } from "./actions.ts";
@@ -53,7 +55,7 @@ export interface NotesChange {
 export type NoteFields = Omit<Note, "id" | "rev">;
 
 /** The keys of the front matter that a note reads. It keeps the others as they are. */
-const KNOWN = ["created", "updated", "done", "labels", "sources"];
+const KNOWN = ["created", "updated", "done", "labels", "section", "sources"];
 /** The keys of a source, each text or null. A source holds no others. */
 const SOURCE_KEYS = ["link", "agent", "workspace", "what"];
 
@@ -109,6 +111,9 @@ export function parseNoteFile(
   if (bad) return `its labels: ${bad}`;
   const done = front.done ?? false;
   if (typeof done !== "boolean") return "its done is neither true nor false";
+  const section = front.section ?? null;
+  const badSection = section === null ? null : sectionError(section);
+  if (badSection) return `its section: ${badSection}`;
   const listed = front.sources ?? [];
   if (!Array.isArray(listed)) return "its sources are no list";
   const sources: NoteSource[] = [];
@@ -142,6 +147,7 @@ export function parseNoteFile(
       created: isoTime(front.created, time),
       updated: isoTime(front.updated, time),
       sources,
+      section: section as string | null,
     },
     extra,
   };
@@ -152,8 +158,17 @@ export function noteFile(
   fields: NoteFields,
   extra: Record<string, unknown>,
 ): string {
-  const { body, created, updated, done, labels, sources } = fields;
-  const front = { created, updated, done, labels, sources, ...extra };
+  const { body, created, updated, done, labels, sources, section } = fields;
+  // A note without a section has no key for it.
+  const front = {
+    created,
+    updated,
+    done,
+    labels,
+    ...(section === null ? {} : { section }),
+    sources,
+    ...extra,
+  };
   // Bun writes "key: " before a nested value; the space helps nobody.
   const yaml = Bun.YAML.stringify(front, null, 2)
     .replace(/ +$/gm, "")
@@ -465,7 +480,8 @@ export type Locate = (id: string, machine?: string) => Located | undefined;
  * with the machine's label, or why one names no agent that the dashboard
  * knows. A link as a note holds it keeps the note's names, also when its
  * agent was forgotten or its machine has not connected yet, as in the copy
- * of a note whose edit met another change.
+ * of a note whose edit met another change. So does a link to the whole
+ * conversation of a note's agent, as for a new note in its section.
  */
 function noteSources(
   requests: SourceRequest[],
@@ -482,7 +498,11 @@ function noteSources(
       notes
         .snapshot()
         .notes.flatMap((note) => note.sources)
-        .find((source) => source.link === link);
+        .find(
+          (source) =>
+            source.link === link ||
+            (block === undefined && sourceAgent(source.link) === agent),
+        );
     if (found)
       sources.push({
         link: blockLink(`${found.target.label}:${id}`, block),
@@ -490,7 +510,7 @@ function noteSources(
         workspace: found.workspace,
         what,
       });
-    else if (held) sources.push({ ...held, what });
+    else if (held) sources.push({ ...held, link, what });
     else return `no agent ${agent} on any machine`;
   }
   return sources;

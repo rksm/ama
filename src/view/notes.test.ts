@@ -17,6 +17,7 @@ const note = (over: Partial<Note>): Note => ({
   body: "",
   labels: [],
   done: false,
+  section: null,
   created: "2026-12-03T10:00:00.000Z",
   updated: "2026-12-03T10:00:00.000Z",
   sources: [],
@@ -115,6 +116,15 @@ test("the filters read the query and filter the notes", () => {
       (n) => n.id,
     ),
   ).toEqual(["1", "2"]);
+  // The search finds a note by its section's name too.
+  expect(
+    filterNotes([note({ id: "5", section: "Ideas" }), ...notes], {
+      agent: null,
+      labels: [],
+      state: "all",
+      search: "idea",
+    }).map((n) => n.id),
+  ).toEqual(["5"]);
   for (const bad of ["agent=a:b#1", "state=open", "label=Bad", "label=none,b"])
     expect(readNoteFilters(new URLSearchParams(bad)).errors).toHaveLength(1);
 });
@@ -124,6 +134,7 @@ test("a draft and a change are checked", () => {
     body: "",
     labels: [],
     done: false,
+    section: null,
     sources: [],
   });
   expect(
@@ -136,8 +147,14 @@ test("a draft and a change are checked", () => {
     body: "# T",
     labels: ["a"],
     done: false,
+    section: null,
     sources: [{ link: "ama:fox-k7m2x#1.0.abc", what: "reply at 13:19" }],
   });
+  expect(readNoteDraft({ section: "Ideas" })).toMatchObject({
+    section: "Ideas",
+  });
+  for (const section of ["", " Ideas", "a\nb", "x".repeat(81), 3])
+    expect(readNoteDraft({ section })).toBeString();
   expect(readNoteDraft({ labels: ["Bad"] })).toBeString();
   expect(readNoteDraft({ sources: [{ link: "https://x" }] })).toBeString();
   expect(

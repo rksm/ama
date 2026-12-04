@@ -195,7 +195,7 @@ import {
   openGlobalMcpDialog,
 } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import { NEW_NOTE_ADDRESS, NOTE_FIELD } from "./note.ts";
+import { deleteDialogKey, NEW_NOTE_ADDRESS, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
 import { createPinBox, firstWords, type PinItem } from "./pins.ts";
 import { createPoint } from "./point.ts";
@@ -6501,15 +6501,16 @@ export function openConversation(
             return true;
           },
         }),
-        // The Rewind, Close, and Switch dialogs: y confirms, n and C-g
-        // cancel, as ESC does. The Fork dialog: C-g cancels.
+        // The Rewind, Close, Switch, and note's Delete dialogs: y confirms,
+        // n and C-g cancel, as ESC does. The Fork dialog: C-g cancels.
         dialogKey: (name) => {
           if (!rewindDialog.open)
             return (
               envrcDialogKey(name) ||
               forkDialogKey(name) ||
               closeDialogKey(name) ||
-              switchDialogKey(name)
+              switchDialogKey(name) ||
+              deleteDialogKey(name)
             );
           const answer =
             name === "y"
@@ -6521,7 +6522,7 @@ export function openConversation(
           return answer !== "";
         },
         helpNote:
-          "In the Rewind, Close, and Switch dialogs, y confirms and n cancels.",
+          "In the Rewind, Close, Switch, and note's Delete dialogs, y confirms and n cancels.",
       },
       signal,
     );

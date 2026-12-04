@@ -17,7 +17,7 @@ import {
   noteTitle,
   sourceAgent,
 } from "../view/notes.ts";
-import { splitName } from "../view/view.ts";
+import { age, splitName } from "../view/view.ts";
 import {
   AnswerError,
   createTextEditor,
@@ -439,7 +439,7 @@ export const noteActs = (menu: boolean) =>
   `<span class="note-acts"><button type="button" data-act="edit" title="Edit the note (e)">edit</button>${
     menu
       ? '<button type="button" data-act="more" title="Labels, done, delete">⋯</button>'
-      : '<button type="button" data-act="labels" title="Its labels (l)">labels</button><button type="button" data-act="delete" title="Delete it (D)">delete</button>'
+      : '<button type="button" data-act="labels" title="Its labels (l)">labels</button><button type="button" data-act="delete" title="Delete it (k)">delete</button>'
   }</span>`;
 
 // ---------------------------------------------------------------------------
@@ -538,27 +538,79 @@ export function editNoteLabels(note: Note, signal: AbortSignal): void {
 }
 
 /** Asks whether to delete a note, in the palette, and deletes it. */
+// The question before a note goes, as the Close dialog asks before an agent
+// goes (close-dialog.ts). Cancel has the focus, so Enter does not delete by
+// accident, and y deletes (deleteDialogKey).
+const deleteDialog = document.createElement("dialog");
+deleteDialog.className = "modal confirm";
+deleteDialog.setAttribute("aria-labelledby", "delete-note-title");
+deleteDialog.innerHTML = `
+  <form method="dialog">
+    <strong id="delete-note-title">Delete this note?</strong>
+    <p class="close-work" data-title></p>
+    <p class="muted" data-where></p>
+    <p>Its file goes from the notes' folder.</p>
+    <div class="panel-row">
+      <button type="submit" value="cancel" autofocus>Cancel</button>
+      <button type="submit" value="delete" class="danger">Delete</button>
+    </div>
+  </form>`;
+document.body.append(deleteDialog);
+
+/** The note that the open dialog asks about, and the signal of the buffer that asked. */
+let deleting: { note: Note; signal: AbortSignal } | null = null;
+
+/** k: asks whether to delete `note`, in the dialog. When `signal` aborts, the dialog closes and the note stays. */
 export function deleteNote(note: Note, signal: AbortSignal): void {
-  const title = shortTitle(note);
-  openPalette(
-    [
-      { label: "Keep it", run: () => {} },
-      {
-        label: `Delete the note ${title}`,
-        run: async () => {
-          const error = await post(noteUrl(note.id), { action: "delete" });
-          echo(
-            error ? `Deleting the note failed: ${error}` : `Deleted ${title}`,
-            false,
-            signal,
-          );
-        },
-      },
-    ],
-    `Delete the note ${title}?`,
-    { signal },
-  );
+  if (signal.aborted || deleteDialog.open) return;
+  const asked = { note, signal };
+  deleting = asked;
+  signal.addEventListener("abort", () => {
+    if (deleting !== asked) return;
+    deleting = null;
+    deleteDialog.close();
+  });
+  const source = note.sources[0];
+  const where =
+    note.section !== null
+      ? `In the section ${note.section}`
+      : source
+        ? `On ${source.what ?? "the conversation"} of ${source.agent ?? sourceAgent(source.link) ?? "an agent"}`
+        : "Without a conversation";
+  const lines = note.body.split("\n").filter(Boolean).length;
+  (deleteDialog.querySelector("[data-title]") as HTMLElement).textContent =
+    noteTitle(note.body);
+  (deleteDialog.querySelector("[data-where]") as HTMLElement).textContent =
+    `${where}, ${lines} ${lines === 1 ? "line" : "lines"}, last changed ${age(Date.parse(note.updated), Date.now())}.`;
+  deleteDialog.returnValue = "";
+  deleteDialog.showModal();
 }
+
+/** The dialog's keys while it is open: y deletes, n and C-g cancel, as ESC does. Returns whether it took the key. */
+export function deleteDialogKey(name: string): boolean {
+  if (!deleteDialog.open) return false;
+  const answer =
+    name === "y" ? "delete" : name === "n" || name === "C-g" ? "cancel" : "";
+  if (answer) deleteDialog.close(answer);
+  return answer !== "";
+}
+
+// The form closes the dialog with the button's value. Escape leaves the "" set above.
+deleteDialog.addEventListener("close", async () => {
+  // The close event comes in a task of its own: when the dialog opened again
+  // before it came, it belongs to the earlier question.
+  if (deleteDialog.open) return;
+  const asked = deleting;
+  deleting = null;
+  if (!asked || deleteDialog.returnValue !== "delete") return;
+  const title = shortTitle(asked.note);
+  const error = await post(noteUrl(asked.note.id), { action: "delete" });
+  echo(
+    error ? `Deleting the note failed: ${error}` : `Deleted ${title}`,
+    false,
+    asked.signal,
+  );
+});
 
 /** C-c ': the note's file in the server's $EDITOR. */
 export async function openNoteFile(
@@ -798,6 +850,7 @@ export function noteEditor(options: {
       labels: target.base.labels,
       done: false,
       sources: target.base.sources.map(({ link, what }) => ({ link, what })),
+      section: target.base.section,
     };
   }
 

@@ -47,6 +47,7 @@ test("a file round-trips, with the keys that the note does not know", () => {
     body: "# Title\n\nText\n",
     labels: ["a", "b"],
     done: true,
+    section: null,
     created: "2026-12-03T15:37:30.000Z",
     updated: "2026-12-03T16:00:00.000Z",
     sources: [
@@ -64,6 +65,23 @@ test("a file round-trips, with the keys that the note does not know", () => {
     new Date(0),
   );
   expect(again).toEqual(parsed);
+});
+
+test("a section that Robert named stands in the file, and none leaves no key", () => {
+  const fields = {
+    body: "# Plan\n",
+    labels: [],
+    done: false,
+    section: "Ideas: next week",
+    created: "2026-12-03T15:37:30.000Z",
+    updated: "2026-12-03T15:37:30.000Z",
+    sources: [],
+  };
+  const file = noteFile(fields, {});
+  expect(file).toContain('section: "Ideas: next week"');
+  const parsed = parseNoteFile(file, new Date(0));
+  expect(typeof parsed !== "string" && parsed.fields).toEqual(fields);
+  expect(noteFile({ ...fields, section: null }, {})).not.toContain("section");
 });
 
 test("a file without front matter is a note, and a bad one is none", () => {
@@ -92,6 +110,7 @@ test("a known key that the note cannot hold makes the file no note, so no write 
     'its labels: a label holds 1 to 30 lowercase letters, digits, "-", or "_", not "Urgent"',
   );
   expect(front("done: yes")).toBe("its done is neither true nor false");
+  expect(front("section: [a]")).toStartWith("its section: a section's name");
   expect(front("sources: ama:storm:fox-k7m2x")).toBe("its sources are no list");
   expect(front("sources:\n  - link: nope")).toStartWith(
     'its source "nope" is no agent link',
@@ -122,6 +141,7 @@ test("create, edit, append, label, finish, and delete a note", async () => {
     body: "# Relay plan\n\nFirst\n",
     labels: ["relay"],
     done: false,
+    section: null,
     sources: [source],
   });
   expect(made.id).toMatch(/^relay-plan-[a-z0-9]{5}$/);
@@ -179,6 +199,7 @@ test("a scan reads the edits by hand once, and reports the bad files", async () 
     body: "One\n",
     labels: [],
     done: false,
+    section: null,
     sources: [],
   });
   changes = [];
@@ -225,6 +246,7 @@ test("a folder that cannot be read keeps its notes, with a problem, until a read
     body: "One\n",
     labels: [],
     done: false,
+    section: null,
     sources: [],
   });
   changes = [];
@@ -244,7 +266,13 @@ test("a folder that cannot be read keeps its notes, with a problem, until a read
 });
 
 test("another folder replaces all notes", async () => {
-  await notes.create({ body: "One\n", labels: [], done: false, sources: [] });
+  await notes.create({
+    body: "One\n",
+    labels: [],
+    done: false,
+    sources: [],
+    section: null,
+  });
   let folder = join(dir, "notes");
   const moved = new Notes(
     () => folder,

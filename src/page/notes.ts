@@ -3,6 +3,8 @@
 // filters, groups, and sorts the notes, and its filters live in the
 // address, as src/view/notes.ts names them, with the grouping and the sort.
 // The address's hash #note=<id> selects a note, and #new starts a new one.
+// The default grouping shows the sections: a note's section is the one that
+// Robert named for it, else its conversation's.
 //
 // It is a page module as frame.ts says. openNotes opens the tab's one
 // buffer of the page, which holds what every window on it shares: the
@@ -25,6 +27,7 @@ import {
   noteQuery,
   noteTitle,
   readNoteFilters,
+  sectionError,
   sourceAgent,
 } from "../view/notes.ts";
 import {
@@ -61,9 +64,9 @@ import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, showMenu } from "./menu.ts";
 import {
   createNote,
+  deleteDialogKey,
   deleteNote,
   doneBox,
-  dropEmpty,
   dropsSelection,
   editNoteLabels,
   monoEdit,
@@ -84,12 +87,17 @@ import {
   toggleDone,
   toggleTaskOf,
 } from "./note.ts";
-import { openActions } from "./palette.ts";
+import {
+  openActions,
+  openPalette,
+  type PaletteEntry,
+  pickOption,
+} from "./palette.ts";
 import { createPoint } from "./point.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
-const GROUPS = ["conversation", "label", "day", "status", "none"] as const;
+const GROUPS = ["section", "label", "day", "status", "none"] as const;
 type Grouping = (typeof GROUPS)[number];
 const SORTS = {
   place: "place in the conversation",
@@ -135,7 +143,7 @@ const MARKUP = `
     </span>
     <span class="spacer"></span>
     <span class="zone quiet">
-      <button type="button" class="segment" data-command="new-note" title="A new note without a conversation">New note <kbd data-key="new-note"></kbd></button>
+      <button type="button" class="segment" data-command="new-note" title="A new note in a section that you pick or name">New note <kbd data-key="new-note"></kbd></button>
       <button type="button" class="segment" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
       <button type="button" class="segment" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
     </span>
@@ -161,7 +169,7 @@ function arrangement(address: URL): { grouping: Grouping; sort: Sort } {
   const grouping = p.get("group") as Grouping | null;
   const sort = p.get("sort") as Sort | null;
   return {
-    grouping: grouping && GROUPS.includes(grouping) ? grouping : "conversation",
+    grouping: grouping && GROUPS.includes(grouping) ? grouping : "section",
     sort: sort && Object.hasOwn(SORTS, sort) ? sort : "place",
   };
 }
@@ -183,6 +191,27 @@ function blockOffset(note: Note): number {
 
 /** The agent of a note's first source, or "" for a note without a conversation. */
 const agentOf = (note: Note) => sourceAgent(note.sources[0]?.link ?? "") ?? "";
+
+/**
+ * The key of a note's section, which is also its group's key: n:<name> for
+ * a section that Robert named, c:<agent> for its conversation's, and c: for
+ * none. It holds no "|", as an item's key needs (groupOfKey).
+ */
+function sectionKey(note: Note): string {
+  return note.section === null
+    ? `c:${agentOf(note)}`
+    : `n:${encodeURIComponent(note.section)}`;
+}
+
+/** The heading's HTML of the section `key`, of which `note` is a note: a section's name, or its conversation's agent, workspace, and machine. */
+function sectionHeading(key: string, note: Note | undefined): string {
+  if (key.startsWith("n:"))
+    return `<span class="title clip">${esc(note?.section ?? "")}</span>`;
+  const name = key.slice(2);
+  const source = note?.sources[0];
+  const [machine = "", id = name] = splitName(name) ?? [];
+  return `<span class="title clip">${esc(source?.agent ?? id)}</span><span class="muted clip">${source?.workspace ? `${esc(source.workspace)} on ` : ""}${esc(machine)}</span>${isOpen(name) ? "" : '<span class="tag">closed</span>'}`;
+}
 
 export function openNotes(
   address: URL,
@@ -214,7 +243,7 @@ export function openNotes(
   /** The address of the buffer's filters, grouping, and sort. */
   function query(): string {
     const params = noteQuery(filters);
-    if (grouping !== "conversation") params.set("group", grouping);
+    if (grouping !== "section") params.set("group", grouping);
     if (sort !== "place") params.set("sort", sort);
     const text = params.toString();
     return `/notes${text ? `?${text}` : ""}`;
@@ -238,7 +267,7 @@ export function openNotes(
   function groups(): Group[] {
     const compare: Record<Sort, (a: Note, b: Note) => number> = {
       place: (a, b) =>
-        agentOf(a).localeCompare(agentOf(b)) ||
+        sectionKey(a).localeCompare(sectionKey(b)) ||
         blockOffset(a) - blockOffset(b) ||
         a.created.localeCompare(b.created),
       changed: (a, b) => sortOf(b).updated.localeCompare(sortOf(a).updated),
@@ -279,32 +308,26 @@ export function openNotes(
         out.push(group("l:", '<span class="muted">no label</span>', bare));
       return out;
     }
-    if (grouping === "conversation") {
-      const agents = [...new Set(notes.map(agentOf))].filter(Boolean);
-      // The conversation with the newest change first.
-      const newest = (name: string) =>
+    if (grouping === "section") {
+      const keys = [...new Set(notes.map(sectionKey))].filter(
+        (k) => k !== "c:",
+      );
+      // The section with the newest change first.
+      const newest = (key: string) =>
         notes
-          .filter((n) => agentOf(n) === name)
+          .filter((n) => sectionKey(n) === key)
           .map((n) => sortOf(n).updated)
           .sort()
           .at(-1) ?? "";
       if (sort !== "place" && sort !== "title")
-        agents.sort((a, b) => newest(b).localeCompare(newest(a)));
-      const out = agents.map((name) => {
-        const list = notes.filter((n) => agentOf(n) === name);
-        const source = list[0]?.sources[0];
-        const [machine = "", id = name] = splitName(name) ?? [];
-        return group(
-          `c:${name}`,
-          `<span class="title clip">${esc(source?.agent ?? id)}</span><span class="muted clip">${source?.workspace ? `${esc(source.workspace)} on ` : ""}${esc(machine)}</span>${isOpen(name) ? "" : '<span class="tag">closed</span>'}`,
-          list,
-        );
+        keys.sort((a, b) => newest(b).localeCompare(newest(a)));
+      const out = keys.map((key) => {
+        const list = notes.filter((n) => sectionKey(n) === key);
+        return group(key, sectionHeading(key, list[0]), list);
       });
-      const bare = notes.filter((n) => !agentOf(n));
+      const bare = notes.filter((n) => sectionKey(n) === "c:");
       if (bare.length)
-        out.push(
-          group("c:", '<span class="title">No conversation</span>', bare),
-        );
+        out.push(group("c:", '<span class="title">No section</span>', bare));
       return out;
     }
     if (grouping === "day") {
@@ -361,7 +384,7 @@ export function openNotes(
     const say = (text: string) => echo(text, false, signal);
 
     /** The rendered notes by their item's key, which a render keeps when their note did not change. */
-    const sections = new Map<
+    const rendered = new Map<
       string,
       { el: HTMLElement; shown: string; note: Note }
     >();
@@ -385,7 +408,7 @@ export function openNotes(
       const key = keys.selectedItem()?.key;
       if (!key || isHeading(key)) return null;
       const note = store.notes.get(noteIdOf(key));
-      const el = sections.get(key)?.el;
+      const el = rendered.get(key)?.el;
       return note && el ? { key, note, el } : null;
     }
     const hostOf = (el: HTMLElement) =>
@@ -497,15 +520,27 @@ export function openNotes(
       root.classList.toggle("typing", !!editor.current());
     }
 
-    /** A note's section: its head and its text. */
-    function sectionHtml(note: Note): string {
+    /** A note's element: its head and its text. */
+    function noteHtml(note: Note): string {
       const source = note.sources[0];
-      const name = agentOf(note);
       const more =
         note.sources.length > 1 ? ` +${note.sources.length - 1}` : "";
-      const where = source
-        ? `<button type="button" class="src-go" data-act="go" title="Go to the block (M-.)">${esc(source.what ?? "the conversation")}${more}</button>${grouping === "conversation" ? "" : `<span>in ${esc(source.agent ?? name)}</span>`}`
-        : "<span>no conversation</span>";
+      // The head names the agent and the section unless the group's heading does.
+      const bySection = grouping === "section";
+      const places = [
+        source && !(bySection && note.section === null)
+          ? esc(source.agent ?? agentOf(note))
+          : "",
+        note.section !== null && !bySection
+          ? `section ${esc(note.section)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const where =
+        !source && note.section === null
+          ? "<span>no conversation</span>"
+          : `${source ? `<button type="button" class="src-go" data-act="go" title="Go to the block (M-.)">${esc(source.what ?? "the conversation")}${more}</button>` : ""}${places ? `<span>in ${places}</span>` : ""}`;
       return `<div class="np-head head">${doneBox(note)}<span class="np-src">${where}</span>${noteLabels(note)}<span class="spacer"></span>${noteActs(false)}<span class="np-when" title="Last change: ${esc(new Date(note.updated).toLocaleString())}">${esc(age(Date.parse(note.updated), Date.now()))}</span></div><div class="note-text"></div>`;
     }
 
@@ -576,21 +611,21 @@ export function openNotes(
             const key = `${g.key}|${note.id}`;
             keep.add(key);
             const shown = `${note.rev}|${grouping}`;
-            let entry = sections.get(key);
+            let entry = rendered.get(key);
             if (!entry) {
               const el = document.createElement("section");
               el.className = "np-note";
               el.dataset.key = key;
               el.dataset.group = g.key;
-              el.innerHTML = sectionHtml(note);
+              el.innerHTML = noteHtml(note);
               showNote(hostOf(el), note);
               entry = { el, shown, note };
-              sections.set(key, entry);
+              rendered.set(key, entry);
             } else if (entry.shown !== shown) {
               // The head follows, and the text unless it is edited.
               const headEl = entry.el.querySelector(".np-head");
               const fresh = document.createElement("div");
-              fresh.innerHTML = sectionHtml(note);
+              fresh.innerHTML = noteHtml(note);
               if (headEl && fresh.firstElementChild)
                 headEl.replaceWith(fresh.firstElementChild);
               if (editor.current()?.id !== note.id)
@@ -604,16 +639,17 @@ export function openNotes(
         placeChildren(box, items);
         nextBoxes.push(box);
       }
-      for (const map of [sections, headings])
+      for (const map of [rendered, headings])
         for (const key of map.keys()) if (!keep.has(key)) map.delete(key);
       for (const key of boxes.keys())
         if (!list.some((g) => g.key === key)) boxes.delete(key);
       if (!list.some((g) => g.notes.length)) {
         const empty = document.createElement("p");
         empty.className = "empty";
+        const add = esc(keys.keyOf("add-section") ?? "A");
         empty.innerHTML = store.notes.size
-          ? `No note matches. The chips above widen the list, and <kbd>${esc(keys.keyOf("new-note") ?? "c")}</kbd> writes a note.`
-          : `No notes yet. <kbd>${esc(keys.keyOf("new-note") ?? "c")}</kbd> writes one, and <kbd>N</kbd> on a block of a conversation writes one on the block.`;
+          ? `No note matches. The chips above widen the list, and <kbd>${add}</kbd> starts a section with a note.`
+          : `No notes yet. <kbd>${add}</kbd> starts a section with its first note, and <kbd>N</kbd> on a block of a conversation writes a note on the block.`;
         nextBoxes.push(empty);
       }
       placeChildren(doc, nextBoxes);
@@ -627,13 +663,13 @@ export function openNotes(
         field.focus({ preventScroll: true });
       const edited = editor.current();
       if (edited && !edited.field.isConnected) {
-        const entry = [...sections].find(([k]) => noteIdOf(k) === edited.id);
+        const entry = [...rendered].find(([k]) => noteIdOf(k) === edited.id);
         if (entry) editor.remount(hostOf(entry[1].el));
       }
       keys.updateSelection();
       if (anchor !== undefined && chosen) {
         const now = (
-          sections.get(chosen)?.el ?? headings.get(chosen)
+          rendered.get(chosen)?.el ?? headings.get(chosen)
         )?.getBoundingClientRect().top;
         if (now !== undefined) root.scrollTop += now - anchor;
       }
@@ -721,18 +757,128 @@ export function openNotes(
       update(true);
     }
 
-    async function newNote(): Promise<void> {
+    /** a: a new note in the section of the note at the cursor, or of the group whose heading has it, and in a label's group with the label. */
+    function addNote(): void {
+      const key = keys.selectedItem()?.key;
+      if (!key) {
+        say("Select a note or a group first");
+        return;
+      }
+      const group = groupOfKey(key);
+      const note = isHeading(key) ? undefined : store.notes.get(noteIdOf(key));
+      const section = note
+        ? sectionKey(note)
+        : grouping === "section"
+          ? group
+          : "c:";
+      const labels =
+        group.startsWith("l:") && group !== "l:" ? [group.slice(2)] : [];
+      askTitle(section, labels);
+    }
+
+    /** The palette's entry for a new section's typed name, which asks for its first note's title. */
+    function newSection(typed: string): PaletteEntry | undefined {
+      const name = typed.trim();
+      if (!name) return undefined;
+      return {
+        label: `New section ${name}`,
+        run: () => {
+          const bad = sectionError(name);
+          if (bad) say(bad);
+          else askTitle(`n:${encodeURIComponent(name)}`, []);
+        },
+      };
+    }
+
+    /** A: a new section, with its first note. */
+    function addSection(): void {
+      openPalette([], "The new section's name", {
+        forTyped: newSection,
+        signal,
+      });
+    }
+
+    /** C-c n s: a new note in a section that the palette asks for: one of the notes' sections, or a new one. */
+    function newNote(): void {
       if (editor.current()) leaveEdit();
-      const labels = filters.labels.filter(
+      // Each section once, by its newest note: Robert's sections first, then the conversations'.
+      const newest = new Map<string, Note>();
+      const notes = [...store.notes.values()].sort((a, b) =>
+        b.updated.localeCompare(a.updated),
+      );
+      for (const note of notes)
+        if (!newest.has(sectionKey(note))) newest.set(sectionKey(note), note);
+      newest.delete("c:");
+      const entries = [...newest]
+        .map(([key, note]): PaletteEntry => {
+          const source = note.sources[0];
+          const [machine = "", id = ""] = splitName(key.slice(2)) ?? [];
+          return note.section === null
+            ? {
+                label: source?.agent ?? id,
+                aside: `${source?.workspace ? `${source.workspace} on ` : ""}${machine}`,
+                section: "Conversations",
+                run: () => askTitle(key, []),
+              }
+            : {
+                label: note.section,
+                section: "Sections",
+                run: () => askTitle(key, []),
+              };
+        })
+        .sort(
+          (a, b) =>
+            Number(a.section === "Conversations") -
+            Number(b.section === "Conversations"),
+        );
+      openPalette(entries, "The note's section, or a new section's name", {
+        forTyped: newSection,
+        signal,
+      });
+    }
+
+    /** Asks for the new note's title, and then writes the note into the section `key` (sectionKey), with `labels`. */
+    function askTitle(key: string, labels: string[]): void {
+      openPalette([], "The new note's title", {
+        forTyped: (typed) => {
+          const title = typed.trim();
+          return title
+            ? {
+                label: `New note ${title}`,
+                run: () => void writeNote(key, labels, title),
+              }
+            : undefined;
+        },
+        signal,
+      });
+    }
+
+    /** Makes the note and opens its edit, with the cursor below its title. It gets the labels that the filter asks for, so that it shows. */
+    async function writeNote(
+      key: string,
+      labels: string[],
+      title: string,
+    ): Promise<void> {
+      if (editor.current()) leaveEdit();
+      const asked = filters.labels.filter(
         (t) => !readLabelTerm(t).excluded && t !== NO_LABEL,
       );
+      const agent = key.startsWith("c:") ? key.slice(2) : "";
+      const body = `# ${title}\n\n`;
       let note: Note;
       try {
-        note = await createNote({ body: "", labels });
+        note = await createNote({
+          body,
+          labels: [...new Set([...asked, ...labels])],
+          section: key.startsWith("n:")
+            ? decodeURIComponent(key.slice(2))
+            : null,
+          sources: agent ? [{ link: `ama:${agent}`, what: null }] : [],
+        });
       } catch (err) {
         return say(`Making the note failed: ${(err as Error).message}`);
       }
-      if (signal.aborted) return dropEmpty(note);
+      if (signal.aborted) return;
       // The stream brings the note too, maybe later: the page shows it now.
       store.notes.set(note.id, note);
       arrange(() => {
@@ -743,13 +889,13 @@ export function openNotes(
       for (const g of groups())
         if (g.notes.some((n) => n.id === note.id)) folded.delete(g.key);
       update();
-      const key = shownKeys.find(
+      const shown = shownKeys.find(
         (k) => !isHeading(k) && noteIdOf(k) === note.id,
       );
-      if (!key) return dropEmpty(note);
-      keys.select(key, true);
-      editSelected(0, true);
-      say("Write the note. ESC is done, and an empty note goes again");
+      if (!shown) return say(`The filters hide the new note ${title}`);
+      keys.select(shown, true);
+      editSelected(body.length);
+      say("Write the note. ESC is done");
     }
 
     /** The edited note's editor, which the writing keys act on. */
@@ -907,7 +1053,7 @@ export function openNotes(
     };
 
     // The chips' menus.
-    const chipMenus: Record<string, () => MenuItem[]> = {
+    const chipMenus = {
       show: () => {
         const c = counts();
         return NOTE_STATES.map((state) => ({
@@ -949,7 +1095,7 @@ export function openNotes(
             run: () => setLabel(name, NEXT_CHOICE[choice]),
           };
         }),
-    };
+    } satisfies Record<string, () => MenuItem[]>;
     for (const [name, items] of Object.entries(chipMenus))
       root
         .querySelector(`[data-chip="${name}"] > button`)
@@ -1141,28 +1287,23 @@ export function openNotes(
         else say("TAB folds a group on its heading");
       },
       "toggle-fold-all": () => toggleFoldAll(),
-      "new-note": () => void newNote(),
+      "add-note": () => addNote(),
+      "add-section": () => addSection(),
+      "new-note": () => newNote(),
       search: () => {
         input.focus();
         input.select();
       },
-      "cycle-state": () => {
-        const next =
-          NOTE_STATES[
-            (NOTE_STATES.indexOf(filters.state) + 1) % NOTE_STATES.length
-          ] ?? "active";
-        setState(next);
-        say(`Showing ${next} notes`);
-      },
+      "show-state": () =>
+        pickOption(chipMenus.show(), "Show the notes", signal),
       "filter-label": () => filterByLabel(),
-      "cycle-group": () =>
-        setGrouping(
-          GROUPS[(GROUPS.indexOf(grouping) + 1) % GROUPS.length] ?? "none",
+      "group-by": () =>
+        pickOption(
+          chipMenus.group().slice(0, GROUPS.length),
+          "Group by",
+          signal,
         ),
-      "cycle-sort": () => {
-        const all = Object.keys(SORTS) as Sort[];
-        setSort(all[(all.indexOf(sort) + 1) % all.length] ?? "place");
-      },
+      "sort-by": () => pickOption(chipMenus.sort(), "Sort by", signal),
       "toggle-note-mono": () => setMono(!monoEdit(), signal),
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
@@ -1198,6 +1339,8 @@ export function openNotes(
         point,
         texts: () => [point.text()],
         notes: { editor: NOTE_FIELD, has: () => !!selectedNote() },
+        dialogKey: deleteDialogKey,
+        helpNote: "In the Delete dialog, y deletes and n cancels.",
         placeState: () => ({ text: point.save() }),
         onSelect: (key) => {
           // A heading has no text: the cursor goes.
@@ -1272,7 +1415,7 @@ export function openNotes(
       });
     input.value = filters.search;
     render();
-    if (asked.hash === "#new") void newNote();
+    if (asked.hash === "#new") newNote();
     showWanted(false);
     if (asked.hash) setAddress(root, query());
     if (inActiveWindow(root)) showTitle("Notes");

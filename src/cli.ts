@@ -126,8 +126,8 @@ export const USAGE = `Usage:
   ama notes list [--agent MACHINE:ID | --here] [--label L,L,...]
                  [--state active|done|all] [--search TEXT]
   ama notes show ID
-  ama notes add [--title TITLE] [--label L,L,...] [--source LINK]... [--here]
-                [--body TEXT | --body-file FILE|-]
+  ama notes add [--title TITLE] [--section NAME] [--label L,L,...]
+                [--source LINK]... [--here] [--body TEXT | --body-file FILE|-]
   ama notes append ID (--text TEXT | --file FILE|-) [--here] [--source LINK]...
   ama notes edit ID [--title TITLE] [--body TEXT | --body-file FILE|-]
   ama notes label ID add|remove NAME...
@@ -137,8 +137,10 @@ export const USAGE = `Usage:
       by default, newest change first, with each note's ID. A source is an
       agent link, as ama:storm:quiet-otter-k7m2x or one to a block of its
       conversation; --here names the agent that runs the command
-      ($AMA_AGENT), and on list shows its notes. --title puts a heading
-      first, or replaces the note's own on edit. append adds a paragraph,
+      ($AMA_AGENT), and on list shows its notes. A note shows on the notes
+      page in its section: the one that --section names, else its first
+      source's conversation. --title puts a heading first, or replaces the
+      note's own on edit. append adds a paragraph,
       and edit replaces the text, but fails when the note changed while it
       ran. Every command takes --format md|json and --url URL, and asks
       the dashboard of this machine unless --url or $AMA_URL names another.
@@ -262,6 +264,7 @@ export type NotesRequest =
   | {
       action: "add";
       title?: string;
+      section?: string;
       body?: Text;
       labels: string[];
       sources: string[];
@@ -461,7 +464,7 @@ function parseSearch(
 const NOTES_FLAGS: Record<NotesRequest["action"], string[]> = {
   list: ["agent", "here", "label", "state", "search"],
   show: [],
-  add: ["title", "label", "source", "here", "body", "body-file"],
+  add: ["title", "section", "label", "source", "here", "body", "body-file"],
   append: ["text", "file", "here", "source"],
   edit: ["title", "body", "body-file"],
   label: [],
@@ -486,6 +489,7 @@ function parseNotes(
     state: text,
     search: text,
     title: text,
+    section: text,
     body: text,
     "body-file": text,
     text: text,
@@ -568,7 +572,14 @@ function parseNotes(
   } else if (action === "add") {
     if (ids.length) throw new Failure(`unexpected "${ids[0]}"`, 2);
     const body = textOf("body", "body-file");
-    notes = { action, title: values.title, body, labels, sources: sources() };
+    notes = {
+      action,
+      title: values.title,
+      section: values.section,
+      body,
+      labels,
+      sources: sources(),
+    };
   } else if (action === "append") {
     const id = one();
     const appended = textOf("text", "file");
@@ -850,10 +861,10 @@ async function runNotes(
       request.title === undefined || text.startsWith("# ")
         ? text
         : withTitle(text, request.title);
-    const { labels, sources } = request;
+    const { labels, sources, section = null } = request;
     const answer = (await call(
       route(),
-      post(url, { body, labels, sources: asLinks(sources) }),
+      post(url, { body, labels, section, sources: asLinks(sources) }),
     )) as { note: Note };
     print(
       answer,
@@ -994,7 +1005,7 @@ export function notesMarkdown(
       ...new Set(note.sources.flatMap((s) => (s.agent ? [s.agent] : []))),
     ];
     lines.push(
-      `- ${codeSpan(note.id)} ${noteTitle(note.body)}${hashtags(note.labels)}${note.done ? " (done)" : ""} · changed ${age(Date.parse(note.updated), now)}${agents.length ? ` · from ${agents.join(", ")}` : ""}`,
+      `- ${codeSpan(note.id)} ${noteTitle(note.body)}${hashtags(note.labels)}${note.done ? " (done)" : ""} · changed ${age(Date.parse(note.updated), now)}${note.section === null ? "" : ` · in ${note.section}`}${agents.length ? ` · from ${agents.join(", ")}` : ""}`,
     );
   }
   if (problems.length)
@@ -1011,6 +1022,7 @@ export function noteMarkdown(note: Note): string {
   const head = [
     `Note ${codeSpan(note.id)}${hashtags(note.labels)}`,
     note.done ? "done" : "active",
+    ...(note.section === null ? [] : [`section ${note.section}`]),
     `changed ${when(Date.parse(note.updated))}`,
   ].join(" · ");
   const sources = note.sources.map((s) => {

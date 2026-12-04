@@ -3,8 +3,8 @@
 // as a Markdown file in config.yaml's notes-dir (src/server/notes.ts), and
 // the pages show them beside the conversations and on the notes page. This
 // module holds what the server, the pages, and the CLI share: a note, its
-// title, the filter of a list, and the checks of a request. It uses no Bun
-// or DOM APIs.
+// title, its section, the filter of a list, and the checks of a request. It
+// uses no Bun or DOM APIs.
 
 import { agentName } from "./agent-links.ts";
 import { firstWords } from "./pins.ts";
@@ -38,6 +38,8 @@ export interface Note {
   created: string;
   updated: string;
   sources: NoteSource[];
+  /** The section that Robert named for it on the notes page, or null: then its conversation is its section. */
+  section: string | null;
   /** A hash of the file, which an edit names to tell a change in between. */
   rev: string;
 }
@@ -54,6 +56,7 @@ export interface NoteDraft {
   labels: string[];
   done: boolean;
   sources: SourceRequest[];
+  section: string | null;
 }
 
 /**
@@ -70,6 +73,18 @@ export type NoteChange =
 /** A body's longest length, in characters. */
 export const NOTE_MAX = 1_000_000;
 const WHAT_MAX = 200;
+const SECTION_MAX = 80;
+
+/** Why `name` names no section, or null: a section's name is one line of text. */
+export function sectionError(name: unknown): string | null {
+  return typeof name === "string" &&
+    name.trim() === name &&
+    name.length > 0 &&
+    name.length <= SECTION_MAX &&
+    !/[\n\r]/.test(name)
+    ? null
+    : `a section's name is one line of 1 to ${SECTION_MAX} characters, without spaces at its ends, not ${JSON.stringify(name)}`;
+}
 
 /**
  * The note's title: the text of its first line when that is a heading
@@ -182,6 +197,7 @@ export function filterNotes(
         (!search ||
           [
             note.body,
+            note.section ?? "",
             ...note.labels,
             ...note.sources.flatMap((s) => [s.agent ?? "", s.workspace ?? ""]),
           ]
@@ -240,7 +256,16 @@ export function readNoteDraft(body: unknown): NoteDraft | string {
     return "done is true or false";
   const sources = readSources(b.sources);
   if (typeof sources === "string") return sources;
-  return { body: text, labels, done: b.done ?? false, sources };
+  const section = b.section ?? null;
+  const bad = section === null ? null : sectionError(section);
+  if (bad) return bad;
+  return {
+    body: text,
+    labels,
+    done: b.done ?? false,
+    sources,
+    section: section as string | null,
+  };
 }
 
 /** The change that a request's body asks for, or why it asks for none. */

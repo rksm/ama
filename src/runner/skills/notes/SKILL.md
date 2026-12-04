@@ -25,6 +25,7 @@ ama notes show ID               # one note with its sources and text
 ```bash
 ama notes add --title "Relay plan" --here --body "The relay waits for the token."
 ama notes add --title "Findings" --here --body-file findings.md
+ama notes add --title "Next week" --section "Ideas" --body "- [ ] try the relay"
 ama notes append ID --here --text "One more point."
 ama notes edit ID --title "Better title"
 ama notes edit ID --body-file new.md
@@ -36,8 +37,9 @@ ama notes delete ID
 
 - A note is Markdown. Its first line `# Title` names it; `--title` writes that line for you. Use task lines (`- [ ] step`) for steps that Robert can tick off.
 - `--here` names your own conversation as the note's source, so the dashboard lists the note with your conversation: in its list of notes (`C-c n l`) and on the notes page. `--source LINK` names another one, as an agent link: `ama:storm:quiet-otter-k7m2x`, or a block of its conversation.
+- The notes page groups the notes in sections. A note's section is the one that `--section NAME` names, a section that Robert named on the page, or else its first source's conversation. Name a section only when Robert asks for it or names it.
 - Prefer `append` to add to a note: it keeps what Robert wrote. `edit` replaces the whole text, and it fails with exit code 1 when the note changed while it ran. Then show the note again and redo the edit.
 - `--body-file -` and `--file -` read the text from stdin.
 - Use labels as Robert does: only the labels that he named, or those that his other notes and agents use for the same topic. A label holds 1 to 30 lowercase letters, digits, `-`, or `_`.
 - Delete a note only when Robert asks you to.
-- `--format json` prints the server's answer as JSON, also with each note's `id`, `rev`, `labels`, `done`, and `sources`.
+- `--format json` prints the server's answer as JSON, also with each note's `id`, `rev`, `labels`, `done`, `section`, and `sources`.
