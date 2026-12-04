@@ -2,10 +2,17 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { USAGE as CLI_USAGE } from "../cli.ts";
 import { USAGE as LIVE_USAGE } from "../live/commands.ts";
 import { USAGE } from "./commands.ts";
 import { QUOTA_USAGE } from "./quota.ts";
-import { pluginDir, SKILLS, skillsDir, writeSkills } from "./skills.ts";
+import {
+  INSTRUCTIONS,
+  pluginDir,
+  SKILLS,
+  skillsDir,
+  writeSkills,
+} from "./skills.ts";
 
 let dir: string;
 
@@ -15,7 +22,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-test("the agent's folder gets the plugin with the skills spawn, show, close, and quota, also a second time", async () => {
+test("the agent's folder gets the plugin with the skills spawn, show, close, quota, and notes, also a second time", async () => {
   await writeSkills(dir);
   await writeSkills(dir);
   const plugin = JSON.parse(
@@ -24,11 +31,12 @@ test("the agent's folder gets the plugin with the skills spawn, show, close, and
   expect(plugin.name).toBe("ama");
   expect(readdirSync(skillsDir(dir)).sort()).toEqual([
     "close",
+    "notes",
     "quota",
     "show",
     "spawn",
   ]);
-  for (const name of ["close", "quota", "show", "spawn"]) {
+  for (const name of ["close", "notes", "quota", "show", "spawn"]) {
     expect(readdirSync(join(skillsDir(dir), name))).toEqual(["SKILL.md"]);
     const skill = readFileSync(join(skillsDir(dir), name, "SKILL.md"), "utf8");
     // The frontmatter that each harness lists the skill by.
@@ -40,7 +48,7 @@ test("the skill names only commands and options that ama has", async () => {
   await writeSkills(dir);
   const skill = readFileSync(join(skillsDir(dir), "spawn", "SKILL.md"), "utf8");
   const commands = new Set(
-    [...skill.matchAll(/ama agent ([a-z]+)/g)].map((m) => m[1] as string),
+    [...skill.matchAll(/ama agent ([a-z][a-z-]*)/g)].map((m) => m[1] as string),
   );
   expect([...commands].sort()).toEqual([
     "answer",
@@ -51,6 +59,7 @@ test("the skill names only commands and options that ama has", async () => {
     "resume",
     "side",
     "start",
+    "steer-queue",
     "stop",
     "wait",
   ]);
@@ -88,6 +97,53 @@ test("the skill quota names only options that ama quota has", () => {
     if (option === "--effort") continue; // refers to ama agent start --effort
     expect(QUOTA_USAGE).toContain(option);
   }
+});
+
+test("the skill notes names only commands and options that ama notes has", () => {
+  const skill = SKILLS.notes ?? "";
+  const commands = new Set(
+    [...skill.matchAll(/ama notes ([a-z]+)/g)].map((m) => m[1] as string),
+  );
+  expect([...commands].sort()).toEqual([
+    "add",
+    "append",
+    "delete",
+    "done",
+    "edit",
+    "label",
+    "list",
+    "reopen",
+    "show",
+  ]);
+  for (const command of commands)
+    expect(CLI_USAGE).toMatch(
+      new RegExp(`ama notes ([a-z]+\\|)*${command}\\b`),
+    );
+  for (const [option] of skill.matchAll(/(?<![-|])--[a-z][a-z-]*/g))
+    expect(CLI_USAGE).toContain(option);
+  expect(INSTRUCTIONS).toContain("ama notes");
+});
+
+test("the skill reboot-recovery is served by ama skill, stays out of the plugin, and names only real ama agent commands", async () => {
+  const skill = SKILLS["reboot-recovery"] ?? "";
+  expect(skill).toMatch(/^---\nname: reboot-recovery\ndescription: .+\n/);
+  const commands = new Set(
+    [...skill.matchAll(/ama agent ([a-z][a-z-]*)/g)].map((m) => m[1] as string),
+  );
+  expect([...commands].sort()).toEqual([
+    "closed",
+    "get",
+    "interrupted",
+    "list",
+    "log",
+    "prompt",
+    "read",
+  ]);
+  for (const command of commands) {
+    expect(USAGE).toMatch(new RegExp(`^  ama agent ${command}\\b`, "m"));
+  }
+  await writeSkills(dir);
+  expect(readdirSync(skillsDir(dir))).not.toContain("reboot-recovery");
 });
 
 test("ama skill prints a skill's text, and names the skills for another name", async () => {

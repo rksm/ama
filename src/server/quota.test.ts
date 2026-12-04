@@ -51,8 +51,8 @@ describe("readAccounts", () => {
     expect(happy.windows.map((w) => [w.name, w.used, w.status])).toEqual([
       ["5h", 0.26, "allowed"],
       ["7d", 0.51, "allowed"],
-      // Only its Fable responses name this window.
-      ["7d_oi", 0.51, "allowed"],
+      // Only its Fable responses name this window (7d_oi normalized to 7d_fable).
+      ["7d_fable", 0.51, "allowed"],
     ]);
     expect(happy.windows[1]?.resetAt).toBe(1796342400_000);
   });
@@ -62,7 +62,7 @@ describe("readAccounts", () => {
     expect(limited.windows.map((w) => [w.name, w.used])).toEqual([
       ["5h", 1.01],
       ["7d", 0.25],
-      ["7d_oi", 0.28],
+      ["7d_fable", 0.28],
     ]);
     expect(limited.coolingUntil).toBe(Date.parse("2026-11-28T16:20:16.041Z"));
     expect(limited.status).toBe("error");
@@ -194,13 +194,89 @@ describe("quotaPools", () => {
 });
 
 describe("the providers' answers", () => {
-  test("Claude names its windows in percent", () => {
+  test("Claude names its windows in percent, including Fable from limits or iguana_necktie", () => {
     expect(claudeWindows(claudeUsage, at).map((w) => [w.name, w.used])).toEqual(
       [
         ["7d", 0.04],
         ["7d_opus", 0.12],
       ],
     );
+    const reset = "2026-12-05T13:59:59Z";
+    // Modern `limits` array: prefers the active weekly_scoped Fable entry and skips legacy iguana_necktie.
+    const fromLimits = claudeWindows(
+      {
+        seven_day: { utilization: 95, resets_at: reset },
+        iguana_necktie: { utilization: 41, resets_at: reset },
+        limits: [
+          null,
+          {
+            kind: "weekly_scoped",
+            percent: 12,
+            resets_at: reset,
+            is_active: false,
+            scope: { model: { display_name: "Fable 5" } },
+          },
+          {
+            kind: "weekly_scoped",
+            percent: 79,
+            resets_at: reset,
+            is_active: true,
+            scope: { model: { display_name: "Fable" } },
+          },
+          {
+            kind: "weekly_scoped",
+            percent: 30,
+            resets_at: reset,
+            is_active: true,
+            scope: { model: { display_name: "Sonnet" } },
+          },
+          {
+            kind: "session",
+            percent: 50,
+            resets_at: reset,
+            is_active: true,
+            scope: { model: { display_name: "Fable" } },
+          },
+        ],
+      },
+      at,
+    );
+    expect(fromLimits.map((w) => [w.name, w.used, w.resetAt])).toEqual([
+      ["7d", 0.95, Date.parse(reset)],
+      ["7d_fable", 0.79, Date.parse(reset)],
+    ]);
+    // Falls back to legacy `iguana_necktie` when `limits` has no valid Fable entry.
+    const fromLegacy = claudeWindows(
+      {
+        iguana_necktie: { utilization: 41, resets_at: reset },
+        limits: [
+          {
+            kind: "weekly_scoped",
+            percent: null,
+            resets_at: reset,
+            is_active: true,
+            scope: { model: { display_name: "Fable 5" } },
+          },
+        ],
+      },
+      at,
+    );
+    expect(fromLegacy.map((w) => [w.name, w.used])).toEqual([
+      ["7d_fable", 0.41],
+    ]);
+    // Dollar-denominated `iguana_necktie` (cloud session credits) is ignored as Fable quota.
+    const dollarOnly = claudeWindows(
+      {
+        iguana_necktie: {
+          utilization: 5,
+          resets_at: reset,
+          limit_dollars: 100,
+          used_dollars: 5,
+        },
+      },
+      at,
+    );
+    expect(dollarOnly).toEqual([]);
   });
 
   test("Codex names its weekly window, its plan, and its credits", () => {
@@ -309,7 +385,11 @@ describe("Quota", () => {
     expect(byId("claude-2.json")?.observedAt).toBe(json.fetchedAt);
     const failed = byId("claude-1.json");
     expect(failed?.error).toBe("api.anthropic.com answered 500");
-    expect(failed?.windows.map((w) => w.name)).toEqual(["5h", "7d", "7d_oi"]);
+    expect(failed?.windows.map((w) => w.name)).toEqual([
+      "5h",
+      "7d",
+      "7d_fable",
+    ]);
     expect(byId("codex-5.json")?.credits?.balance).toBe(43443.6786635);
     // The daily endpoint named no Gemini group, so the sandbox's answer counts.
     expect(byId("antigravity-0.json")?.windows.map((w) => w.name)).toEqual([
@@ -550,7 +630,43 @@ describe("Quota's fetch and its routing policy", () => {
     // 7d_xx's reset passed, and 7d_yy names none, so both go.
     expect(json.accounts[0]?.windows.map((w) => [w.name, w.used])).toEqual([
       ["7d", 0.04],
-      ["7d_oi", 0.97],
+      ["7d_fable", 0.97],
+      ["7d_opus", 0.12],
+    ]);
+
+    // When live usage also returns Fable via `limits`, it replaces the cached 7d_oi header cleanly with no duplicate.
+    const proxyWithLiveFable: AskProxy = async (_cfg, _target, request) => {
+      if (request.path === "auth-files" || request.path === "auth-files/fields")
+        return proxy(_cfg, _target, request);
+      const resetAt = new Date(now + 2 * 86_400_000).toISOString();
+      return {
+        status_code: 200,
+        body: JSON.stringify({
+          ...claudeUsage,
+          seven_day: { ...claudeUsage.seven_day, resets_at: resetAt },
+          seven_day_opus: { ...claudeUsage.seven_day_opus, resets_at: resetAt },
+          limits: [
+            {
+              kind: "weekly_scoped",
+              percent: 79,
+              resets_at: resetAt,
+              is_active: true,
+              scope: { model: { display_name: "Fable 5" } },
+            },
+          ],
+        }),
+      };
+    };
+    const liveQuota = new Quota(
+      config(true),
+      [here],
+      () => {},
+      proxyWithLiveFable,
+    );
+    const liveJson = await liveQuota.get();
+    expect(liveJson.accounts[0]?.windows.map((w) => [w.name, w.used])).toEqual([
+      ["7d", 0.04],
+      ["7d_fable", 0.79],
       ["7d_opus", 0.12],
     ]);
   });

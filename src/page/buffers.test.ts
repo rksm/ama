@@ -14,10 +14,10 @@ import {
   nextBuffer,
   previousBuffer,
   rankBuffers,
+  readPlace,
   readTabBuffers,
   rememberPlace,
   replaceBuffer,
-  restoredMissingAgents,
   showBuffer,
   type TabBuffers,
   tabMarks,
@@ -31,10 +31,12 @@ test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/")).toBe("overview");
   expect(bufferKind("/closed")).toBe("recently-closed");
   expect(bufferKind("/stats")).toBe("stats");
+  expect(bufferKind("/search")).toBe("search");
+  expect(bufferKind("/notes")).toBe("notes");
   expect(bufferKind("/agents/storm/a")).toBe("agent");
   expect(bufferKind("/agents/storm/a/subagents/x")).toBe("subagent");
-  expect(bufferKind("/closed/a")).toBe("closed-agent");
-  for (const address of ["", "/?q=1", "/agents/storm", "/closed/a/b", "x"]) {
+  expect(bufferKind("/closed/storm/a")).toBe("closed-agent");
+  for (const address of ["", "/?q=1", "/agents/storm", "/closed/a", "x"]) {
     expect(bufferKind(address)).toBeUndefined();
   }
 });
@@ -48,7 +50,12 @@ test("a conversation's address names its agent, a subagent's its parent, and a c
     machine: "storm",
     id: "a-1",
   });
-  for (const other of ["/", "/closed", "/closed/c-2", "/#workspace=storm%3Aw1"])
+  for (const other of [
+    "/",
+    "/closed",
+    "/closed/storm/c-2",
+    "/#workspace=storm%3Aw1",
+  ])
     expect(conversationAgent(other)).toBeUndefined();
 });
 
@@ -77,9 +84,12 @@ test("a killed buffer loses its rank and its place", () => {
 });
 
 test("the tab's buffers survive a round trip through JSON", () => {
-  let tab: TabBuffers = { recent: [A, "/", "/closed/c"], places: {} };
+  let tab: TabBuffers = { recent: [A, "/", "/closed/storm/c"], places: {} };
   tab = rememberPlace(tab, "/", { selected: "storm:a", scrollY: 120.5 });
-  tab = rememberPlace(tab, "/closed/c", { selected: undefined, scrollY: 0 });
+  tab = rememberPlace(tab, "/closed/storm/c", {
+    selected: undefined,
+    scrollY: 0,
+  });
   // A conversation that followed its bottom, with block and prompt selections.
   tab = rememberPlace(tab, A, {
     selected: "7",
@@ -156,6 +166,35 @@ test("saved buffers that do not fit read as none", () => {
   }
   expect(readTabBuffers(null)).toEqual(NO_BUFFERS);
   expect(readTabBuffers("{not json")).toEqual(NO_BUFFERS);
+});
+
+test("a place reads back with its known fields, or not at all", () => {
+  const place = {
+    selected: "7",
+    scrollY: 900,
+    bottom: true,
+    anchor: { key: "7", y: -3 },
+    text: {
+      anchor: { key: "7", node: 0, offset: 2 },
+      focus: { key: "7", node: 1, offset: 0 },
+    },
+    prompt: { start: 1, end: 4 },
+    focus: "list" as const,
+  };
+  expect(readPlace(JSON.parse(JSON.stringify(place)))).toEqual(place);
+  expect(readPlace({ scrollY: 5, extra: true })).toEqual({
+    selected: undefined,
+    scrollY: 5,
+  });
+  for (const bad of [
+    undefined,
+    null,
+    "place",
+    { scrollY: Number.NaN },
+    { scrollY: 0, selected: 1 },
+    { scrollY: 0, text: { anchor: { key: "7" } } },
+  ])
+    expect(readPlace(bad)).toBeUndefined();
 });
 
 const C = "/closed";
@@ -290,6 +329,18 @@ test("a window without a previous buffer shows the overview", () => {
   // The overview itself can go, and comes back.
   const overview = [{ id: "w1", address: "/", back: [], forward: [A] }];
   expect(killBuffer(overview, "/")).toEqual(overview);
+  // A kill in one window, as of a buffer whose state each window keeps,
+  // leaves the window's other fields.
+  const remembering = {
+    id: "w1",
+    address: "/?show=done",
+    back: [A],
+    forward: [],
+    memory: { "/closed": {} },
+  };
+  expect(killBuffer([remembering], "/")).toEqual([
+    { ...remembering, address: A, back: [] },
+  ]);
   // A window that shows the buffer with arguments shows `fallback`.
   expect(
     killBuffer(
@@ -314,17 +365,19 @@ test("the buffer menu lists buffers never shown in the overview's order", () => 
       recent: [],
       shown: new Set(),
       open: [A, B],
-      closed: ["/closed/new", "/closed/old"],
+      closed: ["/closed/storm/new", "/closed/storm/old"],
     }),
   ).toEqual([
     "/",
     "/closed",
     "/stats",
     "/quota",
+    "/search",
+    "/notes",
     A,
     B,
-    "/closed/new",
-    "/closed/old",
+    "/closed/storm/new",
+    "/closed/storm/old",
   ]);
 });
 
@@ -337,25 +390,27 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
       // closed agent left the last 7 days.
       recent: [
         B,
-        "/closed/new",
+        "/closed/storm/new",
         sub,
         `${gone}/subagents/t`,
         gone,
         "/",
-        "/closed/old",
+        "/closed/storm/old",
         A,
       ],
       shown: new Set([A, B]),
       open: [A, B, "/agents/storm/c"],
-      closed: ["/closed/new"],
+      closed: ["/closed/storm/new"],
     }),
   ).toEqual([
-    "/closed/new",
+    "/closed/storm/new",
     sub,
     "/",
     "/closed",
     "/stats",
     "/quota",
+    "/search",
+    "/notes",
     "/agents/storm/c",
     B,
     A,
@@ -431,13 +486,13 @@ test("replaceBuffer swaps a window's shown buffer in place and deduplicates hist
   const win = {
     id: "w1",
     address: A,
-    back: ["/", "/closed/c1"],
-    forward: [B, "/closed/c1#x"],
+    back: ["/", "/closed/storm/c1"],
+    forward: [B, "/closed/storm/c1#x"],
     focus: "list" as const,
   };
-  expect(replaceBuffer(win, "/closed/c1")).toEqual({
+  expect(replaceBuffer(win, "/closed/storm/c1")).toEqual({
     id: "w1",
-    address: "/closed/c1",
+    address: "/closed/storm/c1",
     back: ["/"],
     forward: [B],
     focus: "list",
@@ -445,11 +500,11 @@ test("replaceBuffer swaps a window's shown buffer in place and deduplicates hist
   expect(
     replaceBuffer(
       { id: "w2", address: A, back: ["/"], forward: [B] },
-      "/closed/c2",
+      "/closed/storm/c2",
     ),
   ).toEqual({
     id: "w2",
-    address: "/closed/c2",
+    address: "/closed/storm/c2",
     back: ["/"],
     forward: [B],
   });
@@ -494,7 +549,10 @@ describe("tabMarks", () => {
 
   test("counts distinct unread and blocked agents among the shown buffers", () => {
     expect(
-      tabMarks(["/", "/closed", "/stats", "/quota", "/closed/c1"], targets),
+      tabMarks(
+        ["/", "/closed", "/stats", "/quota", "/closed/storm/c1"],
+        targets,
+      ),
     ).toEqual({ unread: 0, blocked: 0 });
     expect(tabMarks(["/agents/storm/u", "/agents/storm/b"], targets)).toEqual({
       unread: 1,
@@ -525,73 +583,5 @@ describe("tabMarks", () => {
     expect(
       tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets),
     ).toEqual({ unread: 0, blocked: 0 });
-  });
-});
-
-describe("restoredMissingAgents", () => {
-  const agent = (id: string) => ({ record: { id } }) as unknown as AgentView;
-  const targets = new Map([
-    [
-      "local",
-      {
-        info: { id: "local", label: "storm", status: "online" } as TargetInfo,
-        agents: new Map([["open", agent("open")]]),
-      },
-    ],
-    [
-      "remote",
-      {
-        info: {
-          id: "remote",
-          label: "agent-1",
-          status: "offline",
-        } as TargetInfo,
-        agents: new Map<string, AgentView>(),
-      },
-    ],
-    [
-      "booting",
-      {
-        info: {
-          id: "booting",
-          label: "mac",
-          status: "connecting",
-        } as TargetInfo,
-        agents: new Map<string, AgentView>(),
-      },
-    ],
-  ]);
-
-  test("finds conversations missing from an online machine and leaves offline or open ones alone", () => {
-    const windows = [
-      { id: "1", address: "/" },
-      { id: "2", address: "/agents/storm/open" },
-      { id: "3", address: "/agents/storm/closed-1" },
-      { id: "4", address: "/agents/local/closed-2#block=1.0.a" },
-      { id: "5", address: "/agents/storm/closed-1/subagents/s1" },
-      { id: "6", address: "/agents/agent-1/away" },
-      { id: "7", address: "/agents/mac/connecting-one" },
-      { id: "8", address: "/closed/c1" },
-    ];
-    expect(restoredMissingAgents(windows, targets)).toEqual([
-      {
-        id: "3",
-        address: "/agents/storm/closed-1",
-        machine: "storm",
-        agent: "closed-1",
-      },
-      {
-        id: "4",
-        address: "/agents/local/closed-2#block=1.0.a",
-        machine: "local",
-        agent: "closed-2",
-      },
-      {
-        id: "5",
-        address: "/agents/storm/closed-1/subagents/s1",
-        machine: "storm",
-        agent: "closed-1",
-      },
-    ]);
   });
 });

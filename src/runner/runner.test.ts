@@ -40,6 +40,7 @@ import {
   readRecord,
 } from "./record.ts";
 import {
+  LOG,
   type ReplyLine,
   type Runner,
   replyPart,
@@ -139,6 +140,7 @@ type Reply = {
   prompt?: QueuedPrompt;
   queued?: { id: string; rev: number };
   prompts?: QueuedPrompt[];
+  failed?: { id: string; error: string }[];
   result?: unknown;
   answer?: string;
   message?: string;
@@ -804,6 +806,98 @@ test("dequeue takes a prompt out of the queue", async () => {
   });
   await until(agent, (r) => r.turns === 1);
   await nextTurnIsOurs(agent, 1);
+});
+
+test("steer-queue sends all non-held queued prompts into the running turn in order", async () => {
+  const { agent } = await idleAgent();
+  const png = join(root, "a.png");
+  const hold = join(root, "release");
+  await writeFile(png, "png");
+  // Empty queue refuses with prompt_gone.
+  expect(await call(agent, { type: "steer-queue" })).toMatchObject({
+    ok: false,
+    error: "prompt_gone",
+  });
+  await call(agent, { type: "prompt", text: `hold ${hold}` });
+  await until(agent, (r) => r.activity === "working");
+  await call(agent, { type: "prompt", id: "q1", text: "first", images: [png] });
+  await call(agent, { type: "prompt", id: "q2", text: "second" });
+  expect(await queueOf(agent)).toEqual(["first", "second"]);
+  const req = { type: "steer-queue", id: "sq-1" };
+  const reply = await call(agent, req);
+  expect(reply).toEqual({
+    ok: true,
+    prompts: [
+      { id: "q1", text: "first", images: [png], held: false },
+      { id: "q2", text: "second", images: [], held: false },
+    ],
+  });
+  // Idempotent repeat returns the cached answer.
+  expect(await call(agent, req)).toEqual(reply);
+  expect(await queueOf(agent)).toEqual([]);
+  await writeFile(hold, "go");
+  // All prompts ran inside the single running turn.
+  const done = await until(agent, (r) => r.turns === 1);
+  expect(done.activity).toBe("idle");
+  expect(done.queue).toEqual([]);
+  const log = await readFile(join(agent.dir, LOG), "utf8");
+  expect(log).toContain("got: first");
+  expect(log).toContain(`got image: ${png}`);
+  expect(log).toContain("got: second");
+  expect(log.indexOf("got: first")).toBeLessThan(log.indexOf("got: second"));
+  await nextTurnIsOurs(agent, 1);
+});
+
+test("steer-queue skips held prompts and holds prompts the harness refuses", async () => {
+  const { agent } = await idleAgent();
+  const gif = join(root, "a.gif");
+  const hold = join(root, "release");
+  await writeFile(gif, "gif");
+  // Start a turn, queue a prompt, close and resume so it becomes held.
+  await call(agent, { type: "prompt", text: `hold ${hold}` });
+  await until(agent, (r) => r.activity === "working");
+  await call(agent, { type: "prompt", id: "old", text: "from-before" });
+  await call(agent, { type: "close" });
+  await run(agent);
+  await until(agent, (r) => r.activity === "idle");
+  expect(await call(agent, { type: "steer-queue" })).toMatchObject({
+    ok: false,
+    error: "prompt_gone",
+  });
+  // Start a new turn alongside the held prompt, queue a refused prompt and a good one.
+  await call(agent, { type: "prompt", text: `hold ${hold}` });
+  await until(agent, (r) => r.activity === "working");
+  await call(agent, { type: "prompt", id: "bad", text: "bad", images: [gif] });
+  await call(agent, { type: "prompt", id: "good", text: "good" });
+  const reply = await call(agent, { type: "steer-queue" });
+  expect(reply).toMatchObject({
+    ok: true,
+    prompts: [{ id: "good", text: "good", images: [], held: false }],
+    failed: [{ id: "bad", error: expect.stringContaining("a.gif") }],
+  });
+  const after = await readRecord(agent.dir);
+  expect(after?.queue).toMatchObject([
+    { id: "old", held: true },
+    { id: "bad", held: true },
+  ]);
+  // With only held prompts left, another steer-queue refuses.
+  expect(await call(agent, { type: "steer-queue" })).toMatchObject({
+    ok: false,
+    error: "prompt_gone",
+  });
+  // When every non-held prompt is refused, steer-queue refuses with not_sent.
+  await call(agent, {
+    type: "prompt",
+    id: "bad2",
+    text: "bad2",
+    images: [gif],
+  });
+  expect(await call(agent, { type: "steer-queue" })).toMatchObject({
+    ok: false,
+    error: "not_sent",
+  });
+  await writeFile(hold, "go");
+  await until(agent, (r) => r.turns === 1);
 });
 
 test("a prompt's images must be absolute paths of image files", async () => {

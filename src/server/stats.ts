@@ -31,7 +31,7 @@ import {
   type TurnRow,
   toRow,
 } from "../view/stats.ts";
-import { conversationAddress } from "../view/view.ts";
+import { closedAddress, conversationAddress } from "../view/view.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
 import type { Price } from "./config.ts";
@@ -164,14 +164,15 @@ export class Stats {
       }
       for (const entry of this.closed.ofMachine(target.id)) {
         if (listed.has(entry.record.id)) continue;
+        listed.add(entry.record.id);
         jobs.push({
           target,
           record: entry.record,
           conversation: entry.record.conversation ?? null,
           labels: entry.labels,
-          page: `/closed/${entry.id}`,
+          page: closedAddress(target.label, entry.record.id),
           closedAt: entry.closedAt,
-          sub: false,
+          sub: entry.record.runner.parent !== null,
         });
       }
       for (const record of this.store.subAgents(target.id)) {
@@ -182,7 +183,9 @@ export class Stats {
           record,
           conversation: record.conversation ?? null,
           labels: [],
-          page: closed ? "" : conversationAddress(target.label, record.id),
+          page: closed
+            ? closedAddress(target.label, record.id)
+            : conversationAddress(target.label, record.id),
           ...(closed && { closedAt: closed.at }),
           sub: true,
         });

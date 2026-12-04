@@ -1007,6 +1007,7 @@ test("with config.yaml's key-hints false, the page hides its keys and the line u
       ),
     ).toEqual([
       "pin",
+      "note",
       "copy",
       "edit",
       "view",
@@ -4212,7 +4213,7 @@ test("when the agent closes, the window goes back to the buffer before its conve
   expect(await js<boolean>("window.sameDocument")).toBe(true);
 });
 
-test("when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or says that it closed meanwhile", async () => {
+test("when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or moves to its closed page when it closed meanwhile", async () => {
   const setSubAgents = (on: boolean) =>
     js(`fetch("/api/settings", {
       method: "POST",
@@ -4270,7 +4271,8 @@ test("when the store only hides a worker, its conversation stays and says so, an
       `/agents/local/${worker}`,
     );
     expect(await text("#end")).not.toStartWith("The dashboard hides");
-    // A worker that closed while hidden: the new mount says that it is gone.
+    // A worker that closed while hidden: the new mount moves in place to the
+    // closed agent's page.
     expect(await setSubAgents(false)).toBe(true);
     await until(
       `document.getElementById("end").textContent.startsWith("The dashboard hides this agent")`,
@@ -4283,7 +4285,7 @@ test("when the store only hides a worker, its conversation stays and says so, an
     await js("window.sameBuffer = document.querySelector('.buffer')");
     expect(await setSubAgents(true)).toBe(true);
     await until(
-      `window.sameBuffer !== document.querySelector(".buffer") && document.getElementById("end").textContent.startsWith("This agent is gone")`,
+      `window.sameBuffer !== document.querySelector(".buffer") && location.pathname === "/closed/local/${worker}"`,
     );
   } finally {
     await setSubAgents(false);

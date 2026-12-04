@@ -94,14 +94,21 @@ test("POST /api/files/open runs file-opener's command line on the file, and on a
   // A folder, as the working directory that o offers.
   const folder = await open({ machine: "storm", path: dir });
   expect(await folder.json()).toEqual({ file: dir });
+  // A line goes before the file as +<line>, also for a TRAMP path.
+  await open({ machine: "storm", path: file, line: 12 });
+  await open({ machine: "agent-1", path: file, line: 3 });
   expect(await readFile(log, "utf8")).toBe(
-    `${file}\n/ssh:agent-1:${file}\n${dir}\n`,
+    `${file}\n/ssh:agent-1:${file}\n${dir}\n+12\n${file}\n+3\n/ssh:agent-1:${file}\n`,
   );
 
   for (const [body, status] of [
     [{ machine: "storm", path: join(dir, "gone.org") }, 404],
     [{ machine: "storm", path: "WIP.org" }, 400],
     [{ machine: "nowhere", path: file }, 404],
+    [{ machine: "storm", path: file, line: 0 }, 400],
+    [{ machine: "storm", path: file, line: -1 }, 400],
+    [{ machine: "storm", path: file, line: 1.5 }, 400],
+    [{ machine: "storm", path: file, line: "3" }, 400],
   ] as const) {
     const answer = await open(body);
     expect([body, answer.status]).toEqual([body, status]);
@@ -139,7 +146,15 @@ test("POST /api/files/open opens a file of this machine with the desktop's opene
     undefined,
   );
   expect(await opened.json()).toEqual({ file });
-  expect(await readFile(log, "utf8")).toBe(`${file}\n`);
+  // The desktop's opener knows no line.
+  await openFile(
+    request({ machine: "storm", path: file, line: 7 }),
+    store,
+    targets,
+    opener,
+    undefined,
+  );
+  expect(await readFile(log, "utf8")).toBe(`${file}\n${file}\n`);
 
   const remote = await openFile(
     request({ machine: "agent-1", path: file }),
@@ -168,7 +183,7 @@ test("POST /api/files/open with browser: true opens a file of this machine with 
   const file = join(dir, "WIP.org");
   const open = (machine: string) =>
     openFile(
-      request({ machine, path: file, browser: true }),
+      request({ machine, path: file, browser: true, line: 4 }),
       store,
       targets,
       ["false"],

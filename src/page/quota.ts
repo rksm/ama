@@ -48,6 +48,7 @@ import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { QUOTA } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
+import { NEW_NOTE_ADDRESS } from "./note.ts";
 import {
   mountRoutingSection,
   routingRulesMarkup,
@@ -993,6 +994,8 @@ export function openQuota(
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
+      notes: () => go(root, "/notes"),
+      "new-note": () => go(root, NEW_NOTE_ADDRESS),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
     };
 

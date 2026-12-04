@@ -199,12 +199,20 @@ export interface KeyPage<T extends Table> {
   focusPanel?: () => boolean;
   /**
    * With windmove-prompts, a step of s-n or s-p between the page's own
-   * parts, such as the conversation page's boxes above its prompt box.
-   * Returns false where windmove goes on to the window above or below.
+   * parts, such as the conversation page's boxes above its prompt box. And
+   * always, a step of s-f or s-b, as from a block into the note beside it
+   * and back. Returns false where windmove goes on to the window beside.
    */
-  stepPart?: (direction: "up" | "down") => boolean;
+  stepPart?: (direction: "up" | "down" | "left" | "right") => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
+  /**
+   * The page's notes (note.ts): while the focus is in a note's text field,
+   * which `editor` selects, the "note-editor" bindings apply, and then the
+   * "writing" ones, as in the prompt box. While the cursor is in a note's
+   * rendered text (`has`), the "note" bindings come before the list's.
+   */
+  notes?: { editor: string; has(): boolean };
   /**
    * The page's cursor in its text, as the conversation page's (point.ts),
    * for the keys of the list. `commands` are the editing commands that the
@@ -507,14 +515,15 @@ export function openLinks(
   openAgent?: (name: string, otherWindow?: boolean) => void,
 ): void {
   const agentEntries = (link: Link) => {
-    const name = agentName(link.url);
-    if (name === null || !openAgent) return [];
+    const raw = agentName(link.url);
+    const name = agentName(link.url, machine);
+    if (raw === null || name === null || !openAgent) return [];
     // A link to a block opens there, and names and copies its agent alone.
-    const agent = name.split("#")[0] ?? name;
+    const agent = raw.split("#")[0] ?? raw;
     return [
       {
         // A link whose text is the agent's ID names it once.
-        label: [link.url, name, agent].includes(link.label)
+        label: [link.url, raw, agent].includes(link.label)
           ? agent
           : `${link.label}: ${agent}`,
         text: agent,
@@ -553,13 +562,7 @@ export function openLinks(
     ...[...files, ...(cwd ? [cwd] : [])].map((path) => ({
       label: path,
       text: path,
-      open: () =>
-        void openOnServer(
-          "/api/files/open",
-          { machine, path },
-          path,
-          `Opened ${path}`,
-        ),
+      open: () => void openFileOnServer(machine, path),
       browse: () =>
         void openOnServer(
           "/api/files/open",
@@ -669,6 +672,21 @@ for (const type of ["click", "auxclick"]) {
     e.preventDefault();
     openLink(link.href);
   });
+}
+
+/** Opens a file of `machine` with config.yaml's file-opener, at `line` when given. */
+export function openFileOnServer(
+  machine: string,
+  path: string,
+  line?: number,
+): Promise<void> {
+  const label = line ? `${path}:${line}` : path;
+  return openOnServer(
+    "/api/files/open",
+    { machine, path, ...(line ? { line } : {}) },
+    label,
+    `Opened ${label}`,
+  );
 }
 
 /** Asks the server to open something, and says in the echo area how it went. */
@@ -3998,6 +4016,14 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
   ...(Object.fromEntries(
     WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
   ) as Record<WindowCommand, () => void>),
+  // s-f and s-b step between a page's parts side by side first, as from a
+  // conversation's block into the note beside it.
+  "windmove-right": () => {
+    if (!active()?.page.stepPart?.("right")) windowCommand("windmove-right");
+  },
+  "windmove-left": () => {
+    if (!active()?.page.stepPart?.("left")) windowCommand("windmove-left");
+  },
   // With config.yaml's windmove-prompts, a page's prompt box, while it
   // shows, is a step between the page and the windows above and below. s-n
   // goes from the page into the box, and from the box to the window below.
@@ -4068,7 +4094,7 @@ function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
 /** The contexts of the bindings that apply where the focus is (see Context). */
 function contexts(): Context[] {
   const focus = document.activeElement;
-  const { panel, editor } = active()?.page ?? {};
+  const { panel, editor, notes } = active()?.page ?? {};
   // A row of the question form: an option's pick or its "Other" field
   // (question-form.ts).
   if (panel?.contains(focus) && focus?.closest(".question-page"))
@@ -4076,7 +4102,10 @@ function contexts(): Context[] {
   if (panel?.contains(focus)) return ["panel", "writing", "text", "everywhere"];
   if (editor && focus?.closest(editor))
     return ["editor", "writing", "text", "everywhere"];
+  if (notes && focus?.closest(notes.editor))
+    return ["note-editor", "writing", "text", "everywhere"];
   if (isTextField(focus)) return ["text", "everywhere"];
+  if (notes?.has()) return ["note", "list", "everywhere"];
   return ["list", "everywhere"];
 }
 
@@ -4254,8 +4283,11 @@ document.addEventListener("keydown", (e) => {
     lastKey = firstKey(name, field, e.timeStamp);
   }
   // A button that TAB reached in an item selects that item, so the keys
-  // act where the focus ring is.
-  const item = document.activeElement?.closest<HTMLElement>(page.page.items);
+  // act where the focus ring is. A text field in an item, as a note's edit
+  // beside its block, keeps the selection and the note's own mark.
+  const item = isTextField(document.activeElement)
+    ? null
+    : document.activeElement?.closest<HTMLElement>(page.page.items);
   if (item && page.root.contains(item)) page.select(item.dataset.key);
   if (!unfinished) {
     // RET in a search field confirms the search: the field keeps its
@@ -4284,9 +4316,9 @@ document.addEventListener("keydown", (e) => {
       sharedCommands.cancel();
       return;
     }
-    // The page's cursor in its text: a cancel key turns its region off
-    // first, and the browser's move keys move it.
-    const point = where[0] === "list" ? page.page.point : undefined;
+    // The page's cursor in its text, also in a note's (contexts): a cancel
+    // key turns its region off first, and the browser's move keys move it.
+    const point = where.includes("list") ? page.page.point : undefined;
     if (point && quits(name) && point.drop()) {
       e.preventDefault();
       return;
@@ -4333,7 +4365,7 @@ function handleUnbound(
       return true;
     }
   }
-  if (where[0] === "list") {
+  if (where.includes("list")) {
     const point = page.page.point;
     const moveCmd = point ? MOVE_KEYS[name] : undefined;
     if (moveCmd && point?.commands[moveCmd]) {

@@ -201,6 +201,11 @@
       width: 44px;
       height: 44px;
     }
+    .heading .workspace-more {
+      min-width: 44px;
+      height: 44px;
+      justify-content: center;
+    }
   }
   @container (max-width: 480px) {
     button.more {
@@ -623,6 +628,10 @@
     }
     #agents .mode-line.heading .segment {
       height: 44px;
+    }
+    #agents .mode-line.heading .workspace-more {
+      min-width: 44px;
+      justify-content: center;
     }
     #agents .error .button {
       min-height: 44px;

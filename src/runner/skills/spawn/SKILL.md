@@ -62,7 +62,7 @@ ama agent start --id 'ID' --name 'TASK NAME' [--profile PROFILE] [--model MODEL]
 - The worker joins your workspace and names you as its parent, so the dashboard lists it as your sub-agent, with the label `worker`.
 - **Standalone:** when the user asks for a standalone or independent agent, which they follow themselves, add `--standalone`. Step 1 holds for it too, and it joins your workspace, but the dashboard lists it as an agent of its own. Send its task as in step 4, check with `ama agent get 'ID'` that the prompt arrived, and report its name and ID. Then you are done: skip steps 5 and 6, and leave it open, unless the user asks for a part of them, such as a report when it finishes.
 - With `--machine LABEL`, the worker starts on that machine of `config.yaml`. Give it `--profile`, `--folder`, and `--workspace` there, and add `--machine LABEL` to each later command.
-- Whenever you name the worker to the user, link it with its ID, as in [the reviewer](ama:review-login-1). The dashboard opens the worker's conversation from the link.
+- Whenever you name the worker to the user, link it with its ID, as in [the reviewer](ama:review-login-1) (or [the reviewer](ama:LABEL:review-login-1) on another machine). The dashboard opens the worker's conversation from the link, both while it runs and after you close it.
 
 ## 4. Send the task
 
@@ -78,6 +78,13 @@ A quoted heredoc passes quotes, backticks, and `$` as they are. Send each prompt
 
 Send every task of a parallel run before you wait on one.
 
+### Queued prompts and `--steer`
+
+- `ama agent prompt 'ID'` puts the message into the agent's queue. A busy agent sees it only when its current turn ends, which can take a long time.
+- `ama agent prompt --steer 'ID'` puts the message into the running turn at once, and starts a turn on an idle agent. Use `--steer` for an urgent message: a blocker, a changed commit or pull request that the agent needs now, or a course correction. Send routine updates without it.
+- When you ask a worker to send you messages, tell it the same.
+- `ama agent steer-queue 'ID'` steers all prompts that wait in a working agent's queue into its running turn, in order, except the held ones.
+
 ## 5. Wait, read, and answer
 
 ```bash
@@ -90,14 +97,15 @@ ama agent read 'ID'
 - A worker can leave tasks in the background, such as a shell or an agent of its own. The end of each one starts a turn of its own, so `wait` waits for them too. When `wait` ends with code 3 while `activity` is `idle` and `background` lists tasks, read the reply: the worker may have left a task running for good, such as a server.
 - `read` prints the newest turn's final reply. `--turns 3` adds the turns before it.
 - A request shows after the reply in `read`, with its options numbered. Answer it with `ama agent answer 'ID' 2`, or with a text. Answer from what you know and may decide. Ask the user for the rest.
-- `ama agent prompt --steer 'ID'` corrects a running turn. A prompt without `--steer` waits until the turn ends. `ama agent stop 'ID'` ends the turn.
+- A worker's message without `--steer` waits in your queue until your turn ends. So do not wait for a long time in one turn, such as in a loop of `sleep` or `ama agent wait`: the workers' messages pile up there unread. For a long wait, start a background task that ends when the workers finish, such as `ama watch MACHINE:ID…` in Claude Code's Monitor or `ama agent wait 'ID'` in a background shell, and end your turn. A message to an idle agent starts its turn at once, and so does the end of a background task. Between turns, `ama agent read 'ID'` shows how a worker gets on.
+- `ama agent stop 'ID'` ends a worker's running turn.
 - `ama agent side 'ID' QUESTION` asks a read-only side question (`/btw`) about the worker's conversation, also during a turn, without changing its transcript, files, or last activity. Add `--history FILE` (JSON `[{"question": Q, "response": A}]`) for follow-ups.
 
 ## 6. Follow up, check, and close
 
 - Send a follow-up to the same worker, as in step 4, with only what is new.
 - Check the worker's result before you pass it on: read the files that it changed, and run the checks that matter. Say what you checked and what you did not.
-- After you checked its work, close it: `ama agent close 'ID'`. Its record stays, and `ama agent resume 'ID'` brings it back with its conversation.
+- After you checked its work, close it: `ama agent close 'ID'`. Its record and links to its conversation stay valid until forgotten, and `ama agent resume 'ID'` brings it back with its conversation.
 - Leave it open when the user asks, or when a problem remains. Then report its ID.
 
 Close only workers that you started. Never close, stop, or restart another agent of the user's.

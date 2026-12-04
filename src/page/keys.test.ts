@@ -613,17 +613,30 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, pending("C-c"), "C-c", PANEL)).toMatchObject({
       command: "send",
     });
-    // C-c in the list starts C-c C-k, which stops in the panel too, C-c f,
-    // and C-c c, which opens Clippy everywhere.
+    // C-c in the list starts C-c C-k, C-c s, which apply in the panel too,
+    // C-c f, the notes' C-c n a and C-c n s, and the window commands C-c ←,
+    // C-c →, and C-c c, which opens Clippy everywhere.
     expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", LIST)).toMatchObject({
       type: "prefix",
       next: [
         { key: "C-k", label: "Stop the agent's turn" },
         {
+          key: "s",
+          label: "Steer all queued prompts into the running turn",
+        },
+        {
           key: "f",
           label:
             "Fork the agent into a new agent of its workspace, with the open side question, if any",
         },
+        { key: "n a", label: "Open the notes page" },
+        {
+          key: "n s",
+          label:
+            "Write a new note on the notes page, in a section that you pick or name",
+        },
+        { key: "←" },
+        { key: "→" },
         {
           key: "c",
           label:

@@ -31,6 +31,8 @@ const prompts: { text: string }[] = [];
 const answers: unknown[] = [];
 /** The texts that reached the stand-in of $EDITOR, which keeps each open until closeEditor. */
 const edits: string[] = [];
+/** The steer-queue requests that reached the stand-in route. */
+const steeredQueues: unknown[] = [];
 let closeEditor = () => {};
 
 const server = Bun.serve({
@@ -56,6 +58,18 @@ const server = Bun.serve({
     },
     "/api/agents/m/p/stop": {
       POST: () => Response.json({ prompts: [{ id: "q1", text: "queued" }] }),
+    },
+    "/api/agents/m/p/steer-queue": {
+      POST: async (req) => {
+        steeredQueues.push(await req.json());
+        return Response.json({
+          ok: true,
+          prompts: [
+            { id: "q1", text: "first", images: [], held: false },
+            { id: "q2", text: "second", images: [], held: false },
+          ],
+        });
+      },
     },
     "/api/edit": {
       POST: async (req) => {
@@ -406,4 +420,48 @@ test("every panel of the agent shows the answers that a reload kept", async () =
   expect(await fields(0)).toEqual(begun);
   await ask(await js<number>("window.make()"));
   expect(await fields(1)).toEqual(begun);
+});
+
+test("the steer-all bar shows while working with non-held queued prompts and posts steer-queue", async () => {
+  await load(server.url.href);
+  await until("typeof window.make === 'function'");
+  steeredQueues.length = 0;
+  await js("window.make()");
+  // Only a held prompt: bar stays hidden.
+  await js(`window.panels[0].update("working", null, "fake", {
+    queue: [{ id: "old", text: "held one", images: [], held: true }],
+    rev: 1,
+  })`);
+  expect(
+    await js<boolean>(`document.querySelector(".queue-actions").hidden`),
+  ).toBe(true);
+  // Two prompts that are not held, beside the held one: the line counts them.
+  await js(`window.panels[0].update("working", null, "fake", {
+    queue: [
+      { id: "old", text: "held one", images: [], held: true },
+      { id: "q1", text: "first", images: [], held: false },
+      { id: "q2", text: "second", images: [], held: false },
+    ],
+    rev: 2,
+  })`);
+  expect(
+    await js<boolean>(`document.querySelector(".queue-actions").hidden`),
+  ).toBe(false);
+  expect(
+    await js<string>(`document.querySelector(".queue-count").textContent`),
+  ).toBe("2 queued");
+  // Clicking the button sends steer-queue and reports the result.
+  await js(`document.querySelector(".steer-queue").click()`);
+  await until(
+    `document.querySelector(".result").textContent.includes("Steered 2 queued prompts")`,
+  );
+  expect(steeredQueues).toHaveLength(1);
+  // Idle hides the bar even if prompts remain in the update.
+  await js(`window.panels[0].update("idle", null, "fake", {
+    queue: [{ id: "q1", text: "first", images: [], held: false }],
+    rev: 3,
+  })`);
+  expect(
+    await js<boolean>(`document.querySelector(".queue-actions").hidden`),
+  ).toBe(true);
 });

@@ -155,6 +155,8 @@
               pkgs.biome
               # For just install. macOS has no flock of its own.
               pkgs.flock
+              # The session search's ripgrep, which the package puts on ama's PATH.
+              pkgs.ripgrep
               self.packages.${system}.omnisession
             ];
           };

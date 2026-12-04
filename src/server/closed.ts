@@ -1,7 +1,7 @@
 // The recently closed agents: the list that the store records them in, its
 // file closed.json in --state-dir, the search and the pages of GET
 // /api/closed, the resume command and the Resume action, the refresh of a
-// summary, the transcript check, and the routes under /api/closed/<id>. See BRIEF.org, "Recently closed agents".
+// summary, the transcript check, and the routes under /api/closed/<machine>/<id>. See BRIEF.org, "Recently closed agents".
 //
 // An agent keeps its record on its machine after it closes, and that record
 // is the truth (BRIEF.org, "Closed agents, Resume, Restart, and a reboot").
@@ -26,10 +26,12 @@ import {
   type ClosedAgentJson,
   type ClosedAgentsJson,
   type Cursor,
+  closedApiPath,
   cursorText,
   parseClosedQuery,
 } from "../view/closed.ts";
 import {
+  closedAddress,
   findMachine,
   iso,
   labelError,
@@ -54,8 +56,6 @@ import {
 
 /** An agent that closed, with what the store knew about it then. */
 export interface ClosedEntry {
-  /** Random, from crypto.randomUUID(). */
-  id: string;
   /** When the store saw the agent leave, in ms since the epoch. */
   closedAt: number;
   /** The machine's ID, as in Target.id. */
@@ -79,7 +79,10 @@ export interface ClosedEntry {
   model?: ModelSetting | null;
 }
 
-export const KEEP_MS = 365 * 86_400_000;
+/** The stable key of a closed entry within ClosedList and cursors. */
+export const closedEntryKey = (target: string, agentId: string): string =>
+  `${target}:${agentId}`;
+
 const PAGE_SIZE = 100;
 /**
  * How long an answer waits for the transcript check. Bun closes a request
@@ -106,8 +109,7 @@ export class ClosedList {
    * Adds the entry. An agent has one entry: a later close of it replaces the
    * entry, and the same close again changes nothing.
    */
-  add(entry: Omit<ClosedEntry, "id">): void {
-    this.prune();
+  add(entry: ClosedEntry): void {
     const same = (e: ClosedEntry) =>
       e.target === entry.target && e.record.id === entry.record.id;
     const existing = this.entries.find(
@@ -124,7 +126,7 @@ export class ClosedList {
       return;
     }
     this.entries = this.entries.filter((e) => !same(e));
-    this.entries.push({ id: crypto.randomUUID(), ...entry });
+    this.entries.push(entry);
     this.save();
   }
 
@@ -144,18 +146,40 @@ export class ClosedList {
     return this.entries.filter((e) => e.target === target);
   }
 
-  find(id: string): ClosedEntry | undefined {
-    this.prune();
-    return this.entries.find((e) => e.id === id);
+  /** Finds the closed entry of `(target, agentId)`. */
+  find(target: string, agentId: string): ClosedEntry | undefined {
+    return this.entries.find(
+      (e) => e.target === target && e.record.id === agentId,
+    );
+  }
+
+  /**
+   * Finds the closed entry named by a route's `<machine>/<agentId>`, matching
+   * `machine` through `targets` (by ID or label), or else by the entry's saved
+   * target ID or machine label for a machine no longer in `config.yaml`.
+   */
+  findByName(
+    machine: string,
+    agentId: string,
+    targets: readonly Target[],
+  ): ClosedEntry | undefined {
+    const target = findMachine(targets, machine)?.id;
+    if (target !== undefined) return this.find(target, agentId);
+    return this.entries.find(
+      (e) =>
+        (e.target === machine || e.machine === machine) &&
+        e.record.id === agentId,
+    );
   }
 
   /** Puts a new summary into the entry. False when there is no such entry. */
   summarized(
-    id: string,
+    target: string,
+    agentId: string,
     summary: StoredSummary,
     lastActivity: number | null,
   ): boolean {
-    const entry = this.entries.find((e) => e.id === id);
+    const entry = this.find(target, agentId);
     if (!entry) return false;
     entry.summary = summary;
     entry.lastActivity = lastActivity ?? entry.lastActivity;
@@ -179,8 +203,10 @@ export class ClosedList {
   }
 
   /** Removes the entry for good. False when there is no such entry. */
-  forget(id: string): boolean {
-    const kept = this.entries.filter((e) => e.id !== id);
+  forget(target: string, agentId: string): boolean {
+    const kept = this.entries.filter(
+      (e) => !(e.target === target && e.record.id === agentId),
+    );
     if (kept.length === this.entries.length) return false;
     this.entries = kept;
     this.save();
@@ -197,33 +223,28 @@ export class ClosedList {
     search: string,
     before: Cursor | null,
   ): { entries: ClosedEntry[]; before: Cursor | null } {
-    this.prune();
     const text = search.trim().toLowerCase();
+    const cursorOf = (e: ClosedEntry): Cursor => ({
+      closedAt: e.closedAt,
+      id: closedEntryKey(e.target, e.record.id),
+    });
     const matches = this.entries
       .filter(
         (e) =>
+          // Sub-agents stay in closed.json for persistent links and stats,
+          // but do not clutter the Recently closed list.
+          e.record.runner.parent === null &&
           (target === null || e.target === target) &&
           (!text || searchText(e).includes(text)) &&
-          (before === null || newestFirst(e, before) > 0),
+          (before === null || newestFirst(cursorOf(e), before) > 0),
       )
-      .sort(newestFirst);
+      .sort((a, b) => newestFirst(cursorOf(a), cursorOf(b)));
     const entries = matches.slice(0, PAGE_SIZE);
     const last = entries.at(-1);
     return {
       entries,
-      before:
-        matches.length > PAGE_SIZE && last
-          ? { closedAt: last.closedAt, id: last.id }
-          : null,
+      before: matches.length > PAGE_SIZE && last ? cursorOf(last) : null,
     };
-  }
-
-  /** Drops the entries older than 365 days, so that no read sees them. */
-  private prune(): void {
-    const kept = this.entries.filter((e) => e.closedAt > Date.now() - KEEP_MS);
-    if (kept.length === this.entries.length) return;
-    this.entries = kept;
-    this.save();
   }
 }
 
@@ -260,13 +281,16 @@ export function loadClosed(file: string): Promise<ClosedEntry[]> {
     if (!Array.isArray(data)) throw new Error("not a list");
     // As in summaries.json, a status set by hand that is missing, as in
     // files from before it, or wrong counts as none. So do the labels.
-    return data.filter(isClosedEntry).map((e) => ({
-      ...e,
-      manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
-      labels: Array.isArray(e.labels)
-        ? e.labels.filter((l) => labelError(l) === null)
-        : [],
-    }));
+    return data.filter(isClosedEntry).map((e) => {
+      const { id: _legacy, ...rest } = e as ClosedEntry & { id?: unknown };
+      return {
+        ...rest,
+        manualStatus: isManualStatus(e.manualStatus) ? e.manualStatus : null,
+        labels: Array.isArray(e.labels)
+          ? e.labels.filter((l) => labelError(l) === null)
+          : [],
+      };
+    });
   });
 }
 
@@ -275,7 +299,8 @@ function isClosedEntry(value: unknown): value is ClosedEntry {
   const v = value as ClosedEntry | null;
   const session = v?.record?.conversation;
   return (
-    typeof v?.id === "string" &&
+    typeof v === "object" &&
+    v !== null &&
     isTime(v.closedAt) &&
     typeof v.target === "string" &&
     typeof v.machine === "string" &&
@@ -314,14 +339,19 @@ const RESUME_COMMANDS = new Map<string, (id: string) => string>([
 
 /**
  * A shell command that changes to the agent's directory and resumes its
- * session, or null. A runner's agent names the config folder of its
- * profile, where its conversation lives, as the terminal hand-off needs.
+ * session, or null. A runner's agent, and a session that the search found
+ * outside ama, name the config folder where the conversation lives, as the
+ * terminal hand-off needs.
  */
-export function resumeCommand(record: RecordView): string | null {
+export function resumeCommand(record: {
+  conversation?: { agent: string; value: string; configDir?: unknown };
+  cwd?: string | null;
+}): string | null {
   const session = record.conversation;
   const resume = session && RESUME_COMMANDS.get(session.agent);
   if (!session || !resume) return null;
-  const configDir = runnerConfigDir(record);
+  const configDir =
+    typeof session.configDir === "string" ? session.configDir : "";
   // A terminal's agy opens only agy's default data folder, not an agent's own.
   if (
     session.agent === "antigravity" &&
@@ -334,27 +364,21 @@ export function resumeCommand(record: RecordView): string | null {
   return record.cwd ? `cd ${shellQuote(record.cwd)} && ${command}` : command;
 }
 
-/** The config folder that a runner's record names with its conversation, or "". */
-function runnerConfigDir(record: RecordView): string {
-  const session = record.conversation as { configDir?: unknown } | undefined;
-  return typeof session?.configDir === "string" ? session.configDir : "";
-}
-
 /**
- * POST /api/closed/<id>/resume: starts the closed agent again under its ID,
- * and the watch drops the entry. The caller has checked the request.
+ * POST /api/closed/<machine>/<id>/resume: starts the closed agent again under
+ * its ID, and the watch drops the entry. The caller has checked the request.
  */
 export async function resumeClosed(
   req: Request,
   server: Server<undefined>,
-  id: string,
+  path: { machine: string; pane: string },
   closed: ClosedList,
   store: Store,
   targets: Target[],
   machines: Map<string, MachineClient>,
   save: () => void,
 ): Promise<Response> {
-  const entry = closed.find(id);
+  const entry = closed.findByName(path.machine, path.pane, targets);
   if (!entry) return errorResponse(404, "no such closed agent");
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
@@ -425,21 +449,21 @@ export async function resumeClosed(
 }
 
 /**
- * POST /api/closed/<id>/refresh: summarizes the closed agent again from its
- * transcript, as r on the overview does for a listed agent, and answers the
- * entry with the new summary. The caller has checked the request.
+ * POST /api/closed/<machine>/<id>/refresh: summarizes the closed agent again
+ * from its transcript, as r on the overview does for a listed agent, and
+ * answers the entry with the new summary. The caller has checked the request.
  */
 export async function refreshClosed(
   req: Request,
   server: Server<undefined>,
-  id: string,
+  path: { machine: string; pane: string },
   closed: ClosedList,
   store: Store,
   targets: Target[],
   refresher: Refresher,
   machines: Map<string, MachineClient>,
 ): Promise<Response> {
-  const entry = closed.find(id);
+  const entry = closed.findByName(path.machine, path.pane, targets);
   if (!entry) return errorResponse(404, "no such closed agent");
   const target = targets.find((t) => t.id === entry.target);
   if (!target)
@@ -458,7 +482,9 @@ export async function refreshClosed(
       target,
       req.signal,
     );
-    if (!closed.summarized(id, summary, lastActivity))
+    if (
+      !closed.summarized(entry.target, entry.record.id, summary, lastActivity)
+    )
       return errorResponse(404, "no such closed agent");
   } catch (err) {
     return errorResponse(
@@ -495,7 +521,9 @@ export async function deletedTranscripts(
         const session = e.record.conversation;
         const find =
           e.target === target.id && session && findTranscript(session);
-        return find ? [{ id: e.id, find }] : [];
+        return find
+          ? [{ key: closedEntryKey(e.target, e.record.id), find }]
+          : [];
       });
       if (!checks.length) return;
       // Each lookup runs in a subshell, which exits with 1 when it finds no
@@ -505,7 +533,7 @@ export async function deletedTranscripts(
         const output = await runScript(script, target.ssh, signal);
         const codes = output?.split("\n") ?? [];
         checks.forEach((c, i) => {
-          if (codes[i] === "1") deleted.add(c.id);
+          if (codes[i] === "1") deleted.add(c.key);
         });
       } catch {
         // The machine did not answer.
@@ -550,7 +578,7 @@ export async function listClosed(
 }
 
 /**
- * The routes under /api/closed/<id>:
+ * The routes under /api/closed/<machine>/<id>:
  *
  * - GET: the entry
  * - POST forget: removes it, and a runner's agent's folder on its machine,
@@ -561,18 +589,18 @@ export async function listClosed(
  */
 export async function handleClosedRequest(
   req: Request,
-  path: { id: string; action?: string },
+  path: { machine: string; pane: string; action?: string },
   closed: ClosedList,
   store: Store,
   targets: Target[],
   reader: ConversationReader,
   machines: Map<string, MachineClient>,
 ): Promise<Response> {
-  const { id, action } = path;
+  const { machine: machineName, pane, action } = path;
   if (action === "forget") {
     const rejected = checkAction(req);
     if (rejected) return rejected;
-    const entry = closed.find(id);
+    const entry = closed.findByName(machineName, pane, targets);
     if (!entry) return errorResponse(404, "no such closed agent");
     const machine = machines.get(entry.target);
     if (!machine)
@@ -589,14 +617,14 @@ export async function handleClosedRequest(
         return errorResponse(502, text);
       }
     }
-    closed.forget(id);
+    closed.forget(entry.target, entry.record.id);
     return Response.json({ ok: true });
   }
-  if (action === "log") return runnerLog(req, id, closed, machines);
+  if (action === "log") return runnerLog(req, path, closed, targets, machines);
   if (action !== undefined && action !== "conversation" && action !== "entry")
     return errorResponse(404, "no such action");
   if (req.method !== "GET") return errorResponse(405, "use GET");
-  const entry = closed.find(id);
+  const entry = closed.findByName(machineName, pane, targets);
   if (!entry) return errorResponse(404, "no such closed agent");
   if (action === undefined) {
     const [json] = await entriesJson(
@@ -614,15 +642,16 @@ export async function handleClosedRequest(
   return serveTranscript(req, action, entry.record, target.ssh, reader);
 }
 
-/** GET /api/closed/<id>/log: the end of the log of the agent's runner. */
+/** GET /api/closed/<machine>/<id>/log: the end of the log of the agent's runner. */
 async function runnerLog(
   req: Request,
-  id: string,
+  path: { machine: string; pane: string },
   closed: ClosedList,
+  targets: Target[],
   machines: Map<string, MachineClient>,
 ): Promise<Response> {
   if (req.method !== "GET") return errorResponse(405, "use GET");
-  const entry = closed.find(id);
+  const entry = closed.findByName(path.machine, path.pane, targets);
   if (!entry) return errorResponse(404, "no such closed agent");
   const machine = machines.get(entry.target);
   if (!entry.record.runner.run || !machine)
@@ -661,9 +690,10 @@ async function entriesJson(
     const { record, summary } = e;
     const { model, effort } = record.runner;
     const target = targets.find((t) => t.id === e.target);
-    const gone = deleted.has(e.id);
+    const machine = target?.label ?? e.machine;
+    const gone = deleted.has(closedEntryKey(e.target, record.id));
     return {
-      id: e.id,
+      id: `${machine}:${record.id}`,
       agentId: record.id,
       closedAt: new Date(e.closedAt).toISOString(),
       // A runner that wrote shutdown, or that died before the machine's
@@ -672,7 +702,7 @@ async function entriesJson(
         record.runner.closed?.by === "shutdown"
           ? "closed by the restart"
           : (record.runner.closed?.reason ?? "closed"),
-      machine: target?.label ?? e.machine,
+      machine,
       workspaceId: record.workspaceId,
       workspaceLabel: e.workspaceLabel,
       agent: record.harness ?? null,
@@ -697,12 +727,12 @@ async function entriesJson(
       // A record that the move from Herdr wrote never had a runner.
       log:
         record.runner.run && target && machines.has(target.id)
-          ? `/api/closed/${encodeURIComponent(e.id)}/log`
+          ? closedApiPath(machine, record.id, "log")
           : null,
       // The conversation routes read only on a machine the dashboard lists.
       conversation:
         !gone && target && readsTranscript(record)
-          ? `/closed/${encodeURIComponent(e.id)}`
+          ? closedAddress(machine, record.id)
           : null,
       transcriptDeleted: gone,
       cutOff: record.runner.closed?.turn

@@ -234,6 +234,11 @@ export interface Config {
    * src/server/scratch.ts).
    */
   scratchDir: string;
+  /**
+   * The folder of the notes' files, absolute or from "~/", or null for the
+   * folder "notes" in the state folder (see src/server/notes.ts).
+   */
+  notesDir: string | null;
   /** The stats page: Robert's own price of a model's tokens, which wins over the fetched one (see src/server/prices.ts). */
   stats: { prices: Record<string, Price> };
   /**
@@ -303,6 +308,8 @@ export const DEFAULT_CONFIG: Config = {
     closed: {},
     stats: {},
     quota: {},
+    search: {},
+    notes: {},
     palette: {},
   },
   defaultAgent: "claude",
@@ -320,6 +327,7 @@ export const DEFAULT_CONFIG: Config = {
   resumeAfterRestart: false,
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
+  notesDir: null,
   stats: { prices: {} },
   quota: {
     machine: null,
@@ -428,6 +436,16 @@ export function parseConfig(text: string): Config {
       else
         problems.push(
           `scratch-dir must be an absolute path or one from ~/, such as ~/scratch, not ${JSON.stringify(value)}`,
+        );
+    } else if (key === "notes-dir") {
+      if (
+        value === null ||
+        (typeof value === "string" && /^(\/|~\/)./.test(value))
+      )
+        config.notesDir = value?.replace(/(.)\/+$/, "$1") ?? null;
+      else
+        problems.push(
+          `notes-dir must be an absolute path, one from ~/, such as ~/org/ama-notes, or null, not ${JSON.stringify(value)}`,
         );
     } else if (key === "stats") {
       config.stats = parseStats(value, problems);

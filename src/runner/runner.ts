@@ -1347,6 +1347,63 @@ export async function startRunner(
         return accept(r, ok({ prompt }));
       },
     },
+    "steer-queue": {
+      fields: [],
+      run: async (r) => {
+        if (!adapter) return refuse("busy", "the harness is starting");
+        const prompts = record.queue.filter((p) => !p.held);
+        if (prompts.length === 0) {
+          return refuse(
+            "prompt_gone",
+            record.queue.length > 0
+              ? "only held prompts are in the queue"
+              : "no queued prompts",
+          );
+        }
+        if (record.activity !== "working") {
+          return refuse("busy", `the agent is ${record.activity}`);
+        }
+        const sent: QueuedPrompt[] = [];
+        const failed: { id: string; error: string }[] = [];
+        for (const prompt of prompts) {
+          if (closing || detached) break;
+          const how =
+            record.activity === "working"
+              ? "steer"
+              : nextPrompt() === prompt
+                ? "prompt"
+                : null;
+          if (!how) break;
+          const failure = await send(prompt, how);
+          if (closing || detached) break;
+          if (failure === null) {
+            sent.push(prompt);
+          } else {
+            prompt.held = true;
+            note(`the prompt ${prompt.id} was not sent: ${failure}`);
+            await saveAndLog();
+            failed.push({ id: prompt.id, error: failure });
+          }
+        }
+        if (closing && sent.length === 0) {
+          return refuse("closed", "the agent closed");
+        }
+        pump();
+        if (sent.length === 0 && failed.length > 0) {
+          return accept(
+            r,
+            refuse(
+              "not_sent",
+              `the harness did not take ${failed.length === 1 ? "it" : "them"}: ${failed[0]?.error}`,
+            ),
+          );
+        }
+        return accept(
+          r,
+          ok({ prompts: sent, ...(failed.length > 0 && { failed }) }),
+        );
+      },
+    },
     interrupt: {
       fields: [],
       run: async (r) => {

@@ -6,25 +6,44 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
-** The Antigravity edit question of ~just live-harnesses~
+** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
 
-- File :: =test/live-harnesses.ts=, "antigravity: lifecycle, rewind, edit, and OmniSession switches", line 717.
-- Seen :: [2026-12-03 Thu], once, in ~just update-harnesses~ with agy 1.5.22 and ~gemini-3.8-flash~, at a load of about 2: after the switch onto the edited copy, the model answered the old codeword =quillmere= in place of =copperfinch=. The rerun alone passed this step.
-- Symptom :: the edited copy was whole: its step 0 named only =copperfinch=. The only =quillmere= in the copy was the model's own reply to the question after the rewind (step 8), which an edit of the first prompt keeps. The model took the codeword from that reply, not from the first message.
+- File :: =test/keys-buffers.ts=, in ~just keys~.
+- Seen :: [2026-12-03 Thu], 2 of 5 runs of the file at 9e15a6af on the branch of the per-window overview filters, in its own worktree, at a load of 2.1 to 2.4: once beside =test/keys.ts= and =test/keys-windows.ts=, once alone. The last wait timed out after 3 s: after ~history.back()~ the overview showed with its row selected, but the ~C-x <right>~ that followed did not bring window 1 back to =/agents/local/one=. The same file passed in the other 3 runs, and in a second worktree at the same commit and at three of the branch's earlier commits. Nobody has run it at the branch's base yet, so it is not known whether the failure predates the branch, whose window memory this check goes through.
 
-** The Codex token question of ~just live-harnesses~
+** "refresh without --wait starts the refresh, then prints the view"
 
-- File :: =test/live-harnesses.ts=, "antigravity: lifecycle, rewind, edit, and OmniSession switches", line 849.
-- Seen :: [2026-12-03 Thu], once, in a rerun of the Antigravity check alone, at a load of about 2: after the switch from Antigravity to Codex, ~gpt-6-luna~ at effort ~low~ answered =copperfinch and [REDACTED: TOKEN]= in place of =CLAUDE_TOKEN_8520=.
-- Symptom :: Codex's rollout held =CLAUDE_TOKEN_8520=, so the switch carried it. The model chose to redact a value that looks like a secret.
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-03 Thu], once, in a full run of ~just test~ at a load of about 2: the fake dashboard's list of requests held stray ~GET /~ requests besides ~POST /api/refresh~ and ~GET /api/agents~. It passed alone, and in the next full run.
+- Guess :: another test's client reached the fake dashboard's port, which the system had given out again. The check compares every request that the fake dashboard saw.
+
+** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
+
+- File :: =test/keys-point.ts=, in ~just keys~.
+- Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at 8241da69 (the notes on =live=), at a load of about 4 to 6: after =RET= the scroll stood 200 px off its place before the key, where the check allows 2 px. The whole file passed alone right after, 24 of 24. The check failed every run once before, until 2026-12-02 (see "Fixed").
+- Seen again :: [2026-12-04 Fri], once, at a load of about 1.7, in one ~just keys~ run of eight files, with =test/keys-point.ts= second after =test/keys-avy.ts=: the scroll stood 178 px off. The file passed alone right after, 24 of 24. So the order of the files may matter more than the load.
 
 * Failing every run, not flaky
 
-These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes.
-
-None at the moment.
+These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
 
 * Fixed
+
+** "when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or moves to its closed page when it closed meanwhile" (was "... or says that it closed meanwhile")
+
+- File :: =test/keys-conversation.ts=, in ~just keys~.
+- Seen :: [2026-12-03 Thu]: it failed every run, alone too, at a load of about 1, at 25e811ad and on the notes' branch: "timed out waiting for window.sameBuffer !== document.querySelector(".buffer") && document.getElementById("end").textContent.startsWith("This agent is gone")". So the conversation of a worker that closed while the store hid it does not say that the agent is gone, or its buffer does not die.
+- Fix :: [2026-12-04 Fri]: the check was stale. Since 8774d8cb ("Conversation views move in place when an agent closed, resumed, or lives on another machine"), a new mount of an agent that the server does not list asks where it lives now and moves there. The worker's view moves to =/closed/local/worker=, so the page never says "This agent is gone". The check now waits for that move. Found with ~git bisect~ between =main= (passes) and =live=.
+
+** The Antigravity edit question of ~just live-harnesses~
+
+- Seen :: [2026-12-03 Thu], once, in ~just update-harnesses~ with agy 1.5.22 and ~gemini-3.8-flash~: after the switch onto the edited copy, the model answered the old codeword =quillmere= in place of =copperfinch=.
+- Fix :: [2026-12-03 Thu], in "live-harnesses: no secret-looking markers, and the edit before any reply names the codeword": the check built its own conflicting history. An edit changes only the first prompt and keeps every later turn, and the model's reply to the question after the rewind named =quillmere=, so the model took the codeword from there. The edit now comes before the rewind, while no reply of the agent's names the codeword, and the rewind runs on the edited copy. The resume step checks that its reply does not name the codeword either. The Antigravity check passed with both fixes in a run that day (98 s).
+
+** The Codex token question of ~just live-harnesses~
+
+- Seen :: [2026-12-03 Thu], once: after the switch from Antigravity to Codex, ~gpt-6-luna~ at effort ~low~ answered =[REDACTED: TOKEN]= in place of =CLAUDE_TOKEN_8520=, which its rollout held.
+- Fix :: [2026-12-03 Thu], in the same commit: the tool files' markers looked like secrets, and the model redacted one. They are made-up words now, as the other harnesses' switch checks use, and the prompts ask for "the word" that a file holds.
 
 ** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
 

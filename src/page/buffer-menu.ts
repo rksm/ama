@@ -46,6 +46,8 @@ const KIND_SECTION: Record<BufferKind, string> = {
   "recently-closed": "Pages",
   stats: "Pages",
   quota: "Pages",
+  search: "Pages",
+  notes: "Pages",
   "closed-agent": "Closed",
   subagent: "Subagents",
 };
@@ -84,6 +86,22 @@ export function openBufferMenu(
       {
         label: "Quota",
         detail: "How much of the model accounts' limits is used",
+        chip: page,
+      },
+    ],
+    [
+      "/search",
+      {
+        label: "Search",
+        detail: "The text of all sessions, open, closed, and outside ama",
+        chip: page,
+      },
+    ],
+    [
+      "/notes",
+      {
+        label: "Notes",
+        detail: "Every note, beside its conversation or without one",
         chip: page,
       },
     ],
@@ -231,7 +249,7 @@ export async function closedAgentEntries(
             address: agent.conversation,
             name: `${agent.machine}:${agent.agentId}`,
             entry: {
-              label: line(agent.workspaceLabel, agent.name || agent.id),
+              label: line(agent.workspaceLabel, agent.name || agent.agentId),
               chip: { text: "Closed" },
               labels: agent.labels.map((name) => ({ name, ai: false })),
               aside: line(

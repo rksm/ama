@@ -144,3 +144,29 @@ export interface PinEntryJson extends Pin {
 export interface PinsJson {
   pins: PinEntryJson[];
 }
+
+/**
+ * A name for a block without one of Robert's: its text's first heading, or
+ * else its first sentence, cut to 60 characters, and the words after it.
+ */
+export function firstWords(text: string): { name: string; rest: string } {
+  const line =
+    text
+      .split("\n")
+      .map((l) =>
+        l
+          .replace(/^\s*(#+|>|[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+          .replace(/[*_`]/g, "")
+          .trim(),
+      )
+      .find((l) => l !== "") ?? "";
+  const sentence = /^.*?[.!?:](?=\s|$)/.exec(line)?.[0] ?? line;
+  const cut =
+    sentence.length > 60 ? `${sentence.slice(0, 59).trimEnd()}…` : sentence;
+  const rest = line
+    .slice(sentence.length)
+    .replace(/^[.!?:]?\s*/, "")
+    .trim();
+  return { name: cut.replace(/:$/, ""), rest };
+}

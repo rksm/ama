@@ -276,6 +276,48 @@ test("C-x + balances, C-x 0 closes the active window and refuses the last, and C
   expect((await shown()).length).toBe(1);
 });
 
+test("C-c ← goes back through the window configurations, C-c → right after goes back to where it started, and a reload keeps them", async () => {
+  const ids = async () => (await shown()).map((w) => w.id).sort();
+  await press("C-x 3");
+  await rowsIn("2");
+  await press("C-x 2");
+  await rowsIn("3");
+  expect(await ids()).toEqual(["1", "2", "3"]);
+  await press("C-c <left>");
+  expect(await ids()).toEqual(["1", "2"]);
+  expect(await text("#echo")).toBe("Winner undo (1 / 2)");
+  await press("C-c <left>");
+  expect(await ids()).toEqual(["1"]);
+  await press("C-c <left>");
+  expect(await text("#echo")).toBe(
+    "No further window configuration undo information",
+  );
+  await press("C-c <right>");
+  await rowsIn("3");
+  expect(await ids()).toEqual(["1", "2", "3"]);
+  expect(await text("#echo")).toBe("Winner undid undo");
+  await press("C-c <right>");
+  expect(await text("#echo")).toBe("Previous command was not a winner-undo");
+
+  // Another buffer in a window is another configuration, and the tab keeps
+  // its configurations over a reload.
+  await press("C-x 1");
+  await clickRow(
+    `[...${win("1")}.querySelectorAll("#rows tr[data-key]")].find((tr) => tr.textContent.includes("chat"))`,
+  );
+  await press("RET");
+  await blocksIn("1");
+  await cdp("Page.reload");
+  await until(`location.pathname === ${JSON.stringify(conversation)}`);
+  await blocksIn("1");
+  await press("C-c <left>");
+  await rowsIn("1");
+  expect(await shown()).toMatchObject([{ id: "1", page: "overview" }]);
+  await press("C-c <left>");
+  await rowsIn("3");
+  expect(await ids()).toEqual(["1", "2", "3"]);
+});
+
 test("a drag of a divider resizes the windows on either side, down to their minimum", async () => {
   await press("C-x 3");
   await rowsIn("2");
@@ -573,7 +615,7 @@ test("a buffer lives while a window shows it, comes back at its place after its 
 // ---------------------------------------------------------------------------
 // The active window (W2.4)
 
-test("s-f, s-b, s-p, and s-n move to the window in their direction and stop at an edge, and C-x o goes through all of them", async () => {
+test("s-f, s-b, s-p, and s-n, and M-s- with the arrows, move to the window in their direction and stop at an edge, and C-x o goes through all of them", async () => {
   // 1 over 3 on the left, 2 on the right.
   await press("C-x 3");
   await press("C-x 2");
@@ -583,6 +625,10 @@ test("s-f, s-b, s-p, and s-n move to the window in their direction and stop at a
     ["s-b", "1"],
     ["s-n", "3"],
     ["s-p", "1"],
+    ["M-s-<right>", "2"],
+    ["M-s-<left>", "1"],
+    ["M-s-<down>", "3"],
+    ["M-s-<up>", "1"],
     ["C-x o", "3"],
     ["C-x o", "2"],
     ["C-x o", "1"],
@@ -1269,6 +1315,321 @@ test("a window that goes from a conversation to an overview whose filters hide t
   );
   await until(`${agentRows}.length === 1 && !${chatRow}`);
   expect(await selectedIn("1")).toEqual(place);
+});
+
+// ---------------------------------------------------------------------------
+// Each window's overview
+
+/** The window `id` of the saved layout, as a JS expression. */
+const layoutWindow = (id: string) => `(() => {
+  const find = (node) => "split" in node
+    ? node.children.map((child) => find(child.node)).find(Boolean)
+    : node.id === ${JSON.stringify(id)} ? node : undefined;
+  return find(JSON.parse(sessionStorage.getItem("ama-layout")));
+})()`;
+
+interface Overview {
+  /** The query of the window's address. */
+  query: string;
+  search: string;
+  compact: boolean;
+  /** The folded group headers. */
+  folded: number;
+  /** The agent rows. */
+  agents: number;
+}
+
+/** What the overview in the window `id` shows. */
+const overviewIn = (id: string) =>
+  js<Overview>(`(() => {
+    const root = ${rootIn(id)};
+    return {
+      query: new URL(${layoutWindow(id)}.address, location.href).search,
+      search: root.querySelector("#q").value,
+      compact: root.classList.contains("compact"),
+      folded: root.querySelectorAll("#rows tr[data-header].folded").length,
+      agents: root.querySelectorAll("#rows tr[data-key^='agent ']").length,
+    };
+  })()`);
+
+/** What the window `id` remembers of its overview (frame.ts, remember). */
+const rememberedIn = (id: string) =>
+  js<{ query: string; collapsed: string[]; compact: boolean } | null>(
+    `${layoutWindow(id)}?.memory?.["/"]?.state ?? null`,
+  );
+
+/** Waits until the window `id` shows the overview with its rows. */
+const overviewShows = (id: string) =>
+  until(
+    `${rootIn(id)}?.classList.contains("overview") && ${rootIn(id)}.querySelectorAll("#rows tr[data-key]").length > 0`,
+  );
+
+/** Types `text` into the active window's search field, and leaves it. */
+async function search(text: string): Promise<void> {
+  await press("/");
+  await type(text);
+  await press("RET");
+}
+
+/** Folds or unfolds the first group of the active window's overview. */
+async function toggleFirstGroup(): Promise<void> {
+  await press("M-<");
+  await press("TAB");
+}
+
+test("a split's overview starts with a copy of its window's filters, folds, and Compact, and then each window changes its own", async () => {
+  await press("t c");
+  await search("thr");
+  await toggleFirstGroup();
+  const before = await overviewIn("1");
+  expect(before).toMatchObject({ search: "thr", compact: true, folded: 1 });
+  expect(before.query).toContain("search=thr");
+
+  await press("C-x 3");
+  await overviewShows("2");
+  expect(await overviewIn("2")).toEqual(before);
+  expect(await rememberedIn("2")).toEqual(await rememberedIn("1"));
+
+  // Window 1, which stays active, changes its filters, folds, search, and
+  // Compact switch, and window 2 keeps its own.
+  await toggleFirstGroup();
+  await press("t c");
+  await press("C-x n w");
+  await press("4");
+  await until(`${rootIn("1")}.querySelector("#q").value === ""`);
+  const changed = await overviewIn("1");
+  expect(changed).toMatchObject({ search: "", compact: false, folded: 0 });
+  expect(changed.query).toContain("show=done");
+  expect(await overviewIn("2")).toEqual(before);
+
+  // And the other way round.
+  await press("C-x o");
+  await press("t c");
+  await until(`!${rootIn("2")}.classList.contains("compact")`);
+  expect(await overviewIn("1")).toEqual(changed);
+  expect((await rememberedIn("1"))?.compact).toBe(false);
+  expect((await rememberedIn("2"))?.query).toContain("search=thr");
+});
+
+test("a window goes back from its conversations to its own overview: its filters, folds, Compact, and selection, while the other window keeps its own", async () => {
+  const [one] = plain;
+  if (!one) throw new Error("no agent");
+  /** Gives the agent at `address` the label "pick", or takes it off. */
+  const label = (address: string, change: "add" | "remove") =>
+    js(
+      `fetch("/api${address}/labels", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ${change}: ["pick"] }) }).then((res) => res.status)`,
+    );
+  for (const address of [conversation, one]) await label(address, "add");
+  try {
+    await until(`${rootIn("1")}.querySelector("#rows .labels")`);
+    // Window 1 selects a row of its own.
+    await press("n n");
+    const first = await selectedIn("1");
+    await press("C-x 3");
+    await overviewShows("2");
+    await press("C-x o");
+    // Window 2 folds a group of the grouping by status, and goes back to
+    // the grouping by workspace, whose group a return from a conversation
+    // unfolds. Then it shows the label pick, compact.
+    await press("M-x");
+    await type("Group by status");
+    await press("RET");
+    await until(`${layoutWindow("2")}.address.includes("group=status")`);
+    await toggleFirstGroup();
+    await until(`${rootIn("2")}.querySelector("#rows tr[data-header].folded")`);
+    await press("M-x");
+    await type("Group by workspace");
+    await press("RET");
+    await until(`!${layoutWindow("2")}.address.includes("group=status")`);
+    await search("label:pick");
+    await press("t c");
+    const own = await overviewIn("2");
+    expect(own).toMatchObject({ compact: true, folded: 0, agents: 2 });
+    expect(own.query).toContain("label=pick");
+    const remembered = await rememberedIn("2");
+    expect(remembered?.collapsed).toHaveLength(1);
+    const theirs = await overviewIn("1");
+
+    // RET on the chat's row, and q back.
+    const chatRow = `[...${rootIn("2")}.querySelectorAll("#rows tr[data-key^='agent ']")].find((tr) => tr.textContent.includes("chat"))`;
+    await clickRow(chatRow);
+    const chat = await selectedIn("2");
+    await press("RET");
+    await blocksIn("2");
+    await until(`document.activeElement?.matches("#dock textarea")`);
+    await press("ESC");
+    await press("q");
+    await overviewShows("2");
+    await until(`${chatRow}?.classList.contains("selected")`);
+    expect(await overviewIn("2")).toEqual(own);
+    expect(await rememberedIn("2")).toEqual(remembered);
+    expect(await selectedIn("2")).toEqual(chat);
+    expect(await overviewIn("1")).toEqual(theirs);
+    expect(await selectedIn("1")).toEqual(first);
+
+    // Over two conversations: the chat, then the agent "one", then q.
+    await press("RET");
+    await blocksIn("2");
+    await until(`document.activeElement?.matches("#dock textarea")`);
+    await press("ESC");
+    await follow(one, "2");
+    await until(
+      `${layoutWindow("2")}.address === ${JSON.stringify(one)} && ${rootIn("2")}?.contains(document.activeElement) && document.activeElement.matches("#dock textarea")`,
+    );
+    await press("ESC");
+    await press("q");
+    await overviewShows("2");
+    const oneRow = `[...${rootIn("2")}.querySelectorAll("#rows tr[data-key^='agent ']")].find((tr) => tr.textContent.includes("one"))`;
+    await until(`${oneRow}?.classList.contains("selected")`);
+    expect(await overviewIn("2")).toEqual(own);
+    expect(await rememberedIn("2")).toEqual(remembered);
+    expect(await overviewIn("1")).toEqual(theirs);
+    expect(await selectedIn("1")).toEqual(first);
+  } finally {
+    for (const address of [conversation, one]) await label(address, "remove");
+  }
+});
+
+test("a reload brings back each window's own overview: its filters, Compact, and place", async () => {
+  await press("n n");
+  const first = await selectedIn("1");
+  await press("C-x 3");
+  await overviewShows("2");
+  await press("C-x o");
+  await search("thr");
+  await press("t c");
+  await press("M-<");
+  const second = await selectedIn("2");
+  expect(second).not.toEqual(first);
+  const [one, two] = [await overviewIn("1"), await overviewIn("2")];
+  expect(one).not.toEqual(two);
+
+  await js("location.reload()");
+  await overviewShows("1");
+  await overviewShows("2");
+  await until(
+    `${rootIn("1")}.querySelector("#rows .selected") && ${rootIn("2")}.querySelector("#rows .selected")`,
+  );
+  expect(await overviewIn("1")).toEqual(one);
+  expect(await overviewIn("2")).toEqual(two);
+  expect(await selectedIn("1")).toEqual(first);
+  expect(await selectedIn("2")).toEqual(second);
+});
+
+test("C-x k on the overview kills it in the active window alone, which starts its overview anew", async () => {
+  await search("thr");
+  await press("C-x 3");
+  await overviewShows("2");
+  // Window 2 searches for another agent.
+  await press("C-x o");
+  await search("one");
+  const theirs = await overviewIn("2");
+  await press("C-x o");
+  expect((await overviewIn("1")).search).toBe("thr");
+
+  // Window 1 has no other buffer, so it shows the overview again, from the
+  // settings that localStorage keeps, without a search.
+  await press("C-x k");
+  await until(`${rootIn("1")}.querySelector("#q").value === ""`);
+  await overviewShows("1");
+  expect((await overviewIn("1")).query).not.toContain("search=");
+  expect((await rememberedIn("1"))?.query).not.toContain("search=");
+  expect(await overviewIn("2")).toEqual(theirs);
+  expect(await rememberedIn("2")).toMatchObject({
+    query: theirs.query.slice(1),
+  });
+  // The tab keeps the overview in its recent order.
+  expect(
+    await js<string[]>(
+      `JSON.parse(sessionStorage.getItem("ama-buffers")).recent`,
+    ),
+  ).toContain("/");
+
+  // Alone on the overview, the window starts at the top, not at a place
+  // that the tab kept, as at a reload.
+  await press("C-x 1");
+  await press("n n");
+  await js("location.reload()");
+  await overviewShows("1");
+  await until(`${rootIn("1")}.querySelector("#rows .selected")`);
+  await press("n");
+  await press("C-x k");
+  await until(`!${rootIn("1")}.querySelector("#rows .selected")`);
+  await overviewShows("1");
+  await nextFrames();
+  expect(await selectedIn("1")).toEqual([]);
+});
+
+test("C-x b's overview in a window that never showed it takes no other window's filters, and C-o's new window takes its window's", async () => {
+  // C-o from one window splits, and the new window keeps a copy of the
+  // overview's filters for its way back.
+  await search("thr");
+  await press("n n");
+  await press("C-o");
+  await until(`!!${rootIn("2")}?.classList.contains("conversation")`);
+  // The window starts in its list, where q goes back.
+  await press("C-x o");
+  await press("q");
+  await overviewShows("2");
+  expect((await overviewIn("2")).search).toBe("thr");
+
+  // A window that never showed the overview.
+  await load(new URL(conversation, base).href);
+  await blocksIn("1");
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC");
+  await press("C-x 3");
+  await blocksIn("2");
+  await follow("/?search=thr", "2");
+  await overviewShows("2");
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  await type("Overview");
+  await press("RET");
+  await overviewShows("1");
+  expect((await overviewIn("1")).search).toBe("");
+  expect((await overviewIn("2")).search).toBe("thr");
+});
+
+test("a load of /?machine=… keeps the machine and workspace filters once the state comes", async () => {
+  const query = "?machine=local&workspace=local%3Awin";
+  await load(new URL(`/${query}`, base).href);
+  await overviewShows("1");
+  // The stream's first change.
+  await until(`document.querySelector("#rows tr[data-key^='agent ']")`);
+  await nextFrames();
+  expect(await js<string>("location.search")).toContain("machine=local");
+  expect(await js<string>("location.search")).toContain("workspace=local");
+});
+
+test("a link with a query and a reload of two windows write no settings to localStorage, and a change by hand writes only itself", async () => {
+  const saved = () =>
+    js<Record<string, unknown>>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}")`,
+    );
+  await js(
+    `localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}"), sort: "status" }))`,
+  );
+  const before = await saved();
+  await cdp("Page.navigate", {
+    url: new URL("/?show=all&sort=date-asc", base).href,
+  });
+  await until(`location.search.includes("sort=date-asc")`);
+  await overviewShows("1");
+  expect(await saved()).toEqual(before);
+
+  await press("C-x 3");
+  await overviewShows("2");
+  await press("C-x o");
+  await press("t c");
+  await until(`${rootIn("2")}.classList.contains("compact")`);
+  const changed = await saved();
+  expect(changed).toEqual({ ...before, compact: true });
+  await js("location.reload()");
+  await overviewShows("1");
+  await overviewShows("2");
+  await nextFrames();
+  expect(await saved()).toEqual(changed);
 });
 
 // The test server answers over HTTP/1.1 on 127.0.0.1, where Chrome opens at

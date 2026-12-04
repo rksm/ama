@@ -378,6 +378,13 @@ meta-repo: null
 # its folder goes. An absolute path, or one from ~/.
 scratch-dir: ~/.cache/all-my-agents/scratch
 
+# The folder of the notes: one Markdown file per note, with YAML front
+# matter, which you can also edit by hand and sync. The dashboard reads the
+# folder every second. null keeps them in the folder "notes" of the state
+# folder (--state-dir). Otherwise an absolute path, or one from ~/, such as
+# ~/org/ama-notes.
+notes-dir: null
+
 # The stats page. Its estimated cost counts each turn's tokens at its
 # model's price. The page's "Fetch prices" gets a public price list, and
 # prices holds your own price for a model, which wins over that list: in
@@ -487,6 +494,9 @@ keys:
     scroll-line-down: [S-↓]
     scroll-line-up: [S-↑]
     recenter: [C-l]
+    avy-goto-char-timer: ["C-'"]
+    avy-goto-char-2-above: [C-;, "<key-chord> b f"]
+    avy-goto-char-2-below: ["<key-chord> p n"]
     toggle-fold: [TAB]
     toggle-fold-all: [S-TAB]
     fold: [←]
@@ -510,11 +520,14 @@ keys:
     copy-session: [w s]
     copy-folder: [w d]
     open-link: [o]
+    copy-resume: [w r]
     group-by: [t g]
     search: [/, C-s]
     recently-closed: []
     stats: []
     quota: []
+    notes: [C-c n a]
+    new-note: [C-c n s]
     manage-global-mcp: []
     reset-filters: []
     reload: [g]
@@ -555,16 +568,19 @@ keys:
     delete-other-windows: [C-x 1]
     balance-windows: [C-x +]
     other-window: [C-x o]
-    windmove-right: [s-f]
-    windmove-left: [s-b]
-    windmove-up: [s-p]
-    windmove-down: [s-n]
+    windmove-right: [s-f, M-s-→]
+    windmove-left: [s-b, M-s-←]
+    windmove-up: [s-p, M-s-↑]
+    windmove-down: [s-n, M-s-↓]
     switch-to-buffer: [C-x b, s-t]
     switch-to-buffer-other-window: [C-x 4 b]
     all-pins: [C-x r L]
+    search-sessions: [M-s r]
     previous-buffer: [C-x ←]
     next-buffer: [C-x →]
     kill-buffer: [C-x k]
+    winner-undo: [C-c ←]
+    winner-redo: [C-c →]
     clippy: [C-c c]
     clippy-close: []
     clippy-promote: []
@@ -581,6 +597,7 @@ keys:
     stage-prompt: [C-M-s]
     pop-staged-prompt: [C-M-S]
     take-out-queued: [C-c u]
+    steer-queued: [C-c s]
     immediate-send: []
     immediate-send-on: []
     immediate-send-off: []
@@ -653,6 +670,20 @@ keys:
     pop-to-mark-command: []
     exchange-point-and-mark: [C-x C-x]
     undo: [C-z, s-z]
+    open-note: [RET]
+    edit-note: [e]
+    next-note: [n]
+    previous-note: [p]
+    next-link: [TAB]
+    previous-link: [S-TAB]
+    toggle-task: [C-c C-c]
+    toggle-note-done: [x, C-c C-t]
+    note-labels: [l, C-c C-q]
+    delete-note: [k, C-c C-d]
+    note-source: [M-.]
+    note-in-editor: ["C-c '"]
+    leave-note: [ESC, C-g]
+    filter-label: [t l]
   # The overview at /.
   overview:
     next-waiting: [N]
@@ -689,19 +720,22 @@ keys:
     unread-only: [t r]
     hide-stale: [t s]
     compact: [t c]
-    filter-label: [t l]
+    toggle-group: [G]
     sort-by: [t o]
     next-agent: [M-n]
     previous-agent: [M-p]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
+    leave-notes: [ESC]
+    note-block: [N, C-c n n]
+    into-note: [C-c n o]
+    toggle-margin: [C-c n b]
+    list-notes: [C-c n l]
+    toggle-note-mono: [C-c n m]
     next-block: [n]
     previous-block: [p]
     backward-block: [C-c C-p]
     forward-block: [C-c C-n]
-    avy-goto-char-timer: ["C-'"]
-    avy-goto-char-2-above: [C-;, "<key-chord> b f"]
-    avy-goto-char-2-below: ["<key-chord> p n"]
     next-prompt: [M-n]
     previous-prompt: [M-p]
     first-block: [M-<]
@@ -743,7 +777,6 @@ keys:
     quota-window: []
   # The Recently closed page at /closed.
   closed:
-    copy-resume: [w r]
     show-log: []
     conversation: [v, RET]
     forget: [k y]
@@ -752,6 +785,7 @@ keys:
     conversation: [v, RET]
     range: [t r]
     add-filter: [f]
+    clear-filters: [F]
     count-sub-agents: [t s]
     fetch-prices: []
   # The quota page at /quota.
@@ -761,6 +795,25 @@ keys:
     windows-later: ["]"]
     windows-now: [.]
     fetch-quota: [g]
+  # The search of all sessions at /search.
+  search:
+    conversation: [v, RET]
+    copy-file: [w f]
+    copy-file-line: [w l]
+    copy-match: [w m]
+    copy-agent: [w a]
+    toggle-regex: [t r]
+    toggle-word: [t w]
+    cycle-case: [t c]
+    cycle-state: [t s]
+    reset-search: [s-k]
+  # The notes page at /notes.
+  notes:
+    add-note: [a]
+    add-section: [A]
+    show-state: [t d]
+    sort-by: [t s]
+    toggle-note-mono: [t m]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

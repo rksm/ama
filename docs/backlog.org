@@ -14,7 +14,6 @@ Carried over from Ama, the Electron desktop app, which installed on storm on 202
   3. With Robert on airy (lid open), check: =C-SPC=, =Cmd-z=, =Cmd-c= and =Cmd-v= with the Edit menu, Option's text, Option as Meta, =Option-Left= and =Option-Right= in and outside the prompt box, =Cmd-W=, =Cmd-T=, =Cmd-Q=, =Cmd-H=, =C-y= of another app's text and image, the strip's clicks and keys, the menu bar showing only Ama and Edit, a second ~ama app URL~ opening a tab in the running app, and session restore across quit and relaunch.
   4. Run a question round with Robert on the Cmd keys (Option is Meta since 2026-12-02) (see =src/app/menu.ts= for changing menu precedence).
   5. With Robert's OK, turn on ~services.all-my-agents.app.enable~ in =/etc/nixos/macos/all-my-agents.nix= so he can deploy on the Macs by hand.
-- [ ] *Deploy tuxedo:* with Robert's OK, run ~just deploy tuxedo~ once tuxedo is online, so tuxedo gets Ama too.
 - [ ] *App logic hash when importing npm packages:* =src/server/app-macro.ts= runs ~bun build~ with ~REPO_ROOT~ as ~cwd~, but Bun resolves symlinks before writing path comments, so if =src/app/logic.ts= ever imports an npm package, the hash would depend on =node_modules='s real path under =code/modules/<lock hash>/=. Revisit then.
 
 * Harness switch
@@ -46,7 +45,7 @@ Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
 - [ ] *macOS logout and reboot:* test a logout and a reboot on a Mac with a running agent.
 - [ ] *Pi questionnaire patch:* install =docs/pi-questionnaire/= into =/etc/nixos/shared/home/pi.nix= if still wanted.
 - [ ] *Rate limits and suggested prompts:* record the harness's rate-limit state and show a limited agent in its row; offer Claude's suggested next prompt in the prompt box.
-- [ ] *Prune old closed agents:* add ~ama agent prune~ to remove folders and prompt files of agents closed long ago, and run it daily per machine (decide retention period; the closed list keeps 365 days).
+- [ ] *Prune old closed agents:* add ~ama agent prune~ to remove folders and prompt files of forgotten or explicitly pruned agents if ever needed (note: Robert decided on 2026-12-03 that closed conversations stay alive until forgotten).
 
 ** Open design questions
 
@@ -62,7 +61,6 @@ Carried over from the MCP work of 2026-11-30 (see =BRIEF.org=, "MCP servers"):
 
 - [ ] *Week-of-use check:* count runner reloads and fallbacks from the runners' logs after a week of real use.
 - [ ] *Meta-agent drill:* run a meta agent end-to-end across page, server, and runner applies while other agents work, a purposeful broken commit that rolls back, and two meta agents applying at once.
-- [ ] *Live sync's first deploy on tuxedo:* each machine takes live commits only with a package that knows ~ama live take~ (BRIEF.org, "Live sync"). On 2026-12-02, with Robert's OK, main 48ba3fe went to agent-1 and agent-2 (~just deploy~, =/etc/nixos= f51b094) and to airy (=/etc/nixos= 59647d6). tuxedo was offline: run ~just deploy tuxedo~ once it is online, then check its line in ~ama live status~ and that the take restarted its dashboard (=just live='s second machine has no service).
 - [ ] *Live sync on a real Mac:* ~just live~ ran the sync on Linux only (2026-12-02). Run it on airy in a scratch folder, as AGENTS.md says for =src/live/=.
 
 ** Open design questions

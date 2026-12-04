@@ -79,6 +79,13 @@ export interface Point {
    */
   toEdge(direction: Direction): boolean;
   /**
+   * Puts the point on the first match of a global `regex` in the selected
+   * block's text, as the page shows it, and scrolls it to the middle of its
+   * reading area, as a search page's match asks (conversation.ts,
+   * goToBlock). Returns false where the text holds no match.
+   */
+  toMatch(regex: RegExp): boolean;
+  /**
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
    * its last line, and a move by more than a character goes on from there.
@@ -128,6 +135,14 @@ export function createPoint(options: {
   selectEdge: (edge: "first" | "last") => void;
   /** The part of the page that holds a block, such as its conversation or a box above the prompt box. */
   part: (block: HTMLElement) => string;
+  /** The CSS selector of what in a block is no text of the block, such as the notes beside it, which have a point of their own. */
+  skip?: string;
+  /**
+   * Whether this point has the view's keys, where another point shares the
+   * view, as the notes beside the blocks share it with the blocks. By
+   * default it has them while the view has them.
+   */
+  has?: () => boolean;
   /** A move went on below the last text (EDGE), into the prompt box: the view goes to the bottom and follows it again. */
   below: () => void;
   /**
@@ -149,6 +164,8 @@ export function createPoint(options: {
   signal: AbortSignal;
 }): Point {
   const { view, signal } = options;
+  /** What in a block is no text of the conversation: its head, its buttons, and options.skip. */
+  const notText = `.head, button${options.skip ? `, ${options.skip}` : ""}`;
   /** Whether the mark is active, so that a move selects from it, also while the selection is still empty. */
   let marked = false;
   /**
@@ -200,6 +217,7 @@ export function createPoint(options: {
   /** The block that holds the node. */
   function blockOf(node: Node | null): HTMLElement | null {
     const element = node instanceof Element ? node : node?.parentElement;
+    if (options.skip && element?.closest(options.skip)) return null;
     const block = element?.closest<HTMLElement>(options.blocks);
     return block && view.contains(block) ? block : null;
   }
@@ -222,8 +240,9 @@ export function createPoint(options: {
     return selection && blockOf(selection.focusNode) ? selection : null;
   }
 
-  /** Whether the list has the keys: not the panel, a text field, or another window. */
+  /** Whether the list has the keys, and this point of the view: not the panel, a text field, or another window. */
   const here = () =>
+    (options.has?.() ?? true) &&
     !view.classList.contains("keys-elsewhere") &&
     !view.closest(".window:not(.active)");
 
@@ -233,9 +252,7 @@ export function createPoint(options: {
   /** Whether the page shows the text node as text of the conversation: not hidden, as in a folded block, and no head or button. */
   function rendered(node: Node): boolean {
     const parent = node.parentElement;
-    return (
-      !!parent && parent.checkVisibility() && !parent.closest(".head, button")
-    );
+    return !!parent && parent.checkVisibility() && !parent.closest(notText);
   }
 
   /** The texts with words after or before a node, in the order of the page. */
@@ -1541,6 +1558,31 @@ export function createPoint(options: {
     restore,
     save,
     toEdge,
+    toMatch(regex) {
+      const block = options.block();
+      const selection = document.getSelection();
+      if (!block || !selection) return false;
+      const text = readText(textsIn(textOf(block)));
+      let found: number | undefined;
+      for (const match of text.value.matchAll(regex))
+        if (match[0] !== "") {
+          found = match.index;
+          break;
+        }
+      const at = found === undefined ? null : text.placeOf(found, false);
+      if (!at) return false;
+      pending = undefined;
+      recentered = undefined;
+      selection.collapse(...at);
+      marked = false;
+      // The point only rests there, as after a move by blocks: RET follows no link at it.
+      resting = at;
+      const box = boxAt(...at);
+      const { top, bottom, scroller } = options.area(block);
+      if (box) scroller.scrollTop += (box.top + box.bottom - top - bottom) / 2;
+      draw();
+      return true;
+    },
     parts: () => [...new Set(allBlocks().map(options.part))],
     part: () => {
       const block = options.block();

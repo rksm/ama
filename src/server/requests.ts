@@ -101,6 +101,7 @@ const ACTIONS = new Set([
   "prompt",
   "stop",
   "dequeue",
+  "steer-queue",
   "answer",
   "read",
   "unread",
@@ -392,6 +393,10 @@ export async function runnerRoute(
       }
       return dequeued;
     }
+    case "steer-queue":
+      // Steering several queued prompts can run several adapter calls.
+      server.timeout(req, 0);
+      return call({ type: "steer-queue", ...made });
     case "answer":
       // The form names the request by its ID, as the view's call ID. The
       // runner checks the answers against the request's questions.

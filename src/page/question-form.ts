@@ -90,6 +90,8 @@ export function createQuestionForm(options: {
   say: (text: string) => void;
   /** Learns of each answer that Robert picks or types. */
   changed: () => void;
+  /** The conversation's machine, for bare `ama:<id>` links in plan text. */
+  machine?: () => string | undefined;
 }): QuestionForm {
   const node = document.createElement("form");
   node.className = "question-form";
@@ -345,7 +347,7 @@ export function createQuestionForm(options: {
         const optional = q.field && !q.field.required ? " (optional)" : "";
         const text =
           kind === "plan"
-            ? `<div class="question-plan markdown">${markdown.reply(q.question)}</div>`
+            ? `<div class="question-plan markdown">${markdown.reply(q.question, options.machine?.())}</div>`
             : `<p class="question-text">${fmt(q.question)}${optional}</p>`;
         // The link opens in a tab of its own, away from the dashboard.
         const link = q.url

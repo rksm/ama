@@ -20,6 +20,8 @@ export type BufferKind =
   | "recently-closed"
   | "stats"
   | "quota"
+  | "search"
+  | "notes"
   | "agent"
   | "subagent"
   | "closed-agent";
@@ -29,9 +31,11 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/closed$/, "recently-closed"],
   [/^\/stats$/, "stats"],
   [/^\/quota$/, "quota"],
+  [/^\/search$/, "search"],
+  [/^\/notes$/, "notes"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
-  [/^\/closed\/[^/]+$/, "closed-agent"],
+  [/^\/closed\/[^/]+\/[^/]+$/, "closed-agent"],
 ];
 
 /** The kind of the buffer at `address`, or undefined when it names none. */
@@ -171,76 +175,88 @@ export function readTabBuffers(text: string | null): TabBuffers {
   ) {
     return NO_BUFFERS;
   }
-  const nonNegInt = (n: unknown): n is number =>
-    typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-  const readEnd = (value: unknown): TextEnd | undefined => {
-    if (typeof value !== "object" || value === null) return undefined;
-    const { key, node, offset } = value as Record<string, unknown>;
-    if (typeof key !== "string" || !nonNegInt(node) || !nonNegInt(offset))
-      return undefined;
-    return { key, node, offset };
-  };
-  const readText = (value: unknown): TextSelection | null | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value !== "object" || value === null) return null;
-    const { anchor, focus, marked } = value as Record<string, unknown>;
-    const a = readEnd(anchor);
-    const f = readEnd(focus);
-    if (!a || !f || !(marked === undefined || typeof marked === "boolean"))
-      return null;
-    return { anchor: a, focus: f, ...(marked ? { marked } : {}) };
-  };
-  const readPrompt = (value: unknown): FieldSelection | null | undefined => {
-    if (value === undefined) return undefined;
-    if (typeof value !== "object" || value === null) return null;
-    const { start, end, direction } = value as Record<string, unknown>;
-    if (
-      !nonNegInt(start) ||
-      !nonNegInt(end) ||
-      !(
-        direction === undefined ||
-        direction === "forward" ||
-        direction === "backward" ||
-        direction === "none"
-      )
-    )
-      return null;
-    return { start, end, ...(direction ? { direction } : {}) };
-  };
   const checked: Record<string, Place> = {};
-  for (const [address, place] of Object.entries(places)) {
-    const { selected, scrollY, bottom, anchor, text, prompt, focus } = (place ??
-      {}) as Record<string, unknown>;
-    const { key, y } = (anchor ?? {}) as Record<string, unknown>;
-    const checkedText = readText(text);
-    const checkedPrompt = readPrompt(prompt);
-    if (
-      !isAddress(address) ||
-      !(selected === undefined || typeof selected === "string") ||
-      typeof scrollY !== "number" ||
-      !Number.isFinite(scrollY) ||
-      !(bottom === undefined || typeof bottom === "boolean") ||
-      !(
-        anchor === undefined ||
-        (typeof key === "string" && typeof y === "number" && Number.isFinite(y))
-      ) ||
-      checkedText === null ||
-      checkedPrompt === null ||
-      !(focus === undefined || focus === "list" || focus === "prompt")
-    ) {
-      return NO_BUFFERS;
-    }
-    checked[address] = {
-      selected,
-      scrollY,
-      ...(bottom ? { bottom } : {}),
-      ...(anchor ? { anchor: { key: key as string, y: y as number } } : {}),
-      ...(checkedText ? { text: checkedText } : {}),
-      ...(checkedPrompt ? { prompt: checkedPrompt } : {}),
-      ...(focus ? { focus } : {}),
-    };
+  for (const [address, value] of Object.entries(places)) {
+    const place = readPlace(value);
+    if (!isAddress(address) || !place) return NO_BUFFERS;
+    checked[address] = place;
   }
   return { recent, places: checked };
+}
+
+const nonNegInt = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+
+function readEnd(value: unknown): TextEnd | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { key, node, offset } = value as Record<string, unknown>;
+  if (typeof key !== "string" || !nonNegInt(node) || !nonNegInt(offset))
+    return undefined;
+  return { key, node, offset };
+}
+
+function readText(value: unknown): TextSelection | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null) return null;
+  const { anchor, focus, marked } = value as Record<string, unknown>;
+  const a = readEnd(anchor);
+  const f = readEnd(focus);
+  if (!a || !f || !(marked === undefined || typeof marked === "boolean"))
+    return null;
+  return { anchor: a, focus: f, ...(marked ? { marked } : {}) };
+}
+
+function readPrompt(value: unknown): FieldSelection | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null) return null;
+  const { start, end, direction } = value as Record<string, unknown>;
+  if (
+    !nonNegInt(start) ||
+    !nonNegInt(end) ||
+    !(
+      direction === undefined ||
+      direction === "forward" ||
+      direction === "backward" ||
+      direction === "none"
+    )
+  )
+    return null;
+  return { start, end, ...(direction ? { direction } : {}) };
+}
+
+/**
+ * Reads a place that JSON.stringify made back, from untrusted storage, with
+ * only its known fields, or undefined when it does not fit.
+ */
+export function readPlace(value: unknown): Place | undefined {
+  const { selected, scrollY, bottom, anchor, text, prompt, focus } = (value ??
+    {}) as Record<string, unknown>;
+  const { key, y } = (anchor ?? {}) as Record<string, unknown>;
+  const checkedText = readText(text);
+  const checkedPrompt = readPrompt(prompt);
+  if (
+    !(selected === undefined || typeof selected === "string") ||
+    typeof scrollY !== "number" ||
+    !Number.isFinite(scrollY) ||
+    !(bottom === undefined || typeof bottom === "boolean") ||
+    !(
+      anchor === undefined ||
+      (typeof key === "string" && typeof y === "number" && Number.isFinite(y))
+    ) ||
+    checkedText === null ||
+    checkedPrompt === null ||
+    !(focus === undefined || focus === "list" || focus === "prompt")
+  )
+    return undefined;
+  return {
+    selected,
+    scrollY,
+    ...(bottom ? { bottom } : {}),
+    ...(anchor ? { anchor: { key: key as string, y: y as number } } : {}),
+    ...(checkedText ? { text: checkedText } : {}),
+    ...(checkedPrompt ? { prompt: checkedPrompt } : {}),
+    ...(focus ? { focus } : {}),
+  };
 }
 
 /**
@@ -384,7 +400,7 @@ export interface MenuBuffers {
 
 /**
  * The addresses of the buffer menu's entries, whose kind bufferKind tells.
- * The menu lists the overview, the Recently closed page, the open agents,
+ * The menu lists the overview, the pages, the open agents,
  * the recently closed agents, and each subagent that the recent order holds
  * while its agent is open. The buffers shown before come first, the most
  * recent first, and then the others in the order of that list. The buffers
@@ -401,6 +417,8 @@ export function rankBuffers({
     "/closed",
     "/stats",
     "/quota",
+    "/search",
+    "/notes",
     ...open,
     ...closed,
   ]);
@@ -500,41 +518,4 @@ export function tabMarks(
     if (statusOf(agent) === "blocked") blocked += 1;
   }
   return { unread, blocked };
-}
-
-/**
- * In a restored tab, the windows showing an agent's conversation whose machine
- * is online in `targets` and does not list that agent (BRIEF.org, "App sessions").
- * A window whose machine is offline or connecting keeps its address.
- */
-export function restoredMissingAgents<
-  W extends { id: string; address: string },
->(
-  windows: readonly W[],
-  targets: StoreTargets,
-): { id: string; address: string; machine: string; agent: string }[] {
-  const infos = [...targets.values()].map((t) => t.info);
-  const missing: {
-    id: string;
-    address: string;
-    machine: string;
-    agent: string;
-  }[] = [];
-  for (const window of windows) {
-    const ref = conversationAgent(window.address);
-    if (!ref) continue;
-    const machine = findMachine(infos, ref.machine);
-    if (!machine) continue;
-    const target = targets.get(machine.id);
-    if (target?.info.status !== "online") continue;
-    if (!target.agents.has(ref.id)) {
-      missing.push({
-        id: window.id,
-        address: window.address,
-        machine: ref.machine,
-        agent: ref.id,
-      });
-    }
-  }
-  return missing;
 }

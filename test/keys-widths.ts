@@ -73,7 +73,7 @@ const WIDTHS = [
 const line = (record: object) =>
   `${JSON.stringify({ timestamp: new Date().toISOString(), ...record })}\n`;
 /** A turn whose request names the model, and whose reply fills 681k of the 1000k context. */
-const TRANSCRIPT = [
+const LINES = [
   line({
     type: "api-request",
     querySource: "repl_main_thread",
@@ -89,7 +89,17 @@ const TRANSCRIPT = [
       usage: { input_tokens: 681_000, output_tokens: 100 },
     },
   }),
-].join("");
+];
+const TRANSCRIPT = LINES.join("");
+/** The reply's block address, which a note names: its offset, its place, and its time in base 36. */
+const REPLY = `${Buffer.byteLength(LINES.slice(0, 2).join(""))}.0.${Date.parse(JSON.parse(LINES[2] as string).timestamp).toString(36)}`;
+/** A note with long values, beside the reply and on the notes page. */
+const NOTE = `# ${"a-note-title-without-any-place-to-break-".repeat(3)}
+
+See https://example.com/${"a-long-path-segment/".repeat(8)} and the list:
+
+- [ ] ${"a-task-without-any-place-to-break-".repeat(3)}
+`;
 
 /** A closed agent with long values: its record, and its entry as closed.json holds it. */
 const CLOSED_AT = Date.now() - 60_000;
@@ -112,7 +122,6 @@ const CLOSED_RECORD = recordOf({
   },
 });
 const CLOSED: ClosedEntry = {
-  id: "long-closed",
   closedAt: CLOSED_AT,
   target: "local",
   machine: "local",
@@ -197,6 +206,19 @@ beforeAll(async () => {
   store.changeLabels(summaryKey("local", second), ["urgent"], []);
   store.setError(summaryKey("local", second), LONG_ERROR);
   await session.reportAgent(pane, "fake", "blocked");
+  const noted = await fetch(new URL("api/notes", base), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: dashboard.url.origin,
+    },
+    body: JSON.stringify({
+      body: NOTE,
+      labels: LABELS,
+      sources: [{ link: `ama:local:${pane}#${REPLY}`, what: "reply" }],
+    }),
+  });
+  if (!noted.ok) throw new Error(`no note: ${await noted.text()}`);
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
 
@@ -242,12 +264,17 @@ const PAGES: [string, () => string, string][] = [
   [
     "the conversation page",
     () => `/agents/local/${pane}`,
-    `!document.getElementById("context").hidden && document.getElementById("status").textContent.includes("Blocked")`,
+    `!document.getElementById("context").hidden && document.getElementById("status").textContent.includes("Blocked") && !!document.querySelector("#entries .mnote")`,
   ],
   [
     "a conversation after two harness switches",
     () => "/agents/local/chain",
     `!!document.querySelector("#entries > .divider .long")`,
+  ],
+  [
+    "the notes page",
+    () => "/notes",
+    `document.querySelectorAll(".np-note").length === 1`,
   ],
   [
     "the closed agents",
@@ -271,7 +298,7 @@ const PAGES: [string, () => string, string][] = [
   ],
   [
     "a closed agent's page",
-    () => `/closed/${CLOSED.id}`,
+    () => `/closed/local/${CLOSED.record.id}`,
     `document.getElementById("title").textContent === ${JSON.stringify(NAME)}`,
   ],
 ];
@@ -283,6 +310,23 @@ for (const [name, path, loaded] of PAGES) {
     expect(await tooWide()).toEqual([]);
   });
 }
+
+test("the notes page while a note is edited never scrolls sideways", async () => {
+  await load(new URL("/notes#new", base).href);
+  // #new asks for the section, then the title, and then edits the note.
+  const asks = (prompt: string) =>
+    until(
+      `document.getElementById("palette").open && document.querySelector("#palette input").placeholder === ${JSON.stringify(prompt)}`,
+    );
+  await asks("The note's section, or a new section's name");
+  await type("Widths");
+  await press("RET");
+  await asks("The new note's title");
+  await type("A new note");
+  await press("RET");
+  await until(`document.activeElement?.matches("textarea.note-src")`);
+  expect(await tooWide()).toEqual([]);
+});
 
 test("the confirmation of a harness switch never scrolls sideways", async () => {
   await load(new URL("/agents/local/chain", base).href);

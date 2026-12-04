@@ -30,12 +30,22 @@ import {
 } from "../conversation/antigravity-store.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
 import type { Answer } from "../conversation/question.ts";
+import {
+  SearchQueryError,
+  type SearchRecord,
+  searchSessions,
+} from "../conversation/search.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
+import {
+  formatInterruptedMarkdown,
+  inspectInterrupted,
+} from "./interrupted.ts";
 import { lines } from "./lines.ts";
 import {
   agentDir,
@@ -122,8 +132,14 @@ export const USAGE = `Usage:
       the reply's text, and N is 0 for a reply that starts. After a reload of
       the runner's logic, it starts over with how the reply is.
   ama agent prompt ID [--steer] [--image FILE]... [TEXT...]
-      Sends TEXT, or stdin without TEXT. It waits in the queue for the turn's
-      end, or with --steer goes into the running turn.
+      Sends TEXT, or stdin without TEXT. It waits in the queue until the
+      agent's current turn ends, so a busy agent does not see it for a while.
+      With --steer, it goes into the running turn at once: use --steer for an
+      urgent message, such as a blocker, a changed commit, or a course
+      correction, and no --steer for a routine update.
+  ama agent steer-queue ID
+      Steers the prompts that wait in the queue, except the held ones, into
+      the agent's running turn, in order, and prints them.
   ama agent side ID [--history FILE] [QUESTION...]
       Asks the agent a side question, QUESTION or stdin without it, and
       prints the answer. The harness answers from a copy of the
@@ -186,6 +202,12 @@ export const USAGE = `Usage:
   ama agent closed [--since TIME]
       Prints the closed agents, newest first, one JSON line each: all, or
       those that closed at TIME or later, in ms since 1970 or as a date.
+  ama agent interrupted [--since TIME] [--format md|json]
+      Read-only post-reboot audit of this machine's session (including
+      subagents): boot health, /tmp persistence, failed user units, unreadable
+      or recently closed records, mid-turn transcript cutoffs, killed
+      background watches, held queues, missing working directories, runner.log
+      errors, and bottom-up resume order. --format defaults to md.
   ama agent log ID
       Prints the end of the runner's log.
   ama agent artifact ID ARTIFACT
@@ -209,6 +231,27 @@ export const USAGE = `Usage:
   ama agent forget ID
       Deletes a closed agent's folder, and an Antigravity agent's own data
       folder (which holds its conversation).
+  ama agent search [--query TEXT] [TEXT...] [--regex] [--word]
+                   [--case ignore|smart|sensitive]
+                   [--state all|open|closed|outside]
+                   [--harness all|claude|codex|pi|antigravity|grok]
+                   [--limit N] [--exclude-agent ID] [--timeout MS]
+                   [--folder DIR]...
+  ama agent search --json
+      Searches the shown prompts, replies, thinking, and tool runs of the
+      transcripts on this machine with ripgrep: of the session's agents,
+      open and closed, and of the sessions that ama did not start, in each
+      harness's config folders in the home folder, in those that the
+      records name, and in each DIR. It prints one JSON object with the
+      newest sessions that match, up to N (40 by default, at most 100),
+      also when the search stopped early, which its "partial" says. Give
+      a text that starts with "-" as --query=TEXT. --case defaults to
+      ignore, and --timeout to 25000 ms. A --regex first runs on the raw
+      JSON lines of the transcripts, so its ^, $, quotes, and backslashes
+      match those of the JSON, not of the text.
+      With --json, the options come from stdin as one JSON object, with the
+      fields q, regex, word, case, state, harness, limit, excludeAgent,
+      timeout, and folders, a list of DIRs, so that no text passes a shell.
 
   ama workspace create --name NAME --folder DIR [--id ID] [--after ID]
       Creates a workspace after the workspace ID, or after the last one, and
@@ -226,6 +269,9 @@ the session that config.yaml names for it. Folders and files are then the
 other machine's.
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments; 3 the wait ran
 out; 255 SSH failed.`;
+
+/** How long a search may take, in ms. */
+const SEARCH_TIMEOUT_MS = 25_000;
 
 /** How long an agent must stay done before a wait ends. AMA_SETTLE_MS takes its place, for the tests. */
 const SETTLE_MS = 1000;
@@ -525,6 +571,14 @@ const AGENT_COMMANDS: Record<string, Command> = {
     );
   },
 
+  async "steer-queue"(args, env) {
+    const { values, positionals } = parse(args, {});
+    const { paths } = sessionOf(values, env);
+    return printAnswer(
+      await send(paths, oneId(positionals), { type: "steer-queue" }),
+    );
+  },
+
   async harness(args, env) {
     const { values, positionals } = parse(args, {
       profile: { type: "string" },
@@ -737,6 +791,29 @@ const AGENT_COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  async interrupted(args, env) {
+    const { values, positionals } = parse(args, {
+      since: { type: "string" },
+      format: { type: "string" },
+    });
+    noPositionals(positionals);
+    const format = values.format ?? "md";
+    if (format !== "md" && format !== "json") {
+      throw new UsageError("--format takes md or json");
+    }
+    const { session } = sessionOf(values, env);
+    const since = values.since === undefined ? undefined : timeOf(values.since);
+    const report = await inspectInterrupted(session, env, {
+      ...(since !== undefined ? { since } : {}),
+    });
+    console.log(
+      format === "json"
+        ? JSON.stringify(report)
+        : formatInterruptedMarkdown(report),
+    );
+    return 0;
+  },
+
   async artifact(args, env) {
     const { values, positionals } = parse(args, {});
     const { paths } = sessionOf(values, env);
@@ -862,7 +939,175 @@ const AGENT_COMMANDS: Record<string, Command> = {
     await forgetAgent(paths, session, oneId(positionals), env);
     return 0;
   },
+
+  async search(args, env) {
+    const { values, positionals } = parse(args, {
+      ...SEARCH_FLAGS,
+      json: { type: "boolean" },
+    });
+    const { session, paths } = sessionOf(values, env);
+    const ask = values.json
+      ? await searchFromStdin(values, positionals)
+      : searchFromFlags(values, positionals);
+    // The dashboard's checks of the query, in their one home.
+    const parsed = parseSearchQuery(ask.params);
+    if (!parsed.ok) throw new UsageError(parsed.error);
+    const { query } = parsed;
+    // The open and closed records alike, as all readers show them: an
+    // agent whose runner died shows as closed. A record that cannot be read
+    // is left out, as the watch leaves it out.
+    const records: SearchRecord[] = [];
+    for (const id of await readdir(paths.agents).catch((): string[] => [])) {
+      const record = await shownRecord(session, id, env).catch(() => null);
+      if (record) records.push(record);
+    }
+    try {
+      const answer = await searchSessions({
+        query: query.q,
+        regex: query.regex,
+        word: query.word,
+        case: query.case,
+        state: query.state,
+        harness: query.harness,
+        limit: query.limit,
+        excludeAgent: query.excludeAgent,
+        timeoutMs: ask.timeout,
+        folders: ask.folders,
+        home: env.HOME || homedir(),
+        records,
+      });
+      // Bun.write returns once all of it went out, also to a pipe.
+      await Bun.write(Bun.stdout, `${JSON.stringify(answer)}\n`);
+      return 0;
+    } catch (err) {
+      if (err instanceof SearchQueryError) throw new UsageError(err.message);
+      throw err;
+    }
+  },
 };
+
+const SEARCH_FLAGS = {
+  query: { type: "string" },
+  regex: { type: "boolean" },
+  word: { type: "boolean" },
+  case: { type: "string" },
+  state: { type: "string" },
+  harness: { type: "string" },
+  limit: { type: "string" },
+  "exclude-agent": { type: "string" },
+  timeout: { type: "string" },
+  folder: { type: "string", multiple: true },
+} as const;
+
+/**
+ * What a search asks: its query as the parameters of GET /api/search, which
+ * parseSearchQuery checks, and what only the machine's search takes.
+ */
+type SearchAsk = {
+  params: URLSearchParams;
+  timeout: number;
+  folders: string[];
+};
+
+function searchFromFlags(
+  values: ReturnType<typeof parse<typeof SEARCH_FLAGS>>["values"],
+  positionals: string[],
+): SearchAsk {
+  if (values.query !== undefined && positionals.length > 0) {
+    throw new UsageError("give the text with --query or as TEXT, not both");
+  }
+  const params = new URLSearchParams({
+    q: values.query ?? positionals.join(" "),
+  });
+  if (values.regex) params.set("regex", "1");
+  if (values.word) params.set("word", "1");
+  for (const name of ["case", "state", "harness", "limit"] as const) {
+    const value = values[name];
+    if (value !== undefined) params.set(name, value);
+  }
+  const exclude = values["exclude-agent"];
+  if (exclude !== undefined) params.set("exclude_agent", exclude);
+  const given = values.timeout;
+  const timeout =
+    given === undefined ? SEARCH_TIMEOUT_MS : /^\d+$/.test(given) ? +given : 0;
+  if (!isTimeout(timeout)) {
+    throw new UsageError("--timeout takes a whole number of ms above 0");
+  }
+  return { params, timeout, folders: values.folder ?? [] };
+}
+
+/**
+ * The fields of `ama agent search --json`, with the parameter of GET
+ * /api/search that each one becomes, and the type of its value.
+ */
+const SEARCH_FIELDS: Record<
+  keyof MachineSearchRequest,
+  { param?: string; type: "string" | "boolean" | "number" | "strings" }
+> = {
+  q: { param: "q", type: "string" },
+  regex: { param: "regex", type: "boolean" },
+  word: { param: "word", type: "boolean" },
+  case: { param: "case", type: "string" },
+  state: { param: "state", type: "string" },
+  harness: { param: "harness", type: "string" },
+  limit: { param: "limit", type: "number" },
+  excludeAgent: { param: "exclude_agent", type: "string" },
+  timeout: { type: "number" },
+  folders: { type: "strings" },
+};
+
+/**
+ * The search that stdin asks as one JSON object of SEARCH_FIELDS, so that
+ * no text of it passes a shell, as over SSH.
+ */
+async function searchFromStdin(
+  values: Record<string, unknown>,
+  positionals: string[],
+): Promise<SearchAsk> {
+  const flags = Object.keys(values).filter(
+    (key) => key !== "json" && key !== "session",
+  );
+  if (flags.length > 0 || positionals.length > 0) {
+    throw new UsageError("with --json, the search's options come from stdin");
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(await Bun.stdin.text());
+  } catch {
+    throw new UsageError("search --json needs a JSON object on stdin");
+  }
+  if (!isObject(data)) {
+    throw new UsageError("search --json needs a JSON object on stdin");
+  }
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(data)) {
+    const field = Object.hasOwn(SEARCH_FIELDS, key)
+      ? SEARCH_FIELDS[key as keyof MachineSearchRequest]
+      : undefined;
+    if (!field) throw new UsageError(`search --json has no field ${key}`);
+    const valid =
+      field.type === "strings"
+        ? Array.isArray(value) && value.every((v) => typeof v === "string")
+        : typeof value === field.type;
+    if (!valid) {
+      const what =
+        field.type === "strings" ? "a list of strings" : `a ${field.type}`;
+      throw new UsageError(`${key} must be ${what}`);
+    }
+    if (field.param) params.set(field.param, String(value));
+  }
+  // Each field has its type now; parseSearchQuery checks the values.
+  const request = data as Partial<MachineSearchRequest>;
+  const timeout = request.timeout ?? SEARCH_TIMEOUT_MS;
+  if (!isTimeout(timeout)) {
+    throw new UsageError("timeout must be a whole number of ms above 0");
+  }
+  return { params, timeout, folders: request.folders ?? [] };
+}
+
+function isTimeout(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) > 0;
+}
 
 /** Deletes a closed agent's folder, and an Antigravity agent's own data folders. */
 async function forgetAgent(

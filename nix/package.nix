@@ -13,6 +13,7 @@
   findutils,
   flock,
   gnutar,
+  ripgrep,
   omnisession,
 }:
 let
@@ -43,7 +44,7 @@ let
     installPhase = "cp -r node_modules $out";
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-JyRyy20Ov8Cej4Pk2usHZVZh14fIw1Hgs1jaFCAqe44=";
+    outputHash = "sha256-h3kTND+FHdcA4Z1A2dO0WrurM/KO6at4pcxWHD4zngQ=";
   };
 in
 stdenvNoCC.mkDerivation {
@@ -85,6 +86,7 @@ stdenvNoCC.mkDerivation {
     # launcher's Bun, which the compiled build cannot stand in for. The
     # Antigravity harness switch runs `omni` on the agent's machine, so the
     # runner's own executable (`libexec/all-my-agents/ama`) gets this PATH too.
+    # The session search (`ama agent search`) runs ripgrep on the agent's machine.
     for program in $out/bin/ama $out/libexec/all-my-agents/ama $out/libexec/all-my-agents/rollback $out/libexec/all-my-agents/launchd-serve; do
       wrapProgram $program \
         --prefix PATH : ${
@@ -95,6 +97,7 @@ stdenvNoCC.mkDerivation {
             findutils
             flock
             gnutar
+            ripgrep
             omnisession
           ]
         }

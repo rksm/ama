@@ -1,0 +1,206 @@
+/*
+ * A note (note.ts), on the notes page (notes.css) and beside a
+ * conversation's blocks (conversation.css), which import this sheet.
+ * style.css holds the notes' colors and the prompt box's look, which a
+ * note's edit shares. A note shows rendered, or as its source while it is
+ * edited. Both forms stand on one grid of rows, in one font and size, so a
+ * note keeps its height when it changes its form. --lh is the height of
+ * every row.
+ */
+.note-text {
+  --size: 16px;
+  --lh: 25px;
+  position: relative;
+  border-radius: 3px;
+  cursor: text;
+  font: var(--size) / var(--lh) var(--prose);
+}
+.note-md {
+  margin: 0;
+  padding: 6px 8px;
+  overflow-wrap: break-word;
+}
+/* The rendered form: a row per line of the source, and a gap per blank line.
+   :where keeps this reset below the rules of each element that follow, also
+   in the :-webkit-any copy of it that Bun's bundle adds after them. */
+.note-md :where(p, ul, blockquote, pre, h1) {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+}
+.note-md h1 {
+  font-weight: 600;
+}
+.note-md .gap {
+  height: calc(var(--n) * var(--lh));
+}
+.note-md ul {
+  list-style: none;
+}
+/* A list item's text starts where it starts in the source, after its marker. */
+.note-md li {
+  position: relative;
+  margin-left: var(--d);
+  padding-left: var(--m);
+}
+.note-md li::before {
+  content: "•";
+  position: absolute;
+  left: 0;
+  color: var(--dim);
+}
+.note-md li.ol::before {
+  content: attr(data-n);
+}
+.note-md li.task::before {
+  content: none;
+}
+.note-md li.task > input {
+  position: absolute;
+  left: calc(var(--m) - 15px - 0.4em);
+  top: calc((var(--lh) - 15px) / 2);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--note);
+}
+.note-md blockquote {
+  padding-left: var(--m);
+  color: var(--dim);
+  box-shadow: inset 2px 0 var(--edge);
+}
+/* A code block's fences are a row each, above and below its lines. */
+.note-md pre {
+  margin-inline: -8px;
+  padding: var(--lh) 8px;
+  font: 0.875em / var(--lh) var(--mono);
+  white-space: pre-wrap;
+  background: var(--code);
+}
+.note-md code {
+  padding: 0 3px;
+  font: 0.9em / 1 var(--mono);
+  background: var(--code);
+  border-radius: 2px;
+}
+.note-md a {
+  cursor: pointer;
+}
+.empty-note {
+  margin: 0;
+  color: var(--dim);
+  font-style: italic;
+}
+.is-done .note-text:not(.source) {
+  color: var(--dim);
+}
+.is-done .note-text:not(.source) h1 {
+  text-decoration: line-through;
+  text-decoration-color: var(--edge);
+}
+/* The source form: the prompt box's editor (note.ts), in the note's font,
+   size, and rows, so its frame's border and the editor's padding put the
+   text where the rendered note's stood. With the monospace switch, the
+   pages' switch, it keeps the prompt box's own Iosevka, size, and rows. */
+body:not(.edit-mono) .note-editor .overtype-wrapper {
+  /* biome-ignore lint/complexity/noImportantStyles: OverType sets its font on the element itself */
+  --instance-font-family: var(--prose) !important;
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  --instance-font-size: var(--size) !important;
+  /* biome-ignore lint/complexity/noImportantStyles: as above */
+  --instance-line-height: var(--lh) !important;
+}
+/* The completion's list, the frame, and Copilot's accept button, which
+   shows on a touch screen while a suggestion shows (style.css). */
+.note-editor {
+  display: flex;
+  flex-direction: column;
+}
+.note-editor .accept {
+  align-self: flex-end;
+  margin-top: 4px;
+}
+/* The box that says whether a note is done. */
+.note-check {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  font: 600 12px / 1 var(--mono);
+  color: transparent;
+  background: none;
+  border: 1.5px solid var(--edge);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.note-check::before {
+  content: "✓";
+}
+.note-check:hover {
+  border-color: var(--text);
+}
+.note-check.done {
+  color: var(--bg);
+  background: var(--done);
+  border-color: var(--done);
+}
+/* A note's labels wrap between their chips, as a narrow window needs. */
+.note-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  min-width: 0;
+  font: 400 13px / 1.4 var(--mono);
+}
+.note-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 0.6ch;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  vertical-align: -2px;
+}
+/* A note's buttons keep their room while they are hidden, so its head never wraps anew. */
+.note-acts {
+  display: inline-flex;
+  gap: 10px;
+  visibility: hidden;
+}
+:is(.np-note, .mnote):is(:hover, .selected) .note-acts {
+  visibility: visible;
+}
+.note-acts button {
+  padding: 0;
+  font: inherit;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.note-acts button:hover {
+  color: var(--text);
+}
+/* On a phone: a field's text is 16 px, so the page does not zoom, and every note shows its buttons. */
+@media (pointer: coarse) {
+  .note-text {
+    --size: 16px;
+    --lh: 24px;
+  }
+  .note-check {
+    width: 22px;
+    height: 22px;
+    font-size: 15px;
+  }
+  .note-acts {
+    gap: 2px;
+    visibility: visible;
+  }
+  .note-acts button {
+    padding: 6px 8px;
+    font-size: 14px;
+  }
+}

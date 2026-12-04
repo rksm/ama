@@ -1,0 +1,81 @@
+// The block part of an agent link, and the links themselves, as the pages
+// and the server share them: the session search names the blocks of its
+// matches the way a quote does (src/page/agent-links.ts, BRIEF.org, "Agent
+// links"). A block part is the byte offset of the block's transcript line,
+// its place in the line, and the line's stamp, as 81234.0.mif3k2l9.
+//
+// The page bundle imports this file, so it uses no server, Bun, or DOM APIs.
+
+import { splitName } from "./view.ts";
+
+/** What a block link reads of an entry (Entry in src/conversation/entries.ts). */
+export interface Linked {
+  at: number;
+  n: number;
+  time: string | null;
+  id?: string;
+  text?: string;
+}
+/** What an entry's stamp reads. */
+export type Held = Omit<Linked, "at" | "n">;
+
+/**
+ * The stamp that tells an entry's line from another line at the same
+ * offset: the line's time in milliseconds, in base 36. For a line without a
+ * time, "c" and a hash (FNV-1a) of what the entry holds for good: its ID,
+ * or else the start of its text, which the page never clips. Null for an
+ * entry with none of them, which no link can name apart.
+ */
+export function stamp({ time, id, text }: Held): string | null {
+  const ms = time ? Date.parse(time) : Number.NaN;
+  if (!Number.isNaN(ms)) return ms.toString(36);
+  const held = id ?? text?.slice(0, 200);
+  if (!held) return null;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < held.length; i++)
+    hash = Math.imul(hash ^ held.charCodeAt(i), 0x01000193) >>> 0;
+  return `c${hash.toString(36)}`;
+}
+
+/**
+ * The block's part of a link to the block that starts with `entry`, which a
+ * page keeps on the block's node, or undefined when no stamp names its line
+ * apart: a quote then links the agent alone.
+ */
+export function blockPart(entry: Linked): string | undefined {
+  const mark = stamp(entry);
+  return mark === null ? undefined : `${entry.at}.${entry.n}.${mark}`;
+}
+
+/** The agent link to a block of agent `name`, with its blockPart, or to the agent alone without one. */
+export function blockLink(name: string, part?: string): string {
+  return `ama:${name}${part === undefined ? "" : `#${part}`}`;
+}
+
+/** The Markdown link with the text `label` to `url`, such as a blockLink. */
+export function markdownLink(label: string, url: string): string {
+  return `[${label.replace(/[[\]\\]/g, "\\$&")}](${url})`;
+}
+
+/** An agent's ID, as src/runner/paths.ts takes it. */
+const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** A block's part of an agent link, after the "#": the offset of its line, its place in the line, and the line's stamp. */
+const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,9})$/;
+
+/**
+ * The dashboard's name of the agent that an agent link names, as
+ * "machine:ID" or "ID", with "#<block>" when it names a block, or null for
+ * another link. When `machine` is given, a bare link without a machine takes
+ * that machine (the conversation's own), so Ctrl-clicks and lookups target
+ * the right host.
+ */
+export function agentName(url: string, machine?: string): string | null {
+  const [, name, block] = url.match(/^ama:([^#]+)(?:#(.*))?$/) ?? [];
+  if (!name || (block !== undefined && !BLOCK.test(block))) return null;
+  const split = splitName(name);
+  const id = split?.[1] ?? name;
+  if (!ID.test(id)) return null;
+  const full = !split && machine ? `${machine}:${id}` : name;
+  return block === undefined ? full : `${full}#${block}`;
+}

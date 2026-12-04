@@ -8,12 +8,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   closedMarkdown,
+  codeSpan,
   markdown,
+  noteMarkdown,
+  notesMarkdown,
   parseCommand,
   pricesMarkdown,
+  searchMarkdown,
 } from "./cli.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
-import type { AgentJson, AgentsJson } from "./view/view.ts";
+import type { Note } from "./view/notes.ts";
+import type {
+  SearchAnswerJson,
+  SearchResultJson,
+  SearchSnippetJson,
+} from "./view/search.ts";
+import { type AgentJson, type AgentsJson, when } from "./view/view.ts";
 
 const MAIN = join(import.meta.dir, "main.ts");
 
@@ -532,9 +542,13 @@ function fakeDashboard(answer: (path: string) => Response) {
   return { seen, url: `http://127.0.0.1:${server.port}` };
 }
 
-async function run(args: string[], url: string) {
+async function run(
+  args: string[],
+  url: string,
+  env: Record<string, string> = {},
+) {
   const proc = Bun.spawn(["bun", MAIN, ...args], {
-    env: { ...process.env, AMA_URL: url },
+    env: { ...process.env, AMA_URL: url, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -932,3 +946,524 @@ async function waitForServer(port: string): Promise<void> {
   }
   throw new Error(`no server on ${port}`);
 }
+
+// ---------------------------------------------------------------------------
+// search
+
+test("search passes its flags on as the query of GET /api/search", () => {
+  const query = (args: string[], env: Record<string, string> = {}) =>
+    parseCommand(["search", ...args], env).query.toString();
+  expect(query(["fix the deploy"])).toBe("q=fix+the+deploy");
+  expect(
+    query([
+      "deploy.*prod",
+      "--regex",
+      "-w",
+      "-S",
+      "--machine",
+      "storm",
+      "--state",
+      "outside",
+      "--harness",
+      "codex",
+      "--limit",
+      "5",
+    ]),
+  ).toBe(
+    "q=deploy.*prod&regex=1&word=1&case=smart&machine=storm&state=outside&harness=codex&limit=5",
+  );
+  expect(query(["x", "-i"])).toBe("q=x&case=ignore");
+  expect(query(["x", "--case-sensitive", "-F"])).toBe("q=x&case=sensitive");
+  expect(query(["x", "--ignore-case", "--word", "--fixed-strings"])).toBe(
+    "q=x&word=1&case=ignore",
+  );
+  // An agent leaves itself out, unless --include-self.
+  expect(query(["x"], { AMA_AGENT: "quiet-otter-k7m2x" })).toBe(
+    "q=x&exclude_agent=quiet-otter-k7m2x",
+  );
+  expect(
+    query(["x", "--include-self"], { AMA_AGENT: "quiet-otter-k7m2x" }),
+  ).toBe("q=x");
+  const command = parseCommand(
+    ["search", "x", "--format", "json", "--url", "http://127.0.0.1:4791"],
+    {},
+  );
+  expect([command.name, command.format, command.url.port]).toEqual([
+    "search",
+    "json",
+    "4791",
+  ]);
+});
+
+test("search refuses flags that contradict each other", () => {
+  for (const [args, message] of [
+    [["search"], "search takes one QUERY"],
+    [["search", "a", "b"], "search takes one QUERY"],
+    [["search", "x", "-i", "-s"], "give one of -i, -s, and -S, not several"],
+    [["search", "x", "-S", "--ignore-case"], "give one of -i, -s, and -S"],
+    [["search", "x", "--regex", "-F"], "give --regex or -F, not both"],
+    [["search", "x", "--show", "all"], "Unknown option '--show'"],
+    [["search", "x", "--format", "html"], "--format must be md or json"],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
+  // search's short flags stay its own.
+  expect(() => parseCommand(["agents", "-s"], {})).toThrow("Unknown option");
+});
+
+const BLOCK = "81234.0.mif3k2l9";
+const NOW = Date.parse("2026-12-03T12:00:00Z");
+
+function result(patch: Partial<SearchResultJson>): SearchResultJson {
+  return {
+    key: "local:ama:open-1",
+    machine: "storm",
+    target: "local",
+    state: "open",
+    status: "working",
+    agentId: "open-1",
+    parentId: null,
+    name: "deploy fixer",
+    harness: "claude",
+    model: null,
+    workspace: "alpha",
+    labels: ["ama", "urgent"],
+    aiLabels: ["urgent"],
+    cwd: "/home/sample/projects/demo",
+    configDir: null,
+    work: "Fixes the deploy.",
+    switched: null,
+    closedAt: null,
+    modifiedAt: "2026-12-03T11:55:00Z",
+    address: "/agents/storm/open-1",
+    amaLink: "ama:storm:open-1",
+    resumeCommand: null,
+    matches: 3,
+    snippets: [
+      {
+        kind: "prompt",
+        time: "2026-12-03T11:41:00Z",
+        block: BLOCK,
+        address: `/agents/storm/open-1#block=${BLOCK}`,
+        amaLink: `ama:storm:open-1#${BLOCK}`,
+        text: "please fix\nthe deploy",
+      },
+      {
+        kind: "tool",
+        tool: "Bash",
+        time: null,
+        block: null,
+        address: "/agents/storm/open-1",
+        amaLink: "ama:storm:open-1",
+        text: "just deploy",
+      },
+    ],
+    ...patch,
+  };
+}
+
+const SEARCH: SearchAnswerJson = {
+  query: {
+    q: "deploy",
+    regex: false,
+    word: false,
+    case: "ignore",
+    machine: "all",
+    state: "all",
+    harness: "all",
+    limit: 40,
+  },
+  machines: [
+    {
+      id: "local",
+      label: "storm",
+      status: "ok",
+      count: 3,
+      unchecked: 2,
+      partial: true,
+    },
+    {
+      id: "agent-1",
+      label: "agent-1",
+      status: "offline",
+      count: 0,
+      unchecked: 0,
+      partial: false,
+      error: "ssh: no route",
+    },
+    {
+      id: "tuxedo",
+      label: "tuxedo",
+      status: "timeout",
+      count: 0,
+      unchecked: 0,
+      partial: false,
+    },
+    {
+      id: "airy",
+      label: "airy",
+      status: "error",
+      count: 0,
+      unchecked: 0,
+      partial: false,
+      error: "machine runs an older ama without session search",
+    },
+  ],
+  results: [
+    result({}),
+    result({
+      key: "local:ama:gone-1",
+      state: "closed",
+      status: undefined,
+      agentId: "gone-1",
+      name: "old [work]",
+      work: null,
+      closedAt: "2026-12-01T12:00:00Z",
+      modifiedAt: "2026-12-01T12:00:00Z",
+      address: "/closed/storm/gone-1",
+      amaLink: "ama:storm:gone-1",
+      labels: ["old"],
+      resumeCommand: "cd '/home/sample/old' && claude --resume 'c-2'",
+      matches: 1,
+      matchesMore: true,
+      snippets: [],
+    }),
+    result({
+      key: "local:outside:019b",
+      state: "outside",
+      status: undefined,
+      agentId: null,
+      name: "Fix CI",
+      harness: "codex",
+      workspace: null,
+      labels: [],
+      configDir: "~/.codex-private",
+      work: null,
+      modifiedAt: "2026-11-30T12:00:00Z",
+      address: null,
+      amaLink: null,
+      resumeCommand:
+        "cd '/home/sample/x' && CODEX_HOME='/home/sample/.codex-private' codex resume '019b'",
+      matches: 5,
+      snippets: [
+        {
+          kind: "reply",
+          time: null,
+          block: "9.0.abc",
+          address: null,
+          amaLink: null,
+          text: "deployed",
+          stint: "claude",
+        },
+      ],
+    }),
+  ],
+};
+
+test("search Markdown shows the machines, then each session with its links, labels, resume command, and matches", () => {
+  expect(searchMarkdown(SEARCH, NOW)).toBe(
+    [
+      'Session search: "deploy" — 9+ matches in 3 sessions',
+      "Machines: storm 3 sessions, partial, 2 files unchecked; agent-1 offline (ssh: no route); tuxedo timed out; airy failed: machine runs an older ama without session search",
+      "",
+      `- **[deploy fixer](ama:storm:open-1#${BLOCK})** #ama #urgent (open, working · claude · storm · ~/projects/demo · 5 min ago · 3 matches)`,
+      "  Fixes the deploy.",
+      `  - prompt (${when(Date.parse("2026-12-03T11:41:00Z"))}): please fix the deploy [jump](ama:storm:open-1#${BLOCK})`,
+      "  - tool Bash: just deploy",
+      "  - … 1 more match",
+      "- **[old \\[work\\]](ama:storm:gone-1)** #old (closed · claude · storm · ~/projects/demo · 2 d ago · 1+ matches)",
+      "  Resume on storm: `cd '/home/sample/old' && claude --resume 'c-2'`",
+      "  - … 1+ more matches",
+      "- **Fix CI** (outside · codex · storm · ~/projects/demo · 3 d ago · 5 matches)",
+      "  Resume on storm: `cd '/home/sample/x' && CODEX_HOME='/home/sample/.codex-private' codex resume '019b'`",
+      "  - reply in the claude stint: deployed",
+      "  - … 4 more matches",
+    ].join("\n"),
+  );
+  expect(searchMarkdown({ ...SEARCH, results: [] }, NOW)).toEndWith(
+    "\n\nNo sessions match.",
+  );
+});
+
+test("search Markdown shows five matches of a session, keeps its prompts and replies, and counts the others", () => {
+  const snippet = (
+    kind: SearchSnippetJson["kind"],
+    text: string,
+    block: string | null = null,
+  ): SearchSnippetJson => ({
+    kind,
+    time: null,
+    block,
+    address: null,
+    amaLink: block && `ama:storm:open-1#${block}`,
+    text,
+  });
+  const many = result({
+    labels: [],
+    work: null,
+    matches: 9,
+    matchesMore: true,
+    // Newest first: tool runs bury the reply and the prompt.
+    snippets: [
+      snippet("tool", "run 1", "1.0.a"),
+      snippet("tool", "run 2"),
+      snippet("tool", "run 3"),
+      snippet("thinking", "think 4"),
+      snippet("tool", "run 5"),
+      snippet("reply", "reply 6"),
+      snippet("tool", "run 7"),
+      snippet("prompt", "prompt 8", "8.0.b"),
+    ],
+  });
+  expect(
+    searchMarkdown({ ...SEARCH, results: [many] }, NOW)
+      .split("\n")
+      .slice(3),
+  ).toEqual([
+    "- **[deploy fixer](ama:storm:open-1#1.0.a)** (open, working · claude · storm · ~/projects/demo · 5 min ago · 9+ matches)",
+    "  - tool: run 1 [jump](ama:storm:open-1#1.0.a)",
+    "  - tool: run 2",
+    "  - tool: run 3",
+    "  - reply: reply 6",
+    "  - prompt: prompt 8 [jump](ama:storm:open-1#8.0.b)",
+    "  - … 4+ more matches",
+  ]);
+});
+
+test("a resume command's code span holds its backticks", () => {
+  expect(codeSpan("codex resume '019b'")).toBe("`codex resume '019b'`");
+  expect(codeSpan("cd '/a`b' && x")).toBe("``cd '/a`b' && x``");
+  expect(codeSpan("cd '/a``b' && x")).toBe("```cd '/a``b' && x```");
+  expect(codeSpan("`x` y")).toBe("`` `x` y ``");
+});
+
+test("search asks the dashboard and prints its answer as JSON or Markdown", async () => {
+  const fake = fakeDashboard(() => Response.json(SEARCH));
+  const json = await run(
+    ["search", "fix it", "-w", "--format", "json"],
+    fake.url,
+    { AMA_AGENT: "me-1" },
+  );
+  expect([json.code, json.stderr]).toEqual([0, ""]);
+  expect(JSON.parse(json.stdout)).toEqual(SEARCH);
+  expect(fake.seen[0]?.path).toBe(
+    "/api/search?q=fix+it&word=1&exclude_agent=me-1",
+  );
+  const md = await run(["search", "deploy"], fake.url, { AMA_AGENT: "" });
+  expect(md.code).toBe(0);
+  expect(md.stdout).toStartWith('Session search: "deploy" — 9+ matches');
+  expect(fake.seen[1]?.path).toBe("/api/search?q=deploy");
+}, 15_000);
+
+// ---------------------------------------------------------------------------
+// ama notes
+
+test("notes parses each command, and refuses bad arguments with exit code 2", () => {
+  const notes = (args: string[], env: Record<string, string> = {}) =>
+    parseCommand(["notes", ...args], env).notes;
+  const list = notes(["list", "--here", "--label", "A,!b", "--state", "all"], {
+    AMA_AGENT: "fox-k7m2x",
+  });
+  expect(list?.action === "list" && list.query.toString()).toBe(
+    "agent=fox-k7m2x&label=a%2C%21b&state=all",
+  );
+  expect(
+    notes(
+      [
+        "add",
+        "--title",
+        "T",
+        "--section",
+        "Ideas",
+        "--label",
+        "x",
+        "--source",
+        "ama:a",
+        "--here",
+      ],
+      { AMA_AGENT: "fox-k7m2x" },
+    ),
+  ).toEqual({
+    action: "add",
+    title: "T",
+    section: "Ideas",
+    body: undefined,
+    labels: ["x"],
+    sources: ["ama:a", "ama:fox-k7m2x"],
+  });
+  // A list item is text, not a flag.
+  expect(notes(["add", "--body", "- [ ] x", "--title", "-t-"])).toMatchObject({
+    body: { text: "- [ ] x" },
+    title: "-t-",
+  });
+  expect(notes(["append", "n1", "--file", "-"])).toEqual({
+    action: "append",
+    id: "n1",
+    text: { file: "-" },
+    sources: [],
+  });
+  expect(notes(["label", "n1", "remove", "Old"])).toEqual({
+    action: "label",
+    ids: ["n1"],
+    change: { action: "labels", remove: ["old"] },
+  });
+  expect(notes(["reopen", "n1", "n2"])).toEqual({
+    action: "reopen",
+    ids: ["n1", "n2"],
+    change: { action: "done", done: false },
+  });
+  // Without a command, notes lists.
+  expect(notes(["--state", "done"])).toMatchObject({ action: "list" });
+  for (const [args, message] of [
+    [
+      ["notes", "rename"],
+      'notes takes list, show, add, append, edit, label, done, reopen, delete, not "rename"',
+    ],
+    [["notes", "list", "--title", "x"], "notes list takes no --title"],
+    [["notes", "list", "--here"], "--here needs $AMA_AGENT"],
+    [["notes", "list", "--agent", "a:b", "--here"], "give --agent or --here"],
+    [["notes", "show"], "notes show takes one ID"],
+    [
+      ["notes", "add", "--body", "x", "--body-file", "f"],
+      "give --body or --body-file",
+    ],
+    [["notes", "append", "n1"], "notes append takes --text or --file"],
+    [
+      ["notes", "edit", "n1"],
+      "notes edit takes --title, --body, or --body-file",
+    ],
+    [
+      ["notes", "label", "n1", "rename", "a"],
+      "notes label takes ID, add or remove",
+    ],
+    [["notes", "done"], "notes done takes an ID"],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
+});
+
+test("notes Markdown lists the notes, and shows one with its sources", () => {
+  const note: Note = {
+    id: "relay-plan-k7m2x",
+    body: "# Relay plan\n\nText\n",
+    labels: ["relay"],
+    done: true,
+    section: null,
+    created: "2026-12-03T10:00:00.000Z",
+    updated: "2026-12-03T10:00:00.000Z",
+    sources: [
+      {
+        link: "ama:storm:fox-k7m2x#1.0.abc",
+        agent: "fox",
+        workspace: "alpha",
+        what: "reply at 10:00",
+      },
+    ],
+    rev: "r",
+  };
+  const now = Date.parse("2026-12-03T12:00:00.000Z");
+  expect(notesMarkdown([note], ["bad.md: no YAML"], now)).toBe(
+    [
+      "1 note.",
+      "",
+      "- `relay-plan-k7m2x` Relay plan #relay (done) · changed 2 h ago · from fox",
+      "",
+      "Problems of the notes' folder:",
+      "- bad.md: no YAML",
+    ].join("\n"),
+  );
+  expect(notesMarkdown([], [], now)).toBe("No notes.");
+  expect(notesMarkdown([{ ...note, section: "Ideas" }], [], now)).toContain(
+    "changed 2 h ago · in Ideas · from fox",
+  );
+  expect(noteMarkdown({ ...note, section: "Ideas" })).toStartWith(
+    "Note `relay-plan-k7m2x` #relay · done · section Ideas · changed",
+  );
+  expect(noteMarkdown(note)).toBe(
+    [
+      `Note \`relay-plan-k7m2x\` #relay · done · changed ${when(Date.parse(note.updated))}`,
+      "Sources:",
+      "- [fox, reply at 10:00](ama:storm:fox-k7m2x#1.0.abc)",
+      "",
+      "# Relay plan",
+      "",
+      "Text",
+    ].join("\n"),
+  );
+});
+
+test("notes add, edit, and finish notes through the dashboard", async () => {
+  const note = {
+    id: "n1",
+    body: "# Old\n\nText\n",
+    labels: [],
+    done: false,
+    created: "2026-12-03T10:00:00.000Z",
+    updated: "2026-12-03T10:00:00.000Z",
+    sources: [],
+    rev: "r1",
+  };
+  let conflict = false;
+  const fake = fakeDashboard((path) =>
+    path === "/api/notes/n1" && conflict
+      ? Response.json(
+          { error: "the note changed since you read it", note },
+          { status: 409 },
+        )
+      : Response.json({ note }),
+  );
+  const dir = await mkdtemp(join(tmpdir(), "ama-notes-cli-"));
+  const file = join(dir, "body.md");
+  await Bun.write(file, "From a file\n");
+  try {
+    const add = await run(
+      [
+        "notes",
+        "add",
+        "--title",
+        "Plan",
+        "--body-file",
+        file,
+        "--here",
+        "--label",
+        "x",
+      ],
+      fake.url,
+      { AMA_AGENT: "fox-k7m2x" },
+    );
+    expect([add.code, add.stdout]).toEqual([0, "Made note n1: Old\n"]);
+    expect(fake.seen[0]?.body).toEqual({
+      body: "# Plan\n\nFrom a file\n",
+      labels: ["x"],
+      section: null,
+      sources: [{ link: "ama:fox-k7m2x" }],
+    });
+
+    const edit = await run(["notes", "edit", "n1", "--title", "New"], fake.url);
+    expect([edit.code, edit.stdout]).toEqual([0, "Edited note n1.\n"]);
+    expect(fake.seen.slice(1).map((s) => [s.method, s.path, s.body])).toEqual([
+      ["GET", "/api/notes/n1", undefined],
+      [
+        "POST",
+        "/api/notes/n1",
+        { action: "edit", rev: "r1", body: "# New\n\nText\n" },
+      ],
+    ]);
+
+    const done = await run(
+      ["notes", "done", "n1", "--format", "json"],
+      fake.url,
+    );
+    expect([done.code, JSON.parse(done.stdout)]).toEqual([0, { note }]);
+    expect(fake.seen.at(-1)?.body).toEqual({ action: "done", done: true });
+
+    conflict = true;
+    const stale = await run(["notes", "edit", "n1", "--body", "x"], fake.url);
+    expect([stale.code, stale.stderr]).toEqual([
+      1,
+      `The dashboard at ${fake.url} answered 409: the note changed since you read it\n`,
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 15_000);

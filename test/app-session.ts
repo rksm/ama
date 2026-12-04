@@ -6,7 +6,8 @@
 // Each test starts from a clean session file so tests can run independently.
 // Checks:
 // - quit and relaunch keep tabs, order, selected tab, names (via C-x t r),
-//   splits, overview filters (via `/`), quit-time storage capture without prior
+//   splits, each split window's own overview filters (via `/`), Compact
+//   switch, folds, and selection, quit-time storage capture without prior
 //   `saved`, and the reload snapshot (`ama-reload`);
 // - restored unselected tabs stay lazy (.unloaded, no WebContentsView created)
 //   and keep their saved storage across a second quit;
@@ -51,6 +52,18 @@ import {
 } from "./gnome-session.ts";
 
 const CHECK_MS = 90_000;
+
+/** Each window's overview: its search, Compact switch, folded groups, and selected row. */
+const OVERVIEWS = `[...document.querySelectorAll(".windows > .window")].map((w) => {
+  const root = w.querySelector(":scope > .buffer.overview");
+  return {
+    id: w.dataset.window,
+    search: root?.querySelector("#q")?.value ?? null,
+    compact: root?.classList.contains("compact") ?? null,
+    folded: root?.querySelectorAll("#rows tr[data-header].folded").length ?? null,
+    selected: root?.querySelector("#rows .selected")?.dataset.key ?? null,
+  };
+})`;
 
 describe("Ama sessions, strip drag, and tab menu", () => {
   let session: FakeSession;
@@ -269,13 +282,37 @@ describe("Ama sessions, strip drag, and tab menu", () => {
       await gnome?.type("Alpha");
       await gnome?.press("RET");
       await waitFor(
-        () =>
-          cdpEval<boolean>(
-            tab1Ws,
-            `location.search.includes("Alpha") || (sessionStorage.getItem("herdr-dashboard-tab-query") ?? "").includes("Alpha")`,
-          ),
+        () => cdpEval<boolean>(tab1Ws, `location.search.includes("Alpha")`),
         "overview filter applied",
       );
+      // Window 1 selects its first row. Window 2 keeps its own view: no
+      // search, Compact rows, and its first group folded and selected.
+      await gnome?.press("n");
+      await gnome?.press("C-x o");
+      await gnome?.press("t c");
+      await gnome?.press("n");
+      await gnome?.press("TAB");
+      type Overview = {
+        id: string;
+        search: string | null;
+        compact: boolean | null;
+        folded: number | null;
+        selected: string | null;
+      };
+      let overviews: Overview[] = [];
+      await waitFor(async () => {
+        overviews = await cdpEval<Overview[]>(tab1Ws, OVERVIEWS);
+        const [one, two] = overviews;
+        return (
+          one?.search === "Alpha" &&
+          !!one.selected &&
+          two?.search === "" &&
+          two.compact === true &&
+          two.folded === 1 &&
+          !!two.selected
+        );
+      }, "each window's own overview");
+      await gnome?.press("C-x o");
       await gnome?.press("C-x t r");
       await waitFor(
         () =>
@@ -446,11 +483,14 @@ describe("Ama sessions, strip drag, and tab menu", () => {
         ),
       ).toBe("captured-at-quit");
       expect(
-        await cdpEval<boolean>(
-          run2Tab1Ws,
-          `location.search.includes("Alpha") || (sessionStorage.getItem("herdr-dashboard-tab-query") ?? "").includes("Alpha")`,
-        ),
+        await cdpEval<boolean>(run2Tab1Ws, `location.search.includes("Alpha")`),
       ).toBe(true);
+      await waitFor(
+        async () =>
+          JSON.stringify(await cdpEval<Overview[]>(run2Tab1Ws, OVERVIEWS)) ===
+          JSON.stringify(overviews),
+        "each window's own overview restored",
+      );
 
       // Quit #2 without EVER selecting Tab 2, then Relaunch #2 and select Tab 2.
       await quitAppGracefully();

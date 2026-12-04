@@ -504,9 +504,12 @@ test("stop sends interrupt with the page's ID, and dequeue names the prompt", as
   // Bun waits for a request without traffic.
   expect(unlimited).toHaveLength(1);
   expect((await route("dequeue", { prompt: "p1" }))?.status).toBe(200);
+  expect((await route("steer-queue", { id: "sq1", at: 6 }))?.status).toBe(200);
+  expect(unlimited).toHaveLength(2);
   expect(calls.map((c) => c.request)).toMatchObject([
     { type: "interrupt", id: "s1", at: 5 },
     { type: "dequeue", prompt: "p1" },
+    { type: "steer-queue", id: "sq1", at: 6 },
   ]);
 });
 

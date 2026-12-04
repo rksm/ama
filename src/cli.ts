@@ -1,8 +1,9 @@
 // The command-line client: `ama agents` prints the page's view,
 // `ama refresh` asks for new summaries first,
 // `ama closed` prints the recently closed agents,
-// `ama label` changes labels, and `ama watch` watches a group of agents
-// (src/group-watch.ts). They talk to
+// `ama label` changes labels, `ama search` searches the full text of the
+// sessions on every machine, `ama notes` reads and writes the notes, and
+// `ama watch` watches a group of agents (src/group-watch.ts). They talk to
 // the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
@@ -14,7 +15,16 @@ import {
   WatchError,
   watchGroup,
 } from "./group-watch.ts";
+import { markdownLink } from "./view/agent-links.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
+import { type Note, noteTitle, withTitle } from "./view/notes.ts";
+import {
+  PREVIEW_SNIPPETS,
+  previewSnippetIndices,
+  type SearchAnswerJson,
+  type SearchMachineStatus,
+  type SearchResultJson,
+} from "./view/search.ts";
 import type { PricesJson } from "./view/stats.ts";
 import {
   type AgentJson,
@@ -25,6 +35,7 @@ import {
   contextLabel,
   PARAMS,
   STATUS,
+  shortFolder,
   splitName,
   stateLabel,
   tasksLine,
@@ -40,6 +51,8 @@ export const COMMANDS = [
   "closed",
   "prices",
   "label",
+  "search",
+  "notes",
   "watch",
 ] as const;
 
@@ -76,8 +89,8 @@ export const USAGE = `Usage:
 
   ama closed [--machine NAME] [--search TEXT] [--format md|json]
              [--url URL]
-      Prints the newest 100 agents that closed in the last 365 days and
-      match, with a resume command for each, in a table per day.
+      Prints the newest 100 closed agents that match, with a resume
+      command for each, in a table per day.
 
   ama prices [--fetch] [--format md|json] [--url URL]
       Prints the price of each model that the stats page counts, in dollars
@@ -90,10 +103,48 @@ export const USAGE = `Usage:
       Adds labels to an agent or a workspace, or removes them, and prints
       the labels then stored on it. An agent also has its workspace's labels.
 
+  ama search QUERY [--regex | -F] [-w] [-i | -s | -S] [--machine NAME]
+             [--state all|open|closed|outside]
+             [--harness all|claude|codex|pi|antigravity|grok] [--limit N]
+             [--include-self] [--format md|json] [--url URL]
+      Searches the full text of every session on every machine: the open
+      and closed agents of ama, and the sessions that ama did not start.
+      Prints the newest matching sessions, each with its matches, an ama:
+      link to each matching block, and a command that resumes the session
+      in a terminal. QUERY is plain text, or a regex with --regex (-F
+      keeps it plain); -w matches whole words. The case is ignored by
+      default, or with -i; -s matches it, and -S (smart case) matches it
+      only when QUERY holds a capital letter. --limit gives the most
+      sessions, 40 by default, at most 100. Inside an ama agent
+      ($AMA_AGENT), the agent leaves itself out, unless --include-self.
+
   ama label rename OLD NEW [--url URL]
   ama label delete NAME [--url URL]
-      Renames a label, or takes it off, on every agent, workspace, and
-      closed agent.
+      Renames a label, or takes it off, on every agent, workspace, closed
+      agent, and note.
+
+  ama notes list [--agent MACHINE:ID | --here] [--label L,L,...]
+                 [--state active|done|all] [--search TEXT]
+  ama notes show ID
+  ama notes add [--title TITLE] [--section NAME] [--label L,L,...]
+                [--source LINK]... [--here] [--body TEXT | --body-file FILE|-]
+  ama notes append ID (--text TEXT | --file FILE|-) [--here] [--source LINK]...
+  ama notes edit ID [--title TITLE] [--body TEXT | --body-file FILE|-]
+  ama notes label ID add|remove NAME...
+  ama notes done|reopen|delete ID...
+      Reads and writes Robert's notes: Markdown, whose first line "# TITLE"
+      names the note. list, also a bare ama notes, prints the active notes
+      by default, newest change first, with each note's ID. A source is an
+      agent link, as ama:storm:quiet-otter-k7m2x or one to a block of its
+      conversation; --here names the agent that runs the command
+      ($AMA_AGENT), and on list shows its notes. A note shows on the notes
+      page in its section: the one that --section names, else its first
+      source's conversation. --title puts a heading first, or replaces the
+      note's own on edit. append adds a paragraph,
+      and edit replaces the text, but fails when the note changed while it
+      ran. Every command takes --format md|json and --url URL, and asks
+      the dashboard of this machine unless --url or $AMA_URL names another.
+      ama skill notes says more.
 
   ama watch MACHINE:ID... [--url URL]
       Watches the agents and prints one line for each event, for a
@@ -134,8 +185,9 @@ export const USAGE = `Usage:
       Prints the text of one of the app's own skills, as the code that runs
       has it. spawn says how an agent starts another agent, show how it
       shows a page or a picture in its conversation, close how it closes
-      itself, quota how it checks model pool limits and paces work, and
-      live how a meta agent changes the running app. A skill of the same
+      itself, quota how it checks model pool limits and paces work, notes
+      how it reads and writes Robert's notes, and live how a meta agent
+      changes the running app. A skill of the same
       name in the user's own skills can pass on to it this way.
 
 Filters, as on the page and in GET /api/agents:
@@ -164,6 +216,8 @@ arguments; 3 the wait ran out, and the output shows the summaries so far.`;
 /** Longer than the server's own limit on a wait, which ends a wait first. */
 const WAIT_DEADLINE_MS = 10 * 60_000;
 const DEADLINE_MS = 30_000;
+/** A search waits for each machine's scan, one at a time per machine. */
+const SEARCH_DEADLINE_MS = 2 * 60_000;
 
 /** A failure to report to the user, with the exit code. */
 class Failure extends Error {
@@ -179,7 +233,7 @@ export interface Command {
   name: (typeof COMMANDS)[number];
   url: URL;
   format: "md" | "json";
-  /** The filters, as query parameters. */
+  /** The filters, or for the command "search" its query, as query parameters. */
   query: URLSearchParams;
   /** The body of POST /api/refresh, for the command "refresh". */
   refresh?: {
@@ -196,12 +250,40 @@ export interface Command {
   watch?: string[];
   /** For the command "prices": get the price list anew first. */
   fetch?: boolean;
+  /** What the command "notes" asks. */
+  notes?: NotesRequest;
 }
+
+/** Text from a flag, or from a file, or from stdin for "-". */
+type Text = { text: string } | { file: string };
+
+/** What `ama notes` asks the dashboard. */
+export type NotesRequest =
+  | { action: "list"; query: URLSearchParams }
+  | { action: "show"; id: string }
+  | {
+      action: "add";
+      title?: string;
+      section?: string;
+      body?: Text;
+      labels: string[];
+      sources: string[];
+    }
+  | { action: "append"; id: string; text: Text; sources: string[] }
+  | { action: "edit"; id: string; title?: string; body?: Text }
+  | {
+      action: "label" | "done" | "reopen" | "delete";
+      ids: string[];
+      change: Record<string, unknown>;
+    };
 
 export function parseCommand(
   args: string[],
   env: Record<string, string | undefined>,
 ): Command {
+  // search has flags of its own, short ones as ripgrep's, and notes too.
+  if (args[0] === "search") return parseSearch(args.slice(1), env);
+  if (args[0] === "notes") return parseNotes(args.slice(1), env);
   let parsed: ReturnType<typeof parseFlags>;
   try {
     parsed = parseFlags(args);
@@ -214,14 +296,7 @@ export function parseCommand(
   if (!name) throw new Failure(`unknown command "${given}"`, 2);
   if (extra.length && name !== "label" && name !== "watch")
     throw new Failure(`unexpected "${extra[0]}"`, 2);
-
-  const format = values.format ?? "md";
-  if (format !== "md" && format !== "json")
-    throw new Failure(`--format must be md or json, not "${format}"`, 2);
-  const urlText = values.url ?? env.AMA_URL ?? DEFAULT_URL;
-  const url = URL.parse(urlText);
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
-    throw new Failure(`--url needs an http URL, not "${urlText}"`, 2);
+  const { url, format } = connection(values, env);
 
   const query = new URLSearchParams();
   for (const param of PARAMS) {
@@ -302,6 +377,244 @@ export function parseCommand(
     command.refresh = { scope: "all", ...flags };
   }
   return command;
+}
+
+/** The dashboard to call and the output's format, from --url, $AMA_URL, and --format. */
+function connection(
+  values: { url?: string; format?: string },
+  env: Record<string, string | undefined>,
+): Pick<Command, "url" | "format"> {
+  const format = values.format ?? "md";
+  if (format !== "md" && format !== "json")
+    throw new Failure(`--format must be md or json, not "${format}"`, 2);
+  const urlText = values.url ?? env.AMA_URL ?? DEFAULT_URL;
+  const url = URL.parse(urlText);
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
+    throw new Failure(`--url needs an http URL, not "${urlText}"`, 2);
+  return { url, format };
+}
+
+/**
+ * The arguments of `ama search` as the query of GET /api/search. The server
+ * checks the values, such as the state and the limit.
+ */
+function parseSearch(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Command {
+  const text = { type: "string" } as const;
+  const flag = (short?: string) =>
+    ({ type: "boolean", ...(short && { short }) }) as const;
+  const options = {
+    regex: flag(),
+    "fixed-strings": flag("F"),
+    word: flag("w"),
+    "ignore-case": flag("i"),
+    "case-sensitive": flag("s"),
+    "smart-case": flag("S"),
+    machine: text,
+    state: text,
+    harness: text,
+    limit: text,
+    "include-self": flag(),
+    format: text,
+    url: text,
+  };
+  let parsed: ReturnType<
+    typeof parseArgs<{ options: typeof options; allowPositionals: true }>
+  >;
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, options });
+  } catch (err) {
+    throw new Failure((err as Error).message, 2);
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length !== 1)
+    throw new Failure(
+      "search takes one QUERY; quote a QUERY with spaces for the shell",
+      2,
+    );
+  const cases = (
+    [
+      ["ignore-case", "ignore"],
+      ["case-sensitive", "sensitive"],
+      ["smart-case", "smart"],
+    ] as const
+  ).filter(([name]) => values[name]);
+  if (cases.length > 1)
+    throw new Failure("give one of -i, -s, and -S, not several", 2);
+  if (values.regex && values["fixed-strings"])
+    throw new Failure("give --regex or -F, not both", 2);
+
+  const query = new URLSearchParams({ q: positionals[0] ?? "" });
+  if (values.regex) query.set("regex", "1");
+  if (values.word) query.set("word", "1");
+  if (cases[0]) query.set("case", cases[0][1]);
+  for (const name of ["machine", "state", "harness", "limit"] as const) {
+    const value = values[name];
+    if (value !== undefined) query.set(name, value);
+  }
+  // An agent that searches would find its own prompt first.
+  if (env.AMA_AGENT && !values["include-self"])
+    query.set("exclude_agent", env.AMA_AGENT);
+  return { name: "search", ...connection(values, env), query };
+}
+
+/** The flags of each `ama notes` command, besides --format and --url. */
+const NOTES_FLAGS: Record<NotesRequest["action"], string[]> = {
+  list: ["agent", "here", "label", "state", "search"],
+  show: [],
+  add: ["title", "section", "label", "source", "here", "body", "body-file"],
+  append: ["text", "file", "here", "source"],
+  edit: ["title", "body", "body-file"],
+  label: [],
+  done: [],
+  reopen: [],
+  delete: [],
+};
+
+/** The flags of `ama notes` whose value is text that may start with "-". */
+const TEXT_FLAGS = ["--body", "--text", "--title", "--search"];
+
+/** The arguments of `ama notes`. The server checks the names, the links, and the filters. */
+function parseNotes(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Command {
+  const text = { type: "string" } as const;
+  const options = {
+    agent: text,
+    here: { type: "boolean" },
+    label: text,
+    state: text,
+    search: text,
+    title: text,
+    section: text,
+    body: text,
+    "body-file": text,
+    text: text,
+    file: text,
+    source: { type: "string", multiple: true },
+    format: text,
+    url: text,
+  } as const;
+  // A note's text often starts with "-", as a list does, and parseArgs
+  // takes such a value for a flag unless it comes as --body=VALUE.
+  const joined: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    const next = args[i + 1];
+    if (TEXT_FLAGS.includes(arg) && next !== undefined) {
+      joined.push(`${arg}=${next}`);
+      i++;
+    } else joined.push(arg);
+  }
+  let parsed: ReturnType<
+    typeof parseArgs<{ options: typeof options; allowPositionals: true }>
+  >;
+  try {
+    parsed = parseArgs({ args: joined, allowPositionals: true, options });
+  } catch (err) {
+    throw new Failure((err as Error).message, 2);
+  }
+  const { values } = parsed;
+  const [action = "list", ...ids] = parsed.positionals;
+  if (!Object.hasOwn(NOTES_FLAGS, action))
+    throw new Failure(
+      `notes takes ${Object.keys(NOTES_FLAGS).join(", ")}, not "${action}"`,
+      2,
+    );
+  const flags = NOTES_FLAGS[action as NotesRequest["action"]];
+  const other = Object.keys(values).find(
+    (key) => !["format", "url", ...flags].includes(key),
+  );
+  if (other) throw new Failure(`notes ${action} takes no --${other}`, 2);
+  const here = () => {
+    if (!env.AMA_AGENT)
+      throw new Failure(
+        "--here needs $AMA_AGENT, which only an agent that ama runs has",
+        2,
+      );
+    return env.AMA_AGENT;
+  };
+  const textOf = (flag: "body" | "text", file: "body-file" | "file") => {
+    if (values[flag] !== undefined && values[file] !== undefined)
+      throw new Failure(`give --${flag} or --${file}, not both`, 2);
+    const path = values[file];
+    if (path !== undefined) return { file: path };
+    const given = values[flag];
+    return given === undefined ? undefined : { text: given };
+  };
+  const one = () => {
+    if (ids.length !== 1) throw new Failure(`notes ${action} takes one ID`, 2);
+    return ids[0] as string;
+  };
+  const sources = () => [
+    ...(values.source ?? []),
+    ...(values.here ? [`ama:${here()}`] : []),
+  ];
+  const labels = (values.label ?? "").toLowerCase().split(",").filter(Boolean);
+  const command = { name: "notes", ...connection(values, env) } as const;
+  const query = new URLSearchParams();
+  let notes: NotesRequest;
+  if (action === "list") {
+    if (ids.length) throw new Failure(`unexpected "${ids[0]}"`, 2);
+    if (values.agent !== undefined && values.here)
+      throw new Failure("give --agent or --here, not both", 2);
+    const agent = values.here ? here() : values.agent;
+    if (agent !== undefined) query.set("agent", agent);
+    if (labels.length) query.set("label", labels.join(","));
+    if (values.state !== undefined) query.set("state", values.state);
+    if (values.search !== undefined) query.set("search", values.search);
+    notes = { action, query };
+  } else if (action === "show") {
+    notes = { action, id: one() };
+  } else if (action === "add") {
+    if (ids.length) throw new Failure(`unexpected "${ids[0]}"`, 2);
+    const body = textOf("body", "body-file");
+    notes = {
+      action,
+      title: values.title,
+      section: values.section,
+      body,
+      labels,
+      sources: sources(),
+    };
+  } else if (action === "append") {
+    const id = one();
+    const appended = textOf("text", "file");
+    if (!appended) throw new Failure("notes append takes --text or --file", 2);
+    notes = { action, id, text: appended, sources: sources() };
+  } else if (action === "edit") {
+    const id = one();
+    const body = textOf("body", "body-file");
+    if (body === undefined && values.title === undefined)
+      throw new Failure("notes edit takes --title, --body, or --body-file", 2);
+    notes = { action, id, title: values.title, body };
+  } else if (action === "label") {
+    const [id, verb, ...names] = ids;
+    if (!id || (verb !== "add" && verb !== "remove") || !names.length)
+      throw new Failure("notes label takes ID, add or remove, and NAME...", 2);
+    notes = {
+      action,
+      ids: [id],
+      change: {
+        action: "labels",
+        [verb]: names.map((name) => name.toLowerCase()),
+      },
+    };
+  } else {
+    if (!ids.length) throw new Failure(`notes ${action} takes an ID`, 2);
+    notes = {
+      action: action as "done" | "reopen" | "delete",
+      ids,
+      change:
+        action === "delete"
+          ? { action: "delete" }
+          : { action: "done", done: action === "done" },
+    };
+  }
+  return { ...command, query, notes };
 }
 
 /** The route and the body of a `label` command. The server checks the label names. */
@@ -416,6 +729,10 @@ export async function runCli(
       }
       return 0;
     }
+    if (command.notes) {
+      await runNotes(command, command.notes);
+      return 0;
+    }
     if (command.name === "prices") {
       const prices = (await call(
         new URL("/api/stats/prices", url),
@@ -425,6 +742,28 @@ export async function runCli(
         command.format === "json"
           ? JSON.stringify(prices, null, 2)
           : pricesMarkdown(prices),
+      );
+      return 0;
+    }
+    if (command.name === "search") {
+      const deadline = AbortSignal.timeout(SEARCH_DEADLINE_MS);
+      let answer: SearchAnswerJson;
+      try {
+        answer = (await call(withQuery("/api/search"), {
+          timeout: false,
+          signal: deadline,
+        })) as SearchAnswerJson;
+      } catch (err) {
+        if (!deadline.aborted) throw err;
+        throw new Failure(
+          `The session search found no answer within ${SEARCH_DEADLINE_MS / 60_000} minutes: a machine may be slow, or other searches ran first. Try again, or narrow it with --machine.`,
+          1,
+        );
+      }
+      console.log(
+        command.format === "json"
+          ? JSON.stringify(answer, null, 2)
+          : searchMarkdown(answer, Date.now()),
       );
       return 0;
     }
@@ -492,6 +831,88 @@ export function pricesMarkdown(prices: PricesJson): string {
     "|---|---|---|---|---|---|",
     ...rows,
   ].join("\n");
+}
+
+/** Runs a command of `ama notes`, and prints the server's answer. */
+async function runNotes(
+  command: Command,
+  request: NotesRequest,
+): Promise<void> {
+  const { url, format } = command;
+  const route = (id?: string) =>
+    new URL(
+      id === undefined ? "/api/notes" : `/api/notes/${encodeURIComponent(id)}`,
+      url,
+    );
+  const print = (answer: unknown, line: string) =>
+    console.log(format === "json" ? JSON.stringify(answer, null, 2) : line);
+  const asLinks = (sources: string[]) => sources.map((link) => ({ link }));
+  if (request.action === "list") {
+    const answer = (await call(
+      new URL(`/api/notes?${request.query}`, url),
+    )) as { notes: Note[]; problems: string[] };
+    print(answer, notesMarkdown(answer.notes, answer.problems, Date.now()));
+  } else if (request.action === "show") {
+    const answer = (await call(route(request.id))) as { note: Note };
+    print(answer, noteMarkdown(answer.note));
+  } else if (request.action === "add") {
+    const text = request.body ? await readText(request.body) : "";
+    const body =
+      request.title === undefined || text.startsWith("# ")
+        ? text
+        : withTitle(text, request.title);
+    const { labels, sources, section = null } = request;
+    const answer = (await call(
+      route(),
+      post(url, { body, labels, section, sources: asLinks(sources) }),
+    )) as { note: Note };
+    print(
+      answer,
+      `Made note ${answer.note.id}: ${noteTitle(answer.note.body)}`,
+    );
+  } else if (request.action === "append") {
+    const text = await readText(request.text);
+    const answer = await call(
+      route(request.id),
+      post(url, { action: "append", text, sources: asLinks(request.sources) }),
+    );
+    print(answer, `Appended to note ${request.id}.`);
+  } else if (request.action === "edit") {
+    const { note } = (await call(route(request.id))) as { note: Note };
+    const text = request.body ? await readText(request.body) : note.body;
+    const body =
+      request.title === undefined ? text : withTitle(text, request.title);
+    const answer = await call(
+      route(request.id),
+      post(url, { action: "edit", rev: note.rev, body }),
+    );
+    print(answer, `Edited note ${request.id}.`);
+  } else {
+    for (const id of request.ids) {
+      const answer = (await call(route(id), post(url, request.change))) as {
+        note?: Note;
+      };
+      const line = {
+        label: `Labels of note ${id}: ${answer.note?.labels.join(", ") || "none"}`,
+        done: `Note ${id} is done.`,
+        reopen: `Note ${id} is active again.`,
+        delete: `Deleted note ${id}.`,
+      }[request.action];
+      print(answer, line);
+    }
+  }
+}
+
+/** The text of a flag, or of a file, or stdin for "-". */
+async function readText(text: Text): Promise<string> {
+  if ("text" in text) return text.text;
+  try {
+    return text.file === "-"
+      ? await Bun.stdin.text()
+      : await Bun.file(text.file).text();
+  } catch (err) {
+    throw new Failure(`cannot read ${text.file}: ${(err as Error).message}`, 2);
+  }
 }
 
 /** Where the dashboard shows the agent, or null when no machine has it. */
@@ -569,6 +990,52 @@ function print(command: Command, view: AgentsJson): void {
 
 // ---------------------------------------------------------------------------
 // Markdown
+
+/** The notes as a Markdown list, with each note's ID, and the folder's problems. */
+export function notesMarkdown(
+  notes: Note[],
+  problems: string[],
+  now: number,
+): string {
+  const lines = notes.length
+    ? [`${notes.length} note${notes.length === 1 ? "" : "s"}.`, ""]
+    : ["No notes."];
+  for (const note of notes) {
+    const agents = [
+      ...new Set(note.sources.flatMap((s) => (s.agent ? [s.agent] : []))),
+    ];
+    lines.push(
+      `- ${codeSpan(note.id)} ${noteTitle(note.body)}${hashtags(note.labels)}${note.done ? " (done)" : ""} · changed ${age(Date.parse(note.updated), now)}${note.section === null ? "" : ` · in ${note.section}`}${agents.length ? ` · from ${agents.join(", ")}` : ""}`,
+    );
+  }
+  if (problems.length)
+    lines.push(
+      "",
+      "Problems of the notes' folder:",
+      ...problems.map((p) => `- ${p}`),
+    );
+  return lines.join("\n");
+}
+
+/** A note as Markdown: a line with its ID, labels, state, and time, its sources, and its text. */
+export function noteMarkdown(note: Note): string {
+  const head = [
+    `Note ${codeSpan(note.id)}${hashtags(note.labels)}`,
+    note.done ? "done" : "active",
+    ...(note.section === null ? [] : [`section ${note.section}`]),
+    `changed ${when(Date.parse(note.updated))}`,
+  ].join(" · ");
+  const sources = note.sources.map((s) => {
+    const label = [s.agent ?? s.link, s.what].filter(Boolean).join(", ");
+    return `- ${markdownLink(label, s.link)}`;
+  });
+  return [
+    head,
+    ...(sources.length ? ["Sources:", ...sources] : []),
+    "",
+    note.body.trimEnd(),
+  ].join("\n");
+}
 
 /** The view as Markdown: a note on the machines, then a table per group, like the page. */
 export function markdown(view: AgentsJson, base: URL, now: number): string {
@@ -736,4 +1203,100 @@ export function closedMarkdown(
     }
   }
   return lines.join("\n");
+}
+
+/**
+ * The search's answer as Markdown: a line with the counts and each
+ * machine's answer, then a bullet per session, newest first, with its
+ * summary, its resume command, and a bullet per match. An ama session links
+ * its first matching block, and each match its own.
+ */
+export function searchMarkdown(answer: SearchAnswerJson, now: number): string {
+  const { results } = answer;
+  const matches = results.reduce((sum, r) => sum + r.matches, 0);
+  const more = results.some((r) => r.matchesMore) ? "+" : "";
+  const lines = [
+    `Session search: "${answer.query.q}" — ${matches}${more} matches in ${results.length} sessions`,
+    `Machines: ${answer.machines.map(machineNote).join("; ")}`,
+  ];
+  if (!results.length) lines.push("", "No sessions match.");
+  else lines.push("");
+  for (const r of results) lines.push(...resultLines(r, now));
+  return lines.join("\n");
+}
+
+function machineNote(m: SearchMachineStatus): string {
+  if (m.status === "offline")
+    return `${m.label} offline${m.error ? ` (${m.error})` : ""}`;
+  if (m.status === "timeout") return `${m.label} timed out`;
+  if (m.status === "error")
+    return `${m.label} failed: ${m.error ?? "unknown error"}`;
+  const notes = [
+    `${m.count} sessions`,
+    m.partial ? "partial" : "",
+    m.unchecked ? `${m.unchecked} files unchecked` : "",
+    m.error ?? "",
+  ].filter(Boolean);
+  return `${m.label} ${notes.join(", ")}`;
+}
+
+/** A session's lines: its heading, and the matches that /search shows before Robert asks for all, with a count of the others. */
+function resultLines(r: SearchResultJson, now: number): string[] {
+  const shown = previewSnippetIndices(r.snippets, PREVIEW_SNIPPETS).flatMap(
+    (i) => r.snippets[i] ?? [],
+  );
+  const link =
+    (shown.find((sn) => sn.block) ?? r.snippets.find((sn) => sn.block))
+      ?.amaLink ?? r.amaLink;
+  const title = link ? markdownLink(r.name, link) : r.name;
+  const facts = [
+    r.state === "open" && r.status ? `open, ${r.status}` : r.state,
+    r.harness,
+    r.machine,
+    r.cwd && shortFolder(r.cwd),
+    age(Date.parse(r.modifiedAt), now),
+    `${r.matches}${r.matchesMore ? "+" : ""} matches`,
+  ].filter(Boolean);
+  const lines = [
+    `- **${title}**${hashtags(r.labels ?? [])} (${facts.join(" · ")})`,
+  ];
+  if (r.work) lines.push(`  ${oneLine(r.work)}`);
+  if (r.resumeCommand)
+    lines.push(`  Resume on ${r.machine}: ${codeSpan(r.resumeCommand)}`);
+  for (const sn of shown) {
+    const what = [
+      sn.kind,
+      sn.tool,
+      sn.stint && `in the ${sn.stint} stint`,
+      sn.subagent && `in subagent ${sn.subagent}`,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const time = sn.time ? ` (${when(Date.parse(sn.time))})` : "";
+    const jump =
+      sn.block && sn.amaLink ? ` ${markdownLink("jump", sn.amaLink)}` : "";
+    lines.push(`  - ${what}${time}: ${oneLine(sn.text)}${jump}`);
+  }
+  const hidden = Math.max(0, r.matches - shown.length);
+  if (hidden > 0 || r.matchesMore) {
+    const more = r.matchesMore ? "+" : "";
+    lines.push(
+      `  - … ${hidden}${more} more ${hidden === 1 && !more ? "match" : "matches"}`,
+    );
+  }
+  return lines;
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * `text` as a Markdown code span: its fence is longer than any run of
+ * backticks in it, and a backtick at either end gets a space between it and
+ * the fence, which CommonMark strips.
+ */
+export function codeSpan(text: string): string {
+  const runs = text.match(/`+/g) ?? [];
+  const fence = "`".repeat(Math.max(0, ...runs.map((r) => r.length)) + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
 }

@@ -20,90 +20,47 @@
 // markdown.ts makes such a link an <a>, and the frame follows a click on it
 // (frame.ts), as o does (conversation.ts). No DOM code here.
 
+import { type Held, stamp } from "../view/agent-links.ts";
+import { buildSearchRegex, parseSearchQuery } from "../view/search.ts";
 import { splitName } from "../view/view.ts";
 
-/** An agent's ID, as src/runner/paths.ts takes it. */
-const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-
-/** A block's part of an agent link, after the "#": the offset of its line, its place in the line, and the line's stamp. */
-const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,9})$/;
-
-/**
- * The dashboard's name of the agent that an agent link names, as
- * "machine:ID" or "ID", with "#<block>" when it names a block, or null for
- * another link.
- */
-export function agentName(url: string): string | null {
-  const [, name, block] = url.match(/^ama:([^#]+)(?:#(.*))?$/) ?? [];
-  if (!name || (block !== undefined && !BLOCK.test(block))) return null;
-  const id = splitName(name)?.[1] ?? name;
-  return ID.test(id) ? url.slice("ama:".length) : null;
-}
-
-/** What a block link reads of an entry (Entry in src/conversation/entries.ts). */
-interface Linked {
-  at: number;
-  n: number;
-  time: string | null;
-  id?: string;
-  text?: string;
-}
-/** What an entry's stamp reads. */
-type Held = Omit<Linked, "at" | "n">;
-
-/**
- * The stamp that tells an entry's line from another line at the same
- * offset: the line's time in milliseconds, in base 36. For a line without a
- * time, "c" and a hash (FNV-1a) of what the entry holds for good: its ID,
- * or else the start of its text, which the page never clips. Null for an
- * entry with none of them, which no link can name apart.
- */
-function stamp({ time, id, text }: Held): string | null {
-  const ms = time ? Date.parse(time) : Number.NaN;
-  if (!Number.isNaN(ms)) return ms.toString(36);
-  const held = id ?? text?.slice(0, 200);
-  if (!held) return null;
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < held.length; i++)
-    hash = Math.imul(hash ^ held.charCodeAt(i), 0x01000193) >>> 0;
-  return `c${hash.toString(36)}`;
-}
-
-/**
- * The block's part of a link to the block that starts with `entry`, which a
- * page keeps on the block's node, or undefined when no stamp names its line
- * apart: a quote then links the agent alone.
- */
-export function blockPart(entry: Linked): string | undefined {
-  const mark = stamp(entry);
-  return mark === null ? undefined : `${entry.at}.${entry.n}.${mark}`;
-}
-
-/** The agent link to a block of agent `name`, with its blockPart, or to the agent alone without one. */
-export function blockLink(name: string, part?: string): string {
-  return `ama:${name}${part === undefined ? "" : `#${part}`}`;
-}
-
-/** The Markdown link with the text `label` to `url`, such as a blockLink. */
-export function markdownLink(label: string, url: string): string {
-  return `[${label.replace(/[[\]\\]/g, "\\$&")}](${url})`;
-}
+// The block part, the links, and their names moved to
+// src/view/agent-links.ts, which the server shares; the pages keep importing
+// them from here.
+export {
+  agentName,
+  blockLink,
+  blockPart,
+  type Held,
+  type Linked,
+  markdownLink,
+  stamp,
+} from "../view/agent-links.ts";
 
 /**
  * The block that a conversation's hash #block=<block part> names: the
  * page's key of its entry (keyOf in blocks.ts), and whether `entry`, the
  * page's entry of that key, is the same line. Null for another hash.
+ *
+ * A match of the search page (search.ts) adds its query after the block
+ * part, as #block=<block part>&q=…&regex=1, with the parameters of
+ * src/view/search.ts. `match` is the query's regex then, which the page
+ * puts the text cursor on, and else null.
  */
 export function blockOfHash(hash: string): {
   key: string;
   same: (entry: Held) => boolean;
+  match: RegExp | null;
 } | null {
-  const [, at, n, mark] =
-    hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,9})$/) ?? [];
+  const [, at, n, mark, query] =
+    hash.match(/^#block=(\d+)\.(\d+)\.([0-9a-z]{1,9})(?:&(.*))?$/) ?? [];
   if (at === undefined) return null;
+  const parsed =
+    query === undefined ? null : parseSearchQuery(new URLSearchParams(query));
   return {
     key: `${at} ${n}`,
     same: (entry) => stamp(entry) === mark,
+    match: parsed?.ok ? buildSearchRegex(parsed.query) : null,
   };
 }
 

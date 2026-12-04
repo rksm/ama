@@ -444,6 +444,8 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     closed: {},
     stats: {},
     quota: {},
+    search: {},
+    notes: {},
     palette: { "next-entry": ["C-j"] },
   });
 });
@@ -466,6 +468,8 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     closed: { help: ["F2"], "next-row": ["j"] },
     stats: { help: ["F1"], "next-row": ["j"] },
     quota: { help: ["F1"], "next-row": ["j"] },
+    search: { help: ["F1"], "next-row": ["j"] },
+    notes: { help: ["F1"], "next-row": ["j"] },
     palette: { "next-entry": ["C-j"] },
   });
 });
@@ -693,6 +697,15 @@ test("scratch-dir names an absolute path or one from ~/", () => {
   expect(parseConfig("scratch-dir: ~/scratch\n").scratchDir).toBe("~/scratch");
   for (const bad of ["scratch", "~", "/", "~other/x", "null"])
     expect(() => parseConfig(`scratch-dir: ${bad}\n`)).toThrow("scratch-dir");
+});
+
+test("notes-dir names an absolute path, one from ~/, or null", () => {
+  expect(DEFAULT_CONFIG.notesDir).toBeNull();
+  expect(parseConfig("notes-dir: /tmp/n/\n").notesDir).toBe("/tmp/n");
+  expect(parseConfig("notes-dir: ~/org/n\n").notesDir).toBe("~/org/n");
+  expect(parseConfig("notes-dir: null\n").notesDir).toBeNull();
+  for (const bad of ["notes", "/", "~other/x", "3"])
+    expect(() => parseConfig(`notes-dir: ${bad}\n`)).toThrow("notes-dir");
 });
 
 test("meta-repo names an absolute path and needs a profile meta", () => {

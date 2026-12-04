@@ -6,7 +6,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSummary } from "../ai/summary.ts";
+import { NOTE_MAX } from "../view/notes.ts";
 import type { PinsJson } from "../view/pins.ts";
+import type { SearchAnswerJson, SearchQuery } from "../view/search.ts";
 import { parseSnippet } from "../view/snippets.ts";
 import type { AgentsJson } from "../view/view.ts";
 import { Cleaner } from "./cleanup.ts";
@@ -18,8 +20,10 @@ import { record } from "./fixtures/record.ts";
 import { Switcher } from "./harness.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { McpManager } from "./mcp.ts";
+import { Notes } from "./notes.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
+import type { SearchSessions } from "./search.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
 
@@ -64,7 +68,7 @@ class Gate {
 let stop = () => {};
 afterEach(() => stop());
 
-function setup(waitMs = 5_000) {
+function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
   const store = new Store([local, remote]);
   store.applySnapshot("local", {
     workspaces: [
@@ -130,6 +134,10 @@ function setup(waitMs = 5_000) {
     machines,
     testMcpBackend(home),
   );
+  const notes = new Notes(
+    () => join(home, "notes"),
+    (change) => store.notesChanged(change),
+  );
   const server = serve({
     port: 0,
     tailnet,
@@ -145,7 +153,9 @@ function setup(waitMs = 5_000) {
     waitMs,
     // A stand-in for $EDITOR.
     editor: "sed -i s/draft/edited/",
+    searchSessions,
     mcp,
+    notes,
   });
   stop = () => {
     refresher.stop();
@@ -162,7 +172,7 @@ function setup(waitMs = 5_000) {
       body: JSON.stringify(body),
       signal,
     });
-  return { store, gate, base, get, post, saves, sent };
+  return { store, gate, base, get, post, saves, sent, notes, home };
 }
 
 const agentIds = (view: AgentsJson) =>
@@ -228,7 +238,7 @@ test("bad filters get a 400 that names them", async () => {
   expect(post.status).toBe(405);
 });
 
-test("the SSE stream sends the state, then the config, the snippets' problems, and the quota, then each change", async () => {
+test("the SSE stream sends the state, then the config, the snippets' problems, the quota, and the notes, then each change", async () => {
   const { store, get } = setup();
   const res = await get("/api/events");
   if (!res.body) throw new Error("no body");
@@ -244,18 +254,19 @@ test("the SSE stream sends the state, then the config, the snippets' problems, a
       .slice(0, count)
       .map((m) => JSON.parse(m.slice("data: ".length)));
   };
-  expect((await messages(4)).map((m) => m.type)).toEqual([
+  expect((await messages(5)).map((m) => m.type)).toEqual([
     "state",
     "config",
     "snippets",
     "quota",
+    "notes",
   ]);
   const config = {
     ...DEFAULT_CONFIG,
     maxWidth: { overview: null },
   };
   store.setConfig(config, "config.yaml: unknown key");
-  expect((await messages(5))[4]).toEqual({
+  expect((await messages(6))[5]).toEqual({
     type: "config",
     config,
     error: "config.yaml: unknown key",
@@ -332,10 +343,16 @@ test("every route with data refuses another Host", async () => {
     ["/api/blocks/open", "POST"],
     ["/api/links/open", "POST"],
     ["/api/closed", "GET"],
-    ["/api/closed/c1", "GET"],
-    ["/api/closed/c1/forget", "POST"],
-    ["/api/closed/c1/conversation", "GET"],
-    ["/api/closed/c1/entry?at=0", "GET"],
+    ["/api/closed/storm/c1", "GET"],
+    ["/api/closed/storm/c1/forget", "POST"],
+    ["/api/closed/storm/c1/conversation", "GET"],
+    ["/api/closed/storm/c1/entry?at=0", "GET"],
+    ["/api/search?q=x", "GET"],
+    ["/api/notes", "GET"],
+    ["/api/notes", "POST"],
+    ["/api/notes/n1", "GET"],
+    ["/api/notes/n1", "POST"],
+    ["/api/notes/n1/editor", "POST"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {
       method,
@@ -632,6 +649,174 @@ test("POST labels/rename and labels/remove change a label everywhere", async () 
   }
 });
 
+test("the notes routes make, list, change, and delete notes, and the stream tells of each", async () => {
+  const { store, get, post, notes } = setup();
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    agents: [agent("fox-k7m2x", { workspaceId: "w1", name: "fox" })],
+  });
+  const heard: unknown[] = [];
+  store.listen((change) => change.type === "notes" && heard.push(change));
+  const made = await post("/api/notes", {
+    body: "# Relay\n\ndraft\n",
+    labels: ["relay"],
+    sources: [{ link: "ama:fox-k7m2x#1.0.abc", what: "reply at 13:19" }],
+  });
+  expect(made.status).toBe(200);
+  const { note } = await made.json();
+  expect(note).toMatchObject({
+    body: "# Relay\n\ndraft\n",
+    labels: ["relay"],
+    done: false,
+    sources: [
+      {
+        link: "ama:storm:fox-k7m2x#1.0.abc",
+        agent: "fox",
+        workspace: "alpha",
+        what: "reply at 13:19",
+      },
+    ],
+  });
+  // The first read of the folder sends all notes, and the new one follows.
+  expect(heard.at(-1)).toEqual({
+    type: "notes",
+    notes: [note],
+    gone: [],
+    problems: [],
+  });
+
+  const list = async (query: string) =>
+    (await (await get(`/api/notes${query}`)).json()).notes.map(
+      (n: { id: string }) => n.id,
+    );
+  expect(await list("?agent=storm:fox-k7m2x")).toEqual([note.id]);
+  expect(await list("?agent=storm:other-k7m2x")).toEqual([]);
+  expect(await list("?label=!relay")).toEqual([]);
+  expect(await list("?state=done")).toEqual([]);
+  expect((await get("/api/notes?state=open")).status).toBe(400);
+  expect(await (await get(`/api/notes/${note.id}`)).json()).toEqual({ note });
+
+  const edit = (rev: string) =>
+    post(`/api/notes/${note.id}`, { action: "edit", rev, body: "# Relay\n" });
+  const edited = await edit(note.rev);
+  expect(edited.status).toBe(200);
+  const stale = await edit(note.rev);
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toEqual({
+    error: "the note changed since you read it",
+    note: (await edited.json()).note,
+  });
+
+  const appended = await post(`/api/notes/${note.id}`, {
+    action: "append",
+    text: "More",
+    sources: [{ link: "ama:storm:fox-k7m2x" }],
+  });
+  expect((await appended.json()).note.sources).toHaveLength(2);
+  // An append may not make the note longer than an edit may send.
+  expect(
+    (
+      await post(`/api/notes/${note.id}`, {
+        action: "append",
+        text: "x".repeat(NOTE_MAX),
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await post(`/api/notes/${note.id}`, {
+        action: "append",
+        text: "More",
+        sources: [{ link: "ama:nobody-k7m2x" }],
+      })
+    ).status,
+  ).toBe(400);
+  // A link as a note holds it names an agent that the dashboard no longer
+  // knows: the new note takes the note's names, as a copy of a note does.
+  const gone = {
+    link: "ama:storm:gone-k7m2x#2.0.abc",
+    agent: "gone",
+    workspace: "beta",
+    what: "reply at 9:00",
+  };
+  await notes.create({
+    body: "old\n",
+    labels: [],
+    done: false,
+    section: null,
+    sources: [gone],
+  });
+  const copied = await post("/api/notes", {
+    body: "mine\n",
+    sources: [{ link: gone.link, what: gone.what }],
+  });
+  expect((await copied.json()).note.sources).toEqual([gone]);
+  // A link to its whole conversation takes them too, as a new note in the
+  // conversation's section does, and a link to another block does not.
+  const whole = await post("/api/notes", {
+    section: null,
+    sources: [{ link: "ama:storm:gone-k7m2x" }],
+  });
+  expect((await whole.json()).note.sources).toEqual([
+    { ...gone, link: "ama:storm:gone-k7m2x", what: null },
+  ]);
+  expect(
+    (
+      await post("/api/notes", {
+        sources: [{ link: "ama:storm:gone-k7m2x#3.0.abc" }],
+      })
+    ).status,
+  ).toBe(400);
+  const named = await post("/api/notes", {
+    body: "# Mine\n",
+    section: "Relay",
+  });
+  expect((await named.json()).note.section).toBe("Relay");
+  expect((await post("/api/notes", { section: " Relay" })).status).toBe(400);
+  expect(
+    (await post(`/api/notes/${note.id}`, { action: "done", done: true }))
+      .status,
+  ).toBe(200);
+  expect(notes.get(note.id)?.done).toBe(true);
+
+  // A label's rename reaches the notes too.
+  const renamed = await post("/api/labels/rename", { from: "relay", to: "x" });
+  expect(await renamed.json()).toEqual({ changed: 1 });
+  expect(notes.get(note.id)?.labels).toEqual(["x"]);
+
+  expect(
+    await (await post(`/api/notes/${note.id}`, { action: "delete" })).json(),
+  ).toEqual({ ok: true });
+  expect(heard.at(-1)).toEqual({
+    type: "notes",
+    notes: [],
+    gone: [note.id],
+    problems: [],
+  });
+  expect((await get(`/api/notes/${note.id}`)).status).toBe(404);
+  expect(
+    (await post(`/api/notes/${note.id}`, { action: "done", done: true }))
+      .status,
+  ).toBe(404);
+  expect((await post("/api/notes", { labels: ["Bad"] })).status).toBe(400);
+});
+
+test("POST a note's editor opens its file in $EDITOR", async () => {
+  const { post, notes } = setup();
+  const note = await notes.create({
+    body: "draft\n",
+    labels: [],
+    done: false,
+    section: null,
+    sources: [],
+  });
+  const res = await post(`/api/notes/${note.id}/editor`, {});
+  expect(res.status).toBe(200);
+  await notes.scan();
+  expect(notes.get(note.id)?.body).toBe("edited\n");
+  expect((await post("/api/notes/nope/editor", {})).status).toBe(404);
+});
+
 test("the tailnet user reaches the API through tailscale serve", async () => {
   const { base } = setup();
   const headers = {
@@ -768,11 +953,58 @@ test("an agent's, a closed agent's, and a subagent's conversation are the frame'
   const { get } = setup();
   for (const path of [
     "/agents/storm/w1:p1",
-    "/closed/c1",
+    "/closed/storm/c1",
     "/agents/storm/w1:p1/subagents/a1",
   ]) {
     const res = await get(path);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("/_bun/client/frame-");
   }
+});
+
+test("GET /api/search checks the query and hands it to the search", async () => {
+  const asked: SearchQuery[] = [];
+  const { get } = setup(5_000, async (query, targets) => {
+    asked.push(query);
+    const { excludeAgent: _, ...shown } = query;
+    return {
+      query: shown,
+      machines: targets.map((t) => ({
+        id: t.id,
+        label: t.label,
+        status: "ok",
+        count: 0,
+        unchecked: 0,
+        partial: false,
+      })),
+      results: [],
+    };
+  });
+  const bad = await get("/api/search?q=x&limit=500");
+  expect(bad.status).toBe(400);
+  expect((await bad.json()).error).toContain("limit must be");
+  const nowhere = await get("/api/search?q=x&machine=mars");
+  expect(nowhere.status).toBe(400);
+  expect((await nowhere.json()).error).toContain('no machine "mars"');
+  const res = await get(
+    "/api/search?q=deploy&machine=storm&exclude_agent=storm:a-1",
+  );
+  expect(res.status).toBe(200);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(((await res.json()) as SearchAnswerJson).machines).toHaveLength(2);
+  expect(asked).toMatchObject([
+    { q: "deploy", machine: "storm", excludeAgent: "storm:a-1" },
+  ]);
+});
+
+test("GET /api/search without a stand-in asks the machines that are not offline", async () => {
+  const { get } = setup();
+  const res = await get("/api/search?q=x");
+  expect(res.status).toBe(200);
+  // The test's machine answers nothing, and agent-1 is offline.
+  const { machines } = (await res.json()) as SearchAnswerJson;
+  expect(machines.map((m) => [m.label, m.status])).toEqual([
+    ["storm", "error"],
+    ["agent-1", "offline"],
+  ]);
 });

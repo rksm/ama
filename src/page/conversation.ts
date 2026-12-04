@@ -3,7 +3,7 @@
 // older pages when the top comes into view, and loads a whole transcript
 // line on request.
 //
-// At /closed/<id>, the page shows a closed agent read-only: it loads the
+// At /closed/<machine>/<id>, the page shows a closed agent read-only: it loads the
 // entry for the header and the newest page once, and opens no live stream.
 // Older pages and whole lines load as for a listed agent. At
 // /agents/<machine label>/<pane>/subagents/<id>, it shows one of the agent's
@@ -58,7 +58,11 @@ import type {
 import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
-import { type ClosedAgentJson, cutOffText } from "../view/closed.ts";
+import {
+  type ClosedAgentJson,
+  closedApiPath,
+  cutOffText,
+} from "../view/closed.ts";
 import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
@@ -85,7 +89,12 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
-import { blockLink, blockOfHash, blockPart } from "./agent-links.ts";
+import {
+  blockLink,
+  blockOfHash,
+  blockPart,
+  agentAddress as resolveAgentAddress,
+} from "./agent-links.ts";
 import {
   act,
   agentUrl,
@@ -115,7 +124,7 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
-import { hasTextSelection } from "./buffers.ts";
+import { bufferOf, hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
   askClose,
@@ -142,6 +151,7 @@ import {
   inActiveWindow,
   killBufferOf,
   remount,
+  replaceIn,
   setAddress,
   tabView,
   type ViewHandle,
@@ -155,6 +165,7 @@ import {
   UNREAD_TITLE,
 } from "./html.ts";
 import {
+  type CursorText,
   cancel,
   checkedCount,
   copyToClipboard,
@@ -175,6 +186,7 @@ import {
   type PrefixArg,
 } from "./keys.ts";
 import { editLabels } from "./labels.ts";
+import { createMargin } from "./margin-notes.ts";
 import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import {
@@ -183,6 +195,7 @@ import {
   openGlobalMcpDialog,
 } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { deleteDialogKey, NEW_NOTE_ADDRESS, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
 import { createPinBox, firstWords, type PinItem } from "./pins.ts";
 import { createPoint } from "./point.ts";
@@ -256,6 +269,8 @@ const MARKUP = `
       <button type="button" class="segment" id="model" aria-haspopup="menu" aria-expanded="false" title="Switch the model and the effort (m)" hidden></button>
       <!-- The agent's MCP servers (mcp-dialog.ts). It names the servers that need a sign-in or failed. -->
       <button type="button" class="segment mcp-issues" id="mcp" data-command="manage-mcp" title="Manage the agent's MCP servers" hidden>MCP<span class="mcp-detail"></span></button>
+      <!-- The agent's notes (margin-notes.ts): a click shows them beside their blocks, or hides them. -->
+      <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
       <span class="segment" id="context" hidden></span>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
@@ -281,9 +296,10 @@ const MARKUP = `
   <div id="sent"></div>
   <div id="tasks" class="tasks-panel"></div>
   <p id="end" class="end" role="status"></p>
-  <!-- The selected block's commands, in the right margin beside it (conversation.css). -->
+  <!-- The selected block's commands, in the right margin beside it (conversation.css), or after its notes there (margin-notes.ts). -->
   <nav class="block-commands" aria-label="The selected block">
     <button type="button" class="pin" data-command="pin-block">pin <kbd data-key="pin-block"></kbd></button>
+    <button type="button" class="note" data-command="note-block">note <kbd data-key="note-block"></kbd></button>
     <button type="button" data-command="copy-block">copy <kbd data-key="copy-block"></kbd></button>
     <button type="button" class="edit" data-command="edit-block">edit <kbd data-key="edit-block"></kbd></button>
     <button type="button" data-command="view-block">view <kbd data-key="view-block"></kbd></button>
@@ -386,18 +402,19 @@ export function openConversation(
     .split("/")
     .slice(1)
     .map(decodeURIComponent);
-  /** The ID at /closed/<id>, or null on a listed agent's page. */
-  const closedId = section === "closed" ? (names[0] ?? "") : null;
-  const [machine = "", pane = ""] = closedId === null ? names : [];
+  /** Whether the page shows a closed agent at /closed/<machine>/<id>. */
+  const closed = section === "closed";
+  const [machine = "", pane = ""] = names;
   /** The ID at /agents/<machine>/<pane>/subagents/<id>, or null on any other page. */
-  const subagentId = names[2] === "subagents" ? (names[3] ?? "") : null;
+  const subagentId =
+    !closed && names[2] === "subagents" ? (names[3] ?? "") : null;
   /** A closed agent's page and a subagent's page have no live stream, prompt panel, or terminal. */
-  const readOnly = closedId !== null || subagentId !== null;
+  const readOnly = closed || subagentId !== null;
   /** The closed agent's API path. A GET of it answers the entry. */
-  const closedBase = `/api/closed/${encodeURIComponent(closedId ?? "")}`;
+  const closedBase = closedApiPath(machine, pane);
   const api = (action: string) =>
-    closedId !== null
-      ? `${closedBase}/${action}`
+    closed
+      ? closedApiPath(machine, pane, action)
       : subagentId !== null
         ? agentUrl(
             machine,
@@ -599,6 +616,20 @@ export function openConversation(
       const is = switchFailure(message.agent?.harnessSwitch);
       if (is && is !== was) lastingNotice(is);
       else if (was && !is && noticeText === was) notice("");
+      // A page that opens on an agent that isn't open here (closed, or on
+      // another machine) checks where the agent lives now and moves its views
+      // in place before showing "Gone". An agent that closes while already
+      // shown keeps the settled close rule (leaveClosed).
+      if (!message.agent && !agentMessage && !message.hidden) {
+        live?.close();
+        void tryMove(true).then((moved) => {
+          if (moved || signal.aborted) return;
+          agentMessage = message;
+          gone = true;
+          update();
+        });
+        return;
+      }
       // An agent that the server does not list never had a view: keep the
       // message anyway, for the machine's label.
       if (message.agent || !agentMessage) agentMessage = message;
@@ -1353,9 +1384,42 @@ export function openConversation(
   /** The views of the buffer, one per window that shows it. */
   const views = new Set<{
     root: HTMLElement;
+    hash: string;
     render(hint?: Hint): void;
     changed(change?: Change): void;
   }>();
+
+  let moveChecked = false;
+  /**
+   * Asks the server where this agent lives now (closed, resumed, or on
+   * another machine) and replaces every view of this buffer in place,
+   * preserving each view's #block= hash when `keepHash` holds. Refuses to
+   * move onto `refuse` (used by a harness subagent page so an open parent's
+   * missing subagent stays with its notice instead of jumping to the parent).
+   */
+  async function tryMove(keepHash: boolean, refuse?: string): Promise<boolean> {
+    if (moveChecked || signal.aborted) return false;
+    moveChecked = true;
+    let to: string;
+    try {
+      to = await resolveAgentAddress(`${machine}:${pane}`);
+    } catch {
+      return false;
+    }
+    if (signal.aborted) return false;
+    const targetBuffer = bufferOf(to);
+    if (
+      targetBuffer === bufferOf(address.pathname) ||
+      (refuse !== undefined && targetBuffer === bufferOf(refuse))
+    ) {
+      return false;
+    }
+    for (const view of [...views]) {
+      const hash = keepHash && blockOfHash(view.hash) ? view.hash : "";
+      replaceIn(view.root, to + hash);
+    }
+    return true;
+  }
 
   /** Renders every view from the buffer's state. Every change of the state ends here. */
   function update(hint?: Hint): void {
@@ -1369,7 +1433,7 @@ export function openConversation(
   const liveObject = () => ({
     machine,
     pane,
-    closedId,
+    closed,
     subagentId,
     session,
     agentMessage,
@@ -1415,12 +1479,28 @@ export function openConversation(
    */
   async function openReadOnly(): Promise<void> {
     let page: OlderPage | null = null;
-    if (closedId === null || (await loadClosedEntry())) {
+    if (closed) {
+      const state = await loadClosedEntry();
+      if (state === "moved") return;
+      if (state === "ok") {
+        try {
+          page = await getJson<OlderPage>(api("conversation"));
+        } catch (err) {
+          notice(`Could not read the transcript: ${errorMessage(err)}`, true);
+        }
+      }
+    } else {
       try {
         page = await getJson<OlderPage>(api("conversation"));
       } catch (err) {
-        // A 404 here can also mean that the closed agent was forgotten, or
-        // that the agent went, meanwhile.
+        if (
+          err instanceof RequestError &&
+          err.status === 404 &&
+          (await tryMove(false, agentPage()))
+        ) {
+          return;
+        }
+        if (signal.aborted) return;
         notice(`Could not read the transcript: ${errorMessage(err)}`, true);
       }
     }
@@ -1428,29 +1508,37 @@ export function openConversation(
     receive({ type: "page", session: null, page });
   }
 
-  /** Loads a closed agent's entry and shows it. Returns whether the agent has a transcript to read. */
-  async function loadClosedEntry(): Promise<boolean> {
+  /** Loads a closed agent's entry and shows it, or moves the view if the agent resumed. */
+  async function loadClosedEntry(): Promise<"ok" | "stop" | "moved"> {
     try {
       closedEntry = await getJson<ClosedAgentJson>(closedBase);
     } catch (err) {
+      if (
+        err instanceof RequestError &&
+        err.status === 404 &&
+        (await tryMove(true))
+      ) {
+        return "moved";
+      }
+      if (signal.aborted) return "moved";
       notice(
         err instanceof RequestError && err.status === 404
-          ? "This agent is not in the list of recently closed agents. It was forgotten, or it closed more than 365 days ago."
+          ? "This agent is not in the list of closed agents. It was forgotten."
           : `Could not load the closed agent: ${errorMessage(err)}`,
         true,
       );
-      return false;
+      return "stop";
     }
     update();
     if (closedEntry.transcriptDeleted) {
       notice("The transcript is deleted.", true);
-      return false;
+      return "stop";
     }
     if (!closedEntry.conversation) {
       notice("The dashboard does not read this agent's transcript.", true);
-      return false;
+      return "stop";
     }
-    return true;
+    return "ok";
   }
 
   return {
@@ -1554,6 +1642,12 @@ export function openConversation(
 
     /** Where the first page starts, as a split's copy or C-x ← (frame.ts), until it came. */
     let startPlace = start.place;
+    /**
+     * The block that the address's #block= names, which the view goes to
+     * once it restored its place (goToBlock). The view then starts there:
+     * neither its old place nor the prompt box takes it.
+     */
+    const linked = blockOfHash(start.address.hash);
     const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const container = byId("entries");
@@ -1561,8 +1655,8 @@ export function openConversation(
     // Recently closed page.
     if (readOnly) {
       const back = byId<HTMLAnchorElement>("back");
-      const label = closedId === null ? "Parent agent" : "Recently closed";
-      back.href = closedId === null ? agentPage() : "/closed";
+      const label = closed ? "Recently closed" : "Parent agent";
+      back.href = closed ? "/closed" : agentPage();
       back.title = `${label} (q)`;
       back.ariaLabel = label;
     }
@@ -1725,7 +1819,7 @@ export function openConversation(
 
     function renderHeader(): void {
       // A closed agent's header waits for its entry.
-      if (closedId !== null && !closedEntry) return;
+      if (closed && !closedEntry) return;
       const shown = shownAgent();
       const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
       if (!signal.aborted && !boxed && inActiveWindow(root))
@@ -2011,7 +2105,7 @@ export function openConversation(
         byId("name"),
         [
           command("edit-labels", "Labels…", readOnly || gone),
-          command("copy-agent-id", "Copy the agent's ID", closedId !== null),
+          command("copy-agent-id", "Copy the agent's ID", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
           // A closed agent and a subagent have no refresh.
@@ -2397,7 +2491,7 @@ export function openConversation(
             (from.anchor?.y ?? 0);
         };
         place();
-        requestAnimationFrame(() => requestAnimationFrame(place));
+        if (!linked) requestAnimationFrame(() => requestAnimationFrame(place));
       } else {
         if (!hasTextSelection(saved?.text) || !byKey(saved?.selected))
           select(lastBlock);
@@ -2532,6 +2626,7 @@ export function openConversation(
       }
       nodes = nextNodes;
       runs = nextRuns;
+      margin.render();
       // The folds that the state opened or closed since the last render, as
       // S-TAB and the restore do. A node built now opened as it was built.
       const open = [...opened].join("\n");
@@ -2684,7 +2779,7 @@ export function openConversation(
         if (call?.input.trim()) body.append(el("pre", "input", call.input));
         if (!result) {
           // A closed agent's call never gets one.
-          const none = closedId === null ? "No result yet." : "No result.";
+          const none = closed ? "No result." : "No result yet.";
           body.append(el("p", "muted", none));
         } else {
           if (result.diff) body.append(diffNode(result.diff));
@@ -2741,7 +2836,7 @@ export function openConversation(
      * posts its page's height (see the message listener below).
      */
     function artifactNode({ artifact, result }: ArtifactBlock): HTMLElement {
-      const host = closedId === null ? machine : (closedEntry?.machine ?? "");
+      const host = closed ? (closedEntry?.machine ?? machine) : machine;
       const url = artifactUrl(host, artifact);
       const node = el("div", "artifact");
       const open = el("a", "", "Open");
@@ -2789,7 +2884,7 @@ export function openConversation(
               ...(earlierStint(entry.at) ? [] : [rewindButton(entry.at)]),
             ),
             ...viewDetails(entry.view),
-            html("markdown", markdown.prompt(entry.text)),
+            html("markdown", markdown.prompt(entry.text, machine)),
             ...images(entry.images),
             ...imageLineButton(entry),
             ...showAll([entry]),
@@ -2803,7 +2898,7 @@ export function openConversation(
           if (!entry.final) top.title = "A progress note";
           node.append(
             top,
-            html("markdown", markdown.reply(entry.text)),
+            html("markdown", markdown.reply(entry.text, machine)),
             ...showAll([entry]),
           );
           return node;
@@ -3353,8 +3448,7 @@ export function openConversation(
     const pinBox =
       subagentId === null
         ? createPinBox({
-            key:
-              closedId !== null ? `closed/${closedId}` : `${machine}/${pane}`,
+            key: `${machine}/${pane}`,
             // As the side chat's blocks, the pin's block follows the
             // conversation's in the selection.
             changed: () => {
@@ -3398,7 +3492,7 @@ export function openConversation(
     const promptResizer = makeResizer("prompt", "prompt box");
     agentPanel.node.querySelector(".prompt-box")?.before(promptResizer);
 
-    const dockStorageKey = `ama-dock:${closedId !== null ? `closed/${closedId}` : `${machine}/${pane}`}`;
+    const dockStorageKey = `ama-dock:${machine}/${pane}`;
     const loadManual = (): DockManual => {
       try {
         const raw = sessionStorage.getItem(dockStorageKey);
@@ -3837,7 +3931,7 @@ export function openConversation(
     /** C-x r m: pins the selected block, or unpins it, also the pin box's. */
     async function pinSelected(): Promise<void> {
       if (subagentId !== null) return echo("A subagent's page has no pins");
-      if (closedId !== null)
+      if (closed)
         return echo(
           "A closed agent's pins show, but only a live agent's change",
         );
@@ -3899,7 +3993,7 @@ export function openConversation(
               if (e) renamePin(e.block, e.name);
             },
           },
-          ...(closedId === null
+          ...(!closed
             ? [
                 {
                   label: "Unpin",
@@ -3922,7 +4016,7 @@ export function openConversation(
     }
 
     function renamePin(address: string, name: string): void {
-      if (closedId !== null) {
+      if (closed) {
         echo("A closed agent's pins show, but only a live agent's change");
         return;
       }
@@ -4076,7 +4170,7 @@ export function openConversation(
       if (status !== null && focusPanel) {
         focusPanel = false;
         if (
-          (started || (savedFocusPrompt() && !keepSelection)) &&
+          (started || (savedFocusPrompt() && !keepSelection && !linked)) &&
           inActiveWindow(root)
         )
           agentPanel.focus();
@@ -4117,7 +4211,7 @@ export function openConversation(
           const node = el("article", "prompt sent");
           node.append(
             head("you", null, tag("sent", title)),
-            html("markdown", markdown.prompt(prompt.text)),
+            html("markdown", markdown.prompt(prompt.text, machine)),
             ...images(prompt.images.flatMap((url) => imageFromUrl(url) ?? [])),
             ...prompt.files.map((file) =>
               el("p", "muted", `File: ${file.name}`),
@@ -4151,7 +4245,7 @@ export function openConversation(
       const top = head(null, null, el("span", "muted", "writing"));
       top.title =
         "The agent writes this now. Its entry takes its place once the transcript holds it.";
-      node.append(top, html("markdown", markdown.reply(text)));
+      node.append(top, html("markdown", markdown.reply(text, machine)));
       const fromBottom = view.scrollHeight - view.scrollTop;
       byId("streamed").replaceChildren(node);
       markNewBelow(fromBottom);
@@ -4675,8 +4769,19 @@ export function openConversation(
     // (renderHeader), and each block what it is (blockWhat), so a selection in
     // another window quotes from there.
 
-    /** The quote of the selected text or block, or null once the echo area said why there is none. */
-    async function quoteFrom(): Promise<string | null> {
+    /**
+     * What a quote of the selected text or block names: its block, its
+     * agent, the link to the block, what the block is, and the text, which
+     * is the block's whole text without selected text when `whole` holds,
+     * or else empty. Null once the echo area said why there is none.
+     */
+    async function quoteParts(whole: boolean): Promise<{
+      block: HTMLElement;
+      source: string;
+      link: string;
+      what: string;
+      text: string;
+    } | null> {
       const selection = document.getSelection();
       const range =
         selection?.rangeCount && !selection.isCollapsed
@@ -4741,19 +4846,48 @@ export function openConversation(
       const subagent = page.dataset.quoteSubagent !== undefined;
       const source = page.dataset.quoteSource || agent;
       // Last, since the load of a clipped text builds the block's node again.
-      const text = selected || (await selectedText(from));
+      const text = selected || (whole ? await selectedText(from) : "");
       if (text === null) return null;
       // A large line stamps its block once it loaded in full.
-      if (!selected) {
+      if (!selected && whole) {
         const entry = entries.get(key);
         part = entry && blockPart(entry);
       }
-      return quoteText({
+      return {
+        block,
         source,
         link: blockLink(agent, subagent ? undefined : part),
         what: what || "block",
         text,
-      });
+      };
+    }
+
+    /** The quote of the selected text or block, or null once the echo area said why there is none. */
+    async function quoteFrom(): Promise<string | null> {
+      const parts = await quoteParts(true);
+      return parts && quoteText(parts);
+    }
+
+    /**
+     * N: a note on the selected block, or on the block of the selected text,
+     * with the text as a quote (margin-notes.ts). Its edit starts beside the
+     * block.
+     */
+    async function writeNote(): Promise<void> {
+      if (subagentId !== null)
+        return echo("Notes go on an agent's own conversation");
+      const quote = await quoteParts(false);
+      if (!quote || signal.aborted) return;
+      if (quote.block.parentElement !== byId("entries"))
+        return echo("Notes go on this conversation's blocks");
+      // A folded block hides its margin.
+      if (quote.block instanceof HTMLDetailsElement)
+        return echo("Notes go on prompts, replies, and pages");
+      document.getSelection()?.removeAllRanges();
+      await margin.write(
+        { link: quote.link, what: quote.what },
+        quote.text || undefined,
+      );
     }
 
     async function copyQuote(): Promise<void> {
@@ -4846,7 +4980,7 @@ export function openConversation(
       if (entry?.kind !== "prompt" && entry?.kind !== "reply")
         return echo("Select a prompt or a reply");
       const refusal = editRefusal(entry);
-      const box = el("div", "block-editor");
+      const box = el("div", "block-editor text-editor");
       // Static markup only: the entry's text goes into the editor as its value.
       box.innerHTML = `
       <div class="prompt-box"><div class="prompt-editor"></div></div>
@@ -4873,8 +5007,8 @@ export function openConversation(
         // stood, as wide.
         padding: "0",
         minHeight: () => 0,
-        // A closed agent has no pane, and a subagent's commands are its agent's.
-        agent: () => (closedId === null ? { machine, pane } : null),
+        // A closed agent has no live commands, and a subagent's commands are its agent's.
+        agent: () => (closed ? null : { machine, pane }),
         entries: loaded,
         completion: savedCompletion,
         // As tall as its text, up to the area between the bar and the panel,
@@ -4994,6 +5128,11 @@ export function openConversation(
       return blockEditor?.box.contains(document.activeElement)
         ? blockEditor
         : null;
+    }
+
+    /** The editor that the writing keys act on: the block editor's or a note's while it has the focus, else the prompt box. */
+    function writingText() {
+      return focusedEditor()?.text ?? margin.focusedText() ?? agentPanel;
     }
 
     /** Saves the edit: the server copies the conversation with the new text and resumes the copy. */
@@ -5117,17 +5256,31 @@ export function openConversation(
       keyScrolled = view.scrollTop !== top;
     }
 
-    /** The texts that avy labels (avy-ui.ts), in the page's order: the blocks, and the text fields that show, as the prompt box and the block editor. */
-    const avyTexts = () => [
-      point.text(),
-      ...[
+    /**
+     * The texts that avy labels (avy-ui.ts), in the page's order: the
+     * blocks, the notes beside them, and the text fields that show, as the
+     * prompt box, the block editor, and a note's edit. A jump from the notes
+     * into another text takes the keys out of the notes, as a click does.
+     */
+    const avyTexts = (): CursorText[] => {
+      const outOfNotes = (text: CursorText): CursorText => ({
+        ...text,
+        focus: () => {
+          margin.leave(false);
+          text.focus();
+        },
+      });
+      const fields = [
         ...root.querySelectorAll<HTMLTextAreaElement>(
           "textarea.overtype-input",
         ),
-      ]
-        .filter((field) => field.checkVisibility())
-        .map(fieldText),
-    ];
+      ].filter((field) => field.checkVisibility());
+      return [
+        outOfNotes(point.text()),
+        margin.point.text(),
+        ...fields.map((field) => outOfNotes(fieldText(field))),
+      ];
+    };
 
     /**
      * The part of the page that holds a block: the conversation, the pin box,
@@ -5149,16 +5302,19 @@ export function openConversation(
      * part and in the prompt box going down, where windmove goes on to the
      * window above or below.
      */
-    function stepPart(direction: "up" | "down"): boolean {
+    function stepPart(direction: "up" | "down" | "left" | "right"): boolean {
       const focus = document.activeElement;
       const inPanel = agentPanel.node.contains(focus);
+      const inField =
+        focus instanceof HTMLElement && focus.matches("input, textarea");
+      // s-f into the note beside the selected block, and s-b back to the
+      // block, also from the note's text field.
+      if (direction === "left") return margin.leave();
+      if (direction === "right")
+        return !inField && !margin.active() && margin.enter();
       // Another text field, as the block editor, keeps windmove's keys.
-      if (
-        !inPanel &&
-        focus instanceof HTMLElement &&
-        focus.matches("input, textarea")
-      )
-        return false;
+      if (!inPanel && inField) return false;
+      margin.leave();
       const parts = point.parts();
       const all =
         byId("dock").hidden || readOnly ? parts : [...parts, "prompt"];
@@ -5201,11 +5357,41 @@ export function openConversation(
       };
     }
 
+    /**
+     * The notes beside the blocks (margin-notes.ts), with their own cursor,
+     * which the keys move while they are in a note. A subagent's page shows
+     * none: a note's link names an agent's own conversation.
+     */
+    const margin = createMargin({
+      view,
+      agent: () =>
+        subagentId === null ? (root.dataset.quoteAgent ?? null) : null,
+      block: selectedBlock,
+      select: (key) => select(key),
+      frame: () => frame,
+      area: readingArea,
+      hold: (action) => hold(action, false),
+      back: () => point.restore(),
+      open: (address) => go(root, address),
+      copy: (text) => void copyLong(text, "text"),
+      echo,
+      // As the block editor's: a closed agent has no live commands.
+      writing: {
+        agent: () => (closed ? null : { machine, pane }),
+        entries: loaded,
+      },
+      signal,
+    });
+
     /** The cursor in a block's text, which the editing keys move while the list has the keys (point.ts). */
     const point = createPoint({
       view,
       blocks: ITEMS,
-      block: selectedBlock,
+      // The point in a note's text has the keys meanwhile.
+      block: () => (margin.active() ? null : selectedBlock()),
+      has: () => !margin.active(),
+      // The block editor has its own text field.
+      skip: ".margin, .text-editor",
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
@@ -5536,8 +5722,7 @@ export function openConversation(
     }
 
     async function pickModel(listIn: ListIn): Promise<void> {
-      if (closedId !== null)
-        return echo("A closed agent has no model to switch");
+      if (closed) return echo("A closed agent has no model to switch");
       if (subagentId !== null)
         return echo("Switch the model on the agent's page");
       if (agentState() === null) return echo("The agent is gone");
@@ -5949,6 +6134,8 @@ export function openConversation(
     };
 
     const RUN: Run<typeof CONVERSATION> = {
+      ...margin.run,
+      "note-block": () => void writeNote(),
       "next-block": (arg) => hold(() => moveSelection("next-row", arg)),
       "previous-block": (arg) => hold(() => moveSelection("previous-row", arg)),
       "backward-block": (arg) => blockMove("backward", arg),
@@ -6039,11 +6226,9 @@ export function openConversation(
       "copy-block-part": () => void copyBlockPart(),
       "copy-quote": () => void copyQuote(),
       "quote-into-prompt": () => void quoteIntoPrompt(),
-      // A subagent's page copies its agent's ID.
+      // A subagent's page copies its parent agent's ID; a closed agent copies its own.
       "copy-agent-id": () => {
-        if (closedId !== null)
-          echo("A closed agent's page has no agent ID to copy");
-        else void copyValue(pane, "agent's ID");
+        void copyValue(closedEntry?.agentId ?? pane, "agent's ID");
       },
       "copy-session": () => {
         const session = closedEntry
@@ -6095,11 +6280,13 @@ export function openConversation(
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),
       quota: () => go(root, "/quota"),
+      notes: () => go(root, "/notes"),
+      "new-note": () => go(root, NEW_NOTE_ADDRESS),
       "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
       subagents: () => {
-        if (closedId !== null) {
+        if (closed) {
           echo("A closed agent's page lists no subagents");
         } else if (!listsSubagents()) {
           echo("Without a transcript, the page lists no subagents");
@@ -6114,6 +6301,10 @@ export function openConversation(
       stop: () => {
         if (readOnly) echo("Only a live agent's page stops its agent");
         else agentPanel.stop();
+      },
+      "steer-queued": () => {
+        if (readOnly) echo("Only a live agent's page steers its queue");
+        else agentPanel.steerQueued();
       },
       "edit-block": () => onPinned(openEditor),
       "save-edit": () => void saveEdit(),
@@ -6142,7 +6333,7 @@ export function openConversation(
       "previous-pin": (arg) => stepPin(-1, arg),
       // On a closed agent's page, R resumes the agent itself.
       resume: () => {
-        if (closedId !== null) {
+        if (closed) {
           void resumeClosedAgent();
           return;
         }
@@ -6203,9 +6394,9 @@ export function openConversation(
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),
       "answer-question": () => agentPanel.answerQuestion(),
-      // The writing keys act on the block editor while it has the focus, and
-      // else on the prompt box.
-      newline: (arg) => (focusedEditor()?.text ?? agentPanel).newline(arg),
+      // The writing keys act on the block editor or a note while it has the
+      // focus, and else on the prompt box.
+      newline: (arg) => writingText().newline(arg),
       ...agentPanel.immediateSend,
       // Opens the prompt in the editor, or cancels where a config binds a cancel key to it.
       edit: () => {
@@ -6223,25 +6414,22 @@ export function openConversation(
       "stage-prompt": () => agentPanel.stagePrompt(),
       "pop-staged-prompt": () => agentPanel.popStagedPrompt(),
       "take-out-queued": () => agentPanel.takeOutQueued(),
-      "complete-word": () =>
-        (focusedEditor()?.text ?? agentPanel).completeWord(),
-      "complete-file": () =>
-        (focusedEditor()?.text ?? agentPanel).completeFile(),
+      "complete-word": () => writingText().completeWord(),
+      "complete-file": () => writingText().completeFile(),
       ...(Object.fromEntries(
         COPILOT.map(({ name }) => [
           name,
-          () =>
-            (focusedEditor()?.text.copilotCommands ?? agentPanel.copilot)[
-              name
-            ](),
+          () => {
+            const text = focusedEditor()?.text ?? margin.focusedText();
+            return (text?.copilotCommands ?? agentPanel.copilot)[name]();
+          },
         ]),
       ) as typeof agentPanel.copilot),
-      "insert-snippet": () =>
-        void (focusedEditor()?.text ?? agentPanel).insertSnippet(),
-      "new-snippet": () => (focusedEditor()?.text ?? agentPanel).newSnippet(),
-      "insert-date": () => (focusedEditor()?.text ?? agentPanel).insertDate(),
-      indent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("in"),
-      outdent: () => (focusedEditor()?.text ?? agentPanel).shiftLines("out"),
+      "insert-snippet": () => void writingText().insertSnippet(),
+      "new-snippet": () => writingText().newSnippet(),
+      "insert-date": () => writingText().insertDate(),
+      indent: () => writingText().shiftLines("in"),
+      outdent: () => writingText().shiftLines("out"),
     };
 
     const {
@@ -6261,7 +6449,10 @@ export function openConversation(
         place: start.place,
         followsBottom: () => pinned,
         // The keys tell before the selection moves.
-        onSelect: (key): void => showPinCommand(key),
+        onSelect: (key): void => {
+          showPinCommand(key);
+          margin.selected(key);
+        },
         placeState: () => {
           const text = point.save();
           const prompt = agentPanel.selection();
@@ -6285,9 +6476,15 @@ export function openConversation(
         },
         stepPart,
         editor: ".block-editor",
-        point,
-        // A search goes through the blocks and on into the prompt box.
+        // The cursor in a note's text while the keys are in a note.
+        get point() {
+          return margin.active() ? margin.point : point;
+        },
+        notes: { editor: NOTE_FIELD, has: () => margin.active() },
+        // A search goes through the blocks and on into the prompt box, and
+        // in a note through the notes.
         texts: () => {
+          if (margin.active()) return [margin.point.text()];
           const box = [
             ...byId("dock").querySelectorAll<HTMLTextAreaElement>(
               "textarea.overtype-input",
@@ -6304,15 +6501,16 @@ export function openConversation(
             return true;
           },
         }),
-        // The Rewind, Close, and Switch dialogs: y confirms, n and C-g
-        // cancel, as ESC does. The Fork dialog: C-g cancels.
+        // The Rewind, Close, Switch, and note's Delete dialogs: y confirms,
+        // n and C-g cancel, as ESC does. The Fork dialog: C-g cancels.
         dialogKey: (name) => {
           if (!rewindDialog.open)
             return (
               envrcDialogKey(name) ||
               forkDialogKey(name) ||
               closeDialogKey(name) ||
-              switchDialogKey(name)
+              switchDialogKey(name) ||
+              deleteDialogKey(name)
             );
           const answer =
             name === "y"
@@ -6324,7 +6522,7 @@ export function openConversation(
           return answer !== "";
         },
         helpNote:
-          "In the Rewind, Close, and Switch dialogs, y confirms and n cancels.",
+          "In the Rewind, Close, Switch, and note's Delete dialogs, y confirms and n cancels.",
       },
       signal,
     );
@@ -6379,8 +6577,14 @@ export function openConversation(
       }
       // The frame saved config.yaml's settings in the saved view before, and
       // showed its emacs-selection. The completion reads them at each use.
+      if (change?.type === "notes") {
+        margin.render(true);
+        fitBar();
+        return;
+      }
       if (change?.type !== "config") return;
       frame = showSavedColumn(view);
+      margin.layout();
       showNarrow();
       fitBar();
       agentPanel.setHeight(change.config.conversation.promptHeight);
@@ -6391,13 +6595,18 @@ export function openConversation(
     /**
      * Goes to the block that the address's #block= named (agent-links.ts),
      * as a click on a quote's link does, once the view restored its place.
-     * Older pages load until one holds the block.
+     * Older pages load until one holds the block. A search's match also
+     * shows the block where it hides, opens its fold, and puts the point on
+     * the match's first place in the block's text, in the middle of the
+     * reading area (or at the block's start where the page shows the text
+     * otherwise than the transcript holds it).
      * lessismore: a block far back in a long transcript loads every page
      * after it, one by one. Revisit when such a link takes long in use.
      */
     async function goToBlock({
       key,
       same,
+      match,
     }: NonNullable<ReturnType<typeof blockOfHash>>): Promise<void> {
       const at = Number(key.split(" ")[0]);
       const started = epoch;
@@ -6429,6 +6638,8 @@ export function openConversation(
         return echo("The conversation started over. Follow the link again");
       if (olderError && !entries.has(key))
         return echo(`Could not load the older pages: ${olderError}`);
+      if (closedEntry?.transcriptDeleted)
+        return echo("The transcript is deleted");
       // Another line at the same offset, as after Claude's /clear, is not the
       // quoted block (agent-links.ts).
       const entry = entries.get(key);
@@ -6447,26 +6658,68 @@ export function openConversation(
         showing[0])?.[0];
       if (shown === undefined)
         return echo("The conversation no longer holds the quoted block");
-      const header = runs.get(shown);
-      if (header && nodes.get(shown)?.node.hidden) {
-        setFolds([runKey(header, shown)], true);
-        update();
+      const found = nodes.get(shown);
+      if (match && found) {
+        const kind =
+          found.block.kind === "entry"
+            ? found.block.entry.kind
+            : found.block.kind;
+        if (kind === "call") showTools = true;
+        if (kind === "thinking") showThinking = true;
+        if (kind === "context") showContext = true;
+        const closed = [found.node, ...found.node.querySelectorAll("details")]
+          .filter((fold) => fold instanceof HTMLDetailsElement && !fold.open)
+          .flatMap((fold) => folds.get(fold as HTMLDetailsElement)?.keys ?? []);
+        setFolds(closed, true);
       }
+      const header = runs.get(shown);
+      if (header && found?.node.hidden) setFolds([runKey(header, shown)], true);
+      if (match || (header && found?.node.hidden)) update();
       const node = nodes.get(shown)?.node;
       if (!node) return;
-      hold(() => select(shown, true));
-      if (node.hidden)
-        echo("The quoted block is hidden: t t, t T, or t c shows it");
+      if (!match) {
+        hold(() => select(shown, true));
+        if (node.hidden)
+          echo("The quoted block is hidden: t t, t T, or t c shows it");
+        return;
+      }
+      // The point is the list's: a field that took the keys meanwhile gives them back.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && root.contains(focused))
+        focused.blur();
+      const toMatch = () => {
+        hold(() => select(shown, false), false);
+        if (!point.toMatch(match)) hold(() => select(shown, true));
+      };
+      toMatch();
+      // Blocks lay out only near the view (content-visibility in
+      // conversation.css), so those around the match take their height a
+      // frame later, and the match can move. It takes its place again then,
+      // unless Robert moved the point meanwhile.
+      const placed = document.getSelection();
+      const { focusNode, focusOffset } = placed ?? {};
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const now = document.getSelection();
+          if (
+            going() &&
+            now?.focusNode === focusNode &&
+            now?.focusOffset === focusOffset &&
+            now?.isCollapsed &&
+            selectedItem()?.key === shown
+          )
+            toMatch();
+        }),
+      );
     }
 
-    const shows = { root, render, changed };
+    const shows = { root, hash: start.address.hash, render, changed };
     views.add(shows);
     signal.addEventListener("abort", () => views.delete(shows));
     // A view that comes after the first page, as a split's new window does,
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");
     const restored = restoreView();
-    const linked = blockOfHash(start.address.hash);
     if (linked) void restored.then(() => goToBlock(linked));
     return { snapshot, restored };
   }

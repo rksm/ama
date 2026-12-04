@@ -18,7 +18,10 @@
 // Each window keeps its previous and next buffers, and the tab keeps the
 // recent order of its buffers and the place of each buffer that no window
 // shows (buffers.ts), in sessionStorage too. Back and Forward step through
-// the active window's buffers (see popstate), as C-x ← and C-x → do.
+// the active window's buffers (see popstate), as C-x ← and C-x → do. A
+// window also keeps the state of a buffer whose state each window keeps for
+// itself, such as the overview's filters, and its place while the window
+// shows another buffer (remember, Window.memory).
 //
 // Clippy's box (clippy.ts) is a window of its own, with the ID "clippy",
 // that floats over the layout and is no part of it. It shows Clippy's
@@ -58,13 +61,14 @@
 //   late write or list, and clear or close it when the signal aborts,
 // - goes to another address with go(root), never through location, and
 //   names a change of its own arguments, such as a filter, with
-//   setAddress(root),
+//   setAddress(root), and a buffer whose state each window keeps for itself,
+//   as the overview's filters, keeps it with remember(root),
 // - reads the store and config.yaml's settings from the frame: the store
 //   from store.ts, the settings through start.ts's saved view, and each
 //   change through its buffer's `changed`.
 //
-// A page module imports go and setAddress from this file, so it runs only in
-// the frame's document.
+// A page module imports go, setAddress, and remember from this file, so it
+// runs only in the frame's document.
 
 import type { Change } from "../server/state.ts";
 import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
@@ -87,7 +91,6 @@ import {
   readTabBuffers,
   rememberPlace,
   replaceBuffer,
-  restoredMissingAgents,
   showBuffer,
   type TabBuffers,
   tabMarks,
@@ -111,6 +114,7 @@ import type { WindowCommand } from "./keys.ts";
 import {
   balanceWindows,
   boxes,
+  configuration,
   deleteOtherWindows,
   deleteWindow,
   dividers,
@@ -118,6 +122,7 @@ import {
   oneWindow,
   otherWindow,
   parseLayout,
+  readLayout,
   replaceWindow,
   resize,
   splitWindow,
@@ -126,9 +131,11 @@ import {
   windows,
 } from "./layout.ts";
 import { openOverview } from "./main.ts";
+import { openNotes } from "./notes.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
+import { openSearch } from "./search.ts";
 import {
   refuseFrame,
   savedKeyHints,
@@ -171,6 +178,8 @@ export interface ViewStart {
   place: Place | undefined;
   /** The view's part of the reload snapshot, or undefined. */
   saved: unknown;
+  /** What the view last remembered in this window (remember), or undefined. */
+  memory: unknown;
   /**
    * The address of the buffer that the window showed before, when the window
    * went from there to this buffer, as by q, C-x ←, Back, or the buffer menu,
@@ -200,6 +209,8 @@ const OPENS: Record<BufferKind, Open> = {
   "recently-closed": openClosed,
   stats: openStats,
   quota: openQuota,
+  search: openSearch,
+  notes: openNotes,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
@@ -216,6 +227,10 @@ function openerOf(url: URL): Open | undefined {
 const LAYOUT = "ama-layout";
 const ACTIVE = "ama-active-window";
 const BUFFERS = "ama-buffers";
+/** The key of winner's past configurations in sessionStorage. */
+const WINNER = "ama-winner";
+/** How many past configurations winner keeps. */
+const WINNER_SIZE = 50;
 /** The smallest width or height, in pixels, that a divider's drag leaves a window. */
 const MIN_SIZE = 120;
 
@@ -252,6 +267,33 @@ const shown = new Map<
 >();
 /** The tab's recent order of buffers and the places of those that no window shows. */
 let tab: TabBuffers = NO_BUFFERS;
+
+// Winner, as Emacs's winner-mode: the tab keeps the window configurations
+// that it went through, and winner-undo goes back to them (BRIEF.org,
+// "Frame and buffers"). A configuration is the layout with its active
+// window, and layout.ts's `configuration` says when two are the same.
+interface Configuration {
+  layout: Layout;
+  active: string;
+}
+/**
+ * The configurations that the tab left, the oldest first, each as it was
+ * when the tab left it, which sessionStorage keeps too.
+ */
+let past: Configuration[] = [];
+/** The tab's configuration at the last layout save (record). */
+let current: Configuration | undefined;
+/**
+ * While winner-undo steps back: the configurations as they were at its
+ * first step, with the one that the tab showed then last; how many steps
+ * back it went; the configurations that it showed, which it skips; and the
+ * configuration that it showed last, while the tab still shows it.
+ */
+let undoing:
+  | { ring: Configuration[]; at: number; seen: string[]; shows: string }
+  | undefined;
+/** Whether a divider's drag goes on, which records its layout only at its end. */
+let dragging = false;
 
 /** An address as the layout keeps it: the path, the query, and the hash. */
 const addressOf = (url: URL) => url.pathname + url.search + url.hash;
@@ -348,8 +390,9 @@ function closeUnviewed(name: string): void {
 
 /**
  * Ends the view of the window `id`. Its buffer ends with its last view, and
- * the tab keeps the buffer's place, unless `keep`: the window goes on to a
- * view of the same buffer.
+ * the window keeps the view's place when it remembers the buffer's state,
+ * or else the tab keeps the buffer's place. Unless `keep`: the window goes
+ * on to a view of the same buffer.
  */
 function unmount(id: string, keep = false): void {
   const old = shown.get(id);
@@ -358,9 +401,27 @@ function unmount(id: string, keep = false): void {
   const place = placeOf(old.root);
   old.unmount.abort();
   // The tab keeps no place of the box's buffer, which no list names.
-  if (place && !viewed(old.name) && id !== BOX)
-    tab = rememberPlace(tab, old.name, place);
+  if (place && id !== BOX) {
+    if (windowById(id)?.memory?.[old.name]) keepPlace(id, old.name, place);
+    else if (!viewed(old.name)) tab = rememberPlace(tab, old.name, place);
+  }
   if (!keep) closeUnviewed(old.name);
+}
+
+/**
+ * Sets the place in the memory of the window `id` of the buffer `name`, or
+ * with undefined takes it out. The memory holds a place only while the
+ * window shows another buffer, so a split's copy starts at its window's
+ * live place.
+ */
+function keepPlace(id: string, name: string, place: Place | undefined): void {
+  layout = replaceWindow(layout, id, (window) => {
+    const { place: _, ...kept } = window.memory?.[name] ?? {};
+    return {
+      ...window,
+      memory: { ...window.memory, [name]: place ? { ...kept, place } : kept },
+    };
+  });
 }
 
 /**
@@ -456,7 +517,9 @@ function mount(
   root.className = "buffer";
   holder.replaceChildren(root);
   const name = bufferOf(address);
-  const place = saved.places[id] ?? placeFor(id, address);
+  const memory = windowById(id)?.memory?.[name];
+  const place = saved.places[id] ?? memory?.place ?? placeFor(id, address);
+  if (memory?.place) keepPlace(id, name, undefined);
   let open = opened.get(name);
   if (!open) {
     const end = new AbortController();
@@ -474,6 +537,7 @@ function mount(
     address: url,
     place,
     saved: saved.windows[id],
+    memory: memory?.state,
     from,
   });
   // A view that went to another address while it started left its window
@@ -582,73 +646,26 @@ function sendMarks(): void {
 }
 
 /**
- * For a restored or reopened tab (RESTORED_KEY in sessionStorage), checks
- * each window showing an agent's conversation once the store's first full
- * state arrives. When an online machine does not list the agent, asks the
- * server for its address and replaces the window with /closed/<id> in place,
- * without a new history entry. Removes RESTORED_KEY afterwards.
+ * Keeps the configuration that the tab left in winner's past, when the
+ * layout's configuration changed since the last save.
  */
-async function checkRestoredTab(): Promise<void> {
-  let restoredTab = false;
-  try {
-    restoredTab = sessionStorage.getItem(RESTORED_KEY) !== null;
-    if (restoredTab) sessionStorage.removeItem(RESTORED_KEY);
-  } catch {
-    return;
-  }
-  if (!restoredTab) return;
-  const missing = restoredMissingAgents(windows(layout), store.targets);
-  if (!missing.length) return;
-  const unique = new Map<string, { machine: string; agent: string }>();
-  for (const item of missing)
-    unique.set(`${item.machine}\0${item.agent}`, {
-      machine: item.machine,
-      agent: item.agent,
-    });
-  const answers = new Map<string, string>();
-  await Promise.all(
-    [...unique].map(async ([key, { machine, agent }]) => {
-      try {
-        const address = await agentAddress(`${machine}:${agent}`);
-        if (bufferKind(bufferOf(address)) === "closed-agent")
-          answers.set(key, address);
-      } catch {
-        // Gone from history or network error: leave the window at its address.
-      }
-    }),
-  );
-  if (!answers.size) return;
-  const changed: Window[] = [];
-  const oldBuffers = new Set<string>();
-  for (const item of missing) {
-    const closed = answers.get(`${item.machine}\0${item.agent}`);
-    if (!closed) continue;
-    const current = windowById(item.id);
-    if (!current || bufferOf(current.address) !== bufferOf(item.address))
-      continue;
-    // Keep a block hash only for the agent's own transcript; a subagent window
-    // falls back to its parent's closed page, where a subagent hash does not apply.
-    const hash =
-      bufferKind(bufferOf(current.address)) === "agent"
-        ? new URL(current.address, location.href).hash
-        : "";
-    changed.push(replaceBuffer(current, closed + hash));
-    oldBuffers.add(bufferOf(current.address));
-  }
-  if (!changed.length) return;
-  setWindows(changed, true);
-  let forgot = false;
-  for (const name of oldBuffers) {
-    if (!viewed(name)) {
-      tab = forgetBuffer(tab, name);
-      forgot = true;
+function record(): void {
+  if (dragging) return;
+  const now = { layout, active };
+  if (current && configuration(current.layout) !== configuration(layout)) {
+    past = [...past, current].slice(-WINNER_SIZE);
+    try {
+      sessionStorage.setItem(WINNER, JSON.stringify(past));
+    } catch {
+      // Storage is unavailable: winner keeps the past until a reload.
     }
   }
-  if (forgot) saveLayout();
+  current = now;
 }
 
 /** Puts the active window's address into the address bar, and the layout and the buffers into sessionStorage. */
 function saveLayout(): void {
+  record();
   const address = activeWindow()?.address;
   if (address && address !== addressOf(new URL(location.href)))
     history.replaceState(history.state, "", address);
@@ -690,29 +707,36 @@ function renderDividers(): void {
 const windowById = (id: string) =>
   windows(layout).find((window) => window.id === id);
 
-/**
- * Puts the changed windows into the layout. Each window whose address
- * changed mounts the buffer of its new address, whose view hears the address
- * that the window came from, unless `killed`: a kill took that buffer away.
- */
+/** Puts the changed windows into the layout (setLayout). */
 function setWindows(changed: readonly Window[], killed = false): void {
+  let next = layout;
+  for (const window of changed)
+    next = replaceWindow(next, window.id, () => window);
+  setLayout(next, killed);
+}
+
+/**
+ * Makes `next` the layout. Each window whose address changed mounts the
+ * buffer of its new address, whose view hears the address that the window
+ * came from, unless `killed`: a kill took that buffer away.
+ */
+function setLayout(next: Layout, killed = false): void {
+  const before = new Map(windows(layout).map((w) => [w.id, w.address]));
+  layout = next;
   const from: Record<string, string> = {};
-  for (const window of changed) {
-    const before = windowById(window.id)?.address;
-    const same = window.address === before;
+  for (const window of windows(next)) {
+    const old = before.get(window.id);
+    if (old === undefined || old === window.address) continue;
     // A window that shows another page forgets where its focus was.
-    layout = replaceWindow(layout, window.id, () =>
-      same ? window : { ...window, focus: undefined },
-    );
-    if (same) continue;
+    layout = replaceWindow(layout, window.id, (w) => ({
+      ...w,
+      focus: undefined,
+    }));
     // A new hash is the view's argument (ViewStart), such as a conversation's
     // #block=, so the buffer stays, with its loaded pages and its folds.
     const unhashed = (address: string) => address.split("#")[0];
-    unmount(
-      window.id,
-      before !== undefined && unhashed(before) === unhashed(window.address),
-    );
-    if (before && !killed) from[window.id] = before;
+    unmount(window.id, unhashed(old) === unhashed(window.address));
+    if (!killed) from[window.id] = old;
   }
   render(undefined, from);
 }
@@ -748,6 +772,27 @@ export function go(root: HTMLElement, address: string): void {
   const url = new URL(address, location.href);
   if (!openerOf(url)) location.assign(url);
   else show(id, addressOf(url));
+}
+
+/**
+ * Replaces the buffer in the window of `root` with `address` in place,
+ * without pushing onto the window's back list, clearing its forward list,
+ * or adding a browser history entry. Used when a conversation opens on an
+ * agent that has moved (closed, resumed, or on another machine).
+ */
+export function replaceIn(root: HTMLElement, address: string): void {
+  const id = windowOf(root);
+  if (!id) return;
+  const current = windowById(id);
+  if (!current) return;
+  const oldBuffer = bufferOf(current.address);
+  const url = new URL(address, location.href);
+  if (!openerOf(url)) return;
+  setWindows([replaceBuffer(current, addressOf(url))], true);
+  if (!viewed(oldBuffer)) {
+    tab = forgetBuffer(tab, oldBuffer);
+    saveLayout();
+  }
 }
 
 /**
@@ -809,6 +854,27 @@ export function setAddress(root: HTMLElement, address: string): void {
   layout = replaceWindow(layout, id, (w) => ({
     ...w,
     address: addressOf(url),
+  }));
+  // Not render: a buffer may call it while it mounts, inside render.
+  saveLayout();
+}
+
+/**
+ * Keeps `state` of the buffer of `root` in its window's memory, such as the
+ * overview's filters, which the window's next view of the buffer starts
+ * from (ViewStart.memory), also after a reload. So each window keeps its own
+ * state of the buffer, and a split's copy starts with a copy of it.
+ */
+export function remember(root: HTMLElement, state: unknown): void {
+  const id = windowOf(root);
+  const window = id && windowById(id);
+  if (!id || !window) return;
+  const name = bufferOf(window.address);
+  const kept = window.memory?.[name];
+  if (kept && JSON.stringify(kept.state) === JSON.stringify(state)) return;
+  layout = replaceWindow(layout, id, (w) => ({
+    ...w,
+    memory: { ...w.memory, [name]: { ...kept, state } },
   }));
   // Not render: a buffer may call it while it mounts, inside render.
   saveLayout();
@@ -892,13 +958,15 @@ export function displayOtherWindow(root: HTMLElement, address: string): void {
  * Where a pick of the buffer menu shows the buffer `name` in the window
  * `id`: at the address that the window's lists hold for it, with its
  * arguments, such as the Recently closed page's filters, or else another
- * window's, or else at its bare name.
+ * window's, or else at its bare name. The arguments of a buffer whose state
+ * another window remembers stay that window's.
  */
 function pickedAddress(id: string, name: string): string {
   const own = windowById(id);
-  return (
-    addressIn(own ? [own, ...windows(layout)] : windows(layout), name) ?? name
+  const others = windows(layout).filter(
+    (window) => window.id !== id && !window.memory?.[name],
   );
+  return addressIn(own ? [own, ...others] : others, name) ?? name;
 }
 
 /** C-x b: the buffer menu, whose pick the active window shows. */
@@ -929,6 +997,60 @@ function switchToBufferOtherWindow(): void {
   );
 }
 
+/**
+ * Shows the configuration `to`, as winner does. A window that shows the
+ * same buffer now keeps what it has, such as its arguments, lists, and
+ * place, as Emacs's winner keeps the buffers' points. The active window
+ * stays active when `to` has it.
+ */
+function restore(to: Configuration): void {
+  let next = to.layout;
+  for (const now of windows(layout))
+    next = replaceWindow(next, now.id, (old) =>
+      bufferOf(old.address) === bufferOf(now.address) ? now : old,
+    );
+  const was = active;
+  if (!windows(next).some((window) => window.id === active)) active = to.active;
+  setLayout(next);
+  if (active !== was) bufferIn(active)?.activated?.();
+}
+
+/**
+ * C-c ←: goes back to the configuration before the one that shows, and
+ * again right after it, one further back each time. It skips the
+ * configurations that it showed in this run, as Emacs's winner-undo does.
+ */
+function winnerUndo(): void {
+  const shows = configuration(layout);
+  const run =
+    undoing?.shows === shows
+      ? undoing
+      : { ring: [...past, { layout, active }], at: 0, seen: [shows] };
+  const { ring, seen } = run;
+  for (let at = run.at + 1; at < ring.length; at++) {
+    const to = ring[ring.length - 1 - at];
+    if (!to || seen.includes(configuration(to.layout))) continue;
+    restore(to);
+    const now = configuration(layout);
+    undoing = { ring, at, seen: [...seen, now], shows: now };
+    echo(`Winner undo (${at} / ${ring.length - 1})`);
+    return;
+  }
+  echo("No further window configuration undo information");
+}
+
+/** C-c →: right after winner-undo, goes back to where its run started. */
+function winnerRedo(): void {
+  const start = undoing?.ring.at(-1);
+  if (!start || undoing?.shows !== configuration(layout)) {
+    echo("Previous command was not a winner-undo");
+    return;
+  }
+  undoing = undefined;
+  restore(start);
+  echo("Winner undid undo");
+}
+
 /** C-x r L: the list of all pins, whose Open shows the pin's conversation at its block in the active window. */
 function allPins(): void {
   void openPinList((address) => show(active, address), allPins);
@@ -939,6 +1061,17 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "switch-to-buffer": switchToBuffer,
   "all-pins": allPins,
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
+  "winner-undo": winnerUndo,
+  "winner-redo": winnerRedo,
+  // M-s r on the search page goes to its query, which keeps its text.
+  "search-sessions": () => {
+    const window = activeWindow();
+    if (!window || bufferOf(window.address) !== "/search")
+      return show(active, "/search");
+    const input = windowElement(active).querySelector<HTMLInputElement>("#q");
+    input?.focus();
+    input?.select();
+  },
   "previous-buffer": () => {
     const window = activeWindow();
     if (window?.back.length) setWindows([previousBuffer(window)]);
@@ -951,7 +1084,20 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   },
   "kill-buffer": () => {
     const window = activeWindow();
-    if (window) killBufferOf(window.address);
+    if (!window) return;
+    const name = bufferOf(window.address);
+    if (!window.memory?.[name]) return killBufferOf(window.address);
+    // A buffer whose state each window keeps dies in this window alone, and
+    // the window forgets that state and its place, and so does the tab. Its
+    // next view of the buffer starts anew, or at the place of another window
+    // that shows it, also when it has no other buffer to show and shows this
+    // one.
+    const { [name]: _, ...memory } = window.memory;
+    unmount(window.id);
+    const { [name]: _place, ...places } = tab.places;
+    tab = { ...tab, places };
+    const [killed] = killBuffer([{ ...window, memory }], name);
+    if (killed) setWindows([killed], true);
   },
 };
 
@@ -1053,24 +1199,37 @@ frame.addEventListener("pointerdown", (e) => {
     layout = dragged = resize(before, divider.before, delta, MIN_SIZE / size);
     render();
   };
+  dragging = true;
   frame.setPointerCapture(e.pointerId);
   frame.addEventListener("pointermove", move);
   frame.addEventListener(
     "lostpointercapture",
-    () => frame.removeEventListener("pointermove", move),
+    () => {
+      frame.removeEventListener("pointermove", move);
+      // Winner keeps the drag as one change.
+      dragging = false;
+      saveLayout();
+    },
     { once: true },
   );
 });
 
 // A reload keeps the place of each shown buffer, and the windows start
-// there again. A reload for new code keeps each window's own place.
-// lessismore: at another reload, two windows on one buffer come back at the
-// place of one of them. Revisit when that bothers Robert.
-addEventListener("pagehide", () => {
+// there again. A reload for new code keeps each window's own place, and so
+// does any reload for a window that remembers its buffer's state. A page that
+// the browser keeps alive in its back-forward cache still shows its buffers,
+// so their windows keep no place.
+// lessismore: at another reload, two windows on one buffer whose state the
+// windows share come back at the place of one of them. Revisit when that
+// bothers Robert.
+addEventListener("pagehide", (e: PageTransitionEvent) => {
   for (const [id, { root, name }] of shown) {
     if (id === BOX) continue;
     const place = placeOf(root);
-    if (place) tab = rememberPlace(tab, name, place);
+    if (!place) continue;
+    tab = rememberPlace(tab, name, place);
+    if (!e.persisted && windowById(id)?.memory?.[name])
+      keepPlace(id, name, place);
   }
   saveLayout();
 });
@@ -1145,15 +1304,38 @@ function startLayout(start: URL): Layout {
   } catch {
     // Storage is unavailable.
   }
-  if (!stored) return oneWindow(addressOf(start));
-  // The storage is untrusted: an address that names no buffer shows the overview.
-  for (const { id, address } of windows(stored))
+  return stored ? onlyBuffers(stored) : oneWindow(addressOf(start));
+}
+
+/**
+ * The layout with the overview in each window whose address names no
+ * buffer, since the storage is untrusted.
+ */
+function onlyBuffers(layout: Layout): Layout {
+  for (const { id, address } of windows(layout))
     if (!openerOf(new URL(address, location.href)))
-      stored = replaceWindow(stored, id, (window) => ({
+      layout = replaceWindow(layout, id, (window) => ({
         ...window,
         address: "/",
       }));
-  return stored;
+  return layout;
+}
+
+/** Winner's past configurations that sessionStorage keeps (record). */
+function storedPast(): Configuration[] {
+  try {
+    const data: unknown = JSON.parse(sessionStorage.getItem(WINNER) ?? "[]");
+    if (!Array.isArray(data)) return [];
+    return data.flatMap((entry) => {
+      const read = readLayout(entry?.layout);
+      const active = entry?.active;
+      if (!read || !windows(read).some((window) => window.id === active))
+        return [];
+      return [{ layout: onlyBuffers(read), active }];
+    });
+  } catch {
+    return [];
+  }
 }
 
 // The first buffers mount once this module ran to its end. A page module
@@ -1168,6 +1350,7 @@ queueMicrotask(() => {
   try {
     stored = sessionStorage.getItem(ACTIVE);
     tab = readTabBuffers(sessionStorage.getItem(BUFFERS));
+    past = storedPast();
   } catch {
     // Storage is unavailable.
   }
@@ -1268,7 +1451,13 @@ queueMicrotask(() => {
       for (const { buffer } of opened.values()) buffer.changed?.(change);
       syncClippy();
       sendMarks();
-      if (firstState) void checkRestoredTab();
+      if (firstState) {
+        try {
+          sessionStorage.removeItem(RESTORED_KEY);
+        } catch {
+          // Storage is unavailable.
+        }
+      }
     },
     state: (up) => {
       store.down = !up;

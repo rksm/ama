@@ -141,7 +141,7 @@ test("the Ledger shows each pool's windows, and TAB opens one into its accounts"
   expect(await rows()).toEqual([
     "claude 5h",
     "claude 7d",
-    "claude 7d_oi",
+    "claude 7d_fable",
     "claude 7d_opus",
     "codex 7d",
     "antigravity gemini 5h",
@@ -489,7 +489,7 @@ test("a conversation shows its pool's week, and the low window in amber and abov
   const segment = await text("#quota");
   // Fable's own week (7d_oi, from the headers) is fuller than the shared 7d at 9%.
   expect(segment).toContain("27%");
-  expect(segment).toContain("7d oi");
+  expect(segment).toContain("7d fable");
   expect(await text("#quota .quota-near")).toBe("5h 100%");
   expect(
     await js<boolean>(`document.getElementById("quota-warning").hidden`),
@@ -518,7 +518,7 @@ test("the segment's menu, and quota-window, pick the window that it shows", asyn
   ).toEqual([
     "5 hours",
     "7 days",
-    "7 days, oi",
+    "7 days, fable",
     "Ask the providers now",
     "Open the quota page",
   ]);

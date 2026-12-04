@@ -14,11 +14,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../conversation/entries.ts";
-import type { ClosedAgentJson, ClosedAgentsJson } from "../view/closed.ts";
+import {
+  type ClosedAgentJson,
+  type ClosedAgentsJson,
+  closedApiPath,
+} from "../view/closed.ts";
+import { closedAddress } from "../view/view.ts";
 import { Cleaner } from "./cleanup.ts";
 import {
   type ClosedEntry,
   ClosedList,
+  closedEntryKey,
   deletedTranscripts,
   loadClosed,
   resumeCommand,
@@ -69,7 +75,6 @@ function entry(
 ): ClosedEntry {
   count++;
   return {
-    id: `id-${String(count).padStart(4, "0")}`,
     closedAt: NOW - count * 1_000,
     target: "local",
     machine: "storm",
@@ -106,50 +111,43 @@ function entry(
   };
 }
 
+/** The JSON id of `e` given the test targets ("local" -> "storm", "m1" -> "agent-1"). */
+const jsonId = (e: ClosedEntry) =>
+  `${e.target === "m1" ? "agent-1" : e.machine}:${e.record.id}`;
+const apiOf = (e: ClosedEntry, action?: string) =>
+  closedApiPath(e.target === "m1" ? "agent-1" : e.machine, e.record.id, action);
+
 // ---------------------------------------------------------------------------
 // The list
 
-test("an added entry gets a random ID and saves", () => {
+test("an added entry saves under its machine and agent ID", () => {
   let saves = 0;
   const list = new ClosedList([], () => saves++);
-  const { id: _, ...fresh } = entry();
-  const { id: __, ...other } = entry();
+  const fresh = entry();
+  const other = entry();
   list.add(fresh);
   list.add(other);
   const [first, second, ...rest] = list.saved();
   expect(rest).toEqual([]);
-  expect(first).toMatchObject({ ...fresh, id: expect.any(String) });
-  expect(first?.id).not.toBe(second?.id);
+  expect(first).toEqual(fresh);
+  expect(second).toEqual(other);
   expect(saves).toBe(2);
 });
 
-test("entries older than 365 days leave before each add, query, and find", () => {
-  const old = entry({ closedAt: NOW - 366 * DAY });
-  const recent = entry({ closedAt: NOW - 364 * DAY });
+test("old entries stay in the list until forgotten", () => {
+  const old = entry({ closedAt: NOW - 400 * DAY });
+  const recent = entry({ closedAt: NOW - 2 * DAY });
   let saves = 0;
-  const loaded = new ClosedList([old, recent], () => saves++);
-  loaded.find(recent.id);
-  expect([loaded.saved(), saves]).toEqual([[recent], 1]);
-  // Nothing else is old, so nothing saves.
-  loaded.query(null, "", null);
-  expect(saves).toBe(1);
-
-  const { id: _, ...fresh } = entry();
-  const steps = [
-    (list: ClosedList) => list.find(recent.id),
-    (list: ClosedList) => list.query(null, "", null),
-    (list: ClosedList) => list.add(fresh),
-  ];
-  for (const step of steps) {
-    const list = new ClosedList([recent]);
-    // Two days later, with no close in between.
-    setSystemTime(new Date(NOW + 2 * DAY));
-    try {
-      step(list);
-      expect(list.saved().map((e) => e.id)).not.toContain(recent.id);
-    } finally {
-      setSystemTime();
-    }
+  const list = new ClosedList([old, recent], () => saves++);
+  setSystemTime(new Date(NOW + 400 * DAY));
+  try {
+    expect(list.find(old.target, old.record.id)).toBe(old);
+    expect(list.query(null, "", null).entries).toEqual([recent, old]);
+    list.add(entry());
+    expect(list.saved()).toHaveLength(3);
+    expect(saves).toBe(1);
+  } finally {
+    setSystemTime();
   }
 });
 
@@ -172,11 +170,12 @@ const closedRunner = (
 test("a runner's agent has one entry: a later close replaces it, and it leaves when it is open again", () => {
   const list = new ClosedList([]);
   const add = (at: number) => {
-    const { id: _, ...fresh } = entry({
-      closedAt: at,
-      record: closedRunner(at),
-    });
-    list.add(fresh);
+    list.add(
+      entry({
+        closedAt: at,
+        record: closedRunner(at),
+      }),
+    );
   };
   add(NOW - 2_000);
   const [first] = list.saved();
@@ -195,7 +194,7 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
   expect(list.saved()).toEqual([]);
 });
 
-test("the store records a runner's close with its view, or else with its saved state, and no sub-agent", () => {
+test("the store records a runner's close with its view, or else with its saved state, and hides sub-agents from query", () => {
   const closed = new ClosedList([]);
   const store = new Store([machine], undefined, closed);
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
@@ -214,7 +213,6 @@ test("the store records a runner's close with its view, or else with its saved s
   store.recordClosedRunner("local", closedRunner(NOW - 1_000), "one");
   expect(closed.saved()).toEqual([
     {
-      id: expect.any(String),
       closedAt: NOW - 1_000,
       target: "local",
       machine: "storm",
@@ -237,17 +235,22 @@ test("the store records a runner's close with its view, or else with its saved s
     }),
   );
   store.recordClosedRunner("local", sub, "one");
-  expect(closed.saved()).toHaveLength(1);
+  // Sub-agents are stored for direct links and stats, but hidden from query().
+  expect(closed.saved()).toHaveLength(2);
+  expect(closed.find("local", "s1")?.record.id).toBe("s1");
+  expect(closed.query(null, "", null).entries.map((e) => e.record.id)).toEqual([
+    "a1",
+  ]);
 });
 
 test("forget removes one entry for good", () => {
   let saves = 0;
   const [a, b] = [entry(), entry()];
   const list = new ClosedList([a, b], () => saves++);
-  expect(list.forget("nope")).toBe(false);
-  expect(list.forget(a.id)).toBe(true);
-  expect(list.find(a.id)).toBeUndefined();
-  expect(list.find(b.id)).toBe(b);
+  expect(list.forget("local", "nope")).toBe(false);
+  expect(list.forget(a.target, a.record.id)).toBe(true);
+  expect(list.find(a.target, a.record.id)).toBeUndefined();
+  expect(list.find(b.target, b.record.id)).toBe(b);
   expect(saves).toBe(1);
 });
 
@@ -277,9 +280,12 @@ test("the query filters by machine and by search text, newest first", () => {
   );
   const list = new ClosedList([plain, remote, work]);
   const ids = (target: string | null, search: string) =>
-    list.query(target, search, null).entries.map((e) => e.id);
-  expect(ids(null, "")).toEqual([work.id, remote.id, plain.id]);
-  expect(ids("m1", "")).toEqual([remote.id]);
+    list
+      .query(target, search, null)
+      .entries.map((e) => closedEntryKey(e.target, e.record.id));
+  const key = (e: ClosedEntry) => closedEntryKey(e.target, e.record.id);
+  expect(ids(null, "")).toEqual([key(work), key(remote), key(plain)]);
+  expect(ids("m1", "")).toEqual([key(remote)]);
   for (const search of [
     "port THE",
     "merge pr",
@@ -292,9 +298,9 @@ test("the query filters by machine and by search text, newest first", () => {
   ]) {
     expect([search, ids(null, search).length > 0]).toEqual([search, true]);
   }
-  expect(ids(null, "  merge  ")).toEqual([work.id]);
+  expect(ids(null, "  merge  ")).toEqual([key(work)]);
   expect(ids("local", "blake")).toEqual([]);
-  expect(ids(null, "D46944E9")).toEqual([plain.id]);
+  expect(ids(null, "D46944E9")).toEqual([key(plain)]);
 });
 
 test("a rename and a remove change the labels of the entries that have the label", () => {
@@ -321,10 +327,10 @@ test("pages of 100 follow a cursor that holds when entries share a time, come, o
   // 250 entries, in groups of 10 that close at the same time.
   const entries = Array.from({ length: 250 }, (_, i) =>
     entry({
-      id: crypto.randomUUID(),
       closedAt: NOW - Math.floor(i / 10) * 1_000,
     }),
   );
+  const key = (e: ClosedEntry) => closedEntryKey(e.target, e.record.id);
   const list = new ClosedList([...entries].reverse());
   const first = list.query(null, "", null);
   expect(first.entries).toHaveLength(100);
@@ -332,24 +338,23 @@ test("pages of 100 follow a cursor that holds when entries share a time, come, o
 
   // Between the pages, a new agent closes, and two entries are forgotten:
   // the last one of the first page and one of the second page.
-  const { id: _, ...fresh } = entry({ closedAt: NOW + 1_000 });
+  const fresh = entry({ closedAt: NOW + 1_000 });
   list.add(fresh);
-  const lastShown = first.entries.at(-1)?.id ?? "";
-  const nextUp = list.query(null, "", first.before).entries[0]?.id ?? "";
-  list.forget(lastShown);
-  list.forget(nextUp);
+  const lastShown = first.entries.at(-1);
+  const nextUp = list.query(null, "", first.before).entries[0];
+  if (!lastShown || !nextUp) throw new Error("missing paged entries");
+  list.forget(lastShown.target, lastShown.record.id);
+  list.forget(nextUp.target, nextUp.record.id);
 
   const second = list.query(null, "", first.before);
   const third = list.query(null, "", second.before);
   expect(third.before).toBeNull();
-  const seen = [...first.entries, ...second.entries, ...third.entries].map(
-    (e) => e.id,
-  );
+  const seen = [...first.entries, ...second.entries, ...third.entries].map(key);
   // Every entry once, in order, except the one forgotten before its page came.
   const expected = [...entries]
-    .sort((a, b) => b.closedAt - a.closedAt || (a.id < b.id ? 1 : -1))
-    .map((e) => e.id)
-    .filter((id) => id !== nextUp);
+    .sort((a, b) => b.closedAt - a.closedAt || (key(a) < key(b) ? 1 : -1))
+    .map(key)
+    .filter((id) => id !== key(nextUp));
   expect(seen).toEqual(expected);
   expect([second.entries.length, third.entries.length]).toEqual([100, 49]);
 });
@@ -372,6 +377,13 @@ test("closed.json loads like the summaries file", async () => {
     const { save, flushed } = saver(file, () => kept);
     save();
     await flushed();
+    expect(await loadClosed(file)).toEqual(kept);
+
+    // Legacy entries with a random id field load cleanly and drop it.
+    await writeFile(
+      file,
+      JSON.stringify(kept.map((e) => ({ id: crypto.randomUUID(), ...e }))),
+    );
     expect(await loadClosed(file)).toEqual(kept);
 
     // Entries of the wrong shape are dropped.
@@ -409,9 +421,9 @@ test("closed.json loads like the summaries file", async () => {
         old[2],
       ]),
     );
-    expect((await loadClosed(file)).map((e) => [e.id, e.manualStatus])).toEqual(
-      old.map((e) => [e.id, e.manualStatus]),
-    );
+    expect(
+      (await loadClosed(file)).map((e) => [e.record.id, e.manualStatus]),
+    ).toEqual(old.map((e) => [e.record.id, e.manualStatus]));
 
     // So do the labels: an entry from before them has none, and a bad name goes.
     const labeled = [entry(), entry({ labels: ["herdr"] }), entry()];
@@ -556,7 +568,11 @@ test("the transcript check finds deleted transcripts with one script per machine
 
   const signal = AbortSignal.timeout(10_000);
   const deleted = await deletedTranscripts(all, [machine], signal);
-  expect([...deleted].sort()).toEqual([gone.id, piGone.id, workGone.id].sort());
+  expect([...deleted].sort()).toEqual(
+    [gone, piGone, workGone]
+      .map((e) => closedEntryKey(e.target, e.record.id))
+      .sort(),
+  );
 
   // A machine that does not answer keeps its entries' actions. SSH exits
   // with 255 when it cannot connect.
@@ -737,7 +753,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
   expect(answer.machines).toEqual(["storm", "agent-1"]);
   expect(answer.before).toBeNull();
   expect(answer.entries[0]).toEqual({
-    id: kept.id,
+    id: jsonId(kept),
     agentId: kept.record.id,
     closedAt: new Date(kept.closedAt).toISOString(),
     reason: "closed on request",
@@ -764,7 +780,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     resume: "cd '/home/sample/projects/demo' && claude --resume 'kept'",
     resumable: true,
     log: null,
-    conversation: `/closed/${kept.id}`,
+    conversation: closedAddress("storm", kept.record.id),
     transcriptDeleted: false,
     cutOff: null,
   } satisfies ClosedAgentJson);
@@ -776,10 +792,10 @@ test("GET /api/closed lists the entries with their actions", async () => {
     e.transcriptDeleted,
   ]);
   expect(actions).toEqual([
-    [kept.id, true, true, true, false],
-    [gone.id, false, false, false, true],
+    [jsonId(kept), true, true, true, false],
+    [jsonId(gone), false, false, false, true],
     // agent-1 is not online, so its transcripts go unchecked.
-    [offline.id, true, true, true, false],
+    [jsonId(offline), true, true, true, false],
   ]);
 });
 
@@ -840,14 +856,14 @@ test("GET /api/closed filters, pages, and names each bad parameter", async () =>
   const second = await answer(`before=${first.before}`);
   expect(second.before).toBeNull();
   expect([...first.entries, ...second.entries].map((e) => e.id)).toEqual(
-    [...entries, remote].map((e) => e.id),
+    [...entries, remote].map(jsonId),
   );
   expect((await answer("machine=agent-1")).entries.map((e) => e.id)).toEqual([
-    remote.id,
+    jsonId(remote),
   ]);
   expect(
     (await answer("machine=m1&search=FAR")).entries.map((e) => e.id),
-  ).toEqual([remote.id]);
+  ).toEqual([jsonId(remote)]);
   expect((await answer("machine=storm&search=far")).entries).toEqual([]);
 
   expect(
@@ -864,35 +880,34 @@ test("GET /api/closed filters, pages, and names each bad parameter", async () =>
 test("one entry, and forget with the checks of an action", async () => {
   const [a, b] = [entry(), entry()];
   const { get, post } = setup([a, b]);
-  expect(
-    ((await (await get(`/api/closed/${a.id}`)).json()) as ClosedAgentJson).id,
-  ).toBe(a.id);
-  expect(await error(await get("/api/closed/nope"))).toEqual([
+  expect(((await (await get(apiOf(a))).json()) as ClosedAgentJson).id).toBe(
+    jsonId(a),
+  );
+  expect(await error(await get("/api/closed/storm/nope"))).toEqual([
     404,
     "no such closed agent",
   ]);
-  expect((await post(`/api/closed/${a.id}`)).status).toBe(405);
+  expect((await post(apiOf(a))).status).toBe(405);
 
-  expect((await get(`/api/closed/${a.id}/forget`)).status).toBe(405);
+  expect((await get(apiOf(a, "forget"))).status).toBe(405);
   expect(
     (
-      await post(`/api/closed/${a.id}/forget`, {
+      await post(apiOf(a, "forget"), {
         Origin: "https://evil.example",
       })
     ).status,
   ).toBe(403);
   expect(
-    (await post(`/api/closed/${a.id}/forget`, { "Content-Type": "text/plain" }))
-      .status,
+    (await post(apiOf(a, "forget"), { "Content-Type": "text/plain" })).status,
   ).toBe(415);
-  expect((await get(`/api/closed/${a.id}`)).status).toBe(200);
+  expect((await get(apiOf(a))).status).toBe(200);
 
-  const forgot = await post(`/api/closed/${a.id}/forget`);
+  const forgot = await post(apiOf(a, "forget"));
   expect([forgot.status, await forgot.json()]).toEqual([200, { ok: true }]);
-  expect((await get(`/api/closed/${a.id}`)).status).toBe(404);
-  expect((await post(`/api/closed/${a.id}/forget`)).status).toBe(404);
+  expect((await get(apiOf(a))).status).toBe(404);
+  expect((await post(apiOf(a, "forget"))).status).toBe(404);
   const list = (await (await get("/api/closed")).json()) as ClosedAgentsJson;
-  expect(list.entries.map((e) => e.id)).toEqual([b.id]);
+  expect(list.entries.map((e) => e.id)).toEqual([jsonId(b)]);
 });
 
 test("a runner's closed agent resumes under its ID, shows its log, and forget deletes it on its machine", async () => {
@@ -940,27 +955,24 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
     {} as RefreshClient,
     new Map([["local", client]]),
   );
-  const json = (await (
-    await get(`/api/closed/${runner.id}`)
-  ).json()) as ClosedAgentJson;
+  const json = (await (await get(apiOf(runner))).json()) as ClosedAgentJson;
   expect(json).toMatchObject({
     reason: `reason ${NOW - 1_000}`,
     resumable: true,
-    log: `/api/closed/${runner.id}/log`,
+    log: apiOf(runner, "log"),
     cutOff: null,
   });
   // A close by the shutdown shows as the restart's, whatever its reason.
   expect(
-    ((await (await get(`/api/closed/${other.id}`)).json()) as ClosedAgentJson)
-      .reason,
+    ((await (await get(apiOf(other))).json()) as ClosedAgentJson).reason,
   ).toBe("closed by the restart");
-  expect(await (await get(`/api/closed/${runner.id}/log`)).json()).toEqual({
+  expect(await (await get(apiOf(runner, "log"))).json()).toEqual({
     log: "the log\n",
   });
 
   // An agent whose folder is gone resumes only in another one, which the
   // page asks for.
-  const refused = await post(`/api/closed/${gone.id}/resume`);
+  const refused = await post(apiOf(gone, "resume"));
   expect([refused.status, await refused.json()]).toEqual([
     409,
     { error: "storm has no folder /work", folderGone: true },
@@ -971,7 +983,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   // config names no profile "fake", so the record's own stays.
   store.setSummary("local a1", summary);
   let answered = false;
-  const resumed = post(`/api/closed/${runner.id}/resume`).finally(() => {
+  const resumed = post(apiOf(runner, "resume")).finally(() => {
     answered = true;
   });
   await until(() => runs.some((r) => r[1] === "resume"), "the resume");
@@ -996,27 +1008,27 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   ]);
   expect(creates).toEqual([{ id: "w1", name: "demo", folder: work }]);
   // The open agent leaves the closed list.
-  expect((await get(`/api/closed/${runner.id}`)).status).toBe(404);
+  expect((await get(apiOf(runner))).status).toBe(404);
 
   // A machine that fails keeps the entry, so that a later try can delete the folder.
   runs.length = 0;
   fails = "ssh: no route";
-  expect(await error(await post(`/api/closed/${other.id}/forget`))).toEqual([
+  expect(await error(await post(apiOf(other, "forget")))).toEqual([
     502,
     "ssh: no route",
   ]);
   fails = null;
-  expect((await post(`/api/closed/${other.id}/forget`)).status).toBe(200);
+  expect((await post(apiOf(other, "forget"))).status).toBe(200);
   expect(runs).toEqual([
     ["agent", "forget", "a2"],
     ["agent", "forget", "a2"],
   ]);
-  expect((await get(`/api/closed/${other.id}`)).status).toBe(404);
+  expect((await get(apiOf(other))).status).toBe(404);
 
   // An agent whose folder another dashboard deleted leaves the list too.
   fails = "ama agent forget: no agent a3";
-  expect((await post(`/api/closed/${gone.id}/forget`)).status).toBe(200);
-  expect((await get(`/api/closed/${gone.id}`)).status).toBe(404);
+  expect((await post(apiOf(gone, "forget"))).status).toBe(200);
+  expect((await get(apiOf(gone))).status).toBe(404);
   await rm(work, { recursive: true });
 });
 
@@ -1041,8 +1053,7 @@ test("a runner's agent that closed in a turn names the turn and the call that ra
   const cutOffs = await Promise.all(
     entries.map(
       async (e) =>
-        ((await (await get(`/api/closed/${e.id}`)).json()) as ClosedAgentJson)
-          .cutOff,
+        ((await (await get(apiOf(e))).json()) as ClosedAgentJson).cutOff,
     ),
   );
   expect(cutOffs).toEqual([{ call }, { call: null }, null]);
@@ -1070,7 +1081,7 @@ test("refresh summarizes a closed agent from its transcript and saves the summar
     summarizeWorkspace: async () => "",
   };
   const { closed, store, post } = setup([kept, pi], [machine, remote], client);
-  const res = await post(`/api/closed/${kept.id}/refresh`);
+  const res = await post(apiOf(kept, "refresh"));
   const json = (await res.json()) as ClosedAgentJson;
   expect([res.status, json.work, json.status, json.outdated]).toEqual([
     200,
@@ -1086,16 +1097,18 @@ test("refresh summarizes a closed agent from its transcript and saves the summar
       text: "User:\nFix the build.",
     },
   ]);
-  expect(closed.find(kept.id)?.summary?.summary.work).toBe("Fixed the build");
+  expect(closed.find(kept.target, kept.record.id)?.summary?.summary.work).toBe(
+    "Fixed the build",
+  );
 
-  expect(await error(await post(`/api/closed/${pi.id}/refresh`))).toEqual([
+  expect(await error(await post(apiOf(pi, "refresh")))).toEqual([
     409,
     "the dashboard reads no transcript of this agent",
   ]);
-  expect((await post("/api/closed/nope/refresh")).status).toBe(404);
+  expect((await post("/api/closed/storm/nope/refresh")).status).toBe(404);
   expect(
     (
-      await post(`/api/closed/${kept.id}/refresh`, {
+      await post(apiOf(kept, "refresh"), {
         Origin: "https://evil.example",
       })
     ).status,
@@ -1107,7 +1120,7 @@ test("refresh summarizes a closed agent from its transcript and saves the summar
     },
     null,
   );
-  expect((await post(`/api/closed/${kept.id}/refresh`)).status).toBe(409);
+  expect((await post(apiOf(kept, "refresh"))).status).toBe(409);
   expect(asked).toHaveLength(1);
 });
 
@@ -1116,7 +1129,7 @@ test("a closed agent's conversation reads as a listed agent's", async () => {
   const gone = entry({}, { conversation: session("claude", "gone") });
   const unlisted = entry({ target: "tuxedo", machine: "tuxedo" });
   const { get } = setup([kept, gone, unlisted]);
-  const path = (e: ClosedEntry, rest: string) => `/api/closed/${e.id}/${rest}`;
+  const path = (e: ClosedEntry, rest: string) => apiOf(e, rest);
 
   const newest = await get(path(kept, "conversation"));
   expect(newest.headers.get("cache-control")).toBe("no-store");
@@ -1144,6 +1157,6 @@ test("a closed agent's conversation reads as a listed agent's", async () => {
     404,
     "the dashboard no longer lists tuxedo",
   ]);
-  expect((await get("/api/closed/nope/conversation")).status).toBe(404);
+  expect((await get("/api/closed/storm/nope/conversation")).status).toBe(404);
   expect((await get(path(kept, "live"))).status).toBe(404);
 });

@@ -146,6 +146,81 @@ export function readLabelTerm(term: string): {
   return { label: excluded ? term.slice(EXCLUDE.length) : term, excluded };
 }
 
+/**
+ * The sorted terms of a label filter's query value, such as
+ * "herdr,!urgent", or why it names none. The overview's agents and the
+ * notes (src/view/notes.ts) share the filter.
+ */
+export function readLabelFilter(value: string | null): string[] | string {
+  const labels = [...new Set((value ?? "").split(",").filter(Boolean))].sort();
+  const terms = labels.map(readLabelTerm);
+  const bad = terms.flatMap(({ label }) =>
+    label === NO_LABEL ? [] : (labelError(label) ?? []),
+  );
+  const included = terms.filter((t) => !t.excluded).map((t) => t.label);
+  if (bad.length) return bad.join("; ");
+  if (included.length > 1 && included.includes(NO_LABEL))
+    return `give label=${NO_LABEL} without other labels, except those after "${EXCLUDE}": it shows those without a label`;
+  if (new Set(terms.map((t) => t.label)).size < terms.length)
+    return `give a label either with "${EXCLUDE}" or without, not both`;
+  return labels;
+}
+
+/** What a label filter does with a label, or with NO_LABEL: show only those with it, hide them, or neither. */
+export type LabelChoice = "off" | "include" | "exclude";
+
+/** A click on a label in a label menu: off, then include, then exclude, then off again. */
+export const NEXT_CHOICE: Record<LabelChoice, LabelChoice> = {
+  off: "include",
+  include: "exclude",
+  exclude: "off",
+};
+
+export function labelChoice(
+  terms: readonly string[],
+  label: string,
+): LabelChoice {
+  if (terms.includes(label)) return "include";
+  return terms.includes(EXCLUDE + label) ? "exclude" : "off";
+}
+
+/**
+ * The label filter's terms with `choice` for `label`. Including "No label"
+ * turns the other included labels off, and including any of them turns "No
+ * label" off. Excluded labels stay.
+ */
+export function withLabelChoice(
+  terms: readonly string[],
+  label: string,
+  choice: LabelChoice,
+): string[] {
+  const others = terms.filter((t) => {
+    const term = readLabelTerm(t);
+    const clashes =
+      choice === "include" &&
+      !term.excluded &&
+      (label === NO_LABEL || term.label === NO_LABEL);
+    return term.label !== label && !clashes;
+  });
+  if (choice === "include") others.push(label);
+  if (choice === "exclude") others.push(EXCLUDE + label);
+  return others.sort();
+}
+
+/** Whether `labels` pass the label filter's `terms`. */
+export function matchesLabels(
+  labels: readonly string[],
+  terms: readonly string[],
+): boolean {
+  return terms
+    .map(readLabelTerm)
+    .every(
+      ({ label, excluded }) =>
+        (label === NO_LABEL ? labels.length === 0 : labels.includes(label)) !==
+        excluded,
+    );
+}
+
 /** Why `name` is no label name, or null when it is one. */
 export function labelError(name: unknown): string | null {
   if (typeof name !== "string" || !/^[a-z0-9_-]{1,30}$/.test(name)) {
@@ -269,6 +344,13 @@ export const conversationAddress = (
 ): string =>
   `/agents/${encodeURIComponent(machineLabel)}/${encodeURIComponent(agentId)}`;
 
+/**
+ * The address of a closed agent's read-only conversation page, by its
+ * machine's label and its agent ID.
+ */
+export const closedAddress = (machineLabel: string, agentId: string): string =>
+  `/closed/${encodeURIComponent(machineLabel)}/${encodeURIComponent(agentId)}`;
+
 /** Splits "<machine>:<rest>" at the first colon. */
 export function splitName(name: string): [string, string] | undefined {
   const at = name.indexOf(":");
@@ -376,22 +458,9 @@ export function parseFilters(params: URLSearchParams): {
   if (stale) filters.hideStale = stale === "hide";
   const unread = choose("unread", ["all", "only"]);
   if (unread) filters.unreadOnly = unread === "only";
-  const labels = [
-    ...new Set((params.get("label") ?? "").split(",").filter(Boolean)),
-  ].sort();
-  const terms = labels.map(readLabelTerm);
-  const badLabels = terms.flatMap(({ label }) =>
-    label === NO_LABEL ? [] : (labelError(label) ?? []),
-  );
-  const included = terms.filter((t) => !t.excluded).map((t) => t.label);
-  if (badLabels.length) errors.push(...badLabels);
-  else if (included.length > 1 && included.includes(NO_LABEL)) {
-    errors.push(
-      `give label=${NO_LABEL} without other labels, except those after "${EXCLUDE}": it shows the agents without a label`,
-    );
-  } else if (new Set(terms.map((t) => t.label)).size < terms.length) {
-    errors.push(`give a label either with "${EXCLUDE}" or without, not both`);
-  } else filters.labels = labels;
+  const labels = readLabelFilter(params.get("label"));
+  if (typeof labels === "string") errors.push(labels);
+  else filters.labels = labels;
   const sort = params.get("sort");
   if (sort !== null) {
     const known = readSort(sort);
@@ -658,14 +727,7 @@ export function buildView(
             row.agent.record.workspaceId === workspace.workspace.id)) &&
         !(filters.hideStale && row.stale) &&
         (!filters.unreadOnly || isUnread(row.agent)) &&
-        filters.labels
-          .map(readLabelTerm)
-          .every(
-            ({ label, excluded }) =>
-              (label === NO_LABEL
-                ? row.labels.length === 0
-                : row.labels.includes(label)) !== excluded,
-          ) &&
+        matchesLabels(row.labels, filters.labels) &&
         (!search || searchText(row).includes(search))),
   );
   const shown =
