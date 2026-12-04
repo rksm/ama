@@ -6,7 +6,7 @@
 // title, its section, the filter of a list, and the checks of a request. It
 // uses no Bun or DOM APIs.
 
-import { agentName } from "./agent-links.ts";
+import { agentName, noteOfLink } from "./agent-links.ts";
 import { firstWords } from "./pins.ts";
 import {
   labelError,
@@ -110,6 +110,25 @@ export function sectionError(name: unknown): string | null {
 export function noteTitle(body: string): string {
   const heading = /^# +(.*\S)/.exec(body)?.[1];
   return heading ?? (firstWords(body).name || "Empty note");
+}
+
+/**
+ * The notes whose text links each note, by the linked note's ID, in the
+ * order of `notes` ("Linked from", BRIEF.org, "Note links"). A link counts
+ * in the form that the app writes, [text](ama:note:ID), and a note's link
+ * to itself does not.
+ */
+export function linksBetween(notes: Iterable<Note>): Map<string, string[]> {
+  const from = new Map<string, string[]>();
+  for (const note of notes)
+    for (const [, link] of note.body.matchAll(/\]\((ama:note:[^\s)]+)\)/g)) {
+      const to = noteOfLink(link ?? "");
+      if (to === null || to === note.id) continue;
+      const list = from.get(to) ?? [];
+      if (!list.includes(note.id)) list.push(note.id);
+      from.set(to, list);
+    }
+  return from;
 }
 
 /** The body with the title `title`: in place of its heading, or before its text. */

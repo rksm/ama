@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   appendText,
   filterNotes,
+  linksBetween,
   type Note,
   noteQuery,
   noteTitle,
@@ -23,6 +24,21 @@ const note = (over: Partial<Note>): Note => ({
   sources: [],
   rev: "r",
   ...over,
+});
+
+test("linksBetween names, for each note, the notes whose text links it", () => {
+  const links = linksBetween([
+    note({
+      id: "a",
+      body: "See [B](ama:note:b), [B again](ama:note:b), and [me](ama:note:a).",
+    }),
+    note({ id: "c", body: "- [ ] [B](ama:note:b) and [x](ama:note:My%20x)" }),
+    note({ id: "d", body: "Not a link: ama:note:b, and [agent](ama:storm:b)" }),
+  ]);
+  expect([...links]).toEqual([
+    ["b", ["a", "c"]],
+    ["My x", ["c"]],
+  ]);
 });
 
 test("a note's title is its heading, or else its first words", () => {

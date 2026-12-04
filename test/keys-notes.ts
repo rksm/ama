@@ -35,6 +35,7 @@ import {
   stopChrome,
   type,
   until,
+  untilClipboard,
 } from "./browser.ts";
 import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
@@ -650,6 +651,37 @@ test("the C-c n keys work in the prompt box too", async () => {
   await until(`!${noteEl(plan)}.classList.contains("selected")`);
 });
 
+test("in a note beside its block, w l copies its link, w < its quote, and w > puts the quote into the prompt box, where C-c n i inserts a note's link", async () => {
+  const BOX = `document.querySelector("#dock textarea")`;
+  await selectBlock(RELAY);
+  await press("C-c n o");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  const body = ((await noteById(plan))?.body ?? "").replace(/\n+$/, "");
+  const quote = `From [Relay plan](ama:note:${plan}):\n\n\`\`\`quote\n${body}\n\`\`\`\n\n`;
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w l");
+  await untilClipboard(`[Relay plan](ama:note:${plan})`);
+  await press("w <");
+  await untilClipboard(quote);
+  await press("w >");
+  await until(`${BOX}.value.includes(${JSON.stringify(quote.trim())})`);
+  await press("ESC");
+  await until(`!${noteEl(plan)}.classList.contains("selected")`);
+  // C-c n i in the box lists the notes, and inserts the picked one's link.
+  await js(`${BOX}.focus()`);
+  await until(`document.activeElement === ${BOX}`);
+  await press("C-c n i");
+  await until(asks("Insert links to notes"));
+  await type("Groceries");
+  await press("RET");
+  await until(`/\\[Groceries\\]\\(ama:note:[a-z0-9-]+\\)$/.test(${BOX}.value)`);
+  await js(`(() => { ${BOX}.select(); document.execCommand("delete"); })()`);
+  await until(`${BOX}.value === ""`);
+  // Out of the box, to the last prompt.
+  await press("M-p");
+  await until(`document.activeElement !== ${BOX}`);
+});
+
 test("M-. in a note goes to the text that it marks, and M-, back to the same place in the note", async () => {
   await selectBlock(TESTS);
   await press("C-c n o");
@@ -1049,6 +1081,58 @@ test("↑ and ↓ stop once on a heading whose row holds several parts", async (
     stops.push(await js<string>(SELECTED));
   }
   expect(stops).toEqual([heading, above, heading, below] as string[]);
+});
+
+test("a note link shows its note on the notes page, which says which notes link it, and C-c n i in a note's edit inserts a link", async () => {
+  const {
+    note: { id: linker },
+  } = await api<{ note: Note }>("api/notes", {
+    body: `# Linker\n\nSee [the plan](ama:note:${plan}).\n`,
+    section: "Links",
+  });
+  await load(new URL("/notes", base).href);
+  const NOTE = (id: string) =>
+    `document.querySelector('.np-note[data-key$="|${id}"]')`;
+  await until(
+    `${NOTE(plan)}?.querySelector(".note-backlinks a")?.textContent === "Linker"`,
+  );
+  // A click on the link shows the note that it links, and one on the line
+  // under that note the note that links it.
+  await js(`${NOTE(linker)}.querySelector("a[data-note]").click()`);
+  await until(`${NOTE(plan)}.classList.contains("selected")`);
+  await js(`${NOTE(plan)}.querySelector(".note-backlinks a").click()`);
+  await until(`${NOTE(linker)}.classList.contains("selected")`);
+  // RET on the link at the cursor follows it too.
+  await press("TAB");
+  expect((await point()).link).toBe("the plan");
+  await press("RET");
+  await until(`${NOTE(plan)}.classList.contains("selected")`);
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w l");
+  await untilClipboard(`[Relay plan](ama:note:${plan})`);
+  // In the edit, C-c n i inserts the picked note's link at the cursor.
+  await js(`${NOTE(plan)}.querySelector(".note-backlinks a").click()`);
+  await until(`${NOTE(linker)}.classList.contains("selected")`);
+  await press("e");
+  await until(`!!${FIELD}`);
+  await press("M->");
+  await press("C-c n i");
+  await until(asks("Insert links to notes"));
+  await type("Groceries");
+  await press("RET");
+  await until(
+    `/\\[Groceries\\]\\(ama:note:[a-z0-9-]+\\)/.test(${FIELD}.value)`,
+  );
+  await press("ESC");
+  await until(`!${FIELD}`);
+  const groceries = (await notes()).find((n) =>
+    n.body.startsWith("# Groceries"),
+  );
+  await until(
+    `${NOTE(groceries?.id ?? "")}?.querySelector(".note-backlinks a")?.textContent === "Linker"`,
+  );
+  await api(`api/notes/${linker}`, { action: "delete" });
+  await until(`!${NOTE(plan)}.querySelector(".note-backlinks")`);
 });
 
 test("M-> puts the cursor at the end of the last note's text", async () => {

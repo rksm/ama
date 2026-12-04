@@ -15,8 +15,8 @@ export interface Quote {
   source: string;
   /** The agent link to the block (blockLink in agent-links.ts). */
   link: string;
-  /** What the block is, such as "reply at 12:34". */
-  what: string;
+  /** What the block is, such as "reply at 12:34". A note's quote names none: its link says that it is a note. */
+  what?: string;
   text: string;
 }
 
@@ -35,5 +35,5 @@ export function quoteText({ source, link, what, text }: Quote): string {
   for (const run of text.matchAll(/`+/g))
     longest = Math.max(longest, run[0].length);
   const fence = "`".repeat(longest + 1);
-  return `From ${markdownLink(source, link)}, ${what}:\n\n${fence}${QUOTE_INFO}\n${text}\n${fence}\n\n`;
+  return `From ${markdownLink(source, link)}${what ? `, ${what}` : ""}:\n\n${fence}${QUOTE_INFO}\n${text}\n${fence}\n\n`;
 }

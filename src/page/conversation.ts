@@ -94,6 +94,7 @@ import {
   blockLink,
   blockOfHash,
   blockPart,
+  noteLink,
   agentAddress as resolveAgentAddress,
 } from "./agent-links.ts";
 import {
@@ -147,6 +148,7 @@ import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
   followAgent,
+  followLink,
   go,
   inActiveWindow,
   killBufferOf,
@@ -5424,6 +5426,11 @@ export function openConversation(
       },
       open: (address) => go(root, address),
       copy: (text) => void copyLong(text, "text"),
+      quote: (text) => {
+        if (readOnly || gone)
+          echo("This page has no prompt box. w < copies the quote");
+        else agentPanel.quote(text);
+      },
       echo,
       keyOf: (command) => commandKey(command),
       // As the block editor's: a closed agent has no live commands.
@@ -6138,7 +6145,7 @@ export function openConversation(
         fileMachine(),
         signal,
         "The loaded conversation has no link or file",
-        (name, otherWindow) => void followAgent(view, name, otherWindow),
+        (link, otherWindow) => followLink(view, link, otherWindow),
       );
       // After openLinks, whose echo would hide it.
       if (failed) echo(failed);
@@ -6346,9 +6353,11 @@ export function openConversation(
         else agentPanel.focus();
       },
       "agent-link-other-window": () => {
-        const name = linkAtCursor()?.dataset.agent;
-        if (name) void followAgent(view, name, true, true);
-        else echo("No agent link at the cursor");
+        const link = linkAtCursor();
+        const { agent, note } = link?.dataset ?? {};
+        if (agent) void followAgent(view, agent, true, true);
+        else if (note) followLink(view, noteLink(note), true, true);
+        else echo("No agent link or note link at the cursor");
       },
       back: goBack,
       "mark-unread": (arg) => markUnread(hasPrefixArg(arg)),
@@ -6504,6 +6513,7 @@ export function openConversation(
       "insert-snippet": () => void writingText().insertSnippet(),
       "new-snippet": () => writingText().newSnippet(),
       "insert-date": () => writingText().insertDate(),
+      "insert-note-links": () => writingText().insertNoteLinks(),
       indent: () => writingText().shiftLines("in"),
       outdent: () => writingText().shiftLines("out"),
     };

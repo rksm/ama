@@ -1382,6 +1382,7 @@ test("notes Markdown lists the notes, and shows one with its sources", () => {
   expect(noteMarkdown(note)).toBe(
     [
       `Note \`relay-plan-k7m2x\` #relay · done · changed ${when(Date.parse(note.updated))}`,
+      "Link: [Relay plan](ama:note:relay-plan-k7m2x)",
       "Sources:",
       "- [fox, reply at 10:00](ama:storm:fox-k7m2x#1.0.abc)",
       "",
@@ -1450,12 +1451,14 @@ test("notes add, edit, and finish notes through the dashboard", async () => {
       ],
     ]);
 
+    // A note link names its note as its ID does.
     const done = await run(
-      ["notes", "done", "n1", "--format", "json"],
+      ["notes", "done", "ama:note:n1", "--format", "json"],
       fake.url,
     );
     expect([done.code, JSON.parse(done.stdout)]).toEqual([0, { note }]);
     expect(fake.seen.at(-1)?.body).toEqual({ action: "done", done: true });
+    expect(fake.seen.at(-1)?.path).toBe("/api/notes/n1");
 
     conflict = true;
     const stale = await run(["notes", "edit", "n1", "--body", "x"], fake.url);

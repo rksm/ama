@@ -2,7 +2,9 @@
 // and the server share them: the session search names the blocks of its
 // matches the way a quote does (src/page/agent-links.ts, BRIEF.org, "Agent
 // links"). A block part is the byte offset of the block's transcript line,
-// its place in the line, and the line's stamp, as 81234.0.mif3k2l9.
+// its place in the line, and the line's stamp, as 81234.0.mif3k2l9. A note
+// link, as ama:note:relay-plan-wen8j, names one of Robert's notes
+// (BRIEF.org, "Note links").
 //
 // The page bundle imports this file, so it uses no server, Bun, or DOM APIs.
 
@@ -74,6 +76,19 @@ export function agentMarkdownLink(agent: {
   return markdownLink(label, blockLink(`${agent.machine}:${agent.id}`));
 }
 
+/** The link to the note `id`, as ama:note:relay-plan-wen8j. */
+export const noteLink = (id: string) => `ama:note:${encodeURIComponent(id)}`;
+
+/** The ID of the note that a note link names, or null for another link. */
+export function noteOfLink(url: string): string | null {
+  const [, id] = url.match(/^ama:note:([^\s#?/]+)$/) ?? [];
+  try {
+    return id ? decodeURIComponent(id) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** An agent's ID, as src/runner/paths.ts takes it. */
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
@@ -88,6 +103,8 @@ const BLOCK = /^(\d+)\.(\d+)\.([0-9a-z]{1,9})$/;
  * the right host.
  */
 export function agentName(url: string, machine?: string): string | null {
+  // A note link names no agent, so no machine may be called "note".
+  if (url.startsWith("ama:note:")) return null;
   const [, name, block] = url.match(/^ama:([^#]+)(?:#(.*))?$/) ?? [];
   if (!name || (block !== undefined && !BLOCK.test(block))) return null;
   const split = splitName(name);

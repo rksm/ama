@@ -92,6 +92,17 @@
   color: var(--dim);
   font-style: italic;
 }
+/* The notes that link this one (showBacklinks). */
+.note-backlinks {
+  margin: 0;
+  /* As the note's text (.note-md). */
+  padding: 0 8px 6px;
+  font: 13px / 1.5 var(--mono);
+  color: var(--dim);
+}
+.note-backlinks a {
+  cursor: pointer;
+}
 .is-done .note-text:not(.source) {
   color: var(--dim);
 }

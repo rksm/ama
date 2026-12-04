@@ -15,7 +15,7 @@ import {
   WatchError,
   watchGroup,
 } from "./group-watch.ts";
-import { markdownLink } from "./view/agent-links.ts";
+import { markdownLink, noteLink, noteOfLink } from "./view/agent-links.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import { type Note, noteTitle, withTitle } from "./view/notes.ts";
 import {
@@ -125,7 +125,7 @@ export const USAGE = `Usage:
 
   ama notes list [--agent MACHINE:ID | --here] [--label L,L,...]
                  [--state active|done|all] [--search TEXT]
-  ama notes show ID
+  ama notes show ID|LINK
   ama notes add [--title TITLE] [--section NAME] [--label L,L,...]
                 [--source LINK]... [--here] [--body TEXT | --body-file FILE|-]
   ama notes append ID (--text TEXT | --file FILE|-) [--here] [--source LINK]...
@@ -134,7 +134,9 @@ export const USAGE = `Usage:
   ama notes done|reopen|delete ID...
       Reads and writes Robert's notes: Markdown, whose first line "# TITLE"
       names the note. list, also a bare ama notes, prints the active notes
-      by default, newest change first, with each note's ID. A source is an
+      by default, newest change first, with each note's ID. A note link,
+      as ama:note:relay-plan-wen8j, names a note wherever an ID does, and
+      show prints the note's link. A source is an
       agent link, as ama:storm:quiet-otter-k7m2x or one to a block of its
       conversation; --here names the agent that runs the command
       ($AMA_AGENT), and on list shows its notes. A note shows on the notes
@@ -518,7 +520,9 @@ function parseNotes(
     throw new Failure((err as Error).message, 2);
   }
   const { values } = parsed;
-  const [action = "list", ...ids] = parsed.positionals;
+  const [action = "list", ...given] = parsed.positionals;
+  // A note link, as ama:note:relay-plan-wen8j, names its note as its ID does.
+  const ids = given.map((id) => noteOfLink(id) ?? id);
   if (!Object.hasOwn(NOTES_FLAGS, action))
     throw new Failure(
       `notes takes ${Object.keys(NOTES_FLAGS).join(", ")}, not "${action}"`,
@@ -1031,6 +1035,7 @@ export function noteMarkdown(note: Note): string {
   });
   return [
     head,
+    `Link: ${markdownLink(noteTitle(note.body), noteLink(note.id))}`,
     ...(sources.length ? ["Sources:", ...sources] : []),
     "",
     note.body.trimEnd(),

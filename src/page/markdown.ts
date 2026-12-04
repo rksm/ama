@@ -22,7 +22,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import MarkdownIt from "markdown-it";
 import type { Link } from "../ai/summary.ts";
-import { agentHref, agentName } from "./agent-links.ts";
+import { agentHref, agentName, noteHref, noteOfLink } from "./agent-links.ts";
 import { iconButton } from "./html.ts";
 
 for (const [name, language] of Object.entries({
@@ -46,8 +46,9 @@ for (const [name, language] of Object.entries({
 
 /** The links to other sites, which open in a tab of their own. */
 const isWebLink = (url: string) => /^(https?|mailto):/i.test(url);
-/** The only links the page makes: web links and agent links. */
-const isLink = (url: string) => isWebLink(url) || agentName(url) !== null;
+/** The only links the page makes: web links, agent links, and note links. */
+const isLink = (url: string) =>
+  isWebLink(url) || agentName(url) !== null || noteOfLink(url) !== null;
 
 function setUp(breaks: boolean) {
   const md = new MarkdownIt({
@@ -135,6 +136,14 @@ function setUp(breaks: boolean) {
       token?.attrSet("title", agent);
       return self.renderToken(tokens, idx, options);
     }
+    // A note link shows the note on the notes page, in the link's window.
+    const note = noteOfLink(href);
+    if (note !== null) {
+      token?.attrSet("href", noteHref(note));
+      token?.attrSet("data-note", note);
+      token?.attrSet("title", `Note ${note}`);
+      return self.renderToken(tokens, idx, options);
+    }
     if (!isWebLink(href)) return `<span ${titleOf(href)}>`;
     token?.attrSet("target", "_blank");
     token?.attrSet("rel", "noopener noreferrer");
@@ -144,6 +153,7 @@ function setUp(breaks: boolean) {
     // Links do not nest, so the nearest link_open before this one opened it.
     const open = tokens.slice(0, idx).findLast((t) => t.type === "link_open");
     return open?.attrGet("data-agent") ||
+      open?.attrGet("data-note") ||
       isWebLink(String(open?.attrGet("href") ?? ""))
       ? self.renderToken(tokens, idx, options)
       : "</span>";

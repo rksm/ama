@@ -3455,6 +3455,7 @@ export function openOverview(
       "insert-snippet": () => agentPanel.insertSnippet(),
       "new-snippet": () => agentPanel.newSnippet(),
       "insert-date": () => agentPanel.insertDate(),
+      "insert-note-links": () => agentPanel.insertNoteLinks(),
       indent: () => agentPanel.shiftLines("in"),
       outdent: () => agentPanel.shiftLines("out"),
       "next-agent": (arg) => stepPanel("next-agent", arg),
