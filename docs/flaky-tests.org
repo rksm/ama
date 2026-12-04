@@ -21,6 +21,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys-point.ts=, in ~just keys~.
 - Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at 8241da69 (the notes on =live=), at a load of about 4 to 6: after =RET= the scroll stood 200 px off its place before the key, where the check allows 2 px. The whole file passed alone right after, 24 of 24. The check failed every run once before, until 2026-12-02 (see "Fixed").
+- Seen again :: [2026-12-04 Fri], once, at a load of about 1.7, in one ~just keys~ run of eight files, with =test/keys-point.ts= second after =test/keys-avy.ts=: the scroll stood 178 px off. The file passed alone right after, 24 of 24. So the order of the files may matter more than the load.
 
 * Failing every run, not flaky
 
