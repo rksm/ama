@@ -1028,6 +1028,29 @@ test("← and → fold and unfold a group on its heading, and elsewhere move the
   expect(await js<string>(AFTER_POINT)).toBe(start);
 });
 
+test("↑ and ↓ stop once on a heading whose row holds several parts", async () => {
+  // The slides of the fold before end first, so each row is in its place.
+  await js("document.getAnimations().forEach((a) => a.finish())");
+  const SELECTED = `document.querySelector(".np-doc .selected")?.dataset.key ?? ""`;
+  const items = await js<string[]>(
+    `[...document.querySelectorAll(".np-doc [data-key]")].map((e) => e.dataset.key)`,
+  );
+  // A conversation's heading: the agent's name, and its workspace and machine.
+  const heading = "g|c:local:work";
+  const at = items.indexOf(heading);
+  const [above, below] = [items[at - 1], items[at + 1]];
+  expect(above?.startsWith("c:local:old|")).toBe(true);
+  await press("M-<");
+  for (let i = 0; i < 30 && (await js<string>(SELECTED)) !== below; i++)
+    await press("n");
+  const stops: string[] = [];
+  for (const key of ["<up>", "<up>", "<down>", "<down>"]) {
+    await press(key);
+    stops.push(await js<string>(SELECTED));
+  }
+  expect(stops).toEqual([heading, above, heading, below] as string[]);
+});
+
 test("M-> puts the cursor at the end of the last note's text", async () => {
   await press("M-<");
   await press("M->");

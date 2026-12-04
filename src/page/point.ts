@@ -775,13 +775,24 @@ export function createPoint(options: {
    * A move by a line. Chrome 155 jumps over a code block when it moves up
    * to it from below: a pre scrolls sideways, and its lines are no lines
    * for that move. So after the browser's move, the page looks for a line
-   * of text between the old place and the new one, and goes there.
+   * of text between the old place and the new one, and goes there. And
+   * Chrome takes texts side by side, as the flex items of a heading's row,
+   * for lines of their own, so the move goes on until it leaves the row.
    */
   function lineStep(selection: Selection, direction: Direction): void {
     const from = focusBox();
     const { focusNode, focusOffset } = selection;
     const extend = marked || !selection.isCollapsed;
-    selection.modify(extend ? "extend" : "move", direction, "line");
+    for (let i = 0; i < 8; i++) {
+      const at = [selection.focusNode, selection.focusOffset];
+      selection.modify(extend ? "extend" : "move", direction, "line");
+      const node = selection.focusNode;
+      const to = node instanceof Text && rendered(node) && focusBox();
+      const sameRow =
+        from && to && to.top < from.bottom - 1 && to.bottom > from.top + 1;
+      const moved = node !== at[0] || selection.focusOffset !== at[1];
+      if (!sameRow || !moved) break;
+    }
     if (!from) return;
     // Also a move that left the blocks' text, as into the text between the
     // conversation's blocks and the side chat's below them.
