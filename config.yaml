@@ -511,6 +511,7 @@ keys:
     move-agent: []
     permission-mode: []
     copy-agent-id: [w i]
+    copy-agent-link: [w I]
     copy-session: [w s]
     copy-folder: [w d]
     open-link: [o]
