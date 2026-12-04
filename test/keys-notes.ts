@@ -539,6 +539,43 @@ test("C-c n l lists the conversation's notes, and a pick steps into its note", a
   await until(`!${noteEl(plan)}.classList.contains("selected")`);
 });
 
+test("a pick of C-c n l far above scrolls to its note, and C-l there recenters the cursor's line", async () => {
+  // Tall blocks, so that the note's block lies far above the bottom.
+  await js(`(() => {
+    const style = document.createElement("style");
+    style.id = "tall-blocks";
+    style.textContent = "#entries > .entry { min-height: 1500px }";
+    document.head.append(style);
+    const view = document.querySelector(".buffer");
+    view.scrollTop = view.scrollHeight;
+  })()`);
+  /** The middle of the cursor's line, as a share of the window's height. */
+  const pointAt = () =>
+    js<number>(`(() => {
+      const s = getSelection();
+      const r = document.createRange();
+      r.setStart(s.focusNode, s.focusOffset);
+      r.setEnd(s.focusNode, Math.min(s.focusOffset + 1, s.focusNode.length));
+      const box = r.getBoundingClientRect();
+      return (box.top + box.bottom) / 2 / innerHeight;
+    })()`);
+  await press("C-c n l");
+  await until(`document.getElementById("palette").open`);
+  await type("relay plan");
+  await press("RET");
+  await until(`${noteEl(plan)}.classList.contains("selected")`);
+  // The note's block holds the selection, and the cursor shows near the top.
+  expect(await selected()).toEqual([await keyOf(RELAY), `note:${plan}`]);
+  const shown = await pointAt();
+  expect(shown).toBeGreaterThan(0);
+  expect(shown).toBeLessThan(0.4);
+  await press("C-l");
+  expect(Math.abs((await pointAt()) - 0.45)).toBeLessThan(0.15);
+  await press("ESC");
+  await until(`!${noteEl(plan)}.classList.contains("selected")`);
+  await js(`document.getElementById("tall-blocks").remove()`);
+});
+
 test("the C-c n keys work in the prompt box too", async () => {
   // From the top: the last block holds the cursor at its end, where M->
   // would go on into the prompt box.

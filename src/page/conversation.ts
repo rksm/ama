@@ -6185,7 +6185,9 @@ export function openConversation(
       },
       "page-down": (arg) => pageScroll(1, arg),
       "page-up": (arg) => pageScroll(-1, arg),
-      recenter: () => hold(recenter),
+      // In a note, its cursor's line, as Emacs's C-l; else the selected block.
+      recenter: () =>
+        margin.active() ? margin.point.recenter() : hold(recenter),
       "scroll-down": (arg) => scrollFromPanel(1, arg),
       "scroll-up": (arg) => scrollFromPanel(-1, arg),
       // As the wheel does, wherever the focus is: it and the selection stay.

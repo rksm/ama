@@ -2892,6 +2892,7 @@ The notes beside a conversation's blocks (=src/page/margin-notes.ts=):
 - =N= or =C-c n n= writes a new note on the selected block, with the selected text of the block as a quote, and starts its edit. =N= refuses a block that folds.
 - =s-f= or =C-c n o= gives the keys to the notes beside the selected block, and so does a click into a note. =s-b= or =ESC= gives them back to the block. Beside a block without notes, =s-f= goes on to the window on the right. In the notes, =n= and =p= go from note to note, also beside other blocks.
 - =C-c n l= lists the conversation's notes in the palette. A pick steps into its note, and the last entry shows all of them on the notes page.
+- A step into a note, by =s-f=, =n=, =p=, or a pick of =C-c n l=, selects the note's block and puts the cursor at the start of the note's text, in view. =C-l= in a note scrolls the cursor's line to the center, the top, or the bottom in turn.
 - The =C-c n= keys work in the prompt box too. =C-c n o= and a pick of =C-c n l= take the keys out of the box into the note.
 - A closed agent's page shows its notes, and takes new ones. A subagent's page shows none.
 

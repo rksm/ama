@@ -423,15 +423,22 @@ export function createMargin(options: {
   }
 
   /** The keys go into the note `id`, with the point where it last was there, or at its start. */
+  /**
+   * Gives the keys to the note, also from the prompt box, with the cursor at
+   * the start of its text, in view: a pick of C-c n l can be far away. The
+   * note's block becomes the selected one, where the keys go back.
+   */
   function into(id: string): boolean {
     const el = elOf(id);
     if (!el) return false;
-    // The keys go to the note, also from the prompt box (C-c n o, C-c n l).
     const focus = document.activeElement;
     if (focus instanceof HTMLElement && !focus.closest(".mnote")) focus.blur();
+    const entry = el.closest<HTMLElement>("#entries > .entry");
     current = id;
+    if (entry?.dataset.key && entry !== options.block())
+      options.select(entry.dataset.key);
     mark();
-    options.hold(() => point.follow());
+    options.hold(() => point.toEdge("backward"));
     return true;
   }
 
@@ -460,14 +467,7 @@ export function createMargin(options: {
       return;
     }
     const id = idOf(next);
-    if (!id) return;
-    // The note's block becomes the selected one, and keeps the keys in the note.
-    const entry = next.closest<HTMLElement>("#entries > .entry");
-    current = id;
-    if (entry?.dataset.key && entry !== options.block())
-      options.select(entry.dataset.key);
-    mark();
-    options.hold(() => point.follow());
+    if (id) into(id);
   }
 
   /** The note that holds the keys, with its element. */

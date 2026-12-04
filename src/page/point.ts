@@ -85,6 +85,8 @@ export interface Point {
    * goToBlock). Returns false where the text holds no match.
    */
   toMatch(regex: RegExp): boolean;
+  /** C-l: scrolls the point's line to the center, top, or bottom of its reading area in turn. */
+  recenter(): void;
   /**
    * A backward move from the start of the prompt box, or C-p on its first
    * line: the point goes to the end of the last block's text, or for C-p to
@@ -1583,6 +1585,7 @@ export function createPoint(options: {
       draw();
       return true;
     },
+    recenter,
     parts: () => [...new Set(allBlocks().map(options.part))],
     part: () => {
       const block = options.block();
