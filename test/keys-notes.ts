@@ -377,6 +377,12 @@ test("N writes a note on the block of the selected text, with the text as a quot
   await type("Check it.");
   await press("ESC");
   await until(`!${FIELD}`);
+  // The quote's text stands right of its bar, where it stood after "> ".
+  expect(
+    await js<number>(
+      `parseFloat(getComputedStyle(document.querySelector(".mnote .note-md blockquote")).paddingLeft)`,
+    ),
+  ).toBeGreaterThan(8);
   await waitFor(async () => {
     const all = await notes();
     const made = all.find((n) => n.body.includes("Check it."));
