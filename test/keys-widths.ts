@@ -277,11 +277,6 @@ const PAGES: [string, () => string, string][] = [
     `document.querySelectorAll(".np-note").length === 1`,
   ],
   [
-    "the notes page while a note is edited",
-    () => `/notes#new`,
-    `document.activeElement?.matches("textarea.note-src")`,
-  ],
-  [
     "the closed agents",
     () => "/closed",
     `document.body.textContent.includes(${JSON.stringify(NAME)})`,
@@ -315,6 +310,23 @@ for (const [name, path, loaded] of PAGES) {
     expect(await tooWide()).toEqual([]);
   });
 }
+
+test("the notes page while a note is edited never scrolls sideways", async () => {
+  await load(new URL("/notes#new", base).href);
+  // #new asks for the section, then the title, and then edits the note.
+  const asks = (prompt: string) =>
+    until(
+      `document.getElementById("palette").open && document.querySelector("#palette input").placeholder === ${JSON.stringify(prompt)}`,
+    );
+  await asks("The note's section, or a new section's name");
+  await type("Widths");
+  await press("RET");
+  await asks("The new note's title");
+  await type("A new note");
+  await press("RET");
+  await until(`document.activeElement?.matches("textarea.note-src")`);
+  expect(await tooWide()).toEqual([]);
+});
 
 test("the confirmation of a harness switch never scrolls sideways", async () => {
   await load(new URL("/agents/local/chain", base).href);

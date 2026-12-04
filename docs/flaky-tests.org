@@ -25,14 +25,15 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Failing every run, not flaky
 
-These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes.
+These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
 
-** "when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or says that it closed meanwhile"
+* Fixed
+
+** "when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or moves to its closed page when it closed meanwhile" (was "... or says that it closed meanwhile")
 
 - File :: =test/keys-conversation.ts=, in ~just keys~.
 - Seen :: [2026-12-03 Thu]: it failed every run, alone too, at a load of about 1, at 25e811ad and on the notes' branch: "timed out waiting for window.sameBuffer !== document.querySelector(".buffer") && document.getElementById("end").textContent.startsWith("This agent is gone")". So the conversation of a worker that closed while the store hid it does not say that the agent is gone, or its buffer does not die.
-
-* Fixed
+- Fix :: [2026-12-04 Fri]: the check was stale. Since 8774d8cb ("Conversation views move in place when an agent closed, resumed, or lives on another machine"), a new mount of an agent that the server does not list asks where it lives now and moves there. The worker's view moves to =/closed/local/worker=, so the page never says "This agent is gone". The check now waits for that move. Found with ~git bisect~ between =main= (passes) and =live=.
 
 ** The Antigravity edit question of ~just live-harnesses~
 
