@@ -44,7 +44,7 @@ let
     installPhase = "cp -r node_modules $out";
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-JyRyy20Ov8Cej4Pk2usHZVZh14fIw1Hgs1jaFCAqe44=";
+    outputHash = "sha256-h3kTND+FHdcA4Z1A2dO0WrurM/KO6at4pcxWHD4zngQ=";
   };
 in
 stdenvNoCC.mkDerivation {
