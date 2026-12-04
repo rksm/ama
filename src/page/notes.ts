@@ -70,7 +70,6 @@ import {
   doneBox,
   dropsSelection,
   editNoteLabels,
-  monoEdit,
   NOTE_ACTS,
   NOTE_FIELD,
   NOTE_ICON,
@@ -82,8 +81,6 @@ import {
   placeChildren,
   pointAfterEdit,
   pointIn,
-  setMono,
-  showMono,
   showNote,
   shownPlace,
   toggleDone,
@@ -157,7 +154,6 @@ const MARKUP = `
     <span class="filter-chip" data-chip="label"><button type="button" aria-haspopup="menu" aria-expanded="false" title="Filter by label (t l)"><span class="word">label:</span><span data-value></span> <span class="drop">▾</span></button></span>
     <span class="filter-chip" data-chip="agent" hidden><button type="button" title="The notes of one conversation"><span class="word">conversation:</span><span data-value></span></button><button type="button" class="remove" aria-label="Show the notes of all conversations" title="Show the notes of all conversations">×</button></span>
     <input type="search" id="q" class="filter-text" aria-label="Search notes" placeholder="search notes  /" spellcheck="false" autocomplete="off" />
-    <span class="tools"><label class="tool" title="Edit notes in monospace, as ama's other editors show their text, or in the notes' own font (t m)"><input type="checkbox" data-mono />monospace edit</label></span>
   </search>
 </header>
 <main>
@@ -383,7 +379,6 @@ export function openNotes(
     bindReferences(root);
     roots.add(root);
     signal.addEventListener("abort", () => roots.delete(root));
-    showMono();
 
     const find = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
@@ -1261,13 +1256,6 @@ export function openNotes(
       },
       { signal },
     );
-    root
-      .querySelector<HTMLInputElement>("[data-mono]")
-      ?.addEventListener(
-        "change",
-        (e) => setMono((e.target as HTMLInputElement).checked, signal),
-        { signal },
-      );
 
     // A note's buttons and links, a click on a check box, and a click on a heading.
     doc.addEventListener(
@@ -1452,7 +1440,6 @@ export function openNotes(
           signal,
         ),
       "sort-by": () => pickOption(chipMenus.sort(), "Sort by", signal),
-      "toggle-note-mono": () => setMono(!monoEdit(), signal),
       overview: () => go(root, "/"),
       "recently-closed": () => go(root, "/closed"),
       stats: () => go(root, "/stats"),

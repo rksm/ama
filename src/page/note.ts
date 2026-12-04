@@ -3,8 +3,8 @@
 // (BRIEF.org, "Notes"). A note is one Markdown text. It shows rendered, and
 // the page's point (point.ts) moves through its text as through a
 // conversation's blocks. RET or e turns the note into its source, in the
-// prompt box's editor (createTextEditor), which saves as it changes, and ESC
-// turns it back. Both forms stand on one grid of lines: a line of the source
+// prompt box's editor (createTextEditor) and its Iosevka, which saves as it
+// changes, and ESC turns it back. Both forms stand on one grid of lines: a line of the source
 // is a row of the rendered note, a blank line a gap of one row, and a list
 // item's text starts where it starts in the source. So a note keeps its
 // height, and the cursor its place, when the note changes its form.
@@ -483,48 +483,6 @@ export function noteMenu(
 }
 
 // ---------------------------------------------------------------------------
-// The monospace edit: the page's switch, which every window and buffer share
-
-const MONO = "ama-notes-mono";
-
-/** Whether notes are edited in monospace, as ama's other editors show their text. */
-export function monoEdit(): boolean {
-  try {
-    return localStorage.getItem(MONO) === "1";
-  } catch {
-    return false;
-  }
-}
-
-/** Shows the saved switch on the document, as a view's mount does. */
-export function showMono(): void {
-  const on = monoEdit();
-  document.body.classList.toggle("edit-mono", on);
-  for (const box of document.querySelectorAll<HTMLInputElement>("[data-mono]"))
-    box.checked = on;
-}
-
-/** Turns the monospace edit on or off, for every window, and saves it. */
-export function setMono(on: boolean, signal?: AbortSignal): void {
-  try {
-    localStorage.setItem(MONO, on ? "1" : "0");
-  } catch {
-    // The switch holds for this document.
-  }
-  showMono();
-  // The field's rows change, so it grows anew.
-  for (const field of document.querySelectorAll<HTMLTextAreaElement>(
-    NOTE_FIELD,
-  ))
-    field.dispatchEvent(new Event("grow"));
-  echo(
-    on ? "Notes are edited in monospace" : "Notes are edited in their own font",
-    false,
-    signal,
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Requests
 
 const noteUrl = (id: string) => `/api/notes/${encodeURIComponent(id)}`;
@@ -987,9 +945,9 @@ export function noteEditor(options: {
   }
 
   /**
-   * Shows the note's source in `host`, in the prompt box's editor, as the
-   * block editor shows a block's text. It sets as the rendered note does
-   * (note.css), or in the prompt box's Iosevka with the monospace switch.
+   * Shows the note's source in `host`, in the prompt box's editor, with the
+   * prompt box's Iosevka, size, and rows, as ama's other editors show their
+   * text.
    */
   function build(
     host: HTMLElement,
@@ -1034,11 +992,6 @@ export function noteEditor(options: {
     field.classList.add("note-src");
     edit = { id: note.id, host, box, text: editor, field, saves: target };
     setText(text);
-    // The monospace switch changes the rows.
-    field.addEventListener("grow", () => {
-      editor.fit();
-      options.resized?.();
-    });
     field.addEventListener("blur", () =>
       setTimeout(() => {
         // A dialog, as the label picker, gives the focus back when it closes.

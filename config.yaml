@@ -734,7 +734,6 @@ keys:
     into-note: [C-c n o]
     toggle-margin: [C-c n b]
     list-notes: [C-c n l]
-    toggle-note-mono: [C-c n m]
     next-block: [n]
     previous-block: [p]
     next-prompt: [M-n]
@@ -834,7 +833,6 @@ keys:
     rename-section: [RET, e]
     show-state: [t d]
     sort-by: [t s]
-    toggle-note-mono: [t m]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

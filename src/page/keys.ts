@@ -1715,11 +1715,6 @@ const MARGIN_NOTES = [
     label: "List this conversation's notes, and go to one",
     keys: ["C-c n l"],
   },
-  {
-    name: "toggle-note-mono",
-    label: "Edit notes in monospace, or in the notes' own font",
-    keys: ["C-c n m"],
-  },
 ] as const;
 
 /**
@@ -2709,11 +2704,6 @@ export const NOTES = [
         name: "sort-by",
         label: "Sort by place, last change, newest, or title",
         keys: ["t s"],
-      },
-      {
-        name: "toggle-note-mono",
-        label: "Edit notes in monospace, or in the notes' own font",
-        keys: ["t m"],
       },
     ],
   },

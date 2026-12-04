@@ -70,13 +70,6 @@
     outline: 2px solid var(--selected-bar);
     outline-offset: -2px;
   }
-  .tools label {
-    cursor: pointer;
-  }
-  .tools input {
-    margin: 0;
-    accent-color: var(--note);
-  }
   .np-note {
     padding: 8px 14px 12px;
     border-bottom: 1px solid var(--rule);

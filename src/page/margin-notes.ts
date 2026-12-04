@@ -31,7 +31,6 @@ import {
   dropEmpty,
   dropsSelection,
   editNoteLabels,
-  monoEdit,
   NOTE_ACTS,
   NOTE_ICON,
   noteEditor,
@@ -42,8 +41,6 @@ import {
   placeChildren,
   pointAfterEdit,
   pointIn,
-  setMono,
-  showMono,
   showNote,
   shownPlace,
   toggleDone,
@@ -78,7 +75,6 @@ type Command =
   | "into-note"
   | "toggle-margin"
   | "list-notes"
-  | "toggle-note-mono"
   | "show-on-notes-page";
 
 export interface Margin {
@@ -191,8 +187,6 @@ export function createMargin(options: {
   signal: AbortSignal;
 }): Margin {
   const { view, signal, echo } = options;
-  // The monospace switch that another tab or an earlier page set.
-  showMono();
   let shows = savedShows();
   /** The note that the keys are in, or null while the blocks have them. */
   let current: string | null = null;
@@ -817,7 +811,6 @@ export function createMargin(options: {
       );
     },
     "list-notes": listNotes,
-    "toggle-note-mono": () => setMono(!monoEdit(), signal),
   };
 
   return {
