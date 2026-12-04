@@ -535,19 +535,19 @@ export function editNoteLabels(note: Note, signal: AbortSignal): void {
   });
 }
 
-/** Asks whether to delete a note, in the palette, and deletes it. */
-// The question before a note goes, as the Close dialog asks before an agent
-// goes (close-dialog.ts). Cancel has the focus, so Enter does not delete by
-// accident, and y deletes (deleteDialogKey).
+// The question before notes go, as the Close dialog asks before an agent
+// goes (close-dialog.ts): one note, or the notes of a section. Cancel has
+// the focus, so Enter does not delete by accident, and y deletes
+// (deleteDialogKey).
 const deleteDialog = document.createElement("dialog");
 deleteDialog.className = "modal confirm";
 deleteDialog.setAttribute("aria-labelledby", "delete-note-title");
 deleteDialog.innerHTML = `
   <form method="dialog">
-    <strong id="delete-note-title">Delete this note?</strong>
+    <strong id="delete-note-title" data-question></strong>
     <p class="close-work" data-title></p>
     <p class="muted" data-where></p>
-    <p>Its file goes from the notes' folder.</p>
+    <p data-files></p>
     <div class="panel-row">
       <button type="submit" value="cancel" autofocus>Cancel</button>
       <button type="submit" value="delete" class="danger">Delete</button>
@@ -555,19 +555,42 @@ deleteDialog.innerHTML = `
   </form>`;
 document.body.append(deleteDialog);
 
-/** The note that the open dialog asks about, and the signal of the buffer that asked. */
-let deleting: { note: Note; signal: AbortSignal } | null = null;
+/** The notes that the open dialog asks about, and the signal of the buffer that asked. */
+let deleting: { notes: Note[]; signal: AbortSignal } | null = null;
 
-/** k: asks whether to delete `note`, in the dialog. When `signal` aborts, the dialog closes and the note stays. */
-export function deleteNote(note: Note, signal: AbortSignal): void {
+/** Asks in the dialog whether to delete `notes`. When `signal` aborts, the dialog closes and the notes stay. */
+function askDelete(
+  notes: Note[],
+  signal: AbortSignal,
+  text: { question: string; title: string; where: string },
+): void {
   if (signal.aborted || deleteDialog.open) return;
-  const asked = { note, signal };
+  const asked = { notes, signal };
   deleting = asked;
   signal.addEventListener("abort", () => {
     if (deleting !== asked) return;
     deleting = null;
     deleteDialog.close();
   });
+  const fill = (part: string, value: string) => {
+    (deleteDialog.querySelector(`[data-${part}]`) as HTMLElement).textContent =
+      value;
+  };
+  fill("question", text.question);
+  fill("title", text.title);
+  fill("where", text.where);
+  fill(
+    "files",
+    notes.length === 1
+      ? "Its file goes from the notes' folder."
+      : "Their files go from the notes' folder.",
+  );
+  deleteDialog.returnValue = "";
+  deleteDialog.showModal();
+}
+
+/** k: asks whether to delete `note`, in the dialog. */
+export function deleteNote(note: Note, signal: AbortSignal): void {
   const source = note.sources[0];
   const where =
     note.section !== null
@@ -576,12 +599,29 @@ export function deleteNote(note: Note, signal: AbortSignal): void {
         ? `On ${source.what ?? "the conversation"} of ${source.agent ?? sourceAgent(source.link) ?? "an agent"}`
         : "Without a conversation";
   const lines = note.body.split("\n").filter(Boolean).length;
-  (deleteDialog.querySelector("[data-title]") as HTMLElement).textContent =
-    noteTitle(note.body);
-  (deleteDialog.querySelector("[data-where]") as HTMLElement).textContent =
-    `${where}, ${lines} ${lines === 1 ? "line" : "lines"}, last changed ${age(Date.parse(note.updated), Date.now())}.`;
-  deleteDialog.returnValue = "";
-  deleteDialog.showModal();
+  askDelete([note], signal, {
+    question: "Delete this note?",
+    title: noteTitle(note.body),
+    where: `${where}, ${lines} ${lines === 1 ? "line" : "lines"}, last changed ${age(Date.parse(note.updated), Date.now())}.`,
+  });
+}
+
+/** k on a section's heading: asks whether to delete the notes that it lists, in the dialog. */
+export function deleteSection(
+  section: string,
+  notes: Note[],
+  signal: AbortSignal,
+): void {
+  const titles = notes.slice(0, 3).map((note) => noteTitle(note.body));
+  const more = notes.length - titles.length;
+  askDelete(notes, signal, {
+    question:
+      notes.length === 1
+        ? "Delete the section's note?"
+        : `Delete the section's ${notes.length} notes?`,
+    title: section,
+    where: `${titles.join(", ")}${more ? `, and ${more} more` : ""}.`,
+  });
 }
 
 /** The dialog's keys while it is open: y deletes, n and C-g cancel, as ESC does. Returns whether it took the key. */
@@ -601,12 +641,21 @@ deleteDialog.addEventListener("close", async () => {
   const asked = deleting;
   deleting = null;
   if (!asked || deleteDialog.returnValue !== "delete") return;
-  const title = shortTitle(asked.note);
-  const error = await post(noteUrl(asked.note.id), { action: "delete" });
+  const { notes, signal } = asked;
+  const errors = (
+    await Promise.all(
+      notes.map((note) => post(noteUrl(note.id), { action: "delete" })),
+    )
+  ).filter((error) => error);
+  const [first] = notes;
   echo(
-    error ? `Deleting the note failed: ${error}` : `Deleted ${title}`,
+    errors.length
+      ? `Deleting ${notes.length === 1 ? "the note" : `${errors.length} of the ${notes.length} notes`} failed: ${errors[0]}`
+      : notes.length === 1 && first
+        ? `Deleted ${shortTitle(first)}`
+        : `Deleted ${notes.length} notes`,
     false,
-    asked.signal,
+    signal,
   );
 });
 

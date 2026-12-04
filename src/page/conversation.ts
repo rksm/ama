@@ -2498,6 +2498,9 @@ export function openConversation(
         followBottom(false);
       }
       point.restore(true);
+      // The note that had the keys takes them again, in the active window,
+      // which holds the document's one selection.
+      if (saved?.note && inActiveWindow(root)) margin.restoreTo(saved.note);
       watchTop();
     }
 
@@ -4169,7 +4172,8 @@ export function openConversation(
       // Keep the keys on the list when returning to a saved block text
       // selection, since focusing the prompt box would clear it.
       const keepSelection =
-        hasTextSelection(start.place?.text) && start.place?.focus !== "prompt";
+        (hasTextSelection(start.place?.text) || !!start.place?.note) &&
+        start.place?.focus !== "prompt";
       if (status !== null && focusPanel) {
         focusPanel = false;
         if (
@@ -6473,10 +6477,12 @@ export function openConversation(
         },
         placeState: () => {
           const text = point.save();
+          const note = margin.active() ? margin.point.save() : undefined;
           const prompt = agentPanel.selection();
           const inPrompt = byId("dock").contains(document.activeElement);
           return {
             ...(text ? { text } : {}),
+            ...(note ? { note } : {}),
             ...(prompt ? { prompt } : {}),
             ...(inPrompt ? { focus: "prompt" as const } : {}),
           };

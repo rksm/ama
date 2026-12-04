@@ -179,7 +179,7 @@ export interface KeyPage<T extends Table> {
   /** Whether the page follows its bottom now, as a conversation can. Its place keeps it (Place.bottom). */
   followsBottom?: () => boolean;
   /** Extra per-buffer state kept in Place across buffer switches and reloads, such as text and prompt selections. */
-  placeState?: () => Pick<Place, "text" | "prompt" | "focus">;
+  placeState?: () => Pick<Place, "text" | "note" | "prompt" | "focus">;
   /** The page's own commands. This module runs the shared ones. */
   run: Run<T>;
   /**
@@ -955,9 +955,10 @@ export function registerKeys<T extends Table>(
   function select(key: string | undefined, scroll = false): void {
     if (key !== selected) page.onSelect?.(key);
     selected = key;
-    // The marked element too: it may no longer be an item, such as a block
-    // that the conversation page hid.
-    const elements = `${itemSelector}, .selected`;
+    // The element that this marked too: it may no longer be an item, such as
+    // a block that the conversation page hid. A mark of the page's own, as
+    // a note's beside its block, stays.
+    const elements = `${itemSelector}, [aria-current="true"]`;
     for (const el of root.querySelectorAll<HTMLElement>(elements)) {
       const on = el.dataset.key === key;
       el.classList.toggle("selected", on);
@@ -1034,6 +1035,7 @@ export function registerKeys<T extends Table>(
           ...(savedPlace.bottom ? { bottom: true } : {}),
           ...(savedPlace.anchor ? { anchor: savedPlace.anchor } : {}),
           ...(text ? { text } : {}),
+          ...(extra?.note ? { note: extra.note } : {}),
           ...(extra?.prompt ? { prompt: extra.prompt } : {}),
           ...(extra?.focus ? { focus: extra.focus } : {}),
         };
@@ -4318,13 +4320,16 @@ document.addEventListener("keydown", (e) => {
       return;
     }
     // The page's cursor in its text, also in a note's (contexts): a cancel
-    // key turns its region off first, and the browser's move keys move it.
+    // key turns its region off first, and the browser's move keys move it,
+    // unless the page binds the key: its command then moves the cursor by
+    // passing the key on (pressKey).
     const point = where.includes("list") ? page.page.point : undefined;
     if (point && quits(name) && point.drop()) {
       e.preventDefault();
       return;
     }
-    const moves = point ? MOVE_KEYS[name] : undefined;
+    const moves =
+      point && !commandOf(name, where) ? MOVE_KEYS[name] : undefined;
     if (moves && point?.commands[moves]) {
       e.preventDefault();
       run(page, moves);
@@ -4426,8 +4431,9 @@ function pressKey(
       return;
     }
     // The keys before the last of a sequence went to the page, so only a
-    // single key passes.
+    // single key passes, and a move key moves the page's cursor.
     if (!passed || hadPrefix) prevent();
+    else if (handleUnbound(page, name, where, found.arg, [], true)) prevent();
     return;
   }
   prevent();

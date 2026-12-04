@@ -22,6 +22,7 @@ import {
   type TextRange,
 } from "../view/notes.ts";
 import type { TextEditor } from "./agent-panel.ts";
+import type { TextSelection } from "./buffers.ts";
 import type { PrefixArg } from "./keys.ts";
 import { showMenu } from "./menu.ts";
 import {
@@ -97,6 +98,8 @@ export interface Margin {
   leave(back?: boolean): boolean;
   /** The selection goes to the block with the key `key`: the keys leave a note of another block. */
   selected(key: string | undefined): void;
+  /** Back into the note whose text `saved` names, with the cursor there, as a window's place keeps it. */
+  restoreTo(saved: TextSelection): void;
   /** N: a new note on a block, which marks a range of its text or none, and its edit starts. */
   write(source: SourceRequest): Promise<void>;
   /** The edited note's editor while its field has the focus: the writing keys act on it. */
@@ -516,7 +519,6 @@ export function createMargin(options: {
       el.classList.toggle("selected", id === current);
   }
 
-  /** The keys go into the note `id`, with the point where it last was there, or at its start. */
   /**
    * Gives the keys to the note, also from the prompt box, with the cursor at
    * the start of its text, in view: a pick of C-c n l can be far away. The
@@ -826,6 +828,9 @@ export function createMargin(options: {
       const entry = el?.closest<HTMLElement>("#entries > .entry");
       if (current !== null && entry?.dataset.key !== key) leave(false);
       queueMicrotask(placeCommands);
+    },
+    restoreTo: (saved) => {
+      if (into(saved.focus.key.slice("note:".length))) point.restoreTo(saved);
     },
     write,
     focusedText: () => {

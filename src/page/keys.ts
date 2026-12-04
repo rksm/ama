@@ -2598,15 +2598,11 @@ export const NOTES = [
     title: "Moving",
     context: "list",
     commands: [
-      {
-        name: "next-row",
-        label: "Next note or group heading",
-        keys: ["n", "↓"],
-      },
+      { name: "next-row", label: "Next note or group heading", keys: ["n"] },
       {
         name: "previous-row",
         label: "Previous note or group heading",
-        keys: ["p", "↑"],
+        keys: ["p"],
       },
       { name: "next-group", label: "Next group", keys: ["M-n"] },
       { name: "previous-group", label: "Previous group", keys: ["M-p"] },
@@ -2626,11 +2622,11 @@ export const NOTES = [
         label: "Jump to a group or a note of the list",
         keys: ["M-j"],
       },
-      { name: "first-row", label: "First note", keys: ["M-<", "Home"] },
+      { name: "first-row", label: "First note", keys: ["M-<"] },
       {
         name: "last-row",
         label: "The end of the last note's text",
-        keys: ["M->", "End"],
+        keys: ["M->"],
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
@@ -2654,6 +2650,24 @@ export const NOTES = [
         name: "toggle-fold-all",
         label: "Fold all groups, or unfold all when all are folded",
         keys: ["S-TAB"],
+      },
+      {
+        name: "fold",
+        label:
+          "On a group's heading: fold the group. Elsewhere it moves the cursor",
+        keys: ["←"],
+      },
+      {
+        name: "unfold",
+        label:
+          "On a folded group's heading: unfold the group. Elsewhere it moves the cursor",
+        keys: ["→"],
+      },
+      {
+        name: "delete-section",
+        label:
+          "On a section's heading: delete the notes that the section lists, after a question",
+        keys: ["k", "C-c C-d"],
       },
       {
         name: "rename-section",

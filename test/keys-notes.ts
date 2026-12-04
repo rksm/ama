@@ -700,15 +700,24 @@ test("in a narrow window, a note stands under its block's text", async () => {
   );
 });
 
-test("j in a note beside its block shows the note on the notes page", async () => {
+test("j in a note beside its block shows the note on the notes page, and back the cursor is in the note again", async () => {
   await selectBlock(RELAY);
   await press("C-c n o");
   await until(`${noteEl(plan)}.classList.contains("selected")`);
+  await press("C-f");
+  await press("C-f");
+  const there = await js<string | null>(AFTER_POINT);
   await press("j");
   await until(`location.pathname === "/notes"`);
   await until(
     `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
   );
+  // Back, as M-← in the app.
+  await js("history.back()");
+  await until(`location.pathname === "/agents/local/work"`);
+  await until(`${noteEl(plan)}?.classList.contains("selected")`);
+  expect((await point()).inNote).toBe(true);
+  expect(await js<string | null>(AFTER_POINT)).toBe(there);
 });
 
 test("a closed agent's conversation shows its notes too", async () => {
@@ -896,6 +905,62 @@ test("the cursor moves onto a section's heading, and RET there renames the secti
   await until(
     `document.getElementById("echo").textContent.includes("agent's name")`,
   );
+});
+
+test("k on a section's heading asks to delete the notes that the section lists, and y deletes them", async () => {
+  for (const title of ["One", "Two"])
+    await api("api/notes", { body: `# ${title}\n`, section: "Scratch" });
+  const SCRATCH = `document.querySelector('.np-group[data-key="g|n:Scratch"]')`;
+  await until(`!!${SCRATCH}`);
+  await press("M-<");
+  for (
+    let i = 0;
+    i < 30 && !(await js<boolean>(`${SCRATCH}.classList.contains("selected")`));
+    i++
+  )
+    await press("n");
+  const question = () =>
+    js<string>(
+      `[...document.querySelectorAll("dialog.confirm")].find((d) => d.open)?.querySelector("strong").textContent ?? ""`,
+    );
+  await press("k");
+  await until(confirming("Scratch"));
+  expect(await question()).toBe("Delete the section's 2 notes?");
+  await press("n");
+  await until(`!${confirming()}`);
+  expect((await notes()).filter((n) => n.section === "Scratch")).toHaveLength(
+    2,
+  );
+  await press("k");
+  await until(confirming("Scratch"));
+  await press("y");
+  await waitFor(
+    async () => !(await notes()).some((n) => n.section === "Scratch"),
+    "the section's notes gone",
+  );
+  await until(`!${SCRATCH}`);
+});
+
+test("← and → fold and unfold a group on its heading, and elsewhere move the cursor", async () => {
+  const HEADING = `document.querySelector(".np-group.selected")`;
+  await press("M-<");
+  await until(`!!${HEADING}`);
+  await press("<left>");
+  await until(`${HEADING}?.classList.contains("folded")`);
+  await press("<right>");
+  await until(`${HEADING}?.classList.contains("folded") === false`);
+  // On an open heading, → moves the cursor: the heading keeps the selection.
+  await press("<right>");
+  expect(await js<boolean>(`${HEADING}?.classList.contains("folded")`)).toBe(
+    false,
+  );
+  await press("n");
+  await until(`!!document.querySelector(".np-note.selected")`);
+  const start = await js<string>(AFTER_POINT);
+  await press("<right>");
+  expect(await js<string>(AFTER_POINT)).toBe(start.slice(1));
+  await press("<left>");
+  expect(await js<string>(AFTER_POINT)).toBe(start);
 });
 
 test("M-> puts the cursor at the end of the last note's text", async () => {

@@ -56,6 +56,7 @@ import {
   copyToClipboard,
   echo,
   fieldText,
+  PASS,
   type Run,
   registerKeys,
   showTitle,
@@ -67,6 +68,7 @@ import {
   createNote,
   deleteDialogKey,
   deleteNote,
+  deleteSection,
   doneBox,
   dropsSelection,
   editNoteLabels,
@@ -494,6 +496,25 @@ export function openNotes(
     function removeNote(note: Note): void {
       if (editor.current()) leaveEdit();
       deleteNote(note, signal);
+    }
+
+    /** k on a section's heading: asks whether to delete the notes that the section lists. */
+    function removeSection(): void {
+      const key = keys.selectedItem()?.key;
+      if (grouping !== "section" || !key || !isHeading(key)) {
+        say("k deletes a section's notes on its heading");
+        return;
+      }
+      if (editor.current()) leaveEdit();
+      const group = groupOfKey(key);
+      const notes = groups().find((g) => g.key === group)?.notes ?? [];
+      const name = group.startsWith("n:")
+        ? decodeURIComponent(group.slice(2))
+        : group === "c:"
+          ? "No section"
+          : (notes[0]?.sources[0]?.agent ?? group.slice(2));
+      if (notes.length) deleteSection(name, notes, signal);
+      else say("The section lists no notes");
     }
 
     // ---------------------------------------------------------------------
@@ -1418,6 +1439,20 @@ export function openNotes(
         if (isHeading(key) && key) toggleFold(groupOfKey(key));
         else say("TAB folds a group on its heading");
       },
+      // On a group's heading, ← folds the group and → unfolds it. Elsewhere,
+      // and where there is nothing to fold or unfold, they move the cursor.
+      fold: () => {
+        const key = keys.selectedItem()?.key;
+        if (!key || !isHeading(key) || folded.has(groupOfKey(key))) return PASS;
+        toggleFold(groupOfKey(key));
+      },
+      unfold: () => {
+        const key = keys.selectedItem()?.key;
+        if (!key || !isHeading(key) || !folded.has(groupOfKey(key)))
+          return PASS;
+        toggleFold(groupOfKey(key));
+      },
+      "delete-section": () => removeSection(),
       "toggle-fold-all": () => toggleFoldAll(),
       "backward-block": (arg) => blockMove("backward", arg),
       "forward-block": (arg) => blockMove("forward", arg),
