@@ -284,15 +284,15 @@ export function createMargin(options: {
     return text ? rangeIn(text, mark.range) : null;
   }
 
-  /** The ranges that this view adds to the document's highlight of marked text. */
-  const marked = new Set<Range>();
-  function highlight(ranges: Range[]): void {
+  /** The ranges that this view adds to the document's highlight of marked text, each with the ID of the note that marks it. */
+  const marked = new Map<Range, string>();
+  function highlight(ranges: [Range, string][]): void {
     const all = CSS.highlights.get(MARKED) ?? new Highlight();
-    for (const range of marked) all.delete(range);
+    for (const range of marked.keys()) all.delete(range);
     marked.clear();
-    for (const range of ranges) {
+    for (const [range, id] of ranges) {
       all.add(range);
-      marked.add(range);
+      marked.set(range, id);
     }
     CSS.highlights.set(MARKED, all);
   }
@@ -385,9 +385,12 @@ export function createMargin(options: {
     // The text that the shown notes mark.
     highlight(
       shows && agent
-        ? notes
-            .flatMap((note) => marksOf(note, agent))
-            .flatMap((mark) => markedRange(mark) ?? [])
+        ? notes.flatMap((note) =>
+            marksOf(note, agent).flatMap((mark) => {
+              const range = markedRange(mark);
+              return range ? [[range, note.id] as [Range, string]] : [];
+            }),
+          )
         : [],
     );
     if (current !== null && !keep.has(current)) {
@@ -694,6 +697,33 @@ export function createMargin(options: {
       { signal },
     );
   }
+
+  // The pointer over a block's marked text lights the note that marks it.
+  function light(ids: string[]): void {
+    for (const [id, { el }] of shown)
+      el.classList.toggle("lit", ids.includes(id));
+  }
+  view.addEventListener(
+    "pointermove",
+    (e) => {
+      const inText = (e.target as Element).closest?.(".entry > .markdown");
+      const under = (range: Range) =>
+        [...range.getClientRects()].some(
+          (r) =>
+            r.left <= e.clientX &&
+            e.clientX <= r.right &&
+            r.top <= e.clientY &&
+            e.clientY <= r.bottom,
+        );
+      light(
+        inText
+          ? [...marked].flatMap(([range, id]) => (under(range) ? [id] : []))
+          : [],
+      );
+    },
+    { signal },
+  );
+  view.addEventListener("pointerleave", () => light([]), { signal });
 
   // A click into a note gives it the keys, and a click on its buttons acts on it.
   view.addEventListener(

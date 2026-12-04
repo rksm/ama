@@ -359,6 +359,11 @@
     outline: 1px solid color-mix(in srgb, var(--note) 70%, transparent);
     outline-offset: -1px;
   }
+  /* The pointer is over the text that the note marks: the note takes the
+     color of that text's highlight (style.css). */
+  .mnote.lit {
+    background: color-mix(in srgb, var(--note) 28%, transparent);
+  }
   .mnote .note-text {
     --size: 15px;
     --lh: 23px;

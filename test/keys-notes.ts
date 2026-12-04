@@ -670,7 +670,7 @@ test("M-. in a note goes to the text that it marks, and M-, back to the same pla
   await until(`!${noteEl(marked)}.classList.contains("selected")`);
 });
 
-test("C-c n o and s-f in marked text step into the note that marks it, and elsewhere into the first note", async () => {
+test("C-c n o and s-f in marked text step into the note that marks it, and elsewhere into the first note, and the pointer over marked text lights its note", async () => {
   const text = await js<string>(
     `${entryOf(TESTS)}.querySelector(".markdown").textContent`,
   );
@@ -708,6 +708,29 @@ test("C-c n o and s-f in marked text step into the note that marks it, and elsew
   await into(text.indexOf("the fake harness") + 4, "C-c n o", marked);
   // Outside the marked texts: the first note beside the block.
   await into(0, "C-c n o", marked);
+  /** Moves the pointer onto the character `offset` of the block's text, or else onto the block's head. */
+  const hover = async (offset?: number) => {
+    const { x, y } = await js<{ x: number; y: number }>(`(() => {
+      const entry = ${entryOf(TESTS)};
+      let box = entry.querySelector(".head").getBoundingClientRect();
+      if (${offset ?? -1} >= 0) {
+        const node = document.createTreeWalker(entry.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
+        const r = document.createRange();
+        r.setStart(node, ${offset ?? 0});
+        r.setEnd(node, ${(offset ?? 0) + 1});
+        box = r.getBoundingClientRect();
+      }
+      return { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+    })()`);
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  };
+  const lit = (id: string) => `${noteEl(id)}.classList.contains("lit")`;
+  await hover(at + 4);
+  await until(`${lit(second)} && !${lit(marked)}`);
+  await hover(text.indexOf("the fake harness") + 4);
+  await until(`${lit(marked)} && !${lit(second)}`);
+  await hover();
+  await until(`!${lit(marked)} && !${lit(second)}`);
   await api(`api/notes/${second}`, { action: "delete" });
   await until(`!${noteEl(second)}`);
 });
