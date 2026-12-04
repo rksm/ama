@@ -4283,8 +4283,11 @@ document.addEventListener("keydown", (e) => {
     lastKey = firstKey(name, field, e.timeStamp);
   }
   // A button that TAB reached in an item selects that item, so the keys
-  // act where the focus ring is.
-  const item = document.activeElement?.closest<HTMLElement>(page.page.items);
+  // act where the focus ring is. A text field in an item, as a note's edit
+  // beside its block, keeps the selection and the note's own mark.
+  const item = isTextField(document.activeElement)
+    ? null
+    : document.activeElement?.closest<HTMLElement>(page.page.items);
   if (item && page.root.contains(item)) page.select(item.dataset.key);
   if (!unfinished) {
     // RET in a search field confirms the search: the field keeps its
