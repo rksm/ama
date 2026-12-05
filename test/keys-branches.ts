@@ -262,6 +262,17 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
   expect(await text(".side-box .side-title .muted")).toMatch(
     /^at turn 2, "Start with A\. Keep the patch small\.", not kept/,
   );
+  // From the prompt box, which asks the side chat, C-c g m offers to keep it.
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await press("C-c g m");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  expect(await text(".menu:popover-open .menu-note")).toBe(
+    "A side chat is no merge source until it is kept as a branch",
+  );
+  expect(await menuItems()).toEqual(["Keep the side chat as a branchb"]);
+  await press("ESC");
+  await until(`!document.querySelector(".menu:popover-open")`);
+  await js(`document.activeElement?.blur()`);
   await press("ESC");
   await press("C-c g z");
   await until(`!!document.querySelector(".menu:popover-open")`);

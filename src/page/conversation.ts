@@ -238,7 +238,7 @@ import {
   switchMode,
 } from "./runner-actions.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
-import { exchangeText, sideExchangeOf } from "./side.ts";
+import { exchangeText, sideExchangeOf, sideOpen } from "./side.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -3514,7 +3514,8 @@ export function openConversation(
 
     /**
      * Opens a menu of branch-commands.ts for the selected block: this
-     * conversation is the current branch, and the branch at point.
+     * conversation is the current branch, and the branch at point, or its
+     * side chat while the prompt box has the focus and asks the side chat.
      */
     function branchMenu(open: (at: BranchAt) => void): void {
       if (!family) {
@@ -3527,6 +3528,9 @@ export function openConversation(
         family,
         branch: pane,
         block: selected && { at: selected.at, n: selected.n },
+        side:
+          sideOpen(`${machine}/${pane}`) &&
+          !!byId("dock")?.contains(document.activeElement),
         current: pane,
         anchor:
           selectedBlock()?.querySelector<HTMLElement>(":scope > .head") ??

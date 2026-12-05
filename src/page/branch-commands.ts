@@ -43,6 +43,8 @@ export interface BranchAt {
    * read only its offset and place.
    */
   block: Pick<EntryRef, "at" | "n"> | null;
+  /** Whether point is on the side chat of that branch's agent, not on the branch. */
+  side?: boolean;
   /** The key of the current branch: the one whose conversation last had the cursor. */
   current: string;
   /** The element that the menu hangs from, such as the row or the selected block. */
@@ -200,6 +202,10 @@ export function openMergeMenu(at: BranchAt): void {
     echo("The log does not know this branch yet");
     return;
   }
+  if (at.side) {
+    openSideKeep(at, point);
+    return;
+  }
   const source = point.id !== current.id ? nameOf(point) : "a branch";
   const into = (way: MergeWay) => () => mergeInto(at, way);
   openMenu(at, MERGE_MENU, "merge-menu", `Merge into ${nameOf(current)}`, {
@@ -352,6 +358,28 @@ export function openSideMenu(at: BranchAt): void {
       },
     },
   });
+}
+
+/** The merge menu on a side chat: it merges nothing until it is a branch, so the menu offers to keep it as one. */
+function openSideKeep(at: BranchAt, branch: BranchJson): void {
+  const agent = branchOf(at, branch.conversation);
+  const key = agent?.agent && `${machineLabel(at)}/${agent.id}`;
+  if (!agent || !key || !hasSide(key)) {
+    echo("This branch has no side chat");
+    return;
+  }
+  openMenu(
+    at,
+    SIDE_MENU,
+    "side-menu",
+    "A side chat is no merge source until it is kept as a branch",
+    {
+      "side-keep": {
+        disabled: !isOpen(agent),
+        run: () => keepSide(at, agent, key),
+      },
+    },
+  );
 }
 
 /** Opens the branch dialog with the side chat as the branch's first prompt, after the block where it was asked. */
