@@ -258,6 +258,21 @@
     color: var(--branch);
     font-weight: 500;
   }
+  /* A source whose turns went into another conversation by a merge. */
+  .merged-tag {
+    display: inline-block;
+    margin-left: 1ch;
+    padding: 0 5px;
+    border: 1px solid var(--branch);
+    border-radius: 3px;
+    color: var(--branch);
+    font: 500 12px / 17px var(--mono);
+    white-space: nowrap;
+    vertical-align: 1px;
+  }
+  td.text .merged-tag {
+    margin: 0 1ch 0 0;
+  }
   /* What a folded row shows of the rows under it: their number and a
      square in each one's status. In the name's cell it is a button that
      unfolds them. */
@@ -601,7 +616,7 @@
     #agents .guides {
       --at: 50%;
     }
-    #agents td.pane .fold-sum {
+    #agents td.pane :is(.fold-sum, .merged-tag) {
       display: none;
     }
   }

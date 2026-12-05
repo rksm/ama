@@ -26,6 +26,7 @@ import {
   type AgentRecord,
   type BranchLink,
   type ConversationRef,
+  type MergeNote,
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
@@ -136,6 +137,8 @@ export interface RunnerFields {
    * entries from before 2026-12-05.
    */
   branch?: BranchLink;
+  /** The newest merge from each source that went into the agent's conversation (the record's merges). */
+  merges?: MergeNote[];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -388,6 +391,7 @@ export function agentOf(record: AgentRecord): RecordView {
       background: record.background ?? [],
       ...(record.mcpIssues?.length && { mcpIssues: record.mcpIssues }),
       ...(record.branch && { branch: record.branch }),
+      ...(record.merges?.length && { merges: record.merges }),
     },
   };
 }

@@ -13,6 +13,7 @@
 // agent panel.
 
 import type { PendingQuestion } from "../conversation/question.ts";
+import type { MergeNote } from "../runner/record.ts";
 import type {
   AgentView,
   Change,
@@ -653,6 +654,43 @@ export function openOverview(
     }
 
     /**
+     * The marks of a row's merges, from the records' notes: on a source, a
+     * tag, the agent that its turns went into, and how many turns it ended
+     * since, and on a target, its newest merge.
+     */
+    function mergeMarks(row: Row): { tag: string; lines: string } {
+      const now = Date.now();
+      const line = (html: string, title: string) =>
+        `<span class="meta lineage" title="${esc(title)}">${html}</span>`;
+      let tag = "";
+      let lines = "";
+      const into = mergedInto.get(agentKey(row));
+      if (into) {
+        const target =
+          into.target.agent.record.name || into.target.agent.record.id;
+        const since =
+          into.note.turns === null
+            ? 0
+            : row.agent.record.runner.turns - into.note.turns;
+        const title = `Merged into ${target} on ${when(into.note.at)}${since > 0 ? `, and ended ${since} ${since === 1 ? "turn" : "turns"} since` : ""}`;
+        tag = `<span class="merged-tag" title="${esc(title)}">⇢ merged</span>`;
+        lines += line(
+          `⇢ <b>${esc(target)}</b> ${esc(age(into.note.at, now))}${since > 0 ? ` · ${since} ${since === 1 ? "turn" : "turns"} since` : ""}`,
+          title,
+        );
+      }
+      const [newest] = (row.agent.record.runner.merges ?? []).toSorted(
+        (a, b) => b.at - a.at,
+      );
+      if (newest)
+        lines += line(
+          `⇠ merged <b>${esc(newest.name)}</b> ${esc(age(newest.at, now))}`,
+          `The newest merge into this conversation: ${newest.name}, on ${when(newest.at)}`,
+        );
+      return { tag, lines };
+    }
+
+    /**
      * What a folded row shows of the rows below it: their number, a square
      * in each one's status, and the unread dot when one of them is unread. A
      * click unfolds them.
@@ -680,6 +718,7 @@ export function openOverview(
     function rowHtml(row: Row, group: string, at?: Placed): string {
       const { record, progress, error, outdated } = row.agent;
       const { mark, lineage } = lineageHtml(row, at);
+      const merges = mergeMarks(row);
       const guides = at ? guidesHtml(at.guides) : "";
       const depth = at?.guides.length
         ? ` style="--depth: ${at.guides.length}"`
@@ -794,7 +833,7 @@ export function openOverview(
             ? ""
             : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
         const what = at?.node.listed === false ? UNLISTED : work;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -836,14 +875,14 @@ export function openOverview(
         .join("\n");
       const text = workLink(
         conversationUrl(row),
-        `${foldedInLink}${shown ? fmt(shown) : `<span class="muted">—</span>`}`,
+        `${merges.tag}${foldedInLink}${shown ? fmt(shown) : `<span class="muted">—</span>`}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
       return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${waiting}>
       <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}</td>
+      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
@@ -985,6 +1024,15 @@ export function openOverview(
     function bodyHtml(groups: RowGroup[], all: readonly Row[]): string {
       placed = new Map();
       parentOf = parents(all);
+      // Each source's newest merge, with the agent that it went into.
+      mergedInto = new Map();
+      for (const target of all)
+        for (const note of target.agent.record.runner.merges ?? []) {
+          const key = `agent ${target.target.id}/${note.source}`;
+          const known = mergedInto.get(key);
+          if (!known || known.note.at < note.at)
+            mergedInto.set(key, { target, note });
+        }
       if (!groups.length)
         return `<tr><td colspan="${columnCount()}" class="empty">No agents match these filters.</td></tr>`;
       return groups
@@ -3077,6 +3125,8 @@ export function openOverview(
     let placed = new Map<string, Placed>();
     /** Each row's parent among the agents of the last render. */
     let parentOf = parents([]);
+    /** Each merged source's newest merge and its target, by the source's row key. */
+    let mergedInto = new Map<string, { target: Row; note: MergeNote }>();
     /** All listed agents of the last render, also those that the filters hide. */
     let listedRows: Row[] = [];
 

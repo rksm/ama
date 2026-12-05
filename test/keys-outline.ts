@@ -322,3 +322,20 @@ test("C-x g shows the selected agent's conversation with the log of its branches
     ),
   ).toContain("token in header");
 });
+
+test("a merge marks its source's row and its target's row", async () => {
+  const merged = await post("api/agents/local/relay/merge", {
+    source: b,
+    way: "message",
+    text: "B works: the going-away frame is in.",
+  });
+  expect(merged.ok).toBe(true);
+  await overview("?sort=age-desc");
+  const lines = (id: string) =>
+    js<string[]>(
+      `[...${row(id)}.querySelectorAll(".lineage")].map((line) => line.textContent)`,
+    );
+  await until(`!!${row(b)}.querySelector("td.pane .merged-tag")`);
+  expect(await lines(b)).toEqual(["⑂ turn 2", "⇢ relay reconnect just now"]);
+  expect(await lines("relay")).toEqual(["⇠ merged reconnect B just now"]);
+});

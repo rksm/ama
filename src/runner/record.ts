@@ -96,8 +96,25 @@ export interface AgentRecord {
    * agent, and in a record of an older runner.
    */
   branch?: BranchLink;
+  /**
+   * The newest merge from each source that went into the agent's
+   * conversation, for the overview's marks (BRIEF.org, "On the overview").
+   * Absent before the first merge, and in a record of an older runner.
+   */
+  merges?: MergeNote[];
   /** Null while the agent is open. */
   closed: Closed | null;
+}
+
+/** A merge that went into an agent's conversation. */
+export interface MergeNote {
+  /** The ID of the agent whose turns the merge brought, on this machine. */
+  source: string;
+  /** The source's name then. */
+  name: string;
+  at: number;
+  /** How many turns the source had ended then, or null when its record was gone. */
+  turns: number | null;
 }
 
 /**
@@ -565,6 +582,16 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       }),
     )(v),
   branch: (v) => v === undefined || isBranchLink(v),
+  merges: (v) =>
+    v === undefined ||
+    isList(
+      hasFields({
+        source: isText,
+        name: isText,
+        at: isTime,
+        turns: orNull(isCount),
+      }),
+    )(v),
   closed: orNull(
     hasFields({
       at: isTime,

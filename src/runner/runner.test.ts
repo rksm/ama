@@ -2534,6 +2534,7 @@ test("a merge of turns appends the source's new turns as history, and starts no 
     activity: "idle",
     queue: [],
     conversation: record.conversation,
+    merges: [{ source: "source-agent", name: "the source", turns: null }],
   });
   // The target reads the merge's divider, the merged turns, and its end.
   const conversation = after.conversation as Conversation;
@@ -2743,7 +2744,20 @@ test("a merge by message or by blocks is a prompt with the merge's marker", asyn
     }),
   ).toMatchObject({ ok: true, as: "prompt" });
   // The fake got both as prompts, one after the other.
-  await until(agent, (r) => r.turns === 2 && r.activity === "idle");
+  const done = await until(
+    agent,
+    (r) => r.turns === 2 && r.activity === "idle",
+  );
+  // The record notes the newest merge of the source, for the overview's
+  // marks. The source has no record here, so its turns are unknown.
+  expect(done.merges).toEqual([
+    {
+      source: "source-agent",
+      name: "the source",
+      at: expect.any(Number),
+      turns: null,
+    },
+  ]);
   const log = readFileSync(join(agent.dir, "runner.log"), "utf8");
   expect(log).toContain("We found the leak.");
   expect(log).toContain("--- Claude Code · opus");

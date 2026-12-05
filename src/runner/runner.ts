@@ -838,8 +838,31 @@ export async function startRunner(
       return errorMessage(err);
     }
     record.queue = record.queue.filter((p) => p !== prompt);
+    // A merge as a prompt went in.
+    const merged = readMergeMarker(prompt.text);
+    if (merged) await noteMerge(merged.marker.source);
     await saveAndLog();
     return null;
+  }
+
+  /**
+   * Notes a merge that went into the conversation in the record, for the
+   * overview's marks: its source, the time, and how many turns the source
+   * had ended then. The record keeps the newest merge of each source. The
+   * caller saves the record.
+   */
+  async function noteMerge({
+    agent,
+    name,
+  }: {
+    agent: string;
+    name: string;
+  }): Promise<void> {
+    const source = await readRecord(agentDir(paths, agent)).catch(() => null);
+    record.merges = [
+      ...(record.merges ?? []).filter((merge) => merge.source !== agent),
+      { source: agent, name, at: Date.now(), turns: source?.turns ?? null },
+    ];
   }
 
   /**
@@ -904,6 +927,7 @@ export async function startRunner(
         end: mergeEndText(merge.id, source.name),
       });
       record.seq += 1;
+      await noteMerge(source);
       log(`merged ${items.length} items of ${source.agent} as ${merge.id}`);
     } finally {
       record.queue = record.queue.filter((p) => p !== queued);
