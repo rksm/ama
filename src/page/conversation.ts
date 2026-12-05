@@ -1901,23 +1901,44 @@ export function openConversation(
         !agent || boxed || (!isUnread(agent) && !canMarkUnread(agent));
       unread.title = `Mark unread and go back${unreadKey ? ` (${unreadKey})` : ""}`;
 
+      const currentSubagent =
+        subagentId === null
+          ? null
+          : (subagentList?.subagents.find((s) => s.id === subagentId) ?? null);
+
       const model = byId<HTMLButtonElement>("model");
-      // A closed agent shows the model it closed with, which has no switch.
-      const setting = agent ? agent.model : closedEntry?.model;
+      // A closed agent or a subagent shows its model and effort without a switch.
+      const setting = agent
+        ? agent.model
+        : closedEntry
+          ? closedEntry.model
+          : currentSubagent?.model;
       model.hidden = !agent && !setting;
       model.disabled = !agent;
       model.title = agent
         ? "Switch the model and the effort (m)"
-        : "The model and effort when the agent closed";
+        : subagentId !== null
+          ? "The subagent's model and effort"
+          : "The model and effort when the agent closed";
       // A narrow line drops the effort, and then shows the name short (fitBar).
-      const modelName = setting?.model ?? "model";
+      const modelName = setting?.model ?? (agent ? "model" : null);
       const modelText = el("span", "clip");
       modelText.title = [modelName, setting?.effort].filter((p) => p).join(" ");
       modelText.append(
-        el("span", "model-name", modelName),
-        el("span", "model-short", shortModel(modelName)),
+        ...(modelName
+          ? [
+              el("span", "model-name", modelName),
+              el("span", "model-short", shortModel(modelName)),
+            ]
+          : []),
         ...(setting?.effort
-          ? [el("span", "effort", ` ${setting.effort}`)]
+          ? [
+              el(
+                "span",
+                modelName ? "effort" : "",
+                modelName ? ` ${setting.effort}` : setting.effort,
+              ),
+            ]
           : []),
       );
       model.replaceChildren(
@@ -1926,7 +1947,11 @@ export function openConversation(
       );
 
       const context = byId("context");
-      const use = agent ? agent.context : closedEntry?.context;
+      const use = agent
+        ? agent.context
+        : closedEntry
+          ? closedEntry.context
+          : currentSubagent?.context;
       context.hidden = !use;
       if (use) {
         const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
@@ -4570,6 +4595,7 @@ export function openConversation(
             ? "1 subagent"
             : `${listed.length} subagents`;
       subagentsButton.replaceChildren(count, " ", el("span", "drop", "▾"));
+      const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
       const rows = subagentRows(listed).map(({ subagent, level }) => {
         const row = el("a", "subagent");
         row.href = agentPage("subagents", subagent.id);
@@ -4581,6 +4607,40 @@ export function openConversation(
         row.append(label);
         if (subagent.description) {
           row.append(el("span", "description", subagent.description));
+        }
+        const usageParts: (Node | string)[] = [];
+        const modelLabel = [subagent.model?.model, subagent.model?.effort]
+          .filter((p): p is string => Boolean(p))
+          .join(" ");
+        if (modelLabel) {
+          const m = el("span", "subagent-model", modelLabel);
+          m.title = "Model and reasoning effort";
+          usageParts.push(m);
+        }
+        if (subagent.context) {
+          const use = subagent.context;
+          const counts = use.window
+            ? `${k(use.tokens)} of ${k(use.window)}`
+            : `${k(use.tokens)} tokens`;
+          const ctx = el("span", "subagent-context");
+          ctx.title = `Context: ${counts}. ${contextTitle(use)}`;
+          if (use.window) {
+            const percent = Math.round((100 * use.tokens) / use.window);
+            const gauge = el("span", "gauge");
+            gauge.append(el("span"));
+            (gauge.firstChild as HTMLElement).style.width =
+              `${Math.min(100, percent)}%`;
+            ctx.append("context", gauge, `${percent}% (${counts})`);
+          } else {
+            ctx.append(`context ${counts}`);
+          }
+          if (usageParts.length) usageParts.push("·");
+          usageParts.push(ctx);
+        }
+        if (usageParts.length) {
+          const meta = el("span", "facts subagent-meta");
+          meta.append(...usageParts);
+          row.append(meta);
         }
         const facts = [
           subagent.startedAt === null

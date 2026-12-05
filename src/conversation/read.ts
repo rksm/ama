@@ -1643,16 +1643,15 @@ export function piSessionsRoot(path: string): string {
 }
 
 /**
- * The context window of a Pi model, `<provider>/<id>`, from Pi's model
- * catalog on the agent's machine, or null when the catalog does not list
- * it. The catalog sits in Pi's agent folder, above its sessions folder.
+ * The context windows of all Pi models (`<provider>/<id>`) from Pi's model
+ * catalog on the agent's machine. The catalog sits in Pi's agent folder,
+ * above its sessions folder.
  */
-export async function piContextWindow(
+export async function piContextWindows(
   sessionPath: string,
-  model: string,
   ssh: Ssh,
   signal?: AbortSignal,
-): Promise<number | null> {
+): Promise<Map<string, number>> {
   const folder = piSessionsRoot(sessionPath).split("/").slice(0, -1).join("/");
   const file = shellQuote(`${folder}/models-store.json`);
   // lessismore: reads the whole catalog, 600 kB, at each read. Revisit when
@@ -1662,7 +1661,8 @@ export async function piContextWindow(
     ssh,
     signal,
   );
-  if (text === null) return null;
+  const windows = new Map<string, number>();
+  if (text === null) return windows;
   type Catalog = Record<
     string,
     { models?: { id?: unknown; contextWindow?: unknown }[] }
@@ -1671,15 +1671,34 @@ export async function piContextWindow(
     for (const [provider, { models }] of Object.entries(
       JSON.parse(text) as Catalog,
     )) {
-      const found = models?.find((m) => `${provider}/${m.id}` === model);
-      const window = found?.contextWindow;
-      if (found)
-        return typeof window === "number" && window > 0 ? window : null;
+      for (const m of models ?? []) {
+        if (
+          typeof m.id === "string" &&
+          typeof m.contextWindow === "number" &&
+          m.contextWindow > 0
+        ) {
+          windows.set(`${provider}/${m.id}`, m.contextWindow);
+        }
+      }
     }
   } catch {
-    // A catalog that does not fit this shape gives no window.
+    // A catalog that does not fit this shape gives no windows.
   }
-  return null;
+  return windows;
+}
+
+/**
+ * The context window of a Pi model, `<provider>/<id>`, from Pi's model
+ * catalog on the agent's machine, or null when the catalog does not list
+ * it.
+ */
+export async function piContextWindow(
+  sessionPath: string,
+  model: string,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  return (await piContextWindows(sessionPath, ssh, signal)).get(model) ?? null;
 }
 
 /** The text of the line where a Codex child's own conversation starts (subagentBase). */

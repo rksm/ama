@@ -1518,6 +1518,25 @@
     font-size: 13px;
     color: var(--dim);
   }
+  .subagent .subagent-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.5ch;
+  }
+  .subagent .subagent-context {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5ch;
+  }
+  .subagent .subagent-context .gauge {
+    width: 6ch;
+    height: 7px;
+    background: color-mix(in oklab, var(--dim) 25%, transparent);
+  }
+  .subagent .subagent-context .gauge > span {
+    background: var(--dim);
+  }
   .subagents .error {
     margin: 4px 8px;
     color: var(--blocked);

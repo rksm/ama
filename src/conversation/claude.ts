@@ -51,7 +51,7 @@ type Usage = {
 // Haiku 5.5) has a context window of 1M tokens, and no line names it.
 // lessismore: one window for all Claude models. Revisit when an agent runs a
 // model with another window, such as Haiku 4.5 with 200k.
-const CONTEXT_WINDOW = 1_000_000;
+export const CONTEXT_WINDOW = 1_000_000;
 
 type Line = {
   type?: string;

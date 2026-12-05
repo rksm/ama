@@ -13,6 +13,8 @@ const subagent = (id: string, parent: string | null = null): Subagent => ({
   depth: parent === null ? 1 : 2,
   parent,
   call: null,
+  model: null,
+  context: null,
 });
 
 const order = (list: Subagent[]) =>
