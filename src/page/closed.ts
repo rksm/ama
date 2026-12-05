@@ -36,6 +36,8 @@ import {
   type BufferHandle,
   displayOtherWindow,
   go,
+  openAllNotes,
+  openAllPins,
   setAddress,
   type ViewStart,
 } from "./frame.ts";
@@ -59,9 +61,7 @@ import {
   restoreDialog,
 } from "./keyboard.ts";
 import { CLOSED, type PrefixArg } from "./keys.ts";
-import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openPalette, type PaletteEntry } from "./palette.ts";
 import { askFolder, askResumeFolder, resumeClosed } from "./resume.ts";
 import {
@@ -1238,11 +1238,8 @@ export function openClosed(
       "group-by": () => pickGroup(),
       search: () => searchBox.select(),
       overview: () => go(root, "/"),
-      stats: () => go(root, "/stats"),
-      quota: () => go(root, "/quota"),
-      notes: () => go(root, "/notes"),
-      "new-note": () => go(root, NEW_NOTE_ADDRESS),
-      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
     };
 
     /** The palette's entries after the commands. A choice works as if Robert made it on the page. */

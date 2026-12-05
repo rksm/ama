@@ -16,7 +16,11 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { TIMERS, type TimerName } from "../src/page/timers.ts";
 import { testMcpBackend } from "../src/server/fixtures/mcp.ts";
-import { cannedCalls, cannedProxy } from "../src/server/fixtures/quota.ts";
+import {
+  cannedCalls,
+  cannedProxy,
+  cannedUsage,
+} from "../src/server/fixtures/quota.ts";
 import type { Target } from "../src/server/machine.ts";
 import { type DashboardOptions, startDashboard } from "../src/server/server.ts";
 import type { FakeSession } from "./fake-session.ts";
@@ -75,6 +79,9 @@ export function startTestDashboard(
     // answers of 2026-11-28, moved to now. It reads no key, so a check that
     // shows the quota sets quota.key-file to any path.
     askQuota: cannedProxy(),
+    // A stand-in for the proxy's usage stream, which names no session
+    // unless a check passes its own.
+    watchUsage: cannedUsage(),
     // A stand-in, so that no check reads Robert's transcripts for the
     // quota's seed: a Claude Code call every 15 minutes for 8 days.
     readCalls: cannedCalls(),

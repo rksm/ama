@@ -133,6 +133,11 @@ export class QuotaEventLog {
     this.add({ kind: "patch", ...event });
   }
 
+  /** Records a change of the policy's priority that an override held off. */
+  held(event: Omit<Extract<QuotaPolicyEvent, { kind: "held" }>, "kind">) {
+    this.add({ kind: "held", ...event });
+  }
+
   /**
    * Records each cooldown that started and each balance that changed since
    * the last observation, for every account that is not disabled.
@@ -254,7 +259,7 @@ export class QuotaEventLog {
       else if (e.kind === "cooldown") {
         if (e.scope === "credential") pool.credentialCooldowns++;
         else pool.modelCooldowns++;
-      } else if (e.delta !== null && e.delta < 0)
+      } else if (e.kind === "credits" && e.delta !== null && e.delta < 0)
         pool.creditsSpent = (pool.creditsSpent ?? 0) - e.delta;
     }
     for (const pool of Object.values(byProvider))
@@ -283,6 +288,14 @@ function isEvent(e: unknown): e is QuotaPolicyEvent {
       text(v.reason) &&
       maybe(v.fromExcluded, models) &&
       maybe(v.toExcluded, models)
+    );
+  if (v.kind === "held")
+    return (
+      text(v.tier) &&
+      number(v.fromPriority) &&
+      number(v.toPriority) &&
+      number(v.override) &&
+      text(v.reason)
     );
   if (v.kind === "cooldown")
     return (

@@ -104,6 +104,11 @@ import {
   quotaPolicyFile,
 } from "./quota-policy.ts";
 import { type ReadCalls, readSpends } from "./quota-seed.ts";
+import {
+  ProxySessions,
+  type WatchUsage,
+  watchUsage,
+} from "./quota-sessions.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -184,6 +189,8 @@ export interface DashboardOptions {
   fetchPrices?: () => Promise<unknown>;
   /** Asks CLIProxyAPI for the quota (quota.ts). Tests pass a stand-in, so no check reaches the proxy. */
   askQuota?: AskProxy;
+  /** Subscribes to CLIProxyAPI's usage stream, for the sessions of each account (quota-sessions.ts). Tests pass a stand-in, so no check reaches the proxy. */
+  watchUsage?: WatchUsage;
   /** Reads a machine's model calls for the seed of the quota's history (quota-seed.ts). Tests pass a stand-in, so no check reads Robert's transcripts. */
   readCalls?: ReadCalls;
   /** Searches the sessions' transcripts on the machines for GET /api/search (search.ts). Tests pass a stand-in, so no check scans Robert's transcripts. */
@@ -367,6 +374,7 @@ export async function startDashboard(options: DashboardOptions) {
     options.askQuota,
     quotaHistory,
     quotaPolicy,
+    new ProxySessions(options.watchUsage ?? watchUsage),
   );
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());

@@ -98,6 +98,8 @@ import {
   displayOtherWindow,
   go,
   inActiveWindow,
+  openAllNotes,
+  openAllPins,
   remember,
   setAddress,
   type ViewHandle,
@@ -140,7 +142,6 @@ import {
 } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuOpen, showMenu } from "./menu.ts";
 import { moves } from "./motion.ts";
-import { NEW_NOTE_ADDRESS } from "./note.ts";
 import {
   openActions,
   openPalette,
@@ -3280,7 +3281,6 @@ export function openOverview(
         withAgent((r) => restartAgent(notice, signal, r.target.id, r.agent)),
       "manage-mcp": () =>
         withAgent((r) => openMcp(r.target.id, r.agent.record.id)),
-      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       "new-conversation": () =>
         withAgent((r) => newConversation(notice, signal, r.target.id, r.agent)),
       "change-folder": () =>
@@ -3386,6 +3386,8 @@ export function openOverview(
           openLinks(summary?.links ?? [], files, cwd, r.target.label, signal);
         }),
       conversation: () => withAgent((r) => go(root, conversationUrl(r))),
+      "conversation-other-window": () =>
+        withAgent((r) => displayOtherWindow(root, conversationUrl(r), true)),
       "display-other-window": () =>
         withAgent((r) => displayOtherWindow(root, conversationUrl(r))),
       narrow: () => {
@@ -3427,11 +3429,8 @@ export function openOverview(
         }),
       "sort-by": () => pickOption(sortItems(), "Sort by", signal),
       search: () => byId<HTMLInputElement>("q").select(),
-      "recently-closed": () => go(root, "/closed"),
-      stats: () => go(root, "/stats"),
-      quota: () => go(root, "/quota"),
-      notes: () => go(root, "/notes"),
-      "new-note": () => go(root, NEW_NOTE_ADDRESS),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
 
       send: () => agentPanel.send(),
       steer: () => agentPanel.steer(),

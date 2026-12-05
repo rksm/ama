@@ -26,12 +26,20 @@ import {
   type QuotaWindow,
   quotaPools,
 } from "../view/quota.ts";
-import type { ProxyRoutingConfig } from "../view/quota-policy.ts";
+import {
+  accountPolicyWindows,
+  type ProxyRoutingConfig,
+} from "../view/quota-policy.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
 import type { QuotaHistory } from "./quota-history.ts";
-import { type AuthFileFields, QuotaPolicyManager } from "./quota-policy.ts";
+import {
+  type AuthFileFields,
+  isOverridePriority,
+  QuotaPolicyManager,
+} from "./quota-policy.ts";
+import type { ProxySessions } from "./quota-sessions.ts";
 
 /** How often the server looks whether a page is open and the answer old. */
 const TICK_MS = 60_000;
@@ -61,11 +69,11 @@ export type AskProxy = (
   request: ProxyRequest,
 ) => Promise<unknown>;
 
-async function askProxy(
-  config: Config["quota"],
-  target: Target,
-  request: ProxyRequest,
-): Promise<unknown> {
+/**
+ * The proxy's management key from quota.key-file. A key of one line cannot
+ * end the quoted here-document that carries it early.
+ */
+export async function readKey(config: Config["quota"]): Promise<string> {
   const file = config.keyFile ?? "";
   const key = (
     await readFile(
@@ -73,10 +81,18 @@ async function askProxy(
       "utf8",
     )
   ).trim();
-  // A key of one line cannot end the quoted here-document early, and
-  // neither can a body of one line of JSON.
   if (!key || key.includes("\n"))
     throw new Error(`${file} holds no key of one line`);
+  return key;
+}
+
+async function askProxy(
+  config: Config["quota"],
+  target: Target,
+  request: ProxyRequest,
+): Promise<unknown> {
+  const key = await readKey(config);
+  // A body of one line of JSON cannot end its here-document early either.
   const url = shellQuote(`${config.url}/v0/management/${request.path}`);
   const curl = "curl -sS --fail-with-body --max-time 30 -H @/dev/fd/3";
   const script =
@@ -133,6 +149,8 @@ export class Quota {
     private readonly history?: QuotaHistory,
     /** Per-pool routing policy toggles and patch runner. */
     private readonly policy: QuotaPolicyManager = new QuotaPolicyManager(),
+    /** Which account served each session last; without it, an answer names no sessions. */
+    private readonly sessions: ProxySessions | null = null,
   ) {}
 
   get on(): boolean {
@@ -151,6 +169,7 @@ export class Quota {
   start(active: () => boolean): void {
     this.started = true;
     const check = () => {
+      if (!this.on) this.sessions?.stop();
       if (
         this.on &&
         (this.policy.hasActiveWork() || (this.config().autoRefresh && active()))
@@ -164,6 +183,7 @@ export class Quota {
 
   stop(): void {
     this.started = false;
+    this.sessions?.stop();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.wakeTimer) clearTimeout(this.wakeTimer);
@@ -257,6 +277,7 @@ export class Quota {
       config.machine === null ? t.ssh === null : t.label === config.machine,
     );
     if (!target) throw new Error(`no machine ${config.machine} to ask`);
+    this.sessions?.start(config, target);
     const fetchedAt = Date.now();
     const [answer, proxyRouting] = await Promise.all([
       this.ask(config, target, { path: "auth-files" }),
@@ -334,6 +355,10 @@ export class Quota {
     const quota = {
       fetchedAt,
       accounts,
+      // lessismore: the sessions are those of the last fetch, up to
+      // quota.refresh-minutes old. Revisit when the page shows them live.
+      sessions:
+        this.sessions?.list(fetchedAt, proxyRouting.sessionAffinityTtlMs) ?? [],
       pools: quotaPools(accounts, fetchedAt),
       policy: { ...policyView, proxyRouting },
     };
@@ -437,10 +462,29 @@ export class Quota {
       const provider = body.provider.trim();
       if (!provider) return errorResponse(400, "provider must be non-empty");
       this.policy.setEnabled(provider, body.enabled);
+    } else if (
+      typeof body.account === "string" &&
+      (body.priority === null || isOverridePriority(body.priority))
+    ) {
+      const now = Date.now();
+      const account = this.last?.accounts.find((a) => a.id === body.account);
+      if (!account)
+        return errorResponse(404, `No account ${body.account} in the quota`);
+      // The override lasts until the account's week resets, as the
+      // policy sees the week now.
+      this.policy.setOverride(
+        account.id,
+        body.priority === null
+          ? null
+          : {
+              priority: body.priority,
+              until: accountPolicyWindows(account, now).weekly?.resetAt ?? null,
+            },
+      );
     } else if (body.action !== "apply") {
       return errorResponse(
         400,
-        'Expected { "provider": string, "enabled": boolean } or { "action": "apply" }',
+        'Expected { "provider": string, "enabled": boolean }, { "account": string, "priority": -2 to 2 or null }, or { "action": "apply" }',
       );
     }
     try {

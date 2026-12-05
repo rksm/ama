@@ -191,13 +191,9 @@ import { editLabels } from "./labels.ts";
 import { createMargin, offsetsIn } from "./margin-notes.ts";
 import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
-import {
-  managesMcp,
-  openAgentMcpDialog,
-  openGlobalMcpDialog,
-} from "./mcp-dialog.ts";
+import { managesMcp, openAgentMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import { deleteDialogKey, NEW_NOTE_ADDRESS, NOTE_FIELD } from "./note.ts";
+import { deleteDialogKey, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
 import {
   createPinBox,
@@ -6362,12 +6358,6 @@ export function openConversation(
       back: goBack,
       "mark-unread": (arg) => markUnread(hasPrefixArg(arg)),
       "mark-unread-stay": () => markUnread(true),
-      "recently-closed": () => go(root, "/closed"),
-      stats: () => go(root, "/stats"),
-      quota: () => go(root, "/quota"),
-      notes: () => go(root, "/notes"),
-      "new-note": () => go(root, NEW_NOTE_ADDRESS),
-      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
       // Opening the list loads it again. An open list keeps all keys, so this
       // runs only while it is closed.
       subagents: () => {

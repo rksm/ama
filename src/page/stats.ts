@@ -70,15 +70,15 @@ import {
   type BufferHandle,
   displayOtherWindow,
   go,
+  openAllNotes,
+  openAllPins,
   setAddress,
   type ViewStart,
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
 import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { STATS } from "./keys.ts";
-import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import { NEW_NOTE_ADDRESS } from "./note.ts";
 import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import {
@@ -1402,6 +1402,11 @@ export function openStats(
         else if (selectedItem()) echo("A sub-agent that closed has no page");
         else echo("No row selected");
       },
+      "conversation-other-window": () => {
+        const { page } = selected();
+        if (page) displayOtherWindow(root, page, true);
+        else echo("No agent selected");
+      },
       "display-other-window": () => {
         const { page } = selected();
         if (page) displayOtherWindow(root, page);
@@ -1416,11 +1421,8 @@ export function openStats(
       "count-sub-agents": () => setFilter({ ...filter, subs: !filter.subs }),
       "fetch-prices": () => fetchPrices(),
       overview: () => go(root, "/"),
-      "recently-closed": () => go(root, "/closed"),
-      quota: () => go(root, "/quota"),
-      notes: () => go(root, "/notes"),
-      "new-note": () => go(root, NEW_NOTE_ADDRESS),
-      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
     };
 
     /** The palette's entries after the commands. */

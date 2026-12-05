@@ -422,9 +422,45 @@ export const WINDOWS = {
       keys: ["C-x r L"],
     },
     {
+      name: "all-notes",
+      label: "List all notes, active and newest first, to open one",
+      keys: ["C-c n L"],
+    },
+    {
+      name: "notes",
+      label: "Open the notes page",
+      keys: ["C-c n a"],
+    },
+    {
+      name: "new-note",
+      label:
+        "Write a new note on the notes page, in a section that you pick or name",
+      keys: ["C-c n s"],
+    },
+    {
       name: "search-sessions",
       label: "Search all sessions",
       keys: ["M-s r"],
+    },
+    {
+      name: "recently-closed",
+      label: "Open the Recently closed page",
+      keys: [],
+    },
+    {
+      name: "stats",
+      label: "Open the stats page",
+      keys: [],
+    },
+    {
+      name: "quota",
+      label: "Open the quota page",
+      keys: [],
+    },
+    {
+      name: "manage-global-mcp",
+      label: "Manage global MCP servers",
+      keys: [],
     },
     {
       name: "previous-buffer",
@@ -477,14 +513,45 @@ export type WindowCommand = Commands<[typeof WINDOWS]>;
 
 /**
  * Shows the row's conversation in the other window, and keeps the row
- * selected, as ibuffer's C-o does. The overview and the Recently closed
- * page bind it.
+ * selected, as ibuffer's C-o does. The overview, Recently closed, stats, and
+ * search pages bind it.
  */
 const DISPLAY_OTHER_WINDOW = {
   name: "display-other-window",
   label: "Show the conversation in the other window, and stay here",
   keys: ["C-o"],
 } as const;
+
+/**
+ * Opens the row's conversation in the other window and focuses it. The
+ * overview, Recently closed, stats, and search pages bind it.
+ */
+const CONVERSATION_OTHER_WINDOW = {
+  name: "conversation-other-window",
+  label: "Open the conversation in the other window, and focus it",
+  keys: ["M-RET"],
+} as const;
+
+/**
+ * Listing pins and notes on pages that are not a conversation: C-x r l and
+ * C-c n l open the global lists, while CONVERSATION scopes them to its agent.
+ */
+const GLOBAL_LISTS = {
+  title: "Pins and notes, also in text fields",
+  context: "everywhere",
+  commands: [
+    {
+      name: "pins",
+      label: "List the pins of all agents, the newest block first",
+      keys: ["C-x r l"],
+    },
+    {
+      name: "list-notes",
+      label: "List all notes, active and newest first",
+      keys: ["C-c n l"],
+    },
+  ],
+} as const satisfies Section;
 
 /**
  * Stops the agent's turn, as Emacs's kill-compilation does. The overview and
@@ -790,16 +857,6 @@ export const MANAGE_MCP = {
 } as const;
 
 /**
- * Opens the global MCP servers of a machine's harnesses (mcp-dialog.ts).
- * Every page binds it, without default keys.
- */
-export const MANAGE_GLOBAL_MCP = {
-  name: "manage-global-mcp",
-  label: "Manage global MCP servers",
-  keys: [],
-} as const;
-
-/**
  * Starts a new conversation for a runner's agent, with its harness's own
  * command (runner-actions.ts). The overview and the conversation page bind
  * it in the list and in the agent panel, as stop.
@@ -854,51 +911,6 @@ export const SUB_AGENTS = {
   name: "sub-agents",
   label: "Toggle Show sub-agents",
   keys: ["t a"],
-} as const;
-
-/**
- * Opens the Recently closed page. The overview and the conversation page
- * bind it, without default keys: config.yaml's keys section can give it some.
- */
-export const RECENTLY_CLOSED = {
-  name: "recently-closed",
-  label: "Open the Recently closed page",
-  keys: [],
-} as const;
-
-/**
- * Opens the stats page. The other pages bind it, without default keys:
- * config.yaml's keys section can give it some.
- */
-export const STATS_PAGE = {
-  name: "stats",
-  label: "Open the stats page",
-  keys: [],
-} as const;
-
-/**
- * Opens the quota page. The other pages bind it, without default keys:
- * config.yaml's keys section can give it some.
- */
-export const QUOTA_PAGE = {
-  name: "quota",
-  label: "Open the quota page",
-  keys: [],
-} as const;
-
-/** Opens the notes page (notes.ts). Every page binds it. */
-export const NOTES_PAGE = {
-  name: "notes",
-  label: "Open the notes page",
-  keys: ["C-c n a"],
-} as const;
-
-/** Writes a new note on the notes page, in a section that the palette asks for. Every page binds it. */
-export const NEW_NOTE = {
-  name: "new-note",
-  label:
-    "Write a new note on the notes page, in a section that you pick or name",
-  keys: ["C-c n s"],
 } as const;
 
 /**
@@ -1528,6 +1540,7 @@ export const OVERVIEW = [
         label: "Open the agent's conversation page",
         keys: ["RET"],
       },
+      CONVERSATION_OTHER_WINDOW,
       DISPLAY_OTHER_WINDOW,
       {
         name: "narrow",
@@ -1600,12 +1613,6 @@ export const OVERVIEW = [
       { name: "sort-by", label: "Sort by", keys: ["t o"] },
       { name: "reset-filters", label: "Reset the filters", keys: [] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
-      RECENTLY_CLOSED,
-      STATS_PAGE,
-      QUOTA_PAGE,
-      NOTES_PAGE,
-      NEW_NOTE,
-      MANAGE_GLOBAL_MCP,
     ],
   },
   {
@@ -1613,6 +1620,7 @@ export const OVERVIEW = [
     context: "list",
     commands: [HELP],
   },
+  GLOBAL_LISTS,
   EVERYWHERE,
   WINDOWS,
   QUESTION,
@@ -1635,10 +1643,9 @@ export const OVERVIEW = [
       TAKE_OUT,
       STEER_QUEUED,
       ...IMMEDIATE_SEND,
+      FORK,
       { name: "next-agent", label: "Next agent", keys: ["M-n"] },
       { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
-      NOTES_PAGE,
-      NEW_NOTE,
     ],
   },
   WRITING,
@@ -1710,9 +1717,9 @@ const BLOCK_MOVES = [
 ] as const;
 
 /**
- * The commands of the notes beside a conversation's blocks
- * (margin-notes.ts). The conversation page binds them in the list and in
- * the panel, so that the C-c n keys work from the prompt box too.
+ * The commands of the notes beside a conversation's blocks that act on the
+ * selected block (margin-notes.ts). The conversation page binds them in the
+ * list and in the panel, so that the C-c n keys work from the prompt box too.
  */
 const MARGIN_NOTES = [
   {
@@ -1727,17 +1734,28 @@ const MARGIN_NOTES = [
       "Step into the note that marks the text at the cursor, or else the first note beside the selected block",
     keys: ["C-c n o"],
   },
-  {
-    name: "toggle-margin",
-    label: "Show the notes beside their blocks, or hide them",
-    keys: ["C-c n b"],
-  },
-  {
-    name: "list-notes",
-    label: "List this conversation's notes, and go to one",
-    keys: ["C-c n l"],
-  },
 ] as const;
+
+/**
+ * The conversation's note commands that work in every context (list, panel,
+ * block editor, and note editor).
+ */
+const CONVERSATION_NOTES_EVERYWHERE = {
+  title: "Notes beside the blocks, also in text fields",
+  context: "everywhere",
+  commands: [
+    {
+      name: "toggle-margin",
+      label: "Show the notes beside their blocks, or hide them",
+      keys: ["C-c n b"],
+    },
+    {
+      name: "list-notes",
+      label: "List this conversation's notes, and go to one",
+      keys: ["C-c n l"],
+    },
+  ],
+} as const satisfies Section;
 
 /**
  * The moves from prompt to prompt, which also work in the prompt box: it
@@ -1811,6 +1829,7 @@ export const CONVERSATION = [
     context: "list",
     commands: MARGIN_NOTES,
   },
+  CONVERSATION_NOTES_EVERYWHERE,
   {
     title: "Moving",
     context: "list",
@@ -2033,12 +2052,6 @@ export const CONVERSATION = [
         label: "Open the list of subagents",
         keys: ["s"],
       },
-      RECENTLY_CLOSED,
-      STATS_PAGE,
-      QUOTA_PAGE,
-      NOTES_PAGE,
-      NEW_NOTE,
-      MANAGE_GLOBAL_MCP,
       { ...FETCH_QUOTA, keys: [] },
       {
         name: "quota-window",
@@ -2137,8 +2150,6 @@ export const CONVERSATION = [
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,
       ...MARGIN_NOTES,
-      NOTES_PAGE,
-      NEW_NOTE,
       {
         name: "scroll-down",
         label: "Scroll the conversation one screen down",
@@ -2250,11 +2261,7 @@ export const CLOSED = [
         label: "Open the conversation, read-only",
         keys: ["v", "RET"],
       },
-      {
-        name: "conversation-other-window",
-        label: "Open the conversation in the other window, and focus it",
-        keys: ["M-RET"],
-      },
+      CONVERSATION_OTHER_WINDOW,
       DISPLAY_OTHER_WINDOW,
       {
         name: "open-link",
@@ -2272,15 +2279,11 @@ export const CLOSED = [
       { name: "group-by", label: "Group by", keys: ["t g"] },
       { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
-      STATS_PAGE,
-      QUOTA_PAGE,
-      NOTES_PAGE,
-      NEW_NOTE,
-      MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
     ],
   },
+  GLOBAL_LISTS,
   EVERYWHERE,
   WINDOWS,
   EDITING,
@@ -2330,6 +2333,7 @@ export const STATS = [
         label: "Open the agent's conversation, or the stat's chart",
         keys: ["v", "RET"],
       },
+      CONVERSATION_OTHER_WINDOW,
       DISPLAY_OTHER_WINDOW,
     ],
   },
@@ -2357,14 +2361,10 @@ export const STATS = [
         keys: [],
       },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
-      RECENTLY_CLOSED,
-      QUOTA_PAGE,
-      NOTES_PAGE,
-      NEW_NOTE,
-      MANAGE_GLOBAL_MCP,
       HELP,
     ],
   },
+  GLOBAL_LISTS,
   EVERYWHERE,
   WINDOWS,
   EDITING,
@@ -2459,14 +2459,10 @@ export const QUOTA = [
     commands: [
       { ...FETCH_QUOTA, keys: ["g"] },
       { name: "overview", label: "Back to the overview", keys: ["q"] },
-      RECENTLY_CLOSED,
-      STATS_PAGE,
-      NOTES_PAGE,
-      NEW_NOTE,
-      MANAGE_GLOBAL_MCP,
       HELP,
     ],
   },
+  GLOBAL_LISTS,
   EVERYWHERE,
   WINDOWS,
   EDITING,
@@ -2532,6 +2528,7 @@ export const SEARCH = [
           "Open the session at the match, show all of a session's matches or fewer, or copy an outside session's resume command",
         keys: ["v", "RET"],
       },
+      CONVERSATION_OTHER_WINDOW,
       DISPLAY_OTHER_WINDOW,
       {
         name: "open-link",
@@ -2603,16 +2600,11 @@ export const SEARCH = [
     context: "list",
     commands: [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
-      RECENTLY_CLOSED,
-      STATS_PAGE,
-      QUOTA_PAGE,
-      NOTES_PAGE,
-      NEW_NOTE,
-      MANAGE_GLOBAL_MCP,
       SUB_AGENTS,
       HELP,
     ],
   },
+  GLOBAL_LISTS,
   EVERYWHERE,
   WINDOWS,
   EDITING,
@@ -2730,7 +2722,6 @@ export const NOTES = [
         label: "Add a section, after its name and its first note's title",
         keys: ["A"],
       },
-      NEW_NOTE,
       {
         name: "search",
         label: "Filter the notes by their text",
@@ -2764,10 +2755,6 @@ export const NOTES = [
     context: "list",
     commands: [
       { name: "overview", label: "Back to the overview", keys: ["q"] },
-      RECENTLY_CLOSED,
-      STATS_PAGE,
-      QUOTA_PAGE,
-      MANAGE_GLOBAL_MCP,
       HELP,
     ],
   },
@@ -2788,6 +2775,7 @@ export const NOTES = [
       },
     ],
   },
+  GLOBAL_LISTS,
   EVERYWHERE,
   WINDOWS,
   WRITING,
@@ -3033,7 +3021,7 @@ export function keyProblems(table: Table): string[] {
     ["question", "panel", "writing", "text", "everywhere"],
     ["editor", "writing", "text", "everywhere"],
     ["note", "list", "everywhere"],
-    ["note-editor", "text", "everywhere"],
+    ["note-editor", "writing", "text", "everywhere"],
   ];
   const found = new Set<string>();
   const isArgCommand = (name: string): boolean =>

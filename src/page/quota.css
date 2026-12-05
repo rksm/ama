@@ -1316,6 +1316,19 @@
   .routing .readout .err {
     color: var(--blocked);
   }
+  .routing .readout .override .tools {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px 0.6ch;
+    vertical-align: middle;
+  }
+  .routing .readout .override .tool {
+    height: 22px;
+    font: 12px / 20px var(--mono);
+  }
+  .routing .crow .note.manual {
+    color: var(--t);
+  }
   .routing .trace {
     margin: 2px 0 0;
     padding: 0;

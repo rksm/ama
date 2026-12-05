@@ -166,7 +166,7 @@ describe("tabs state", () => {
     let state = withTabs(2);
     state = updateTab(state, "t1", {
       title: "Custom",
-      marks: { unread: 2, blocked: 1 },
+      marks: { unread: 2, blocked: 1, working: 0 },
       loaded: true,
     });
     expect(selectedTab(state)?.id).toBe("t2");
@@ -174,6 +174,6 @@ describe("tabs state", () => {
       { id: "t1", title: "Custom", selected: false },
       { id: "t2", title: "Tab 2", selected: true },
     ]);
-    expect(state.tabs[0]?.marks).toEqual({ unread: 2, blocked: 1 });
+    expect(state.tabs[0]?.marks).toEqual({ unread: 2, blocked: 1, working: 0 });
   });
 });

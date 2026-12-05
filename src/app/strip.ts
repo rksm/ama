@@ -2,7 +2,7 @@
 // "Links, navigation, permissions, and Chrome features"):
 // 1. The Emacs tab-bar-mode strip (mockup 2): 30 px flat Iosevka segments on
 //    --hdr, 1 px dividers, selected tab in --ml with a 2 px --focus top bar,
-//    blocked/unread marks with counts, muted unloaded tabs without marks,
+//    blocked/working/unread marks with counts, muted unloaded tabs without marks,
 //    a + segment, and flat right-aligned notice segments.
 // 2. The local page shown when a tab fails to load while the backend is down.
 
@@ -66,6 +66,7 @@ ${IOSEVKA_CSS}
   --blocked: light-dark(#b3352a, #f2777a);
   --needs: light-dark(#8f5200, #f0b35c);
   --unread: light-dark(#0a6cff, #4c9dff);
+  --working: light-dark(#1a65a8, #6cb6ff);
   --mono: "Iosevka", ui-monospace, monospace;
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -208,12 +209,21 @@ html, body {
   background: var(--blocked);
   flex: none;
 }
+.mark-working {
+  display: inline-block;
+  width: 7px;
+  height: 8px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  background: var(--working);
+  flex: none;
+}
 .mark-count {
   font: 600 11px / 1 var(--mono);
   margin-left: -1px;
 }
 .mark-count.blocked { color: var(--blocked); }
 .mark-count.unread { color: var(--unread); }
+.mark-count.working { color: var(--working); }
 
 .tab-title {
   flex: 1 1 0;
@@ -221,6 +231,10 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The tab's place, which M-1 to M-9 go to (select-tab-N). */
+.tab-title[data-number]::before {
+  content: attr(data-number) ": ";
 }
 
 .icon-svg {
@@ -378,36 +392,30 @@ html, body {
 
   function appendMarks(parent, tab, many) {
     if (!tab.loaded || !tab.marks) return;
-    const blocked = tab.marks.blocked || 0;
-    const unread = tab.marks.unread || 0;
-    if (!blocked && !unread) return;
+    // A logic before the working mark kept marks without it.
+    const { blocked = 0, working = 0, unread = 0 } = tab.marks;
+    if (!blocked && !working && !unread) return;
     const wrap = document.createElement("span");
     wrap.className = "marks";
     wrap.setAttribute("aria-hidden", "true");
-    if (blocked > 0) {
-      const sq = document.createElement("span");
-      sq.className = "mark-blocked";
-      sq.title = blocked + " blocked";
-      wrap.appendChild(sq);
-      if (!many && (blocked > 1 || unread > 0)) {
+    // A mark shows its count when it counts more than one agent, or when
+    // another mark follows it.
+    function add(kind, n, showCount) {
+      if (n === 0) return;
+      const mark = document.createElement("span");
+      mark.className = "mark-" + kind;
+      mark.title = n + " " + kind;
+      wrap.appendChild(mark);
+      if (!many && showCount) {
         const count = document.createElement("span");
-        count.className = "mark-count blocked";
-        count.textContent = String(blocked);
+        count.className = "mark-count " + kind;
+        count.textContent = String(n);
         wrap.appendChild(count);
       }
     }
-    if (unread > 0) {
-      const dot = document.createElement("span");
-      dot.className = "mark-unread";
-      dot.title = unread + " unread";
-      wrap.appendChild(dot);
-      if (!many && unread > 1) {
-        const count = document.createElement("span");
-        count.className = "mark-count unread";
-        count.textContent = String(unread);
-        wrap.appendChild(count);
-      }
-    }
+    add("blocked", blocked, blocked > 1 || working > 0 || unread > 0);
+    add("working", working, working > 1 || unread > 0);
+    add("unread", unread, unread > 1);
     parent.appendChild(wrap);
   }
 
@@ -448,6 +456,7 @@ html, body {
       const title = document.createElement("span");
       title.className = "tab-title strip-title";
       title.textContent = tab.title || "Ama";
+      if (index < 9) title.dataset.number = String(index + 1);
       el.appendChild(title);
 
       const close = document.createElement("button");

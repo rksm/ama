@@ -6,6 +6,7 @@
 import type { Call } from "../../conversation/usage.ts";
 import type { AskProxy } from "../quota.ts";
 import type { ReadCalls } from "../quota-seed.ts";
+import type { WatchUsage } from "../quota-sessions.ts";
 
 /** When the proxy listed the accounts of quota-auth-files.json. */
 export const ANSWERED_AT = Date.parse("2026-11-28T14:43:49Z");
@@ -160,5 +161,21 @@ export function cannedCalls(): ReadCalls {
         output: 1_000,
       });
     return calls;
+  };
+}
+
+/**
+ * A stand-in for the proxy's usage stream: it hands over the records that
+ * `records` gives at the stream's start, which the first fetch makes, and
+ * then waits until the stream stops.
+ */
+export function cannedUsage(
+  records: () => Promise<unknown[]> = async () => [],
+): WatchUsage {
+  return async (_config, _target, signal, onRecord) => {
+    for (const record of await records()) onRecord(record);
+    await new Promise((resolve) =>
+      signal.addEventListener("abort", resolve, { once: true }),
+    );
   };
 }
